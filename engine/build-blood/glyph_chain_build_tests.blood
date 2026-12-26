@@ -1,6 +1,6 @@
 // Tests of whole runs of the glyph chain over the fixture builds of `fixtures/glyph-chain/`: the files and the answer, the timings, and the inputs a run refuses. What a build is made of here also serves the emission's runs in `emit_build_tests.blood`.
 //
-// A build's folder holds a spec's dump (`spec.json`, as `kernel_io.write_spec` writes it), the kernel's `default` tables for it (`head-default.txt`, the head file's line unpacked, and `joins-default.tsv`, both from `table_build_exec.build_tables`), and the request's fields that the dump leaves out (`extras.json`, as `glyph_chain_exec.request_document` writes them, with an allow-list that blesses some of the findings). The tests write the head file and the windows head around the head line.
+// A build's folder holds a spec's dump (`spec.json`, as `kernel_io.write_spec` writes it), the kernel's table for it (`head-every-set.txt`, the head file's line unpacked, and `joins-every-set.tsv`, both from `table_build_exec.build_tables`), and the request's fields that the dump leaves out (`extras.json`, as `glyph_chain_exec.request_document` writes them, with an allow-list that blesses some of the findings). The tests write the head file and the windows head around the head line.
 //
 // `letters` is three of the mini letters of `engine/pipeline/fixtures.py`, ·Pea, ·Tea and ·It, with kern records, a cosmetic set that redraws ·It, a variation selector that names a settled cell and two unjoined ones, the `period` kern glyph and a kern group. Its tables are of the same spec with ·Tea's `policy.order` `(full, half)`, while its dump has `(half, full)`. So ·Tea's isolated cell, `half` unjoined, is no settled cell, and the kern stage realizes it for ·Tea's ss10 copy. A new dump or new tables must keep the two orders apart.
 //
@@ -9,11 +9,12 @@
 // The files under `golden/` are the program's own output. `uv run python -m engine.tools.goldens glyph-chain` writes them again: read every changed line against the change.
 namespace ams_build
 
-/// A fixture build: a spec's dump, the request's fields it leaves out, the folder of its tables with its configurations and their stamp, and the folder of the texts a run over it gives.
+/// A fixture build: a spec's dump, the request's fields it leaves out, the folder of its table with the configurations a run reports and the table's stamp, and the folder of the texts a run over it gives.
 pub struct ChainFixture {
     pub dump: str,
     pub extras: str,
     pub tables: str,
+    /// The configurations the request reports, each a combination of the table's sets.
     pub configs: Vec<str>,
     pub stamp: str,
     pub golden: str,
@@ -29,31 +30,29 @@ priv fn marked_chain() -> ChainFixture {
     ChainFixture { dump: "fixtures/glyph-chain/marked/spec.json", extras: "fixtures/glyph-chain/marked/extras.json", tables: "fixtures/glyph-chain/marked", configs: ["default"], stamp: "glyph-chain-cli", golden: "fixtures/glyph-chain/golden/marked" }
 }
 
-/// The first line of a configuration's windows file, with its marker and its line's end.
-pub fn ChainFixture.head_line(fixture: ChainFixture, config: str) -> str needs { std.sys.Fs } {
-    let line = whole_text("${fixture.tables}/head-$config.txt")
+/// The first line of the table's windows file, with its marker and its line's end.
+pub fn ChainFixture.head_line(fixture: ChainFixture) -> str needs { std.sys.Fs } {
+    let line = whole_text("${fixture.tables}/head-every-set.txt")
     if line.starts_with(WINDOWS_LINE_MARKER) { line } else { "$WINDOWS_LINE_MARKER$line\n" }
 }
 
-/// Writes a configuration's head file, which holds `line`, the windows head that names it, and its join table.
-priv fn write_chain_table(directory: str, config: str, line: str, joins: str, stamp: str) needs { std.sys.Host, ams_sweep.Posix } fails { std.sys.IoError } {
+/// Writes the table's head file, which holds `line`, the windows head that names it, and its join table.
+priv fn write_chain_table(directory: str, line: str, joins: str, stamp: str) needs { std.sys.Host, ams_sweep.Posix } fails { std.sys.IoError } {
     let packed = packed_text(directory, line, "")
-    std.sys.Fs.write_atomic("$directory/windows-$config.head.json.gz", packed)?
-    let held = "\"name\":\"windows-$config.head.json.gz\",\"size\":${packed.len()},\"sha256\":\"${ams_kernel.sha256_hex(packed)}\""
-    let output = "windows-$config.tsv.gz"
+    std.sys.Fs.write_atomic("$directory/windows-every-set.head.json.gz", packed)?
+    let held = "\"name\":\"windows-every-set.head.json.gz\",\"size\":${packed.len()},\"sha256\":\"${ams_kernel.sha256_hex(packed)}\""
+    let output = "windows-every-set.tsv.gz"
     let head = "{\"format\":\"ams-row-delta-head/1\",\"output\":\"$output\",\"generation\":1,\"content\":0,\"stamps\":{\"inputs\":\"$stamp\",\"table_digest\":\"unread\",\"head_file\":{$held"
     head.push("}},\"base\":{\"name\":\"$output.1.base\",\"size\":0,\"sha256\":\"unread\",\"rows\":0,\"rows_bytes\":0},\"segments\":[],\"merge\":\"key\"}")
     put_text("$directory/$output.head", head)?
-    put_text("$directory/joins-$config.tsv", joins)?
+    put_text("$directory/joins-every-set.tsv", joins)?
 }
 
-/// Writes the tables of every configuration of the fixture, a head line with each edit that names its configuration, or names none, made in it once.
-pub fn ChainFixture.write_tables(fixture: ChainFixture, directory: str, edits: [(str, str, str)]) needs { std.sys.Host, ams_sweep.Posix } fails { std.sys.IoError } {
-    for config in fixture.configs {
-        let line = fixture.head_line(config)
-        for edit in edits { if edit.0.is_empty() || edit.0 == config { line = edited_once(line, edit.1, edit.2) } }
-        write_chain_table(directory, config, line, whole_text("${fixture.tables}/joins-$config.tsv"), fixture.stamp)?
-    }
+/// Writes the fixture's table, its head line with each edit, the first of its old text replaced by its new, made in it once.
+pub fn ChainFixture.write_tables(fixture: ChainFixture, directory: str, edits: [(str, str)]) needs { std.sys.Host, ams_sweep.Posix } fails { std.sys.IoError } {
+    let line = fixture.head_line()
+    for edit in edits { line = edited_once(line, edit.0, edit.1) }
+    write_chain_table(directory, line, whole_text("${fixture.tables}/joins-every-set.tsv"), fixture.stamp)?
 }
 
 /// The text with the first `old` in it replaced, which has to be there.
@@ -62,18 +61,23 @@ priv fn edited_once(text: str, old: str, new: str) -> str {
     "${text[..at]}$new${text[at + old.len()..]}"
 }
 
-/// A configuration's place in a request's `tables`.
-priv fn chain_table_entry(directory: str, config: str) -> str {
-    "{\"config\":\"$config\",\"head\":\"$directory/windows-$config.tsv.gz.head\",\"head_file\":\"$directory/windows-$config.head.json.gz\",\"joins\":\"$directory/joins-$config.tsv\"}"
+/// The table's place in a request's `table`.
+priv fn chain_table_entry(directory: str) -> str {
+    "{\"head\":\"$directory/windows-every-set.tsv.gz.head\",\"head_file\":\"$directory/windows-every-set.head.json.gz\",\"joins\":\"$directory/joins-every-set.tsv\"}"
 }
 
-/// A request over the fixture's tables in `directory`, with `fields` after the ones every request has. No output of the chain's has a path.
+/// The configurations a request reports, as its `configs` lists them.
+priv fn chain_configs_entry(configs: [str]) -> str {
+    let quoted: Vec<str> = []
+    for config in configs { quoted.push("\"$config\"") }
+    "[${std.text.join(quoted, ",")}]"
+}
+
+/// A request over the fixture's table in `directory`, with `fields` after the ones every request has. No output of the chain's has a path.
 pub fn ChainFixture.request(fixture: ChainFixture, directory: str, fields: str) -> str needs { std.sys.Fs } {
-    let tables: Vec<str> = []
-    for config in fixture.configs { tables.push(chain_table_entry(directory, config)) }
     let extras = whole_text(fixture.extras)
     let own = extras[1..extras.trim().len() - 1]
-    "{\"format\":\"ams-glyph-chain-request/1\",\"inputs\":\"${fixture.stamp}\",\"tables\":[${std.text.join(tables, ",")}],\"outputs\":{\"kern_tsv\":null,\"kern_classes\":null,\"glyph_facts\":null,\"summary\":null},\"answered\":[]$fields,$own}"
+    "{\"format\":\"ams-glyph-chain-request/2\",\"inputs\":\"${fixture.stamp}\",\"table\":${chain_table_entry(directory)},\"configs\":${chain_configs_entry(fixture.configs)},\"outputs\":{\"kern_tsv\":null,\"kern_classes\":null,\"glyph_facts\":null,\"summary\":null},\"answered\":[]$fields,$own}"
 }
 
 /// The files a run writes for the chain's own outputs.
@@ -151,7 +155,7 @@ priv fn assert_chain(fixture: str, file: str, text: str) fails { ams_kernel.Json
     if file != "answer.json" { return }
     assert answer_at(text, ["texts"]) == "{}"
     if fixture == "marked" {
-        assert answer_at(text, ["resolution", "configs"]) == "[\"default\",\"ss10\"]"
+        assert answer_at(text, ["resolution", "configs"]) == "[\"default\",\"every-set\",\"ss10\"]"
         return
     }
     // The ss10 copy of ·Tea draws a cell that no text settles to, which the run mints for it.
@@ -321,20 +325,21 @@ test "a join row that breaks where its left cell exits live is answered as a fau
         let scratch = std.r#test.TempDir.with_prefix("ams-glyph-chain")?
         defer scratch.close()?
         let directory = scratch.path()
-        let rows = whole_text("fixtures/glyph-chain/letters/joins-default.tsv").split("\n")
+        let rows = whole_text("${letters.tables}/joins-every-set.tsv").split("\n")
         let left = ""
         for row in mut rows {
             let fields = row.split("\t")
-            if fields.len() < 4 || fields[2] != "baseline" { continue }
+            // The row has to be reached with no set on, under the configuration the request reports: its mask's lowest bit is set.
+            if fields.len() < 5 || fields[2] != "baseline" || fields[4].is_empty() || !"13579bdf".contains(fields[4][fields[4].len() - 1..]) { continue }
             left = fields[0].clone()
-            row = "$left\t${fields[1]}\tbreak\t0"
+            row = "$left\t${fields[1]}\tbreak\t0\t${fields[4]}"
             break
         }
         assert !left.is_empty()
-        write_chain_table(directory, "default", letters.head_line("default"), std.text.join(rows, "\n"), letters.stamp)?
+        write_chain_table(directory, letters.head_line(), std.text.join(rows, "\n"), letters.stamp)?
         let told = letters.run(directory, with_paths(letters.request(directory, ""), directory, CHAIN_FILES))?
         let message = answer_at(told.answer, ["kern_internal"])
-        assert told.refused.is_empty() && answer_at(told.answer, ["format"]) == "ams-glyph-chain/1" && message.contains(left) && message.contains("exactly when") && !std.sys.Fs.exists("$directory/kern.tsv")?
+        assert told.refused.is_empty() && answer_at(told.answer, ["format"]) == "ams-glyph-chain/2" && message.contains(left) && message.contains("exactly when") && !std.sys.Fs.exists("$directory/kern.tsv")?
     }
 }
 
@@ -353,16 +358,17 @@ test "an input a run cannot use is refused with a message of one line and no ans
             ("\"cosmetic\":${answer_at(whole, ["cosmetic"])}", "\"cosmetic\":{\"qsNo\":[{\"feature\":\"ss06\",\"stance\":\"loop\",\"bitmap\":[\"#\"],\"y_offset\":0}]}", "cosmetic.qsNo names a rune the spec does not model"),
             ("$directory/summary.json", "$directory/kern.tsv", "outputs.summary names the path outputs.kern_tsv names"),
             ("\"answered\":[]", "\"answered\":[\"glyph_facts\"]", "answered[0] asks for glyph_facts in the answer, and outputs.glyph_facts names a path for it"), ("\"inputs\":", "\"inputs\":\"x\",\"inputs\":", "an object holds \"inputs\" twice"),
+            ("\"configs\":[\"default\"]", "\"configs\":[\"default\",\"ss99\"]", "the request names the configuration ss99, which is no combination of the sets "),
         ]
         for case in cases {
             let told = letters.run(directory, edited_once(whole, case.0, case.1))?
             assert told.refused.contains(case.2) && !told.refused.contains("\n") && told.answer.is_empty()
         }
-        std.sys.Fs.write_atomic("$directory/windows-default.head.json.gz", packed_text(directory, "other\n", ""))?
+        std.sys.Fs.write_atomic("$directory/windows-every-set.head.json.gz", packed_text(directory, "other\n", ""))?
         assert letters.run(directory, whole)?.refused.contains("is not the head file its head records: the build that wrote it never committed")
         letters.write_tables(directory, [])?
-        put_text("$directory/joins-default.tsv", "# join table, config ss03\nleft\tright\tjunction\textension\n")?
-        assert letters.run(directory, whole)?.refused.contains("the join table is ss03's, not default's")
+        put_text("$directory/joins-every-set.tsv", "# join table, config ss03, sets \nleft\tright\tjunction\textension\tunder\n")?
+        assert letters.run(directory, whole)?.refused.contains("the join table is ss03's, not every-set's")
     }
 }
 

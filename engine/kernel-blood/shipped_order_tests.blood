@@ -149,10 +149,10 @@ test "a malformed payload is refused" {
     }
 }
 
-test "a replay-emitted command line names one configuration, its files and its counts" {
-    let line = "w.tsv --config=ss03 --table=t --order=o --order-rules=0 --context=c"
+test "a replay-emitted command line names its files and its counts" {
+    let line = "w.tsv --table=t --order=o --order-rules=0 --context=c"
     assert plan_emitted(line.split(" ")).is_some()
     for word in line.split(" ") { assert plan_emitted(line.replace(word, "").trim().replace("  ", " ").split(" ")).is_none() }
-    for more in ["--segments=a:1", "--cache-stats", "--base-rows=x", "-"] { assert plan_emitted("$line $more".split(" ")).is_none() }
+    for more in ["--segments=a:1", "--cache-stats", "--base-rows=x", "-", "--config=ss03", "--settlement-sha256=every-set=${std.text.repeat("0", 64)}"] { assert plan_emitted("$line $more".split(" ")).is_none() }
     assert plan_emitted("$line --base-rows=2 --segments=a:1".split(" ")).is_some()
 }

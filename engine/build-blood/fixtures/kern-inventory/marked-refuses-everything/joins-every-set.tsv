@@ -1,0 +1,11 @@
+# join table, config every-set, sets 
+left	right	junction	extension	under
+qsIt.sole	qsIt.sole	break	0	1
+qsIt.sole	qsTea.full	break	0	1
+qsIt.sole	qsNo.loop	break	0	1
+qsTea.full	qsIt.sole	break	0	1
+qsTea.full	qsTea.full	break	0	1
+qsTea.full	qsNo.loop	break	0	1
+qsNo.loop	qsIt.sole	break	0	1
+qsNo.loop	qsTea.full	break	0	1
+qsNo.loop	qsNo.loop	break	0	1

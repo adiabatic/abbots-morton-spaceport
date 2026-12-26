@@ -33,6 +33,7 @@ from pathlib import Path
 from typing import Any
 
 from engine.pipeline import geometry, minting, row_delta, surface
+from engine.pipeline.table import DecisionTable, JoinTable
 from engine.pipeline.model import (
     Bitmap,
     BoundaryToken,
@@ -1542,21 +1543,17 @@ def _resolved_kern(spec: ResolvedSpec, answer: Mapping[str, Any], cells: Sequenc
     )
 
 
-def kern_resolution(spec: ResolvedSpec, chain):
-    """The kern stage's resolution in a glyph chain's answer (`glyph_chain_exec.GlyphChain`) as a `kern.KernResolution`, which the review server's kern routes resolve in Python (`kern.resolve`), for the tests that hold the two equal: the answer's resolution over the cells its indexes count through (the settled cells, the realized overlay sources, then the spec's kern glyphs, `kernel_exec._kern_cells`), decoded as `kern.resolve` decodes `resolve-kern`'s (`kern._resolution_of`, which holds the configurations to the summary's and the overlay's), with the answer's ss10 and cosmetic copies' sources."""
+def kern_resolution(spec: ResolvedSpec, chain, table: tuple[DecisionTable, JoinTable]):
+    """The kern stage's resolution in a glyph chain's answer (`glyph_chain_exec.GlyphChain`) over `table`, the decision and join table the chain read, as a `kern.KernResolution`, which the review server's kern routes resolve in Python (`kern.resolve`), for the tests that hold the two equal: the answer's resolution over the cells its indexes count through (the settled cells, the realized overlay sources, then the spec's kern glyphs, `kernel_exec._kern_cells`), decoded as `kern.resolve` decodes `resolve-kern`'s (`kern._resolution_of`, which holds the configurations to the table's and the overlay's), with the answer's ss10 and cosmetic copies' sources."""
     import dataclasses
 
-    from engine.pipeline import every_set, kern, kernel_exec
+    from engine.pipeline import kern, kernel_exec
 
     cells, realized = chain.glyphs["cells"], chain.glyphs["realized"]
     resolved = _resolved_kern(
         spec, chain.resolution, kernel_exec._kern_cells(spec, list(cells.items()), list(realized.items()))
     )
-    configs = {config: None for config in chain.summary["configs"]}
-    # The kern stage reads the table for every combination of the sets as one more, and the summary counts it apart.
-    if every_set.RULES in chain.summary:
-        configs[every_set.TABLE] = None
-    resolution = kern._resolution_of(spec, configs, cells, resolved, chain.ss10_sources, realized)
+    resolution = kern._resolution_of(spec, table, cells, resolved, chain.ss10_sources, realized)
     return dataclasses.replace(resolution, cosmetic_sources=dict(chain.cosmetic_sources))
 
 
@@ -1622,7 +1619,7 @@ class Emission:
 
     chain: Any
     texts: Mapping[str, str]
-    contexts: Mapping[str, str]
+    context: str | None
     gsub_rule_count: int
     kern_rules: int
     refused: tuple[str, str] | None = None
@@ -1662,20 +1659,17 @@ class Emission:
 def emission(
     spec: ResolvedSpec,
     directory: Path,
-    configs: Sequence[str],
     *,
     inputs: str,
     midword: Collection[str] = (),
-    ships: str | None = None,
     extras: Mapping[str, Any] | None = None,
 ) -> Emission:
-    """Run `ams-build`'s glyph chain and emission (`ams-build glyph-chain`, `engine/build-blood/glyph_chain.blood` and `engine/build-blood/emit.blood`) over `configs`' tables under `directory`, which a table build left there with the stamp `inputs`, and return what it gives, for the tests that compile a font of their own and for the fixtures' writers. `midword` names the glyphs after which the namer dot keeps its height, `ships` the table `every-set` when its rules ship in place of the configurations', and `extras` request fields in place of the ones `spec` gives. The chain refuses what a build's does, a letter whose isolated cell has a live side among it, which ·May's has in `mini_spec`. Raises as `glyph_chain_exec.decode_answer` does for a refusal of the chain."""
-    from engine.pipeline import after_tables_exec, build_exec, every_set, glyph_chain_exec, kernel_exec
+    """Run `ams-build`'s glyph chain and emission (`ams-build glyph-chain`, `engine/build-blood/glyph_chain.blood` and `engine/build-blood/emit.blood`) over the table under `directory`, which a table build left there with the stamp `inputs`, and return what it gives, for the tests that compile a font of their own and for the fixtures' writers. `midword` names the glyphs after which the namer dot keeps its height, and `extras` request fields in place of the ones `spec` gives. The chain refuses what a build's does, a letter whose isolated cell has a live side among it, which ·May's has in `mini_spec`. Raises as `glyph_chain_exec.decode_answer` does for a refusal of the chain."""
+    from engine.pipeline import after_tables_exec, build_exec, glyph_chain_exec, kernel_exec
 
     request = glyph_chain_exec.request_document(
         spec,
         directory,
-        list(configs),
         inputs,
         namer_dots=glyph_chain_exec.namer_dot_glyphs(),
         allow=(),
@@ -1683,8 +1677,7 @@ def emission(
             "midword": sorted(midword),
             "outputs": dict.fromkeys(after_tables_exec.EMITTED),
             "answered": list(after_tables_exec.EMITTED),
-            "contexts": True,
-            "ships": ships,
+            "context": True,
         },
     )
     request |= extras or {}
@@ -1694,21 +1687,21 @@ def emission(
         path.write_text(json.dumps(request))
         answer = json.loads(build_exec.run(["glyph-chain", str(kernel_exec._spec_dump(spec)), str(path)]))
     emitted = answer.pop("emission", None)
-    chain = glyph_chain_exec.decode_answer(answer, every_set_given=every_set.TABLE in configs)
+    chain = glyph_chain_exec.decode_answer(answer)
     if "refused" in emitted:
         error, message = emitted["refused"]
-        return Emission(chain, {}, {}, 0, 0, (error, message))
+        return Emission(chain, {}, None, 0, 0, (error, message))
     return Emission(
-        chain, emitted["texts"], emitted["contexts"], emitted["gsub_rule_count"], emitted["kern_rules"]
+        chain, emitted["texts"], emitted["context"], emitted["gsub_rule_count"], emitted["kern_rules"]
     )
 
 
-def built_emission(spec: ResolvedSpec, directory: Path, configs: Sequence[str], **options: Any) -> Emission:
-    """`emission` over the tables of `configs`, which the kernel builds into `directory` first."""
+def built_emission(spec: ResolvedSpec, directory: Path, **options: Any) -> Emission:
+    """`emission` over the table the kernel builds into `directory` first."""
     from engine.pipeline import table_build_exec
 
-    table_build_exec.build_tables(spec, directory, configs=configs)
-    return emission(spec, directory, configs, inputs=table_build_exec.UNNAMED_INPUTS, **options)
+    table_build_exec.build_tables(spec, directory)
+    return emission(spec, directory, inputs=table_build_exec.UNNAMED_INPUTS, **options)
 
 
 @contextlib.contextmanager

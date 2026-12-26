@@ -1,6 +1,6 @@
-// The glyph chain: everything between a build's tables and its fonts, run in one process. It mints the glyphs over the tables a request names, runs the kern stage, the defect gates and the glyph facts, and, where the request asks for them, emits the rune feature code and compiles Senior from it.
+// The glyph chain: everything between a build's table and its fonts, run in one process. It mints the glyphs over the table a request names, runs the kern stage, the defect gates and the glyph facts, and, where the request asks for them, emits the rune feature code and compiles Senior from it.
 //
-// The command `glyph-chain <spec> <request> [--timings]` writes the files the request names and answers with one line of JSON. `after-tables` and `run` take the same steps for themselves: [`begin_chain_read`], [`ChainSources.read_next`] for each table, once its files are there, and [`run_chain_stages`].
+// The command `glyph-chain <spec> <request> [--timings]` writes the files the request names and answers with one line of JSON. `after-tables` and `run` take the same steps for themselves: [`begin_chain_read`], [`ChainSources.read`] once the table's files are there, and [`run_chain_stages`].
 //
 // **The request** is one JSON object: the shared fields ([`read_chain_request`]), `emit` where the chain is to emit ([`read_emit_request`]), and `compile`, null or `{"glyph_files", "glyph_names", "outputs": {"regular", "bold"}}`, which needs an emission: Senior is compiled from the minted glyphs and the emission's feature code, with the glyph files and the glyph-name map as a compile request names them. No two outputs name one path. A mid-word list that is null comes from the compile's glyph files, so without them it is refused.
 //
@@ -15,7 +15,7 @@
 // - `defects`: the lists `errors`, `flags` and `blessed` of `[code, signature, message]`, and `unused_records` and `waiting_on_absent_family`, all in report order.
 // - `texts`: the text of each file that `answered` names.
 // - `resolution`: the kern stage's resolution as the kernel's `resolve-kern` answers it, over `cells`, `realized` and then the kern glyphs.
-// - `emission`, where the request asks for one (`emit.blood`).
+// - `emission`, where the request asks for one (`emit.blood`), its `context` the table's label context or null.
 // - `compile`, where the request asks for one: null where the emission refused; `{"refused": message}`; or `{"fonts"}`, the fonts as a compile's answer lists them.
 //
 // A kern stage that refuses answers after `format` with `kern_issues`, its authoring errors as `[[code, message], …]`, or `kern_internal`, the message of an invariant that fails, alone; no file is written and the exit status is 0. Any other failure is a message on standard error and exit status 1, before any file is written unless writing is what failed.
@@ -23,7 +23,7 @@
 // With `--timings` a `[t] <stage> <secs>s` line for each stage that ran goes to standard error after the answer.
 namespace ams_build
 
-priv const CHAIN_ANSWER_FORMAT: str = "ams-glyph-chain/1"
+priv const CHAIN_ANSWER_FORMAT: str = "ams-glyph-chain/2"
 
 /// The fonts a request compiles.
 pub struct ChainCompile {
@@ -111,11 +111,11 @@ struct ChainFontData {
 pub struct ChainSources {
     font_data: Option<ChainFontData>,
     midword: Vec<str>,
-    pub tables: Vec<Table>,
-    pub joins: Vec<ams_kernel.JoinTable>,
+    pub table: Table,
+    pub joins: ams_kernel.JoinTable,
     labels: Labels,
-    /// What the emission reads of each table.
-    shipping: Vec<GsubTable>,
+    /// What the emission reads of the table.
+    shipping: Shipping,
 }
 
 /// Checks a request against the spec and reads the compile's glyph files. `request_name` names the request in a refusal.
@@ -125,7 +125,7 @@ pub fn begin_chain_read(index: ams_kernel.Index, request_name: str, ask: ChainAs
         if index.sym_of(entry.0) is .Some(name) { known = index.rune(name).is_some() }
         if !known { fail build_failure("$request_name: cosmetic.${entry.0} names a rune the spec does not model") }
     }
-    let out = ChainSources { font_data: .None, midword: [], tables: [], joins: [], labels: Labels.new(), shipping: [] }
+    let out = ChainSources { font_data: .None, midword: [], table: no_table(), joins: no_joins(), labels: Labels.new(), shipping: Shipping.empty() }
     let derived: Vec<str> = []
     if ask.compile is .Some(field) {
         let names = read_glyph_names(field.glyph_names)?
@@ -141,16 +141,14 @@ pub fn begin_chain_read(index: ams_kernel.Index, request_name: str, ask: ChainAs
     out
 }
 
-/// Reads one of the request's tables, which are read in their order. Where the table `every-set` ships, no other table's rules are kept.
-pub fn ChainSources.read_next(mut sources: ChainSources, ask: ChainAsk, at: u64) needs { std.sys.Fs } fails { BuildError } {
-    let paths: view TablePaths = ask.chain.tables[at]
+/// Reads the request's table, its rules too where the request emits.
+pub fn ChainSources.read(mut sources: ChainSources, ask: ChainAsk) needs { std.sys.Fs } fails { BuildError } {
+    let paths: view TablePaths = ask.chain.table
     let inputs = ask.chain.inputs
-    let emits = ask.emit.is_some()
-    let every_set = if ask.emit is .Some(asked) { asked.every_set } else { false }
-    let read = if !emits { read_table(paths, inputs)? } else if every_set && paths.config != ams_kernel.EVERY_SET { read_context_table(paths, inputs)? } else { read_shipping_table(paths, inputs, mut sources.labels)? }
-    sources.tables.push(std.mem.replace(mut read.table, no_table()))
-    sources.joins.push(std.mem.replace(mut read.joins, ams_kernel.JoinTable { config: "", rows: [] }))
-    if emits { sources.shipping.push(GsubTable { config: paths.config.clone(), shipping: std.mem.replace(mut read.shipping, Shipping.empty()) }) }
+    let read = if ask.emit.is_some() { read_shipping_table(paths, inputs, mut sources.labels)? } else { read_table(paths, inputs)? }
+    sources.table = std.mem.replace(mut read.table, no_table())
+    sources.joins = std.mem.replace(mut read.joins, no_joins())
+    sources.shipping = std.mem.replace(mut read.shipping, Shipping.empty())
 }
 
 /// What a compile came to.
@@ -173,9 +171,8 @@ pub struct SummarySequence {
 
 /// What `pipeline_summary.json` holds.
 pub struct ChainSummary {
-    /// Each configuration's name with the count of its table's rules.
-    pub configs: Vec<(str, u64)>,
-    pub every_set_rules: Option<u64>,
+    /// The table's rules.
+    pub rules: u64,
     pub settled_cells: u64,
     pub total_glyphs: u64,
     pub facing_pairs: u64,
@@ -204,9 +201,9 @@ pub struct ChainRan {
     pub emission: Option<Emission>,
     pub compiled: Option<ChainCompiled>,
     pub compiled_files: Vec<OutputFile>,
-    /// The tables and the join tables, for a caller that keeps them, and otherwise none.
-    pub tables: Vec<Table>,
-    pub joins: Vec<ams_kernel.JoinTable>,
+    /// The table and the join table, for a caller that keeps them, and otherwise None.
+    pub table: Option<Table>,
+    pub joins: Option<ams_kernel.JoinTable>,
 }
 
 /// What the stages come to.
@@ -218,15 +215,14 @@ pub enum Chained {
     Ran(ChainRan),
 }
 
-/// Runs every stage over what was read, and writes nothing. It takes the request's kern records. `keep_tables` returns the tables, which are otherwise dropped before the compile. `reading` is when the caller began to read.
+/// Runs every stage over what was read, and writes nothing. It takes the request's kern records. `keep_tables` returns the table and the join table, which are otherwise dropped before the compile. `reading` is when the caller began to read.
 pub fn run_chain_stages(index: ams_kernel.Index, mut ask: ChainAsk, move sources: ChainSources, keep_tables: bool, mut timings: ChainTimings, reading: u64) -> Chained needs { std.sys.Clock, std.sys.Fs } fails { BuildError } {
     timings.record("glyph_chain_read", reading)
 
     let since = std.sys.Clock.now()
     let pool = glyph_pool(index)
     let extras = ask.chain.extras.pooled(mut pool)
-    let reachable: Vec<Vec<ams_kernel.KernCell>> = []
-    for table in sources.tables { reachable.push(table_cells(mut pool, table)) }
+    let reachable = table_cells(mut pool, sources.table)
     let minted = mint_all(index, mut pool, extras, reachable)?
     reachable = []
     timings.record("glyph_minting", since)
@@ -235,7 +231,7 @@ pub fn run_chain_stages(index: ams_kernel.Index, mut ask: ChainAsk, move sources
     let payload = std.mem.replace(mut ask.chain.kern, ams_kernel.empty_kern_request())
     let kern_records: Vec<ams_kernel.GlyphRecord> = []
     for glyph in payload.glyphs { kern_records.push(recast_record(payload.symbols, mut pool, glyph.record)) }
-    let stage = run_kern_stage(index, mut pool, move payload, minted, ask.chain.tables, sources.tables, sources.joins)?
+    let stage = run_kern_stage(index, mut pool, move payload, minted, ask.chain.table, ask.chain.configs, sources.table, sources.joins)?
     let resolved: KernResolved = match move stage {
         .Issues(issues) => { return .KernIssues(move issues) },
         .Internal(message) => { return .KernInternal(move message) },
@@ -265,15 +261,17 @@ pub fn run_chain_stages(index: ams_kernel.Index, mut ask: ChainAsk, move sources
         }
         timings.record("emission", since)
     }
-    sources.shipping = []
+    sources.shipping = Shipping.empty()
     sources.labels = Labels.new()
-    let summary = chain_summary(pool, sources.tables, minted, resolved.facing_pairs, report)
-    let tables = std.mem.take(mut sources.tables)
-    let joins = std.mem.take(mut sources.joins)
-    if !keep_tables {
-        tables = []
-        joins = []
+    let summary = chain_summary(pool, sources.table, minted, resolved.facing_pairs, report)
+    let table: Option<Table> = .None
+    let joins: Option<ams_kernel.JoinTable> = .None
+    if keep_tables {
+        table = .Some(std.mem.replace(mut sources.table, no_table()))
+        joins = .Some(std.mem.replace(mut sources.joins, no_joins()))
     }
+    sources.table = no_table()
+    sources.joins = no_joins()
 
     let compiled: Option<ChainCompiled> = .None
     let compiled_files: Vec<OutputFile> = []
@@ -294,21 +292,22 @@ pub fn run_chain_stages(index: ams_kernel.Index, mut ask: ChainAsk, move sources
             }
         }
     }
-    .Ran(ChainRan { pool, minted, resolved, report, facts, summary, emission, compiled, compiled_files, tables, joins })
+    .Ran(ChainRan { pool, minted, resolved, report, facts, summary, emission, compiled, compiled_files, table, joins })
+}
+
+/// The number of each configuration's combination of the table's sets, in the order of `configs`.
+pub fn config_combinations(joins: ams_kernel.JoinTable, configs: [str]) -> Vec<u32> fails { BuildError } {
+    let combinations: Vec<u32> = []
+    for config in configs {
+        let .Some(combination) = joins.config_combination(config) else { fail build_failure("configs names $config, which is no combination of the table's sets ${ams_kernel.debug_strs(joins.sets)}") }
+        combinations.push(combination)
+    }
+    combinations
 }
 
 /// Runs the defect gates over the minted glyphs and the kern stage's resolution. `kern_records` holds the kern glyphs' drawings, whose cells are the last the stage counts through.
 priv fn gate_chain(index: ams_kernel.Index, mut pool: ams_kernel.Interner, ask: ChainAsk, sources: ChainSources, minted: Minted, resolved: KernResolved, move kern_records: Vec<ams_kernel.GlyphRecord>) -> DefectReport fails { BuildError } {
-    let configs: Vec<str> = []
-    let cited: Set<str> = Set.new()
-    for at in 0..sources.tables.len() {
-        configs.push(sources.tables[at].config.clone())
-        let listed = sources.tables[at].cited.items_view()
-        // The tables cite mostly the same records in the same order, so most of a table's are the ones at the same places of the table before it.
-        let before: [str] = if at == 0 { [] } else { sources.tables[at - 1].cited.items_view() }
-        if at == 0 { cited.reserve(listed.len()) }
-        for place in 0..listed.len() { if place >= before.len() || listed[place] != before[place] { cited.insert(listed[place].clone()) } }
-    }
+    let combinations = config_combinations(sources.joins, ask.chain.configs)?
     let allow: Set<str> = Set.new()
     for signature in ask.chain.allow { allow.insert(signature.clone()) }
     let member_values: Vec<MemberValue> = Vec.with_capacity(resolved.member_values.len())
@@ -324,7 +323,7 @@ priv fn gate_chain(index: ams_kernel.Index, mut pool: ams_kernel.Interner, ask: 
         let .Some(at) = copies.lookup(source.0) else { assert false }
         cosmetic.push(ChainGlyph { cell: source.1.clone(), record: minted.cosmetic.glyphs[at].record.clone() })
     }
-    run_gates(GateInputs { index, configs, cited, joins: sources.joins, glyphs: minted.cells, allow, kern_cells: resolved.cells, member_values, extra_records, cosmetic }, mut pool)?
+    run_gates(GateInputs { index, configs: ask.chain.configs, combinations, cited: sources.table.cited, joins: sources.joins, glyphs: minted.cells, allow, kern_cells: resolved.cells, member_values, extra_records, cosmetic }, mut pool)?
 }
 
 priv fn chain_code_point(value: i64) -> u32 fails { BuildError } {
@@ -353,15 +352,12 @@ priv fn compile_chain(pool: ams_kernel.Interner, minted: Minted, field: ChainCom
     compile_from(request, font_data.names, font_data.sources, .Statements(move code), mut unused, start)?
 }
 
-priv fn chain_summary(pool: ams_kernel.Interner, tables: [Table], minted: Minted, facing_pairs: u64, report: DefectReport) -> ChainSummary {
-    let configs: Vec<(str, u64)> = []
-    let every_set_rules: Option<u64> = .None
-    for table in tables { if table.config == ams_kernel.EVERY_SET { every_set_rules = .Some(table.rules) } else { configs.push((table.config.clone(), table.rules)) } }
+priv fn chain_summary(pool: ams_kernel.Interner, table: Table, minted: Minted, facing_pairs: u64, report: DefectReport) -> ChainSummary {
     let sequences: Vec<SummarySequence> = []
     for entry in minted.variation.report {
         sequences.push(SummarySequence { selector: entry.selector, rune: pool.resolve(entry.rune).to_owned(), stance: pool.resolve(entry.stance).to_owned(), glyph: pool.resolve(entry.glyph).to_owned(), drawn: entry.drawn.clone() })
     }
-    ChainSummary { configs, every_set_rules, settled_cells: minted.cells.len(), total_glyphs: minted_places(minted, 6).len(), facing_pairs, gates: report.summary(), sequences, built: .None }
+    ChainSummary { rules: table.rules, settled_cells: minted.cells.len(), total_glyphs: minted_places(minted, 6).len(), facing_pairs, gates: report.summary(), sequences, built: .None }
 }
 
 priv fn pen_named_count(mut pen: ams_sweep.JsonPen, name: str, value: u64) {
@@ -372,21 +368,7 @@ priv fn pen_named_count(mut pen: ams_sweep.JsonPen, name: str, value: u64) {
 /// Writes the summary as an object.
 pub fn ChainSummary.pen(summary: ChainSummary, mut pen: ams_sweep.JsonPen) {
     pen.begin_map()
-    pen.key("configs")
-    pen.begin_list()
-    for config in summary.configs { pen.text(config.0) }
-    pen.end_list()
-    pen.key("rules_per_config")
-    pen.begin_map()
-    for config in summary.configs {
-        pen.key(config.0)
-        pen.count(config.1)
-    }
-    pen.end_map()
-    if summary.every_set_rules is .Some(rules) {
-        pen.key("every_set_rules")
-        pen.count(rules)
-    }
+    pen_named_count(mut pen, "rules", summary.rules)
     pen_named_count(mut pen, "settled_cell_glyphs", summary.settled_cells)
     pen_named_count(mut pen, "total_glyphs", summary.total_glyphs)
     if summary.built is .Some(built) { pen_named_count(mut pen, "gsub_rule_count", built.gsub_rule_count) }
@@ -647,8 +629,8 @@ pub fn write_chain_answer(answer: i32, ask: ChainAsk, ran: ChainRan) needs { ams
                 pen.count(emitted.kern_rules)
                 pen.key("texts")
                 write_answer_texts(answer, mut pen, emitted.answered)?
-                pen.key("contexts")
-                write_answer_texts(answer, mut pen, emitted.contexts)?
+                pen.key("context")
+                if emitted.context is .Some(context) { write_answer_text(answer, mut pen, context)? } else { pen.null() }
                 pen.end_map()
             },
         }
@@ -731,7 +713,7 @@ priv fn answer_chain(spec: str, request: str, mut timings: ChainTimings, answer:
     let ask = parse_chain_ask(text) catch { BuildError { message } => fail build_failure("$request: $message") }
     text = ""
     let sources = begin_chain_read(index, request, ask)?
-    for at in 0..ask.chain.tables.len() { sources.read_next(ask, at)? }
+    sources.read(ask)?
     let chained = run_chain_stages(index, mut ask, move sources, false, mut timings, started)?
     if chained is .Ran(ran) {
         timings.total(started)

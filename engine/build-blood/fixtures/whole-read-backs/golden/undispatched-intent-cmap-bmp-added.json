@@ -3,14 +3,14 @@
   "font": "target/test-scratch/readback/undispatched-intent-cmap-bmp-added/font.otf",
   "checked": {
     "gsub_budget": {
-      "gsub_bytes": 892,
+      "gsub_bytes": 998,
       "lookups": 12,
       "subtables": 15,
       "lookuplist_offset_headroom": 65419,
-      "subtable_offset_headroom": 65239,
+      "subtable_offset_headroom": 65203,
       "tightest_lookup_index": 9,
       "floor": 16384,
-      "largest_group_rule_bytes": 164,
+      "largest_group_rule_bytes": 656,
       "largest_group_lookup_index": 9,
       "largest_group_subtable_index": 1,
       "group_rule_bytes_ceiling": 49151
@@ -18,7 +18,7 @@
     "gsub_features": 5,
     "gsub_lookups_flag_checked": 12,
     "boundary_glyphs": {
-      "substituted_positions": 65,
+      "substituted_positions": 115,
       "uni200C": {
         "advance": 0,
         "inked": false
@@ -32,15 +32,15 @@
     "isolation": {
       "cmap_letters": 2,
       "copies": 2,
-      "positions_checked": 62
+      "positions_checked": 112
     },
     "marker_substitutions": 7,
     "plain_ligatures": 1,
     "zwnj_lock_members": 10,
-    "settle_rules": 28,
-    "settle_input_glyphs": 8,
-    "settle_font_rules": 28,
-    "settle_bucketed_rules": 28,
+    "settle_rules": 60,
+    "settle_input_glyphs": 20,
+    "settle_font_rules": 60,
+    "settle_bucketed_rules": 60,
     "settle_nested_lookups": 0,
     "settle_dispatched": false,
     "settle_subtable_formats": {

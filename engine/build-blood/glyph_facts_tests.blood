@@ -11,7 +11,7 @@ test "each glyph has its traits, its drawing and whether it is isolated" {
     let extras = no_extras()
     let dot = c.pool.intern("periodcentered")
     extras.namer_dots.push(NamedDrawing { name: dot, bitmap: [c.pool.intern("#")], y_offset: 3 })
-    let cells: Vec<Vec<ams_kernel.KernCell>> = [[c.cell("qsMay", "loop", "-", "x", []), c.cell("qsMay", "loop", "x", "-", []), c.cell("qsMay", "flat", "b", "-", []), c.cell("qsNo", "bare", "-", "-", [])]]
+    let cells: Vec<ams_kernel.KernCell> = [c.cell("qsMay", "loop", "-", "x", []), c.cell("qsMay", "loop", "x", "-", []), c.cell("qsMay", "flat", "b", "-", []), c.cell("qsNo", "bare", "-", "-", [])]
     let minted = mint_all(c.index, mut c.pool, extras, cells)?
     let own = "\"traits\": [\n    \"alt\",\n    \"half\"\n   ]\n  }"
     let bare = "{\n   \"isolated\": true\n  }"

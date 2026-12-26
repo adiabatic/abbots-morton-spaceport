@@ -9,9 +9,11 @@ priv const RIGHT_CELL: str = "CellId(rune='qsMay', stance='loop', entry='x-heigh
 /// What one test gives the gates, over the fixture.
 priv struct Gated {
     chain: Chain,
-    configs: Vec<str>,
     cited: Set<str>,
-    joins: Vec<ams_kernel.JoinTable>,
+    /// The join table.
+    joins: ams_kernel.JoinTable,
+    /// The reported configurations, `default` alone unless a test names others.
+    configs: Vec<str>,
     glyphs: Vec<ChainGlyph>,
     allow: Set<str>,
     kern_cells: Vec<ams_kernel.KernCell>,
@@ -20,7 +22,7 @@ priv struct Gated {
     cosmetic: Vec<ChainGlyph>,
 }
 
-priv fn gated(move c: Chain) -> Gated { Gated { chain: c, configs: [], cited: Set.new(), joins: [], glyphs: [], allow: Set.new(), kern_cells: [], member_values: [], extra_records: [], cosmetic: [] } }
+priv fn gated(move c: Chain) -> Gated { Gated { chain: c, cited: Set.new(), joins: no_joins(), configs: ["default"], glyphs: [], allow: Set.new(), kern_cells: [], member_values: [], extra_records: [], cosmetic: [] } }
 
 /// A glyph of a cell with these rows, its bottom row at the baseline, and these anchors.
 priv fn Gated.glyph(mut t: Gated, cell: ams_kernel.KernCell, name: str, rows: [str], entry: Option<(i64, i64)>, exit: Option<(i64, i64)>) -> ChainGlyph {
@@ -31,16 +33,13 @@ priv fn Gated.glyph(mut t: Gated, cell: ams_kernel.KernCell, name: str, rows: [s
     ChainGlyph { cell: cell.clone(), record }
 }
 
-/// Adds a table of join rows, each its two labels, its junction and its extension, separated by spaces.
-priv fn Gated.table(mut t: Gated, config: str, rows: [str]) {
-    let out: Vec<ams_kernel.JoinRow> = []
+/// Adds join rows that the combinations of `under` reach, each its two labels, its junction and its extension, separated by spaces. Bit n is combination n, and bit 0 is `default`'s.
+priv fn Gated.table(mut t: Gated, under: u32, rows: [str]) {
     for row in rows {
         let fields = row.split(" ")
         let extension = std.num.parse_i64(fields[3]) catch { std.Malformed { .. } => 0, std.Overflow { .. } => 0 }
-        out.push(ams_kernel.JoinRow { left: fields[0].clone(), right: fields[1].clone(), junction: fields[2].clone(), extension })
+        t.joins.rows.push(ams_kernel.JoinRow { left: fields[0].clone(), right: fields[1].clone(), junction: fields[2].clone(), extension, under })
     }
-    t.configs.push(config.clone())
-    t.joins.push(ams_kernel.JoinTable { config: config.clone(), rows: out })
 }
 
 priv fn Gated.bless(mut t: Gated, signatures: [str]) {
@@ -50,8 +49,9 @@ priv fn Gated.bless(mut t: Gated, signatures: [str]) {
 
 priv fn Gated.run(mut t: Gated) -> DefectReport fails { BuildError } {
     let pool = t.chain.pool.clone()
+    let combinations = config_combinations(t.joins, t.configs)?
     let inputs = GateInputs {
-        index: t.chain.index, configs: t.configs, cited: t.cited, joins: t.joins, glyphs: t.glyphs, allow: t.allow, kern_cells: t.kern_cells, member_values: t.member_values, extra_records: t.extra_records,
+        index: t.chain.index, configs: t.configs, combinations, cited: t.cited, joins: t.joins, glyphs: t.glyphs, allow: t.allow, kern_cells: t.kern_cells, member_values: t.member_values, extra_records: t.extra_records,
         cosmetic: t.cosmetic,
     }
     run_gates(inputs, mut pool)?
@@ -75,7 +75,7 @@ priv fn three_glyphs() -> Gated {
 
 test "each gate reports its findings in order" {
     let t = three_glyphs()
-    t.table("default", ["$LEFT $RIGHT x-height 1", "$RIGHT $LEFT break 0", "#EDGE $LEFT break 0"])
+    t.table(1, ["$LEFT $RIGHT x-height 1", "$RIGHT $LEFT break 0", "#EDGE $LEFT break 0"])
     t.bless(["contact:$LEFT:$RIGHT:y0"])
     t.member_values = [MemberValue { left: 1, right: 0, by: -2 }, MemberValue { left: 2, right: 1, by: -3 }]
     let report = t.run()?
@@ -92,7 +92,7 @@ test "each gate reports its findings in order" {
     ]
     assert defect_lines(report.blessed) == ["E-CONTACT contact:$LEFT:$RIGHT:y0: $LEFT + $RIGHT: off-anchor ink contact at y=0 (junction is y=5)"]
     assert told.flags.is_empty() && told.unmatched_allows.is_empty() && told.unused_records == ["unit-fixture.yaml:unlocks[0]", "unit-fixture.yaml:unlocks[0]", "unit-fixture.yaml:unlocks[0]"]
-    assert told.notes == ["gates ran over 3 glyphs and 1 configurations; 7 errors, 0 flags, 1 blessed"]
+    assert told.notes == ["gates ran over 3 glyphs and 1 configurations and the table for every combination of the stylistic sets; 7 errors, 0 flags, 1 blessed"]
 }
 
 /// The contact findings' signatures, or their whole lines.
@@ -102,7 +102,33 @@ priv fn contacts(defects: Vec<Defect>, whole_lines: bool) -> Vec<str> {
     out
 }
 
-test "a finding that only the table for every set has says whether a text holds its row" {
+test "the gates walk each reported configuration's rows in the order of the configurations, by the combination of the table's sets each names" {
+    let t = three_glyphs()
+    let flat = "qsMay.flat.en-y0"
+    t.member_values = [MemberValue { left: 1, right: 0, by: -2 }, MemberValue { left: 2, right: 1, by: -3 }]
+    let one = "$LEFT $RIGHT x-height 0"
+    let two = "$RIGHT $LEFT break 0"
+    let three = "$flat $RIGHT break 0"
+    t.table(1, [one.clone(), two.clone(), three.clone()])
+    let known = contacts(t.run()?.errors, false)
+    // Two findings for the first row, one for each of the others.
+    assert known.len() == 4
+    // The sets in the order the kernel numbers them by, which is not sorted: ss05 is bit 3 and ss07 bit 2, so `ss05` is combination 8 and `ss03+ss05` combination 9.
+    t.joins.sets = ["ss03", "ss04", "ss07", "ss05"]
+    t.configs = ["default", "ss03", "ss05", "ss03+ss05"]
+    t.joins.rows = []
+    t.table(1u32 << 4, [three])
+    t.table(1u32 << 9, [two.clone()])
+    t.table(1u32 << 8, [two])
+    t.table(1, [one])
+    let report = t.run()?
+    assert contacts(report.errors, false) == known
+    let lines = contacts(report.errors, true)
+    assert !lines[0].contains("(in ") && !lines[1].contains("(in ") && !lines[2].contains("(in ") && lines[3].contains("(in ")
+    assert report.notes[0].starts_with("gates ran over 3 glyphs and 4 configurations and the table for every combination of the stylistic sets; ")
+}
+
+test "a finding over a row that no reported configuration reaches says whether a text holds the row" {
     let t = gated(move chain())
     let no = t.chain.cell("qsNo", "bare", "-", "x", [])
     let may = t.chain.cell("qsMay", "loop", "x", "-", [])
@@ -111,12 +137,12 @@ test "a finding that only the table for every set has says whether a text holds 
     t.kern_cells = [no, may]
     t.member_values = [MemberValue { left: 0, right: 1, by: -2 }]
     let rows: Vec<str> = ["qsNo.bare.ex-y5 $RIGHT x-height 0", "qsNo.bare.ex-y5 $RIGHT break 0"]
-    t.table("default", rows)
+    t.table(1, rows)
     let known = contacts(t.run()?.errors, true)
     assert !known.is_empty() && !known[0].contains("(in ")
-    t.table(ams_kernel.EVERY_SET, rows)
+    t.table(2, rows)
     assert contacts(t.run()?.errors, true) == known
-    t.joins[0].rows = []
+    t.joins.rows = [t.joins.rows[2].clone(), t.joins.rows[3].clone()]
     let report = t.run()?
     assert report.notes[0].starts_with("gates ran over 2 glyphs and 1 configurations and the table for every combination of the stylistic sets; ")
     let marked: Vec<str> = []
@@ -236,7 +262,7 @@ test "a gap is read at the join's height, and a cited record is not unused" {
     let t = three_glyphs()
     t.glyphs[0].record.exit = .Some((4, 5))
     t.cited.insert("unit-fixture.yaml:unlocks[0]")
-    t.table("default", ["$LEFT $RIGHT x-height 0", "$RIGHT $LEFT x-height 0"])
+    t.table(1, ["$LEFT $RIGHT x-height 0", "$RIGHT $LEFT x-height 0"])
     let report = t.run()?
     let told: Vec<str> = []
     for defect in report.errors { if defect.code == "E-UNREALIZED" || defect.signature.starts_with("anchor:$LEFT") { told.push("${defect.signature}: ${defect.message}") } }
@@ -258,7 +284,7 @@ priv fn sized(dangle: str, bar: str, exit: i64, allow: [str]) -> (Vec<str>, Vec<
     left.record.safety_checks = [(side, t.chain.pool.intern("x-height"))]
     t.glyphs.push(left)
     t.glyphs.push(t.glyph(two, "r", ["#", "#"], .Some((0, 0)), .None))
-    t.table("default", ["l r baseline 0"])
+    t.table(1, ["l r baseline 0"])
     t.bless(allow)
     let report = t.run() catch { BuildError { .. } => { return ([], []) } }
     let errors: Vec<str> = []
@@ -284,7 +310,7 @@ test "a blessed fault is asked about again when its size changes" {
 test "an extension short of every band is an error and one past them a flag" {
     let t = three_glyphs()
     t.chain.index = ams_kernel.index_of_dump(chain_dump(chain_bands(), "baseline"))
-    t.table("default", ["$LEFT $RIGHT x-height 1", "$LEFT $RIGHT x-height 3", "$LEFT $RIGHT x-height 5"])
+    t.table(1, ["$LEFT $RIGHT x-height 1", "$LEFT $RIGHT x-height 3", "$LEFT $RIGHT x-height 5"])
     let report = t.run()?
     let told: Vec<str> = []
     for defect in report.errors { if defect.code == "E-EXTENSION-BAND" { told.push(defect.message.clone()) } }
@@ -304,7 +330,7 @@ test "a coverage-only entry at an undeclared height is refused" {
 test "an extend record with no band allows its own length alone" {
     let t = three_glyphs()
     t.chain.index = ams_kernel.index_of_dump(chain_dump("[${ams_kernel.record_json([("exit", "\"x-height\""), ("by", "2")])}]", "baseline"))
-    t.table("default", ["$LEFT $RIGHT x-height 1", "$LEFT $RIGHT x-height 2", "$LEFT $RIGHT x-height 3"])
+    t.table(1, ["$LEFT $RIGHT x-height 1", "$LEFT $RIGHT x-height 2", "$LEFT $RIGHT x-height 3"])
     let report = t.run()?
     let told: Vec<str> = []
     for defect in report.errors { if defect.code == "E-EXTENSION-BAND" { told.push(defect.signature.clone()) } }
@@ -358,7 +384,7 @@ test "each row that touches off the junction is a finding of its own" {
     let two = t.chain.cell("qsMay", "loop", "b", "-", [])
     t.glyphs.push(t.glyph(one, "l", ["#", "#", "#"], .None, .Some((1, 0))))
     t.glyphs.push(t.glyph(two, "r", ["#", "#", "#"], .Some((0, 0)), .None))
-    t.table("default", ["l r baseline 0"])
+    t.table(1, ["l r baseline 0"])
     t.bless(["contact:l:r:y1"])
     let report = t.run()?
     assert contacts(report.errors, false) == ["contact:l:r:y2"] && contacts(report.blessed, false) == ["contact:l:r:y1"]
@@ -432,7 +458,7 @@ test "a kerned break of a cell that is not settled reads the kern stage's record
 priv fn kern_told(left: [str], right: [str], advance: Option<i64>, by: i64) -> Vec<str> {
     let t = two_bars(left, right)
     t.glyphs[0].record.advance_width = advance
-    t.table("default", ["may no break 0"])
+    t.table(1, ["may no break 0"])
     if by != 0 { t.member_values.push(MemberValue { left: 0, right: 1, by }) }
     let report = t.run() catch { BuildError { message } => { return [message.clone()] } }
     contacts(report.errors, true)
@@ -510,7 +536,7 @@ test "a bless of a kerned break's contact holds one kern and one size" {
         (-4i64, "contact:may:no:past:px6:kern-4", ["contact:may:no:past:px5:kern-4", "contact:may:no:past:px6:kern-5"]),
     ] {
         let t = two_bars(["#", "#", "#"], ["#", "#", "#"])
-        t.table("default", ["may no break 0"])
+        t.table(1, ["may no break 0"])
         t.member_values.push(MemberValue { left: 0, right: 1, by })
         t.bless([found.clone()])
         let blessed = t.run()?

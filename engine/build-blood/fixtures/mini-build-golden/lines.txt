@@ -8,10 +8,10 @@
 [t] compile_font *s
 [t] glyph_chain_total *s
 [t] glyph_chain *s facing_pairs=306 kern_rules=0 rss_gb=*
-[warn] no window uses these (unused_records in pipeline_summary.json): glyph_data/runes/qsIt.yaml:stances.sole.surface.unlocks[0], glyph_data/runes/qsUtter.yaml:policy.prefer[5], qsMay.grounded-loop.entries.x-height.scope, qsMay.loop.entries.x-height.scope, qsOy.sole.entries.x-height.scope, qsPea.full.entries.x-height.scope, qsPea.half.entries.x-height.scope, qsPea.half.exits.x-height.scope, and 4 more
+[warn] no window uses these (unused_records in pipeline_summary.json): glyph_data/runes/qsUtter.yaml:policy.prefer[5], qsMay.grounded-loop.entries.x-height.scope, qsMay.loop.entries.x-height.scope, qsOy.sole.entries.x-height.scope, qsPea.full.entries.x-height.scope, qsPea.half.entries.x-height.scope, qsPea.half.exits.x-height.scope, qsPea.half.exits.y6.scope, and 3 more
 [phase] font_intent
 [t] font_intent *s
 [phase] readback
-[t] readback *s commit=95521363 settle_format2=92 settle_format3=0 subtable_offset_headroom=63785 gsub_lookups=37 settle_rules=576 largest_group_rule_bytes=1224 rss_gb=*
+[t] readback *s commit=95521363 settle_format2=89 settle_format3=0 subtable_offset_headroom=63673 gsub_lookups=37 settle_rules=770 largest_group_rule_bytes=1520 rss_gb=*
 [phase] kern_inventory
 [t] kern_inventory *s facing_pairs=306 texts=423 settled=2280 context=119 letters=44 manual=3 zwnj=140 rss_gb=*

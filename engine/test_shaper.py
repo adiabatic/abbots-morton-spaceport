@@ -153,7 +153,7 @@ def test_the_facts_font_half_of_every_checked_in_font_is_what_fonttools_reads(tm
     for index, font in enumerate(fonts):
         output = tmp_path / f"facts-{index}.json"
         try:
-            sweep_facts_exec.sweep_facts(output, font, spec, tmp_path, (), "font-half", None)
+            sweep_facts_exec.sweep_facts(output, font, spec, None, "font-half", None)
         except sweep_facts_exec.SweepFactsRunError as error:
             label = font.relative_to(REPO_ROOT).as_posix() if font.is_relative_to(REPO_ROOT) else font.name
             refused[label] = str(error).removeprefix(f"{font}: ")

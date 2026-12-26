@@ -1,6 +1,6 @@
 // What a table build keeps of a configuration's window rows, and the files it is kept in.
 //
-// For the output `windows-<config>.tsv.gz` a directory holds the head `<output>.head`, a JSON document that names every part with its size and SHA-256 on disk, its rows and their unpacked bytes; the base `<output>.<generation>.base`, a whole payload; the segments `<output>.<generation>.<n>.delta`, each a header line and the rows that differ from the parts before it; and the head file `windows-<config>.head.json.gz`, the payload's head line, whose name, size and SHA-256 the head records among its stamps. All but the head are gzip files.
+// For the output `windows-<table>.tsv.gz` a directory holds the head `<output>.head`, a JSON document that names every part with its size and SHA-256 on disk, its rows and their unpacked bytes; the base `<output>.<generation>.base`, a whole payload; the segments `<output>.<generation>.<n>.delta`, each a header line and the rows that differ from the parts before it; and the head file `windows-<table>.head.json.gz`, the payload's head line, whose name, size and SHA-256 the head records among its stamps. All but the head are gzip files.
 //
 // Every file is made under a staging name with `O_EXCL` and renamed to its own, so a reader finds each file whole and a stopped writer leaves only staging files, or parts that no head lists, for the next one to delete. Nothing is synced to the disk first: what holds, holds against a stopped process and not against a loss of power. The order of a pass and what each of its steps may leave is `windows_route.blood`'s.
 //
@@ -762,7 +762,7 @@ pub fn strip_header(mut reader: GzipPartReader, head: Head, number: u64) needs {
     let name = head.part(number).name.clone()
     if number == 0 {
         let (marked, columns) = read_payload_header(mut reader) catch { BuildError { message } => fail PartsError { fault: .Io, message: "$name: $message" } }
-        if !marked { fail value_fault("$name: not a ams-windows/3 enumeration") }
+        if !marked { fail value_fault("$name: not a ams-windows/4 enumeration") }
         if !std.bytes.eq(columns, std.bytes.of_str(WINDOWS_COLUMN_LINE)) { fail value_fault("$name: window columns are not ${repr_text_tuple(WINDOWS_COLUMN_LINE.trim().split("\t"))}") }
         return
     }

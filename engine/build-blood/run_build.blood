@@ -1,58 +1,55 @@
-// `ams-build run`: one whole build, from its request to its summaries, in one process: the ligature outgoing check ([`check_outgoing`]); the tables, made or reused ([`build_telling`]); and then two branches beside each other, the checks of the tables alone ([`TableGates.run`]) and everything that makes the font and reads it back ([`after_phases`]). The kernel's subcommands are processes of their own; the font is made in this one, and the shipped order goes from one branch to the other in memory.
+// `ams-build run`: one whole build, from its request to its summaries, in one process: the ligature outgoing check ([`check_outgoing`]); the table `every-set`, made or reused ([`build_telling`]); and then two branches beside each other, the checks of the tables alone ([`TableGates.run`]) and everything that makes the font and reads it back ([`after_phases`]). The kernel's subcommands are processes of their own; the font is made in this one, and the shipped order goes from one branch to the other in memory.
 //
 // **The request.** `ams-build run <request>` reads one JSON object at a path that may be a pipe the caller hands the binary (`/dev/fd/<number>`), holding exactly these fields, no object in it holding a key twice:
 //
 // - `outgoing`: the request of `ams-build ligature-outgoing`, or null for a run that leaves the check to its caller.
-// - `tables`: the request of `ams-build build-tables`, with a stamp and every settlement configuration.
+// - `tables`: the request of `ams-build build-tables`, with a stamp.
 // - `gates`: the request of `ams-build table-gates`, its `shipped` null.
 // - `after_tables`: the request of `ams-build after-tables`, its `ship` null, whose emission answers the shipped order and its contexts all the same.
 // - `seconds`: `{"chain"}`, how long the glyph chain may take once every head is committed. The other limits are the sections' own.
 //
-// A run makes and ships the table `every-set`, the one for every combination of the stylistic sets, when all three sections ask for it: `tables.every_set` and `gates.every_set` are true, and `after_tables.chain` lists it last among its `tables` and names it as `emit.ships`. A request that asks for it in some of them alone is refused, so no table ships that was not built and checked, and none is built for nothing. The outgoing check asks nothing of it.
-//
-// What the sections say twice must agree ([`parse_run_request`]): the kernel, its relink lock, the dump, the directory, the configurations and their order, the stamp and the waits' limits. The outgoing check is asked for every configuration the run builds tables for, whatever else it is asked for. The glyph chain's section names every file a build has, each at its own name in the directory ([`RUN_OUTPUTS`]). The widths, the limits, the keys and the stamps are the caller's to derive, and so is this process's environment.
+// What the sections say twice must agree ([`parse_run_request`]): the kernel, its relink lock, the dump, the directory, the stamp and the waits' limits; the glyph chain reads the table the run builds; and the outgoing check is asked for every configuration the glyph chain reports, whatever else it is asked for. The glyph chain's section names every file a build has, each at its own name in the directory ([`RUN_OUTPUTS`]). The widths, the limits, the keys and the stamps are the caller's to derive, and so is this process's environment.
 //
 // Every file the run writes is a file of its own. That is checked before the outgoing check starts, which writes lines and whose kernel may create the relink lock, where the directory is there by then, and again once it has passed and the directory is made, before the run writes any file: each section's own check runs ([`own_run_files`], [`own_gate_outputs`], [`distinct_files`]), and between the sections nothing but the tables that the run reads lies in the directory, and what stands at an output's name there is a regular file with no other name, no link ([`own_directory`]).
 //
 // **The run.**
 //
 // 1. The outgoing check. One that finds something ends the run with nothing under the directory changed.
-// 2. The tables, on the calling task, as `table_build.blood` says.
-// 3. Once every table is made and held to its head line, both branches start, beside the commits of the heads:
-//    - **The gates.** The replay and then the witnesses read the settlement tables, and the certificates and imports out of the head lines in memory, so they wait for no head. The walks start once the glyph chain hands the shipped order over, by which time every head they read is in place.
-//    - **The glyph chain.** It starts with the first head that is committed and reads each configuration's tables once that one's head is, so its reading overlaps the commits.
+// 2. The table, on the calling task, as `table_build.blood` says.
+// 3. Once the table is made and held to its head line, both branches start, beside the commit of the head:
+//    - **The gates.** The replay and then the witnesses read the settlement table, and the certificates out of the head line in memory, so they wait for no head. The set-table check starts once the head is committed, beside them. The walk starts once the glyph chain hands the shipped order over, by which time the head it reads is in place.
+//    - **The glyph chain.** It starts once the head is committed.
 // 4. Once all of it has ended with nothing red, `pipeline_summary.json`, the run's last change. So the file is this run's only when every stage passed.
 //
-// **The first red.** A run may go red in several places at once. The one it tells is the first in this order, whichever happened first: `outgoing`, `tables`, `packing` (a head that could not be committed), `replay`, `witnesses`, `shipped_order`, `glyph_chain`.
+// **The first red.** A run may go red in several places at once. The one it tells is the first in this order, whichever happened first: `outgoing`, `tables`, `packing` (a head that could not be committed), `replay`, `witnesses`, `set_table`, `shipped_order`, `glyph_chain`.
 //
-// The outgoing check's and the tables' come before either branch starts. The packing's gives up both branches: their kernels are killed ([`RunWatch.end`]), and the glyph chain ends at its next step. The red of any stage after it gives up nothing but what its own branch had still to do: after a red replay no witness is asked for, and the walks and the glyph chain go on to their ends, so the font, the kern files, the inventory and read-back's report are those of the tables that went red. A glyph chain that ends before it hands the shipped order over leaves no walk to run.
+// The outgoing check's and the tables' come before either branch starts. The packing's gives up both branches: their kernels are killed and the set-table check stopped ([`RunWatch.end`]), and the glyph chain ends at its next step. The red of any stage after it gives up nothing but what its own branch had still to do: after a red replay no witness is asked for, and the set-table check, the walk and the glyph chain go on to their ends, so the font, the kern files, the inventory and read-back's report are those of the table that went red. A glyph chain that ends before it hands the shipped order over leaves no walk to run.
 //
-// **What a run that does not pass leaves.** Each file is whole, the old one or the new. Settlement and join tables may be new ones beside earlier heads, and no table-reuse record is left to call them the ones of any head. The run removes `pipeline_summary.json`, `readback_summary.json`, `witness_summary.json` and `emitted_order_summary.json`, in that order, when it did not itself write or keep them ([`RunWatch.withdraw`]), so none of an earlier build's is there to be read as this one's. `replay_summary.json` stays, since the next replay is narrowed from it, and so does every file that claims nothing. The heads take this run's stamp before the font is made, so a run that commits them and makes no font would leave an earlier build's font under them: such a run removes `kern-classes.json` as well, without which the sweeps of the font refuse to run.
+// **What a run that does not pass leaves.** Each file is whole, the old one or the new. The settlement and join table may be new ones beside an earlier head, and no table-reuse record is left to call them the ones of any head. The run removes `pipeline_summary.json`, `readback_summary.json`, `witness_summary.json` and `emitted_order_summary.json`, in that order, when it did not itself write or keep them ([`RunWatch.withdraw`]), so none of an earlier build's is there to be read as this one's. `replay_summary.json` stays, since the next replay is narrowed from it, and so does every file that claims nothing. The head takes this run's stamp before the font is made, so a run that commits it and makes no font would leave an earlier build's font under them: such a run removes `kern-classes.json` as well, without which the sweeps of the font refuse to run.
 //
-// A run killed outright, and one that a fault of this program's own ends, a trap anywhere in the process, has no answer and removes nothing. So these files are out of the way before the run changes anything they tell of: the four summaries from the start, and `kern-classes.json` from before the first head until the fonts are the run's. Each has its name with `.earlier` after it, which nothing reads, until the run replaces it ([`RunWatch.parting`]). Such a run leaves the earlier font under this run's heads, with nothing beside it that a pass over a finished build would take for this one's. Its kernels go on until they next write to a pipe of the run's or come to their end, and hold the caller's lock on the directory until then ([`handed_files`]), so no other build starts beside them.
+// A run killed outright, and one that a fault of this program's own ends, a trap anywhere in the process, has no answer and removes nothing. So these files are out of the way before the run changes anything they tell of: the four summaries from the start, and `kern-classes.json` from before the head until the fonts are the run's. Each has its name with `.earlier` after it, which nothing reads, until the run replaces it ([`RunWatch.parting`]). Such a run leaves the earlier font under this run's head, with nothing beside it that a pass over a finished build would take for this one's. Its kernels go on until they next write to a pipe of the run's or come to their end, and hold the caller's lock on the directory until then ([`handed_files`]), so no other build starts beside them.
 //
-// **Stops.** A stop signal ends everything at once: every kernel is killed and reaped, no head is committed after it, the glyph chain ends at its next step, and the run exits with 128 and the signal's number (`run_watch.blood`). It comes too late only once the run has nothing left to change but its last file. A run still held up when the grace has passed ends all the same, its withdrawals tried first ([`RunWatch.parting`]), and so does one whose glyph chain is past its limit or one of whose kernels does not die ([`RunWatch.abandon`]).
+// **Stops.** A stop signal ends everything at once: every kernel is killed and reaped, the set-table check stops, no head is committed after it, the glyph chain ends at its next step, and the run exits with 128 and the signal's number (`run_watch.blood`). It comes too late only once the run has nothing left to change but its last file. A run still held up when the grace has passed ends all the same, its withdrawals tried first ([`RunWatch.parting`]), and so does one whose glyph chain is past its limit or one of whose kernels does not die ([`RunWatch.abandon`]).
 //
-// **The lines.** On standard error, each written whole as it happens, whichever branch it comes from: `[phase] ligature_outgoing` and its `[t]`, `[phase] build_tables_total`, every line of a table build, `[t] build_tables_total` with this process's resident peak once the tables are checked, and then the gates' lines and the glyph chain's among the commits'. `[t] glyph_chain` counts from the first head's commit, its wait for the others included.
+// **The lines.** On standard error, each written whole as it happens, whichever branch it comes from: `[phase] ligature_outgoing` and its `[t]`, `[phase] build_tables_total`, every line of a table build, `[t] build_tables_total` with this process's resident peak once the table is checked, and then the gates' lines and the glyph chain's around the commit's. `[t] glyph_chain` counts from the head's commit.
 //
-// **The answer.** One line of compact JSON on standard output, `{"format": "ams-run-build/1", …}`:
+// **The answer.** One line of compact JSON on standard output, `{"format": "ams-run-build/2", …}`:
 //
 // - `red`: null for a run that passed, else the first red, `{"stage", "class", "bucket", "message", "issues"}`: the stage, by the names above; the exception `run_build` raises for a finding, or null for a stage that did not run to its end; an outgoing finding's bucket, or null; the message; and a `KernError`'s issues as `[code, message]` pairs, or null.
 // - `stages`: what each stage came to, an object of the names above in that order, each `"passed"`, `"refused"` for a finding, `"failed"` for one that was started and did not come to its end, one the run gave up included, or `"not run"`. `red`'s own is refused or failed, and a run with no red passed every stage it was asked for ([`RunAnswer.hold_to_its_stages`]). The outgoing check is not run where `outgoing` in the request is null.
 // - `replaced`: whether the run came as far as changing anything under the directory.
 // - `summary`: the object `pipeline_summary.json` holds, null on a red.
-// - `ships`: `"every-set"`, there only when the run passed and the font's rules are that table's.
 // - `outgoing`: null, or `{"mappings", "windows"}`, each null on a finding.
-// - `tables`: null, or `{"reused", "why", "configs"}` as a table build's answer gives them, null when the tables or a commit failed.
+// - `tables`: null, or `{"reused", "why", "table"}` as a table build's answer gives them, null when the table or its commit failed.
 // - `lines`: the lines for the build's check line: the kernel's `[t]` lines and `[t] kernel_build_tables`, and `[t] readback`, as far as the run came.
 // - `phases`: the glyph chain's that ended, in order, each `{"name", "milliseconds", "resident", "footprint"}`, the peaks this process's at its end.
-// - `peaks`: `{"outgoing", "tables", "replay", "witnesses", "walks", "driver"}`: each kernel's `{"resident", "footprint"}` in bytes, null for one that did not run to its end, the replay's with `walks`, how many configurations it walked at once, before them, `combinations` in the same form after it, there only when `every-set` was asked for and its replay of the combinations ran and found nothing, and `walks` an object of each table's whose walk ended clean; and this process's.
+// - `peaks`: `{"outgoing", "tables", "replay", "witnesses", "walk", "driver"}`: each kernel's `{"resident", "footprint"}` in bytes, null for one that did not run to its end or, for the replay and the walk, found something, the replay's with `walks`, how many combinations it walked at once, before them; and this process's, which holds the set-table check.
 // - `pending`: the record to settle once the caller's own gates have passed, or null, always so on a red.
 //
 // **Errors.** A red exits 0, with `red` in the answer. A usage mistake exits 2 with the usage. A request that is not what this describes, a file that is not the run's own, and an answer that is not taken exit 1 with `ams-build: ` and a message on standard error and nothing on standard output, and a stop as **Stops** says. The one thing an exit other than 0 may leave on standard output is the beginning of an answer whose reader stopped taking it, with no newline at its end. A run whose answer is not taken within the grace leaves the files it wrote.
 namespace ams_build
 
-priv const RUN_ANSWER_FORMAT: str = "ams-run-build/1"
+priv const RUN_ANSWER_FORMAT: str = "ams-run-build/2"
 priv const READBACK_SUMMARY: str = "readback_summary.json"
 priv const PIPELINE_SUMMARY: str = "pipeline_summary.json"
 /// The kern assignment the font is made with, which the sweeps of the font refuse to run without.
@@ -64,9 +61,9 @@ priv const CHAIN_GIVEN_UP: str = "the run gave the glyph chain up"
 
 /// A part of a run, in the order their reds are told in.
 @derive(Copy, Eq)
-pub enum RunPart { Outgoing, Tables, Packing, Replay, Witnesses, ShippedOrder, GlyphChain }
+pub enum RunPart { Outgoing, Tables, Packing, Replay, Witnesses, SetTable, ShippedOrder, GlyphChain }
 
-priv const RUN_PARTS: [RunPart; 7] = [.Outgoing, .Tables, .Packing, .Replay, .Witnesses, .ShippedOrder, .GlyphChain]
+priv const RUN_PARTS: [RunPart; 8] = [.Outgoing, .Tables, .Packing, .Replay, .Witnesses, .SetTable, .ShippedOrder, .GlyphChain]
 
 pub fn RunPart.place(part: RunPart) -> u64 {
     match part {
@@ -75,8 +72,9 @@ pub fn RunPart.place(part: RunPart) -> u64 {
         .Packing => 2,
         .Replay => 3,
         .Witnesses => 4,
-        .ShippedOrder => 5,
-        .GlyphChain => 6,
+        .SetTable => 5,
+        .ShippedOrder => 6,
+        .GlyphChain => 7,
     }
 }
 
@@ -87,6 +85,7 @@ pub fn RunPart.name(part: RunPart) -> str {
         .Packing => "packing",
         .Replay => "replay",
         .Witnesses => "witnesses",
+        .SetTable => "set_table",
         .ShippedOrder => "shipped_order",
         .GlyphChain => "glyph_chain",
     }
@@ -263,10 +262,6 @@ pub fn RunAnswer.text(answer: RunAnswer) -> str needs { ams_sweep.Posix, std.sys
     pen.key("summary")
     if answer.made is .Some(made) {
         made.summary.pen(mut pen)
-        if made.ships_every_set {
-            pen.key("ships")
-            pen.text(ams_kernel.EVERY_SET)
-        }
     } else {
         pen.null()
     }
@@ -290,8 +285,8 @@ pub fn RunAnswer.text(answer: RunAnswer) -> str needs { ams_sweep.Posix, std.sys
         pen.bool(built.reused)
         pen.key("why")
         pen.opt_text(built.why)
-        pen.key("configs")
-        built.push_configs(mut pen)
+        pen.key("table")
+        built.push_table(mut pen)
         pen.end_map()
     } else {
         pen.null()
@@ -319,16 +314,11 @@ pub fn RunAnswer.text(answer: RunAnswer) -> str needs { ams_sweep.Posix, std.sys
     push_opt_peaks(mut pen, answer.outgoing_peaks)
     pen.key("tables")
     push_opt_peaks(mut pen, answer.tables_peaks)
-    answer.gates.push_replays(mut pen)
+    answer.gates.push_replay(mut pen)
     pen.key("witnesses")
     push_opt_peaks(mut pen, answer.gates.witnesses)
-    pen.key("walks")
-    pen.begin_map()
-    for walk in answer.gates.walks {
-        pen.key(walk.config)
-        walk.peaks.push(mut pen)
-    }
-    pen.end_map()
+    pen.key("walk")
+    push_opt_peaks(mut pen, answer.gates.walk)
     pen.key("driver")
     RunPeaks.own().push(mut pen)
     pen.end_map()
@@ -343,9 +333,11 @@ pub fn RunAnswer.text(answer: RunAnswer) -> str needs { ams_sweep.Posix, std.sys
     pen.take()
 }
 
-/// How far the commits are, for the glyph chain that waits for them, and what the chain hands back.
+/// How far the commit is, for the glyph chain and the set-table check that wait for it, and what the chain hands back.
 pub struct ChainState {
-    committed: Vec<str>,
+    committed: bool,
+    /// Whether the set-table check has been told that the commit landed or never will.
+    told: bool,
     /// No head is committed from here on.
     ended: bool,
     /// The run has given the glyph chain up.
@@ -356,17 +348,19 @@ pub struct ChainState {
     readback: Option<str>,
 }
 
-/// The gates' request, and what they read of each table's head line.
+/// The gates' request, and what they read of the head line.
 pub struct GatesStart {
     request: GatesRequest,
-    tables: Vec<GateTable>,
+    table: GateTable,
 }
 
 /// What the run and its two branches share. Whoever makes one releases it.
 pub struct RunLinks {
     chain: std.sync.Shared<Mutex<ChainState>>,
-    /// Holds something for each change of the commits', which wakes the glyph chain. It is the only one that waits here.
+    /// Holds something for each change of the commit's, which wakes the glyph chain.
     moved: std.sync.Channel<bool>,
+    /// Is told once the commit has landed or never will, which wakes the set-table check.
+    landed: std.sync.Channel<bool>,
     /// What the gates start with, once the tables are checked, and closed when they never will be.
     checked: std.sync.Channel<GatesStart>,
     /// What the glyph chain starts with, as the gates do.
@@ -376,14 +370,17 @@ pub struct RunLinks {
 }
 
 pub fn RunLinks.new() -> RunLinks {
-    let state = ChainState { committed: [], ended: false, given_up: false, last: .None, readback: .None }
-    RunLinks { chain: std.sync.Shared.new_mutex(state), moved: std.sync.Channel.unbounded(), checked: std.sync.Channel.unbounded(), begins: std.sync.Channel.unbounded(), shipped: std.sync.Channel.unbounded() }
+    let state = ChainState { committed: false, told: false, ended: false, given_up: false, last: .None, readback: .None }
+    RunLinks {
+        chain: std.sync.Shared.new_mutex(state), moved: std.sync.Channel.unbounded(), landed: std.sync.Channel.unbounded(), checked: std.sync.Channel.unbounded(), begins: std.sync.Channel.unbounded(), shipped: std.sync.Channel.unbounded(),
+    }
 }
 
 pub fn RunLinks.release(move links: RunLinks) {
-    let RunLinks { chain, moved, checked, begins, shipped } = links
+    let RunLinks { chain, moved, landed, checked, begins, shipped } = links
     std.sync.Shared.release_mutex(move chain)
     std.sync.Channel.release(move moved)
+    std.sync.Channel.release(move landed)
     std.sync.Channel.release(move checked)
     std.sync.Channel.release(move begins)
     std.sync.Channel.release(move shipped)
@@ -391,20 +388,35 @@ pub fn RunLinks.release(move links: RunLinks) {
 
 pub fn RunLinks.wake(links: RunLinks) { let _ = links.moved.send(true) }
 
-pub fn RunLinks.committed(links: RunLinks, config: str) {
-    links.chain.with_mutex { mut state => state.committed.push(config.clone()) }
+pub fn RunLinks.committed(links: RunLinks) {
+    links.chain.with_mutex { mut state => state.committed = true }
     links.wake()
+    links.tell_landed()
 }
 
-/// Tells the glyph chain that no head is committed from here on.
+/// Tells the glyph chain and the set-table check that no head is committed from here on.
 pub fn RunLinks.commits_ended(links: RunLinks) {
     links.chain.with_mutex { mut state => state.ended = true }
     links.wake()
+    links.tell_landed()
 }
 
 pub fn RunLinks.give_up(links: RunLinks) {
     links.chain.with_mutex { mut state => state.given_up = true }
     links.wake()
+    links.tell_landed()
+}
+
+/// Wakes the set-table check, once.
+priv fn RunLinks.tell_landed(links: RunLinks) {
+    let first = links.chain.with_mutex { mut state => !std.mem.replace(mut state.told, true) }
+    if first { std.sync.Channel.close(links.landed) }
+}
+
+/// Waits until the head is committed or never will be, and answers whether it is.
+pub fn RunLinks.landed(links: RunLinks) -> bool {
+    let _ = try links.landed.recv()
+    links.chain.with_mutex { mut state => state.committed && !state.given_up }
 }
 
 /// Refuses to go on with the glyph chain once the run has given it up, been stopped or come to its end.
@@ -413,21 +425,21 @@ pub fn RunLinks.go_on(links: RunLinks, watch: RunWatch) fails { BuildError } {
     if given_up || (try watch.check()).is_err() || watch.is_over() { fail build_failure(CHAIN_GIVEN_UP) }
 }
 
-/// Waits until a configuration's head is committed. The commits end by themselves, so the wait does.
-pub fn RunLinks.ready(links: RunLinks, watch: RunWatch, config: str) fails { BuildError } {
+/// Waits until the head is committed. The commit ends by itself, so the wait does.
+pub fn RunLinks.ready(links: RunLinks, watch: RunWatch) fails { BuildError } {
     loop {
-        let (committed, ended) = links.chain.with_mutex { mut state => (state.committed.contains(config), state.ended) }
+        let (committed, ended) = links.chain.with_mutex { mut state => (state.committed, state.ended) }
         links.go_on(watch)?
         if committed { return }
-        if ended { fail build_failure("$config's windows head was never committed") }
+        if ended { fail build_failure("the windows head was never committed") }
         let _ = try links.moved.recv()
     }
 }
 
-/// The host of the glyph chain in a run: it reads a configuration's tables once their head is committed, writes only while the run goes on, puts each file in place by a rename, and leaves `pipeline_summary.json` to the run.
+/// The host of the glyph chain in a run: it reads the table once its head is committed, writes only while the run goes on, puts each file in place by a rename, and leaves `pipeline_summary.json` to the run.
 pub layer AfterHost.InRun(links: view RunLinks, watch: view RunWatch, lines: view RunLines): AfterHost needs { ams_sweep.Posix, std.sys.Clock, std.sys.Env, std.sys.Fs } {
     fn go_on() fails { BuildError } { links.go_on(watch)? }
-    fn ready(config: str) fails { BuildError } { links.ready(watch, config)? }
+    fn ready() fails { BuildError } { links.ready(watch)? }
     fn put(path: str, text: str) fails { BuildError } {
         links.go_on(watch)?
         let name = ams_sweep.file_name(path)
@@ -475,9 +487,9 @@ priv struct ChainEnded {
     made: Result<AfterMade, RunRed>,
 }
 
-/// The glyph chain's phases, from the first configuration's commit on.
-priv fn glyph_phases(request_name: str, move request: AfterRequest, first: str, spec_name: str, spec: [u8], mut done: Vec<AfterPhase>) -> AfterMade needs { AfterHost, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, ams_sweep.Posix } fails { RunRed } {
-    AfterHost.ready(first) catch { BuildError { message } => fail failed_red(.GlyphChain, message) }
+/// The glyph chain's phases, from the commit on.
+priv fn glyph_phases(request_name: str, move request: AfterRequest, spec_name: str, spec: [u8], mut done: Vec<AfterPhase>) -> AfterMade needs { AfterHost, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, ams_sweep.Posix } fails { RunRed } {
+    AfterHost.ready() catch { BuildError { message } => fail failed_red(.GlyphChain, message) }
     if ams_kernel.utf8_flaw(spec) is .Some(flaw) { fail failed_red(.GlyphChain, "$spec_name: $flaw") }
     after_phases(spec_name, .Some(std.text.from_utf8_lossy(spec)), request_name, move request, true, mut done) catch {
         BuildError { message } => fail failed_red(.GlyphChain, message),
@@ -486,39 +498,44 @@ priv fn glyph_phases(request_name: str, move request: AfterRequest, first: str, 
 }
 
 /// The glyph chain's branch, which hands the shipped order to the gates, or None for one that never starts.
-priv fn glyph_branch(request_name: str, first: str, spec_name: str, spec: [u8], links: RunLinks, watch: RunWatch, lines: RunLines) -> Option<ChainEnded> needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, ams_sweep.Posix } {
+priv fn glyph_branch(request_name: str, spec_name: str, spec: [u8], links: RunLinks, watch: RunWatch, lines: RunLines) -> Option<ChainEnded> needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, ams_sweep.Posix } {
     defer std.sync.Channel.close(links.shipped)
     let given = try links.begins.recv()
     let .Ok(request) = move given else { return .None }
     let phases: Vec<AfterPhase> = []
-    let made = provide { AfterHost.InRun(links, watch, lines) } { try glyph_phases(request_name, move request, first, spec_name, spec, mut phases) }
+    let made = provide { AfterHost.InRun(links, watch, lines) } { try glyph_phases(request_name, move request, spec_name, spec, mut phases) }
     .Some(ChainEnded { phases, made })
 }
 
-/// The gates' branch, over the checked tables, or gates that never began.
-priv fn gates_branch(spec: [u8], links: RunLinks, kernels: RunWatch, log: GateLog, placed: PlacedSummaries) -> GatesEnded needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Poll, std.sys.Process, std.tasks.Tasks, ams_sweep.Posix, KernelPosix } {
+/// The gates' branch, over the checked table, or gates that never began.
+priv fn gates_branch(spec: [u8], links: RunLinks, kernels: RunWatch, log: GateLog, placed: PlacedSummaries) -> GatesEnded needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Poll, std.sys.Process, std.sys.Stdio, std.tasks.Tasks, ams_sweep.Posix, KernelPosix } {
     let given = try links.checked.recv()
     let .Ok(start) = move given else { return GatesEnded.none() }
-    let GatesStart { request, tables } = start
-    let made = try TableGates.over(move request, spec.to_vec(), move tables)
+    let GatesStart { request, table } = start
+    let made = try TableGates.over(move request, spec.to_vec(), move table)
     match move made {
-        .Ok(gates) => gates.run(kernels, log, placed) { (try links.shipped.recv()).ok() },
+        .Ok(gates) => gates.run(kernels, log, placed, { => links.landed() }, { => (try links.shipped.recv()).ok() }),
         .Err(failure) => GatesEnded.failed(failure),
     }
 }
 
 /// The first red of the gates, which come before the glyph chain's.
 priv fn gates_red(mut ended: GatesEnded) -> Option<RunRed> {
-    let part: RunPart = if ended.chain.is_none() { .ShippedOrder } else if ended.stages.replay == .Passed { .Witnesses } else { .Replay }
     let first = ended.first_red()
-    match move first {
-        .None => .None,
-        .Some(.Found { finding }) => .Some(found_red(part, finding.class, finding.message)),
-        .Some(.Failed { failure }) => .Some(failed_red(part, failure_text(failure))),
+    let .Some((at, red)) = move first else { return .None }
+    let part: RunPart = match at {
+        .Replay => .Replay,
+        .Witnesses => .Witnesses,
+        .SetTable => .SetTable,
+        .ShippedOrder => .ShippedOrder,
+    }
+    match move red {
+        .Found { finding } => .Some(found_red(part, finding.class, finding.message)),
+        .Failed { failure } => .Some(failed_red(part, failure_text(failure))),
     }
 }
 
-/// Ends both branches for a table build that failed. One that failed before its last commit leaves the glyph chain waiting for a head, with no order handed over; one that failed after it, on a line it could not write, leaves every kernel and the glyph chain with all they need to go on.
+/// Ends both branches for a table build that failed. One that failed before its commit leaves the glyph chain waiting for a head, with no order handed over; one that failed after it, on a line it could not write, leaves every kernel and the glyph chain with all they need to go on.
 priv fn give_all_up(kernels: RunWatch, links: RunLinks) needs { ams_sweep.Posix } {
     kernels.end()
     links.give_up()
@@ -533,7 +550,6 @@ priv fn run_branches(request_name: str, move request: RunRequest, move spec: Vec
         return .None
     }
     let RunRequest { tables, gates: gates_request, after, chain: limit, .. } = request
-    let first = tables.configs[0].clone()
     let assignment = ams_sweep.path_in(tables.directory, KERN_CLASSES)
     let run = TableRun { request: tables, spec, counts: OutputCounts.from_env(), cycle: cycle_run(), lines, decides: false }
     let kernels = watch.branch()
@@ -551,12 +567,12 @@ priv fn run_branches(request_name: str, move request: RunRequest, move spec: Vec
         // Both branches are there from the start, and wait to be told that the tables are checked.
         let checks = fork { gates_branch(run.spec, links, kernels, log, placed) }
         let font = fork {
-            let ended = glyph_branch(request_name, first, run.request.spec, run.spec, links, watch, lines)
+            let ended = glyph_branch(request_name, run.request.spec, run.spec, links, watch, lines)
             done.notify_all()
             ended
         }
         let built = try build_telling(run, watch, true, { move held =>
-            let CheckedTables { tables: checked, lines: told, kernel: peaks } = held
+            let CheckedTables { table: checked, lines: told, kernel: peaks } = held
             printed = told
             kernel = peaks
             let wrote = try lines.timing(watch, "build_tables_total", std.sys.Clock.now() - began, RunPeaks { resident: RunPeaks.own().resident, footprint: .None }.tokens())
@@ -564,13 +580,13 @@ priv fn run_branches(request_name: str, move request: RunRequest, move spec: Vec
                 .Ok(_line) => {
                     started = true
                     watch.parts_with(assignment)
-                    if move std.mem.replace(mut held_gates, .None) is .Some(asked) { let _ = links.checked.send(GatesStart { request: asked, tables: checked }) }
+                    if move std.mem.replace(mut held_gates, .None) is .Some(asked) { let _ = links.checked.send(GatesStart { request: asked, table: checked }) }
                     if move std.mem.replace(mut held_after, .None) is .Some(asked) { let _ = links.begins.send(asked) }
                     .Ok(())
                 },
                 .Err(failure) => .Err(failure),
             }
-        }, { config, _ => links.committed(config) })
+        }, { _ => links.committed() })
         std.sync.Channel.close(links.checked)
         std.sync.Channel.close(links.begins)
         if built.is_err() { give_all_up(kernels, links) } else { links.commits_ended() }
@@ -592,6 +608,7 @@ priv fn run_branches(request_name: str, move request: RunRequest, move spec: Vec
     let stages = answer.gates.stages
     answer.came_to(.Replay, stages.replay)
     answer.came_to(.Witnesses, stages.witnesses)
+    answer.came_to(.SetTable, stages.set_table)
     answer.came_to(.ShippedOrder, stages.shipped_order)
     let red = gates_red(mut answer.gates)
     if move red is .Some(found) { answer.goes_red(move found) }

@@ -1,4 +1,4 @@
-"""Tests of what the build binary emits for a font of the pipeline's mini fixture (`engine/build-blood/emit.blood`, run through `fixtures.emission`), which hold for any alphabet and which no golden text states: every rule of every table ships as one row and no other row ships, each row's outcome is in a lookup of its own kind defined ahead of the settlement lookup, the isolated copies stay out of the join pipeline, and every configuration's windows settle by the shipped rows as their tables settle them. The texts themselves, the refusals and the shapes of single rules are the build package's tests' (engine/build-blood/emit_build_tests.blood over its goldens, and `emit_gsub_tests.blood` and `emit_gpos_tests.blood`), and that a font compiled from them holds the plan is read-back's (engine/test_mini_fonts.py)."""
+"""Tests of what the build binary emits for a font of the pipeline's mini fixture (`engine/build-blood/emit.blood`, run through `fixtures.emission`), which hold for any alphabet and which no golden text states: every rule of the table ships as one row and no other row ships, each row's outcome is in a lookup of its own kind defined ahead of the settlement lookup, the isolated copies stay out of the join pipeline, and the table's windows settle by the shipped rows as the table settles them. The texts themselves, the refusals and the shapes of single rules are the build package's tests' (engine/build-blood/emit_build_tests.blood over its goldens, and `emit_gsub_tests.blood` and `emit_gpos_tests.blood`), and that a font compiled from them holds the plan is read-back's (engine/test_mini_fonts.py)."""
 
 from __future__ import annotations
 
@@ -15,28 +15,26 @@ from typing import Any
 
 import pytest
 
-from engine.pipeline import conform, fixtures, kernel_exec, minting, model, row_delta, table_build_exec
+from engine.pipeline import fixtures, kernel_exec, labels, minting, model, row_delta, table_build_exec
 from engine.pipeline import table as table_module
 from engine.test_glyph_chain_exec import kernable_spec
 
 STAMP = "emission"
-CONFIGS = conform.SETTLEMENT_CONFIGS
 
 
 @pytest.fixture(scope="module")
 def built(tmp_path_factory) -> SimpleNamespace:
-    """The mini fixture (`kernable_spec`), its tables under every settlement configuration on disk and as read, and what the build binary emits for them."""
+    """The mini fixture (`kernable_spec`), its table on disk and as its head reads, and what the build binary emits for it."""
     spec, directory = kernable_spec(), tmp_path_factory.mktemp("emission")
-    tables, _digests = table_build_exec.build_tables(spec, directory, inputs=STAMP)
-    emission = fixtures.emission(spec, directory, CONFIGS, inputs=STAMP)
-    return SimpleNamespace(spec=spec, directory=directory, tables=tables, emission=emission)
+    table_build_exec.build_tables(spec, directory, inputs=STAMP)
+    decision = table_module.read_windows_head(directory)[1]
+    emission = fixtures.emission(spec, directory, inputs=STAMP)
+    return SimpleNamespace(spec=spec, directory=directory, decision=decision, emission=emission)
 
 
-def walked(
-    directory: Path, config: str, order: str, context: str, scratch: Path
-) -> subprocess.CompletedProcess[str]:
-    """The kernel's walk (`ams-kernel replay-emitted`) of `config`'s window rows and settlement table under `directory` against the shipped order `order`, with the labels read by `context`, as a build's table gates run it (`engine/build-blood/table_gates.blood`)."""
-    head = row_delta.read_head(directory, table_module.windows_output(config))
+def walked(directory: Path, order: str, context: str, scratch: Path) -> subprocess.CompletedProcess[str]:
+    """The kernel's walk (`ams-kernel replay-emitted`) of the table's window rows and settlement table under `directory` against the shipped order `order`, with the labels read by `context`, as a build's table gates run it (`engine/build-blood/table_gates.blood`)."""
+    head = row_delta.read_head(directory, table_module.WINDOWS_OUTPUT)
     assert head is not None
     (base,) = head.parts
     (scratch / "windows.tsv").write_bytes(gzip.decompress((directory / base.name).read_bytes()))
@@ -48,8 +46,7 @@ def walked(
             str(kernel_exec.BINARY),
             "replay-emitted",
             str(scratch / "windows.tsv"),
-            f"--config={config}",
-            f"--table={directory / f'settlement-{config}.tsv'}",
+            f"--table={table_module.settlement_path(directory)}",
             f"--order={scratch / 'order.tsv'}",
             f"--order-rules={len(order.splitlines()) - 2}",
             f"--context={scratch / 'context.tsv'}",
@@ -61,9 +58,9 @@ def walked(
     )
 
 
-def edit_head(build: Path, config: str, edit: Callable[[dict[str, Any]], object]) -> None:
-    """Rewrite configuration `config`'s head line under `build` through `edit`, and stamp its windows head with the new head file's size and sha256, so the edited table reads as a committed one."""
-    head_path = table_module.windows_head_path(build, config)
+def edit_head(build: Path, edit: Callable[[dict[str, Any]], object]) -> None:
+    """Rewrite the table's head line under `build` through `edit`, and stamp its windows head with the new head file's size and sha256, so the edited table reads as a committed one."""
+    head_path = table_module.windows_head_path(build)
     head = json.loads(head_path.read_text())
     head_file = build / head["stamps"][table_module.HEAD_FILE_STAMP]["name"]
     marker, payload = gzip.decompress(head_file.read_bytes()).decode().rstrip("\n").split("\t", 1)
@@ -79,13 +76,33 @@ def edit_head(build: Path, config: str, edit: Callable[[dict[str, Any]], object]
     head_path.write_text(json.dumps(head))
 
 
-def context_of(spec: model.ResolvedSpec, config: str, deep_classes: dict[str, list[str]]) -> str:
-    """How the labels of `config`'s rows read in the text a font shapes under it, as the walk's context lists them (`emitted_context_tsv` in engine/build-blood/emit_gsub.blood), written from the spec alone: each raw label the configuration's sets rename with the copy it reads as, each letter class the rows name with its members as the table lists them, and each copy of a letter the text cannot hold under it."""
-    features = conform.features_for_config(config)
+def copy_label(rune: str, sets: tuple[str, ...]) -> str:
+    """The label the table names a rune's marker copy by: the rune, `@`, and its sets in the order the rune's copies list them, joined by `_` (`copy_label` in engine/kernel-blood/every_set.blood)."""
+    return f"{rune}@{'_'.join(sets)}"
+
+
+def context_of(spec: model.ResolvedSpec, deep_classes: dict[str, tuple[str, ...]]) -> str:
+    """How the labels of the table's rows read in the text a font shapes, as the walk's context lists them (`emitted_context_tsv` in engine/build-blood/emit_gsub.blood), written from the spec alone: each copy label with the marker copy it reads as, locked and unlocked, and each letter class the rows name with its members as the table lists them."""
+    renames: list[tuple[str, str]] = []
+    for rune in spec.runes:
+        relevant = model.relevant_marker_features(spec, rune)
+        for glyph, state in minting.marker_states(rune, relevant).items():
+            label = copy_label(rune, tuple(name for name in relevant if name in state))
+            renames += [(model.locked_glyph_name(label), model.locked_glyph_name(glyph)), (label, glyph)]
+    lines = [f"rename\t{label}\t{name}" for label, name in sorted(renames)]
+    lines += [f"class\t{name}\t{' '.join(members)}" for name, members in sorted(deep_classes.items())]
+    return "".join(f"{line}\n" for line in lines)
+
+
+def combination_context_of(
+    spec: model.ResolvedSpec, config: str, deep_classes: dict[str, tuple[str, ...]]
+) -> str:
+    """How the labels of one combination's own rows, built alone (`build-tables --alone=`), read in the text a font shapes under that combination, as the walk's context lists them, written from the spec alone: each raw label the combination's sets rename with the copy it reads as, each letter class the rows name with its members as the table lists them, and each copy of a letter the text cannot hold under it. The rows name only raw labels, and the shipped rules name the copies, so a walk without the renames reads ·Tea as bare `qsTea` under ss03 and misses every rule that names its copy."""
+    features = labels.features_for_config(config)
     renames = model.raw_rename_map(spec, features)
     lines = [f"rename\t{label}\t{name}" for label, name in sorted(renames.items())]
     lines += [f"class\t{name}\t{' '.join(members)}" for name, members in sorted(deep_classes.items())]
-    foreign = set()
+    foreign: set[str] = set()
     for rune in spec.runes:
         relevant = model.relevant_marker_features(spec, rune)
         if relevant:
@@ -97,21 +114,13 @@ def context_of(spec: model.ResolvedSpec, config: str, deep_classes: dict[str, li
     return "".join(f"{line}\n" for line in lines)
 
 
-@pytest.mark.parametrize(
-    "configs", [CONFIGS, ("default",), ("ss03", "ss03+ss05"), ("ss07", "ss04", "default")], ids="/".join
-)
-def test_every_rule_of_every_table_is_the_source_of_one_emitted_row(built, configs):
-    """Every row the fold ships names its sources among the tables' rules, and every rule of every configuration folded is the source of exactly one row, so a font has neither dropped nor doubled a rule the build's witness stage certified."""
-    emission = built.emission
-    if configs != CONFIGS:
-        emission = fixtures.emission(built.spec, built.directory, configs, inputs=STAMP)
-    rows = emission.settle_rules()
-    assert rows and len(rows) == emission.gsub_rule_count and all(row.sources for row in rows)
+def test_every_rule_of_the_table_is_the_source_of_one_emitted_row(built):
+    """Every row the fold ships names its sources among the table's rules, and every rule is the source of exactly one row, so a font has neither dropped nor doubled a rule the build's witness stage certified."""
+    rows = built.emission.settle_rules()
+    assert rows and len(rows) == built.emission.gsub_rule_count and all(row.sources for row in rows)
     sourced = Counter(source for row in rows for source in row.sources)
     assert set(sourced.values()) == {1}
-    assert set(sourced) == {
-        (config, index) for config in configs for index in range(len(built.tables[config][0].rules))
-    }
+    assert set(sourced) == {(table_module.TABLE, index) for index in range(len(built.decision.rules))}
 
 
 def _substitution(emission: fixtures.Emission) -> list[Any]:
@@ -193,59 +202,48 @@ def test_every_label_after_a_zwnj_is_a_locked_copy(built):
     assert built.emission.plan["gsub"]["locked_glyphs"] == dict(sorted(zip(outputs, inputs)))
 
 
-def test_the_contexts_are_the_ones_the_spec_gives(built):
-    """Each configuration's label context is the one `context_of` writes from the spec and the table's letter classes."""
-    assert set(built.emission.contexts) == set(CONFIGS)
-    for config, context in built.emission.contexts.items():
-        assert context == context_of(built.spec, config, dict(built.tables[config][0].deep_classes)), config
+def test_the_context_is_the_one_the_spec_gives(built):
+    """The table's label context is the one `context_of` writes from the spec and the table's letter classes."""
+    assert built.emission.context == context_of(built.spec, dict(built.decision.deep_classes))
 
 
-def test_a_tag_in_one_table_reaches_the_rows_of_the_configuration_it_names(built, tmp_path):
-    """The tag path from a table through the shipped order to the kernel's walk of it. A table that imports another configuration's window names that configuration's spelling of a letter as a tag (`engine/kernel-blood/crossconfig.blood`), and the emission spells the tag as that configuration's copy. The mini fixture's whole build imports nothing, so the tag is put into `default`'s table here, on a copy of one of ss03's rules whose lookahead names ss03's copy of ·Tea. Spelled, the copy folds into ss03's own rule as one shipped row, which every configuration's walk passes; with another of the input's outcomes and one of the backtrack's glyphs, it ships ahead of ss03's rule and the walk of ss03 names it."""
-    renames = model.raw_rename_map(built.spec, frozenset({"ss03"}))
+def test_a_rule_put_ahead_of_another_reaches_the_walk(built, tmp_path):
+    """The path from the table through the shipped order to the kernel's walk of it. A copy of one of the table's rules whose lookahead names a set's copy of a letter, put first, folds into that rule as one shipped row, which the walk passes; with another of the input's outcomes and one of the backtrack's glyphs, it ships ahead of the rule and the walk names it."""
     head = json.loads(
-        gzip.decompress(table_module.windows_head_file(built.directory, "ss03").read_bytes())
+        gzip.decompress(table_module.windows_head_file(built.directory).read_bytes())
         .decode()
         .split("\t", 1)[1]
     )
     index, rule = next(
         (index, rule)
         for index, rule in enumerate(head["rules"])
-        if rule[1] and rule[0] not in renames and rule[2] and set(rule[2]) & set(renames)
+        if rule[1] and "@" not in rule[0] and rule[2] and any("@" in label for label in rule[2])
     )
-    tagged = [
-        rule[0],
-        rule[1],
-        *(slot and [f"{label}@ss03" if label in renames else label for label in slot] for slot in rule[2:6]),
-        *rule[6:],
-    ]
     other = next(row[6] for row in head["rules"] if row[0] == rule[0] and row[6] != rule[6])
-    wrong = [rule[0], rule[1][:1], *tagged[2:6], other, *rule[7:]]
+    wrong = [rule[0], rule[1][:1], *rule[2:6], other, *rule[7:]]
 
     def leading(extra: list, name: str) -> fixtures.Emission:
         directory = tmp_path / name
         shutil.copytree(built.directory, directory)
 
-        def ahead(default: dict[str, Any]) -> None:
-            default["rules"].insert(0, extra)
-            default["buckets"].insert(0, head["buckets"][index])
+        def ahead(document: dict[str, Any]) -> None:
+            document["rules"].insert(0, extra)
+            document["combinations"]["rules"].insert(0, head["combinations"]["rules"][index])
 
-        edit_head(directory, "default", ahead)
-        emission = fixtures.emission(built.spec, directory, CONFIGS, inputs=STAMP)
+        edit_head(directory, ahead)
+        emission = fixtures.emission(built.spec, directory, inputs=STAMP)
         assert emission.refused is None, emission.refused
+        assert emission.context is not None
         return emission
 
-    folded = leading(tagged, "folded")
-    row = next(row for row in folded.settle_rules() if ("default", 0) in row.sources)
-    assert ("ss03", index) in row.sources
-    for config in CONFIGS:
-        clean = walked(
-            built.directory, config, folded.texts["emitted_order"], folded.contexts[config], tmp_path
-        )
-        assert clean.returncode == 0, clean.stderr
+    folded = leading(list(rule), "folded")
+    row = next(row for row in folded.settle_rules() if (table_module.TABLE, 0) in row.sources)
+    assert (table_module.TABLE, index + 1) in row.sources
+    assert folded.context is not None
+    clean = walked(built.directory, folded.texts["emitted_order"], folded.context, tmp_path)
+    assert clean.returncode == 0, clean.stderr
     perturbed = leading(wrong, "perturbed")
-    refused = walked(
-        built.directory, "ss03", perturbed.texts["emitted_order"], perturbed.contexts["ss03"], tmp_path
-    )
+    assert perturbed.context is not None
+    refused = walked(built.directory, perturbed.texts["emitted_order"], perturbed.context, tmp_path)
     assert refused.returncode == 3 and "shipped-order disagreement" in refused.stderr
-    assert "ss03" in refused.stderr and other in refused.stderr
+    assert other in refused.stderr

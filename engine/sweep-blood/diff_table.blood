@@ -1,12 +1,13 @@
-// A settlement or join table as the table diff reads it: exactly the form the kernel writes. A comment line names the configuration, a column line follows, and then one row a line, none of them blank, a comment, or the column line again. No line holds a carriage return, and only the last may lack its newline.
+// A settlement or join table as the table diff reads it: exactly the form the kernel writes. A comment line names the configuration, and a join table's also the stylistic sets in the bit order of its masks; a column line follows, and then one row a line, none of them blank, a comment, or the column line again. No line holds a carriage return, and only the last may lack its newline.
 //
-// A slot of a settlement row is `-` or a set, its members separated by single spaces, so a row's key is compared with each slot's members in byte order. No two rows share a key.
+// A join row's last field, `under`, is the mask of the combinations whose texts reach it, in lowercase hexadecimal without a prefix, and never zero. A slot of a settlement row is `-` or a set, its members separated by single spaces, so a row's key is compared with each slot's members in byte order. No two rows share a key.
 namespace ams_sweep
 
 priv const SETTLEMENT_COMMENT: str = "# settlement table, config "
 priv const SETTLEMENT_COLUMNS: str = "input\tbacktrack\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome\tjoint\tprovenance"
 priv const JOIN_COMMENT: str = "# join table, config "
-priv const JOIN_COLUMNS: str = "left\tright\tjunction\textension"
+priv const JOIN_COLUMNS: str = "left\tright\tjunction\textension\tunder"
+priv const JOIN_SETS: str = ", sets "
 
 /// A row of a table as its key and its value, each a place and a length in the table's text. Two keys are the same where their texts are, and so are two values.
 @derive(Copy)
@@ -23,10 +24,12 @@ pub struct DiffTable {
     pub rows: Vec<DiffRow>,
     /// Each row's number plus one, at the hash of its key or in the first free place after it.
     priv index: Vec<u32>,
+    /// A join table's sets, in the bit order of its masks.
+    pub sets: Vec<str>,
 }
 
 /// A table with no rows.
-priv fn DiffTable.empty() -> DiffTable { DiffTable { text: "", sorted: "", rows: [], index: [0] } }
+priv fn DiffTable.empty() -> DiffTable { DiffTable { text: "", sorted: "", rows: [], index: [0], sets: [] } }
 
 @inline
 priv fn DiffTable.at(t: DiffTable, span: u64) -> view str from { t } {
@@ -35,6 +38,9 @@ priv fn DiffTable.at(t: DiffTable, span: u64) -> view str from { t } {
     let own = t.text.len()
     if start < own { t.text[start..end] } else { t.sorted[start - own..end - own] }
 }
+
+/// The table's text, as its file holds it.
+pub fn DiffTable.text_of(t: DiffTable) -> view str from { t } { t.text }
 
 pub fn DiffTable.key(t: DiffTable, row: u64) -> view str from { t } { t.at(t.rows[row].key) }
 
@@ -58,9 +64,21 @@ priv fn end_of_lines(text: str) -> u64 fails { SweepError } {
 /// Reads a table: its comment line, which names the configuration, its column line, and its rows, each by `read_row`, which is handed the row's place in the text and says why it is no row.
 priv fn DiffTable.read(move text: str, comment: str, columns: str, config: str, read_row: (mut DiffTable, u64, u64) -> Result<(), SweepError>) -> DiffTable fails { SweepError } {
     let end = end_of_lines(text)?
-    let t = DiffTable { text: move text, sorted: "", rows: [], index: [] }
+    let t = DiffTable { text: move text, sorted: "", rows: [], index: [], sets: [] }
     let first = std.bytes.find_byte(t.text, 0, end, '\n')
-    if t.text[0..first] != "$comment$config" { fail sweep_failure("line 1 is not `$comment$config`") }
+    let named = "$comment$config"
+    if comment == JOIN_COMMENT {
+        let line: str = t.text[0..first].clone()
+        if !line.starts_with("$named$JOIN_SETS") { fail sweep_failure("line 1 is not `$named$JOIN_SETS` and the sets") }
+        let listed: str = line[named.len() + JOIN_SETS.len()..].clone()
+        if !listed.is_empty() { t.sets = listed.split(",") }
+        for at in 0..t.sets.len() {
+            let repeated = t.sets[at].is_empty()
+            for before in 0..at { repeated = repeated || t.sets[before] == t.sets[at] }
+            if repeated { fail sweep_failure("line 1 does not list each set once") }
+        }
+        if t.sets.len() > ams_kernel.MOST_SETS { fail sweep_failure("line 1 lists more than ${ams_kernel.MOST_SETS} sets") }
+    } else if t.text[0..first] != named { fail sweep_failure("line 1 is not `$named`") }
     let second = if first < end { std.bytes.find_byte(t.text, first + 1, end, '\n') } else { end }
     if first == end || t.text[first + 1..second] != columns { fail sweep_failure("line 2 is not the column line") }
     let lead: str = columns[0..std.bytes.find_byte(columns, 0, columns.len(), '\t') + 1].clone()
@@ -152,7 +170,7 @@ priv fn DiffTable.read_settlement_row(mut t: DiffTable, start: u64, end: u64) fa
 }
 
 /// Reads an integer as Python's `str` writes one, or none for any other spelling and for one past 64 bits.
-priv fn written_integer(text: str) -> Option<i64> {
+pub fn written_integer(text: str) -> Option<i64> {
     let digits: str = if text.starts_with("-") { text[1..].clone() } else { text.clone() }
     if digits.is_empty() || (digits.byte(0) == '0' && text != "0") { return .None }
     for at in 0..digits.len() { if digits.byte(at) < '0' || digits.byte(at) > '9' { return .None } }
@@ -163,14 +181,29 @@ priv fn written_integer(text: str) -> Option<i64> {
 priv fn DiffTable.read_join_row(mut t: DiffTable, start: u64, end: u64) fails { SweepError } {
     let ends: [u64; 9] = [0; 9]
     let count = field_ends(t.text, start, end, mut ends)
-    if count != 4 { fail sweep_failure("a join row has $count fields, not 4") }
+    if count != 5 { fail sweep_failure("a join row has $count fields, not 5") }
     if ends[0] == start || ends[1] == ends[0] + 1 || ends[2] == ends[1] + 1 { fail sweep_failure("a join row has an empty cell or junction") }
-    let extension = t.text[ends[2] + 1..end]
+    let extension = t.text[ends[2] + 1..ends[3]]
     if written_integer(extension).is_none() { fail sweep_failure("the extension ${ams_kernel.debug_str(extension)} is not an integer as Python writes one") }
+    let under = t.text[ends[3] + 1..end]
+    let .Some(mask) = written_mask(under) else { fail sweep_failure("the mask ${ams_kernel.debug_str(under)} is not lowercase hexadecimal of a nonzero 32-bit number without a prefix") }
+    if t.sets.len() < 5 && mask.to_u64() >> (1u64 << t.sets.len()) != 0 { fail sweep_failure("the mask $under names a combination past those of ${t.sets.len()} sets") }
     t.rows.push(DiffRow { key: span_of(start, ends[1]), value: span_of(ends[1] + 1, end) })
 }
 
-/// Reads one of a configuration's tables from its file's bytes, or an empty one where there is no file.
+/// Reads a mask as the kernel writes one: lowercase hexadecimal, no prefix, no leading zero, not zero, at most 32 bits.
+pub fn written_mask(text: str) -> Option<u32> {
+    if text.is_empty() || text.len() > 8 || text.byte(0) == '0' { return .None }
+    let value: u32 = 0
+    for at in 0..text.len() {
+        let byte = text.byte(at)
+        let digit: u32 = if byte >= '0' && byte <= '9' { (byte - '0').to_u32() } else if byte >= 'a' && byte <= 'f' { (byte - 'a').to_u32() + 10 } else { return .None }
+        value = value << 4 | digit
+    }
+    .Some(value)
+}
+
+/// Reads the settlement or join table of [`ams_kernel.EVERY_SET`] from its file's bytes, or an empty one where there is no file.
 priv fn read_table(path: str, move text: Option<str>, config: str, settles: bool) -> DiffTable fails { SweepError } {
     let .Some(held) = text else { return DiffTable.empty() }
     let read = if settles {
@@ -210,12 +243,3 @@ pub fn DiffTable.find(t: DiffTable, key: str) -> Option<u64> {
     if held == 0 { .None } else { .Some(held.to_u64() - 1) }
 }
 
-/// Whether two tables hold the same rows, in any order.
-pub fn DiffTable.holds_the_same(t: DiffTable, other: DiffTable) -> bool {
-    if t.rows.len() != other.rows.len() { return false }
-    for row in 0..t.rows.len() {
-        let .Some(at) = other.find(t.key(row)) else { return false }
-        if t.value(row) != other.value(at) { return false }
-    }
-    true
-}

@@ -1,17 +1,19 @@
-// The table build: each configuration's tables, and beside them the table for every set, from the enumeration to the files. Every table is a function of the spec and the configurations alone, so neither the number of workers nor the order in which they finish shows in what is written.
+// The table build: the table `every-set`, from the enumeration to the files, with the re-settle check of its rows (`resettle.blood`) before its rules are written. The table is a function of the spec alone, so neither the number of workers nor the order in which they finish shows in what is written. `--alone=` builds configurations' own tables instead, each from its own enumeration, as an oracle for the tests; no build uses them.
 namespace ams_kernel
 
-/// What a table build is asked for besides its configurations.
+/// What a table build is asked for besides its tables.
 pub struct TablesPlan {
     pub outdir: str,
     /// The stamp of the sources, written into each windows file.
     pub inputs: str,
     pub modes: TableModes,
-    /// Where a table's windows file goes when it is not to go beside the others, by the table's name.
-    pub windows: Vec<(str, str)>,
-    /// The rows of an earlier build each table's windows file is written against, by the table's name.
-    pub previous: Vec<(str, Vec<PriorPart>)>,
+    /// Where the windows file of `every-set` goes when it is not to go beside the other files.
+    pub windows: Option<str>,
+    /// The rows of an earlier build the windows file of `every-set` is written against.
+    pub previous: Vec<PriorPart>,
     pub asked: Diagnostics,
+    /// How many threads the build may run.
+    pub workers: u64,
 }
 
 /// One table as the command answers for it.
@@ -35,17 +37,12 @@ pub fn enumeration_stands(index: Index) -> Vec<u32> {
     LetterCombinations.new(index).stands.clone()
 }
 
-/// Enumerates a configuration, and stops on a window that does not settle where no text is known to hold it.
-pub fn enumerate_settled(index: Index, features: Vec<Sym>, modes: TableModes, stop: std.sync.Atomic<bool>) -> Enumeration fails { SettleError } {
-    settled_all(index, enumerate_table(index, features, modes, enumeration_stands(index), stop)?)?
+/// Enumerates a table, adding what [`enumerate_telling`] tells to `lines` when the build is asked for its caches' sizes, and stops on a window that does not settle where no text is known to hold it.
+priv fn enumerate_asked(index: Index, features: Vec<Sym>, plan: TablesPlan, mut lines: Vec<str>) -> Enumeration needs { std.sys.Process } fails { SettleError } {
+    settled_all(index, enumerate_telling(index, features, plan.modes, enumeration_stands(index), plan.asked.cache_stats, mut lines) { resident_kb() }?)?
 }
 
-/// [`enumerate_settled`], which adds what [`enumerate_telling`] tells to `lines` when the build is asked for its caches' sizes.
-priv fn enumerate_asked(index: Index, features: Vec<Sym>, plan: TablesPlan, stop: std.sync.Atomic<bool>, mut lines: Vec<str>) -> Enumeration needs { std.sys.Process } fails { SettleError } {
-    settled_all(index, enumerate_telling(index, features, plan.modes, enumeration_stands(index), stop, plan.asked.cache_stats, mut lines) { resident_kb() }?)?
-}
-
-priv fn settled_all(index: Index, move made: Enumeration) -> Enumeration fails { SettleError } {
+pub fn settled_all(index: Index, move made: Enumeration) -> Enumeration fails { SettleError } {
     if !made.unsettled.is_empty() {
         let product = std.mem.replace(mut made.product, Product.empty())
         fail plain_error(stopped(index, Grain.of(move product), made.unsettled)?)
@@ -53,11 +50,10 @@ priv fn settled_all(index: Index, move made: Enumeration) -> Enumeration fails {
     made
 }
 
-/// The files the tables of a `build-tables` command line are written to before each takes its table's name.
+/// The files a `build-tables` command line writes its tables to before each takes its name.
 pub fn staged_tables(flags: Flags) -> Vec<str> {
     let tokens: Vec<str> = []
-    for config in config_requests(flags.items("configs")) ?? [] { tokens.push(config.token.clone()) }
-    if flags.has("every-set") { tokens.push(EVERY_SET.clone()) }
+    if flags.has("alone") { for config in config_requests(flags.items("alone")) ?? [] { tokens.push(config.token.clone()) } } else { tokens.push(EVERY_SET.clone()) }
     let out: Vec<str> = []
     for token in tokens { for kind in ["settlement", "joins"] { out.push(staging_path(path_in(flags.positionals[1], table_name(kind, token)))) } }
     out
@@ -65,182 +61,91 @@ pub fn staged_tables(flags: Flags) -> Vec<str> {
 
 priv fn table_name(kind: str, token: str) -> str { "$kind-$token.tsv" }
 
-/// Writes a folded table's three files.
-priv fn write_folded(index: Index, plan: TablesPlan, token: str, folded: Folded, mut timed: Vec<str>) -> Filed needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { RunError } {
+/// Writes a folded table's three files, its windows to `windows` against the rows `previous` holds.
+priv fn write_folded(index: Index, plan: TablesPlan, token: str, folded: Folded, windows: str, previous: [PriorPart], mut timed: Vec<str>) -> Filed needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { RunError } {
     write_table(path_in(plan.outdir, table_name("settlement", token)), settlement_tsv(token, folded.table))?
     write_table(path_in(plan.outdir, table_name("joins", token)), join_tsv(folded.joins))?
-    let path = path_in(plan.outdir, "windows-$token.tsv")
-    for named in plan.windows { if named.0 == token { path = named.1.clone() } }
-    let parts: Vec<PriorPart> = []
-    for named in plan.previous { if named.0 == token { parts = named.1.clone() } }
     let since = std.sys.Clock.now()
-    let filed = write_windows(index, folded, plan.inputs, path, parts)?
+    let filed = write_windows(index, folded, plan.inputs, windows, previous)?
     if plan.asked.timings { timed.push(fold_timing_line("fold.windows[$token]", std.sys.Clock.now() - since)) }
     filed
 }
 
-/// One configuration between its enumeration and its files. `folding` is empty once the files are written, which frees its rows.
-priv struct Standing {
-    token: str,
-    folding: Vec<Folding>,
-    timed: Vec<str>,
-    /// The time its own steps have taken so far.
-    spent: u64,
-    filed: Vec<Result<Filed, RunError>>,
-}
+/// The path a table's windows file goes to beside its other files.
+priv fn windows_beside(plan: TablesPlan, token: str) -> str { path_in(plan.outdir, "windows-$token.tsv") }
 
-/// An error of one table, with the table's name in front.
-priv fn of_table(token: str, error: SettleError) -> RunError { failed("$token: ${error.message}") }
-
-/// Enumerates one configuration and folds its own rows.
-priv fn begin(index: Index, config: Configuration, plan: TablesPlan, stop: std.sync.Atomic<bool>) -> Standing needs { std.sys.Clock, std.sys.Process } fails { RunError } {
-    let token = config.token.clone()
+/// Builds the table for every set from the spec's derived index, re-settles its rows over the spec as written, and writes its files. Its errors are told in the letters' own names.
+pub fn build_every_set(index: Index, plan: TablesPlan) -> TableAnswer needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.tasks.Tasks } fails { RunError } {
+    for entry in index.spec.root.runes { if index.resolve(entry.0) == "-" { fail failed("a letter is named -, which a table writes for a slot that its rule does not read") } }
+    let derived = index.every_set() catch { SettleError { message, .. } => fail failed("$EVERY_SET: $message") }
+    make_outdir(plan.outdir)?
     let timed: Vec<str> = []
     let since = std.sys.Clock.now()
-    let made = enumerate_asked(index, config.features, plan, stop, mut timed) catch { SettleError { kind, message } => fail of_table(token, SettleError { kind, message }) }
-    let enumerated = std.sys.Clock.now()
-    let folding = Folding.of(index, move made) catch { SettleError { kind, message } => fail of_table(token, SettleError { kind, message }) }
-    let spent = std.sys.Clock.now() - enumerated
-    if plan.asked.timings {
-        timed.push(timing_line("enumerate[$token]", enumerated - since))
-        timed.push(fold_timing_line("fold.prefixes[$token]", spent))
-    }
-    if plan.asked.cache_stats { timed.push(parked_line(token, folding.grain, folding.chains)) }
-    Standing { token, folding: [folding], timed, spent, filed: [] }
-}
-
-/// Finishes one configuration's fold and writes its files.
-priv fn end(mut standing: Standing, index: Index, s: Spellings, at: u64, plan: TablesPlan) -> Filed needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { RunError } {
-    let token = standing.token.clone()
-    let since = std.sys.Clock.now()
-    let folding = standing.folding.pop() catch { std.NotFound {} => { assert false } }
-    let folded = folding.finish(index, s, at) catch { SettleError { kind, message } => fail of_table(token, SettleError { kind, message }) }
-    if plan.asked.timings { standing.timed.push(fold_timing_line("fold.partition[$token]", std.sys.Clock.now() - since)) }
-    let filed = write_folded(index, plan, token, folded, mut standing.timed) catch { RunError { message, .. } => fail failed("$token: $message") }
-    if plan.asked.timings { standing.timed.push(timing_line("fold[$token]", standing.spent + std.sys.Clock.now() - since)) }
-    filed
-}
-
-/// Adds to each configuration's lines what the process holds at the moment when every one of them has its rows and none has taken another's, and to the first one's that moment by the system's clock, in milliseconds since 1970, from which a caller that samples this process tells what it holds from here on.
-priv fn tell_rendezvous(mut standings: Vec<Standing>) needs { std.sys.Clock, std.sys.Process } {
-    let moment = std.time.wall_ns() / 1_000_000
-    let kb = resident_kb()
-    for at in 0..standings.len() {
-        let token = standings[at].token.clone()
-        push_resident(mut standings[at].timed, token, "resident_parked", kb)
-        if at != 0 { continue }
-        standings[at].timed.push("[c] $token rendezvous unix_ms=$moment")
-        if heap_bytes() is .Some(bytes) { standings[at].timed.push("[c] $token parked_heap bytes=$bytes") }
-    }
-}
-
-/// Builds the tables of the configurations, at most `workers` at once: each is enumerated and folded from its own rows, then they exchange windows, then each is finished and written. The failure reported is that of the earliest configuration in the list among those the same step stopped, except that a spec the configuration without sets cannot settle is told by that one.
-priv fn build_configs(index: Index, configs: Vec<Configuration>, plan: TablesPlan, workers: u64) -> Vec<TableAnswer> needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.tasks.Tasks } fails { RunError } {
-    let list = Worklist.new(configs.len())
-    let never = std.sync.Atomic.new(false)
-    let begun = std.tasks.run_workers(workers) { _ =>
-        let mine: WorkerAnswers<Standing, RunError> = WorkerAnswers.new()
-        while mine.next(list) is .Some(at) { mine.put(list, at, try begin(index, configs[at], plan, never)) }
-        mine
-    }
-    let standings: Vec<Standing> = match gather(move begun, configs.len()) {
-        .Ok(answers) => answers,
-        .Err(error) => {
-            for config in configs {
-                if !config.features.is_empty() { continue }
-                let tried = try enumerate_settled(index, config.features, plan.modes, never)
-                if tried is .Err(first) { fail of_table(config.token, first) }
-            }
-            fail error
-        },
-    }
-    if plan.asked.cache_stats { tell_rendezvous(mut standings) }
-    let s = Spellings.new(index, configs)
-    let since = std.sys.Clock.now()
-    let foldings: Vec<Folding> = []
-    for standing in mut standings {
-        let folding = standing.folding.pop() catch { std.NotFound {} => { assert false } }
-        foldings.push(move folding)
-    }
-    exchange(index, s, mut foldings, workers) catch { SettleError { message, .. } => fail failed(message) }
-    let spent = std.sys.Clock.now() - since
-    foldings.reverse()
-    for standing in mut standings {
-        let folding = foldings.pop() catch { std.NotFound {} => { assert false } }
-        standing.folding.push(move folding)
-        standing.spent += spent
-        if plan.asked.timings { standing.timed.push(fold_timing_line("fold.exchange[${standing.token}]", spent)) }
-    }
-    // Each chunk is one thread's, so no more than `workers` run.
-    let chunk = (configs.len() + workers - 1) / workers
-    std.tasks.par_for_chunks_mut(mut standings, chunk) { at, mut part =>
-        for step in 0..part.len() {
-            let filed = try end(mut part[step], index, s, at * chunk + step, plan)
-            part[step].filed.push(move filed)
-        }
-    }
-    let answers: Vec<TableAnswer> = []
-    for standing in mut standings {
-        let filed = standing.filed.pop() catch { std.NotFound {} => { assert false } }
-        answers.push(TableAnswer { config: standing.token.clone(), filed: (move filed)?, timed: std.mem.take(mut standing.timed) })
-    }
-    answers
-}
-
-/// Builds the table for every set, which takes no windows from another. Its errors are told in the letters' own names. A set `stop` ends it at its next step.
-priv fn build_every_set(derived: Index, features: Vec<Sym>, plan: TablesPlan, stop: std.sync.Atomic<bool>) -> TableAnswer needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Process } fails { RunError } {
-    let timed: Vec<str> = []
-    let since = std.sys.Clock.now()
-    let made = enumerate_asked(derived, features, plan, stop, mut timed) catch { SettleError { message, .. } => fail failed(spoken(derived, "$EVERY_SET: $message")) }
+    let made = enumerate_asked(derived, sets_of(index), plan, mut timed) catch { SettleError { message, .. } => fail failed(spoken(derived, "$EVERY_SET: $message")) }
     let enumerated = std.sys.Clock.now()
     let product = std.mem.replace(mut made.product, Product.empty())
     let ends: Vec<u64> = [enumerated]
     let parked: Vec<str> = []
     let folded = try {
-        let folding = FoldingAlone.of(derived, move product)?
+        let folding = Folding.of(derived, move product, plan.workers)?
         ends.push(std.sys.Clock.now())
         let chains = folding.chains(derived)?
         ends.push(std.sys.Clock.now())
+        folding.resettle(derived, chains, plan.workers)?
+        ends.push(std.sys.Clock.now())
         if plan.asked.cache_stats { parked = folding.parked_lines(EVERY_SET, chains) }
-        let done = folding.finish(derived, EVERY_SET, mut made.options, move chains)?
+        let done = folding.finish(derived, mut made.options, move chains)?
         ends.push(std.sys.Clock.now())
         done
     } catch { SettleError { message, .. } => fail failed(spoken(derived, "$EVERY_SET: $message")) }
-    if stop.load(.Relaxed) { fail failed(STOPPED) }
     if plan.asked.timings {
         timed.push(timing_line("enumerate[$EVERY_SET]", enumerated - since))
         timed.push(fold_timing_line("fold.prefixes[$EVERY_SET]", ends[1] - ends[0]))
         timed.push(fold_timing_line("fold.held[$EVERY_SET]", ends[2] - ends[1]))
+        timed.push(fold_timing_line("resettle[$EVERY_SET]", ends[3] - ends[2]))
     }
     for line in parked { timed.push(line.clone()) }
-    if plan.asked.timings { timed.push(fold_timing_line("fold.partition[$EVERY_SET]", ends[3] - ends[2])) }
-    let filed = write_folded(derived, plan, EVERY_SET, folded, mut timed) catch { RunError { message, .. } => fail failed(spoken(derived, "$EVERY_SET: $message")) }
+    if plan.asked.timings {
+        timed.push(fold_timing_line("fold.partition[$EVERY_SET]", ends[4] - ends[3]))
+    }
+    let windows = plan.windows ?? windows_beside(plan, EVERY_SET)
+    let filed = write_folded(derived, plan, EVERY_SET, folded, windows, plan.previous, mut timed) catch { RunError { message, .. } => fail failed(spoken(derived, "$EVERY_SET: $message")) }
     if plan.asked.timings { timed.push(timing_line("fold[$EVERY_SET]", std.sys.Clock.now() - enumerated)) }
     TableAnswer { config: EVERY_SET.clone(), filed, timed }
 }
 
-/// Builds the configurations' tables and, when asked, the table for every set beside them on a thread of its own, which is the last of the answers. A failure of the configurations stops it, and is the one reported.
-pub fn build_all(index: Index, configs: Vec<Configuration>, every_set: bool, plan: TablesPlan, workers: u64) -> Vec<TableAnswer> needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.tasks.Tasks } fails { RunError } {
-    if configs.len() > MAX_CONFIGS { fail failed("--configs= names ${configs.len()} configurations, and the kernel can compare the tables of at most $MAX_CONFIGS") }
+/// Builds one configuration's own table and writes its files.
+priv fn build_one(index: Index, config: Configuration, plan: TablesPlan) -> TableAnswer needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Process , std.tasks.Tasks } fails { RunError } {
+    let token = config.token.clone()
+    let timed: Vec<str> = []
+    let since = std.sys.Clock.now()
+    let folded = try {
+        let made = enumerate_asked(index, config.features, plan, mut timed)?
+        let product = std.mem.replace(mut made.product, Product.empty())
+        let folding = Folding.of(index, move product, 1)?
+        let chains = folding.chains(index)?
+        if plan.asked.cache_stats { timed.push(parked_line(token, folding.grain, chains)) }
+        folding.finish(index, mut made.options, move chains)?
+    } catch { SettleError { message, .. } => fail failed("$token: $message") }
+    let filed = write_folded(index, plan, token, folded, windows_beside(plan, token), [], mut timed) catch { RunError { message, .. } => fail failed("$token: $message") }
+    if plan.asked.timings { timed.push(timing_line("fold[$token]", std.sys.Clock.now() - since)) }
+    TableAnswer { config: token, filed, timed }
+}
+
+/// Builds each configuration's own table, at most `plan.workers` at once. The failure reported is that of the earliest configuration in the list that failed.
+pub fn build_alone(index: Index, configs: Vec<Configuration>, plan: TablesPlan) -> Vec<TableAnswer> needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.tasks.Tasks } fails { RunError } {
     for entry in index.spec.root.runes { if index.resolve(entry.0) == "-" { fail failed("a letter is named -, which a table writes for a slot that its rule does not read") } }
-    if !every_set {
-        make_outdir(plan.outdir)?
-        return build_configs(index, configs, plan, workers)?
-    }
-    let derived = index.every_set() catch { SettleError { message, .. } => fail failed("$EVERY_SET: $message") }
     make_outdir(plan.outdir)?
-    let features = sets_of(index)
-    let stop = std.sync.Atomic.new(false)
-    let ends: (Result<Vec<TableAnswer>, RunError>, Result<TableAnswer, RunError>) = scope {
-        let beside = fork { build_every_set(derived, features, plan, stop)? }
-        let own = try build_configs(index, configs, plan, workers)
-        if own.is_err() { stop.store(true, .Relaxed) }
-        (own, std.tasks.Task.join(move beside))
+    let list = Worklist.new(configs.len())
+    let made = std.tasks.run_workers(worker_count(plan.workers, configs.len())) { _ =>
+        let mine: WorkerAnswers<TableAnswer, RunError> = WorkerAnswers.new()
+        while mine.next(list) is .Some(at) { mine.put(list, at, try build_one(index, configs[at], plan)) }
+        mine
     }
-    let (own, beside) = move ends
-    let answers = (move own)?
-    answers.push((move beside)?)
-    answers
+    match gather(move made, configs.len()) {
+        .Ok(answers) => answers,
+        .Err(error) => { fail error },
+    }
 }
 
 /// Makes a directory and the missing ones above it. `Fs.make_dir_all` calls whatever is in the way a file that exists, and takes a link to nothing for a directory.
@@ -263,9 +168,8 @@ priv fn make_outdir(path: str) needs { std.sys.Fs } fails { RunError } {
     make_dirs(path) catch { std.sys.IoError { kind, .. } => fail failed("$path: ${io_text(kind)}") }
 }
 
-priv const TABLES_FLAGS: [str; 12] = [
-    "configs", "inputs", "threads", "prospect-memo-buckets", "candidates-memo-buckets", "trace-memo-buckets", "no-trace-memo-skip", "previous", "windows", "every-set", "timings",
-    "cache-stats",
+priv const TABLES_FLAGS: [str; 11] = [
+    "alone", "inputs", "threads", "prospect-memo-buckets", "candidates-memo-buckets", "trace-memo-buckets", "no-trace-memo-skip", "previous", "windows", "timings", "cache-stats",
 ]
 
 /// Whether a memo's limit is a power of two and at least `least` buckets.
@@ -274,17 +178,16 @@ priv fn is_bucket_count(count: Option<u64>, least: u64) -> bool {
     buckets >= least && buckets.popcount() == 1
 }
 
-/// Reads a `build-tables` command line, or answers None for one that is no use of it. The stamp is required, since a table built from older sources would pass as current under a default one, and `--previous=` and `--windows=` may name only tables the run builds.
+/// Reads a `build-tables` command line, or answers None for one that is no use of it. The stamp is required, since a table built from older sources would pass as current under a default one. `--previous=` and `--windows=` are for the table `every-set`, so `--alone=` takes neither.
 pub fn plan_tables(rest: [str]) -> Option<Flags> {
     let .Some(flags) = scan_flags(rest, TABLES_FLAGS, false) else { return .None }
-    if flags.positionals.len() != 2 || !flags.has("inputs") || !flags.has("configs") { return .None }
+    if flags.positionals.len() != 2 || !flags.has("inputs") { return .None }
     if !is_bucket_count(flags.count("prospect-memo-buckets"), 8) || !is_bucket_count(flags.count("candidates-memo-buckets"), 8) || !is_bucket_count(flags.count("trace-memo-buckets"), 128) { return .None }
-    let .Some(configs) = config_requests(flags.items("configs")) else { return .None }
-    let built: Vec<str> = []
-    for config in configs { built.push(config.token.clone()) }
-    if flags.has("every-set") { built.push(EVERY_SET.clone()) }
-    for named in flags.named_values("previous") { if !built.contains(named.0) || parse_parts(named.1).is_none() { return .None } }
-    for named in flags.named_values("windows") { if !built.contains(named.0) { return .None } }
+    if flags.has("alone") {
+        let .Some(configs) = config_requests(flags.items("alone")) else { return .None }
+        if configs.is_empty() || flags.has("previous") || flags.has("windows") { return .None }
+    }
+    if flags.text("previous") is .Some(parts) { if parse_parts(parts).is_none() { return .None } }
     .Some(flags)
 }
 
@@ -298,32 +201,45 @@ priv fn table_modes(flags: Flags) -> TableModes {
     modes
 }
 
-/// Runs `build-tables`, which enumerates each configuration by itself.
+/// Runs `build-tables`: the table `every-set`, or under `--alone=` each configuration's own.
 pub fn build_tables(flags: Flags) needs { std.sys.Host, std.tasks.Tasks } fails { RunError } {
     let spec = flags.positionals[0].clone()
     let clock = Timings.new(flags.has("timings"))
     let since = std.sys.Clock.now()
     let index = read_index(spec)?
     clock.record("spec_parse", since)
-    let configs = named_configurations(index, spec, flags)?
-    let previous: Vec<(str, Vec<PriorPart>)> = []
-    for named in flags.named_values("previous") { if parse_parts(named.1) is .Some(parts) { previous.push((named.0.clone(), parts.clone())) } }
+    let previous: Vec<PriorPart> = []
+    if flags.text("previous") is .Some(text) { if parse_parts(text) is .Some(parts) { previous = parts.clone() } }
     let plan = TablesPlan {
-        outdir: flags.positionals[1].clone(), inputs: flags.text("inputs") ?? "", modes: table_modes(flags), windows: flags.named_values("windows"), previous,
-        asked: Diagnostics { timings: flags.has("timings"), cache_stats: flags.has("cache-stats") },
+        outdir: flags.positionals[1].clone(), inputs: flags.text("inputs") ?? "", modes: table_modes(flags), windows: flags.text("windows"), previous,
+        asked: Diagnostics { timings: flags.has("timings"), cache_stats: flags.has("cache-stats") }, workers: worker_count(flags.count("threads") ?? 1, CODES),
     }
-    let workers = worker_count(flags.count("threads") ?? 1, configs.len())
-    let answers = build_all(index, configs, flags.has("every-set"), plan, workers) catch { RunError { message, .. } => fail failed("$spec: $message") }
     let out = ""
-    for answer in answers {
-        out.push("{\"config\":")
-        push_json_str(mut out, answer.config)
-        out.push(",\"digest\":")
-        push_json_str(mut out, answer.filed.digest)
-        out.push(",\"windows_bytes\":${answer.filed.bytes}")
-        out.push("}\n")
+    if flags.has("alone") {
+        let configs: Vec<Configuration> = []
+        for request in config_requests(flags.items("alone")) ?? [] { configs.push(Configuration { token: request.token.clone(), features: feature_syms(index, spec, request.features)? }) }
+        let answers = build_alone(index, configs, plan) catch { RunError { message, .. } => fail failed("$spec: $message") }
+        for answer in answers {
+            out.push("{\"config\":")
+            push_json_str(mut out, answer.config)
+            push_filed(mut out, answer.filed)
+            clock.hold(answer.timed)
+        }
+    } else {
+        let answer = build_every_set(index, plan) catch { RunError { message, .. } => fail failed("$spec: $message") }
+        out.push("{")
+        push_filed(mut out, answer.filed)
         clock.hold(answer.timed)
     }
     write_out(out)?
     clock.finish("tables_total")
+}
+
+/// Appends a table's digest and the bytes of its windows file, and ends its answer's line. The line has its opening brace, and before it whatever else the line says.
+priv fn push_filed(mut out: str, filed: Filed) {
+    if !out.ends_with("{") { out.push(",") }
+    out.push("\"digest\":")
+    push_json_str(mut out, filed.digest)
+    out.push(",\"windows_bytes\":${filed.bytes}")
+    out.push("}\n")
 }

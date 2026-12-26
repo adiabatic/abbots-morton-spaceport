@@ -1,16 +1,16 @@
-// Tests of the string replay over the tables a build files: each configuration's own table, and the table for every set held to every combination of the sets.
+// Tests of the string replay over the table for every set a build files, held to combinations of the sets.
 namespace ams_kernel
 
-/// Builds the tables of some configurations into a directory.
-priv fn filed_tables(index: Index, tokens: [str], every_set: bool, outdir: str) needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.tasks.Tasks } fails { RunError } {
-    let _ = build_all(index, configs_of(index, tokens), every_set, plain_plan(outdir), 2)?
+/// Builds the table for every set into a directory.
+priv fn filed_table(index: Index, outdir: str) needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.tasks.Tasks } fails { RunError } {
+    let _ = build_every_set(index, wide_plan(outdir, 2))?
 }
 
-/// Replays some configurations over every text up to a length, against their own tables or the one for every set.
-priv fn replay_filed(index: Index, tokens: [str], every_set: bool, outdir: str, longest: u64) -> Vec<ReplayReport> needs { std.sys.Fs, std.sys.Process, std.tasks.Tasks } fails { RunError } {
-    let settlements = Settlements { directory: outdir.clone(), sha256: [] }
+/// Holds some combinations to the table for every set over every text up to a length.
+priv fn replay_filed(index: Index, tokens: [str], outdir: str, longest: u64) -> Vec<ReplayReport> needs { std.sys.Fs, std.sys.Process, std.tasks.Tasks } fails { RunError } {
+    let settlements = Settlements { directory: outdir.clone(), sha256: .None }
     let out: Vec<ReplayReport> = []
-    for answer in replay_configs(index, configs_of(index, tokens), PLAIN_MODES, settlements, every_set, TextSet.all(longest), 2, Diagnostics { timings: false, cache_stats: false })? { out.push(answer.report.clone()) }
+    for answer in replay_configs(index, configs_of(index, tokens), PLAIN_MODES, settlements, TextSet.all(longest), 2, Diagnostics { timings: false, cache_stats: false })? { out.push(answer.report.clone()) }
     out
 }
 
@@ -25,8 +25,8 @@ test "a wrong rule in the table for every set is found by the one combination th
         let dir = std.r#test.TempDir.with_prefix("ams-replay-sets")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let index = index_of_dump(busy_dump())
-        filed_tables(index, ["default"], true, dir.path())?
-        for sets in [SOME_SETS.to_vec(), OTHER_SETS.to_vec()] { for report in replay_filed(index, sets, true, dir.path(), 4)? { assert report.texts > 0 } }
+        filed_table(index, dir.path())?
+        for sets in [SOME_SETS.to_vec(), OTHER_SETS.to_vec()] { for report in replay_filed(index, sets, dir.path(), 4)? { assert report.texts > 0 } }
         let path = "${dir.path()}/settlement-every-set.tsv"
         let lines = std.sys.Fs.read_text(path)?.split("\n")
         let changed: Vec<str> = []
@@ -35,9 +35,9 @@ test "a wrong rule in the table for every set is found by the one combination th
             changed.push(lines[at].clone())
         }
         std.sys.write_text(path, std.text.join(changed, "\n"))?
-        replay_filed(index, SOME_SETS, true, dir.path(), 4)?
+        replay_filed(index, SOME_SETS, dir.path(), 4)?
         for token in OTHER_SETS {
-            let said = if (try replay_filed(index, [token.clone()], true, dir.path(), 4)).err() is .Some(error) {
+            let said = if (try replay_filed(index, [token.clone()], dir.path(), 4)).err() is .Some(error) {
                 assert error.finding
                 error.message.clone()
             } else { "" }
@@ -52,24 +52,24 @@ test "a combination walks the texts that name a letter of each of its sets" {
         let dir = std.r#test.TempDir.with_prefix("ams-replay-own")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let index = index_of_dump(busy_dump())
-        filed_tables(index, ["default"], true, dir.path())?
+        filed_table(index, dir.path())?
         let symbols = alphabet(index)?.len()
         let all = symbols + symbols * symbols
         let wanted: Vec<(str, u64)> = [("default", all), ("ss03", 2 * symbols), ("ss03+ss05", 2 * symbols), ("ss03+ss04", 2), ("ss03+ss04+ss05", 2)]
         for item in wanted {
-            let report = replay_filed(index, [item.0.clone()], true, dir.path(), 2)?[0].clone()
+            let report = replay_filed(index, [item.0.clone()], dir.path(), 2)?[0].clone()
             assert report.texts == item.1 && report.texts + report.skipped == all
         }
         // `ss07` only gates another set's unlock here, so it gives no letter a copy, and no text is its own.
         let gated = unlock_json("null", "null", "null", when_json([("feature", "\"ss07\"")]))
         let idle = index_of_dump(dump_json([sole_letter("qsPea", ["baseline"], ["x-height"], [gated], []), sole_letter("qsTea", ["baseline"], ["baseline"], [], [])], true, []))
-        let .Some(error) = (try replay_filed(idle, ["ss03+ss07"], true, dir.path(), 2)).err() else { assert false }
+        let .Some(error) = (try replay_filed(idle, ["ss03+ss07"], dir.path(), 2)).err() else { assert false }
         assert !error.finding && error.message.contains("ss07")
     }
 }
 
-/// ·It exits at the x-height before any letter, any letter and then ·May, and at the baseline before any other text, and ·Pea has a form of its own under `ss04` and another under `ss03` and `ss04`. Each of those two answers another one of `default`'s windows before ·May and ·Pea wrongly. From that window alone, one folds a rule that joins ·It at the x-height and the other a rule with the same slots that joins it at the baseline, so each needs the other's window, and both read the letter after ·Pea.
-test "two configurations that would shorten their rules to one key answer every text" {
+/// ·It exits at the x-height before any letter, any letter and then ·May, and at the baseline before any other text, and ·Pea has a copy for `ss04` and another for `ss03` and `ss04`. ·It's rules tell the windows before ·May from the others through whichever copy of ·Pea stands between, so they read the letter after ·Pea, and the texts of each combination replay against the one table.
+test "rules that read past a letter with copies answer the texts of every combination" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let dir = std.r#test.TempDir.with_prefix("ams-one-key")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -82,8 +82,8 @@ test "two configurations that would shorten their rules to one key answer every 
             sole_letter("qsPea", ["baseline", "x-height"], [], [set_unlock("ss04", "null", "null"), set_unlock("ss03", "null", "null")], []),
         ], true, []))
         let tokens = ["default", "ss04", "ss03+ss04"]
-        filed_tables(index, tokens, false, dir.path())?
-        for report in replay_filed(index, tokens, false, dir.path(), 6)? { assert report.texts > 0 }
+        filed_table(index, dir.path())?
+        for report in replay_filed(index, tokens, dir.path(), 6)? { assert report.texts > 0 }
     }
 }
 
@@ -102,15 +102,15 @@ test "a rule that holds part of a class answers each of its letters" {
         let right = condition_json([("family", name_list(["qsPea"])), ("then", condition_json([("is_token", "\"boundary\"")]))])
         let prefer = record_json([("kind", "\"prefer\""), ("when", when_json([("right", right), ("feature", "\"ss03\"")])), ("cell", mapping([("exit", "\"x-height\"")])), ("mode", "\"absolute\"")])
         let index = index_of_dump(dump_json([rune_json("qsPea", [stance_json("bare", [], []), tall], []), rune_json("qsTea", [base], [("policy", policy_json([("prefer", list_of([prefer]))]))])], true, []))
-        filed_tables(index, ["default", "ss03"], false, dir.path())?
+        filed_table(index, dir.path())?
         let both: Vec<str> = ["qsPea", "qsTea"]
-        assert std.sys.Fs.read_text("${dir.path()}/windows-ss03.tsv")?.lines()[0].contains("[\"${class_label(both)}\",[\"qsPea\",\"qsTea\"]]")
+        assert std.sys.Fs.read_text("${dir.path()}/windows-every-set.tsv")?.lines()[0].contains("[\"${class_label(both)}\",[\"qsPea\",\"qsTea\"]]")
         let part = false
-        for line in std.sys.Fs.read_text("${dir.path()}/settlement-ss03.tsv")?.lines() {
+        for line in std.sys.Fs.read_text("${dir.path()}/settlement-every-set.tsv")?.lines() {
             let cells = line.split("\t")
             if cells.len() > 4 && cells[4] == "qsPea" { part = true }
         }
         assert part
-        for report in replay_filed(index, ["default", "ss03"], false, dir.path(), 6)? { assert report.texts > 0 }
+        for report in replay_filed(index, ["default", "ss03"], dir.path(), 6)? { assert report.texts > 0 }
     }
 }

@@ -1,17 +1,21 @@
-"""A whole build that makes, checks and ships the table `every-set` (`ams-build run`, `engine/build-blood/run_build.blood`), over six letters of the rune files with the real kernel, asked for by the switch a build reads (`every_set.ASKED`): what it answers and writes, that it reuses the table, and that a build which does not ask for it afterward leaves what one over an empty directory does. The build package's own tests hold the refusals and what goes wrong, over a stand-in for the kernel, and engine/test_run_build_exec.py the request and the answers taken."""
+"""A whole build of the table `every-set` (`ams-build run`, `engine/build-blood/run_build.blood`), over six letters of the rune files with the real kernel: what it answers and writes, that it reuses the table, that a pass over the gates alone reads it, and that the deep tools hold it to every combination. The build package's own tests hold the refusals and what goes wrong, over a stand-in for the kernel, and engine/test_run_build_exec.py the request and the answers taken."""
 
+import gzip
 import hashlib
 import itertools
 import json
+import shutil
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from engine.pipeline import (
+    compile_exec,
     conform,
-    every_set,
+    fixtures,
     model,
+    row_delta,
     run_build,
     run_build_exec,
     run_build_gates,
@@ -19,14 +23,14 @@ from engine.pipeline import (
     table,
     table_build_exec,
 )
-from engine.test_deep_sweep import _write_heads
+from engine.test_combined_sweep import _short, with_it_and_tea
+from engine.test_emission import edit_head
 from engine.tools import deep_replay, deep_sweep, sweep_binary, sweep_run_exec
 
 LETTERS = ("qsAh", "qsIt", "qsOwe", "qsOy", "qsTea", "qsTea_qsOy")
 # Letters whose table has rules that read a letter before and four after, the ones the targeted sweep takes, the three letters the sets change and a ligature of one among them.
 DEEP_LETTERS = ("qsIt", "qsMay", "qsNo", "qsOwe", "qsOy", "qsTea", "qsTea_qsOy", "qsUtter")
 CONFIGS = list(conform.SETTLEMENT_CONFIGS)
-TABLES = [*CONFIGS, every_set.TABLE]
 # Every combination of the four sets that is none of the configurations.
 COMBINATIONS = [
     "ss03+ss04",
@@ -48,17 +52,6 @@ def spec():
     return spec_load.narrowed(spec_load.load_default_spec(), LETTERS)
 
 
-@pytest.fixture
-def asked(monkeypatch):
-    """Turns the switch on, and off again for a build that does not ask."""
-
-    def turn(on: bool) -> None:
-        monkeypatch.setattr(every_set, "ASKED", on)
-
-    turn(True)
-    return turn
-
-
 def _request(spec, directory: Path, stamp: str) -> dict[str, Any]:
     directory.mkdir(exist_ok=True)
     return run_build.run_request(spec, directory, stamp, commit=None)
@@ -69,7 +62,7 @@ def _answer(request: dict[str, Any]) -> run_build_exec.Answer:
 
 
 def _built(spec, directory: Path, stamp: str) -> tuple[run_build_exec.Answer, bool]:
-    """The answer of a build that passes, its record settled, and whether it reused the tables."""
+    """The answer of a build that passes, its record settled, and whether it reused the table."""
     request = _request(spec, directory, stamp)
     answer = _answer(request)
     assert answer.red is None, answer.red
@@ -77,75 +70,64 @@ def _built(spec, directory: Path, stamp: str) -> tuple[run_build_exec.Answer, bo
     return answer, any("kernel_build_tables" in line and "reused=true" in line for line in answer.lines)
 
 
-def test_a_build_ships_the_table_for_every_combination(spec, asked, tmp_path):
+def test_a_build_makes_and_reuses_the_table_for_every_combination(spec, tmp_path):
     directory = tmp_path / "build"
     answer, reused = _built(spec, directory, "run-1")
     assert not reused
-    assert answer.summary is not None and answer.summary["every_set_rules"] > 0
-    assert answer.summary["configs"] == CONFIGS
-    assert list(answer.peaks["walks"]) == TABLES
-    assert answer.peaks["combinations"]["walks"] > 0
+    assert answer.summary is not None and answer.summary["rules"] > 0
+    assert "configs" not in answer.summary
+    assert answer.peaks["walk"] is not None
+    assert answer.peaks["replay"]["walks"] > 0
 
     def summary(name: str) -> dict:
         return json.loads((directory / name).read_text())
 
     replay = summary("replay_summary.json")
-    assert list(replay["configs"]) == CONFIGS
-    assert list(replay["combinations"]) == COMBINATIONS
+    assert "configs" not in replay
+    assert sorted(replay["combinations"]) == sorted([*CONFIGS, *COMBINATIONS])
     # A text names a letter of each set, so the texts of four sets are few and not none.
     assert all(counts["texts"] > 0 for counts in replay["combinations"].values())
     for name in ("witness_summary.json", "emitted_order_summary.json"):
-        assert sorted(summary(name)["configs"]) == sorted(TABLES)
+        assert list(summary(name)["configs"]) == [table.TABLE]
+    assert [path.name for path in directory.glob("joins-*.tsv")] == [table.joins_path(directory).name]
 
-    again, reused = _built(spec, directory, "run-2")
-    assert reused and "combinations" not in again.peaks
+    _again, reused = _built(spec, directory, "run-2")
+    assert reused
     assert summary("replay_summary.json")["walked"] is False
 
-    asked(False)
-    without, reused = _built(spec, directory, "run-3")
-    assert not reused and without.summary is not None and "every_set_rules" not in without.summary
-    fresh = tmp_path / "fresh"
-    _built(spec, fresh, "run-3")
-    assert not [path.name for path in directory.iterdir() if every_set.TABLE in path.name]
-    for name in ("Senior-Regular.otf", "Senior-Bold.otf"):
-        assert (directory / name).read_bytes() == (fresh / name).read_bytes()
 
-
-def test_a_pass_over_the_gates_alone_reads_the_table_for_every_combination(spec, asked, tmp_path):
-    """The defect gates run again over the tables the build ran them over, so a pass refuses a build that is without that one, or with one of another stamp, and answers the defects the build answered."""
+def test_a_pass_over_the_gates_alone_reads_the_table_for_every_combination(spec, tmp_path):
+    """The defect gates run again over the table the build ran them over, so a pass refuses a build that is without its join table or its head file, and answers the defects the build answered."""
     directory = tmp_path / "build"
     answer, _reused = _built(spec, directory, "run-1")
     base = run_build_gates.gates_only_base(directory, "run-1")
     assert isinstance(base, run_build_gates.GatesOnlyBase), base
-    assert list(base.tables) == CONFIGS
-    chain = run_build.glyph_chain_alone(spec, directory, list(base.tables), "run-1").chain
+    chain = run_build.glyph_chain_alone(spec, directory, "run-1").chain
     assert answer.summary is not None
     assert chain.summary == {key: answer.summary[key] for key in chain.summary}
-    assert "every_set_rules" in chain.summary
+    assert "rules" in chain.summary
 
-    joins = directory / f"joins-{every_set.TABLE}.tsv"
+    joins = table.joins_path(directory)
     text = joins.read_text()
     joins.unlink()
     refused = run_build_gates.gates_only_base(directory, "run-1")
     assert isinstance(refused, str) and joins.name in refused
     joins.write_text(text)
     assert run_build.serialized_tables(directory, "run-1") is not None
-    (directory / f"windows-{every_set.TABLE}.head.json.gz").unlink()
+    table.windows_head_file(directory).unlink()
     assert run_build.serialized_tables(directory, "run-1") is None
     assert isinstance(run_build_gates.gates_only_base(directory, "run-1"), str)
-    asked(False)
-    assert run_build.serialized_tables(directory, "run-1") is not None
 
 
-def test_a_build_that_goes_red_after_its_font_ships_nothing(spec, asked, tmp_path):
-    """The font is made and read back while the last walk of the shipped order is still to find something, and the answer, which names no table as the one that ships, is taken for the red it is. The font stays, as it does after any late red, without the summary that would let a reader take it for a passing build's."""
+def test_a_build_that_goes_red_after_its_font_is_made_leaves_no_summary(spec, tmp_path):
+    """The font is made and read back while the walk of the shipped order is still to find something, and the answer is taken for the red it is. The font stays, as it does after any late red, without the summary that would let a reader take it for a passing build's."""
     directory = tmp_path / "build"
     request = _request(spec, directory, "run-1")
     real = request["gates"]["kernel"]
     kernel = tmp_path / "kernel"
     kernel.write_text(f"""#!/bin/sh
-case "$*" in
-*--config={every_set.TABLE}*) echo "ams-kernel: a row" >&2; exit 3 ;;
+case "$1" in
+replay-emitted) echo "ams-kernel: a row" >&2; exit 3 ;;
 esac
 exec "{real}" "$@"
 """)
@@ -161,8 +143,51 @@ exec "{real}" "$@"
     assert not (directory / "pipeline_summary.json").exists()
 
 
+def _write_head(root: Path, decision: table.DecisionTable) -> None:
+    """The table's head file under `root`'s engine/out/build, holding `decision`'s rules and certificates and no cell, and its windows head committed over it, as the targeted mode reads them."""
+    out_dir = root / "engine" / "out" / "build"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    head = {
+        "inputs": "stamp",
+        "config": table.TABLE,
+        "rules": [table._rule_row(rule) for rule in decision.rules],
+        "identity_guard_rules": 0,
+        "cited_provenance": [],
+        "deep_classes": [],
+        "certificates": [list(tokens) for tokens in decision.certificates],
+        "cells": [],
+        "combinations": {
+            "sets": list(decision.combinations.sets),
+            "beside": {},
+            "rules": list(decision.combinations.rules),
+        },
+    }
+    head_file = table.windows_head_file(out_dir)
+    with gzip.open(head_file, "wt") as handle:
+        handle.write(f"# {table.WINDOWS_FORMAT}\t{json.dumps(head)}\n")
+    output = table.WINDOWS_OUTPUT
+    windows = {
+        "format": "ams-row-delta-head/1",
+        "output": output,
+        "generation": 1,
+        "content": 0,
+        "stamps": {
+            table.INPUTS_STAMP: "stamp",
+            table.HEAD_FILE_STAMP: {
+                "name": head_file.name,
+                "size": head_file.stat().st_size,
+                "sha256": row_delta.file_sha256(head_file),
+            },
+        },
+        "base": {"name": f"{output}.1.base", "size": 0, "sha256": "unread", "rows": 0, "rows_bytes": 0},
+        "segments": [],
+        "merge": "key",
+    }
+    table.windows_head_path(out_dir).write_text(json.dumps(windows))
+
+
 def _targeted_texts(spec, directory: Path) -> tuple[dict[str, list[str]], int]:
-    """The texts the targeted mode is to shape under each combination, in the order a unit walks them, counted here from the rules of the head of `every-set` rather than read from the driver, and how many of those rules there are."""
+    """The texts the targeted mode is to shape under each combination, in the order a unit walks them, counted here from the rules of the table's head rather than read from the driver, and how many of those rules there are."""
     alphabet = list(conform.spec_alphabet(spec))
     rank = {symbol: at for at, symbol in enumerate(alphabet)}
     boundaries = {
@@ -189,7 +214,7 @@ def _targeted_texts(spec, directory: Path) -> tuple[dict[str, list[str]], int]:
                 found.add(spelled(rune))
         return found
 
-    _stamp, decision = table.read_windows_head(directory, every_set.TABLE)
+    _stamp, decision = table.read_windows_head(directory)
     rules = [
         (rule, certificate)
         for rule, certificate in zip(decision.rules, decision.certificates, strict=True)
@@ -218,39 +243,26 @@ def _targeted_texts(spec, directory: Path) -> tuple[dict[str, list[str]], int]:
     return texts, len(rules)
 
 
-def test_the_targeted_sweep_shapes_the_table_s_own_rules_under_every_combination(
-    asked, tmp_path, monkeypatch
-):
-    """Each combination shapes the texts of the rules its sets pick, and no text one of its sets changes nothing in. The font the table ships in passes, and the font folded from the configurations' tables, built over the same letters, fails under a combination it has no table for and under no configuration it has one for."""
+def test_the_targeted_sweep_shapes_the_table_s_own_rules_under_every_combination(tmp_path, monkeypatch):
+    """Each combination shapes the texts of the rules its sets pick, and no text one of its sets changes nothing in, and the font the table ships in passes. A font of the same table without the rules only ss04 beside one of ·Tea's sets reaches (`_short`), held to the same plan, fails under exactly the combinations that hold ss04 and one of ·Tea's sets."""
     table_build_exec.ensure_built()
     spec = spec_load.narrowed(spec_load.load_default_spec(), DEEP_LETTERS)
-    shipped, alone = tmp_path / "shipped", tmp_path / "alone"
-    _built(spec, shipped, "run-1")
-    texts, count = _targeted_texts(spec, shipped)
-    asked(False)
-    _built(spec, alone, "run-1")
+    directory = tmp_path / "build"
+    _built(spec, directory, "run-1")
+    texts, count = _targeted_texts(spec, directory)
     assert count and all(texts[config] for config in conform.SETTLEMENT_CONFIGS)
-
-    def swept(directory: Path) -> sweep_run_exec.Answer:
-        monkeypatch.setattr(run_build, "OUT_DIR", directory)
-        asked(directory == shipped)
-        with sweep_run_exec.facts_written(
-            spec, directory, "run-1", directory / "kern-classes.json", "ams-targeted-"
-        ) as facts:
-            asked(True)
-            inputs = deep_sweep.SweepInputs(spec, facts, directory / sweep_run_exec.FONT_NAME)
-            # The font without the table is held to the rules of the one with it.
-            monkeypatch.setattr(run_build, "OUT_DIR", shipped)
-            plan = deep_sweep.plan_targeted(inputs, 1_000_000, {every_set.TABLE: count})
-            assert dict(plan.texts) == {config: len(held) for config, held in texts.items()}
-            return deep_sweep.run_targeted(inputs, plan, 2)
-
-    monkeypatch.setattr(conform, "COMBINED_CONFIGS_SWEPT", True)
+    monkeypatch.setattr(run_build, "OUT_DIR", directory)
     monkeypatch.setattr(deep_sweep, "TARGETED_UNIT_TEXTS", 10**9)
     planned: list[dict] = []
     plan = sweep_run_exec.plan
     monkeypatch.setattr(sweep_run_exec, "plan", lambda request: planned.append(plan(request)) or planned[-1])
-    answer = swept(shipped)
+    with sweep_run_exec.facts_written(
+        spec, directory, "run-1", directory / "kern-classes.json", "ams-targeted-"
+    ) as facts:
+        inputs = deep_sweep.SweepInputs(spec, facts, directory / sweep_run_exec.FONT_NAME)
+        targeted = deep_sweep.plan_targeted(inputs, 1_000_000, count)
+        assert dict(targeted.texts) == {config: len(held) for config, held in texts.items()}
+        answer = deep_sweep.run_targeted(inputs, targeted, 2)
     assert answer.passed
     assert {unit["config"]: unit["digest"] for unit in planned[0]["units"]} == {
         config: hashlib.sha256(
@@ -259,48 +271,49 @@ def test_the_targeted_sweep_shapes_the_table_s_own_rules_under_every_combination
         for config, held in texts.items()
         if held
     }
-    wrong = {result["config"] for result in swept(alone).results if result["divergences_by_kind"]}
-    assert wrong and wrong <= set(conform.combined_configs(spec))
+
+    short = tmp_path / "short"
+    shutil.copytree(directory, short)
+    edit_head(short, _short)
+    emission = fixtures.emission(spec, short, inputs="run-1")
+    assert emission.refused is None, emission.refused
+    font = tmp_path / "Short.otf"
+    compile_exec.build_font(emission.glyphs, emission.code(), font, glyph_files=compile_exec.font_data()[0])
+    with sweep_run_exec.facts_written(
+        spec, directory, "run-1", directory / "kern-classes.json", "ams-targeted-"
+    ) as facts:
+        inputs = deep_sweep.SweepInputs(spec, facts, font)
+        failed = deep_sweep.run_targeted(inputs, deep_sweep.plan_targeted(inputs, 1_000_000, count), 2)
+    assert not failed.passed
+    assert (
+        {result["config"] for result in failed.results if result["divergences_by_kind"]}
+        == {config for config in texts if with_it_and_tea(spec, config)}
+        == {
+            "ss03+ss04",
+            "ss04+ss05",
+            "ss03+ss04+ss05",
+            "ss03+ss04+ss07",
+            "ss04+ss05+ss07",
+            "ss03+ss04+ss05+ss07",
+        }
+    )
 
 
-def test_the_targeted_sweep_refuses_a_request_that_leaves_a_combination_out(
-    spec, asked, tmp_path, monkeypatch
-):
-    """The rules of the table that ships are for every combination, so a sweep without one of them would shape nothing for the rules only that one reaches and still pass."""
+def test_the_targeted_sweep_refuses_a_request_that_leaves_a_combination_out(spec, tmp_path, monkeypatch):
+    """The rules of the table are for every combination, so a sweep without one of them would shape nothing for the rules only that one reaches and still pass. The driver plans every combination of the table's sets whatever the request lists, and the plan is held to the configurations asked for, so the sweep stops before any unit runs."""
     directory = tmp_path / "build"
     _built(spec, directory, "run-1")
     monkeypatch.setattr(run_build, "OUT_DIR", directory)
-    monkeypatch.setattr(conform, "COMBINED_CONFIGS_SWEPT", False)
+    monkeypatch.setattr(deep_sweep, "targeted_configs", lambda _spec: tuple(conform.SETTLEMENT_CONFIGS))
     with sweep_run_exec.facts_written(
         spec, directory, "run-1", directory / "kern-classes.json", "ams-targeted-"
     ) as facts:
         inputs = deep_sweep.SweepInputs(spec, facts, directory / sweep_run_exec.FONT_NAME)
-        with pytest.raises(sweep_binary.SweepRunError, match=r"every-set .* covers no ss0"):
-            deep_sweep.plan_targeted(inputs, 1_000_000, {every_set.TABLE: 1})
-
-
-def test_the_targeted_sweep_refuses_a_guard_certificate_in_the_table_that_ships(
-    spec, asked, tmp_path, monkeypatch
-):
-    """A guard certificate says which configuration's own table a rule is guarded against, and `every-set` belongs to no configuration."""
-    directory = tmp_path / "build"
-    _built(spec, directory, "run-1")
-    monkeypatch.setattr(conform, "COMBINED_CONFIGS_SWEPT", True)
-    rule = table.Rule(
-        "qsTea", ("qsIt.sole",), ("qsTea@ss05",), ("qsOwe",), ("qsIt",), ("qsAh",), "qsTea.full", (), False
-    )
-    guard = ("#guard", "default", "qsIt", "qsTea", "qsTea", "qsOwe", "qsIt", "qsAh")
-    _write_heads(
-        tmp_path,
-        {every_set.TABLE: table.DecisionTable(every_set.TABLE, rules=(rule,), certificates=(guard,))},
-    )
-    with sweep_run_exec.facts_written(
-        spec, directory, "run-1", directory / "kern-classes.json", "ams-targeted-"
-    ) as facts:
-        monkeypatch.setattr(run_build, "OUT_DIR", tmp_path / "engine" / "out" / "build")
-        inputs = deep_sweep.SweepInputs(spec, facts, directory / sweep_run_exec.FONT_NAME)
-        with pytest.raises(sweep_binary.SweepRunError, match="every-set: a rule carries a guard certificate"):
-            deep_sweep.plan_targeted(inputs, 1_000_000, {every_set.TABLE: 1})
+        with pytest.raises(
+            sweep_binary.SweepRunError,
+            match=r"planned other than it was asked to: it planned the configurations",
+        ):
+            deep_sweep.plan_targeted(inputs, 1_000_000, 1)
 
 
 @pytest.mark.parametrize(
@@ -324,13 +337,12 @@ def test_the_targeted_sweep_refuses_a_guard_certificate_in_the_table_that_ships(
     ],
     ids=["a rule", "a certificate", "a label of a rule"],
 )
-def test_the_targeted_sweep_refuses_a_rule_no_text_holds_in_the_table_that_ships(
-    spec, asked, tmp_path, monkeypatch, look3, certificate, message
+def test_the_targeted_sweep_refuses_a_rule_no_text_holds(
+    spec, tmp_path, monkeypatch, look3, certificate, message
 ):
     """Every configuration passes by a rule or a certificate that asks for one set both on and off, so the sweep would end green having shaped nothing for it. The plan refuses the table and says which letters ask for it. A rule some combination reaches stands, though one slot also lists the letter as another combination has it."""
     directory = tmp_path / "build"
     _built(spec, directory, "run-1")
-    monkeypatch.setattr(conform, "COMBINED_CONFIGS_SWEPT", True)
     held = table.Rule(
         "qsTea@ss05", ("qsIt.sole",), ("qsOwe",), ("qsIt",), ("qsAh",), ("qsAh",), "qsTea.full", (), False
     )
@@ -338,35 +350,28 @@ def test_the_targeted_sweep_refuses_a_rule_no_text_holds_in_the_table_that_ships
         "qsTea@ss05", ("qsIt.sole",), ("qsOwe",), ("qsIt",), look3, ("qsAh",), "qsTea.full", (), False
     )
     certificates = (("qsIt", "qsTea@ss05", "qsOwe", "qsIt", "qsAh", "qsAh"), certificate)
-    _write_heads(
-        tmp_path,
-        {
-            every_set.TABLE: table.DecisionTable(
-                every_set.TABLE, rules=(held, rule), certificates=certificates
-            )
-        },
-    )
+    _write_head(tmp_path, table.DecisionTable(table.TABLE, rules=(held, rule), certificates=certificates))
     with sweep_run_exec.facts_written(
         spec, directory, "run-1", directory / "kern-classes.json", "ams-targeted-"
     ) as facts:
         monkeypatch.setattr(run_build, "OUT_DIR", tmp_path / "engine" / "out" / "build")
         inputs = deep_sweep.SweepInputs(spec, facts, directory / sweep_run_exec.FONT_NAME)
         if message is None:
-            plan = deep_sweep.plan_targeted(inputs, 1_000_000, {every_set.TABLE: 2})
+            plan = deep_sweep.plan_targeted(inputs, 1_000_000, 2)
             assert dict(plan.texts)["ss05"] > 0
             return
         with pytest.raises(sweep_binary.SweepRunError) as refused:
-            deep_sweep.plan_targeted(inputs, 1_000_000, {every_set.TABLE: 2})
+            deep_sweep.plan_targeted(inputs, 1_000_000, 2)
         assert message in str(refused.value)
 
 
-def test_the_deep_replay_holds_the_table_that_ships_to_every_combination(spec, asked, tmp_path, monkeypatch):
-    """At the deep replay's length, a walk takes from each combination exactly the texts it counts for it and finds the table right under all of them, the configurations included. A wrong rule only a combination reaches is found, where the configurations' own tables show nothing."""
+def test_the_deep_replay_holds_the_table_to_every_combination(spec, tmp_path, monkeypatch):
+    """At the deep replay's length, a walk takes from each combination exactly the texts it counts for it and finds the table right under all of them. A wrong rule only a combination none of the configurations is reaches is found under that combination alone."""
     directory = tmp_path / "build"
     _built(spec, directory, "run-1")
     monkeypatch.setattr(run_build, "OUT_DIR", directory)
     replayed = deep_replay.walks(spec, 5)
-    assert [walk.config for walk in replayed if walk.every_set] == [*CONFIGS, *COMBINATIONS]
+    assert sorted(walk.config for walk in replayed) == sorted([*CONFIGS, *COMBINATIONS])
 
     def walked(walks) -> tuple[dict[str, dict[str, int]], list[str]]:
         units = deep_replay.walk_units(spec, walks, 5)
@@ -379,9 +384,12 @@ def test_the_deep_replay_holds_the_table_that_ships_to_every_combination(spec, a
     assert disagreements == []
     every = deep_replay.every_text(spec, 5)
     for walk in replayed:
-        assert (counts[walk.name]["texts"], counts[walk.name]["skipped"]) == (walk.texts, every - walk.texts)
+        assert (counts[walk.config]["texts"], counts[walk.config]["skipped"]) == (
+            walk.texts,
+            every - walk.texts,
+        )
     # A first rule for ·It with ss04 before ·Owe with ss07, which no configuration has on together, that answers with ·Ah.
-    path = directory / f"settlement-{every_set.TABLE}.tsv"
+    path = table.settlement_path(directory)
     lines = path.read_text(encoding="utf-8").splitlines()
     first = next(at for at, line in enumerate(lines) if line.split("\t")[0] == "qsIt@ss04")
     wrong = dict.fromkeys(lines[1].split("\t"), "-") | {

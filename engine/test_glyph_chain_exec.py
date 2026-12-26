@@ -45,8 +45,7 @@ from engine.test_kern_glyphs import load as load_marked
 from engine.test_kern_glyphs import with_groups, with_kern
 
 STAMP = "glyph-chain-exec"
-CONFIGS = conform.SETTLEMENT_CONFIGS
-# The marked alphabet's registry registers no capability set, so its one settlement configuration is `default`.
+# The marked alphabet's registry registers no capability set, so the one combination it reports is `default`.
 MARKED_CONFIGS = ("default",)
 DOTS = glyph_chain_exec.namer_dot_glyphs()
 
@@ -98,7 +97,7 @@ def builds(tmp_path_factory) -> dict[str, Path]:
         table_build_exec.build_tables(spec, built[name], inputs=STAMP)
     marked = load_marked(root / "marked-sources")
     built["marked"] = root / "marked"
-    table_build_exec.build_tables(marked, built["marked"], inputs=STAMP, configs=MARKED_CONFIGS)
+    table_build_exec.build_tables(marked, built["marked"], inputs=STAMP)
     return built
 
 
@@ -107,17 +106,17 @@ def _chain(
     build: Path,
     *,
     allow: Collection[str] = (),
-    joins: dict[str, Path] | None = None,
-    configs: tuple[str, ...] = CONFIGS,
+    joins: Path | None = None,
+    configs: tuple[str, ...] | None = None,
 ) -> glyph_chain_exec.GlyphChain:
-    """The chain over `configs`' tables under `build`, every file answered."""
+    """The chain over the table under `build`, reporting `configs`, or the spec's reported configurations when None, every file answered."""
     request = glyph_chain_exec.request_document(
         spec,
         build,
-        configs,
         STAMP,
         namer_dots=DOTS,
         allow=allow,
+        configs=configs,
         answered=glyph_chain_exec.ANSWERABLE,
         joins=joins,
     )
@@ -127,23 +126,20 @@ def _chain(
     return ran.chain
 
 
-def _tables(build: Path, configs: tuple[str, ...] = CONFIGS) -> dict[str, tuple]:
-    return {
-        config: (
-            table_module.read_windows_head(build, config)[1],
-            table_module.read_join_tsv(build / f"joins-{config}.tsv"),
-        )
-        for config in configs
-    }
+def _table(build: Path) -> tuple[table_module.DecisionTable, table_module.JoinTable]:
+    return (
+        table_module.read_windows_head(build)[1],
+        table_module.read_join_tsv(table_module.joins_path(build)),
+    )
 
 
 def _resolves_as_the_review_server_does(
-    spec: ResolvedSpec, build: Path, chain: glyph_chain_exec.GlyphChain, configs: tuple[str, ...] = CONFIGS
+    spec: ResolvedSpec, build: Path, chain: glyph_chain_exec.GlyphChain
 ) -> kern.KernResolution:
     """The answer's resolution, decoded (`fixtures.kern_resolution`), is the one the kernel's `resolve-kern` gives over the same tables and the binary's minted cells (`kern.resolve`), and the answered `kern.tsv` and `kern-classes.json` are that resolution's."""
-    resolution = fixtures.kern_resolution(spec, chain)
+    resolution = fixtures.kern_resolution(spec, chain, _table(build))
     cells = chain.glyphs["cells"]
-    assert resolution == kern.resolve(spec, _tables(build, configs), cells, chain.ss10_copies)
+    assert resolution == kern.resolve(spec, _table(build), cells, chain.ss10_copies)
     assert chain.texts["kern_tsv"] == kern.kern_tsv(resolution)
     assert (
         chain.texts["kern_classes"] == json.dumps(kern.classes_document(resolution, cells), indent=1) + "\n"
@@ -153,7 +149,7 @@ def _resolves_as_the_review_server_does(
 
 def _mints_as_python_does(spec: ResolvedSpec, build: Path, chain: glyph_chain_exec.GlyphChain) -> None:
     """The answer's records, group by group and in order, are the ones the Python minting gives over the same tables (`minting.mint_cell_glyphs`, `mint_raw_glyphs`, `mint_cosmetic_glyphs`, `mint_variation_glyphs`, `namer_dot_glyphs`), which the review server's kern routes and the compile's and read-back's tests mint from, while a build compiles the binary's."""
-    cells = minting.mint_cell_glyphs(spec, _tables(build))
+    cells = minting.mint_cell_glyphs(spec, _table(build)[0])
     bare, copies, ss10_copies = minting.mint_raw_glyphs(spec)
     cosmetic, substitutions = fixtures.mint_cosmetic_glyphs(spec, cells)
     variation = fixtures.mint_variation_glyphs(spec, cells)
@@ -174,10 +170,10 @@ def _mints_as_python_does(spec: ResolvedSpec, build: Path, chain: glyph_chain_ex
 
 
 def _kerned_breaks_as_the_review_server_checks_them(
-    spec: ResolvedSpec, chain: glyph_chain_exec.GlyphChain, allow: Collection[str] = ()
+    spec: ResolvedSpec, build: Path, chain: glyph_chain_exec.GlyphChain, allow: Collection[str] = ()
 ) -> None:
     """The findings the answer has at kerned breaks are the ones the review server's check gives over the same records and kerned breaks (`defects.check_kerned_breaks`). The binary reports a break that a join row records before the others, so the two are compared sorted."""
-    resolution = fixtures.kern_resolution(spec, chain)
+    resolution = fixtures.kern_resolution(spec, chain, _table(build))
     cells = chain.glyphs["cells"]
     report = defects.check_kerned_breaks(
         frozenset(allow),
@@ -212,7 +208,7 @@ def test_the_kernable_mini_build_answers_the_records_texts_resolution_and_findin
     assert chain.summary["defect_errors"] == _lines(chain.errors)
     assert chain.summary["defect_flags"] == _lines(chain.flags)
     assert chain.unused_records and chain.waiting_on_absent_family
-    assert chain.summary["configs"] == list(CONFIGS)
+    assert chain.summary["rules"] == len(_table(builds["kernable"])[0].rules) > 0
 
 
 def test_an_allow_list_blesses_what_it_names(builds):
@@ -281,10 +277,10 @@ def test_cosmetic_sets_variation_sequences_and_kern_records_reach_the_answer(bui
     assert any(".ss06" not in signature for signature in overlaps)
     _mints_as_python_does(spec, builds["kernable"], chain)
     resolution = _resolves_as_the_review_server_does(spec, builds["kernable"], chain)
-    _kerned_breaks_as_the_review_server_checks_them(spec, chain)
+    _kerned_breaks_as_the_review_server_checks_them(spec, builds["kernable"], chain)
     allow = overlaps | {defect.signature for defect in chain.errors if ":touch:" in defect.signature}
     _kerned_breaks_as_the_review_server_checks_them(
-        spec, _chain(spec, builds["kernable"], allow=allow), allow
+        spec, builds["kernable"], _chain(spec, builds["kernable"], allow=allow), allow
     )
     assert {pair.by for pair in resolution.pairs} >= {-2, -1, 1}
 
@@ -308,7 +304,7 @@ def test_the_marked_alphabet_s_marks_groups_and_inherited_records_reach_the_answ
     chain = _chain(spec, builds["marked"], configs=MARKED_CONFIGS)
     assert "(inherited)" in chain.texts["kern_tsv"] and "kern_groups.both.kern[0]" in chain.texts["kern_tsv"]
     assert "period" in json.loads(chain.texts["kern_classes"])["leading"]
-    _resolves_as_the_review_server_does(spec, builds["marked"], chain, MARKED_CONFIGS)
+    _resolves_as_the_review_server_does(spec, builds["marked"], chain)
 
 
 def _bands(spec: ResolvedSpec, band: tuple[int, int] | None) -> ResolvedSpec:
@@ -384,9 +380,7 @@ def test_an_authoring_error_refuses_the_kern_stage_as_kern_error(builds, code):
 def test_a_refused_kern_stage_still_shows_the_stages_the_binary_timed(builds, capsys):
     """With `timings`, the binary's `[t]` lines reach this process's stdout before its answer is decoded, so a build whose kern stage refuses still shows the read and the minting it timed."""
     spec = _with_kern(kernable_spec(), "qsIt", *REFUSALS["E-KERN-UNMATCHED"])
-    request = glyph_chain_exec.request_document(
-        spec, builds["kernable"], CONFIGS, STAMP, namer_dots=DOTS, allow=()
-    )
+    request = glyph_chain_exec.request_document(spec, builds["kernable"], STAMP, namer_dots=DOTS, allow=())
     with pytest.raises(kern.KernError):
         glyph_chain_exec.run(spec, request, timings=True)
     labels = [line.split()[1] for line in capsys.readouterr().out.splitlines() if line.startswith("[t] ")]
@@ -397,20 +391,20 @@ def test_a_join_row_that_breaks_a_live_junction_refuses_the_kern_stage_as_kern_i
     builds, tmp_path
 ):
     """A join row turned into a break between two cells that join breaks the invariant the stage rests on."""
-    joins = (builds["kernable"] / "joins-default.tsv").read_text().splitlines(keepends=True)
+    joins = table_module.joins_path(builds["kernable"]).read_text().splitlines(keepends=True)
     at = next(at for at, line in enumerate(joins) if at > 1 and line.split("\t")[2] != "break")
-    left, right, _junction, extension = joins[at].split("\t")
-    joins[at] = "\t".join((left, right, "break", extension))
-    broken = tmp_path / "joins-default.tsv"
+    left, right, _junction, extension, under = joins[at].split("\t")
+    joins[at] = "\t".join((left, right, "break", extension, under))
+    broken = tmp_path / table_module.joins_path(tmp_path).name
     broken.write_text("".join(joins))
     with pytest.raises(kern.KernInternalError, match="exactly when"):
-        _chain(kernable_spec(), builds["kernable"], joins={"default": broken})
+        _chain(kernable_spec(), builds["kernable"], joins=broken)
 
 
 def test_a_request_the_binary_refuses_raises_its_message(builds):
     """A stamp the heads do not carry is refused by the binary, whose message names the head and both stamps."""
     request = glyph_chain_exec.request_document(
-        kernable_spec(), builds["kernable"], CONFIGS, "another-stamp", namer_dots=DOTS, allow=()
+        kernable_spec(), builds["kernable"], "another-stamp", namer_dots=DOTS, allow=()
     )
     with pytest.raises(
         glyph_chain_exec.GlyphChainError,
@@ -461,8 +455,7 @@ ANSWER = {
     "cosmetic_sources": {},
     "variation_sequences": [],
     "summary": {
-        "configs": [],
-        "rules_per_config": {},
+        "rules": 0,
         "settled_cell_glyphs": 0,
         "total_glyphs": 0,
         "kern_facing_pairs": 0,
@@ -486,20 +479,6 @@ def _decode(stdout: bytes, answered: tuple[str, ...] = ()) -> glyph_chain_exec.G
 
 def _encoded(answer: dict) -> bytes:
     return (json.dumps(answer, separators=(",", ":")) + "\n").encode()
-
-
-def test_the_summary_counts_the_rules_of_every_set_exactly_when_the_chain_was_given_the_table():
-    """The table is no configuration, so its rules are counted beside the configurations' and never among them."""
-    counted = _with(("summary", "every_set_rules"), 7)
-    decode = glyph_chain_exec.decode_answer
-    assert decode(counted, every_set_given=True).summary["every_set_rules"] == 7
-    for answer, given in (
-        (counted, False),
-        (ANSWER, True),
-        *((_with(("summary", "every_set_rules"), count), True) for count in (-1, True, None)),
-    ):
-        with pytest.raises(glyph_chain_exec.GlyphChainAnswerError, match="every_set_rules"):
-            decode(answer, every_set_given=given)
 
 
 def test_an_answer_without_a_text_the_request_asked_for_is_refused():
@@ -570,9 +549,11 @@ BROKEN = {
     ),
     "a count that is a boolean": _with(("summary", "total_glyphs"), True),
     "a count below zero": _with(("summary", "total_glyphs"), -1),
-    "a rule count below zero": {
+    "a rule count below zero": _with(("summary", "rules"), -1),
+    "a rule count that is no count": _with(("summary", "rules"), None),
+    "a summary that counts rules by configuration": {
         **ANSWER,
-        "summary": {**ANSWER["summary"], "configs": ["default"], "rules_per_config": {"default": -1}},
+        "summary": {"configs": ["default"], "rules_per_config": {"default": 0}, **ANSWER["summary"]},
     },
     "a finding of two fields": _with(("defects", "errors"), [["E-ANCHOR", "anchor:x:entry"]]),
     "a resolution with a key missing": _with(("resolution",), {"configs": []}),

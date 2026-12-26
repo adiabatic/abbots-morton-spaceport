@@ -19,15 +19,15 @@
      "config": "default",
      "inputs": "fp-1",
      "digest": "888dc3a3b07c9640ec650146f690872ccc463f7170e2b487b539f92e1b030a3f",
-     "whole": "# ams-windows/3\t{\"config\":\"default\",\"inputs\":\"fp-1\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 6 rows\"}\ninput\tleft\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome\nqs000\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs001\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs002\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs003\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs004\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs005\t#EDGE\tqsIt\t-\t-\t-\tout.a\n",
-     "delta": "# ams-windows/3\t{\"config\":\"default\",\"inputs\":\"fp-1\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 6 rows\"}\n+\tqs000\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs001\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs002\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs003\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs004\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs005\t#EDGE\tqsIt\t-\t-\t-\tout.a\n"
+     "whole": "# ams-windows/4\t{\"config\":\"default\",\"inputs\":\"fp-1\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 6 rows\"}\ninput\tleft\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome\nqs000\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs001\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs002\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs003\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs004\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs005\t#EDGE\tqsIt\t-\t-\t-\tout.a\n",
+     "delta": "# ams-windows/4\t{\"config\":\"default\",\"inputs\":\"fp-1\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 6 rows\"}\n+\tqs000\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs001\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs002\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs003\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs004\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs005\t#EDGE\tqsIt\t-\t-\t-\tout.a\n"
     },
     {
      "config": "ss03",
      "inputs": "fp-1",
      "digest": "508fcb5638b2b78589271649c4134f400c715bdd3aac9c30e61ccc5fe83e8b18",
-     "whole": "# ams-windows/3\t{\"config\":\"ss03\",\"inputs\":\"fp-1\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 4 rows\"}\ninput\tleft\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome\nqs000\t#EDGE\tqsIt\t-\t-\t-\tout.b\nqs001\t#EDGE\tqsIt\t-\t-\t-\tout.b\nqs002\t#EDGE\tqsIt\t-\t-\t-\tout.b\nqs003\t#EDGE\tqsIt\t-\t-\t-\tout.b\n",
-     "delta": "# ams-windows/3\t{\"config\":\"ss03\",\"inputs\":\"fp-1\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 4 rows\"}\n+\tqs000\t#EDGE\tqsIt\t-\t-\t-\tout.b\n+\tqs001\t#EDGE\tqsIt\t-\t-\t-\tout.b\n+\tqs002\t#EDGE\tqsIt\t-\t-\t-\tout.b\n+\tqs003\t#EDGE\tqsIt\t-\t-\t-\tout.b\n"
+     "whole": "# ams-windows/4\t{\"config\":\"ss03\",\"inputs\":\"fp-1\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 4 rows\"}\ninput\tleft\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome\nqs000\t#EDGE\tqsIt\t-\t-\t-\tout.b\nqs001\t#EDGE\tqsIt\t-\t-\t-\tout.b\nqs002\t#EDGE\tqsIt\t-\t-\t-\tout.b\nqs003\t#EDGE\tqsIt\t-\t-\t-\tout.b\n",
+     "delta": "# ams-windows/4\t{\"config\":\"ss03\",\"inputs\":\"fp-1\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 4 rows\"}\n+\tqs000\t#EDGE\tqsIt\t-\t-\t-\tout.b\n+\tqs001\t#EDGE\tqsIt\t-\t-\t-\tout.b\n+\tqs002\t#EDGE\tqsIt\t-\t-\t-\tout.b\n+\tqs003\t#EDGE\tqsIt\t-\t-\t-\tout.b\n"
     }
    ],
    "expect": {
@@ -60,21 +60,21 @@
      "ss03": []
     },
     "head_lines": {
-     "default": "# ams-windows/3\t{\"config\":\"default\",\"inputs\":\"fp-1\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 6 rows\"}\n",
-     "ss03": "# ams-windows/3\t{\"config\":\"ss03\",\"inputs\":\"fp-1\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 4 rows\"}\n"
+     "default": "# ams-windows/4\t{\"config\":\"default\",\"inputs\":\"fp-1\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 6 rows\"}\n",
+     "ss03": "# ams-windows/4\t{\"config\":\"ss03\",\"inputs\":\"fp-1\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 4 rows\"}\n"
     },
     "files": {
      "windows-default.head.json.gz": {
       "kind": "gzip",
       "header": "1f8b08000000000004ff",
       "size": 120,
-      "sha256": "13aba83d4fd0d11014b1d40a98a56548bad5d434601b50121f60081cc1d0ae06"
+      "sha256": "aec5c26a77905dfa5345cfb0d65cc3808a9fc99622b4cf269e48da9d411e36f8"
      },
      "windows-default.tsv.gz.0.base": {
       "kind": "gzip",
       "header": "1f8b08000000000004ff",
       "size": 357,
-      "sha256": "6960ef011072029e885ac6cc5a08bca005f9e675c71a01f33571f0377764b3bd"
+      "sha256": "1df90f248eccf78725c8741cdb114a3b212fef23957a167b062a199f1f207b20"
      },
      "windows-default.tsv.gz.head": {
       "kind": "head",
@@ -84,13 +84,13 @@
       "kind": "gzip",
       "header": "1f8b08000000000004ff",
       "size": 117,
-      "sha256": "98831be10e2bd1cc14e4f0bb71d5c0c5ffef182d21853bafef404d3e3329de3a"
+      "sha256": "4fad58169fa22652f388fa1224058f3c5bf9681f9a6af12675e7c40dafed203d"
      },
      "windows-ss03.tsv.gz.0.base": {
       "kind": "gzip",
       "header": "1f8b08000000000004ff",
       "size": 296,
-      "sha256": "7a7d48bd25f16946e633f8396954874d9f6de1cfeb00b121d7fc001560295d3a"
+      "sha256": "668eba0bb8c9bb644ff38bfe487606b5e85e391b59faf6fca527bcc0f9acb303"
      },
      "windows-ss03.tsv.gz.head": {
       "kind": "head",
@@ -137,15 +137,15 @@
      "config": "default",
      "inputs": "fp-1",
      "digest": "888dc3a3b07c9640ec650146f690872ccc463f7170e2b487b539f92e1b030a3f",
-     "whole": "# ams-windows/3\t{\"config\":\"default\",\"inputs\":\"fp-1\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 6 rows\"}\ninput\tleft\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome\nqs000\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs001\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs002\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs003\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs004\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs005\t#EDGE\tqsIt\t-\t-\t-\tout.a\n",
-     "delta": "# ams-windows/3\t{\"config\":\"default\",\"inputs\":\"fp-1\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 6 rows\"}\n"
+     "whole": "# ams-windows/4\t{\"config\":\"default\",\"inputs\":\"fp-1\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 6 rows\"}\ninput\tleft\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome\nqs000\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs001\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs002\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs003\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs004\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs005\t#EDGE\tqsIt\t-\t-\t-\tout.a\n",
+     "delta": "# ams-windows/4\t{\"config\":\"default\",\"inputs\":\"fp-1\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 6 rows\"}\n"
     },
     {
      "config": "ss03",
      "inputs": "fp-1",
      "digest": "508fcb5638b2b78589271649c4134f400c715bdd3aac9c30e61ccc5fe83e8b18",
-     "whole": "# ams-windows/3\t{\"config\":\"ss03\",\"inputs\":\"fp-1\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 4 rows\"}\ninput\tleft\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome\nqs000\t#EDGE\tqsIt\t-\t-\t-\tout.b\nqs001\t#EDGE\tqsIt\t-\t-\t-\tout.b\nqs002\t#EDGE\tqsIt\t-\t-\t-\tout.b\nqs003\t#EDGE\tqsIt\t-\t-\t-\tout.b\n",
-     "delta": "# ams-windows/3\t{\"config\":\"ss03\",\"inputs\":\"fp-1\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 4 rows\"}\n"
+     "whole": "# ams-windows/4\t{\"config\":\"ss03\",\"inputs\":\"fp-1\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 4 rows\"}\ninput\tleft\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome\nqs000\t#EDGE\tqsIt\t-\t-\t-\tout.b\nqs001\t#EDGE\tqsIt\t-\t-\t-\tout.b\nqs002\t#EDGE\tqsIt\t-\t-\t-\tout.b\nqs003\t#EDGE\tqsIt\t-\t-\t-\tout.b\n",
+     "delta": "# ams-windows/4\t{\"config\":\"ss03\",\"inputs\":\"fp-1\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 4 rows\"}\n"
     }
    ],
    "expect": {
@@ -178,21 +178,21 @@
      "ss03": []
     },
     "head_lines": {
-     "default": "# ams-windows/3\t{\"config\":\"default\",\"inputs\":\"fp-1\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 6 rows\"}\n",
-     "ss03": "# ams-windows/3\t{\"config\":\"ss03\",\"inputs\":\"fp-1\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 4 rows\"}\n"
+     "default": "# ams-windows/4\t{\"config\":\"default\",\"inputs\":\"fp-1\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 6 rows\"}\n",
+     "ss03": "# ams-windows/4\t{\"config\":\"ss03\",\"inputs\":\"fp-1\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 4 rows\"}\n"
     },
     "files": {
      "windows-default.head.json.gz": {
       "kind": "gzip",
       "header": "1f8b08000000000004ff",
       "size": 120,
-      "sha256": "13aba83d4fd0d11014b1d40a98a56548bad5d434601b50121f60081cc1d0ae06"
+      "sha256": "aec5c26a77905dfa5345cfb0d65cc3808a9fc99622b4cf269e48da9d411e36f8"
      },
      "windows-default.tsv.gz.0.base": {
       "kind": "gzip",
       "header": "1f8b08000000000004ff",
       "size": 357,
-      "sha256": "6960ef011072029e885ac6cc5a08bca005f9e675c71a01f33571f0377764b3bd"
+      "sha256": "1df90f248eccf78725c8741cdb114a3b212fef23957a167b062a199f1f207b20"
      },
      "windows-default.tsv.gz.head": {
       "kind": "head",
@@ -202,13 +202,13 @@
       "kind": "gzip",
       "header": "1f8b08000000000004ff",
       "size": 117,
-      "sha256": "98831be10e2bd1cc14e4f0bb71d5c0c5ffef182d21853bafef404d3e3329de3a"
+      "sha256": "4fad58169fa22652f388fa1224058f3c5bf9681f9a6af12675e7c40dafed203d"
      },
      "windows-ss03.tsv.gz.0.base": {
       "kind": "gzip",
       "header": "1f8b08000000000004ff",
       "size": 296,
-      "sha256": "7a7d48bd25f16946e633f8396954874d9f6de1cfeb00b121d7fc001560295d3a"
+      "sha256": "668eba0bb8c9bb644ff38bfe487606b5e85e391b59faf6fca527bcc0f9acb303"
      },
      "windows-ss03.tsv.gz.head": {
       "kind": "head",
@@ -243,15 +243,15 @@
      "config": "default",
      "inputs": "fp-2",
      "digest": "888dc3a3b07c9640ec650146f690872ccc463f7170e2b487b539f92e1b030a3f",
-     "whole": "# ams-windows/3\t{\"config\":\"default\",\"inputs\":\"fp-2\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 6 rows\"}\ninput\tleft\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome\nqs000\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs001\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs002\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs003\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs004\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs005\t#EDGE\tqsIt\t-\t-\t-\tout.a\n",
-     "delta": "# ams-windows/3\t{\"config\":\"default\",\"inputs\":\"fp-2\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 6 rows\"}\n"
+     "whole": "# ams-windows/4\t{\"config\":\"default\",\"inputs\":\"fp-2\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 6 rows\"}\ninput\tleft\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome\nqs000\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs001\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs002\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs003\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs004\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs005\t#EDGE\tqsIt\t-\t-\t-\tout.a\n",
+     "delta": "# ams-windows/4\t{\"config\":\"default\",\"inputs\":\"fp-2\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 6 rows\"}\n"
     },
     {
      "config": "ss03",
      "inputs": "fp-2",
      "digest": "508fcb5638b2b78589271649c4134f400c715bdd3aac9c30e61ccc5fe83e8b18",
-     "whole": "# ams-windows/3\t{\"config\":\"ss03\",\"inputs\":\"fp-2\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 4 rows\"}\ninput\tleft\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome\nqs000\t#EDGE\tqsIt\t-\t-\t-\tout.b\nqs001\t#EDGE\tqsIt\t-\t-\t-\tout.b\nqs002\t#EDGE\tqsIt\t-\t-\t-\tout.b\nqs003\t#EDGE\tqsIt\t-\t-\t-\tout.b\n",
-     "delta": "# ams-windows/3\t{\"config\":\"ss03\",\"inputs\":\"fp-2\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 4 rows\"}\n"
+     "whole": "# ams-windows/4\t{\"config\":\"ss03\",\"inputs\":\"fp-2\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 4 rows\"}\ninput\tleft\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome\nqs000\t#EDGE\tqsIt\t-\t-\t-\tout.b\nqs001\t#EDGE\tqsIt\t-\t-\t-\tout.b\nqs002\t#EDGE\tqsIt\t-\t-\t-\tout.b\nqs003\t#EDGE\tqsIt\t-\t-\t-\tout.b\n",
+     "delta": "# ams-windows/4\t{\"config\":\"ss03\",\"inputs\":\"fp-2\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 4 rows\"}\n"
     }
    ],
    "expect": {
@@ -284,21 +284,21 @@
      "ss03": []
     },
     "head_lines": {
-     "default": "# ams-windows/3\t{\"config\":\"default\",\"inputs\":\"fp-2\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 6 rows\"}\n",
-     "ss03": "# ams-windows/3\t{\"config\":\"ss03\",\"inputs\":\"fp-2\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 4 rows\"}\n"
+     "default": "# ams-windows/4\t{\"config\":\"default\",\"inputs\":\"fp-2\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 6 rows\"}\n",
+     "ss03": "# ams-windows/4\t{\"config\":\"ss03\",\"inputs\":\"fp-2\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 4 rows\"}\n"
     },
     "files": {
      "windows-default.head.json.gz": {
       "kind": "gzip",
       "header": "1f8b08000000000004ff",
       "size": 120,
-      "sha256": "44b21047af40d7986cbfe80597f8ece8144873ab0618b52fe42015f34f87743b"
+      "sha256": "dd69a4308075eab2295e9ef3e06f3c93798bcdd4ad72f9a6856adb2c201b9255"
      },
      "windows-default.tsv.gz.0.base": {
       "kind": "gzip",
       "header": "1f8b08000000000004ff",
       "size": 357,
-      "sha256": "6960ef011072029e885ac6cc5a08bca005f9e675c71a01f33571f0377764b3bd"
+      "sha256": "1df90f248eccf78725c8741cdb114a3b212fef23957a167b062a199f1f207b20"
      },
      "windows-default.tsv.gz.head": {
       "kind": "head",
@@ -308,13 +308,13 @@
       "kind": "gzip",
       "header": "1f8b08000000000004ff",
       "size": 117,
-      "sha256": "071ccc251f461f737b65554941ee67fb0a83341521bc985bed91b63c04772449"
+      "sha256": "8520a95069863cb365d508b9356c1dd0a37f930dc86522fc4e3b36029d0e78cc"
      },
      "windows-ss03.tsv.gz.0.base": {
       "kind": "gzip",
       "header": "1f8b08000000000004ff",
       "size": 296,
-      "sha256": "7a7d48bd25f16946e633f8396954874d9f6de1cfeb00b121d7fc001560295d3a"
+      "sha256": "668eba0bb8c9bb644ff38bfe487606b5e85e391b59faf6fca527bcc0f9acb303"
      },
      "windows-ss03.tsv.gz.head": {
       "kind": "head",

@@ -2,16 +2,16 @@
   "mini": {
     "spec": "6b381f9513b7d4c4",
     "fonts": {
-      "built": "83155316326c8e9b",
-      "doubled": "3980c4761b085972",
-      "swapped": "2e54a49bf735a64c",
-      "uncosmetic": "fafca46d6bf60ffb"
+      "built": "95d6c166ecdf5d52",
+      "doubled": "22d6c023e26b7d55",
+      "swapped": "dc168d94d02f808f",
+      "uncosmetic": "fa7e953e5a89580d"
     },
     "facts": {
-      "built": "69d4bece155e4df7",
-      "doubled": "69d4bece155e4df7",
-      "swapped": "69d4bece155e4df7",
-      "uncosmetic": "69d4bece155e4df7"
+      "built": "26609f0740a0de4b",
+      "doubled": "26609f0740a0de4b",
+      "swapped": "26609f0740a0de4b",
+      "uncosmetic": "26609f0740a0de4b"
     },
     "listed": [
       "\ue670\ue652\ue679",
@@ -436,35 +436,25 @@
       "\ue653\ue67a"
     ],
     "heads": {
-      "windows-default.head.json.gz": "593bc9d5a8df4a86",
-      "windows-default.tsv.gz.head": "b594ae45b4be0a0c",
-      "windows-ss03+ss05.head.json.gz": "9906f348573f1258",
-      "windows-ss03+ss05.tsv.gz.head": "ffb5280032f46abe",
-      "windows-ss03.head.json.gz": "68afc5c0263800bc",
-      "windows-ss03.tsv.gz.head": "6acf632d6d1d8056",
-      "windows-ss04.head.json.gz": "16aea0a58545b757",
-      "windows-ss04.tsv.gz.head": "660f601d33a9d43b",
-      "windows-ss05.head.json.gz": "6905b573cd988a59",
-      "windows-ss05.tsv.gz.head": "c6058183bd2651c9",
-      "windows-ss07.head.json.gz": "890d34c5439ac15c",
-      "windows-ss07.tsv.gz.head": "33096e8372d1e0a5"
+      "windows-every-set.head.json.gz": "7f7ab03faaf803ca",
+      "windows-every-set.tsv.gz.head": "8111d0fa854c4f04"
     }
   },
   "leaky": {
     "spec": "a82bada7746e2073",
     "fonts": {
-      "built": "dddd39d0dd53744c",
-      "misordered": "814e2b129a46f486",
-      "unlocked": "789dd029c903f742",
-      "misordered_unlocked": "457f545ba353d6c0",
-      "misordered_unlocked_whole": "c293c7b269d21e9d"
+      "built": "f79bebf3677410f8",
+      "misordered": "87578f7a88c6525d",
+      "unlocked": "5dfb2b4c51f9da72",
+      "misordered_unlocked": "d61234df80804acf",
+      "misordered_unlocked_whole": "9ae0183964d9fafe"
     },
     "facts": {
-      "built": "a6c6641179867eb4",
-      "misordered": "a6c6641179867eb4",
-      "unlocked": "a6c6641179867eb4",
-      "misordered_unlocked": "a6c6641179867eb4",
-      "misordered_unlocked_whole": "a6c6641179867eb4"
+      "built": "e6c0e2f64be2c7a7",
+      "misordered": "e6c0e2f64be2c7a7",
+      "unlocked": "e6c0e2f64be2c7a7",
+      "misordered_unlocked": "e6c0e2f64be2c7a7",
+      "misordered_unlocked_whole": "e6c0e2f64be2c7a7"
     },
     "listed": [
       "\ue670\ue652\ue679",
@@ -970,18 +960,8 @@
       58968
     ],
     "heads": {
-      "windows-default.head.json.gz": "c49386e75c643189",
-      "windows-default.tsv.gz.head": "6464d9780897779f",
-      "windows-ss03+ss05.head.json.gz": "60a94da3b4ce3fea",
-      "windows-ss03+ss05.tsv.gz.head": "bf856227ad96c616",
-      "windows-ss03.head.json.gz": "79f1f97f29d9762f",
-      "windows-ss03.tsv.gz.head": "ffe7d45dc9948992",
-      "windows-ss04.head.json.gz": "604b56f0bc73d025",
-      "windows-ss04.tsv.gz.head": "ad99e3d808bf2ce2",
-      "windows-ss05.head.json.gz": "5cf26988090c8aa3",
-      "windows-ss05.tsv.gz.head": "7d5c4c09a46ea3ab",
-      "windows-ss07.head.json.gz": "f9424ba2e84dd470",
-      "windows-ss07.tsv.gz.head": "f9fe389178aea967"
+      "windows-every-set.head.json.gz": "ee2fc0436a3de30b",
+      "windows-every-set.tsv.gz.head": "3174abc825fb58a7"
     }
   }
 }

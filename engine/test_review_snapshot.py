@@ -1,6 +1,6 @@
-"""Tests for the snapshot of the accepted build (`engine/review/snapshot.py`) at its boundary with the sweep binary, which takes, checks and installs it (`ams-sweep snapshot-take`, `snapshot-load` and `snapshot-install`, run through `engine/review/snapshot_exec.py`): what a take writes from a build directory, its windows rows, placed as links and read back as the build's, its certificates against the witness stage's spelling of the same token streams, the guard certificates, the digest and the directory it names, the `current` file and how many snapshots are kept, what a take and a load refuse, a head `table.read_windows_head` refuses, `install`, `find` and `make_current`, a caller that dies under each signal, a binary stopped after its commit, waited for while it finishes, the failures of the binary itself, the tables' stamp, and the tracked pointer: its record, the commit it stands for in a git tree, and the checked-in pointer's format, which must be the reader's, so a format bump takes the snapshot again in the same commit. The sweep package's own tests (`engine/sweep-blood/snapshot_tests.blood` and the `snapshot` answers of `engine/sweep-blood/kept_answers_tests.blood`) cover the format and what a take, a load and an install refuse.
+"""Tests for the snapshot of the accepted build (`engine/review/snapshot.py`) at its boundary with the sweep binary, which takes, checks and installs it (`ams-sweep snapshot-take`, `snapshot-load` and `snapshot-install`, run through `engine/review/snapshot_exec.py`): what a take writes from a build directory, its windows rows, placed as links and read back as the build's, its certificates against the witness stage's spelling of the same token streams, the digest and the directory it names, the `current` file and how many snapshots are kept, what a take and a load refuse, a head `table.read_windows_head` refuses, `install`, `find` and `make_current`, a caller that dies under each signal, a binary stopped after its commit, waited for while it finishes, the failures of the binary itself, the tables' stamp, and the tracked pointer: its record, the commit it stands for in a git tree, and the checked-in pointer's format, which must be the reader's, so a format bump takes the snapshot again in the same commit. The sweep package's own tests (`engine/sweep-blood/snapshot_tests.blood` and the `snapshot` answers of `engine/sweep-blood/kept_answers_tests.blood`) cover the format and what a take, a load and an install refuse.
 
-The build directory is a real table build of the pipeline's mini fixture spec (`table_build_exec.build_tables`, which writes the tables and each configuration's windows head and rows), with the frozen mini bundle's font and a small kern table copied beside it: a snapshot copies the font and the kern table and reads neither.
+The build directory is a real table build of the pipeline's mini fixture spec (`table_build_exec.build_tables`, which writes the table `every-set` and its windows head and rows), with the frozen mini bundle's font and a small kern table copied beside it: a snapshot copies the font and the kern table and reads neither.
 """
 
 import gzip
@@ -18,7 +18,7 @@ from pathlib import Path
 import pytest
 
 from engine.fixtures import make_snapshot
-from engine.pipeline import conform, every_set, fixtures, table_build_exec, witness
+from engine.pipeline import fixtures, table_build_exec, witness
 from engine.pipeline import table as table_module
 from engine.review import snapshot, snapshot_exec
 from engine.tools import sweep_binary
@@ -26,8 +26,7 @@ from engine.tools import sweep_binary
 REPO_ROOT = Path(__file__).resolve().parent.parent
 MINI_FONT = REPO_ROOT / "engine" / "review" / "fixtures" / "mini" / "Senior-Regular.otf"
 SPEC = fixtures.mini_spec()
-CONFIGS = snapshot.SETTLED_CONFIGS
-TAKEN = snapshot.TAKEN_CONFIGS
+TABLE = table_module.TABLE
 # What a home's `current` names, case by case, which the sweep binary's reader is held to as well (`engine/sweep-blood/snapshot_tests.blood`).
 CURRENT_CASES = REPO_ROOT / "engine" / "sweep-blood" / "fixtures" / "current-cases.json"
 
@@ -41,23 +40,22 @@ def content(path: Path) -> tuple[str, int]:
 
 
 def record_digest(record: dict) -> str:
-    """A snapshot record's digest, as the snapshot format defines it, computed here apart from the binary: the sha256 of the canonical JSON of its format, tables' stamp, configurations, files' content sha256 and windows' `table_digest`."""
+    """A snapshot record's digest, as the snapshot format defines it, computed here apart from the binary: the sha256 of the canonical JSON of its format, tables' stamp, files' content sha256 and windows' `table_digest`."""
     canonical = {
         "format": record.get("format"),
         "tables_stamp": record.get("tables_stamp"),
-        "configs": record.get("configs"),
         "files": {name: entry.get("sha256") for name, entry in sorted((record.get("files") or {}).items())},
         "windows": {
-            config: entry.get("table_digest") if isinstance(entry, dict) else None
-            for config, entry in sorted((record.get("windows") or {}).items())
+            name: entry.get("table_digest") if isinstance(entry, dict) else None
+            for name, entry in sorted((record.get("windows") or {}).items())
         },
     }
     return hashlib.sha256(json.dumps(canonical, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
-def certificates(directory: Path, config: str) -> list[dict]:
-    """The certificates file of `config` in the snapshot at `directory`, one record a rule."""
-    with gzip.open(directory / f"certificates-{config}.ndjson.gz", "rt", encoding="utf-8") as handle:
+def certificates(directory: Path) -> list[dict]:
+    """The table's certificates file in the snapshot at `directory`, one record a rule."""
+    with gzip.open(directory / f"certificates-{TABLE}.ndjson.gz", "rt", encoding="utf-8") as handle:
         return [json.loads(line) for line in handle]
 
 
@@ -70,30 +68,21 @@ def built(tmp_path_factory):
     return out
 
 
-def _rebuild_ss04(build: Path, inputs: str) -> None:
-    """Build ss04's tables again into `build` under another stamp, and put back the table for every combination, which a build of some configurations deletes: the heads carry two builds' stamps."""
-    kept = {path: path.read_bytes() for path in build.glob(f"*{snapshot.EVERY_SET}*")}
-    table_build_exec.build_tables(SPEC, build, inputs=inputs, configs=["ss04"])
-    for path, data in kept.items():
-        path.write_bytes(data)
-
-
 @pytest.fixture
 def taken(built, tmp_path):
     return snapshot.take(built, tmp_path / "home", spec=SPEC)
 
 
-def test_take_writes_every_configurations_tables_and_certificates_and_the_record_checks_them(taken, built):
+def test_take_writes_the_tables_and_certificates_and_the_record_checks_them(taken, built):
     record = taken.record
     assert record["format"] == snapshot.SNAPSHOT_FORMAT
-    assert taken.configs == TAKEN
+    assert "configs" not in record
     assert taken.directory.name == taken.digest[: snapshot.DIGEST_NAME_LENGTH]
     assert taken.tables_stamp == "fp-snapshot"
     assert record["source"] == str(built)
     assert taken.python == platform.python_version()
     expected = {snapshot.FONT_NAME, snapshot.KERN_NAME} | {
-        f"{kind}-{config}.{suffix}.gz"
-        for config in TAKEN
+        f"{kind}-{TABLE}.{suffix}.gz"
         for kind, suffix in (("settlement", "tsv"), ("joins", "tsv"), ("certificates", "ndjson"))
     }
     assert set(record["files"]) == expected
@@ -105,10 +94,7 @@ def test_take_writes_every_configurations_tables_and_certificates_and_the_record
     }
     assert record["digest"] == record_digest(record)
     assert record["windows"] == {
-        config: {
-            "table_digest": table_module.windows_head(built, config).stamps[table_module.TABLE_DIGEST_STAMP]
-        }
-        for config in TAKEN
+        TABLE: {"table_digest": table_module.windows_head(built).stamps[table_module.TABLE_DIGEST_STAMP]}
     }
     assert snapshot.current(taken.directory.parent) == taken.directory
     assert snapshot.load(taken.directory).record == record
@@ -116,13 +102,12 @@ def test_take_writes_every_configurations_tables_and_certificates_and_the_record
 
 
 def test_the_windows_rows_are_the_builds_placed_as_links(taken, built):
-    """Every configuration's windows output reads back from the snapshot as the build's, row for row, and each part is a hard link to the build's file, so it costs no space beside it."""
-    for config in TAKEN:
-        assert list(table_module.materialized_windows(taken.windows, config)) == list(
-            table_module.materialized_windows(built, config)
-        )
-        for part in table_module.windows_head(built, config).parts:
-            assert os.stat(taken.windows / part.name).st_ino == os.stat(built / part.name).st_ino
+    """The table's windows output reads back from the snapshot as the build's, row for row, and each part is a hard link to the build's file, so it costs no space beside it."""
+    assert list(table_module.materialized_windows(taken.windows)) == list(
+        table_module.materialized_windows(built)
+    )
+    for part in table_module.windows_head(built).parts:
+        assert os.stat(taken.windows / part.name).st_ino == os.stat(built / part.name).st_ino
 
 
 def test_a_later_build_leaves_the_snapshots_windows_rows_as_they_were_taken(built, tmp_path):
@@ -130,95 +115,79 @@ def test_a_later_build_leaves_the_snapshots_windows_rows_as_they_were_taken(buil
     moving = tmp_path / "moving"
     shutil.copytree(built, moving)
     taken = snapshot.take(moving, tmp_path / "home", spec=SPEC)
-    rows = list(table_module.materialized_windows(taken.windows, "ss04"))
+    rows = list(table_module.materialized_windows(taken.windows))
     table_build_exec.build_tables(fixtures.mini_spec(), moving, inputs="fp-later")
-    assert table_module.windows_head(moving, "ss04").stamps[table_module.INPUTS_STAMP] == "fp-later"
+    assert table_module.windows_head(moving).stamps[table_module.INPUTS_STAMP] == "fp-later"
     assert snapshot.load(taken.directory).record == taken.record
-    assert list(table_module.materialized_windows(taken.windows, "ss04")) == rows
+    assert list(table_module.materialized_windows(taken.windows)) == rows
 
 
 def test_the_snapshot_tables_are_the_builds_gzipped(taken, built):
-    """The snapshot holds each configuration's settlement and join tables as the build wrote them, gzipped."""
-    for config in TAKEN:
-        for kind in ("settlement", "joins"):
-            held = taken.directory / f"{kind}-{config}.tsv.gz"
-            assert (
-                gzip.decompress(held.read_bytes()) == (built / f"{kind}-{config}.tsv").read_bytes()
-            ), held.name
+    """The snapshot holds the table's settlement and join files as the build wrote them, the join table with its `under` column, gzipped."""
+    for kind in ("settlement", "joins"):
+        held = taken.directory / f"{kind}-{TABLE}.tsv.gz"
+        assert gzip.decompress(held.read_bytes()) == (built / f"{kind}-{TABLE}.tsv").read_bytes(), held.name
+    assert (built / f"joins-{TABLE}.tsv").read_text(encoding="utf-8").splitlines()[1].endswith("\tunder")
 
 
-def _rules(build: Path, config: str) -> list[str]:
-    """The inputs of a settlement table's rules, in rule order."""
-    lines = (build / f"settlement-{config}.tsv").read_text(encoding="utf-8").splitlines()
+def _rules(build: Path) -> list[str]:
+    """The inputs of the settlement table's rules, in rule order."""
+    lines = (build / f"settlement-{TABLE}.tsv").read_text(encoding="utf-8").splitlines()
     return [line.split("\t", 1)[0] for line in lines if line and not line.startswith(("#", "input\t"))]
 
 
 def _spelled(tokens) -> list[int] | None:
-    """The code points the witness stage spells a certificate's token stream as, a guard certificate's after its marker and configuration, each letter without the sets the table for every combination names it with, or None for one with no tokens."""
-    stream = [
-        token.split("@", 1)[0]
-        for token in (tokens[2:] if tokens and tokens[0] == witness.GUARD_MARKER else tokens)
-    ]
+    """The code points the witness stage spells a certificate's token stream as, each letter without the sets the table names a copy of it with, or None for one with no tokens."""
+    stream = [token.split("@", 1)[0] for token in tokens]
     return [ord(point) for point in witness._token_text(SPEC, stream)] if stream else None
 
 
 def test_the_certificates_spell_what_the_witness_stage_settles(taken, built):
-    """Every certificate the binary writes is `witness._token_text` of the token stream its windows head holds for the rule, with the configuration a guard certificate settles under, and the snapshot holds one certificate per rule in rule order."""
-    for config in TAKEN:
-        _stamp, decision = table_module.read_windows_head(built, config)
-        held = certificates(taken.directory, config)
-        assert [entry["rule"] for entry in held] == list(range(len(decision.rules)))
-        assert len(held) == len(_rules(built, config))
-        for tokens, entry in zip(decision.certificates, held):
-            guard = bool(tokens) and tokens[0] == witness.GUARD_MARKER
-            assert entry == {
-                "rule": entry["rule"],
-                "text": _spelled(tokens),
-                "under": tokens[1] if guard else None,
-            }
+    """Every certificate the binary writes is `witness._token_text` of the token stream its windows head holds for the rule, and the snapshot holds one certificate per rule in rule order. Every text holds a letter of the spec, the sets a copy of a letter is under being no part of a text."""
+    _stamp, decision = table_module.read_windows_head(built)
+    held = certificates(taken.directory)
+    assert [entry["rule"] for entry in held] == list(range(len(decision.rules)))
+    assert len(held) == len(_rules(built))
+    for tokens, entry in zip(decision.certificates, held):
+        assert entry == {"rule": entry["rule"], "text": _spelled(tokens)}
+    letters = {rune.codepoint for rune in SPEC.runes.values()}
+    texts = [entry["text"] for entry in held if entry["text"]]
+    assert texts and all(letters & set(text) for text in texts)
 
 
-def _rewrite_certificates(build: Path, config: str, change) -> None:
-    """Rewrite `config`'s head line with `change` applied to its certificates, and commit it under the head, as a build commits a head file."""
-    head_file = table_module.windows_head_file(build, config)
+def _rewrite_certificates(build: Path, change) -> None:
+    """Rewrite the table's head line with `change` applied to its certificates, and commit it under the head, as a build commits a head file."""
+    head_file = table_module.windows_head_file(build)
     marker, document = gzip.decompress(head_file.read_bytes()).rstrip(b"\n").split(b"\t", 1)
     payload = json.loads(document)
     change(payload["certificates"])
     raw = gzip.compress(marker + b"\t" + json.dumps(payload, separators=(",", ":")).encode() + b"\n", mtime=0)
     head_file.unlink()
     head_file.write_bytes(raw)
-    path = table_module.windows_head_path(build, config)
+    path = table_module.windows_head_path(build)
     head = json.loads(path.read_text())
     head["stamps"][table_module.HEAD_FILE_STAMP].update(size=len(raw), sha256=hashlib.sha256(raw).hexdigest())
     path.unlink()
     path.write_text(json.dumps(head, indent=1) + "\n")
 
 
-def test_a_certificate_spells_boundaries_ligatures_and_guards_as_the_witness_stage_does(built, tmp_path):
-    """A certificate of boundaries around ligatures and letters spells as `witness._token_text` spells it, a guard certificate drops its marker and configuration and names the configuration, and a certificate with no tokens has no text; a token that names no rune is refused, naming the rule, and the home stays as it was."""
+def test_a_certificate_spells_boundaries_and_ligatures_as_the_witness_stage_does(built, tmp_path):
+    """A certificate of boundaries around ligatures and letters spells as `witness._token_text` spells it, and a certificate with no tokens has no text; a token that names no rune is refused, naming the rule, and the home stays as it was."""
     tokens = ["uni200C", "qsTea_qsOy", "space", "qsDay_qsUtter", "periodcentered", "qsMay"]
-    guard = [witness.GUARD_MARKER, "ss03", "qsTea", "qsMay"]
     build = tmp_path / "build"
     shutil.copytree(built, build)
 
     def crafted(held: list) -> None:
-        held[0], held[1], held[2] = tokens, guard, []
+        held[0], held[1] = tokens, []
 
-    _rewrite_certificates(build, "default", crafted)
+    _rewrite_certificates(build, crafted)
     taken = snapshot.take(build, tmp_path / "home", spec=SPEC)
-    first, second, third = certificates(taken.directory, "default")[:3]
-    assert first == {
-        "rule": 0,
-        "text": [ord(point) for point in witness._token_text(SPEC, tokens)],
-        "under": None,
-    }
-    assert second == {"rule": 1, "text": [0xE652, 0xE665], "under": "ss03"}
-    assert third == {"rule": 2, "text": None, "under": None}
-    _rewrite_certificates(build, "ss04", lambda held: held.__setitem__(0, ["qsNowhere"]))
+    first, second = certificates(taken.directory)[:2]
+    assert first == {"rule": 0, "text": [ord(point) for point in witness._token_text(SPEC, tokens)]}
+    assert second == {"rule": 1, "text": None}
+    _rewrite_certificates(build, lambda held: held.__setitem__(0, ["qsNowhere"]))
     before = sorted(path.name for path in (tmp_path / "home").iterdir())
-    with pytest.raises(
-        snapshot.SnapshotError, match="ss04: rule 0's certificate .*qsNowhere.* does not spell out"
-    ):
+    with pytest.raises(snapshot.SnapshotError, match="rule 0's certificate .*qsNowhere.* does not spell out"):
         snapshot.take(build, tmp_path / "home", spec=SPEC)
     assert sorted(path.name for path in (tmp_path / "home").iterdir()) == before
 
@@ -245,22 +214,22 @@ def _tree(home: Path) -> list[str]:
     return sorted(path.relative_to(home).as_posix() for path in home.rglob("*")) if home.exists() else []
 
 
-def test_take_refuses_a_build_missing_a_head_or_holding_two_builds_heads_or_a_home_whose_current_names_nothing(
-    built, tmp_path
-):
-    """Each refusal leaves the home as it was: a build missing a windows head, one whose heads carry two builds' stamps, one stamped as a scratch build is (`table.UNNAMED_INPUTS`), one with no font, and a home whose `current` names no snapshot directory's name, which a take that read it as none would answer by deleting every snapshot the home holds. A `current` that names a snapshot that is gone is no refusal: the take goes ahead, makes its snapshot current and deletes nothing, since nothing says what the lost name kept."""
+def test_take_refuses_a_build_missing_its_head_or_a_home_whose_current_names_nothing(built, tmp_path):
+    """Each refusal leaves the home as it was: a build missing its windows head file, one missing the table's files altogether, which the refusal names, one stamped as a scratch build is (`table.UNNAMED_INPUTS`), one with no font, and a home whose `current` names no snapshot directory's name, which a take that read it as none would answer by deleting every snapshot the home holds. A `current` that names a snapshot that is gone is no refusal: the take goes ahead, makes its snapshot current and deletes nothing, since nothing says what the lost name kept."""
     home = tmp_path / "home"
     missing = tmp_path / "missing"
     shutil.copytree(built, missing)
-    table_module.windows_head_file(missing, "ss05").unlink()
-    with pytest.raises(snapshot.SnapshotError, match="ss05 windows head does not read"):
+    table_module.windows_head_file(missing).unlink()
+    with pytest.raises(snapshot.SnapshotError, match="missing's windows head does not read"):
         snapshot.take(missing, home, spec=SPEC)
     assert _tree(home) == []
-    mixed = tmp_path / "mixed"
-    shutil.copytree(built, mixed)
-    _rebuild_ss04(mixed, "fp-other")
-    with pytest.raises(snapshot.SnapshotError, match="2 tables' stamps"):
-        snapshot.take(mixed, home, spec=SPEC)
+    bare = tmp_path / "bare"
+    shutil.copytree(built, bare)
+    for path in bare.glob(f"*{TABLE}*"):
+        path.unlink()
+    with pytest.raises(snapshot.SnapshotError, match=TABLE):
+        snapshot.take(bare, home, spec=SPEC)
+    assert _tree(home) == []
     unnamed = tmp_path / "unnamed"
     shutil.copytree(built, unnamed)
     table_build_exec.build_tables(SPEC, unnamed)
@@ -294,24 +263,24 @@ def test_take_refuses_a_build_missing_a_head_or_holding_two_builds_heads_or_a_ho
     assert accepted.directory.is_dir() and (home / "0123456789ab").is_dir()
 
 
-def _restamp(build: Path, config: str, raw: bytes) -> None:
-    """Write `raw` as the head file of `config` and record its size and sha256 in the head, as a build commits a head file."""
-    table_module.windows_head_file(build, config).write_bytes(raw)
-    path = table_module.windows_head_path(build, config)
+def _restamp(build: Path, raw: bytes) -> None:
+    """Write `raw` as the table's head file and record its size and sha256 in the head, as a build commits a head file."""
+    table_module.windows_head_file(build).write_bytes(raw)
+    path = table_module.windows_head_path(build)
     head = json.loads(path.read_text())
     head["stamps"][table_module.HEAD_FILE_STAMP].update(size=len(raw), sha256=hashlib.sha256(raw).hexdigest())
     path.write_text(json.dumps(head, indent=1) + "\n")
 
 
-def _edit_head(build: Path, config: str, edit) -> None:
-    path = table_module.windows_head_path(build, config)
+def _edit_head(build: Path, edit) -> None:
+    path = table_module.windows_head_path(build)
     head = json.loads(path.read_text())
     edit(head["stamps"])
     path.write_text(json.dumps(head, indent=1) + "\n")
 
 
-def _flip_byte(build: Path, config: str) -> None:
-    path = table_module.windows_head_file(build, config)
+def _flip_byte(build: Path) -> None:
+    path = table_module.windows_head_file(build)
     raw = bytearray(path.read_bytes())
     raw[-1] ^= 1
     path.write_bytes(bytes(raw))
@@ -321,20 +290,18 @@ def _flip_byte(build: Path, config: str) -> None:
 TAMPERS = {
     "head-file-bytes": (_flip_byte, "is not the head file its head records"),
     "head-file-size": (
-        lambda build, config: _edit_head(
-            build, config, lambda stamps: stamps[table_module.HEAD_FILE_STAMP].update(size=1)
-        ),
+        lambda build: _edit_head(build, lambda stamps: stamps[table_module.HEAD_FILE_STAMP].update(size=1)),
         "is not the head file its head records",
     ),
     "head-file-sha256": (
-        lambda build, config: _edit_head(
-            build, config, lambda stamps: stamps[table_module.HEAD_FILE_STAMP].update(sha256="0" * 64)
+        lambda build: _edit_head(
+            build, lambda stamps: stamps[table_module.HEAD_FILE_STAMP].update(sha256="0" * 64)
         ),
         "is not the head file its head records",
     ),
     "inputs-stamp": (
-        lambda build, config: _edit_head(
-            build, config, lambda stamps: stamps.update({table_module.INPUTS_STAMP: "fp-another-build"})
+        lambda build: _edit_head(
+            build, lambda stamps: stamps.update({table_module.INPUTS_STAMP: "fp-another-build"})
         ),
         "is stamped fp-snapshot where its head records fp-another-build",
     ),
@@ -347,14 +314,14 @@ def test_a_head_read_windows_head_refuses_is_one_the_take_refuses(built, tmp_pat
     build = tmp_path / "build"
     shutil.copytree(built, build)
     change, check = TAMPERS[tamper]
-    change(build, "default")
+    change(build)
     with pytest.raises(ValueError) as python:
-        table_module.read_windows_head(build, "default")
+        table_module.read_windows_head(build)
     assert check in str(python.value).replace("'", ""), str(python.value)
     with pytest.raises(snapshot.SnapshotError) as refused:
         snapshot.take(build, tmp_path / "home", spec=SPEC)
     message = str(refused.value)
-    assert message.startswith(f"{build}'s default windows head does not read (")
+    assert message.startswith(f"{build}'s windows head does not read (")
     assert check in message.replace('"', ""), message
     assert message.endswith("run `uv run python -m engine.pipeline.run_build`")
     assert _tree(tmp_path / "home") == []
@@ -377,23 +344,23 @@ def test_load_refuses_another_format_a_changed_file_and_a_digest_that_is_not_its
         return edit
 
     with pytest.raises(snapshot.SnapshotError, match=f"reads only {snapshot.SNAPSHOT_FORMAT}; remake"):
-        snapshot.load(broken(record_edit(lambda record: record.update(format="ams-review-snapshot/6"))))
+        snapshot.load(broken(record_edit(lambda record: record.update(format="ams-review-snapshot/7"))))
     with pytest.raises(snapshot.SnapshotError, match="is not the file"):
         snapshot.load(broken(lambda directory: (directory / snapshot.KERN_NAME).write_bytes(b"other")))
     with pytest.raises(snapshot.SnapshotError, match="digest is not the digest"):
         snapshot.load(broken(record_edit(lambda record: record.update(tables_stamp="fp-other"))))
     with pytest.raises(snapshot.SnapshotError, match="names none of"):
         snapshot.load(broken(record_edit(lambda record: record["files"].pop(snapshot.FONT_NAME))))
-    with pytest.raises(snapshot.SnapshotError, match="every configuration's windows rows"):
-        snapshot.load(broken(record_edit(lambda record: record["windows"].pop("ss04"))))
+    with pytest.raises(snapshot.SnapshotError, match="windows rows"):
+        snapshot.load(broken(record_edit(lambda record: record["windows"].pop(TABLE))))
 
     def another_builds_windows(record: dict) -> None:
-        record["windows"]["ss04"] = {"table_digest": "0" * 64}
+        record["windows"][TABLE] = {"table_digest": "0" * 64}
         record["digest"] = record_digest(record)
 
     with pytest.raises(snapshot.SnapshotError, match="not the ones snapshot.json records"):
         snapshot.load(broken(record_edit(another_builds_windows)))
-    base = table_module.windows_head(taken.windows, "ss04").base.name
+    base = table_module.windows_head(taken.windows).base.name
 
     def cut_base(directory: Path) -> None:
         path = directory / snapshot.WINDOWS_DIR / base
@@ -462,7 +429,7 @@ def test_current_answers_each_case_of_the_table_the_binary_is_held_to(tmp_path):
 def test_show_describes_the_current_snapshot(taken, capsys):
     snapshot.main(["show", "--home", str(taken.directory.parent)])
     out = capsys.readouterr().out
-    assert taken.digest in out and "default, ss03" in out
+    assert taken.digest in out and "fp-snapshot" in out
     with pytest.raises(SystemExit, match="has no current snapshot"):
         snapshot.main(["show", "--home", str(taken.directory)])
 
@@ -551,45 +518,18 @@ def test_make_current_keeps_the_previous_snapshot_and_deletes_nothing_without_a_
     assert not (home / "0123456789ab").exists() and takes[2].directory.is_dir()
 
 
-def test_tables_stamp_is_the_stamp_every_head_records_or_none(built, tmp_path):
+def test_tables_stamp_is_the_stamp_the_head_records_or_none(built, tmp_path):
+    """The stamp the table's windows head records, or None for a directory with no head, a head stamped as a scratch build is (`table.UNNAMED_INPUTS`), and a head whose head file is gone, as after a table build that stopped once its kernel had started."""
     assert snapshot.tables_stamp(built) == "fp-snapshot"
-    mixed = tmp_path / "mixed"
-    shutil.copytree(built, mixed)
-    _rebuild_ss04(mixed, "fp-other")
-    assert snapshot.tables_stamp(mixed) is None
     assert snapshot.tables_stamp(tmp_path / "nothing") is None
-    table_build_exec.build_tables(SPEC, mixed)
-    assert (
-        table_module.windows_head(mixed, "default").stamps[table_module.INPUTS_STAMP]
-        == table_module.UNNAMED_INPUTS
-    )
-    assert snapshot.tables_stamp(mixed) is None
+    unnamed = tmp_path / "unnamed"
+    table_build_exec.build_tables(SPEC, unnamed)
+    assert table_module.windows_head(unnamed).stamps[table_module.INPUTS_STAMP] == table_module.UNNAMED_INPUTS
+    assert snapshot.tables_stamp(unnamed) is None
     stopped = tmp_path / "stopped"
     shutil.copytree(built, stopped)
-    table_module.windows_head_file(stopped, "ss05").unlink()
+    table_module.windows_head_file(stopped).unlink()
     assert snapshot.tables_stamp(stopped) is None
-
-
-def test_the_settled_configurations_match_the_builds():
-    """The review package cannot import `conform`, so `snapshot.SETTLED_CONFIGS` restates the build's settled configurations, `snapshot.EVERY_SET` the name of its table for every combination of the stylistic sets, and `snapshot.TAKEN_CONFIGS` the tables a whole build makes; this ties them together."""
-    assert snapshot.SETTLED_CONFIGS == conform.SETTLEMENT_CONFIGS
-    assert snapshot.EVERY_SET == every_set.TABLE
-    assert list(snapshot.TAKEN_CONFIGS) == every_set.tables(conform.SETTLEMENT_CONFIGS)
-
-
-def test_a_take_covers_the_table_for_every_combination_and_refuses_a_build_without_it(built, taken, tmp_path):
-    """The mini build has the table, so the snapshot does, with its rules' certificates spelled as a configuration's are, the sets a letter is under being no part of a text; a build without it is refused by the name of its missing head, and has no tables' stamp."""
-    assert taken.configs == (*CONFIGS, snapshot.EVERY_SET)
-    letters = {rune.codepoint for rune in SPEC.runes.values()}
-    texts = [record["text"] for record in certificates(taken.directory, snapshot.EVERY_SET) if record["text"]]
-    assert texts and all(letters & set(text) for text in texts)
-    bare = Path(shutil.copytree(built, tmp_path / "bare"))
-    for path in bare.glob(f"*{snapshot.EVERY_SET}*"):
-        path.unlink()
-    with pytest.raises(snapshot.SnapshotError, match="every-set"):
-        snapshot.take(bare, tmp_path / "bare-home", spec=SPEC)
-    assert not (tmp_path / "bare-home").exists()
-    assert snapshot.tables_stamp(bare) is None and snapshot.tables_stamp(built) == "fp-snapshot"
 
 
 def _git(root: Path, *arguments: str) -> str:
@@ -678,10 +618,10 @@ def test_an_answer_the_binary_does_not_write_and_a_failure_of_the_binary_are_its
         ("echo 'ams-sweep: odd' >&2\necho '{}'\n", "wrote an error on a clean snapshot-load exit"),
         ("printf '{}\\n{}\\n'\n", "answered other than one line"),
         (
-            'echo \'{"format":"ams-snapshot-load/1","record":{"format":"other"}}\'\n',
-            "not an ams-review-snapshot/7 record",
+            'echo \'{"format":"ams-snapshot-load/2","record":{"format":"other"}}\'\n',
+            "not an ams-review-snapshot/8 record",
         ),
-        ('echo \'{"format":"ams-snapshot-load/1"}\'\n', "snapshot-load answered"),
+        ('echo \'{"format":"ams-snapshot-load/2"}\'\n', "snapshot-load answered"),
     ):
         answering(script)
         with pytest.raises(snapshot_exec.SnapshotAnswerError, match=expected):
@@ -706,7 +646,7 @@ def test_an_answer_the_binary_does_not_write_and_a_failure_of_the_binary_are_its
     assert not (tmp_path / "taken").exists() or _tree(tmp_path / "taken") == []
 
 
-# A caller of the take or the install, a process of its own, held at the point the module's argument names: the take of a build whose ss03 head file is a FIFO no one writes, so the binary waits on it with the default configuration staged; the install of a staged directory whose record is such a FIFO. It starts from the dispositions a run started from a terminal inherits, because a suite run inside a detached pass inherits SIGHUP ignored from its `nohup`, and a caller that ignored the test's SIGHUP would never die, and one that started with SIGINT ignored, as a shell script's background job does, would pass it on ignored to the binary.
+# A caller of the take or the install, a process of its own, held at the point the module's argument names: the take of a build whose head file is a FIFO no one writes, so the binary waits on it with its staging directory made; the install of a staged directory whose record is such a FIFO. It starts from the dispositions a run started from a terminal inherits, because a suite run inside a detached pass inherits SIGHUP ignored from its `nohup`, and a caller that ignored the test's SIGHUP would never die, and one that started with SIGINT ignored, as a shell script's background job does, would pass it on ignored to the binary.
 _CALLER = """
 import signal
 import sys
@@ -746,12 +686,10 @@ def test_a_caller_that_dies_leaves_no_writer_in_the_home(built, tmp_path, what, 
     if what == "take":
         source = tmp_path / "build"
         shutil.copytree(built, source)
-        held = table_module.windows_head_file(source, "ss03")
+        held = table_module.windows_head_file(source)
         held.unlink()
         os.mkfifo(held)
-        reached = lambda: any(
-            (path / "certificates-default.ndjson.gz").exists() for path in home.glob(".taking-*")
-        )  # noqa: E731
+        reached = lambda: any(path.is_dir() for path in home.glob(".taking-*"))  # noqa: E731
     else:
         source = tmp_path / "staged"
         source.mkdir()

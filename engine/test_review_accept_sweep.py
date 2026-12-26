@@ -19,7 +19,7 @@ from pathlib import Path
 import pytest
 
 from engine.fixtures import make_mini_spec
-from engine.pipeline import fingerprint
+from engine.pipeline import conform, fingerprint
 from engine.pipeline import table as table_module
 from engine.review import accept, accept_sweep, build, snapshot, snapshot_exec, status, sweep_record
 from engine.review.verdict_store import AUTOSAVE_NAME
@@ -34,32 +34,30 @@ TEA = "\ue652"
 JUNCTION_TEXT = "\ue653\ue67a\ue652"
 CHANGE = "settlement qsTea: qsTea.half.en-y5.en-ext-1 -> qsTea.half.en-y5"
 CHANGED = ("default", "ss04", "ss05", "ss07")
-# The configurations a sweep of the edit scans, one letter under each: `CHANGED`, and ss04 with ss05, the one combination of the stylistic sets the edit changes a window of.
-SCANNED = (*CHANGED, "ss04+ss05")
+# The configurations a sweep of the edit scans, one letter under each: `CHANGED`, and each combination of the stylistic sets without ss03, since ·Tea's change holds only with ss03 off.
+SCANNED = (
+    *CHANGED,
+    *(config for config in conform.combined_configs(SPEC) if "ss03" not in config.split("+")),
+)
 STAMP = "2026-11-26T09:00:00Z"
 # The record of the whole sweep of the bare builds at a context of 0, with what depends on the fonts' and tables' bytes left out (`_golden_form`); `engine/review/fixtures/README.md` says how a rewrite is checked.
 GOLDEN = REPO_ROOT / "engine" / "review" / "fixtures" / "accept-sweep" / "finds.json"
 
 
 def _without_certificates(build: Path) -> Path:
-    """Empty every rule's certificate in each configuration's head file of `build`, and in that of the table for every combination of the stylistic sets, and record the new head file in its head, as a build commits a head file."""
-    for config in snapshot.TAKEN_CONFIGS:
-        head_file = table_module.windows_head_file(build, config)
-        marker, document = gzip.decompress(head_file.read_bytes()).rstrip(b"\n").split(b"\t", 1)
-        payload = json.loads(document)
-        payload["certificates"] = [[] for _ in payload["certificates"]]
-        raw = gzip.compress(
-            marker + b"\t" + json.dumps(payload, separators=(",", ":")).encode() + b"\n", mtime=0
-        )
-        head_file.unlink()
-        head_file.write_bytes(raw)
-        path = table_module.windows_head_path(build, config)
-        head = json.loads(path.read_text())
-        head["stamps"][table_module.HEAD_FILE_STAMP].update(
-            size=len(raw), sha256=hashlib.sha256(raw).hexdigest()
-        )
-        path.unlink()
-        path.write_text(json.dumps(head, indent=1) + "\n")
+    """Empty every rule's certificate in the head file of `build`'s table, and record the new head file in its head, as a build commits a head file."""
+    head_file = table_module.windows_head_file(build)
+    marker, document = gzip.decompress(head_file.read_bytes()).rstrip(b"\n").split(b"\t", 1)
+    payload = json.loads(document)
+    payload["certificates"] = [[] for _ in payload["certificates"]]
+    raw = gzip.compress(marker + b"\t" + json.dumps(payload, separators=(",", ":")).encode() + b"\n", mtime=0)
+    head_file.unlink()
+    head_file.write_bytes(raw)
+    path = table_module.windows_head_path(build)
+    head = json.loads(path.read_text())
+    head["stamps"][table_module.HEAD_FILE_STAMP].update(size=len(raw), sha256=hashlib.sha256(raw).hexdigest())
+    path.unlink()
+    path.write_text(json.dumps(head, indent=1) + "\n")
     return build
 
 
@@ -189,7 +187,7 @@ def _golden_form(record: dict) -> dict:
 
 
 def test_a_sweep_finds_a_change_only_a_witness_shows_and_writes_its_golden_record(bare, tmp_path):
-    """·Tea's cell change shows only after ·Day+Utter, two letters to its left, and the bare builds hold no certificate that shows it, so at a corpus-build context of 0 the binary's sweep finds it in the witness `·Day·Utter·Tea` under every configuration whose rules changed, and writes the golden record; a second run answers with the record and sweeps nothing. At a context of 2 the corpus build's own sweep makes that text, so the candidates show the change and the sweep finds nothing."""
+    """·Tea's cell change shows only after ·Day+Utter, two letters to its left, and the bare builds hold no certificate that shows it, so at a corpus-build context of 0 the binary's sweep finds it in the witness `·Day·Utter·Tea` under every configuration the change holds under, and writes the golden record; a second run answers with the record and sweeps nothing. At a context of 2 the corpus build's own sweep makes that text, so the candidates show the change and the sweep finds nothing."""
     _accepted, edited, taken, home = bare
     said: list[str] = []
     found = accept_sweep.ensure(
@@ -512,16 +510,13 @@ def _record_for(path: Path, taken, edited, finds, ordinary=0, method=sweep_recor
 
 
 def test_the_build_takes_an_applicable_records_texts_as_candidates_and_makes_units_of_them(builds, tmp_path):
-    """At a corpus-build context of 0 ·Tea's change is shown only in a five-letter certificate. A record that names `·Day·Utter·Tea` under every configuration the change holds under gives the build a shorter candidate, so the change is one unit with the join rows there, the unit a build at context 2 makes; the unit has one id in all three builds, since it shows the same pictures whatever changes it stands for; a second build over the same record writes the same bytes."""
+    """A record that names `·Day·Utter·Tea` under every configuration the change holds under gives a build at a context of 0 that text as a candidate, and the change is one unit with the join rows there, the unit a build at context 2 makes; the unit has one id in all three builds, since it shows the same pictures whatever changes it stands for; a second build over the same record writes the same bytes."""
     _accepted, edited, taken, _home = builds
     wide = build.build_table_diff(tmp_path / "wide", taken.directory, edited, spec=EDITED_SPEC, context=2)
-    narrow = build.build_table_diff(tmp_path / "narrow", taken.directory, edited, spec=EDITED_SPEC, context=0)
     junction = {
         unit["id"]: unit for unit in _units(tmp_path / "wide", wide) if unit["codepoints"] == "E653:E67A:E652"
     }
     (junction_id,) = junction
-    alone = {unit["id"]: unit for unit in _units(tmp_path / "narrow", narrow)}
-    assert "settlement qsTea" not in alone[junction_id]["row_key"]
     path = tmp_path / "accept-sweep.json"
     record = _record_for(path, taken, edited, {config: [(JUNCTION_TEXT, CHANGE)] for config in CHANGED})
     kwargs = {"spec": EDITED_SPEC, "context": 0, "sweep_path": path}
@@ -701,7 +696,7 @@ def test_the_accept_sweeps_when_no_record_answers_and_refuses_on_finds_the_corpu
         in out
         and "found 1 change" in out
     )
-    assert f"accept sweep: diffing the windows rows of {len(CHANGED)} configurations" in out
+    assert "accept sweep: diffing the windows rows of the table every-set against the snapshot's" in out
     assert "the accept's sweep found 1 change that the Queue does not show" in out
     assert "`make artifact-cycle` adds it to the corpus for verdicts" in out
     assert "nothing written but the accept sweep's record" in out and "no text shows" not in out
@@ -711,7 +706,7 @@ def test_the_accept_sweeps_when_no_record_answers_and_refuses_on_finds_the_corpu
         config: ["E653:E67A:E652"] for config in CHANGED
     }
     assert record["cost"]["letters"] == len(SCANNED) and record["cost"]["threads_asked"] == 1
-    assert record["cost"]["configs"] == len(CHANGED) + 1 and record["cost"]["windows"] > 0
+    assert record["cost"]["configs"] == len(SCANNED) and record["cost"]["windows"] > 0
     assert sweep_record.unwitnessed(record) == []
     written = path.read_bytes()
     assert _accept(repo, edited) == 1

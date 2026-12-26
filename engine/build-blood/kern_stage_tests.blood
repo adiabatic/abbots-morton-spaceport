@@ -17,20 +17,24 @@ priv fn stage_payload(records: [str]) -> ams_kernel.KernRequest fails { ams_kern
     ams_kernel.parse_kern_payload(doc, doc.root)?
 }
 
-priv fn stage_break(left: str) -> ams_kernel.JoinRow { ams_kernel.JoinRow { left: left.clone(), right: "qsIt.sole", junction: "break", extension: 0 } }
+priv fn stage_break(left: str) -> ams_kernel.JoinRow { ams_kernel.JoinRow { left: left.clone(), right: "qsIt.sole", junction: "break", extension: 0, under: 1 } }
 
-/// The stage over ·Tea's full and half stances and ·It, all settled, where both of ·Tea's break before ·It. Where `listed`, ·It and the full ·Tea settle beside every boundary.
+/// The stage over ·Tea's full and half stances and ·It, all settled, where both of ·Tea's break before ·It. Where `listed`, ·It and the full ·Tea settle beside every boundary, and otherwise no cell settles beside one.
 priv fn staged(records: [str], listed: bool) -> (ams_kernel.Interner, KernStage) fails { BuildError, ams_kernel.IngestError } {
     let index = overlay_index(false)
     let pool = glyph_pool(index)
     let cells: Vec<ams_kernel.KernCell> = [cell_named(mut pool, "qsTea", "full", .None, .None, []), cell_named(mut pool, "qsTea", "half", .None, .None, []), cell_named(mut pool, "qsIt", "sole", .None, .None, [])]
-    let minted = mint_all(index, mut pool, no_extras(), [cells])?
-    let paths = [TablePaths { config: "default", head: "h", head_file: "f", joins: "j" }]
+    let minted = mint_all(index, mut pool, no_extras(), cells)?
+    let paths = TablePaths { head: "h", head_file: "f", joins: "j" }
     let beside: Vec<Option<Vec<str>>> = []
-    for _list in 0..6 { beside.push(if listed { .Some(["qsIt.sole", "qsTea.full"]) } else { .None }) }
-    let tables = [Table { config: "default", cells: [], beside, cited: Set.new(), rules: 0 }]
-    let joins = [ams_kernel.JoinTable { config: "default", rows: [stage_break("qsTea.full"), stage_break("qsTea.half")] }]
-    let stage = run_kern_stage(index, mut pool, stage_payload(records)?, minted, paths, tables, joins)?
+    let beside_under: Vec<Option<Vec<u32>>> = []
+    for _list in 0..6 {
+        beside.push(.Some(if listed { ["qsIt.sole", "qsTea.full"] } else { [] }))
+        beside_under.push(.Some(if listed { [1, 1] } else { [] }))
+    }
+    let table = Table { cells: [], beside, sets: [], beside_under, cited: Set.new(), rules: 0 }
+    let joins = ams_kernel.JoinTable { config: ams_kernel.EVERY_SET, sets: [], rows: [stage_break("qsTea.full"), stage_break("qsTea.half")] }
+    let stage = run_kern_stage(index, mut pool, stage_payload(records)?, minted, paths, ["default"], table, joins)?
     (move pool, move stage)
 }
 
@@ -81,8 +85,8 @@ test "a record that no pair takes its value from is undecided" {
     assert undecided_classes([], lists, 0).is_empty()
 }
 
-test "tables that do not list the cells beside a boundary are refused" {
+test "a table that lists no cell beside a ZWNJ where a letter settles is refused" {
     let (_pool, stage) = staged([stage_record(-2, "null", 0)], false)?
     let .Internal(message) = stage else { assert false }
-    assert message.starts_with("default's windows head lists no ZWNJ cells; ")
+    assert message.contains("windows head lists no cell before and after a ZWNJ")
 }

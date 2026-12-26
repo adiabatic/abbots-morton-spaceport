@@ -135,10 +135,10 @@ priv fn PartLines.line(p: PartLines) -> [u8] from { p } { p.held.view_range(p.st
 /// Goes past the marker and what follows it on its line, holding no more of the line than one piece.
 priv fn PartLines.skip_head_line(mut p: PartLines, segments: Vec<std.os.Fd>, pieces: BasePieces) needs { std.sys.Fs } fails { SweepError } {
     while p.held.len() < WINDOWS_MARKER.len() {
-        if p.ended { fail sweep_failure("not an ams-windows/3 enumeration (failed to fill whole buffer)") }
-        p.refill(segments, pieces) catch { SweepError { message } => fail sweep_failure("not an ams-windows/3 enumeration ($message)") }
+        if p.ended { fail sweep_failure("not an ams-windows/4 enumeration (failed to fill whole buffer)") }
+        p.refill(segments, pieces) catch { SweepError { message } => fail sweep_failure("not an ams-windows/4 enumeration ($message)") }
     }
-    if !std.bytes.starts_with(p.held, std.bytes.of_str(WINDOWS_MARKER)) { fail sweep_failure("not an ams-windows/3 enumeration") }
+    if !std.bytes.starts_with(p.held, std.bytes.of_str(WINDOWS_MARKER)) { fail sweep_failure("not an ams-windows/4 enumeration") }
     p.end = WINDOWS_MARKER.len()
     loop {
         let length = p.held.len()

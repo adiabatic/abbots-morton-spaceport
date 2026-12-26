@@ -18,7 +18,6 @@ from typing import Any
 from engine.pipeline import (
     build_exec,
     compile_exec,
-    every_set,
     glyph_chain_exec,
     glyph_facts,
     kern,
@@ -33,8 +32,8 @@ from engine.tools import console
 from engine.tools.peak_rss import ReapedPeaks
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-REQUEST_FORMAT = "ams-after-tables-request/1"
-ANSWER_FORMAT = "ams-after-tables/1"
+REQUEST_FORMAT = "ams-after-tables-request/2"
+ANSWER_FORMAT = "ams-after-tables/2"
 REGULAR_FONT = "Senior-Regular.otf"
 BOLD_FONT = "Senior-Bold.otf"
 # A file nothing writes or reads beside Senior: a kept GDEF and GSUB's key, which a build directory of a checkout may still hold and the run removes once it has compiled the fonts, so no reader takes it for one that describes them.
@@ -50,8 +49,7 @@ PHASE_KEYS = ("name", "seconds", "resident", "footprint")
 PHASES = ("glyph_chain", "font_intent", "readback", "kern_inventory")
 # The keys of the answer's summary, `pipeline_summary.json`'s, in that file's order.
 SUMMARY_KEYS = (
-    "configs",
-    "rules_per_config",
+    "rules",
     "settled_cell_glyphs",
     "total_glyphs",
     "gsub_rule_count",
@@ -135,7 +133,6 @@ class Answer:
 def request_document(
     spec: ResolvedSpec,
     tables_dir: Path,
-    configs: Sequence[str],
     inputs: str,
     out_dir: Path,
     *,
@@ -144,26 +141,26 @@ def request_document(
     commit: str | None,
     inventory: bool,
     ship: bool,
+    configs: Sequence[str] | None = None,
     root: Path = REPO_ROOT,
 ) -> dict[str, Any]:
-    """The request over `configs`' tables under `tables_dir`, stamped `inputs`, for a run that writes under `out_dir`, as the module docstring says: the namer dot's drawings `namer_dots` and the reviewed contact allow-list `allow`, which the glyph chain's request carries; `commit`, or None for a run that names none; with `inventory`, the kern inventory kept or written; and `ship`, whether the emission answers the shipped order and its contexts, which a whole build hands to its walks in memory. The path the request can name for the order is null. The glyph files, the glyph-name map and the Manual pages are the checkout `root`'s."""
+    """The request over the table under `tables_dir`, stamped `inputs`, for a run that writes under `out_dir`, as the module docstring says: the namer dot's drawings `namer_dots`, the reviewed contact allow-list `allow` and the reported combinations `configs`, which the glyph chain's request carries; `commit`, or None for a run that names none; with `inventory`, the kern inventory kept or written; and `ship`, whether the emission answers the shipped order and the table's label context, which a whole build hands to its walk in memory. The path the request can name for the order is null. The glyph files, the glyph-name map and the Manual pages are the checkout `root`'s."""
     out_dir, root = Path(out_dir), Path(root)
     glyph_files, names = compile_exec.font_data(root)
     outputs = {**dict.fromkeys(EMITTED), "behavior_classes": str(out_dir / BEHAVIOR_CLASSES_JSON)}
     chain = glyph_chain_exec.request_document(
         spec,
         tables_dir,
-        every_set.tables(configs),
         inputs,
         namer_dots=namer_dots,
         allow=allow,
+        configs=configs,
         emit={
             # Null, so the run takes the namer dot's mid-word glyphs from the compile's glyph files.
             "midword": None,
             "outputs": outputs,
             "answered": ["emitted_order", "plan"] if ship else ["plan"],
-            "contexts": ship,
-            **every_set.emission(configs),
+            "context": ship,
         },
         compile={
             "glyph_files": [str(path) for path in glyph_files],
@@ -207,18 +204,16 @@ def _refuse(what: str, value: object) -> AfterTablesRunError:
     )
 
 
-def decoded_summary(summary: Any, configs: Sequence[str], out_dir: Path) -> dict[str, Any]:
-    """The summary of a run over `configs`' tables that wrote into `out_dir`, held to `pipeline_summary.json`'s keys in order and to each one's type. Raises `AfterTablesRunError` for any other."""
-    held = isinstance(summary, dict) and every_set.summary_taken(summary, configs, AfterTablesRunError)
-    if not held or tuple(held) != SUMMARY_KEYS:
+def decoded_summary(summary: Any, out_dir: Path) -> dict[str, Any]:
+    """The summary of a run that wrote into `out_dir`, held to `pipeline_summary.json`'s keys in order and to each one's type. Raises `AfterTablesRunError` for any other."""
+    if not isinstance(summary, dict) or tuple(summary) != SUMMARY_KEYS:
         raise _refuse("a summary", summary)
     try:
         glyph_chain_exec.decode_summary({key: summary[key] for key in glyph_chain_exec.SUMMARY_KEYS})
     except glyph_chain_exec.GlyphChainAnswerError as error:
         raise AfterTablesRunError(f"after-tables answered a summary of another form: {error}") from None
     if (
-        summary["configs"] != list(configs)
-        or not all(is_count(summary[key]) for key in ("gsub_rule_count", "kern_rules"))
+        not all(is_count(summary[key]) for key in ("gsub_rule_count", "kern_rules"))
         or summary["font"] != str(out_dir / REGULAR_FONT)
         or summary["bold_font"] != str(out_dir / BOLD_FONT)
     ):
@@ -251,16 +246,14 @@ def _decoded_refusal(refused: Any) -> tuple[str, Exception]:
 
 
 def decode_answer(
-    stdout: bytes, configs: Sequence[str], out_dir: Path, *, inventory: bool
+    stdout: bytes, out_dir: Path, *, inventory: bool
 ) -> tuple[tuple[Phase, ...], dict[str, Any] | None, tuple[str, Exception] | None]:
-    """The answer line of a run over `configs`' tables into `out_dir`, with or without a kern inventory: the phases that ran, and its summary, or its refusal as the class and the exception it is raised as. Raises `AfterTablesRunError` for a line `engine/build-blood/after_tables.blood` does not specify, one with a field twice and one whose phases are not the ones its ending comes after among them: every phase of the run for a summary, and the ones `REFUSED_AFTER` gives for a refusal, less the inventory's (`INVENTORY_REFUSALS`) in a run without one."""
+    """The answer line of a run into `out_dir`, with or without a kern inventory: the phases that ran, and its summary, or its refusal as the class and the exception it is raised as. Raises `AfterTablesRunError` for a line `engine/build-blood/after_tables.blood` does not specify, one with a field twice and one whose phases are not the ones its ending comes after among them: every phase of the run for a summary, and the ones `REFUSED_AFTER` gives for a refusal, less the inventory's (`INVENTORY_REFUSALS`) in a run without one."""
     text = stdout.decode(errors="replace")
     try:
         answer = json.loads(text, object_pairs_hook=glyph_chain_exec.unique_fields)
     except ValueError:
         answer = None
-    if isinstance(answer, dict):
-        answer = every_set.ships_taken(answer, configs, AfterTablesRunError)
     if (
         text.count("\n") != 1
         or not text.endswith("\n")
@@ -283,7 +276,7 @@ def decode_answer(
     whole = len(PHASES) if inventory else len(PHASES) - 1
     summary, refused = None, None
     if "summary" in answer:
-        summary = decoded_summary(answer["summary"], configs, out_dir)
+        summary = decoded_summary(answer["summary"], out_dir)
         ended, after = "a summary", (whole,)
     else:
         refused = _decoded_refusal(answer["refused"])
@@ -315,7 +308,6 @@ def _leave_failure(out_dir: Path, error: BaseException) -> None:
 def run(
     spec: ResolvedSpec,
     tables_dir: Path,
-    configs: Sequence[str],
     inputs: str,
     out_dir: Path,
     *,
@@ -324,10 +316,11 @@ def run(
     commit: str | None = None,
     inventory: bool = False,
     say: Callable[[str], None] = console.say,
+    configs: Sequence[str] | None = None,
     root: Path = REPO_ROOT,
     timeout: float = TIMEOUT,
 ) -> Answer:
-    """Run the process over `configs`' tables under `tables_dir`, stamped `inputs`, into the directory `out_dir`, and return what it came to, as the module docstring says. The arguments are `request_document`'s, but for `say`, which is called with each console line as it comes, on a thread of this call's own, and `timeout`, in seconds."""
+    """Run the process over the table under `tables_dir`, stamped `inputs`, into the directory `out_dir`, and return what it came to, as the module docstring says. The arguments are `request_document`'s, but for `say`, which is called with each console line as it comes, on a thread of this call's own, and `timeout`, in seconds."""
     out_dir = Path(out_dir)
     strays: list[str] = []
     reading_back = False
@@ -350,7 +343,6 @@ def run(
             request = request_document(
                 spec,
                 tables_dir,
-                configs,
                 inputs,
                 out_dir,
                 namer_dots=namer_dots,
@@ -358,6 +350,7 @@ def run(
                 commit=commit,
                 inventory=inventory,
                 ship=False,
+                configs=configs,
                 root=root,
             )
             path = Path(scratch) / "request.json"
@@ -378,7 +371,7 @@ def run(
             raise AfterTablesRunError(
                 f"the build binary wrote to stderr on a clean after-tables exit: {said}"
             )
-        phases, summary, refused = decode_answer(ran.stdout, configs, out_dir, inventory=inventory)
+        phases, summary, refused = decode_answer(ran.stdout, out_dir, inventory=inventory)
     except BaseException as error:
         if reading_back:
             _leave_failure(out_dir, error)

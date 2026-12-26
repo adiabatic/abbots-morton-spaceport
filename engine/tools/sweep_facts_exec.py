@@ -1,6 +1,6 @@
 """Run the sweep facts in the build binary, `ams-build sweep-facts` (`engine/build-blood/sweep_facts.blood`, whose opening comment specifies the request, the facts and the answer): the facts file every `ams-sweep sweep-font` unit reads for a font. gate:conform's sweep and `make conform-deep` write it through `sweep_run_exec.facts_written` before the sweep driver starts, and the fixture writers (`engine/fixtures/make_sweep_mini.py`, and the build package's `make_sweep_facts_fixtures.py`) write theirs with it.
 
-`request_document` writes the request: the glyph chain's `inputs`, `tables` and `cosmetic` fields as `glyph_chain_exec.request_document` writes them (`tables_field`, `cosmetic_field`, which `engine/test_sweep_boundary.py` holds to the glyph chain's request), the font, the kern assignment's path or None, and where the facts go. `run` hands the binary the spec's dump (`kernel_exec._spec_dump`) and the request, written into a scratch directory it removes when it ends, and reaps the process with its peaks (`peak_rss.reap_peaks_bytes`); `decode` reads the answer. `sweep_facts` puts the three together.
+`request_document` writes the request: the glyph chain's `inputs`, `table` and `cosmetic` fields as `glyph_chain_exec.request_document` writes them (`table_field`, `cosmetic_field`, which `engine/test_sweep_boundary.py` holds to the glyph chain's request), the font, the kern assignment's path or None, and where the facts go. `run` hands the binary the spec's dump (`kernel_exec._spec_dump`) and the request, written into a scratch directory it removes when it ends, and reaps the process with its peaks (`peak_rss.reap_peaks_bytes`); `decode` reads the answer. `sweep_facts` puts the three together.
 
 The binary's exit 1, a refusal of its input, raises `SweepFactsRunError` with its message; an answer outside the specification, a usage error, a binary that does not build or start and any other failure raise it too, naming what was wrong, so a caller handles one error for every way the facts are not written. The module is gate-side code (`fingerprint.GATE_SIDE_CODE_MODULES`), in the run_build skip key and the sweeps' keys (`artifact_cycle.SWEEP_CODE_FILES`) and out of the tables' stamp.
 """
@@ -11,17 +11,17 @@ import json
 import subprocess
 import tempfile
 import threading
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from engine.pipeline import build_exec, every_set, kernel_exec, table
+from engine.pipeline import build_exec, kernel_exec, table
 from engine.pipeline.model import ResolvedSpec
 from engine.tools.peak_rss import ReapedPeaks, reap_peaks_bytes
 
-REQUEST_FORMAT = "ams-sweep-facts-request/1"
+REQUEST_FORMAT = "ams-sweep-facts-request/2"
 ANSWER_FORMAT = "ams-sweep-facts-answer/1"
 ERROR_PREFIX = "ams-build: "
 
@@ -47,18 +47,14 @@ class Ran:
     peaks: ReapedPeaks
 
 
-def tables_field(tables_dir: Path, configs: Sequence[str]) -> list[dict[str, str]]:
-    """The glyph chain's `tables`: each configuration's windows head, head file and join table under `tables_dir`, as `glyph_chain_exec.request_document` names them."""
+def table_field(tables_dir: Path) -> dict[str, str]:
+    """The glyph chain's `table`: the table's windows head, head file and join table under `tables_dir`, as `glyph_chain_exec.request_document` names them."""
     tables_dir = Path(tables_dir)
-    return [
-        {
-            "config": config,
-            "head": str(table.windows_head_path(tables_dir, config)),
-            "head_file": str(table.windows_head_file(tables_dir, config)),
-            "joins": str(tables_dir / f"joins-{config}.tsv"),
-        }
-        for config in configs
-    ]
+    return {
+        "head": str(table.windows_head_path(tables_dir)),
+        "head_file": str(table.windows_head_file(tables_dir)),
+        "joins": str(table.joins_path(tables_dir)),
+    }
 
 
 def cosmetic_field(spec: ResolvedSpec) -> dict[str, list[dict[str, Any]]]:
@@ -80,18 +76,17 @@ def cosmetic_field(spec: ResolvedSpec) -> dict[str, list[dict[str, Any]]]:
 
 def request_document(
     spec: ResolvedSpec,
-    tables_dir: Path,
-    configs: Sequence[str],
+    tables_dir: Path | None,
     inputs: str,
     font: Path,
     kern_classes: Path | None,
     output: Path,
 ) -> dict[str, Any]:
-    """The request for the facts of `font` at `output`, over `configs`' tables under `tables_dir`, with `every-set`'s after them where a build over them makes it (`every_set.tables`), since the font then holds cells only a combination of the stylistic sets reaches, all stamped `inputs` and the kern assignment at `kern_classes` (None for none), as the module docstring says."""
+    """The request for the facts of `font` at `output`, over the table under `tables_dir`, stamped `inputs`, or with no table, so no cell is minted, when it is None, and the kern assignment at `kern_classes` (None for none), as the module docstring says."""
     return {
         "format": REQUEST_FORMAT,
         "inputs": inputs,
-        "tables": tables_field(tables_dir, every_set.tables(configs)),
+        "table": None if tables_dir is None else table_field(tables_dir),
         "cosmetic": cosmetic_field(spec),
         "font": str(font),
         "kern_classes": None if kern_classes is None else str(kern_classes),
@@ -183,13 +178,12 @@ def sweep_facts(
     path: Path,
     font_path: Path,
     spec: ResolvedSpec,
-    tables_dir: Path,
-    configs: Sequence[str],
+    tables_dir: Path | None,
     inputs: str,
     kern_classes: Path | None,
 ) -> Path:
-    """Write the facts file `sweep-font` reads for `font_path` at `path` through the binary and return `path`: over the cells the binary mints from `configs`' tables under `tables_dir`, which must carry the stamp `inputs`, and the kern assignment at `kern_classes`, or none when it is None, so the sweep checks no kerned advance."""
+    """Write the facts file `sweep-font` reads for `font_path` at `path` through the binary and return `path`: over the cells the binary mints from the table under `tables_dir`, which must carry the stamp `inputs`, or none when it is None, and the kern assignment at `kern_classes`, or none when it is None, so the sweep checks no kerned advance."""
     path = Path(path)
-    request = request_document(spec, tables_dir, configs, inputs, font_path, kern_classes, path)
+    request = request_document(spec, tables_dir, inputs, font_path, kern_classes, path)
     decode(run(spec, request).stdout)
     return path

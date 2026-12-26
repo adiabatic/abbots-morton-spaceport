@@ -210,7 +210,7 @@ impl Settle for WalkSettle {
         if s.tokenizer.is_empty() { s.tokenizer.push(Tokenizer.new(index) catch { WalkError { message } => fail KernFault { message } }) }
         let at: u64 = 0
         while at < s.configs.len() && s.configs[at].token != config { at += 1 }
-        if at == s.configs.len() { fail KernFault { message: "no table settles under $config" } }
+        if at == s.configs.len() { fail KernFault { message: "no walk settles under $config, which is neither a configuration of the request nor a combination it names none for" } }
         if !s.configs[at].fault.is_empty() { fail KernFault { message: s.configs[at].fault.clone() } }
         if s.configs[at].walk.is_empty() { s.configs[at].walk.push(Walk.new(index, s.configs[at].features, s.modes)) }
         // Taken out for the batch, so that the walk and the cells it has met are borrowed apart. A failure ends the run, so nothing puts them back then.

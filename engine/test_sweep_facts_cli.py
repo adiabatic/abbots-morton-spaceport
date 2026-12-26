@@ -32,8 +32,8 @@ def build(tmp_path: Path) -> Path:
             shutil.copyfile(path, tmp_path / path.name)
     shutil.copyfile(FIXTURES / "readback" / "letters" / "font.otf", tmp_path / "font.otf")
     request = json.loads((FACTS / "request.json").read_text())
-    for table in request["tables"]:
-        table.update({field: str(tmp_path / table[field]) for field in ("head", "head_file", "joins")})
+    table = request["table"]
+    table.update({field: str(tmp_path / table[field]) for field in ("head", "head_file", "joins")})
     _ask(
         tmp_path,
         request,
@@ -105,7 +105,7 @@ def test_a_usage_mistake_exits_2_with_the_usage():
 
 def test_a_refused_request_writes_nothing(build):
     _change(build, inputs="another-stamp")
-    head = build / "windows-default.tsv.gz.head"
+    head = build / "windows-every-set.tsv.gz.head"
     assert (
         _refused(build)
         == f'{head}: the head is stamped "emit-cli" where the build is stamped "another-stamp"'

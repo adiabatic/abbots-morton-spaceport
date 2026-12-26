@@ -1,6 +1,6 @@
-"""Tests for the review of what changes only with several stylistic sets on together that have no settlement table of their own (`engine/sweep-blood/combined.blood`): the corpus build's units and the accept's sweep.
+"""Tests for the review of what changes only with several stylistic sets on together, which no settled configuration names (`engine/sweep-blood/combined.blood`): the corpus build's units and the accept's sweep.
 
-The fonts are real builds of the pipeline's mini fixture spec that ship that table, as the full build's do. In the accepted spec ·Tea takes a baseline entry from ·It, so `·Day ~b~ ·It ~b~ ·Tea` joins with ss04 on, the one set that lets ·It join at the baseline on both sides. The edit refuses ·It that exit after ·Day, which breaks the ·It·Tea junction. With `feature="ss03"` the refusal holds only with ss03 on, so the text changes under ss03+ss04 and under every combination that has both, and under no settled configuration. Without a feature it shows under ss04 alone too.
+The fonts are real builds of the pipeline's mini fixture spec. In the accepted spec ·Tea takes a baseline entry from ·It, so `·Day ~b~ ·It ~b~ ·Tea` joins with ss04 on, the one set that lets ·It join at the baseline on both sides. The edit refuses ·It that exit after ·Day, which breaks the ·It·Tea junction. With `feature="ss03"` the refusal holds only with ss03 on, so the text changes under ss03+ss04 and under every combination that has both (`CHANGED`), and under no settled configuration. Without a feature it shows under ss04 alone too.
 """
 
 import dataclasses
@@ -10,7 +10,8 @@ from pathlib import Path
 
 import pytest
 
-from engine.pipeline import every_set
+from engine.pipeline import conform
+from engine.pipeline import table as table_module
 from engine.pipeline.model import Condition, Pairing, PolicyRecord, Provenance, Unlock, When
 from engine.review import accept_sweep, build, snapshot
 from engine.test_glyph_chain_exec import kernable_spec
@@ -20,7 +21,8 @@ from engine.test_review_rest import _opened
 from engine.tools import sweep_binary
 
 TEXT = "E653:E670:E652"
-CHANGED = ["ss03+ss04", "ss03+ss04+ss05"]
+# The combinations that hold ss03 and ss04 both, in `conform.combined_configs` order: the mini spec's ss02 and ss05 rename ·Tea, so each is combined beside them.
+CHANGED = ["ss03+ss04", "ss02+ss03+ss04", "ss03+ss04+ss05", "ss02+ss03+ss04+ss05"]
 
 
 def _with_policy(spec, rune: str, **records):
@@ -75,8 +77,8 @@ def _patient_with_other_workers(monkeypatch):
 @pytest.fixture(scope="module")
 def builds(tmp_path_factory):
     root = tmp_path_factory.mktemp("combinations")
-    accepted = _mini_build(SPEC, root / "accepted", "fp-accepted", ships=every_set.TABLE)
-    edited = _mini_build(EDITED, root / "edited", "fp-edited", ships=every_set.TABLE)
+    accepted = _mini_build(SPEC, root / "accepted", "fp-accepted")
+    edited = _mini_build(EDITED, root / "edited", "fp-edited")
     home = root / "home"
     return accepted, edited, snapshot.take(accepted, home, spec=SPEC), home
 
@@ -116,7 +118,7 @@ def _swept(
 
 
 def test_a_join_that_changes_under_a_combination_alone_is_one_unit_under_it(builds, tmp_path):
-    """No settled configuration's table changes, so the units rest on the two fonts' runs under the combinations: the broken junction is one human unit, under each combination that shows it, the fewest sets first, its badge read over every combination of the sets. The other units are the letters after ·Tea that it joins in place of ·It, under the same combinations."""
+    """No join or rule reached under a settled configuration changes, so the units rest on the two fonts' runs under the combinations: the broken junction is one human unit, under each combination that shows it, the fewest sets first, its badge read over every combination of the sets. The other units are the letters after ·Tea that it joins in place of ·It, under the same combinations."""
     _accepted, edited, taken, _home = builds
     manifest, units = _corpus(tmp_path / "corpus", taken, edited, EDITED)
     (unit,) = [unit for unit in units if unit["codepoints"] == TEXT]
@@ -128,9 +130,13 @@ def test_a_join_that_changes_under_a_combination_alone_is_one_unit_under_it(buil
     assert all(other["configs"] == CHANGED for other in units)
     assert [clause["text"] for clause in unit["config_gate"]] == ["only when ss03 is on", "and ss04 is on"]
     assert unit["id"] in manifest["human_unit_ids"]
-    assert manifest["configs"] == list(snapshot.SETTLED_CONFIGS)
-    assert manifest["combinations"] == CHANGED
-    assert set(manifest["table_rows"]) == {snapshot.EVERY_SET}
+    assert manifest["configs"] == list(conform.SETTLEMENT_CONFIGS)
+    assert (
+        manifest["combinations"]
+        == CHANGED
+        == [config for config in conform.combined_configs(SPEC) if {"ss03", "ss04"} <= set(config.split("+"))]
+    )
+    assert set(manifest["table_rows"]) == {table_module.TABLE}
     assert manifest["font_changes"]["unshown"] == []
 
 
@@ -138,10 +144,10 @@ def test_a_change_a_settled_configuration_shows_stays_its_unit(builds, tmp_path)
     """The same edit without its set shows under ss04, so no unit names a combination."""
     _accepted, _edited, taken, _home = builds
     spec = _edited_spec((DAY, None))
-    new = _mini_build(spec, tmp_path / "new", "fp-new", ships=every_set.TABLE)
+    new = _mini_build(spec, tmp_path / "new", "fp-new")
     manifest, units = _corpus(tmp_path / "corpus", taken, new, spec)
     assert [unit["configs"] for unit in units if unit["codepoints"] == TEXT] == [["ss04"]]
-    assert all(set(unit["configs"]) <= set(snapshot.SETTLED_CONFIGS) for unit in units)
+    assert all(set(unit["configs"]) <= set(conform.SETTLEMENT_CONFIGS) for unit in units)
     assert manifest["combinations"] == []
 
 
@@ -152,17 +158,44 @@ def _edited_by_stance():
 
 
 def test_a_change_a_settled_configuration_shows_in_another_text_alone_is_a_unit(builds, tmp_path):
-    """The same cell changes show under ss04 in one text and only under the combinations in another, so each text is a unit: the settled one is not taken to show the other's."""
-    _accepted, _edited, taken, _home = builds
+    """The same cell changes show under ss04 in one text and only under the combinations in another, so each text is a unit: the settled one is not taken to show the other's. The changed rule's certificate is the text that shows it only under the combinations, so the settled text is the accept's sweep's, which refuses a corpus built without its record."""
+    _accepted, _edited, taken, home = builds
     spec = _edited_by_stance()
-    new = _mini_build(spec, tmp_path / "new", "fp-new", ships=every_set.TABLE)
-    _manifest, units = _corpus(tmp_path / "corpus", taken, new, spec)
+    new = _mini_build(spec, tmp_path / "new", "fp-new")
+    swept, _said = _swept(tmp_path, new, home, spec, context=2)
+    unswept, _units = _corpus(tmp_path / "unswept", taken, new, spec)
+    assert accept_sweep.refusal(unswept, swept)
+    manifest, units = _corpus(tmp_path / "corpus", taken, new, spec, sweep_path=swept.path)
+    assert not accept_sweep.refusal(manifest, swept)
     (combined,) = [unit for unit in units if unit["codepoints"] == TEXT and unit["configs"] == CHANGED]
     assert combined["after"]["junctions"] == ["y0", "break"]
     (settled,) = [
         unit for unit in units if unit["row_key"] == combined["row_key"] and unit["id"] != combined["id"]
     ]
     assert settled["configs"] == ["ss04"] and settled["codepoints"] != TEXT
+
+
+SS02_CHANGED = ["ss02+ss04", "ss02+ss03+ss04", "ss02+ss04+ss05", "ss02+ss03+ss04+ss05"]
+
+
+def test_a_rule_that_stops_applying_under_a_combination_alone_shows_where_its_text_changes(builds, tmp_path):
+    """With ss02 on, ·It refuses its exit after ·Day before ·Tea, so the rule that gives ·It that exit stops applying under ss02+ss04 and the combinations that hold both, with its row and value as they were. `·Day·It·Tea` changes there and nowhere else: the corpus has a unit for it under those combinations, and the accept's sweep at a context of 0 and with no certificate finds the cell's change under ss02+ss04 in that text."""
+    accepted, _edited, taken, _home = builds
+    spec = _edited_spec((DAY, "ss02"))
+    new = _mini_build(spec, tmp_path / "new", "fp-new")
+    cell = "settlement qsIt: qsIt.sole.en-y0.ex-y0.ex-ext-1 -> qsIt.sole.en-y0"
+    _manifest, units = _corpus(tmp_path / "corpus", taken, new, spec)
+    (unit,) = [unit for unit in units if unit["codepoints"] == TEXT]
+    assert unit["configs"] == SS02_CHANGED and cell in unit["row_key"].split("; ")
+    home = tmp_path / "home"
+    snapshot.take(_bare(accepted, tmp_path / "a"), home, spec=SPEC)
+    swept, _said = _swept(tmp_path, _bare(new, tmp_path / "e"), home, spec)
+    record = swept.record
+    assert record is not None
+    assert ("ss02+ss04", cell, TEXT) in {
+        (change["config"], change["change"], change["text"]) for change in record["changes"]
+    }
+    assert record["unwitnessed"] == []
 
 
 def test_a_junction_a_set_changes_one_way_and_a_combination_another_is_a_unit_for_each(builds, tmp_path):
@@ -178,7 +211,7 @@ def test_a_junction_a_set_changes_one_way_and_a_combination_another_is_a_unit_fo
         provenance=Provenance("glyph_data/runes/qsIt.yaml", "policy.extend[9]"),
     )
     spec = _with_policy(EDITED, "qsIt", extend=(*EDITED.runes["qsIt"].policy.extend, longer))
-    new = _bare(_mini_build(spec, tmp_path / "new", "fp-new", ships=every_set.TABLE), tmp_path / "e")
+    new = _bare(_mini_build(spec, tmp_path / "new", "fp-new"), tmp_path / "e")
     home = tmp_path / "home"
     taken = snapshot.take(_bare(accepted, tmp_path / "a"), home, spec=SPEC)
     cell = "settlement qsIt: qsIt.sole.en-y0.ex-y0.ex-ext-1 -> qsIt.sole.en-y0"
@@ -199,11 +232,11 @@ def test_a_text_a_smaller_combination_shows_does_not_stand_for_a_larger_ones_own
     _accepted, _edited, taken, _home = builds
     full, half = (dataclasses.replace(DAY, stance=(stance,)) for stance in ("full", "half"))
     spec = _edited_spec((half, "ss03"), (full, "ss05"))
-    new = _mini_build(spec, tmp_path / "new", "fp-new", ships=every_set.TABLE)
+    new = _mini_build(spec, tmp_path / "new", "fp-new")
     _manifest, units = _corpus(tmp_path / "corpus", taken, new, spec)
     cell = "settlement qsIt: qsIt.sole.en-y0.ex-y0.ex-ext-1 -> qsIt.sole.en-y0"
     shown = {unit["codepoints"]: unit["configs"] for unit in units if unit["row_key"].split("; ")[0] == cell}
-    assert shown[TEXT] == ["ss03+ss04+ss05"]
+    assert shown[TEXT] == ["ss03+ss04+ss05", "ss02+ss03+ss04+ss05"]
     assert CHANGED in shown.values()
 
 
@@ -211,7 +244,7 @@ def test_the_accepts_sweep_finds_a_change_a_settled_configuration_shows_in_anoth
     """The sweep holds a combination to the corpus build's rule: at a context of 0 and with no certificate it finds the junction's change under ss04 in one text and under the combination in another, and neither stands for the other."""
     accepted, _edited, _taken, _home = builds
     spec = _edited_by_stance()
-    new = _mini_build(spec, tmp_path / "new", "fp-new", ships=every_set.TABLE)
+    new = _mini_build(spec, tmp_path / "new", "fp-new")
     bare_accepted = _without_certificates(Path(shutil.copytree(accepted, tmp_path / "accepted")))
     bare_new = _without_certificates(Path(shutil.copytree(new, tmp_path / "edited")))
     home = tmp_path / "home"
@@ -286,7 +319,7 @@ def test_the_accepts_sweep_finds_a_change_under_a_combination_the_corpus_does_no
 
 
 def _with_another_set(spec):
-    """`spec` with one more unlock on ·Tea, for ss04, which never applies, since its left side is a letter the mini spec lacks: ·Tea has another name in the table for every combination wherever ss04 is on, and settles as it did."""
+    """`spec` with one more unlock on ·Tea, for ss04, which never applies, since its left side is a letter the mini spec lacks: ·Tea has another name in the table wherever ss04 is on, and settles as it did."""
     tea = spec.runes["qsTea"]
     full = tea.stances["full"]
     unlock = Unlock(
@@ -306,8 +339,8 @@ def test_a_change_is_found_where_a_letter_gains_or_loses_a_set(tmp_path, which):
     before, after = (
         (SPEC, _with_another_set(EDITED)) if which == "gains" else (_with_another_set(SPEC), EDITED)
     )
-    accepted = _without_certificates(_mini_build(before, tmp_path / "a", "fp-a", ships=every_set.TABLE))
-    edited = _without_certificates(_mini_build(after, tmp_path / "e", "fp-e", ships=every_set.TABLE))
+    accepted = _without_certificates(_mini_build(before, tmp_path / "a", "fp-a"))
+    edited = _without_certificates(_mini_build(after, tmp_path / "e", "fp-e"))
     home = tmp_path / "home"
     taken = snapshot.take(accepted, home, spec=before)
     found, _said = _swept(tmp_path, edited, home, after)
@@ -327,9 +360,11 @@ def test_a_changed_rule_of_the_table_that_no_unit_shows_is_named(builds, tmp_pat
     accepted, edited = _bare(accepted, tmp_path / "a"), _bare(edited, tmp_path / "e")
     taken = snapshot.take(accepted, tmp_path / "home", spec=SPEC)
     manifest, units = _corpus(tmp_path / "blind", taken, edited, EDITED, context=0)
-    assert units == [] and set(manifest["table_rows"]) == {snapshot.EVERY_SET}
+    assert units == [] and set(manifest["table_rows"]) == {table_module.TABLE}
     (line,) = manifest["font_changes"]["unshown"]
-    assert line.startswith("the rules for two or more stylistic sets on together changed for qsIt")
+    assert line.startswith(
+        "the rules for stylistic sets on in a configuration other than the settled ones changed for qsIt"
+    )
     assert "no text of this corpus shows it; `make review-accept` looks for a longer text" in line
     manifest, units = _corpus(tmp_path / "wide", taken, edited, EDITED, context=1)
     assert [unit["configs"] for unit in units if unit["codepoints"] == TEXT] == [CHANGED]
@@ -362,7 +397,7 @@ def test_a_new_glyph_that_no_text_shows_keeps_its_own_unit(builds, tmp_path):
     accepted, _edited, _taken, _home = builds
     half = Condition(family=("qsDay",), stance=("half",))
     spec = _extended(half, Condition(family=("qsTea",), then=Condition(family=("qsMay",))))
-    edited = _bare(_mini_build(spec, tmp_path / "new", "fp-new", ships=every_set.TABLE), tmp_path / "e")
+    edited = _bare(_mini_build(spec, tmp_path / "new", "fp-new"), tmp_path / "e")
     taken = snapshot.take(_bare(accepted, tmp_path / "a"), tmp_path / "home", spec=SPEC)
     manifest, units = _corpus(tmp_path / "corpus", taken, edited, spec, context=0)
     assert manifest["font_changes"]["glyphs"] == {"added": 1}
@@ -372,7 +407,7 @@ def test_a_new_glyph_that_no_text_shows_keeps_its_own_unit(builds, tmp_path):
 def test_a_redrawn_glyph_that_only_a_combination_reaches_shows_a_text_of_its_own(tmp_path):
     """No settled configuration's certificate settles to the glyph, so its unit's text is one of the table's certificates, under every combination whose run holds it."""
     spec = _extended()
-    accepted = _mini_build(spec, tmp_path / "a", "fp-a", ships=every_set.TABLE)
+    accepted = _mini_build(spec, tmp_path / "a", "fp-a")
     taken = snapshot.take(accepted, tmp_path / "home", spec=spec)
     edited = Path(shutil.copytree(accepted, tmp_path / "e"))
     font = _opened(edited / "Senior-Regular.otf")

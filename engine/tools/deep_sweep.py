@@ -6,9 +6,9 @@ The per-edit sweep's split-buffer check (every text split at a boundary shapes t
 
 Each settlement configuration other than `default` differs from it only through the few runes its features rename (`conform.renamed_runes`; the plan line names them). So the sweep shapes `default` over every text and each other configuration only over the texts that name one of those runes (`sweep_triggers`), when a plan-time check passes for it: every policy record gated on one of its features belongs to a rune that feature renames, or is confined to such runes by its right slot (`conform.unconfined_feature_records`). A text that names none of those runes then reaches the font's settlement lookup with the glyphs `default` gives it, since the stylistic sets' lookups rename only those runes and the settlement lookup is the same in every configuration, and settles as it does under `default`, since no record or unlock row that reads the configuration's features fires on any of its windows. Its comparison is `default`'s, which this sweep makes. A configuration that fails the check, or renames nothing, is swept over every text, and the plan line names which texts each configuration shapes and any records that failed the check. The per-edit sweep stays exhaustive in every settlement configuration.
 
-With `conform.COMBINED_CONFIGS_SWEPT` on, the sweep also covers the combinations of stylistic sets no settlement configuration holds (`conform.combined_configs`), each as one unit over the texts that name a rune of each of its sets' groups (`conform.combined_groups`), up to `conform.COMBINED_MAX_LENGTH` however deep the sweep goes, so a green at maximum length 6 covers them at 5. The per-edit sweep takes each combination over the same texts to its own maximum length, so the two agree on what a combination needs. A combination skips the texts a smaller subset's units compare, by the argument above made one set at a time: a set whose records fail the check takes no part in the skipping.
+The sweep also covers the combinations of stylistic sets no settlement configuration holds (`conform.combined_configs`), each as one unit over the texts that name a rune of each of its sets' groups (`conform.combined_groups`), up to `conform.COMBINED_MAX_LENGTH` however deep the sweep goes, so a green at maximum length 6 covers them at 5. The per-edit sweep takes each combination over the same texts to its own maximum length, so the two agree on what a combination needs. A combination skips the texts a smaller subset's units compare, by the argument above made one set at a time: a set whose records fail the check takes no part in the skipping.
 
-The sweep runs in the sweep binary's driver (`ams-sweep sweep-run`, `engine/sweep-blood/sweep_run.blood`, whose head describes the run), which this tool asks for its plan and its run through `engine/tools/sweep_run_exec.py`. Before the driver starts, the build binary writes the facts file every unit reads into a scratch directory removed when the run ends (`ams-build sweep-facts`, through `sweep_run_exec.facts_written`, over the tables and the kern assignment the build left). The driver cuts the units: the ss10 overlay whole, each cosmetic configuration whole at `conform.COSMETIC_MAX_LENGTH`, each settlement configuration once per alphabet symbol, over the texts that end in that symbol and, in a configuration that skips texts, contain one of its trigger letters, and each combination whole, over the texts that contain a letter of each of its trigger groups, the settlement units and the combinations' together largest first. Every unit is one `ams-sweep sweep-font` process the driver starts and reaps, `jobs` at once whatever their kind. A settlement unit's process settles each text through the kernel's settled-window walk and shapes it with the HarfBuzz it links; a cosmetic configuration's does the same under its settlement features and expects the cosmetic copies' names, and the overlay's settles nothing (`engine/sweep-blood/sweep.blood` has the three kinds). When a unit fails, the units still queued never start and every unit's process is killed before the driver exits naming it, which this tool reports as an error. A stop signal (SIGINT, SIGTERM or SIGHUP, `artifact_cycle.stop_signals`) is forwarded to the driver, which kills every unit the same way and waits for their pipes to close, and the run then exits with 128 plus the signal's number, recording nothing. A settlement unit's walk shares no memo file and keeps every distinct window it settles except the pinned ones (the walk's horizon, `engine/kernel-blood/walk.blood`) until its last text, or until its next text could take its memos past the window ceiling below. Every window whose right slots reach its text's end names the unit's symbol, so a unit keeps all of that reuse while it holds the window; a window whose right slots stop at a boundary before the text's end does not, so each unit whose texts reach it settles it again. The driver merges the results per configuration and then across configurations, and each configuration's summed sequences must equal every text of length 1 to its maximum length, or in a configuration that skips texts every such text that contains one of its trigger letters, before the summary is written, so the summary and its exemplars are the ones a single walk per configuration gives, whatever the width and the order in which units finish. Only the summary's `pass` says whether the font passed: the driver finishes a run whose units diverged as it finishes a clean one. This tool holds the driver to what it asked for as well: the plan must count, for every configuration the sweeps cover in order (`conform.swept_configs`), every text of its lengths, or of them every one that holds a letter of each of its trigger groups, as this tool counts them apart from the driver (`sweep_run_exec.expected_texts`), and the answer must count what the plan did (`sweep_run_exec.Answer.held_to`). A plan or an answer that does not, like a unit that failed, stops the sweep with the driver's or the mismatch's message and records nothing, so no green stands on a run other than the one asked for.
+The sweep runs in the sweep binary's driver (`ams-sweep sweep-run`, `engine/sweep-blood/sweep_run.blood`, whose head describes the run), which this tool asks for its plan and its run through `engine/tools/sweep_run_exec.py`. Before the driver starts, the build binary writes the facts file every unit reads into a scratch directory removed when the run ends (`ams-build sweep-facts`, through `sweep_run_exec.facts_written`, over the table and the kern assignment the build left). The driver cuts the units: the ss10 overlay whole, each cosmetic configuration whole at `conform.COSMETIC_MAX_LENGTH`, each settlement configuration once per alphabet symbol, over the texts that end in that symbol and, in a configuration that skips texts, contain one of its trigger letters, and each combination whole, over the texts that contain a letter of each of its trigger groups, the settlement units and the combinations' together largest first. Every unit is one `ams-sweep sweep-font` process the driver starts and reaps, `jobs` at once whatever their kind. A settlement unit's process settles each text through the kernel's settled-window walk and shapes it with the HarfBuzz it links; a cosmetic configuration's does the same under its settlement features and expects the cosmetic copies' names, and the overlay's settles nothing (`engine/sweep-blood/sweep.blood` has the three kinds). When a unit fails, the units still queued never start and every unit's process is killed before the driver exits naming it, which this tool reports as an error. A stop signal (SIGINT, SIGTERM or SIGHUP, `artifact_cycle.stop_signals`) is forwarded to the driver, which kills every unit the same way and waits for their pipes to close, and the run then exits with 128 plus the signal's number, recording nothing. A settlement unit's walk shares no memo file and keeps every distinct window it settles except the pinned ones (the walk's horizon, `engine/kernel-blood/walk.blood`) until its last text, or until its next text could take its memos past the window ceiling below. Every window whose right slots reach its text's end names the unit's symbol, so a unit keeps all of that reuse while it holds the window; a window whose right slots stop at a boundary before the text's end does not, so each unit whose texts reach it settles it again. The driver merges the results per configuration and then across configurations, and each configuration's summed sequences must equal every text of length 1 to its maximum length, or in a configuration that skips texts every such text that contains one of its trigger letters, before the summary is written, so the summary and its exemplars are the ones a single walk per configuration gives, whatever the width and the order in which units finish. Only the summary's `pass` says whether the font passed: the driver finishes a run whose units diverged as it finishes a clean one. This tool holds the driver to what it asked for as well: the plan must count, for every configuration the sweeps cover in order (`conform.swept_configs`), every text of its lengths, or of them every one that holds a letter of each of its trigger groups, as this tool counts them apart from the driver (`sweep_run_exec.expected_texts`), and the answer must count what the plan did (`sweep_run_exec.Answer.held_to`). A plan or an answer that does not, like a unit that failed, stops the sweep with the driver's or the mismatch's message and records nothing, so no green stands on a run other than the one asked for.
 
 A settlement unit holds its walk memo beside a small amount that does not grow with the texts: the spec, the facts, the font HarfBuzz shapes with, the settled records, the split-buffer check's segment memo, which `SEGMENT_MEMO_LENGTH` bounds whatever the maximum length, and the engine's memos, which the walk releases every `ENGINE_WINDOWS` settles (`engine/sweep-blood/sweep.blood` holds both). The walk memo grows through the walk until it would pass the window ceiling (`sweep_memo_windows`: DEEP_SWEEP_MEMO_WINDOWS unless `AMS_DEEP_SWEEP_MEMO_WINDOWS` states another). Before a text that could take it past the ceiling, the walk releases its memos and its engine's and continues, settling again any window it meets after that. The width is the unit count or the usable cores, whichever is smaller, unless `--jobs` or `AMS_DEEP_SWEEP_JOBS` states one, which only the unit count narrows. The driver reads each unit's peak footprint between its process's exit and its reap, or its resident peak where the footprint cannot be read, and the run prints each configuration's highest.
 
@@ -16,11 +16,11 @@ While the units run, the driver prints a progress report every 20 minutes (`REPO
 
 The total is a `[progress] <k>/<n> texts` counter line in `console`'s protocol, and the rest of the report rides on the same line: `console.parse_line` reads the counter's two bare counts and takes everything after them as the unit, which the artifact cycle's console reprints verbatim after the counts, which it formats with `console.fmt_count`. The two counts stay bare because the parser reads only digits there; every other count and duration in the report goes through `fmt_count` and `fmt_duration`. Each configuration gets a `deep sweep[<config>]: ` line after it, which sums its units and counts the ones running and finished. It is not a protocol line, so the cycle's console logs it without surfacing it, as it does the per-configuration peak lines at the end, while `tail -f` shows every line. Making them counter lines too would not show them: the console keeps only the latest counter of a burst and surfaces it a heartbeat later.
 
-A green run also refreshes gate:conform's green record, when the per-edit sweep's key did not change during the run, because a sweep at depth N covers every text the per-edit sweep at depth 4 shapes: it shapes each one in every configuration, or, in a configuration that skips it, in `default`, where the configuration shapes and settles it as `default` does. The next cycle can then skip the per-edit sweep. At or past the deep replay's maximum length it also refreshes the deep replay's record (`engine.tools.deep_replay`), because it settles every text it shapes against the table or tables in the font, and every text it skips settles as it does in `default`, where it is settled. Where the font ships the table `every-set`, that is the record of that table alone, and the settlement configurations' own tables stay due until the deep replay walks them (`refresh_deep_replay`). Both refreshes rest on the plan-time check, so neither runs unless the check passed in every configuration. That record holds the rune digests, read before `record_key` checks that the tables on disk were built from the sources on disk, and the deep replay's structure stamp (`artifact_cycle.deep_replay_structure_stamp`) and the tables' imported windows, read after that check and before `main` makes it again, so the stamp and the windows are read between two checks that each found the tables on disk built from the sources on disk, and the refresh is skipped when a rune changed while the sweep ran. The checks show that match at two moments, not throughout, and after the second the sweep loads the spec, builds the programs from the sources on disk, and reads the tables and the font, so a source change that lands after the runes are read can leave the record naming other sources than the build the sweep read. That gap errs toward due while the sources and tables on disk differ from what the record names, since the deep replay's status compares the record with them and reports what moved. It errs toward current when they return to what the record names before the next status, as when the change is undone and the tables rebuilt: the status can then read current for tables no walk or sweep at that depth checked under the sources the record names. `artifact_cycle.record_deep_replay_green` decides the maximum length the refreshed record holds, and the refresh line names it when it differs from the sweep's.
+A green run also refreshes gate:conform's green record, when the per-edit sweep's key did not change during the run, because a sweep at depth N covers every text the per-edit sweep at depth 4 shapes: it shapes each one in every configuration, or, in a configuration that skips it, in `default`, where the configuration shapes and settles it as `default` does. The next cycle can then skip the per-edit sweep. At or past the deep replay's maximum length it also refreshes the deep replay's record (`engine.tools.deep_replay`), because it settles every text it shapes against the table in the font, and every text it skips settles as it does in `default`, where it is settled (`refresh_deep_replay`). Both refreshes rest on the plan-time check, so neither runs unless the check passed in every configuration. That record holds the rune digests, read before `record_key` checks that the tables on disk were built from the sources on disk, and the deep replay's structure stamp (`artifact_cycle.deep_replay_structure_stamp`), read after that check and before `main` makes it again, so the stamp is read between two checks that each found the tables on disk built from the sources on disk, and the refresh is skipped when a rune changed while the sweep ran. The checks show that match at two moments, not throughout, and after the second the sweep loads the spec, builds the programs from the sources on disk, and reads the tables and the font, so a source change that lands after the runes are read can leave the record naming other sources than the build the sweep read. That gap errs toward due while the sources and tables on disk differ from what the record names, since the deep replay's status compares the record with them and reports what moved. It errs toward current when they return to what the record names before the next status, as when the change is undone and the tables rebuilt: the status can then read current for tables no walk or sweep at that depth checked under the sources the record names. `artifact_cycle.record_deep_replay_green` decides the maximum length the refreshed record holds, and the refresh line names it when it differs from the sweep's.
 
-`--targeted` runs the same per-text checks over the texts the `settle:bk1-la4` rules give instead of over every text up to a maximum length. Such a rule reads one glyph before its input and four after it (`targeted_rule`), so it can match only a run of at least six glyphs, and no text at the sweep's default maximum length reaches one. For each such rule in each settlement configuration's table the mode shapes its certificate, the token stream the kernel built to make it fire (`table.DecisionTable.certificates`, which otherwise only the witness stage settles), and every text whose six positions take a family from its backtrack class, its input and its four lookahead classes, alone and after each alphabet symbol, so the backtrack letter's own left varies too. The driver reads the rules and certificates from the settlement tables' heads, spells the texts, deduplicates each configuration's and cuts them into units of at least TARGETED_UNIT_TEXTS texts (`engine/sweep-blood/sweep_targeted.blood`), and runs each as it runs a settlement unit: one `ams-sweep sweep-font` process over the unit's texts, handed to it on its standard input in sweep order, its walk's horizon the unit's longest text. The walk keeps and releases its memos as a settlement unit's does, so DEEP_SWEEP_MEMO_WINDOWS bounds a unit, and the run reports per configuration how many of these rules' certificates it shaped. It is targeted, not exhaustive: it misses a fault that appears only where these rules meet other rules in contexts the enumeration does not produce, and it places no ZWNJ where no context class names one. The plan must count, for every settlement configuration in order, the `settle:bk1-la4` rules this tool counted in the heads it keyed the run on (`targeted_key`), and the answer the rules, guards and texts the plan counted, or the run stops with the mismatch and records nothing. Its green record (`cycle_paths.TARGETED_SWEEP_GREEN`) is keyed on `targeted_lines`, and `--targeted --status` asks whether it is due (`targeted_status`). It runs on demand: the artifact cycle neither runs nor reports it, and a green targeted run refreshes no other record.
+`--targeted` runs the same per-text checks over the texts the `settle:bk1-la4` rules give instead of over every text up to a maximum length. Such a rule reads one glyph before its input and four after it (`targeted_rule`), so it can match only a run of at least six glyphs, and no text at the sweep's default maximum length reaches one. For each such rule of the table `every-set` the mode shapes its certificate, the token stream the kernel built to make it fire (`table.DecisionTable.certificates`, which otherwise only the witness stage settles), and every text whose six positions take a family from its backtrack class, its input and its four lookahead classes, alone and after each alphabet symbol, so the backtrack letter's own left varies too. The driver reads the rules and certificates from the table's head, spells the texts, deduplicates each configuration's and cuts them into units of at least TARGETED_UNIT_TEXTS texts (`engine/sweep-blood/sweep_targeted.blood`), and runs each as it runs a settlement unit: one `ams-sweep sweep-font` process over the unit's texts, handed to it on its standard input in sweep order, its walk's horizon the unit's longest text. The walk keeps and releases its memos as a settlement unit's does, so DEEP_SWEEP_MEMO_WINDOWS bounds a unit, and the run reports per configuration how many of these rules' certificates it shaped. It is targeted, not exhaustive: it misses a fault that appears only where these rules meet other rules in contexts the enumeration does not produce, and it places no ZWNJ where no context class names one. The plan must count, for every configuration in order (`targeted_configs`), the `settle:bk1-la4` rules this tool counted in the head it keyed the run on (`targeted_key`), and the answer the rules, guards and texts the plan counted, or the run stops with the mismatch and records nothing. Its green record (`cycle_paths.TARGETED_SWEEP_GREEN`) is keyed on `targeted_lines`, and `--targeted --status` asks whether it is due (`targeted_status`). It runs on demand: the artifact cycle neither runs nor reports it, and a green targeted run refreshes no other record.
 
-Where a build ships the table `every-set` (`every_set.asked`), the font's rules are that table's, so the targeted mode takes its `settle:bk1-la4` rules in place of the settlement configurations' (`targeted_tables`) and shapes their texts under every combination of the stylistic sets (`targeted_configs`). A rule of that table names each letter it reads after its backtrack with that letter's sets, so it gives a combination only the texts of the letters the combination's sets pick, and a rule or a certificate that asks for one set both on and off, which no text holds, is refused. A combination shapes only the texts in which each of its sets changes a letter, since any other text settles and shapes as it does under fewer sets, where it is shaped too.
+The targeted mode shapes the texts of the table's rules under every combination of the stylistic sets (`targeted_configs`). A rule of the table names each letter it reads after its backtrack with that letter's sets, so it gives a combination only the texts of the letters the combination's sets pick, and a rule or a certificate that asks for one set both on and off, which no text holds, is refused. A combination shapes only the texts in which each of its sets changes a letter, since any other text settles and shapes as it does under fewer sets, where it is shaped too.
 
 Run as: uv run python -m engine.tools.deep_sweep, or through `make conform-deep`.
 
@@ -46,7 +46,7 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from engine.pipeline import conform, every_set, fingerprint, kern, run_build, table
+from engine.pipeline import conform, fingerprint, kern, run_build, table
 from engine.pipeline.model import ResolvedSpec
 from engine.pipeline.table import DecisionTable, Rule
 from engine.tools import (
@@ -77,7 +77,6 @@ from engine.tools.artifact_cycle import (
     record_deep_sweep_green,
     record_green,
     stop_signals,
-    tables_imports_digest,
 )
 from engine.tools.cores import usable_cores
 from engine.tools.cycle_timings import CheckResult, record_check
@@ -349,14 +348,9 @@ def run_sweep(
     return sweep_run_exec.Answer.of(sweep_run_exec.run(request)).held_to(plan.texts, plan.units)
 
 
-def refresh_deep_replay(max_length: int, runes: dict[str, str], structure: str, imports: str | None) -> int:
-    """Record the deep replay as green at `max_length`, over the table the font's rules come from, for every rune at the digest in `runes`, under the structure stamp `structure` (`artifact_cycle.deep_replay_structure_stamp`) and the tables' imported windows `imports` (`artifact_cycle.tables_imports_digest`), which `main` reads between `record_key`'s check of the tables' stamp and its own second one, since a green sweep at that depth settled every text that names any of them and shaped it with the font, in `default` alone where a configuration that passed the plan-time check settles it as `default` does. The record is of the settlement configurations' own tables where the font is folded from them, and of the table `every-set` alone where a build ships that one (`artifact_cycle.deep_replay_green_path`): the sweep then holds nothing to the configurations' own tables, which the font does not have, so `make replay-deep` still owes them a walk. Return the maximum length the record holds, which `artifact_cycle.record_deep_replay_green` decides."""
-    return record_deep_replay_green(runes, max_length, structure, path=swept_replay_green(), imports=imports)
-
-
-def swept_replay_green() -> Path:
-    """The deep replay's record a green sweep refreshes: the one of the table the font's rules come from."""
-    return deep_replay_green_path(shipped=every_set.asked(conform.SETTLEMENT_CONFIGS))
+def refresh_deep_replay(max_length: int, runes: dict[str, str], structure: str) -> int:
+    """Record the deep replay as green at `max_length` (`artifact_cycle.deep_replay_green_path`), for every rune at the digest in `runes`, under the structure stamp `structure` (`artifact_cycle.deep_replay_structure_stamp`), which `main` reads between `record_key`'s check of the table's stamp and its own second one, since a green sweep at that depth settled every text that names any of them and shaped it with the font, in `default` alone where a configuration that passed the plan-time check settles it as `default` does. Return the maximum length the record holds, which `artifact_cycle.record_deep_replay_green` decides."""
+    return record_deep_replay_green(runes, max_length, structure, path=deep_replay_green_path())
 
 
 def targeted_rule(rule: Rule) -> bool:
@@ -364,34 +358,24 @@ def targeted_rule(rule: Rule) -> bool:
     return rule.backtrack is not None and rule.look4 is not None
 
 
-def targeted_tables() -> tuple[str, ...]:
-    """The tables whose `settle:bk1-la4` rules the targeted mode takes: the one the font's rules come from, `every-set`, where a build ships it (`every_set.asked`), and otherwise each settlement configuration's."""
-    return (every_set.TABLE,) if every_set.asked(conform.SETTLEMENT_CONFIGS) else conform.SETTLEMENT_CONFIGS
-
-
 def targeted_configs(spec: ResolvedSpec) -> tuple[str, ...]:
-    """The configurations the targeted mode shapes texts under: the settlement configurations, and every other combination of the stylistic sets (`conform.combined_configs`) where the rules are `every-set`'s, in the order the driver's request lists them."""
-    combined = conform.combined_configs(spec) if every_set.asked(conform.SETTLEMENT_CONFIGS) else ()
-    return (*conform.SETTLEMENT_CONFIGS, *combined)
+    """The configurations the targeted mode shapes texts under: every combination of the stylistic sets, the settlement configurations and then the others (`conform.combined_configs`), in the order the driver's request lists them."""
+    return (*conform.SETTLEMENT_CONFIGS, *conform.combined_configs(spec))
 
 
 @dataclass(frozen=True)
 class TargetedPlan:
-    """What the targeted mode settles before it starts any unit, from the driver's plan over the tables' heads (`sweep_run_exec.plan`): the spec, how many units the driver cuts, the `settle:bk1-la4` rules of each configuration's table (all of `every-set`'s for each, where the rules are that table's), those whose certificate is a guard certificate shaped under the configuration it names, and texts, and the window ceiling each unit's walk releases its memos at (`sweep_memo_windows`). The answer must count the same (`counts`)."""
+    """What the targeted mode settles before it starts any unit, from the driver's plan over the table's head (`sweep_run_exec.plan`): the spec, how many units the driver cuts, the `settle:bk1-la4` rules of the table, the same count for each configuration, each configuration's texts, and the window ceiling each unit's walk releases its memos at (`sweep_memo_windows`). The answer must count the same (`counts`)."""
 
     spec: ResolvedSpec
     units: int
     rules: Mapping[str, int]
-    guards: Mapping[str, int]
     texts: Mapping[str, int]
     memo_windows: int
 
     def counts(self) -> dict[str, dict[str, int]]:
-        """Each configuration's rules, guards and texts, as the answer's `targeted` counts them."""
-        return {
-            config: {"rules": self.rules[config], "guards": self.guards[config], "texts": self.texts[config]}
-            for config in self.rules
-        }
+        """Each configuration's rules and texts, as the answer's `targeted` counts them."""
+        return {config: {"rules": self.rules[config], "texts": self.texts[config]} for config in self.rules}
 
 
 def _targeted_texts() -> dict:
@@ -409,10 +393,10 @@ def _driven(call: Callable[[], _Driven], what: str = "the sweep") -> _Driven:
         raise SystemExit(f"deep sweep: {what} failed: {failed}") from None
 
 
-def plan_targeted(inputs: SweepInputs, memo_windows: int, rules: Mapping[str, int]) -> TargetedPlan:
-    """Ask the driver for the targeted mode's plan over the stamped tables' heads in engine/out/build, each unit walked under the window ceiling `memo_windows`. Raises `sweep_binary.SweepRunError` for a plan that counts other configurations than `targeted_configs`, in order, other texts for a configuration than its targeted counts give, or other rules than `rules`, the count of each of `targeted_tables`' heads, which the run is keyed on (`targeted_key`)."""
+def plan_targeted(inputs: SweepInputs, memo_windows: int, rules: int) -> TargetedPlan:
+    """Ask the driver for the targeted mode's plan over the stamped table's head in engine/out/build, each unit walked under the window ceiling `memo_windows`. Raises `sweep_binary.SweepRunError` for a plan that counts other configurations than `targeted_configs`, in order, other texts for a configuration than its targeted counts give, or for any configuration other rules than `rules`, the count of the table's head the run is keyed on (`targeted_key`)."""
     configs = targeted_configs(inputs.spec)
-    read = {config: rules[every_set.TABLE if every_set.TABLE in rules else config] for config in configs}
+    read = dict.fromkeys(configs, rules)
     planned = sweep_run_exec.plan(
         _request(
             inputs,
@@ -433,7 +417,6 @@ def plan_targeted(inputs: SweepInputs, memo_windows: int, rules: Mapping[str, in
         spec=inputs.spec,
         units=len(planned["units"]),
         rules={config: counts[config]["rules"] for config in configs},
-        guards={config: counts[config]["guards"] for config in configs},
         texts={config: counts[config]["texts"] for config in configs},
         memo_windows=memo_windows,
     )
@@ -453,7 +436,7 @@ def plan_targeted(inputs: SweepInputs, memo_windows: int, rules: Mapping[str, in
 def run_targeted(
     inputs: SweepInputs, plan: TargetedPlan, jobs: int, report_every: float = REPORT_SECONDS_DEFAULT
 ) -> sweep_run_exec.Answer:
-    """Shape every targeted unit, `jobs` at a time, in the driver, which writes the summary at TARGETED_SUMMARY_NAME, counting every configuration's texts there, and return its answer, held to the plan's configurations, texts, units, rules and guards (`sweep_run_exec.Answer.held_to`). Each configuration's units must shape every text planned for it before anything is written. A unit that failed, a count that did not add up or an answer to another run raises `sweep_binary.SweepRunError`, and a stop signal that reached the driver `artifact_cycle.CycleStopped`."""
+    """Shape every targeted unit, `jobs` at a time, in the driver, which writes the summary at TARGETED_SUMMARY_NAME, counting every configuration's texts there, and return its answer, held to the plan's configurations, texts, units and rules (`sweep_run_exec.Answer.held_to`). Each configuration's units must shape every text planned for it before anything is written. A unit that failed, a count that did not add up or an answer to another run raises `sweep_binary.SweepRunError`, and a stop signal that reached the driver `artifact_cycle.CycleStopped`."""
     request = _request(
         inputs,
         run_build.OUT_DIR / TARGETED_SUMMARY_NAME,
@@ -482,21 +465,17 @@ def targeted_rules_digest(decision: DecisionTable) -> str:
     return hashlib.sha256(json.dumps(rows, separators=(",", ":")).encode()).hexdigest()
 
 
-def targeted_key(root: Path = ROOT) -> tuple[list[str], dict[str, int]] | None:
-    """Return the targeted mode's record key lines and, from the same reads, how many `settle:bk1-la4` rules the head of each of `targeted_tables` holds, which the driver's plan must count (`plan_targeted`). The lines are the deep sweep's (`deep_sweep_skip_lines`) and one `settle:bk1-la4[<table>]` line per table with `targeted_rules_digest` over the table head its build left, read from its head file through its windows head (`table.read_windows_head`). A rune edit that changes a settle:bk1-la4 rule or its certificate therefore makes the mode due, as does a change in the deep sweep's lines, and a rune edit that changes none leaves it current. None when there is no behavior-class sidecar or a head or head file is missing, unreadable or not what its head records."""
+def targeted_key(root: Path = ROOT) -> tuple[list[str], int] | None:
+    """Return the targeted mode's record key lines and, from the same reads, how many `settle:bk1-la4` rules the table's head holds, which the driver's plan must count (`plan_targeted`). The lines are the deep sweep's (`deep_sweep_skip_lines`) and one `settle:bk1-la4[<table>]` line with `targeted_rules_digest` over the table head the build left, read from its head file through its windows head (`table.read_windows_head`). A rune edit that changes a settle:bk1-la4 rule or its certificate therefore makes the mode due, as does a change in the deep sweep's lines, and a rune edit that changes none leaves it current. None when there is no behavior-class sidecar or a head or head file is missing, unreadable or not what its head records."""
     lines = deep_sweep_skip_lines(root)
     if lines is None:
         return None
-    out_dir = root / "engine" / "out" / "build"
-    rules: dict[str, int] = {}
-    for name in targeted_tables():
-        try:
-            _stamp, decision = table.read_windows_head(out_dir, name)
-        except OSError, ValueError:
-            return None
-        lines.append(f"{TARGETED_CLASS}[{name}]\t{targeted_rules_digest(decision)}")
-        rules[name] = sum(1 for rule in decision.rules if targeted_rule(rule))
-    return lines, rules
+    try:
+        _stamp, decision = table.read_windows_head(root / "engine" / "out" / "build")
+    except OSError, ValueError:
+        return None
+    lines.append(f"{TARGETED_CLASS}[{table.TABLE}]\t{targeted_rules_digest(decision)}")
+    return lines, sum(1 for rule in decision.rules if targeted_rule(rule))
 
 
 def targeted_lines(root: Path = ROOT) -> list[str] | None:
@@ -525,7 +504,7 @@ def run_targeted_mode(args: argparse.Namespace, argv: list[str] | None) -> int:
     keyed = targeted_key(ROOT)
     if keyed is None:
         raise SystemExit(
-            "no settlement table heads under engine/out/build — run `make artifact-cycle` first so a build can leave them"
+            "no table head under engine/out/build — run `make artifact-cycle` first so a build can leave it"
         )
     lines, rules = keyed
     key = _digest_lines(lines)
@@ -540,11 +519,7 @@ def run_targeted_mode(args: argparse.Namespace, argv: list[str] | None) -> int:
             f"{config} {console.fmt_count(plan.rules[config])} rules, {console.fmt_count(plan.texts[config])} texts"
             for config in plan.rules
         )
-        scope = (
-            f"over every combination of the stylistic sets, each combination the texts that hold a letter of each of its sets, by the rules of the one table {every_set.TABLE}"
-            if every_set.TABLE in rules
-            else "over every settlement configuration"
-        )
+        scope = f"over every combination of the stylistic sets, each combination the texts that hold a letter of each of its sets, by the rules of the one table {table.TABLE}"
         print(
             f"deep sweep: targeted at the {TARGETED_CLASS} rules, every rule's certificate and every text whose six positions take a family from its backtrack class, its input and its four lookahead classes, alone and after each of the {len(conform.spec_alphabet(plan.spec))} symbols, {scope} ({counts}) at {jobs} jobs{source}, one ams-sweep process per unit, {plan.units} units of at least {console.fmt_count(TARGETED_UNIT_TEXTS)} texts but each configuration's last; "
             f"a unit's walk releases its memos before they pass {plan.memo_windows} windows; a progress report every {console.fmt_duration(report_every)}",
@@ -557,19 +532,13 @@ def run_targeted_mode(args: argparse.Namespace, argv: list[str] | None) -> int:
     print(json.dumps(summary, indent=2))
     shaped = summary.get("sequences_by_config", {})
     for config in plan.rules:
-        guarded = plan.guards[config]
-        under = f" ({guarded} of them under the configuration their guard names)" if guarded else ""
         peak = (
             f", highest unit peak footprint {peak_rss.format_gb(peaks[config])} GB" if config in peaks else ""
         )
         count = f"{console.fmt_count(plan.rules[config])} {TARGETED_CLASS} rules"
-        certificates = (
-            f"the certificates of {every_set.TABLE}'s {count} that its sets pick"
-            if every_set.TABLE in rules
-            else f"the certificates of its {count}"
-        )
+        certificates = f"the certificates of {table.TABLE}'s {count} that its sets pick"
         print(
-            f"deep sweep[{config}]: targeted, {console.fmt_count(shaped.get(config, 0))} texts, {certificates} among them{under}{peak}",
+            f"deep sweep[{config}]: targeted, {console.fmt_count(shaped.get(config, 0))} texts, {certificates} among them{peak}",
             flush=True,
         )
     print(f"[t] {TARGETED_CHECK} {elapsed:.1f}s", flush=True)
@@ -674,7 +643,6 @@ def run_mode(args: argparse.Namespace, argv: list[str] | None) -> int:
     runes = fingerprint.rune_digests(ROOT)
     deep_key = record_key()
     replay_structure = deep_replay_structure_stamp(ROOT)
-    replay_imports = tables_imports_digest(ROOT)
     if not tables_stamped():
         raise SystemExit(STALE_TABLES)
     conform_key = conform_skip_fingerprint(ROOT, CONFORM_MAX_LENGTH_DEFAULT)
@@ -762,21 +730,14 @@ def run_mode(args: argparse.Namespace, argv: list[str] | None) -> int:
         else:
             # The replay's own walk takes the combinations to its whole length, and the sweep takes them no further than theirs.
             settled = min(args.max_length, conform.COMBINED_MAX_LENGTH) if plan.combined else args.max_length
-            replay_recorded = refresh_deep_replay(settled, runes, replay_structure, replay_imports)
+            replay_recorded = refresh_deep_replay(settled, runes, replay_structure)
             kept = (
-                f", and {swept_replay_green().name} keeps maximum length {replay_recorded} from an earlier walk over the same runes"
+                f", and {deep_replay_green_path().name} keeps maximum length {replay_recorded} from an earlier walk over the same runes"
                 if replay_recorded != settled
                 else ""
             )
-            shipped = every_set.asked(conform.SETTLEMENT_CONFIGS)
-            green_for = f"green for the table {every_set.TABLE}" if shipped else "green too"
-            owes = (
-                "has nothing to walk over that table unless they moved since, and still walks the configurations' own tables, which the font does not hold, when their record is due"
-                if shipped
-                else "has nothing to walk unless they moved since"
-            )
             print(
-                f"deep replay: {green_for} — every text up to length {settled} was settled here, in `default` alone where a configuration settles it as `default` does{kept}; the record names the sources read before the sweep, so `make replay-deep` {owes}",
+                f"deep replay: green too — every text up to length {settled} was settled here, in `default` alone where a configuration settles it as `default` does{kept}; the record names the sources read before the sweep, so `make replay-deep` has nothing to walk unless they moved since",
                 flush=True,
             )
     if unchecked is not None:

@@ -552,7 +552,7 @@ priv fn ManifestFaults.check_universe(mut f: ManifestFaults, doc: JsonDoc) {
     if sound {
         for item in doc.items_under(0, "combinations") ?? [] {
             let config = doc.text(item).to_owned()
-            sound = sound && config.contains("+") && !is_one_of(config, SETTLED_CONFIGS) && named.insert(config.clone())
+            sound = sound && !is_one_of(config, SETTLED_CONFIGS) && named.insert(config.clone())
         }
     }
     f.need(sound, "combinations must list, each once, combinations of stylistic sets that no settled configuration is")

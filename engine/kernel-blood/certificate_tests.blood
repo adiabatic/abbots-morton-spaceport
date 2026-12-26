@@ -1,18 +1,13 @@
 // The certificates, each settled by the engine as the witness check does, and the search that completes a text held to what the letters of a longer text form.
 namespace ams_kernel
 
-/// Guards for a table with no imported row.
-priv fn no_guards(index: Index) -> Guards { Guards { imports: [], first: [], spellings: Spellings.alone("default"), receiver: 0 } }
-
 /// Folds one configuration's table, settles the text of every certificate, and checks that each rule fires in its own.
-priv fn certified_texts(index: Index, features: Vec<Sym>) -> Folded fails { SettleError } {
-    let stop: std.sync.Atomic<bool> = std.sync.Atomic.new(false)
-    let done = enumerate_settled(index, features, TABLE_MODES, stop)?
+priv fn certified_texts(index: Index, features: Vec<Sym>) -> Folded needs { std.tasks.Tasks } fails { SettleError } {
+    let done = enumerate_settled(index, features, TABLE_MODES)?
     let options = Options.new(index)?
-    let folded = fold_alone(index, "default", mut options, std.mem.replace(mut done.product, Product.empty()))?
+    let folded = fold_product(index, mut options, std.mem.replace(mut done.product, Product.empty()))?
     let token = if index.is_every_set() { EVERY_SET.clone() } else { feature_config_token(index, features) }
-    let configs: Vec<Configuration> = [Configuration { token, features: features.clone() }]
-    let report = check_witnesses(index, configs, Spellings.new(index, configs), 0, PLAIN_MODES, folded.table, folded.certificates)
+    let report = check_witnesses(index, token, features, PLAIN_MODES, folded.table, folded.certificates)
     for line in report.failures { dbg(line.clone()) }
     assert report.failures.is_empty() && report.witnessed == folded.table.rules.len() && report.witnessed > 0
     folded
@@ -33,34 +28,40 @@ priv fn disagreeing_dump() -> str {
 }
 
 test "every rule fires in the text its certificate gives" {
-    let checked = certified_texts(mini_index(), [])?.certificates.len()
-    for text in folding_specs() { checked += certified_texts(index_of_dump(text), [])?.certificates.len() }
-    let index = index_of_dump(disagreeing_dump())
-    checked += certified_texts(index, [known_sym(index, "ss04")])?.certificates.len()
-    assert checked > 100
+    provide { std.tasks.PoolTasks } {
+        let checked = certified_texts(mini_index(), [])?.certificates.len()
+        for text in folding_specs() { checked += certified_texts(index_of_dump(text), [])?.certificates.len() }
+        let index = index_of_dump(disagreeing_dump())
+        checked += certified_texts(index, [known_sym(index, "ss04")])?.certificates.len()
+        assert checked > 100
+    }
 }
 
 test "every rule of the every-set table fires, in a text whose letters stand under one combination of the sets" {
-    let every = busy_every_set()
-    let folded = certified_texts(every, sets_of(every))?
-    let combinations = LetterCombinations.new(every)
-    for certificate in folded.certificates {
-        let tokens: Vec<Token> = []
-        for text in certificate { if !boundaryish(text) { tokens.push(letter_named(every, text)) } }
-        assert combinations.of_all(tokens) != 0
+    provide { std.tasks.PoolTasks } {
+        let every = busy_every_set()
+        let folded = certified_texts(every, sets_of(every))?
+        let combinations = LetterCombinations.new(every)
+        for certificate in folded.certificates {
+            let tokens: Vec<Token> = []
+            for text in certificate { if !boundaryish(text) { tokens.push(letter_named(every, text)) } }
+            assert combinations.of_all(tokens) != 0
+        }
     }
 }
 
 test "a certificate holds the letters an earlier row reads past the rule's own window" {
-    let folded = certified_texts(index_of_dump(long_text_dump()), [])?
-    let found = false
-    for at in 0..folded.table.rules.len() {
-        let rule: view Rule = folded.table.rules[at]
-        if folded.table.labels.rule_text(rule.outcome) != "qsTea.base.en-y5" || rule.slots[2].constrained || !class_text(folded.table, rule.slots[1]).contains("qsPea") { continue }
-        assert folded.certificates[at] == ["qsPea", "qsTea", "qsPea", "qsTea", "qsTea"]
-        found = true
+    provide { std.tasks.PoolTasks } {
+        let folded = certified_texts(index_of_dump(long_text_dump()), [])?
+        let found = false
+        for at in 0..folded.table.rules.len() {
+            let rule: view Rule = folded.table.rules[at]
+            if folded.table.labels.rule_text(rule.outcome) != "qsTea.base.en-y5" || rule.slots[2].constrained || !class_text(folded.table, rule.slots[1]).contains("qsPea") { continue }
+            assert folded.certificates[at] == ["qsPea", "qsTea", "qsPea", "qsTea", "qsTea"]
+            found = true
+        }
+        assert found
     }
-    assert found
 }
 
 /// Whether a text's letters, each ligature written as its letters, form as the text has them.
@@ -136,7 +137,7 @@ priv fn said_of_unreached(rows: Vec<HandRow>, named: str) -> str {
     let chains = Chains.over(g) catch { SettleError { .. } => { assert false } }
     assert chains.length(row) == UNREACHED
     let options = Options.new(index) catch { SettleError { .. } => { assert false } }
-    let tried = try certify(index, mut options, g, chains, table, [[row.to_u64()]], no_guards(index))
+    let tried = try certify(index, mut options, g, chains, table, [[row.to_u64()]])
     match tried {
         .Ok(found) => {
             assert found.is_empty()
@@ -171,7 +172,7 @@ test "a rule whose windows no text can hold is refused with its record and a win
     // Options in which every two letters form a ligature, over a table that has rows for them standing apart.
     let options = Options.new(index)?
     for code in LETTER_BASE + 1..=LETTER_BASE + index.names.modeled { for letter in options.letters.clone() { options.pairs[code.to_u64()].add(letter.code()) } }
-    let said = refused(try certify(index, mut options, g, chains, folded.table, found.of_rules, no_guards(index)))
+    let said = refused(try certify(index, mut options, g, chains, folded.table, found.of_rules))
     assert said.starts_with("qsTea.yaml:policy.refuse[0]: the rule qs") && said.contains(", and no text holds any of them, for example qs") && said.contains(" after ")
 }
 
@@ -187,7 +188,7 @@ test "the letters that complete a text stand under a combination of the sets wit
             let g = Grain.of(product_of(every, [hand_row([input.clone(), "#EDGE", every.rune_text(second.code()).to_owned(), "#NA", "#NA", "#NA", "$input.x"])]))
             let table = RuleTable { labels: g.product.labels.clone(), rules: [Rule { input: rule_label(g.key(0).input), slots: [NO_SLOT.clone(), NO_SLOT.clone(), NO_SLOT.clone(), NO_SLOT.clone(), NO_SLOT.clone()], outcome: rule_label(g.outcome(0)), provenance: [], joint: false }] }
             // Two letters that never stand together have no text, which the message says.
-            let .Some(found) = (try certify(every, mut options, g, Chains.over(g)?, table, [[0]], no_guards(every))).ok() else { continue }
+            let .Some(found) = (try certify(every, mut options, g, Chains.over(g)?, table, [[0]])).ok() else { continue }
             let tokens: Vec<Token> = []
             for text in found[0] { if !boundaryish(text) { tokens.push(letter_named(every, text)) } }
             assert tokens[0] == first && tokens[1] == second && combinations.of_all(tokens) != 0
@@ -199,22 +200,28 @@ test "the letters that complete a text stand under a combination of the sets wit
 
 /// Of two rules for ·Tea under `ss05` the first is given a text of ·Pea alone, and the one after it a text whose two ·Tea stand under different sets.
 test "a rule of the every-set table whose certificate is another's is named without its sets" {
-    let every = busy_every_set()
-    let folded = certified_texts(every, sets_of(every))?
-    let configs: Vec<Configuration> = [Configuration { token: EVERY_SET, features: sets_of(every) }]
-    let certificates = folded.certificates.clone()
-    let place: u64 = 0
-    while !certificates[place][0].starts_with("qsTea@ss05") { place += 1 }
-    certificates[place] = ["qsPea"]
-    certificates[place + 1] = ["qsTea@ss03_ss05", "qsTea@ss05"]
-    let report = check_witnesses(every, configs, Spellings.new(every, configs), 0, PLAIN_MODES, folded.table, certificates)
-    assert report.failures.len() > 0 && report.witnessed + report.failures.len() == report.rules
-    for line in report.failures { assert line.starts_with("every-set rule ") && !line.contains("@") }
+    provide { std.tasks.PoolTasks } {
+        let every = busy_every_set()
+        let folded = certified_texts(every, sets_of(every))?
+        let certificates = folded.certificates.clone()
+        let place: u64 = 0
+        while !certificates[place][0].starts_with("qsTea@ss05") { place += 1 }
+        certificates[place] = ["qsPea"]
+        certificates[place + 1] = ["qsTea@ss03_ss05", "qsTea@ss05"]
+        let report = check_witnesses(every, EVERY_SET, sets_of(every), PLAIN_MODES, folded.table, certificates)
+        assert report.failures.len() > 0 && report.witnessed + report.failures.len() == report.rules
+        for line in report.failures { assert line.starts_with("every-set rule ") && !line.contains("@") }
+    }
 }
 
-/// Folds an enumeration on its own, with nothing imported, for a table of the name `token` whose labels no other table spells.
-pub fn fold_alone(index: Index, token: str, mut o: Options, move product: Product) -> Folded fails { SettleError } {
-    let folding = FoldingAlone.of(index, move product)?
+/// Reads an enumeration's rows and folds each input's rules on three threads, so that the tests fold as a build does.
+pub fn folding_of(index: Index, move product: Product) -> Folding needs { std.tasks.Tasks } fails { SettleError } {
+    Folding.of(index, move product, 3)?
+}
+
+/// Folds an enumeration into its table.
+pub fn fold_product(index: Index, mut o: Options, move product: Product) -> Folded needs { std.tasks.Tasks } fails { SettleError } {
+    let folding = folding_of(index, move product)?
     let chains = folding.chains(index)?
-    folding.finish(index, token, mut o, move chains)?
+    folding.finish(index, mut o, move chains)?
 }

@@ -131,7 +131,7 @@ def test_the_outgoing_check_reaches_none_of_the_fonts_code(definitions, reached)
 
 def test_the_build_program_starts_no_process_by_another_packages_code(definitions, reached):
     """The kernel's package asks the system's tools for the memory a process holds, and the sweep's package starts its units. `engine/test_blood_sources.py` holds the build package's own code to one start, `start_child`, and these to the files they stand in."""
-    starts = {"ams_kernel.heap_bytes", "ams_kernel.resident_kb", "ams_sweep.start_on"}
+    starts = {"ams_kernel.resident_kb", "ams_sweep.start_on"}
     program = reached("ams_build.main")
     assert starts <= set(definitions) and "ams_build.start_child" in program
     assert program.isdisjoint(starts)

@@ -9,7 +9,7 @@ priv const WHOLE_OUTGOING: u64 = 3_600
 /// A script for a kernel that says it has begun and then never ends.
 priv const WHOLE_HANGS: str = "echo >\"$$here/ready.$$name\"\nexec sleep 60\n"
 /// What the shipped order's walk writes and exits 3 on where it finds something.
-priv const WHOLE_FINDS: str = "echo 'ams-kernel: ss03: 1 first-match-wins replay disagreement(s) over the swept texts' >&2\nexit 3\n"
+priv const WHOLE_FINDS: str = "echo 'ams-kernel: 1 first-match-wins replay disagreement(s) over the swept texts' >&2\nexit 3\n"
 priv const EARLIER_TEXT: str = "an earlier build's\n"
 /// The variable that makes the tests' binary a kernel, with what it does, and the variable of the folder it does it in.
 priv const KERNEL_PART_VARIABLE: str = "AMS_BUILD_TEST_KERNEL"
@@ -18,7 +18,13 @@ priv const KERNEL_HERE_VARIABLE: str = "AMS_BUILD_TEST_HERE"
 priv const KERNEL_LIVES_NS: u64 = 20_000_000_000
 /// How long a kernel may outlive its run. It ends within milliseconds, but the machine may be busy.
 priv const KERNEL_OUTLIVES_NS: u64 = 10_000_000_000
-priv const WHOLE_PASSED: str = "passed passed passed passed passed passed passed"
+/// What `ams-kernel derive-spec` answers over the fixture's spec, which the table build holds to it.
+priv const WHOLE_DERIVED: str = "fixtures/whole-run/derived.json"
+/// The rows of the table the kernel builds over the fixture's spec, after their column names, which the set-table check holds to the spec: the payload of `ams-kernel build-tables <spec> <outdir> --inputs=kern-inventory-cli --windows=<path>` without its head line, gzipped.
+priv const WHOLE_ROWS: str = "fixtures/whole-run/windows-every-set.rows.gz"
+/// How long a text the replay walks: as many symbols as the fixture has sets, so that every combination of them has texts.
+priv const WHOLE_LONGEST: u64 = 4
+priv const WHOLE_PASSED: str = "passed passed passed passed passed passed passed passed"
 
 /// Runs the command in place of the test, in a process that a test started for it. Where a file `faults` is beside the request, a fault ends the process once it holds something.
 priv fn be_the_run() needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix, KernelPosix } {
@@ -98,8 +104,33 @@ pub fn WholeBench.hook(bench: WholeBench, verb: str, script: str) needs { std.sy
 /// Shell that waits until the file `name` of the bench is there, or for a minute or more: a kernel that a failed test leaves behind must end too.
 pub fn WholeBench.after(bench: WholeBench, name: str) -> str { "i=0; until [ -e '${bench.root}/$name' ] || [ $$((i=i+1)) -gt 3000 ]; do sleep 0.02; done\n" }
 
-/// The fixture's head line for a configuration.
-priv fn whole_head_line(config: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, BuildError } { std.text.from_utf8_lossy(unpack_member(std.sys.Fs.read(package_file("$MINI_BUILD/windows-$config.head.json.gz"))?)?) }
+/// The fixture's head line.
+priv fn whole_head_line() -> str needs { std.sys.Fs } fails { std.sys.IoError, BuildError } { std.text.from_utf8_lossy(unpack_member(std.sys.Fs.read(package_file("$MINI_BUILD/windows-${ams_kernel.EVERY_SET}.head.json.gz"))?)?) }
+
+/// A group of runes as the kernel's replay answer gives it, with the place of each symbol that names one.
+priv fn whole_group(symbols: ReplaySymbols, runes: Vec<str>) -> str {
+    let places: Vec<u64> = []
+    for (rune, named) in symbols.naming { if runes.contains(rune) { for place in named { if !places.contains(place) { places.push(place) } } } }
+    places.sort()
+    let words: Vec<str> = []
+    for place in places { words.push("$place") }
+    let group = "{\"families\":[\"${std.text.join(runes, "\",\"")}\"],\"positions\":[${std.text.join(words, ",")}]"
+    group.push("}")
+    group
+}
+
+/// The replay's answer over the texts of up to `longest` symbols that pass: a line for each combination of the sets, in the kernel's order, with the texts that name a letter of each of its sets.
+priv fn whole_replay_answer(index: ams_kernel.Index, longest: u64) -> str fails { BuildError } {
+    let symbols = ReplaySymbols.of(index)?
+    let answers = ""
+    for one in gate_combinations(index)? {
+        let listed: Vec<str> = []
+        for runes in one.groups { listed.push(whole_group(symbols, runes.clone())) }
+        let .Some(split) = symbols.split(longest, one.groups) else { fail build_failure("past counting") }
+        answers.push("{\"config\":\"${one.token}\",\"texts\":${split.walked},\"windows\":${std.num.min(7, split.walked)},\"skipped\":${split.skipped},\"symbols\":${symbols.count},\"groups\":[${std.text.join(listed, ",")}]}\n")
+    }
+    answers
+}
 
 /// The row the kernel writes in a settlement table for a rule of a head line.
 priv fn whole_settlement_row(doc: ams_kernel.Json, rule: u32) -> str {
@@ -116,50 +147,51 @@ priv fn whole_settlement_row(doc: ams_kernel.Json, rule: u32) -> str {
 }
 
 /// A bench whose kernels all pass, in a folder that is there. Its request has no outgoing check.
-pub fn WholeBench.new(root: str) -> WholeBench needs { std.sys.Host, ams_sweep.Posix } fails { std.sys.IoError, BuildError, ams_kernel.JsonError, ams_kernel.IngestError } {
+pub fn WholeBench.new(root: str) -> WholeBench needs { std.sys.Host, ams_sweep.Posix } fails { std.sys.IoError, BuildError, ams_kernel.JsonError, ams_kernel.IngestError, std.Malformed } {
     let stand = TableStand.new(root)?
     let bench = WholeBench { root: root.clone(), tables: stand.tables.clone(), request: "" }
     let served = bench.read("kernel.sh")
     let shell = served[0..served.find("\n") ?? 0].clone()
     bench.write("tables.sh", served)?
     bench.write("gates.sh", whole_text("fixtures/table-gates/kernel.sh"))?
+    // The spec the kernel derives from the fixture's for every combination of the sets.
+    bench.write("derived", whole_text(WHOLE_DERIVED))?
     // Each question goes to the stand-in that answers it, in the one process whose id the driver holds.
-    bench.write("kernel.sh", "$shell\nhere=$${0%/*}\ncase $$1 in\nbuild-tables)\n    echo $$$$ >>\"$$here/pids\"\n    echo \"$$1\" >>\"$$here/started\"\n    . \"$$here/tables.sh\"\n    ;;\n*) . \"$$here/gates.sh\" ;;\nesac\n")?
+    bench.write("kernel.sh", "$shell\nhere=$${0%/*}\ncase $$1 in\nbuild-tables|derive-spec)\n    echo $$$$ >>\"$$here/pids\"\n    echo \"$$1\" >>\"$$here/started\"\n    . \"$$here/tables.sh\"\n    ;;\n*) . \"$$here/gates.sh\" ;;\nesac\n")?
     for entry in std.sys.Fs.list(package_file(MINI_BUILD))? { if entry.name != "site" && !entry.name.starts_with("windows-") { std.sys.Fs.write_atomic("$root/${entry.name}", std.sys.Fs.read("${package_file(MINI_BUILD)}/${entry.name}")?)? } }
     std.sys.Fs.make_dir_all("$root/site")?
     bench.write("site/the-manual.html", whole_text("$MINI_BUILD/site/the-manual.html"))?
     std.sys.Fs.make_dir_all("$root/runes")?
     bench.write("runes/qsTea_qsOy.yaml", "stances:\n  sole:\n    outgoing:\n      stance: sole\n")?
     bench.write("runes/qsDay_qsUtter.yaml", "stances:\n  full: {}\n  half:\n    outgoing:\n      exception: redrawn\n")?
-    let texts = ""
-    let fired = ""
-    for config in ["default", "ss03"] {
-        let line = whole_head_line(config)?
-        let doc = ams_kernel.parse_json(line[(line.find("\t") ?? 0) + 1..])?
-        let rules = at_key(doc, doc.root, "rules")
-        let rows = "# settlement table, config $config\ninput\tbacktrack\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome\tjoint\tprovenance\n"
-        for at in 0..doc.len(rules) { rows.push(whole_settlement_row(doc, doc.item(rules, at))) }
-        bench.write("$config.settlement", rows)?
-        bench.write("$config.joins", whole_text("$MINI_BUILD/joins-$config.tsv"))?
-        bench.write("$config.base", "${line.trim()}\ninput\tleft\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome\n${STAND_ROW.repeat(8)}")?
-        bench.write("$config.segment", "${line.trim()}\n")?
-        // The texts of up to two of the fixture's twelve symbols.
-        texts.push("{\"config\":\"$config\",\"texts\":156,\"windows\":7,\"skipped\":0,\"symbols\":12,\"groups\":[]}\n")
-        fired.push("{\"config\":\"$config\",\"rules\":${doc.len(rules)},\"witnessed\":${doc.len(rules)},\"guards\":0,\"failures\":[]}\n")
-        bench.write("answer.replay-emitted.$config", "{\"config\":\"$config\",\"rows\":8,\"checked_per_member\":0,\"open_rows\":3,\"continued\":1}\n")?
-    }
-    bench.write("answer.replay-strings", texts)?
-    bench.write("answer.witness-rules", fired)?
+    let table = ams_kernel.EVERY_SET
+    let line = whole_head_line()?
+    let doc = ams_kernel.parse_json(line[(line.find("\t") ?? 0) + 1..])?
+    let rules = at_key(doc, doc.root, "rules")
+    let rows = "# settlement table, config $table\ninput\tbacktrack\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome\tjoint\tprovenance\n"
+    for at in 0..doc.len(rules) { rows.push(whole_settlement_row(doc, doc.item(rules, at))) }
+    bench.write("$table.settlement", rows)?
+    bench.write("$table.joins", whole_text("$MINI_BUILD/joins-$table.tsv"))?
+    let rows = std.text.from_utf8_lossy(unpack_member(std.sys.Fs.read(package_file(WHOLE_ROWS))?)?)
+    bench.write("$table.base", "${line.trim()}\n$rows")?
+    bench.write("$table.segment", "${line.trim()}\n")?
+    let index = ams_kernel.Index.new(ams_kernel.parse_spec(bench.read("spec.json"))?)
+    bench.write("answer.replay-strings", whole_replay_answer(index, WHOLE_LONGEST)?)?
+    bench.write("answer.witness-rules", "{\"rules\":${doc.len(rules)},\"witnessed\":${doc.len(rules)},\"failures\":[]}\n")?
+    bench.write("answer.replay-emitted", "{\"rows\":${bench.rows()},\"checked_per_member\":0,\"open_rows\":3,\"continued\":1}\n")?
     bench.write("answer.ligature-outgoing", "{\"mappings\":2,\"windows\":$WHOLE_OUTGOING}\n")?
     // The kernels hold each settlement table to the hash they are told.
     bench.write("holds", "")?
     let digest = "5".repeat(64)
     let runes: Vec<str> = []
-    for entry in rune_closure(ams_kernel.Index.new(ams_kernel.parse_spec(bench.read("spec.json"))?)) { runes.push("\"${entry.rune}\":\"$digest\"") }
-    bench.request = whole_run_request().replace("\"/b\"", "\"${bench.tables}\"").replace("\"/b/", "\"${bench.tables}/").replace("\"/k/kernel\"", "\"$root/kernel.sh\"").replace("\"/k", "\"$root").replace("{\"qsPea\":\"$digest\"}", "{${std.text.join(runes, ",")}}").replace("\"grace\":1.5", "\"grace\":20")
+    for entry in rune_closure(index) { runes.push("\"${entry.rune}\":\"$digest\"") }
+    bench.request = whole_run_request().replace("\"/b\"", "\"${bench.tables}\"").replace("\"/b/", "\"${bench.tables}/").replace("\"/k/kernel\"", "\"$root/kernel.sh\"").replace("\"/k", "\"$root").replace("{\"qsPea\":\"$digest\"}", "{${std.text.join(runes, ",")}}").replace("\"grace\":1.5", "\"grace\":20").replace("\"max_length\":2", "\"max_length\":$WHOLE_LONGEST")
     for (key, name) in [("spec", "spec.json"), ("binary", "kernel.sh")] { bench.request = bench.request.replace("\"$key\":\"$digest\"", "\"$key\":\"${ams_kernel.sha256_hex(std.sys.Fs.read("$root/$name")?)}\"") }
     bench
 }
+
+/// How many rows the base that the stand-in serves holds.
+pub fn WholeBench.rows(bench: WholeBench) -> u64 needs { std.sys.Fs } { std.bytes.count_byte(bench.read("${ams_kernel.EVERY_SET}.base"), '\n') - 2 }
 
 /// The request with `from`, which it holds, changed to `to`.
 pub fn WholeBench.but(bench: WholeBench, from: str, to: str) -> str {
@@ -280,7 +312,7 @@ test "a run that passes writes every file, its branches beside each other, and i
         bench.write("tables/$WITNESS_SUMMARY$ASIDE_SUFFIX", EARLIER_TEXT)?
         std.sys.Fs.remove("${bench.tables}/$WITNESS_SUMMARY")?
         // The replay ends only once the glyph chain has written its last file but one and an order is walked.
-        bench.hook("replay-strings", "${bench.after("tables/kern-inventory.json")}${bench.after("seen.replay-emitted.ss03.stdin")}ls \"$$here/tables\" >\"$$here/listed\"\n")?
+        bench.hook("replay-strings", "${bench.after("tables/kern-inventory.json")}${bench.after("seen.replay-emitted.stdin")}ls \"$$here/tables\" >\"$$here/listed\"\n")?
         let end = bench.run(bench.request)?
         assert end.red() == "-"
         assert end.status == 0 && end.stages() == WHOLE_PASSED
@@ -293,7 +325,7 @@ test "a run that passes writes every file, its branches beside each other, and i
         for name in EARLIER_FILES { before.push(stat_there("${bench.tables}/$name")) }
         let names = names_held(bench.tables)
         let again = bench.run(bench.unchecked())?
-        assert again.red() == "-" && again.stages() == "not run passed passed passed passed passed passed" && again.errors.starts_with("[phase] build_tables_total\n")
+        assert again.red() == "-" && again.stages() == "not run passed passed passed passed passed passed passed" && again.errors.starts_with("[phase] build_tables_total\n")
         assert names_held(bench.tables) == names && bench.standing() == "new new new new new new new"
         for at in 1..6 {
             let .Some(was) = before[at] else { assert false }
@@ -314,7 +346,7 @@ test "a red before the tables are checked changes no head and starts no branch" 
         let held = names_held(bench.tables)
         let outgoing = bench.run(bench.request)?
         assert outgoing.status == 0 && outgoing.red() == "outgoing -" && outgoing.answer.contains("\"replaced\":false")
-        assert outgoing.stages() == "failed not run not run not run not run not run not run" && bench.read("started") == "ligature-outgoing\n"
+        assert outgoing.stages() == "failed not run not run not run not run not run not run not run" && bench.read("started") == "ligature-outgoing\n"
         assert bench.standing() == "old old old old old old old" && names_held(bench.tables) == held
         bench.hook("ligature-outgoing", "")?
         let clean = bench.read("answer.ligature-outgoing")
@@ -325,9 +357,9 @@ test "a red before the tables are checked changes no head and starts no branch" 
         // The font and its kern assignment are still of one build, and so stay.
         bench.hook("answer", "echo broken >&2\nexit 1\n")?
         let tables = bench.run(bench.request)?
-        assert tables.red() == "tables -" && tables.stages() == "passed failed not run not run not run not run not run" && tables.answer.contains("\"replaced\":true")
-        assert bench.standing() == "old old - - - - old" && bench.read("started") == "ligature-outgoing\nbuild-tables\n"
-        assert !bench.there("tables/windows-default.tsv.gz.head")
+        assert tables.red() == "tables -" && tables.stages() == "passed failed not run not run not run not run not run not run" && tables.answer.contains("\"replaced\":true")
+        assert bench.standing() == "old old - - - - old" && bench.read("started") == "ligature-outgoing\nderive-spec\nbuild-tables\n"
+        assert !bench.there("tables/windows-every-set.tsv.gz.head")
     }
 }
 
@@ -338,11 +370,11 @@ test "a head that cannot be committed ends both branches" {
         defer std.r#test.TempDir.close_quiet(move dir)
         let bench = WholeBench.new(dir.path())?
         bench.earlier()?
-        bench.hook("end", "mkdir -p \"$$here/tables/windows-ss03.head.json.gz/held\"\n")?
+        bench.hook("end", "mkdir -p \"$$here/tables/windows-every-set.head.json.gz/held\"\n")?
         bench.hook("replay-strings", WHOLE_HANGS)?
         let end = bench.run(bench.unchecked())?
-        assert end.red() == "packing -" && end.stages() == "not run passed failed failed not run not run failed"
-        assert bench.standing() == "old - - - - - old" && bench.there("tables/windows-default.tsv.gz.head") && !bench.read("started").contains("replay-emitted")
+        assert end.red() == "packing -" && end.stages() == "not run passed failed failed not run failed not run failed"
+        assert bench.standing() == "old - - - - - old" && !bench.there("tables/windows-every-set.tsv.gz.head") && !bench.read("started").contains("replay-emitted")
     }
 }
 
@@ -366,21 +398,21 @@ test "the red told is the first in order, whichever came first" {
         assert chain.red() == "glyph_chain KernInventoryRefusal" && bench.standing() == "new new - new new new new"
         // The glyph chain's, then the walk's.
         std.sys.Fs.remove("${bench.tables}/Senior.glyph-facts.json")?
-        bench.hook("replay-emitted.ss03", "${bench.after("tables/Senior.glyph-facts.json")}sleep 0.2\n$WHOLE_FINDS")?
+        bench.hook("replay-emitted", "${bench.after("tables/Senior.glyph-facts.json")}sleep 0.2\n$WHOLE_FINDS")?
         let walk = bench.run(request)?
-        assert walk.red() == "shipped_order SystemExit" && walk.stages() == "not run passed passed passed passed refused refused"
+        assert walk.red() == "shipped_order SystemExit" && walk.stages() == "not run passed passed passed passed passed refused refused"
         // The walk's, then the witnesses'.
         std.sys.Fs.remove("${bench.tables}/$EMITTED_SUMMARY")?
-        bench.hook("replay-emitted.ss03", WHOLE_FINDS)?
+        bench.hook("replay-emitted", WHOLE_FINDS)?
         bench.hook("witness-rules", "${bench.after("tables/$EMITTED_SUMMARY")}exit 1\n")?
         let witness = bench.run(request)?
-        assert witness.red() == "witnesses -" && witness.stages() == "not run passed passed passed failed refused refused"
+        assert witness.red() == "witnesses -" && witness.stages() == "not run passed passed passed failed passed refused refused"
         // The walk's, then the replay's, after which no witness is asked for.
         std.sys.Fs.remove("${bench.tables}/$EMITTED_SUMMARY")?
         std.sys.Fs.remove("${bench.tables}/$REPLAY_SUMMARY")?
         bench.hook("replay-strings", "${bench.after("tables/$EMITTED_SUMMARY")}$WHOLE_FINDS")?
         let replay = bench.run(request)?
-        assert replay.red() == "replay SystemExit" && replay.stages() == "not run passed passed refused not run refused refused"
+        assert replay.red() == "replay SystemExit" && replay.stages() == "not run passed passed refused not run passed refused refused"
         assert !bench.read("started").contains("witness-rules") && !bench.there("tables/$WITNESS_SUMMARY")
     }
 }
@@ -406,15 +438,15 @@ test "a red of the checks leaves the glyph chain to end" {
         for kernel in bench.kernels() { whole_until { => !process_there(kernel) } }
         assert shell_says("cat '${bench.root}/site/the-manual.html' >'${bench.root}/held.pipe'", -1, [], false)?.2 == 0
         let end = bench.ended(pid)
-        assert end.red() == "replay SystemExit" && end.stages() == "not run passed passed refused not run passed passed"
+        assert end.red() == "replay SystemExit" && end.stages() == "not run passed passed refused not run passed passed passed"
         assert bench.standing() == "new new - new - new new" && bench.there("tables/kern-inventory.json")
         // A settlement table that is not its head line's: the kernels are told the hash of the one the head line gives.
         bench.hook("replay-strings", "")?
-        let table = bench.read("ss03.settlement")
-        bench.write("ss03.settlement", table.replace("\tqsPea\t-\t", "\tqsTea\t-\t"))?
-        assert bench.read("ss03.settlement") != table
+        let table = bench.read("every-set.settlement")
+        bench.write("every-set.settlement", table.replace("\tqsPea\t-\t", "\tqsTea\t-\t"))?
+        assert bench.read("every-set.settlement") != table
         let other = bench.run(bench.unchecked())?
-        assert other.red() == "replay -" && other.stages() == "not run passed passed failed not run failed passed"
+        assert other.red() == "replay -" && other.stages() == "not run passed passed failed not run refused failed passed"
         assert bench.standing() == "new new - new - - new"
     }
 }
@@ -439,7 +471,7 @@ test "a kernel past its limit, or dead, is a red of its stage" {
         defer std.r#test.TempDir.close_quiet(move dir)
         let bench = WholeBench.new(dir.path())?
         let request = bench.unchecked()
-        for (verb, field, stage) in [("start", "\"kernel\":60", "tables -"), ("replay-strings", "\"replay\":60", "replay -"), ("witness-rules", "\"witnesses\":60", "witnesses -"), ("replay-emitted.ss03", "\"walk\":60", "shipped_order -")] {
+        for (verb, field, stage) in [("start", "\"kernel\":60", "tables -"), ("replay-strings", "\"replay\":60", "replay -"), ("witness-rules", "\"witnesses\":60", "witnesses -"), ("replay-emitted", "\"walk\":60", "shipped_order -")] {
             assert request.contains(field)
             bench.hook(verb, WHOLE_HANGS)?
             let late = bench.run(request.replace(field, field.replace("60", "0.3")))?
@@ -499,7 +531,7 @@ test "a stop beside the checks ends both branches and leaves no summary of an ea
         let dir = std.r#test.TempDir.with_prefix("ams-whole-stops")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let bench = WholeBench.new(dir.path())?
-        for (verb, signal) in [("replay-strings", std.os.SIGHUP), ("witness-rules", std.os.SIGTERM), ("replay-emitted.default", std.os.SIGTERM)] {
+        for (verb, signal) in [("replay-strings", std.os.SIGHUP), ("witness-rules", std.os.SIGTERM), ("replay-emitted", std.os.SIGTERM)] {
             let stands = bench.stopped_in(verb, signal)?.split(" ")
             // A kern assignment of an earlier build is there only beside a font that this run made.
             assert stands[2] == "-" && stands[3] != "old" && stands[4] != "old" && stands[5] != "old" && (stands[1] == "-" || stands[0] == "new")
@@ -531,7 +563,7 @@ pub fn WholeBench.dies(bench: WholeBench, faults: bool) needs { std.sys.Host, am
         if faults { bench.write("request.json.faults", "")? }
         let pid = bench.start(bench.held_at(bench.unchecked(), "names.yaml")?, [])?
         whole_until { => bench.there("ready.held") }
-        if verb != "start" { whole_until { => bench.there("tables/windows-ss03.tsv.gz.head") } }
+        if verb != "start" { whole_until { => bench.there("tables/windows-every-set.tsv.gz.head") } }
         if faults { bench.write("request.json.faults", "now")? } else { ams_sweep.kill_unit(pid) }
         let end = bench.ended(pid)
         assert end.status != 0 && end.answer == "" && bench.under_their_names() == left
@@ -605,7 +637,7 @@ test "the kernels that check the tables end with their run, one alone and two at
         defer std.r#test.TempDir.close_quiet(move dir)
         let bench = WholeBench.new(dir.path())?
         bench.cut_off(["witness-rules"], "long", false)?
-        bench.cut_off(["replay-strings", "replay-emitted.default"], "long", false)?
+        bench.cut_off(["replay-strings", "replay-emitted"], "long", false)?
         // A kill can fall on any file that the run itself writes beside the checks.
         bench.earlier()?
         let written: Vec<str> = ["kern.tsv", "kern-inventory.json", "Senior.glyph-facts.json"]
@@ -624,7 +656,7 @@ test "the kernels of a run that lives work under their lifeline to their ends" {
         let dir = std.r#test.TempDir.with_prefix("ams-whole-line")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let bench = WholeBench.new(dir.path())?
-        let verbs = ["ligature-outgoing", "start", "replay-strings", "witness-rules", "replay-emitted.default", "replay-emitted.ss03"]
+        let verbs = ["ligature-outgoing", "start", "replay-strings", "witness-rules", "replay-emitted"]
         for verb in verbs { bench.hook(verb, "${kernel_part("short")?}[ $$? = 0 ] || exit 1\n")? }
         let end = bench.run(bench.request)?
         assert end.red() == "-" && end.stages() == WHOLE_PASSED && bench.begun() == verbs.len()
@@ -655,7 +687,7 @@ test "a kernel that outlives its run holds the caller's lock, and nothing else o
         let dir = std.r#test.TempDir.with_prefix("ams-whole-lock")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let bench = WholeBench.new(dir.path())?
-        for verb in ["ligature-outgoing", "start", "replay-strings", "witness-rules", "replay-emitted.default"] {
+        for verb in ["ligature-outgoing", "start", "replay-strings", "witness-rules", "replay-emitted"] {
             bench.write("build.lock", "")?
             // The lock need not be the only file, nor the first.
             let other = ams_sweep.open_file("${bench.root}/spec.json", std.os.O_RDONLY, 0)?

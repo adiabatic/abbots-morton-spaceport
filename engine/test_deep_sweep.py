@@ -9,7 +9,7 @@ from typing import cast
 
 import pytest
 
-from engine.pipeline import conform, every_set, fixtures, model, row_delta, spec_load, table
+from engine.pipeline import conform, fixtures, model, row_delta, spec_load, table
 from engine.pipeline.model import ResolvedSpec
 from engine.test_sweep_boundary import build_mini_spec, driver_answer
 from engine.tools import artifact_cycle as ac
@@ -20,8 +20,7 @@ CHECKS: list = []
 
 @pytest.fixture
 def bench(tmp_path, monkeypatch):
-    """A stub repo root with a behavior-class sidecar and the compile code files, a tables stamp that counts as current, the deep replay's structure stamp and the tables' imported windows stubbed, since the stub root holds no spec or windows to read them from, `AMS_DEEP_SWEEP_JOBS`, `AMS_DEEP_SWEEP_REPORT_SECONDS` and `AMS_DEEP_SWEEP_MEMO_WINDOWS` unset whatever the developer's shell sets, and every green record and journal line redirected so nothing touches engine/out. The journal lines land in `CHECKS`."""
-    monkeypatch.setattr(every_set, "ASKED", False)
+    """A stub repo root with a behavior-class sidecar and the compile code files, a table stamp that counts as current, the deep replay's structure stamp stubbed, since the stub root holds no spec to read it from, `AMS_DEEP_SWEEP_JOBS`, `AMS_DEEP_SWEEP_REPORT_SECONDS` and `AMS_DEEP_SWEEP_MEMO_WINDOWS` unset whatever the developer's shell sets, and every green record and journal line redirected so nothing touches engine/out. The journal lines land in `CHECKS`."""
     build_out = tmp_path / "engine" / "out" / "build"
     build_out.mkdir(parents=True)
     (build_out / "behavior_classes.json").write_text(
@@ -37,11 +36,8 @@ def bench(tmp_path, monkeypatch):
     monkeypatch.setattr(deep_sweep, "tables_stamped", lambda: True)
     monkeypatch.setattr(cycle_paths, "DEEP_REPLAY_GREEN", tmp_path / "deep-replay-green.json")
     monkeypatch.setattr(cycle_paths, "TARGETED_SWEEP_GREEN", tmp_path / "targeted-sweep-green.json")
-    monkeypatch.setattr(
-        deep_sweep, "refresh_deep_replay", lambda max_length, runes, structure, imports: max_length
-    )
+    monkeypatch.setattr(deep_sweep, "refresh_deep_replay", lambda max_length, runes, structure: max_length)
     monkeypatch.setattr(deep_sweep, "deep_replay_structure_stamp", lambda root=None, spec=None: "structure-1")
-    monkeypatch.setattr(deep_sweep, "tables_imports_digest", lambda root=None: "imports-1")
     monkeypatch.delenv(deep_sweep.JOBS_ENV, raising=False)
     monkeypatch.delenv(deep_sweep.REPORT_ENV, raising=False)
     monkeypatch.delenv(deep_sweep.MEMO_WINDOWS_ENV, raising=False)
@@ -196,18 +192,17 @@ def test_a_build_finishing_mid_sweep_records_nothing(bench, monkeypatch, capsys)
 def _stub_runes_and_sweep(monkeypatch, edit_mid_sweep, replay_kept=None, unconfined=None):
     current = {"qsPea": "p1"}
     monkeypatch.setattr("engine.pipeline.fingerprint.rune_digests", lambda root: dict(current))
-    replay = {"structure": "structure-1", "imports": "imports-1"}
+    replay = {"structure": "structure-1"}
     monkeypatch.setattr(
         deep_sweep, "deep_replay_structure_stamp", lambda root=None, spec=None: replay["structure"]
     )
-    monkeypatch.setattr(deep_sweep, "tables_imports_digest", lambda root=None: replay["imports"])
 
     checks: list = []
 
     def stamped():
         checks.append(None)
         if len(checks) == 2:
-            replay.update(structure="structure-2", imports="imports-2")
+            replay.update(structure="structure-2")
         return True
 
     monkeypatch.setattr(deep_sweep, "tables_stamped", stamped)
@@ -221,8 +216,8 @@ def _stub_runes_and_sweep(monkeypatch, edit_mid_sweep, replay_kept=None, unconfi
     monkeypatch.setattr(deep_sweep, "run_sweep", fake)
     refreshed: list = []
 
-    def refresh(max_length, runes, structure, imports):
-        refreshed.append((max_length, runes, structure, imports))
+    def refresh(max_length, runes, structure):
+        refreshed.append((max_length, runes, structure))
         return replay_kept or max_length
 
     monkeypatch.setattr(deep_sweep, "refresh_deep_replay", refresh)
@@ -232,10 +227,10 @@ def _stub_runes_and_sweep(monkeypatch, edit_mid_sweep, replay_kept=None, unconfi
 def test_a_green_sweep_at_the_replay_max_length_refreshes_the_deep_replay_with_what_it_read_before_the_second_tables_check(
     bench, monkeypatch, capsys
 ):
-    """The refresh records the rune digests, the deep replay's structure stamp and the tables' imported windows read before `main`'s second check that the tables were built from the sources on disk, even when the stamp and the windows move during that check, so the stamp and the windows it records are the ones read between two passing checks."""
+    """The refresh records the rune digests and the deep replay's structure stamp read before `main`'s second check that the table was built from the sources on disk, even when the stamp moves during that check, so the stamp it records is the one read between two passing checks."""
     refreshed = _stub_runes_and_sweep(monkeypatch, edit_mid_sweep=False)
     assert deep_sweep.main(["--max-length", str(ac.DEEP_REPLAY_MAX_LENGTH_DEFAULT)]) == 0
-    assert refreshed == [(ac.DEEP_REPLAY_MAX_LENGTH_DEFAULT, {"qsPea": "p1"}, "structure-1", "imports-1")]
+    assert refreshed == [(ac.DEEP_REPLAY_MAX_LENGTH_DEFAULT, {"qsPea": "p1"}, "structure-1")]
     assert "deep replay: green too" in capsys.readouterr().out
 
 
@@ -348,7 +343,7 @@ def test_a_record_gated_on_ss03_whose_window_can_lack_tea_makes_ss03_shape_every
 def test_the_deep_sweep_takes_each_combination_as_one_settlement_priced_unit_no_deeper_than_its_own_length(
     bench, monkeypatch, capsys
 ):
-    """With `conform.COMBINED_CONFIGS_SWEPT` on, the deep sweep hands the driver each combination's trigger groups beside the settlement configurations' trigger letters, holds the plan to every configuration it covers, and at maximum length 6 counts a combination's texts to `conform.COMBINED_MAX_LENGTH`. The plan line names the texts each combination shapes, and the run's check line holds each combination's unit to a settlement unit's price and ss06 beside every settlement set to a whole unit's. With it off the plan covers the acceptance configurations alone and names no combination."""
+    """The deep sweep hands the driver each combination's trigger groups beside the settlement configurations' trigger letters, holds the plan to every configuration it covers, and at maximum length 6 counts a combination's texts to `conform.COMBINED_MAX_LENGTH`. The plan line names the texts each combination shapes, and the run's check line holds each combination's unit to a settlement unit's price and ss06 beside every settlement set to a whole unit's."""
     spec = build_mini_spec()
     asked: list[dict] = []
     monkeypatch.setattr(
@@ -358,20 +353,17 @@ def test_the_deep_sweep_takes_each_combination_as_one_settlement_priced_unit_no_
         deep_sweep.sweep_run_exec, "plan", lambda request: asked.append(request) or _planned(spec, request)
     )
     inputs = deep_sweep.SweepInputs(spec, Path("facts.json"), Path("Senior-Regular.otf"))
-    monkeypatch.setattr(conform, "COMBINED_CONFIGS_SWEPT", False)
-    off = deep_sweep.plan_sweep(inputs, 6, deep_sweep.DEEP_SWEEP_MEMO_WINDOWS)
-    assert off.configs == tuple(off.texts) == conform.ACCEPTANCE_CONFIGS and off.combined == {}
-    assert "combined" not in deep_sweep.triggers_clause(off)
-    monkeypatch.setattr(conform, "COMBINED_CONFIGS_SWEPT", True)
     plan = deep_sweep.plan_sweep(inputs, 6, deep_sweep.DEEP_SWEEP_MEMO_WINDOWS)
     assert plan.configs == tuple(plan.texts) == conform.swept_configs(spec)
     assert asked[-1]["texts"]["triggers"]["ss03+ss04"] == [[0xE652], [0xE670]]
     assert asked[-1]["texts"]["triggers"]["ss03"] == [[0xE652]]
-    assert {config: plan.texts[config] for config in off.texts} == off.texts
+    six = sweep_run_exec.expected_texts(spec, 6, plan.letters)
+    assert {config: plan.texts[config] for config in conform.ACCEPTANCE_CONFIGS} == {
+        config: six[config] for config in conform.ACCEPTANCE_CONFIGS
+    }
     five = sweep_run_exec.expected_texts(spec, 5, plan.letters)
     assert all(plan.texts[config] == five[config] for config in conform.combined_configs(spec))
     clause = deep_sweep.triggers_clause(plan)
-    assert clause.startswith(deep_sweep.triggers_clause(off))
     assert "ss03+ss04 only the texts that name qsTea and qsIt" in clause
 
     monkeypatch.setattr(deep_sweep, "sweep_inputs", _inputs)
@@ -387,11 +379,6 @@ def test_the_deep_sweep_takes_each_combination_as_one_settlement_priced_unit_no_
     assert "deep sweep[ss03+ss04]: " in out
     assert f"every text up to length {conform.COMBINED_MAX_LENGTH} was settled here" in out
     assert "deep replay: green too" in out
-    monkeypatch.setattr(every_set, "ASKED", True)
-    assert deep_sweep.main(["--max-length", "6"]) == 0
-    out = capsys.readouterr().out
-    assert "deep replay: green for the table every-set" in out
-    assert "still walks the configurations' own tables, which the font does not hold" in out
 
 
 def _planned(spec: ResolvedSpec, request: dict, units: int = 10) -> dict:
@@ -478,8 +465,8 @@ def _toy_rule(input_glyph: str, backtrack, look4, outcome: str) -> table.Rule:
     )
 
 
-def toy_tables(look4=("qsTea", "space"), outcome="qsFee.sole.ex-y0") -> dict[str, table.DecisionTable]:
-    """`default`'s table holds one settle:bk1-la4 rule, whose backtrack class names ·Tea twice (two settled glyphs) and ·Fee once, and whose lookahead names the ·Tea·Fee ligature, an ss03 marker tag, and the space, beside a rule with no backtrack and one with no fourth lookahead slot. The other configurations' tables are empty. `engine/fixtures/make_sweep_mini.py` writes their heads, with `toy_spec`, into `engine/fixtures/sweep-mini/`; the sweep package's tests hold the driver's targeted plan to them."""
+def toy_table(look4=("qsTea", "space"), outcome="qsFee.sole.ex-y0") -> table.DecisionTable:
+    """The table holds one settle:bk1-la4 rule, whose backtrack class names ·Tea twice (two settled glyphs) and ·Fee once, and whose lookahead names the ·Tea·Fee ligature, an ss03 marker tag, and the space, beside a rule with no backtrack and one with no fourth lookahead slot. `engine/fixtures/make_sweep_mini.py` writes its head, with `toy_spec`, into `engine/fixtures/sweep-mini/`; the sweep package's tests hold the driver's targeted plan to it."""
     targeted = _toy_rule(
         "qsFee", ("qsTea.full.ex-y5", "qsTea.full.ex-y0", "qsFee.sole.ex-y0"), look4, outcome
     )
@@ -493,18 +480,11 @@ def toy_tables(look4=("qsTea", "space"), outcome="qsFee.sole.ex-y0") -> dict[str
         ("qsFee", "qsTea"),
         ("qsFee", "qsTea", "qsFee"),
     )
-    return {
-        config: (
-            table.DecisionTable(config=config, rules=rules, certificates=certificates)
-            if config == "default"
-            else table.DecisionTable(config=config)
-        )
-        for config in conform.SETTLEMENT_CONFIGS
-    }
+    return table.DecisionTable(config=table.TABLE, rules=rules, certificates=certificates)
 
 
 def toy_spec() -> ResolvedSpec:
-    """An alphabet of the space, ·Tea, ·Fee and the ·Tea·Fee ligature, which `toy_tables` settles."""
+    """An alphabet of the space, ·Tea, ·Fee and the ·Tea·Fee ligature, which `toy_table` settles."""
     runes = {
         "qsTea": model.Rune("qsTea", codepoint=0xE652),
         "qsFee": model.Rune("qsFee", codepoint=0xE658),
@@ -516,34 +496,39 @@ def toy_spec() -> ResolvedSpec:
     )
 
 
-def _write_heads(root, tables: dict[str, table.DecisionTable]) -> None:
+def _write_head(root, decision: table.DecisionTable) -> None:
+    """Write `decision`'s head under `root`'s build directory as a build commits it: its head file, holding its rules and certificates and no cell, and the windows head over a base with no row."""
     out_dir = root / "engine" / "out" / "build"
-    for config, decision in tables.items():
-        head = {
-            "inputs": "stamp",
-            "config": config,
-            "rules": [table._rule_row(rule) for rule in decision.rules],
-            "identity_guard_rules": 0,
-            "cited_provenance": [],
-            "deep_classes": [],
-            "certificates": [list(tokens) for tokens in decision.certificates],
-            "cells": [],
-        }
-        out_dir.mkdir(parents=True, exist_ok=True)
-        head_file = table.windows_head_file(out_dir, config)
-        with gzip.open(head_file, "wt") as handle:
-            handle.write(f"# {table.WINDOWS_FORMAT}\t{json.dumps(head)}\n")
-        output = table.windows_output(config)
-        stamps = {
-            table.INPUTS_STAMP: "stamp",
-            table.HEAD_FILE_STAMP: {
-                "name": head_file.name,
-                "size": head_file.stat().st_size,
-                "sha256": row_delta.file_sha256(head_file),
-            },
-        }
-        base = row_delta.Part(row_delta.base_name(output, 0), 0, "", 0, 0)
-        fixtures.put_head(out_dir, row_delta.Head(output, 0, 0, stamps, base, (), row_delta.MERGE_KEY))
+    head = {
+        "inputs": "stamp",
+        "config": decision.config,
+        "rules": [table._rule_row(rule) for rule in decision.rules],
+        "identity_guard_rules": 0,
+        "cited_provenance": [],
+        "deep_classes": [],
+        "certificates": [list(tokens) for tokens in decision.certificates],
+        "cells": [],
+        "combinations": {
+            "sets": list(decision.combinations.sets),
+            "beside": {},
+            "rules": [1] * len(decision.rules),
+        },
+    }
+    out_dir.mkdir(parents=True, exist_ok=True)
+    head_file = table.windows_head_file(out_dir)
+    with gzip.open(head_file, "wt") as handle:
+        handle.write(f"# {table.WINDOWS_FORMAT}\t{json.dumps(head)}\n")
+    output = table.WINDOWS_OUTPUT
+    stamps = {
+        table.INPUTS_STAMP: "stamp",
+        table.HEAD_FILE_STAMP: {
+            "name": head_file.name,
+            "size": head_file.stat().st_size,
+            "sha256": row_delta.file_sha256(head_file),
+        },
+    }
+    base = row_delta.Part(row_delta.base_name(output, 0), 0, "", 0, 0)
+    fixtures.put_head(out_dir, row_delta.Head(output, 0, 0, stamps, base, (), row_delta.MERGE_KEY))
 
 
 TARGETED_CEILINGS: list[int] = []
@@ -555,7 +540,6 @@ def _stub_targeted(monkeypatch, summary):
         spec=toy_spec(),
         units=0,
         rules={config: 0 for config in conform.SETTLEMENT_CONFIGS},
-        guards={config: 0 for config in conform.SETTLEMENT_CONFIGS},
         texts={config: 0 for config in conform.SETTLEMENT_CONFIGS},
         memo_windows=deep_sweep.DEEP_SWEEP_MEMO_WINDOWS,
     )
@@ -574,8 +558,8 @@ def _stub_targeted(monkeypatch, summary):
 def test_a_rune_edit_makes_the_targeted_mode_due_only_when_it_changes_a_bk1_la4_rule(
     bench, monkeypatch, capsys
 ):
-    """The targeted mode keeps its own green record and refreshes no other. Under it, a build whose only change is a rule outside the settle:bk1-la4 class leaves the mode current, while a changed bk1-la4 rule or certificate makes it due and names its configuration. A red run clears the record it contradicts. `--targeted` takes no `--max-length`."""
-    _write_heads(bench, toy_tables())
+    """The targeted mode keeps its own green record and refreshes no other. Under it, a build whose only change is a rule outside the settle:bk1-la4 class leaves the mode current, while a changed bk1-la4 rule or certificate makes it due and names the table. A red run clears the record it contradicts. `--targeted` takes no `--max-length`."""
+    _write_head(bench, toy_table())
     _stub_targeted(monkeypatch, {"pass": True, "divergences": 0})
     TARGETED_CEILINGS.clear()
     assert deep_sweep.main(["--targeted", "--status"]) == 1
@@ -586,15 +570,15 @@ def test_a_rune_edit_makes_the_targeted_mode_due_only_when_it_changes_a_bk1_la4_
     assert ac.read_green_record(bench / "deep-sweep-green.json") is None
     assert ac.read_green_record(bench / "conform-green.json") is None
     assert deep_sweep.main(["--targeted", "--status"]) == 0
-    tables = toy_tables()
-    first, _second, third = tables["default"].rules
-    tables["default"].rules = (first, _toy_rule("qsFee", None, ("qsFee",), "qsFee.sole.ex-y5"), third)
-    _write_heads(bench, tables)
+    toy = toy_table()
+    first, _second, third = toy.rules
+    toy.rules = (first, _toy_rule("qsFee", None, ("qsFee",), "qsFee.sole.ex-y5"), third)
+    _write_head(bench, toy)
     assert deep_sweep.main(["--targeted", "--status"]) == 0
-    _write_heads(bench, toy_tables(look4=("qsTea",)))
+    _write_head(bench, toy_table(look4=("qsTea",)))
     assert deep_sweep.main(["--targeted", "--status"]) == 1
-    assert "settle:bk1-la4[default] (changed)" in capsys.readouterr().out
-    _write_heads(bench, toy_tables())
+    assert "settle:bk1-la4[every-set] (changed)" in capsys.readouterr().out
+    _write_head(bench, toy_table())
     _stub_targeted(monkeypatch, {"pass": False, "divergences": 1})
     assert deep_sweep.main(["--targeted"]) == 1
     assert ac.read_green_record(bench / "targeted-sweep-green.json") is None
@@ -602,24 +586,16 @@ def test_a_rune_edit_makes_the_targeted_mode_due_only_when_it_changes_a_bk1_la4_
         deep_sweep.main(["--targeted", "--max-length", "6"])
 
 
-def test_the_targeted_mode_follows_the_table_that_ships(bench, monkeypatch, capsys):
-    """Where a build ships `every-set`, the targeted mode's record is over that table's rules and the configurations' tables move nothing: it needs no head of theirs, and a rule only `every-set` has makes it due. The report counts the one table's rules and every combination's texts."""
-    monkeypatch.setattr(every_set, "ASKED", True)
-    monkeypatch.setattr(conform, "COMBINED_CONFIGS_SWEPT", True)
-    toy = toy_tables()["default"]
-    shipped = table.DecisionTable(config=every_set.TABLE, rules=toy.rules, certificates=toy.certificates)
-    _write_heads(bench, toy_tables())
+def test_the_targeted_mode_takes_the_tables_rules_under_every_combination(bench, monkeypatch, capsys):
+    """The targeted mode's record is over the table's rules, keyed on one line that names it, and it needs the table's head. The report counts the one table's rules and every combination's texts, and the request names no table."""
     assert deep_sweep.targeted_lines(bench) is None
-    _write_heads(bench, {every_set.TABLE: shipped})
+    _write_head(bench, toy_table())
     lines = deep_sweep.targeted_lines(bench)
     assert lines is not None
     assert [line.split("\t")[0] for line in lines if line.startswith(deep_sweep.TARGETED_CLASS)] == [
         "settle:bk1-la4[every-set]"
     ]
-    _write_heads(bench, toy_tables(look4=("qsTea",)))
-    assert deep_sweep.targeted_lines(bench) == lines
-    shipped.rules = toy_tables(look4=("qsTea",))["default"].rules
-    _write_heads(bench, {every_set.TABLE: shipped})
+    _write_head(bench, toy_table(look4=("qsTea",)))
     assert deep_sweep.targeted_lines(bench) != lines
 
     spec = spec_load.load_default_spec()
@@ -642,12 +618,12 @@ def test_the_targeted_mode_follows_the_table_that_ships(bench, monkeypatch, caps
     for config in configs:
         assert f"deep sweep[{config}]: targeted, 3 texts, the certificates of every-set's 1 " in out
     for request in handed:
-        assert request["texts"]["every_set"] is True
+        assert "every_set" not in request["texts"]
 
 
 def test_a_targeted_plan_carries_the_stated_window_ceiling(bench, monkeypatch, capsys):
     """A targeted unit runs in the sweep binary as a settlement unit does, so its plan carries the settlement units' ceiling, DEEP_SWEEP_MEMO_WINDOWS, or the one `AMS_DEEP_SWEEP_MEMO_WINDOWS` states, which the plan line shows."""
-    _write_heads(bench, toy_tables())
+    _write_head(bench, toy_table())
     _stub_targeted(monkeypatch, {"pass": True, "divergences": 0})
     TARGETED_CEILINGS.clear()
     assert deep_sweep.main(["--targeted"]) == 0
@@ -672,7 +648,7 @@ def test_a_run_that_ends_cleanly_with_pass_false_is_red(bench, monkeypatch):
 
 def test_a_targeted_run_that_ends_cleanly_with_pass_false_is_red(bench, monkeypatch):
     """The targeted mode reads the summary's `pass` as the exhaustive sweep does: a summary that says `pass` false is red, records no green and clears a targeted green it contradicts, even when it counts no divergence."""
-    _write_heads(bench, toy_tables())
+    _write_head(bench, toy_table())
     lines = deep_sweep.targeted_lines(bench)
     assert lines is not None
     targeted_green = bench / "targeted-sweep-green.json"
@@ -747,11 +723,11 @@ def _skewed(counts: dict) -> dict:
                 spec,
                 request,
                 targeted={
-                    config: {"rules": 0, "guards": 0, "texts": count}
+                    config: {"rules": 0, "texts": count}
                     for config, count in _planned(spec, request)["config_texts"].items()
                 },
             ),
-            r"deep sweep: the sweep failed: sweep-run answered a run other than the one asked for: it counted the targeted rules, guards and texts as",
+            r"deep sweep: the sweep failed: sweep-run answered a run other than the one asked for: it counted the targeted rules and texts as",
         ),
         (
             _planned,
@@ -804,17 +780,15 @@ def test_a_sweep_held_to_its_plan_records_its_green(bench, monkeypatch):
     assert ac.read_green_record(bench / "deep-sweep-green.json") is not None
 
 
-TOY_RULES = {config: int(config == "default") for config in conform.SETTLEMENT_CONFIGS}
+TOY_RULES = dict.fromkeys(conform.SETTLEMENT_CONFIGS, 1)
 
 
 def _targeted_planned(request: dict, rules=None) -> dict:
-    """The driver's targeted plan over the toy heads: one unit, `default`'s one `settle:bk1-la4` rule (`TOY_RULES`) unless `rules` gives others, and three texts a rule."""
+    """The driver's targeted plan over the toy head: a unit for each configuration, the table's one `settle:bk1-la4` rule for each configuration (`TOY_RULES`) unless `rules` gives others, and three texts a rule."""
     counted = TOY_RULES if rules is None else rules
-    targeted = {
-        config: {"rules": count, "guards": 0, "texts": 3 * count} for config, count in counted.items()
-    }
+    targeted = {config: {"rules": count, "texts": 3 * count} for config, count in counted.items()}
     return {
-        "units": [{}],
+        "units": [{}] * len(TOY_RULES),
         "config_texts": {config: counts["texts"] for config, counts in targeted.items()},
         "targeted": targeted,
     }
@@ -824,7 +798,7 @@ def _targeted_ran(request: dict, targeted=None) -> dict:
     """The passing answer to a targeted `request` that counts what the plan does, or `targeted` in its place."""
     counted = _targeted_planned(request)["targeted"] if targeted is None else targeted
     texts = {config: counts["texts"] for config, counts in counted.items()}
-    return driver_answer(texts, 1, counted)
+    return driver_answer(texts, len(TOY_RULES), counted)
 
 
 @pytest.mark.parametrize(
@@ -846,26 +820,24 @@ def _targeted_ran(request: dict, targeted=None) -> dict:
                 request,
                 targeted={
                     **_targeted_planned(request)["targeted"],
-                    "default": {"rules": 1, "guards": 1, "texts": 3},
+                    "default": {"rules": 2, "texts": 3},
                 },
             ),
-            r"deep sweep: the sweep failed: sweep-run answered a run other than the one asked for: it counted the targeted rules, guards and texts as",
+            r"deep sweep: the sweep failed: sweep-run answered a run other than the one asked for: it counted the targeted rules and texts as",
         ),
         (
             _targeted_planned,
-            lambda request: _targeted_ran(
-                request, targeted={"default": {"rules": 1, "guards": 0, "texts": 3}}
-            ),
+            lambda request: _targeted_ran(request, targeted={"default": {"rules": 1, "texts": 3}}),
             r"deep sweep: the sweep failed: sweep-run answered a run other than the one asked for: it answered results for \['default'\]",
         ),
     ],
-    ids=["plan-rules", "plan-configurations", "answer-guards", "answer-texts"],
+    ids=["plan-rules", "plan-configurations", "answer-rules", "answer-texts"],
 )
 def test_a_targeted_plan_or_answer_to_another_sweep_stops_it_and_records_nothing(
     bench, monkeypatch, plan, run, message
 ):
-    """The targeted mode holds the driver to what it asked for: the plan must count every settlement configuration, in order, and for each the `settle:bk1-la4` rules in the heads the run is keyed on (`targeted_key`), and the answer the rules, guards and texts the plan counted. Either that does not, even an answer whose summary passed, stops the run with the mismatch and records no check line and no green."""
-    _write_heads(bench, toy_tables())
+    """The targeted mode holds the driver to what it asked for: the plan must count every configuration, in order, and for each the `settle:bk1-la4` rules in the head the run is keyed on (`targeted_key`), and the answer the rules, guards and texts the plan counted. Either that does not, even an answer whose summary passed, stops the run with the mismatch and records no check line and no green."""
+    _write_head(bench, toy_table())
     ran: list[dict] = []
     _driver_stubs(
         monkeypatch, toy_spec(), plan, lambda request: ran.append(request) or (run or _targeted_ran)(request)
@@ -883,7 +855,7 @@ def test_a_targeted_plan_or_answer_to_another_sweep_stops_it_and_records_nothing
 @pytest.mark.parametrize("targeted", [False, True], ids=["exhaustive", "targeted"])
 def test_a_plan_the_driver_refuses_stops_with_its_message_and_records_nothing(bench, monkeypatch, targeted):
     """A request the driver refuses at plan time (`sweep_binary.SweepRunError` from `sweep_run_exec.plan`) stops the sweep with the driver's message, as a failed run does, never a traceback, and records nothing."""
-    _write_heads(bench, toy_tables())
+    _write_head(bench, toy_table())
 
     def refused(request):
         raise deep_sweep.sweep_binary.SweepRunError("a request whose configurations name no roster")
@@ -928,7 +900,7 @@ def test_a_binary_that_does_not_build_stops_the_sweep_with_its_message_and_recor
     from engine.tools import sweep_binary
 
     argv = ["--targeted"] if targeted else []
-    _write_heads(bench, toy_tables())
+    _write_head(bench, toy_table())
     spec = toy_spec() if targeted else _gated_spec(("qsTea",))
     monkeypatch.setattr(spec_load, "load_default_spec", lambda: spec)
     monkeypatch.setattr(deep_sweep, "build_kern_classes", lambda: bench / "kern-classes.json")
@@ -978,7 +950,7 @@ def test_a_stop_that_reaches_the_driver_ends_the_sweep_with_its_signal(bench, mo
 
 def test_the_runs_ask_the_driver_and_return_its_summary_and_peaks(monkeypatch):
     """`run_sweep` and `run_targeted` hand the driver the deep sweep's request (`driver: deep`, the width, the window ceiling, the report's interval, the summary's name under the build, and the texts: the exhaustive mode's maximum length and each configuration's trigger letters, or the targeted mode over the build's heads at `TARGETED_UNIT_TEXTS`), and return its answer, whose summary the sweep prints with the texts each configuration shaped beside its sequences (`sweep_run_exec.Answer.deep_summary`) and whose peaks it records. `plan_targeted` takes the units and each configuration's rules, guards and texts from the driver's plan."""
-    monkeypatch.setattr(every_set, "ASKED", False)
+    monkeypatch.setattr(deep_sweep, "targeted_configs", lambda spec: conform.SETTLEMENT_CONFIGS)
     from engine.tools import sweep_run_exec
 
     handed: list[dict] = []
@@ -1022,10 +994,7 @@ def test_the_runs_ask_the_driver_and_return_its_summary_and_peaks(monkeypatch):
     )
     assert request["texts"] == {"kind": "exhaustive", "max_length": 6, "triggers": {"ss03": [[0xE652]]}}
     assert request["summary"] == deep_sweep.run_build.OUT_DIR / deep_sweep.SUMMARY_NAME
-    counts = {
-        config: {"rules": 2, "guards": int(config == "default"), "texts": 30}
-        for config in conform.SETTLEMENT_CONFIGS
-    }
+    counts = {config: {"rules": 2, "texts": 30} for config in conform.SETTLEMENT_CONFIGS}
     monkeypatch.setattr(
         sweep_run_exec,
         "plan",
@@ -1036,10 +1005,9 @@ def test_the_runs_ask_the_driver_and_return_its_summary_and_peaks(monkeypatch):
             "targeted": counts,
         },
     )
-    targeted = deep_sweep.plan_targeted(inputs, 9, {config: 2 for config in conform.SETTLEMENT_CONFIGS})
-    assert (targeted.units, targeted.guards["default"], targeted.texts["ss03"], targeted.memo_windows) == (
+    targeted = deep_sweep.plan_targeted(inputs, 9, 2)
+    assert (targeted.units, targeted.texts["ss03"], targeted.memo_windows) == (
         6,
-        1,
         30,
         9,
     )

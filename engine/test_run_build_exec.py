@@ -17,7 +17,6 @@ from engine.pipeline import (
     build_exec,
     conform,
     defects,
-    every_set,
     fixtures,
     glyph_chain_exec,
     kernel_exec,
@@ -27,7 +26,6 @@ from engine.pipeline import (
     table_build_exec,
 )
 from engine.test_glyph_chain_exec import kernable_spec
-from engine.tools import sweep_facts_exec
 
 DIGEST = "a" * 64
 
@@ -198,7 +196,6 @@ def test_follow_passes_a_stop_of_this_process_on(stand_in, stop_dispositions, tm
 
 def table_answer(**changes) -> dict:
     entry = {
-        "config": "default",
         "digest": DIGEST,
         "route": "base",
         "reason": "first",
@@ -209,7 +206,7 @@ def table_answer(**changes) -> dict:
         "format": table_build_exec.ANSWER_FORMAT,
         "reused": False,
         "why": "no record",
-        "configs": [entry, {**entry, "config": "ss03"}],
+        "table": entry,
         "lines": ["[t] kernel_build_tables 1.0s"],
         "kernel": None,
         "driver": None,
@@ -223,21 +220,19 @@ def answering(document: object) -> str:
 
 
 def test_a_table_build_decodes_its_answer_and_refuses_any_other(stand_in):
-    """The digests by configuration, the check line's lines and the record to settle. An answer over other tables, one of another form and a run that exits 1 raise, the last with the binary's message."""
-    request = {"configs": ["default", "ss03"], "seconds": {"kernel": 5.0}}
+    """The table's digest, the check line's lines and the record to settle. An answer of another form and a run that exits 1 raise, the last with the binary's message."""
+    request = {"seconds": {"kernel": 5.0}}
     stand_in(answering(table_answer()))
     answer = table_build_exec.build(request, say=lambda _line: None)
     assert answer == table_build_exec.Answer(
-        False,
-        {"default": DIGEST, "ss03": DIGEST},
-        ("[t] kernel_build_tables 1.0s",),
-        {"any": "thing"},
+        False, DIGEST, ("[t] kernel_build_tables 1.0s",), {"any": "thing"}
     )
-    first = table_answer()["configs"][0]
+    entry = table_answer()["table"]
     for other in (
-        table_answer(configs=[first]),
-        table_answer(configs=[first, {**first, "config": "ss03", "digest": "short"}]),
-        table_answer(format="ams-table-build/2"),
+        table_answer(table={**entry, "digest": "short"}),
+        table_answer(table={"config": "default", **entry}),
+        table_answer(table=[entry]),
+        table_answer(format="ams-table-build/1"),
         {**table_answer(), "more": 1},
         dict(reversed(table_answer().items())),
     ):
@@ -264,8 +259,6 @@ def test_a_settle_says_whether_it_recorded(stand_in, tmp_path):
 # What a passing run into the directory `/build` answers of its fonts and of what its processes held.
 SUMMARY: dict[str, Any] = {
     **dict.fromkeys(after_tables_exec.SUMMARY_KEYS, 3),
-    "configs": list(conform.SETTLEMENT_CONFIGS),
-    "rules_per_config": dict.fromkeys(conform.SETTLEMENT_CONFIGS, 3),
     **{key: [] for key in glyph_chain_exec.DEFECT_SUMMARY_KEYS},
     "variation_sequences": [],
     "font": "/build/Senior-Regular.otf",
@@ -277,7 +270,7 @@ PEAKS = {
     "tables": None,
     "replay": {"walks": 2, **HELD},
     "witnesses": HELD,
-    "walks": {"default": HELD},
+    "walk": HELD,
     "driver": HELD,
 }
 
@@ -317,13 +310,6 @@ def decoded(document: object) -> run_build_exec.Answer:
     return run_build_exec.decode_answer(f"{json.dumps(document)}\n".encode(), Path("/build"))
 
 
-@pytest.fixture
-def configurations_alone(monkeypatch):
-    """A build that makes the settlement configurations' tables and not `every-set`, whatever `every_set.ASKED` is."""
-    monkeypatch.setattr(every_set, "ASKED", False)
-
-
-@pytest.mark.usefixtures("configurations_alone")
 def test_a_runs_answer_is_taken_passed_or_red():
     """A pass has its summary and its record to settle. A red has its stage and message; it is a finding when it names a class, whose name goes before the message for the classes whose messages do not say what refused."""
     passed = decoded(run_answer())
@@ -343,7 +329,7 @@ def test_a_runs_answer_is_taken_passed_or_red():
 @pytest.mark.parametrize(
     "answer",
     [
-        run_answer(format="ams-run-build/2"),
+        run_answer(format="ams-run-build/1"),
         run_answer(replaced=False),
         run_answer(summary=None),
         run_answer(stages={"outgoing": "passed"}),
@@ -372,7 +358,7 @@ def test_a_runs_answer_is_taken_passed_or_red():
                 {"driver": {"resident": "70", "footprint": None}},
                 {"replay": HELD},
                 {"replay": {"walks": 0, **HELD}},
-                {"walks": None},
+                {"walk": {"default": HELD}},
                 {"more": HELD},
             )
         ),
@@ -380,7 +366,7 @@ def test_a_runs_answer_is_taken_passed_or_red():
             run_answer(summary={**SUMMARY, **summary})
             for summary in (
                 {"defect_errors": None},
-                {"configs": ["default"], "rules_per_config": {"default": 3}},
+                {"every_set_rules": 3},
                 {"kern_rules": True},
                 {"font": "/elsewhere/Senior-Regular.otf"},
                 {"more": 1},
@@ -388,10 +374,10 @@ def test_a_runs_answer_is_taken_passed_or_red():
         ),
         run_answer(summary={key: value for key, value in SUMMARY.items() if key != "defect_errors"}),
         {**run_answer(), "more": 1},
+        {**run_answer(), "ships": "every-set"},
         [],
     ],
 )
-@pytest.mark.usefixtures("configurations_alone")
 def test_an_answer_of_another_form_is_refused(answer):
     with pytest.raises(run_build_exec.RunBuildError):
         decoded(answer)
@@ -407,7 +393,6 @@ def test_an_answer_of_another_form_is_refused(answer):
     ],
     ids=["a field twice", "not UTF-8", "no line", "two lines"],
 )
-@pytest.mark.usefixtures("configurations_alone")
 def test_an_answer_that_is_not_one_line_of_plain_json_is_refused(written, instead):
     """A field given twice would hide its first value, and text that is not UTF-8 is not what the binary wrote."""
     text = f"{json.dumps(run_answer())}\n".encode()
@@ -439,7 +424,6 @@ def request_over_the_mini(monkeypatch, tmp_path):
     return written
 
 
-@pytest.mark.usefixtures("configurations_alone")
 def test_a_run_with_no_answer_raises_and_says_how_it_ended(stand_in, request_over_the_mini, tmp_path):
     """An exit of 1, a panic's 101, a stop's 128 and its number, a kill, an exit of 0 with no answer, and one with an answer and an error message. A run that answers gets the allocator environment of the kernel's verbs."""
     request = request_over_the_mini()
@@ -467,7 +451,7 @@ def test_a_run_with_no_answer_raises_and_says_how_it_ended(stand_in, request_ove
 
 
 def test_the_parts_of_a_request_agree(request_over_the_mini):
-    """Each part names the same kernel, dump, directory, configurations and stamp, which the binary refuses to find otherwise."""
+    """Each part names the same kernel, dump, directory and stamp, which the binary refuses to find otherwise, and the glyph chain the table's files in that directory."""
     request = request_over_the_mini()
     outgoing, tables, gates, after = (
         request[name] for name in ("outgoing", "tables", "gates", "after_tables")
@@ -475,13 +459,22 @@ def test_the_parts_of_a_request_agree(request_over_the_mini):
     for key in ("kernel", "relink_lock", "spec"):
         assert outgoing[key] == tables[key] == gates[key]
     assert tables["directory"] == gates["directory"]
-    assert tables["configs"] == gates["configs"] == list(conform.SETTLEMENT_CONFIGS)
     assert outgoing["configs"] == list(conform.ACCEPTANCE_CONFIGS)
+    assert after["chain"]["configs"] == list(
+        conform.reported_configs(conform.table_sets(fixtures.mini_spec()))
+    )
+    named = after["chain"]["table"]
+    assert {key: Path(named[key]) for key in ("head", "head_file", "joins")} == {
+        "head": table.windows_head_path(Path(tables["directory"])),
+        "head_file": table.windows_head_file(Path(tables["directory"])),
+        "joins": table.joins_path(Path(tables["directory"])),
+    }
     assert tables["inputs"] == gates["inputs"] == after["chain"]["inputs"] == "stamp"
     assert after["ship"] is None and gates["shipped"] is None
     assert (
-        after["chain"]["emit"]["answered"] == ["emitted_order", "plan"] and after["chain"]["emit"]["contexts"]
+        after["chain"]["emit"]["answered"] == ["emitted_order", "plan"] and after["chain"]["emit"]["context"]
     )
+    assert "every_set" not in json.dumps(request) and "ships" not in json.dumps(request)
 
 
 class TestWidths:
@@ -504,43 +497,57 @@ class TestWidths:
             run_build_exec.outgoing_threads()
 
     def test_the_replays_width_is_its_own(self, monkeypatch):
-        """With none stated it is `kernel_exec.replay_threads_default`'s, and `AMS_KERNEL_THREADS` does not move it. A stated one is capped at the configurations and the cores."""
-        count = len(conform.SETTLEMENT_CONFIGS)
+        """With none stated it is `kernel_exec.replay_threads_default`'s, and `AMS_KERNEL_THREADS` does not move it. A stated one is capped at the cores."""
         monkeypatch.setenv("AMS_KERNEL_THREADS", "1")
-        assert run_build_exec.replay_threads(None) == min(kernel_exec.replay_threads_default(), count)
-        assert run_build_exec.replay_threads(99) == count
+        assert run_build_exec.replay_threads(None) == min(kernel_exec.replay_threads_default(), 40)
+        assert run_build_exec.replay_threads(99) == 40
         monkeypatch.setattr(run_build_exec, "usable_cores", lambda: 2)
         assert run_build_exec.replay_threads(99) == 2
         assert run_build_exec.replay_threads(1) == 1
 
-    def test_a_core_bound_stage_takes_a_thread_a_configuration(self, monkeypatch):
-        monkeypatch.setenv("AMS_KERNEL_THREADS", "1")
-        assert run_build_exec.core_bound_threads(6) == 6
-        monkeypatch.setattr(run_build_exec, "usable_cores", lambda: 2)
-        assert [run_build_exec.core_bound_threads(count) for count in (6, 1, 0)] == [2, 1, 1]
-
     def test_the_table_builds_width_is_the_kernels(self, monkeypatch):
-        """A stated width is capped at the configurations and the cores; otherwise `kernel_exec.kernel_threads_default` is asked for the configurations built."""
-        asked = []
-
-        def derived(**given):
-            asked.append(given)
-            return 3
-
-        monkeypatch.setattr(kernel_exec, "kernel_threads_default", derived)
-        count = len(conform.SETTLEMENT_CONFIGS)
+        """A stated width is capped at the cores; otherwise it is `kernel_exec.kernel_threads_default`'s."""
+        monkeypatch.setattr(kernel_exec, "kernel_threads_default", lambda: 3)
         assert table_build_exec.table_build_threads(None) == 3
-        assert table_build_exec.table_build_threads(None, 2) == 3
-        assert asked == [{"configs": count}, {"configs": 2}]
-        assert table_build_exec.table_build_threads(99) == count
+        monkeypatch.setattr(table_build_exec, "usable_cores", lambda: 40)
+        assert table_build_exec.table_build_threads(99) == 40
         monkeypatch.setattr(table_build_exec, "usable_cores", lambda: 2)
         assert table_build_exec.table_build_threads(99) == 2
 
     def test_the_request_states_the_widths(self, request_over_the_mini):
+        """The set-table check runs at the replay's width beside it."""
         request = request_over_the_mini(kernel_threads=1, replay_width=2)
         assert request["tables"]["threads"] == 1
-        tables = len(every_set.tables(conform.SETTLEMENT_CONFIGS))
-        assert request["gates"]["threads"] == {"replay": 2, "witnesses": tables, "walks": tables}
+        assert request["gates"]["threads"] == {"replay": 2, "set_table": 2}
+
+    def test_a_run_may_take_every_limit_its_request_states_one_after_another(self, request_over_the_mini):
+        """The set-table check has a limit of its own beside the replay's, and `_seconds` adds up each section's limits and the chain's; a section a run leaves out adds none."""
+        request = request_over_the_mini(kernel_threads=1, replay_width=2)
+        assert list(request["gates"]["seconds"]) == [
+            "replay",
+            "witnesses",
+            "walk",
+            "set_table",
+            "relink",
+            "grace",
+        ]
+        stated = [request[name]["seconds"] for name in ("outgoing", "tables", "gates")]
+        assert all(stated)
+        assert (
+            run_build_exec._seconds(request)
+            == sum(sum(seconds.values()) for seconds in stated) + run_build_exec.CHAIN_SECONDS
+        )
+        without = {**request, "outgoing": None}
+        assert run_build_exec._seconds(without) == run_build_exec._seconds(request) - sum(
+            request["outgoing"]["seconds"].values()
+        )
+
+    def test_the_replay_walks_no_wider_than_its_combinations(self, monkeypatch, request_over_the_mini):
+        """The kernel gives each thread one combination at a time, so the replay's width stops at the combinations of the settlement sets; the set-table check keeps the stated width."""
+        combinations = 2 ** len(conform.settlement_sets(fixtures.mini_spec()))
+        monkeypatch.setattr(run_build_exec, "usable_cores", lambda: combinations + 10)
+        request = request_over_the_mini(kernel_threads=1, replay_width=combinations + 3)
+        assert request["gates"]["threads"] == {"replay": combinations, "set_table": combinations + 3}
 
 
 def _files(directory: Path) -> dict[str, bytes]:
@@ -579,7 +586,6 @@ class TestTheRealBinaries:
         after = after_tables_exec.run(
             spec,
             apart,
-            conform.SETTLEMENT_CONFIGS,
             "first",
             apart,
             namer_dots=glyph_chain_exec.namer_dot_glyphs(),
@@ -609,8 +615,7 @@ class TestTheRealBinaries:
         after = _files(directory)
         moved = {name for name in before if before[name] != after.get(name)}
         assert {name for name in moved if name.endswith((".otf", ".tsv"))} == set()
-        for config in conform.SETTLEMENT_CONFIGS:
-            assert table.read_windows_head(directory, config)[0] == "second"
+        assert table.read_windows_head(directory)[0] == "second"
         record = json.loads(after["replay_summary.json"])
         assert record["pass"] is True and record["walked"] is False
 
@@ -642,120 +647,7 @@ class TestTheRealBinaries:
         answer = run_build_exec.run(request, say=lambda _line: None)
         assert answer.red is not None and answer.red.stage == "glyph_chain" and answer.red.finding
         assert "qsMay" in answer.red.message and answer.replaced
-        assert {name: answer.stages[name] for name in ("outgoing", "tables", "replay", "witnesses")} == (
-            dict.fromkeys(("outgoing", "tables", "replay", "witnesses"), "passed")
-        )
+        checks = ("outgoing", "tables", "replay", "witnesses", "set_table")
+        assert {name: answer.stages[name] for name in checks} == dict.fromkeys(checks, "passed")
         assert not (directory / after_tables_exec.REGULAR_FONT).exists()
-        assert table.read_windows_head(directory, "default")[0] == "stamp"
-
-
-@pytest.mark.usefixtures("configurations_alone")
-class TestTheTableThatIsNoConfiguration:
-    """`every_set`: nothing of it is in a request or an answer until `every_set.ASKED` is on, and then all of it is, and an answer that does not say what was asked is refused either way."""
-
-    def test_no_request_names_it_while_it_is_not_asked_for(self, request_over_the_mini):
-        assert "every" not in json.dumps(request_over_the_mini())
-        with pytest.raises(run_build_exec.RunBuildError, match="answered that it shipped 'every-set'"):
-            decoded(run_answer(ships=every_set.TABLE))
-        with pytest.raises(run_build_exec.RunBuildError, match="answered that it shipped None"):
-            decoded(run_answer(ships=None))
-        with pytest.raises(run_build_exec.RunBuildError, match="every_set_rules"):
-            decoded(run_answer(summary={**SUMMARY, "every_set_rules": 4}))
-
-    def test_a_request_that_asks_for_it_asks_for_all_of_it_and_its_answer_says_so(
-        self, monkeypatch, request_over_the_mini
-    ):
-        monkeypatch.setattr(run_build_exec, "usable_cores", lambda: 1)
-        monkeypatch.setenv("AMS_KERNEL_THREADS", "1")
-        plain = request_over_the_mini()
-        monkeypatch.setattr(every_set, "ASKED", True)
-        request = request_over_the_mini()
-        assert request["tables"].pop("every_set") is request["gates"].pop("every_set") is True
-        chain = request["after_tables"]["chain"]
-        assert chain["emit"].pop("ships") == every_set.TABLE
-        named = chain["tables"].pop()
-        assert named["config"] == every_set.TABLE
-        assert {Path(named[key]).name for key in ("head", "head_file", "joins")} == {
-            "windows-every-set.tsv.gz.head",
-            "windows-every-set.head.json.gz",
-            "joins-every-set.tsv",
-        }
-        assert request == plain
-        summary = {**SUMMARY, "every_set_rules": 4}
-        shipped = {"ships": every_set.TABLE, "summary": summary}
-        passed = decoded(run_answer(**shipped))
-        assert passed.red is None and passed.summary == summary
-        for answer in (run_answer(summary=summary), run_answer(ships=every_set.TABLE)):
-            with pytest.raises(run_build_exec.RunBuildError):
-                decoded(answer)
-        # A red run made no font, and says of none that it shipped.
-        red = red_of("replay", "ReplayDisagreement")
-        assert decoded(run_answer(red)).red is not None
-        with pytest.raises(run_build_exec.RunBuildError, match="was asked to ship None"):
-            decoded(run_answer(red, ships=every_set.TABLE))
-
-    def test_the_second_replays_peaks_are_taken_from_a_run_that_was_asked(self, monkeypatch):
-        """They stand after the first replay's, in its form, and a run that walked no text of a combination gives none."""
-
-        def answered(**peaks: Any) -> run_build_exec.Answer:
-            first, last = list(PEAKS.items())[:3], list(PEAKS.items())[3:]
-            shipped = {"ships": every_set.TABLE, "summary": {**SUMMARY, "every_set_rules": 4}}
-            return decoded(
-                run_answer(
-                    peaks=dict([*first, *peaks.items(), *last]), **(shipped if every_set.ASKED else {})
-                )
-            )
-
-        walked = {"walks": 2, **HELD}
-        with pytest.raises(run_build_exec.RunBuildError):
-            answered(combinations=walked)
-        monkeypatch.setattr(every_set, "ASKED", True)
-        assert answered().peaks == PEAKS
-        assert answered(combinations=walked).peaks["combinations"] == walked
-        for wrong in (None, HELD, {"walks": 0, **HELD}):
-            with pytest.raises(run_build_exec.RunBuildError):
-                answered(combinations=wrong)
-        misplaced = {**PEAKS, "combinations": walked}
-        with pytest.raises(run_build_exec.RunBuildError):
-            decoded(
-                run_answer(peaks=misplaced, ships=every_set.TABLE, summary={**SUMMARY, "every_set_rules": 4})
-            )
-
-    def test_a_run_that_makes_it_has_a_thread_for_it_and_the_time_its_checks_take(
-        self, monkeypatch, request_over_the_mini
-    ):
-        """The checks that take a table a thread have one more, and the limit of the whole run holds its walk and the second replay."""
-        monkeypatch.setattr(run_build_exec, "usable_cores", lambda: 64)
-        plain = request_over_the_mini()
-        configs = len(conform.SETTLEMENT_CONFIGS)
-        assert plain["gates"]["threads"]["witnesses"] == plain["gates"]["threads"]["walks"] == configs
-        limit = run_build_exec._seconds(plain)
-        monkeypatch.setattr(every_set, "ASKED", True)
-        request = request_over_the_mini()
-        threads, seconds = request["gates"]["threads"], request["gates"]["seconds"]
-        assert threads["witnesses"] == threads["walks"] == configs + 1
-        assert run_build_exec._seconds(request) == limit + seconds["walk"] + seconds["replay"]
-
-    def test_the_facts_of_a_sweep_read_it(self, monkeypatch, tmp_path):
-        """The font holds cells that only a combination of the stylistic sets reaches, which no configuration's table names."""
-
-        def tables() -> list[str]:
-            request = sweep_facts_exec.request_document(
-                fixtures.mini_spec(),
-                tmp_path,
-                conform.SETTLEMENT_CONFIGS,
-                "stamp",
-                tmp_path / "font.otf",
-                None,
-                tmp_path / "facts.json",
-            )
-            return [entry["config"] for entry in request["tables"]]
-
-        assert tables() == list(conform.SETTLEMENT_CONFIGS)
-        monkeypatch.setattr(every_set, "ASKED", True)
-        assert tables() == [*conform.SETTLEMENT_CONFIGS, every_set.TABLE]
-
-    def test_a_run_over_fewer_tables_is_never_asked_for_it(self, monkeypatch):
-        monkeypatch.setattr(every_set, "ASKED", True)
-        assert every_set.tables(["default"]) == ["default"] and every_set.field(["default"]) == {}
-        assert every_set.tables(conform.SETTLEMENT_CONFIGS) == [*conform.SETTLEMENT_CONFIGS, every_set.TABLE]
+        assert table.read_windows_head(directory)[0] == "stamp"

@@ -6,17 +6,22 @@ priv fn small_inventory(settlement: InventorySettlement) -> InventoryBuilt needs
     let index = overlay_index(false)
     let pool = glyph_pool(index)
     let cells: Vec<ams_kernel.KernCell> = [cell_named(mut pool, "qsTea", "full", .None, .None, []), cell_named(mut pool, "qsTea", "half", .None, .None, []), cell_named(mut pool, "qsIt", "sole", .None, .None, [])]
-    let minted = mint_all(index, mut pool, no_extras(), [cells])?
-    let paths: Vec<TablePaths> = [TablePaths { config: "default", head: "h", head_file: "f", joins: "j" }]
+    let minted = mint_all(index, mut pool, no_extras(), cells)?
+    let paths = TablePaths { head: "h", head_file: "f", joins: "j" }
     let beside: Vec<Option<Vec<str>>> = []
-    for _list in 0..6 { beside.push(.Some(["qsIt.sole", "qsTea.full"])) }
-    let tables: Vec<Table> = [Table { config: "default", cells: [], beside, cited: Set.new(), rules: 0 }]
-    let joins: Vec<ams_kernel.JoinTable> = [ams_kernel.JoinTable { config: "default", rows: [stage_break("qsTea.full"), stage_break("qsTea.half")] }]
+    let beside_under: Vec<Option<Vec<u32>>> = []
+    for _list in 0..6 {
+        beside.push(.Some(["qsIt.sole", "qsTea.full"]))
+        beside_under.push(.Some([1, 1]))
+    }
+    let table = Table { cells: [], beside, sets: [], beside_under, cited: Set.new(), rules: 0 }
+    let joins = ams_kernel.JoinTable { config: ams_kernel.EVERY_SET, sets: [], rows: [stage_break("qsTea.full"), stage_break("qsTea.half")] }
     let payload = stage_payload([])?
     let sources = InventorySources { pages: [], glyph_names: .None, stamp_tables: "t", stamp_manual: "m" }
     assert sources.section(index, mut payload, "-")?.is_none()
     let copies: Vec<(ams_kernel.Sym, ams_kernel.Sym)> = []
-    let inputs = InventoryInputs { cells: minted.cells, ss10_copies: copies, paths, tables, joins }
+    let configs: Vec<str> = ["default"]
+    let inputs = InventoryInputs { cells: minted.cells, ss10_copies: copies, paths, configs, table, joins }
     let clock = ams_kernel.Timings.new(false)
     build_inventory(index, mut pool, "spec.json", "request.json", move payload, inputs, settlement, mut clock)?
 }
@@ -48,9 +53,10 @@ test "a pair nothing witnesses has no witness text" {
 priv struct ReadBuild {
     pool: ams_kernel.Interner,
     payload: ams_kernel.KernRequest,
-    paths: Vec<TablePaths>,
-    tables: Vec<Table>,
-    joins: Vec<ams_kernel.JoinTable>,
+    paths: TablePaths,
+    configs: Vec<str>,
+    table: Table,
+    joins: ams_kernel.JoinTable,
     minted: Minted,
 }
 
@@ -60,54 +66,51 @@ priv fn read_build(fixture: ChainFixture, index: ams_kernel.Index) -> ReadBuild 
     fixture.write_tables(scratch.path(), [])?
     let ask = parse_chain_ask(fixture.request(scratch.path(), ""))?
     let pool = glyph_pool(index)
-    let tables: Vec<Table> = []
-    let joins: Vec<ams_kernel.JoinTable> = []
-    let reachable: Vec<Vec<ams_kernel.KernCell>> = []
-    for paths in ask.chain.tables {
-        let read = read_table(paths, fixture.stamp)?
-        reachable.push(table_cells(mut pool, read.table))
-        tables.push(std.mem.replace(mut read.table, no_table()))
-        joins.push(std.mem.replace(mut read.joins, ams_kernel.JoinTable { config: "", rows: [] }))
-    }
+    let read = read_table(ask.chain.table, fixture.stamp)?
+    let reachable = table_cells(mut pool, read.table)
+    let table = std.mem.replace(mut read.table, no_table())
+    let joins = std.mem.replace(mut read.joins, no_joins())
     let extras = ask.chain.extras.pooled(mut pool)
     let minted = mint_all(index, mut pool, extras, reachable)?
     let payload = std.mem.replace(mut ask.chain.kern, ams_kernel.empty_kern_request())
-    ReadBuild { pool, payload, paths: std.mem.take(mut ask.chain.tables), tables, joins, minted }
+    ReadBuild { pool, payload, paths: ask.chain.table.clone(), configs: std.mem.take(mut ask.chain.configs), table, joins, minted }
 }
 
-/// The failure of the letters' inventory, settled by the kernel's walks, where its one table is `config`'s, or nothing.
-priv fn walked_failure(config: str) -> str needs { std.sys.Host, ams_sweep.Posix } fails { BuildError, std.sys.IoError } {
+/// The failure of the letters' inventory, settled by the kernel's walks, where it reports the configurations `configs`, or nothing. In a configuration, `first-set` stands for the first of the table's sets, or `default` for a table without sets.
+priv fn walked_failure(configs: [str]) -> str needs { std.sys.Host, ams_sweep.Posix } fails { BuildError, std.sys.IoError } {
     let fixture = letters_chain()
     let index = ams_kernel.index_of_dump(whole_text(fixture.dump))
     let read = read_build(fixture, index)?
-    read.paths[0].config = config.clone()
-    read.tables[0].config = config.clone()
-    read.joins[0].config = config.clone()
+    let first = if read.joins.sets.is_empty() { "default" } else { read.joins.sets[0].clone() }
+    read.configs = []
+    for config in configs { read.configs.push(config.replace("first-set", first)) }
     let sources = InventorySources { pages: [], glyph_names: .Some(std.bytes.of_str("period: 0x002E\nqsAngleParenLeft: 0xE66E\n")), stamp_tables: "t", stamp_manual: "m" }
     let refused = sources.section(index, mut read.payload, "glyph-names.yaml")?
     assert refused.is_none()
-    let inputs = InventoryInputs { cells: read.minted.cells, ss10_copies: read.minted.raw.ss10_copies, paths: read.paths, tables: read.tables, joins: read.joins }
+    let inputs = InventoryInputs { cells: read.minted.cells, ss10_copies: read.minted.raw.ss10_copies, paths: read.paths, configs: read.configs, table: read.table, joins: read.joins }
     let clock = ams_kernel.Timings.new(false)
     let _ = build_inventory(index, mut read.pool, "spec.json", "request.json", read.payload.clone(), inputs, .Walks, mut clock) catch { BuildError { message } => { return message.clone() } }
     ""
 }
 
-test "a table's configuration is its features in ascending order, each one that the spec mentions" {
+test "a reported configuration is a combination of the table's sets" {
     provide { std.sys.Host, ams_sweep.Posix } {
-        assert walked_failure("default")?.is_empty() && walked_failure("ss03")?.is_empty()
-        assert walked_failure("ss99")? == "request.json: spec.json: ss99 is a feature this spec never mentions"
-        for token in ["ss10+ss03", "ss03+ss03", "+ss03", "ss03+", ""] { assert walked_failure(token)? == "request.json: $token is not a configuration token in --configs= form" }
+        assert walked_failure(["default"])?.is_empty() && walked_failure(["default", "first-set"])?.is_empty()
+        for token in ["ss99", "first-set+ss99", "+first-set", ""] {
+            let told = walked_failure(["default", token.clone()])?
+            assert told.starts_with("request.json: the request names the configuration ") && told.contains(", which is no combination of the sets ")
+        }
     }
 }
 
-/// Holds a fixture build's kern request to the kern stage over the same tables: each cell the stage counts through, each realized cell once and beside no settled one, each copy's source and each table's lists.
+/// Holds a fixture build's kern request to the kern stage over the same table: each cell the stage counts through, each realized cell once and beside no settled one, each copy's source, the reported configurations and the table's join table, sets and lists with their masks.
 priv fn check_kern_request(fixture: ChainFixture) needs { std.sys.Host, ams_sweep.Posix } fails { BuildError, std.sys.IoError } {
     let index = ams_kernel.index_of_dump(whole_text(fixture.dump))
     let read = read_build(fixture, index)?
     let minted = read.minted
-    let tables = read.tables
-    let built = kern_request(index, mut read.pool, read.payload.clone(), minted.cells, minted.raw.ss10_copies, read.paths, tables)?
-    let .Resolved(stage) = run_kern_stage(index, mut read.pool, read.payload.clone(), minted, read.paths, tables, read.joins)? else { assert false }
+    let table = read.table
+    let built = kern_request(index, mut read.pool, read.payload.clone(), minted.cells, minted.raw.ss10_copies, read.paths, read.configs, table)?
+    let .Resolved(stage) = run_kern_stage(index, mut read.pool, read.payload.clone(), minted, read.paths, read.configs, table, read.joins)? else { assert false }
     let cells: Vec<ams_kernel.KernCell> = []
     for glyph in minted.cells { cells.push(glyph.cell.clone()) }
     for glyph in built.realized {
@@ -122,19 +125,19 @@ priv fn check_kern_request(fixture: ChainFixture) needs { std.sys.Host, ams_swee
         assert built.request.text(built.request.ss10[at].copy) == read.pool.resolve(copy.1)
         assert cells[built.request.ss10[at].source] == isolated_cell(index, copy.0)?
     }
-    for at in 0..tables.len() {
-        let table = built.request.tables[at].clone()
-        assert built.request.text(table.config) == tables[at].config && table.joins == read.paths[at].joins
-        assert table.beside.len() == tables[at].beside.len()
-        for list in 0..table.beside.len() {
-            let labels: Vec<str> = []
-            for label in table.beside[list].labels { labels.push(built.request.text(label).to_owned()) }
-            assert table.beside[list].listed == tables[at].beside[list].is_some() && labels == (tables[at].beside[list].clone() ?? [])
-        }
+    let configs: Vec<str> = []
+    for config in built.request.configs { configs.push(built.request.text(config).to_owned()) }
+    assert configs == read.configs
+    let told = built.request.table.clone()
+    assert told.joins == read.paths.joins && told.sets == table.sets && told.beside.len() == table.beside.len()
+    for list in 0..told.beside.len() {
+        let labels: Vec<str> = []
+        for label in told.beside[list].labels { labels.push(built.request.text(label).to_owned()) }
+        assert labels == (table.beside[list].clone() ?? []) && told.beside[list].under == (table.beside_under[list].clone() ?? [])
     }
 }
 
-test "a kern request holds the stage's cells, each copy's isolated cell and each table's lists" {
+test "a kern request holds the stage's cells, each copy's isolated cell, the reported configurations and the table's lists" {
     provide { std.sys.Host, ams_sweep.Posix } {
         check_kern_request(letters_chain())?
         check_kern_request(marked_chain())?
@@ -150,20 +153,34 @@ test "each answer is one line" {
     assert inventory_answer(.Refused("·Tea")) == "{\"format\":\"ams-kern-inventory-answer/1\",\"inventory_error\":\"\\u00b7Tea\"}\n"
 }
 
-test "each table of a kern request has its own configuration, join table and lists" {
+test "a kern request carries the reported configurations, the table's join table and sets, and each list's labels with their masks, and is refused a list the head line lacks" {
     let index = overlay_index(false)
     let pool = glyph_pool(index)
     let cells: Vec<ams_kernel.KernCell> = [cell_named(mut pool, "qsTea", "full", .None, .None, [])]
-    let minted = mint_all(index, mut pool, no_extras(), [cells])?
-    let paths: Vec<TablePaths> = []
-    let tables: Vec<Table> = []
-    for (config, label) in [("default", "qsTea.full"), ("ss03", "qsTea.half")] {
-        paths.push(TablePaths { config: config.clone(), head: "h", head_file: "f", joins: "joins-$config.tsv" })
-        tables.push(Table { config: config.clone(), cells: [], beside: [.Some([label.clone()]), .None], cited: Set.new(), rules: 0 })
-    }
+    let minted = mint_all(index, mut pool, no_extras(), cells)?
+    let paths = TablePaths { head: "h", head_file: "f", joins: "joins-every-set.tsv" }
+    let table = Table { cells: [], beside: [.Some(["qsTea.full", "qsTea.half"]), .Some([])], sets: ["ss05", "ss03"], beside_under: [.Some([1, 6]), .None], cited: Set.new(), rules: 0 }
     let copies: Vec<(ams_kernel.Sym, ams_kernel.Sym)> = []
-    let request = kern_request(index, mut pool, stage_payload([])?, minted.cells, copies, paths, tables)?.request
-    let told: Vec<str> = []
-    for table in request.tables { told.push("${request.text(table.config)} ${table.joins} ${request.text(table.beside[0].labels[0])} ${table.beside[1].listed}") }
-    assert told == ["default joins-default.tsv qsTea.full false", "ss03 joins-ss03.tsv qsTea.half false"]
+    let request = kern_request(index, mut pool, stage_payload([])?, minted.cells, copies, paths, ["default", "ss03+ss05"], table)?.request
+    let configs: Vec<str> = []
+    for config in request.configs { configs.push(request.text(config).to_owned()) }
+    let lists: Vec<str> = []
+    for list in request.table.beside {
+        let labels: Vec<str> = []
+        for at in 0..list.labels.len() { labels.push("${request.text(list.labels[at])}=${list.under[at]}") }
+        lists.push(std.text.join(labels, " "))
+    }
+    assert configs == ["default", "ss03+ss05"] && request.table.joins == "joins-every-set.tsv" && request.table.sets == ["ss05", "ss03"]
+    assert lists == ["qsTea.full=1 qsTea.half=6", ""] && request.table.beside[1].under.is_empty()
+    let lacking = Table { cells: [], beside: [.Some([]), .None], sets: [], beside_under: [.None, .None], cited: Set.new(), rules: 0 }
+    let refused = kern_request_refusal(index, mut pool, minted.cells, paths, lacking)
+    assert refused == "f: the head line has no list zwnj_after, which the kern request needs"
+}
+
+/// What building a kern request over `table` is refused with.
+priv fn kern_request_refusal(index: ams_kernel.Index, mut pool: ams_kernel.Interner, cells: [ChainGlyph], paths: TablePaths, table: Table) -> str {
+    let copies: Vec<(ams_kernel.Sym, ams_kernel.Sym)> = []
+    let payload = stage_payload([]) catch { ams_kernel.IngestError { message } => { return message.clone() } }
+    let _ = kern_request(index, mut pool, move payload, cells, copies, paths, ["default"], table) catch { BuildError { message } => { return message.clone() } }
+    "built"
 }

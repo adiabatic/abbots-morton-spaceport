@@ -25,9 +25,7 @@ from engine.pipeline import (
     after_tables_exec,
     build_exec,
     compile_exec,
-    conform,
     defects,
-    every_set,
     fixtures,
     glyph_chain_exec,
     kern,
@@ -42,7 +40,6 @@ from engine.test_glyph_chain_exec import _record, _with_kern, kernable_spec
 from engine.tools import cycle_timings, peak_rss
 
 STAMP = "after-tables-exec"
-CONFIGS = conform.SETTLEMENT_CONFIGS
 CHAIN_FILES = {"behavior_classes.json", "Senior-Regular.otf", "Senior-Bold.otf", "kern.tsv"}
 READ_BACK_FILES = {"readback_summary.json", "kern-classes.json", "Senior.glyph-facts.json"}
 
@@ -59,7 +56,6 @@ def _run(spec, tables: Path, out: Path, *, inputs: str = STAMP, **rest) -> after
     return after_tables_exec.run(
         spec,
         tables,
-        list(CONFIGS),
         inputs,
         out,
         namer_dots=glyph_chain_exec.namer_dot_glyphs(),
@@ -86,17 +82,17 @@ def _checkout(directory: Path, edits: dict[str, str]) -> Path:
 
 
 def test_the_request_names_what_the_run_reads_and_where_it_writes(build, tmp_path):
-    """The request is after_tables.blood's: the glyph chain's request, writing and answering nothing of its own, with the emission the run needs (the plan, and the order and contexts only for a whole build, which hands them to its walks in memory), the compile over every glyph file, each file's path under the build directory, the leftover, the commit, the checkout and the kern inventory's section."""
+    """The request is after_tables.blood's: the glyph chain's request, writing and answering nothing of its own, with the emission the run needs (the plan, and the order and the table's label context only for a whole build, which hands them to its walk in memory), the compile over every glyph file, each file's path under the build directory, the leftover, the commit, the checkout and the kern inventory's section."""
 
     def document(**rest: Any) -> dict[str, Any]:
         return after_tables_exec.request_document(
             kernable_spec(),
             build,
-            ["default", "ss03"],
             STAMP,
             tmp_path,
             namer_dots=glyph_chain_exec.namer_dot_glyphs(),
             allow={"b", "a"},
+            configs=("default", "ss03"),
             **rest,
         )
 
@@ -106,7 +102,7 @@ def test_the_request_names_what_the_run_reads_and_where_it_writes(build, tmp_pat
     root = compile_exec.REPO_ROOT
     at = lambda name: str(tmp_path / name)  # noqa: E731
     assert whole == {
-        "format": "ams-after-tables-request/1",
+        "format": "ams-after-tables-request/2",
         "outputs": {
             "kern_tsv": at("kern.tsv"),
             "readback_summary": at("readback_summary.json"),
@@ -131,12 +127,14 @@ def test_the_request_names_what_the_run_reads_and_where_it_writes(build, tmp_pat
     assert chain == glyph_chain_exec.request_document(
         kernable_spec(),
         build,
-        ["default", "ss03"],
         STAMP,
         namer_dots=glyph_chain_exec.namer_dot_glyphs(),
         allow={"a", "b"},
+        configs=("default", "ss03"),
     )
-    assert emit["midword"] is None and emit["contexts"] is True
+    assert chain["configs"] == ["default", "ss03"]
+    assert list(emit) == ["midword", "outputs", "answered", "context"]
+    assert emit["midword"] is None and emit["context"] is True
     assert emit["answered"] == ["emitted_order", "plan"]
     assert {name: path for name, path in emit["outputs"].items() if path is not None} == {
         "behavior_classes": at("behavior_classes.json")
@@ -148,7 +146,7 @@ def test_the_request_names_what_the_run_reads_and_where_it_writes(build, tmp_pat
     }
     bare = document(commit=None, inventory=False, ship=False)
     assert (bare["ship"], bare["commit"], bare["inventory"]) == (None, None, None)
-    assert (bare["chain"]["emit"]["answered"], bare["chain"]["emit"]["contexts"]) == (["plan"], False)
+    assert (bare["chain"]["emit"]["answered"], bare["chain"]["emit"]["context"]) == (["plan"], False)
 
 
 def test_a_run_prints_its_lines_and_answers_its_summary(build, tmp_path):
@@ -178,16 +176,23 @@ def test_a_run_prints_its_lines_and_answers_its_summary(build, tmp_path):
     assert again[-1].endswith("s kept=true")
 
 
-def _bucket_fewer(build: Path, directory: Path) -> Path:
-    """The build's tables under `directory`, with the head of the last one, which is `every-set` where a build makes it, a rule bucket short, stamped as a committed one."""
+def _conflicting(build: Path, directory: Path) -> Path:
+    """The build's table under `directory`, its head led by a copy of a rule with another of its input's outcomes, so two rules spell one shipped row with different outcomes, stamped as a committed one."""
     shutil.copytree(build, directory)
-    head_path = table_module.windows_head_path(directory, every_set.tables(CONFIGS)[-1])
+    head_path = table_module.windows_head_path(directory)
     head = json.loads(head_path.read_text())
     stamp = head["stamps"][table_module.HEAD_FILE_STAMP]
     head_file = directory / stamp["name"]
     marker, payload = gzip.decompress(head_file.read_bytes()).decode().rstrip("\n").split("\t", 1)
     document = json.loads(payload)
-    document["buckets"].pop()
+    index, rule = next(
+        (index, rule)
+        for index, rule in enumerate(document["rules"])
+        if any(other[0] == rule[0] and other[6] != rule[6] for other in document["rules"])
+    )
+    outcome = next(other[6] for other in document["rules"] if other[0] == rule[0] and other[6] != rule[6])
+    document["rules"].insert(0, [*rule[:6], outcome, *rule[7:]])
+    document["combinations"]["rules"].insert(0, document["combinations"]["rules"][index])
     packed = gzip.compress(f"{marker}\t{json.dumps(document, separators=(',', ':'))}\n".encode(), mtime=0)
     head_file.write_bytes(packed)
     stamp.update(size=len(packed), sha256=hashlib.sha256(packed).hexdigest())
@@ -225,8 +230,8 @@ REFUSED_INPUTS: dict[str, dict[str, Any]] = {
     },
     "a table the fold refuses": {
         "raised": "EmitError",
-        "says": "rule buckets",
-        "tables": _bucket_fewer,
+        "says": "feature fold conflict at",
+        "tables": _conflicting,
         "files": {"kern.tsv"},
     },
     "a composite whose accent no record draws": {
@@ -297,7 +302,7 @@ def until(path):
 def answer(phases, seconds=0.5, twice=None, **ending):
     names = ("glyph_chain", "font_intent", "readback", "kern_inventory")[:phases]
     held = [{"name": name, "seconds": seconds, "resident": 10, "footprint": None} for name in names]
-    line = json.dumps({"format": "ams-after-tables/1", "phases": held, **ending})
+    line = json.dumps({"format": "ams-after-tables/2", "phases": held, **ending})
     if twice is not None:
         # The field `twice` spells, given first with another value.
         kept, first = twice
@@ -329,8 +334,7 @@ class StandIn:
 
     def summary(self, **changed: Any) -> dict[str, Any]:
         return {
-            "configs": ["default"],
-            "rules_per_config": {"default": 3},
+            "rules": 3,
             "settled_cell_glyphs": 1,
             "total_glyphs": 2,
             "gsub_rule_count": 3,
@@ -366,7 +370,6 @@ class StandIn:
         return after_tables_exec.run(
             kernable_spec(),
             self.out,
-            ["default"],
             STAMP,
             self.out,
             namer_dots={},
@@ -520,11 +523,13 @@ def test_a_process_that_does_not_answer_is_a_run_error(stand_in, script, said):
         "answer(4)",
         "answer(4, summary=SUMMARY, refused={})",
         "answer(4, summary={})",
-        "answer(4, summary={**SUMMARY, 'configs': ['ss03'], 'rules_per_config': {'ss03': 3}})",
+        "answer(4, summary={'configs': ['default'], 'rules_per_config': {'default': 3}, **SUMMARY})",
+        "answer(4, summary=SUMMARY, ships='every-set')",
         "answer(4, summary={**SUMMARY, 'defect_errors': None})",
         "answer(4, summary={**SUMMARY, 'kern_rules': True})",
         "answer(4, summary={**SUMMARY, 'font': '/elsewhere.otf'})",
-        "answer(4, summary={**SUMMARY, 'rules_per_config': {'default': -1}})",
+        "answer(4, summary={**SUMMARY, 'rules': -1})",
+        "answer(4, summary={**SUMMARY, 'rules': None})",
         *(
             f"answer(4, summary={{**SUMMARY, '{key}': -1}})"
             for key in (
@@ -540,7 +545,7 @@ def test_a_process_that_does_not_answer_is_a_run_error(stand_in, script, said):
             for seconds in ("float('nan')", "float('inf')", "-0.5", "True", "'1'")
         ),
         'answer(4, twice=(\'"defect_errors": []\', \'"defect_errors": ["collision"]\'), summary=SUMMARY)',
-        "answer(4, twice=('\"default\": 3', '\"default\": 4'), summary=SUMMARY)",
+        "answer(4, twice=('\"rules\": 3', '\"rules\": 4'), summary=SUMMARY)",
         "answer(3, summary=SUMMARY)",
         "answer(2, refused={'class': 'ReadbackError', 'message': 'why'})",
         "answer(3, refused={'class': 'ValueError', 'message': 'why'})",

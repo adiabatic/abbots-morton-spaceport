@@ -1,18 +1,18 @@
-// One settlement configuration's tables as they are read back from a build directory: its windows head, its head file and its join table. A table build leaves them there ([`build_tables_command`]).
+// The table `every-set`, for every combination of the stylistic sets, as it is read back from a build directory: its windows head, its head file and its join table. A table build leaves them there ([`build_tables_command`]).
 //
 // The windows head is a small JSON object that names the output's parts, carries the build's stamp, and says which head file belongs to it by name, size and SHA-256. The head file is checked against that before it is unpacked, so a head file that a stopped build left without its head is refused. It unpacks to one line: a marker, and a JSON object of megabytes with the reachable cells, the rules and what the checks read beside them. That line is read front to back and only what its reader uses is kept. The parts, which hold the window rows, are not opened here.
 //
-// Four readers take different things from the line. [`read_table`] takes what the glyph chain reads, [`read_shipping_table`] the rules too, whole, for the emission, [`read_context_table`] the deep classes in place of the rules, and [`read_gate_table`] what the table gates read.
+// Three readers take different things from the line. [`read_table`] takes what the glyph chain reads, [`read_shipping_table`] the rules too, whole, for the emission, and [`read_gate_table`] what the table gates read.
 //
 // **The head** has exactly the fields `format`, `output`, `generation`, `content`, `stamps`, `base`, `segments` and `merge`, as `row_delta.Head.document` writes them. Of its stamps this reader wants `inputs`, the build's stamp, which has to be the caller's, and `head_file`, `{"name", "size", "sha256"}`.
 //
-// **The head file's object** always has `config`, `inputs`, `cells`, `rules`, `identity_guard_rules`, `cited_provenance` and `deep_classes`, and the first two have to be the configuration and the head's stamp. A key that only some lines have is read as empty where the line lacks it, except the lists of cells beside a boundary, which are then absent, since the kern stage tells a list that is missing from one that is empty. A label names a glyph in the emitted feature code, so it has to be printable ASCII with no space, quotation mark or backslash.
+// **The head file's object** always has `config`, `inputs`, `cells`, `rules`, `identity_guard_rules`, `cited_provenance`, `deep_classes` and `combinations`, and the first two have to be `every-set` and the head's stamp. A key that only some lines have is read as empty where the line lacks it, except the lists of cells beside a boundary, which are then absent: the emission and the gates read a missing list as empty, and the kern stage refuses a line that lacks one, since the kern request has all six. `combinations` holds `sets`, the settlement sets in the bit order of a combination's number, and `beside`, for each list beside a boundary the line has, a mask a label: the combinations whose texts reach it, never none. The join table's sets must be the line's. A label names a glyph in the emitted feature code, so it has to be printable ASCII with no space, quotation mark or backslash.
 namespace ams_build
 
 /// A windows head's format.
 pub const WINDOWS_HEAD_FORMAT: str = "ams-row-delta-head/1"
 /// What a head line opens with.
-pub const WINDOWS_LINE_MARKER: str = "# ams-windows/3\t"
+pub const WINDOWS_LINE_MARKER: str = "# ams-windows/4\t"
 /// The head's stamp of the build's inputs, and its stamp that names the head file.
 pub const WINDOWS_INPUTS_STAMP: str = "inputs"
 pub const WINDOWS_HEAD_FILE_STAMP: str = "head_file"
@@ -21,17 +21,16 @@ priv const TABLE_HEAD_FIELDS: [str; 8] = ["base", "content", "format", "generati
 priv const TABLE_PART_FIELDS: [str; 5] = ["name", "rows", "rows_bytes", "sha256", "size"]
 priv const TABLE_HEAD_FILE_FIELDS: [str; 3] = ["name", "sha256", "size"]
 /// The keys every head line has, in the order a refusal looks for them.
-priv const TABLE_LINE_KEYS: [str; 7] = ["config", "inputs", "cells", "rules", "identity_guard_rules", "cited_provenance", "deep_classes"]
+priv const TABLE_LINE_KEYS: [str; 8] = ["config", "inputs", "cells", "rules", "identity_guard_rules", "cited_provenance", "deep_classes", "combinations"]
 
-/// Where one configuration's three files are.
+/// Where the table's three files are.
 @derive(Eq)
 pub struct TablePaths {
-    pub config: str,
-    /// The windows head, `windows-<config>.tsv.gz.head`.
+    /// The windows head, `windows-every-set.tsv.gz.head`.
     pub head: str,
-    /// The head file, `windows-<config>.head.json.gz`.
+    /// The head file, `windows-every-set.head.json.gz`.
     pub head_file: str,
-    /// The join table, `joins-<config>.tsv`.
+    /// The join table, `joins-every-set.tsv`.
     pub joins: str,
 }
 
@@ -46,20 +45,23 @@ pub struct TableCell {
     pub adjustments: Vec<str>,
 }
 
-/// What the glyph chain reads of one configuration's tables.
+/// What the glyph chain reads of the table.
 pub struct Table {
-    pub config: str,
     /// The reachable cells, each once, in the line's order.
     pub cells: Vec<TableCell>,
     /// The six lists of labels that settle beside a boundary, in the order of `ams_kernel.BESIDE_KEYS`: each sorted with no repeat, or none where the line lacks it.
     pub beside: Vec<Option<Vec<str>>>,
+    /// The settlement sets in the bit order of a combination's number.
+    pub sets: Vec<str>,
+    /// Parallel to `beside`: each label's mask of the combinations whose texts reach it, bit n for combination number n, the masks of a label the line lists twice joined.
+    pub beside_under: Vec<Option<Vec<u32>>>,
     /// The provenance the line cites and that of every rule: the records that some settlement fired.
     pub cited: Set<str>,
     /// How many rules the line holds.
     pub rules: u64,
 }
 
-/// Labels as small numbers, so that the rules of several configurations hold each label's text once.
+/// Labels as small numbers, so that the rules hold each label's text once.
 pub struct Labels {
     priv ids: Map<str, u32>,
     priv names: Vec<str>,
@@ -163,13 +165,11 @@ pub fn RuleList.end_rule(mut rules: RuleList, input: u32, outcome: u32, joint: b
 /// What the emission reads of a head line besides what the glyph chain does. Each list is empty where the line lacks it.
 pub struct Shipping {
     pub rules: RuleList,
-    pub fold_order: Vec<str>,
-    pub buckets: Vec<u64>,
     /// Each deep class: its name and its members.
     pub deep_classes: Vec<(str, Vec<str>)>,
 }
 
-pub fn Shipping.empty() -> Shipping { Shipping { rules: RuleList.new(), fold_order: [], buckets: [], deep_classes: [] } }
+pub fn Shipping.empty() -> Shipping { Shipping { rules: RuleList.new(), deep_classes: [] } }
 
 /// What the table gates read of a head line.
 @derive(Eq)
@@ -180,11 +180,9 @@ pub struct GateTable {
     pub settlement: str,
     /// Each rule's certificate, a window's tokens.
     pub certificates: Vec<Vec<str>>,
-    /// The windows taken from other configurations, eight texts each.
-    pub imports: Vec<Vec<str>>,
 }
 
-/// One configuration's tables as they were read. `shipping` is empty but for what its reader keeps of it.
+/// The table as it was read. `shipping` is empty but for what its reader keeps of it.
 pub struct ReadTable {
     pub table: Table,
     pub joins: ams_kernel.JoinTable,
@@ -304,7 +302,7 @@ priv fn check_table_head(paths: TablePaths, text: str, inputs: str) -> RecordedF
     RecordedFile { size: ams_sweep.as_count(doc, ams_sweep.field_of(doc, recorded, "size")), sha256: if doc.kind(sha256) == .String { doc.text(sha256).to_owned() } else { "" } }
 }
 
-/// The head line of a configuration's head file, once its head and the file are checked.
+/// The head line of the head file, once its head and the file are checked.
 priv fn read_head_file_line(paths: TablePaths, inputs: str) -> str needs { std.sys.Fs } fails { BuildError } {
     let text = at_path(paths.head, try read_regular_text(paths.head))?
     let recorded = at_path(paths.head, try check_table_head(paths, text, inputs))?
@@ -315,62 +313,75 @@ priv fn read_head_file_line(paths: TablePaths, inputs: str) -> str needs { std.s
     head_line_text(at_path(paths.head_file, try unpack_member(packed))?, paths.head_file)?
 }
 
-/// Reads one configuration's tables as the glyph chain keeps them. `inputs` is the stamp the build's heads must carry.
+/// Reads the table as the glyph chain keeps it. `inputs` is the stamp the build's heads must carry.
 pub fn read_table(paths: TablePaths, inputs: str) -> ReadTable needs { std.sys.Fs } fails { BuildError } {
     let labels = Labels.new()
     read_tables(paths, inputs, .Chain, mut labels)?
 }
 
-/// Reads one configuration's tables as [`read_table`] does, and everything in [`Shipping`] too, the rules' labels as numbers of `labels`.
+/// Reads the table as [`read_table`] does, and everything in [`Shipping`] too, the rules' labels as numbers of `labels`.
 pub fn read_shipping_table(paths: TablePaths, inputs: str, mut labels: Labels) -> ReadTable needs { std.sys.Fs } fails { BuildError } { read_tables(paths, inputs, .Shipping, mut labels)? }
-
-/// Reads one configuration's tables and checks its rules as [`read_shipping_table`] does, and of [`Shipping`] keeps the deep classes alone: for a configuration whose rules do not ship, so that a run over many of them never holds more than one's rules.
-pub fn read_context_table(paths: TablePaths, inputs: str) -> ReadTable needs { std.sys.Fs } fails { BuildError } {
-    let labels = Labels.new()
-    let read = read_tables(paths, inputs, .Shipping, mut labels)?
-    read.shipping.rules = RuleList.new()
-    read.shipping.fold_order = []
-    read.shipping.buckets = []
-    read
-}
 
 priv fn read_tables(paths: TablePaths, inputs: str, use: LineUse, mut labels: Labels) -> ReadTable needs { std.sys.Fs } fails { BuildError } {
     let line = read_head_file_line(paths, inputs)?
-    let read = read_table_line(line, paths.head_file, paths.config, inputs, use, mut labels)?
+    let read = read_table_line(line, paths.head_file, inputs, use, mut labels)?
     line = ""
     let text = at_path(paths.joins, try read_regular_text(paths.joins))?
     let joins = ams_kernel.read_join_tsv(text) catch { ams_kernel.RunError { message, .. } => fail build_failure("${paths.joins}: $message") }
-    if joins.config != paths.config { fail build_failure("${paths.joins}: the join table is ${joins.config}'s, not ${paths.config}'s") }
-    for held in mut read.beside { if held is .Some(_) { held = .Some(sorted_once(std.mem.replace(mut held, .None) ?? [])) } }
-    let table = Table { config: paths.config.clone(), cells: std.mem.take(mut read.cells), beside: std.mem.take(mut read.beside), cited: std.mem.replace(mut read.cited, Set.new()), rules: read.rules }
+    if joins.config != ams_kernel.EVERY_SET { fail build_failure("${paths.joins}: the join table is ${joins.config}'s, not ${ams_kernel.EVERY_SET}'s") }
+    if joins.sets != read.sets { fail build_failure("${paths.joins}: the join table's sets are ${ams_kernel.debug_strs(joins.sets)}, where the head line's are ${ams_kernel.debug_strs(read.sets)}") }
+    for at in 0..read.beside.len() {
+        let .Some(labels_at) = std.mem.replace(mut read.beside[at], .None) else {
+            if read.beside_under[at].is_some() { fail build_failure("${paths.head_file}: the head line has masks for ${ams_kernel.BESIDE_KEYS[at]} and no such list") }
+            continue
+        }
+        let masks = std.mem.replace(mut read.beside_under[at], .None) ?? []
+        if masks.len() != labels_at.len() { fail build_failure("${paths.head_file}: the head line has ${masks.len()} masks for the ${labels_at.len()} labels of ${ams_kernel.BESIDE_KEYS[at]}") }
+        let (sorted, joined) = sorted_once(move labels_at, move masks)
+        read.beside[at] = .Some(move sorted)
+        read.beside_under[at] = .Some(move joined)
+    }
+    let table = Table {
+        cells: std.mem.take(mut read.cells), beside: std.mem.take(mut read.beside), sets: std.mem.take(mut read.sets), beside_under: std.mem.take(mut read.beside_under), cited: std.mem.replace(mut read.cited, Set.new()), rules: read.rules,
+    }
     ReadTable { table, joins, shipping: std.mem.replace(mut read.shipping, Shipping.empty()) }
 }
 
-/// A list sorted, with each text once.
-priv fn sorted_once(move texts: Vec<str>) -> Vec<str> {
-    texts.sort()
+/// Labels sorted, each once, beside their masks: a label's masks joined where it comes more than once.
+priv fn sorted_once(move texts: Vec<str>, move masks: Vec<u32>) -> (Vec<str>, Vec<u32>) {
+    let order: Vec<u64> = []
+    for at in 0..texts.len() { order.push(at) }
+    order.sort_by { a, b => texts[a].cmp(texts[b]) }
     let out: Vec<str> = Vec.with_capacity(texts.len())
-    for text in move texts { if out.is_empty() || out[out.len() - 1] != text { out.push(move text) } }
-    out
+    let joined: Vec<u32> = Vec.with_capacity(texts.len())
+    for at in order {
+        if !out.is_empty() && out[out.len() - 1] == texts[at] {
+            joined[joined.len() - 1] = joined[joined.len() - 1] | masks[at]
+        } else {
+            out.push(texts[at].clone())
+            joined.push(masks[at])
+        }
+    }
+    (out, joined)
 }
 
-/// Reads what the table gates need of one configuration's tables. Its join table is not opened.
+/// Reads what the table gates need of the table. Its join table is not opened.
 pub fn read_gate_table(paths: TablePaths, inputs: str) -> GateTable needs { std.sys.Fs } fails { BuildError } {
     let line = read_head_file_line(paths, inputs)?
-    gate_table(line, paths.head_file, paths.config, inputs)?
+    gate_table(line, paths.head_file, inputs)?
 }
 
 /// What the table gates read of a head line, its newline included: what [`read_gate_table`] answers once the line's head is committed. `name` is what a refusal calls the line's file.
-pub fn gate_table(line: str, name: str, config: str, inputs: str) -> GateTable fails { BuildError } {
+pub fn gate_table(line: str, name: str, inputs: str) -> GateTable fails { BuildError } {
     let labels = Labels.new()
-    let read = read_table_line(line, name, config, inputs, .Gates, mut labels)?
-    GateTable { rules: read.rules, settlement: std.mem.take(mut read.settlement), certificates: std.mem.take(mut read.certificates), imports: std.mem.take(mut read.imports) }
+    let read = read_table_line(line, name, inputs, .Gates, mut labels)?
+    GateTable { rules: read.rules, settlement: std.mem.take(mut read.settlement), certificates: std.mem.take(mut read.certificates) }
 }
 
 /// How many rules a head line holds, its newline included, once it is checked: what a table build asks of a line before it commits a head over it. `name` is what a refusal calls the line's file.
-pub fn head_line_rules(line: str, name: str, config: str, inputs: str) -> u64 fails { BuildError } {
+pub fn head_line_rules(line: str, name: str, inputs: str) -> u64 fails { BuildError } {
     let labels = Labels.new()
-    read_table_line(line, name, config, inputs, .Count, mut labels)?.rules
+    read_table_line(line, name, inputs, .Count, mut labels)?.rules
 }
 
 /// A head line's bytes as text. `name` is what a refusal calls the line's file.
@@ -397,22 +408,24 @@ priv struct TableLine {
     /// The cells met so far.
     seen: Set<TableCell>,
     beside: Vec<Option<Vec<str>>>,
+    sets: Vec<str>,
+    beside_under: Vec<Option<Vec<u32>>>,
     cited: Set<str>,
     rules: u64,
     shipping: Shipping,
     settlement: str,
     certificates: Vec<Vec<str>>,
-    imports: Vec<Vec<str>>,
 }
 
-/// Reads a head line with its newline, and checks its form, its configuration and its stamp.
-priv fn read_table_line(line: str, name: str, config: str, inputs: str, use: LineUse, mut labels: Labels) -> TableLine fails { BuildError } {
+/// Reads a head line with its newline, and checks its form, its table and its stamp.
+priv fn read_table_line(line: str, name: str, inputs: str, use: LineUse, mut labels: Labels) -> TableLine fails { BuildError } {
+    let config = ams_kernel.EVERY_SET
     let end = line.len()
     if end == 0 || std.bytes.find_byte(line, 0, end, '\n') != end - 1 { fail build_failure("$name is not one line") }
-    if !line.starts_with(WINDOWS_LINE_MARKER) { fail build_failure("$name is not an ams-windows/3 head line") }
+    if !line.starts_with(WINDOWS_LINE_MARKER) { fail build_failure("$name is not an ams-windows/4 head line") }
     let read = TableLine {
-        config: "", inputs: "", cells: [], seen: Set.new(), beside: Vec.filled(ams_kernel.BESIDE_KEYS.len(), .None), cited: Set.new(), rules: 0, shipping: Shipping.empty(),
-        settlement: "", certificates: [], imports: [],
+        config: "", inputs: "", cells: [], seen: Set.new(), beside: Vec.filled(ams_kernel.BESIDE_KEYS.len(), .None), sets: [], beside_under: Vec.filled(ams_kernel.BESIDE_KEYS.len(), .None), cited: Set.new(), rules: 0,
+        shipping: Shipping.empty(), settlement: "", certificates: [],
     }
     let keys = read.read_object(line[WINDOWS_LINE_MARKER.len()..end - 1], config, use, mut labels) catch { ams_sweep.SweepError { message } => fail build_failure("$name: the head line does not read: $message") }
     for key in TABLE_LINE_KEYS { if !keys.contains(key) { fail build_failure("$name: the head line has no ${ams_kernel.debug_str(key)}") } }
@@ -447,18 +460,8 @@ priv fn TableLine.read_object(mut line: TableLine, s: str, config: str, use: Lin
             let first_item = true
             while r.more(s, mut first_item)? { line.certificates.push(read_text_list(mut r, s)?) }
             r.close_list(s)?
-        } else if use == .Gates && key == "imports" {
-            r.open_list(s, "a sequence")?
-            let first_item = true
-            while r.more(s, mut first_item)? { line.imports.push(read_import(mut r, s)?) }
-            r.close_list(s)?
-        } else if use == .Shipping && key == "fold_order" {
-            line.shipping.fold_order = read_text_list(mut r, s)?
-        } else if use == .Shipping && key == "buckets" {
-            r.open_list(s, "a sequence")?
-            let first_item = true
-            while r.more(s, mut first_item)? { line.shipping.buckets.push(r.read_u64(s)?) }
-            r.close_list(s)?
+        } else if (use == .Chain || use == .Shipping) && key == "combinations" {
+            line.read_combinations(mut r, s)?
         } else if use == .Shipping && key == "deep_classes" {
             r.open_list(s, "a sequence")?
             let first_item = true
@@ -490,19 +493,46 @@ priv fn read_text_list(mut r: ams_sweep.JsonStream, s: str) -> Vec<str> fails { 
     out
 }
 
-/// Reads one of the eight texts of an import after another.
-priv fn read_import(mut r: ams_sweep.JsonStream, s: str) -> Vec<str> fails { ams_sweep.SweepError } {
-    let out: Vec<str> = Vec.with_capacity(8)
-    let held = ""
-    r.open_list(s, "an array of length 8")?
+/// Reads `combinations`: the sets, and each list's masks, every one a combination's bits and none of them none.
+priv fn TableLine.read_combinations(mut line: TableLine, mut r: ams_sweep.JsonStream, s: str) fails { ams_sweep.SweepError } {
+    let key = ""
+    r.open_map(s, "an object")?
     let first = true
-    for at in 0..8 {
-        if !r.more(s, mut first)? { fail r.refuse_list(s, "invalid length $at, expected an array of length 8") }
-        r.read_text(s, "a string", mut held)?
-        out.push(held.clone())
+    while r.next_key(s, mut first, mut key)? {
+        r.colon(s)?
+        if key == "sets" {
+            line.sets = read_text_list(mut r, s)?
+            continue
+        }
+        if key != "beside" {
+            r.skip(s)?
+            continue
+        }
+        let name = ""
+        r.open_map(s, "an object")?
+        let first_list = true
+        while r.next_key(s, mut first_list, mut name)? {
+            r.colon(s)?
+            let place: Option<u64> = .None
+            for at in 0..ams_kernel.BESIDE_KEYS.len() { if ams_kernel.BESIDE_KEYS[at] == name { place = .Some(at) } }
+            let .Some(at) = place else {
+                r.skip(s)?
+                continue
+            }
+            let masks: Vec<u32> = []
+            r.open_list(s, "a sequence")?
+            let first_mask = true
+            while r.more(s, mut first_mask)? {
+                let mask = r.read_u64(s)?
+                if mask == 0 || mask > std.u32.MAX.to_u64() { fail r.refuse_value(s, "is the mask $mask, which names no combination or one past 32") }
+                masks.push(mask.to_u32())
+            }
+            r.close_list(s)?
+            line.beside_under[at] = .Some(masks)
+        }
+        r.close_map(s)?
     }
-    r.close_list(s)?
-    out
+    r.close_map(s)?
 }
 
 priv fn read_deep_class(mut r: ams_sweep.JsonStream, s: str) -> (str, Vec<str>) fails { ams_sweep.SweepError } {

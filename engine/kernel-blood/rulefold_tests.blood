@@ -11,7 +11,7 @@ priv struct FoldedRules {
 priv fn rules_of(index: Index, g: Grain) -> FoldedRules fails { SettleError } {
     let out = FoldedRules { table: RuleTable { labels: g.product.labels.clone(), rules: [] }, guards: 0, covered: [] }
     for run in g.inputs() {
-        let fold = g.fold_input(index, run, [])?
+        let fold = g.fold_input(index, run)?
         out.guards += fold.identity_guards
         for rule in fold.rules { out.table.rules.push(rule.clone()) }
         out.covered.push(ReplayLefts { input: run.input, lefts: fold.replay_lefts.clone(), first: run.first, last: run.last })

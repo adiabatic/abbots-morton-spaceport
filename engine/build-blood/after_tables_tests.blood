@@ -1,6 +1,6 @@
 // The tests of `after-tables` over `fixtures/mini-build`, the tables of a few runes with a request whose marks `@IN@` and `@OUT@` stand for its two directories: what a run writes and in which order, what it leaves when it ends early, and what it answers.
 //
-// The spec, the join tables, the Manual's page and the glyph-name map are those of `fixtures/kern-inventory/mini-kernable/`, and the head files hold the lines of its `head-default.txt` and `head-ss03.txt`. The glyph files (`letters.yaml`, `metadata.yaml`, `names.yaml`) and the request are edited by hand. `engine/test_after_tables_cli.py` runs the program over the same build and holds it to `fixtures/mini-build-golden/`, the program's own output with the paths and the seconds masked (`uv run python -m engine.tools.goldens mini-build`).
+// The spec, the join tables, the Manual's page and the glyph-name map are those of `fixtures/kern-inventory/mini-kernable/`, and the head file holds the line of the table for every combination of its stylistic sets, which the kernel builds from that spec (`head-every-set.txt`). The glyph files (`letters.yaml`, `metadata.yaml`, `names.yaml`) and the request are edited by hand. `engine/test_after_tables_cli.py` runs the program over the same build and holds it to `fixtures/mini-build-golden/`, the program's own output with the paths and the seconds masked (`uv run python -m engine.tools.goldens mini-build`).
 namespace ams_build
 
 priv const MINI_BUILD: str = "fixtures/mini-build"
@@ -46,16 +46,16 @@ priv fn goes_on(noted: std.sync.Shared<Mutex<NotedRun>>) fails { BuildError } {
     if over { fail build_failure("given up") }
 }
 
-/// Writes in place and notes each step. A configuration's head stands at `<head>.aside` until the run asks for it.
+/// Writes in place and notes each step. The table's head stands at `<head>.aside` until the run asks for it.
 priv layer AfterHost.Noting(noted: view std.sync.Shared<Mutex<NotedRun>>): AfterHost needs { ams_sweep.Posix, std.sys.Fs, std.sys.Env } {
     fn go_on() fails { BuildError } {
         note_step(noted, "go on?")
         goes_on(noted)?
     }
-    fn ready(config: str) fails { BuildError } {
-        note_step(noted, config)
+    fn ready() fails { BuildError } {
+        note_step(noted, "table")
         goes_on(noted)?
-        let head = "${noted.with_mutex { mut run => run.input.clone() }}/windows-$config.tsv.gz.head"
+        let head = "${noted.with_mutex { mut run => run.input.clone() }}/windows-every-set.tsv.gz.head"
         ams_sweep.rename_file("$head.aside", head) catch { std.os.Errno { code } => fail put_failure(head, std.os.Errno { code }) }
     }
     fn put(path: str, text: str) fails { BuildError } {
@@ -192,12 +192,12 @@ test "a run asks its host before each step and writes its files in the build's o
         assert run.ended.is_ok() && run.failure == ""
         // The third question comes before the intent, the fourth before read-back, and the last two before the inventory's sources and its making.
         assert run.steps == [
-            "default", "ss03", "go on?", "behavior_classes.json", "+Senior-Bold.otf", "+Senior-Regular.otf", "+behavior_classes.json", "fonts", "kern.tsv", "+kern.tsv", "order", "go on?",
+            "table", "go on?", "behavior_classes.json", "+Senior-Bold.otf", "+Senior-Regular.otf", "+behavior_classes.json", "fonts", "kern.tsv", "+kern.tsv", "order", "go on?",
             "-$AFTER_LEFTOVER", "go on?", "go on?", "readback_summary.json", "+readback_summary.json", "kern-classes.json", "+kern-classes.json", "Senior.glyph-facts.json", "+Senior.glyph-facts.json", "go on?", "go on?", "+kern-inventory.json", "pipeline_summary.json",
         ]
         assert run.files == chain_files_and(["readback_summary.json", "kern-classes.json", "Senior.glyph-facts.json", "kern-inventory.json", "pipeline_summary.json"])
         assert run.phases == ["glyph_chain", "font_intent", "readback", "kern_inventory"]
-        assert run.orders.len() == 1 && run.orders[0].contexts.len() == 2 && run.lines.contains("\n[phase] kern_inventory\n")
+        assert run.orders.len() == 1 && run.orders[0].contexts.len() == 1 && run.orders[0].contexts[0].name == ams_kernel.EVERY_SET && run.lines.contains("\n[phase] kern_inventory\n")
     }
 }
 
@@ -213,7 +213,7 @@ test "a run with no inventory asks for none and passes" {
 
 test "a run that is given up at a wait or a write is no refusal, and places no font" {
     provide { std.sys.Host, ams_sweep.Posix, KernelPosix } {
-        for at in ["ss03", "behavior_classes.json"] {
+        for at in ["table", "behavior_classes.json"] {
             let dir = std.r#test.TempDir.with_prefix("ams-after-tables")?
             defer std.r#test.TempDir.close_quiet(move dir)
             let run = staged_run(dir.path(), false, at, .Nothing)?
@@ -259,7 +259,7 @@ test "a run that passes answers its summary, the emission's counts and the fonts
         let run = staged_run(dir.path(), false, "", .Nothing)?
         let written = std.sys.Fs.read_text("${dir.path()}/out/pipeline_summary.json")?
         let place: u64 = 0
-        for key in ["configs", "rules_per_config", "settled_cell_glyphs", "total_glyphs", "gsub_rule_count", "kern_facing_pairs", "kern_rules", "font", "bold_font"] {
+        for key in ["rules", "settled_cell_glyphs", "total_glyphs", "gsub_rule_count", "kern_facing_pairs", "kern_rules", "font", "bold_font"] {
             let at = written.find("\n  \"$key\": ") ?? 0
             assert at > place
             place = at
@@ -268,16 +268,13 @@ test "a run that passes answers its summary, the emission's counts and the fonts
         match move run.ended {
             .Err(_) => { assert false },
             .Ok(made) => {
-                assert made.summary.text() == written && !made.ships_every_set
+                assert made.summary.text() == written
                 let pen = ams_sweep.JsonPen.new(ams_sweep.COMPACT)
                 made.summary.pen(mut pen)
                 let summary = pen.take()
-                assert summary.starts_with("{\"configs\":[\"default\",\"ss03\"],")
-                let AfterMade { summary: held, .. } = made
-                let head = "{\"format\":\"ams-after-tables/1\",\"phases\":[],\"summary\":$summary"
-                let plain: Result<AfterMade, AfterRefusal> = .Ok(AfterMade { summary: held, ships_every_set: false })
-                assert after_answer([], plain) == "$head}\n"
-                if move plain is .Ok(again) { assert after_answer([], .Ok(AfterMade { summary: again.summary, ships_every_set: true })) == "$head,\"ships\":\"every-set\"}\n" }
+                assert summary.starts_with("{\"rules\":")
+                let AfterMade { summary: held } = made
+                assert after_answer([], .Ok(AfterMade { summary: held })) == "{\"format\":\"ams-after-tables/2\",\"phases\":[],\"summary\":$summary}\n"
             },
         }
     }
@@ -337,8 +334,8 @@ test "the answer is one line of its form" {
         AfterPhase { name: "font_intent", took: 0, peaks: RunPeaks { resident: .None, footprint: .Some(7) } },
     ]
     let issues: Vec<ams_kernel.KernIssue> = [ams_kernel.KernIssue { code: "E-KERN-UNMATCHED", message: "one" }, ams_kernel.KernIssue { code: "E-KERN-NARROWER", message: "two" }]
-    assert after_answer(phases, .Err(kern_refusal(move issues))) == "{\"format\":\"ams-after-tables/1\",\"phases\":[{\"name\":\"glyph_chain\",\"seconds\":1.5,\"resident\":300,\"footprint\":null},{\"name\":\"font_intent\",\"seconds\":0,\"resident\":null,\"footprint\":7}],\"refused\":{\"class\":\"KernError\",\"message\":\"E-KERN-UNMATCHED: one\\nE-KERN-NARROWER: two\",\"issues\":[[\"E-KERN-UNMATCHED\",\"one\"],[\"E-KERN-NARROWER\",\"two\"]]}}\n"
-    assert after_answer([], .Err(after_refusal("EmitError", "a \"quoted\" message"))) == "{\"format\":\"ams-after-tables/1\",\"phases\":[],\"refused\":{\"class\":\"EmitError\",\"message\":\"a \\\"quoted\\\" message\"}}\n"
+    assert after_answer(phases, .Err(kern_refusal(move issues))) == "{\"format\":\"ams-after-tables/2\",\"phases\":[{\"name\":\"glyph_chain\",\"seconds\":1.5,\"resident\":300,\"footprint\":null},{\"name\":\"font_intent\",\"seconds\":0,\"resident\":null,\"footprint\":7}],\"refused\":{\"class\":\"KernError\",\"message\":\"E-KERN-UNMATCHED: one\\nE-KERN-NARROWER: two\",\"issues\":[[\"E-KERN-UNMATCHED\",\"one\"],[\"E-KERN-NARROWER\",\"two\"]]}}\n"
+    assert after_answer([], .Err(after_refusal("EmitError", "a \"quoted\" message"))) == "{\"format\":\"ams-after-tables/2\",\"phases\":[],\"refused\":{\"class\":\"EmitError\",\"message\":\"a \\\"quoted\\\" message\"}}\n"
 }
 
 test "a length is written in seconds with the fewest digits and no exponent" {

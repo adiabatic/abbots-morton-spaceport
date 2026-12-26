@@ -1,14 +1,14 @@
 """The accepted build that the review corpus's table-diff mode compares an edit against: a directory named for its content under `var/keep/review-snapshot/`, holding one build's tables, rule certificates, windows rows, Regular font and kern table, which the `current` file beside it names. The sweep binary takes, checks and installs one (`ams-sweep snapshot-take`, `snapshot-load` and `snapshot-install`, run through `engine/review/snapshot_exec.py`), and the head of `engine/sweep-blood/snapshot.blood` specifies the snapshot format and each step; `take`, `load` and `install` here write the request, run the binary and return what it answered. `load` refuses a snapshot in a format other than `SNAPSHOT_FORMAT`, or with a file that is not the one its `snapshot.json` records.
 
-A snapshot directory holds, for each configuration it covers (`TAKEN_CONFIGS`: the settled configurations, `SETTLED_CONFIGS`, and the table for every combination of the stylistic sets, `EVERY_SET`; a take refuses a build without one of them):
+A snapshot directory holds the build's one table, `every-set` (`table.TABLE`), which settles a text under every combination of the stylistic sets:
 
-- `settlement-<config>.tsv.gz` and `joins-<config>.tsv.gz`, the build's two tables, gzipped;
-- `certificates-<config>.ndjson.gz`, one line per settlement rule in rule order, `{"rule": i, "text": [code points], "under": null}`: the text of the certificate the kernel wrote beside the rule in the configuration's windows head, spelled out over the spec the build was loaded from, as the witness stage spells it (`witness._token_text`). A guard rule's certificate settles under another configuration, which `under` names;
-- under `windows/` (`WINDOWS_DIR`), the configuration's windows output as the build left it: its head, its head file and every part the head lists, under their own names, so `table.materialized_windows` reads the directory as it reads a build's. The accept's window diff streams them against a new build's. Each file is a hard link to the build's when the two directories share a file system, which costs no space until a later build folds its segments into a new base, and a copy otherwise; a build replaces a part by renaming a new file into place and never writes one in place, so a link keeps the bytes it was taken with.
+- `settlement-every-set.tsv.gz` and `joins-every-set.tsv.gz`, the table's two files as the build wrote them, gzipped, the join table with its `under` column;
+- `certificates-every-set.ndjson.gz`, one line per settlement rule in rule order, `{"rule": i, "text": [code points]}`: the text of the certificate the kernel wrote beside the rule in the table's windows head, spelled out over the spec the build was loaded from, as the witness stage spells it (`witness._token_text`), or null for a certificate with no tokens;
+- under `windows/` (`WINDOWS_DIR`), the table's windows output as the build left it: its head, its head file and every part the head lists, under their own names, so `table.materialized_windows` reads the directory as it reads a build's. The accept's window diff streams them against a new build's. Each file is a hard link to the build's when the two directories share a file system, which costs no space until a later build folds its segments into a new base, and a copy otherwise; a build replaces a part by renaming a new file into place and never writes one in place, so a link keeps the bytes it was taken with.
 
-and once: `Senior-Regular.otf`, the Regular font the tables shipped in, `kern.tsv.gz`, the build's kern table, and `snapshot.json`. That record holds the format, the digest, when the snapshot was taken (`taken_at`), the version of the Python whose checkout took it (`python`, `platform.python_version()`), the tables' stamp (the `inputs` stamp every configuration's windows head records), the configurations, the directory it was taken from, the sha256 and length of each file's content, a gzipped file's unpacked bytes and any other file's own, and each configuration's windows (`windows`): the `table_digest` stamp its head records, the kernel's digest of the table's rows, rules and join rows (`table.table_digest`). No packed byte is recorded, since two packers pack the same bytes differently: the binary packs with a deflate encoder of its own (`engine/sweep-blood/deflate.blood`), and the snapshots under the home that Python's zlib packed read as the binary's own. The windows rows are gigabytes unpacked, so `load` checks them by their head instead of hashing them.
+and once: `Senior-Regular.otf`, the Regular font the tables shipped in, `kern.tsv.gz`, the build's kern table, and `snapshot.json`. That record holds the format, the digest, when the snapshot was taken (`taken_at`), the version of the Python whose checkout took it (`python`, `platform.python_version()`), the tables' stamp (the `inputs` stamp the windows head records), the directory it was taken from, the sha256 and length of each file's content, a gzipped file's unpacked bytes and any other file's own, and the table's windows (`windows`, keyed by the table's name): the `table_digest` stamp its head records, the kernel's digest of the table's rules, window rows and join rows with their masks and of its head's combinations, the settlement sets and every mask beside them (`table.table_digest`). No packed byte is recorded, since two packers pack the same bytes differently: the binary packs with a deflate encoder of its own (`engine/sweep-blood/deflate.blood`), and the snapshots under the home that Python's zlib packed read as the binary's own. The windows rows are gigabytes unpacked, so `load` checks them by their head instead of hashing them.
 
-The digest is the sha256 of the format, the tables' stamp, the configurations, each file's content sha256 and each configuration's windows `table_digest`, written as canonical JSON. It leaves out when the snapshot was taken, where from and under which Python, so the same build taken again, in this checkout, in a tree exported from a commit, or on a machine whose Python links another zlib, gives the same digest, and its first `DIGEST_NAME_LENGTH` hex digits name the directory. The build itself is not the same under every Python: the tables' stamp hashes the pipeline's code as the running Python's AST dump (`fingerprint._projected_python`), whose text differs between minor versions, so a build under another minor version gives another stamp, and so another digest, from the same files. `.python-version` pins the minor version every checkout and exported tree runs, and the recorded `python` lets a remake that misses say which Python took the snapshot. `take` keeps the snapshot it writes and, when `current` named a snapshot that is there, that one, and deletes every other snapshot directory under the home; `install` does the same for a snapshot taken elsewhere, which the remake (`engine/review/accept.py`) takes in an exported tree, and `make_current` for one the home already holds, all three in the binary, the one place a snapshot directory is deleted.
+The digest is the sha256 of the format, the tables' stamp, each file's content sha256 and the windows `table_digest`, written as canonical JSON. It leaves out when the snapshot was taken, where from and under which Python, so the same build taken again, in this checkout, in a tree exported from a commit, or on a machine whose Python links another zlib, gives the same digest, and its first `DIGEST_NAME_LENGTH` hex digits name the directory. The build itself is not the same under every Python: the tables' stamp hashes the pipeline's code as the running Python's AST dump (`fingerprint._projected_python`), whose text differs between minor versions, so a build under another minor version gives another stamp, and so another digest, from the same files. `.python-version` pins the minor version every checkout and exported tree runs, and the recorded `python` lets a remake that misses say which Python took the snapshot. `take` keeps the snapshot it writes and, when `current` named a snapshot that is there, that one, and deletes every other snapshot directory under the home; `install` does the same for a snapshot taken elsewhere, which the remake (`engine/review/accept.py`) takes in an exported tree, and `make_current` for one the home already holds, all three in the binary, the one place a snapshot directory is deleted.
 
 The `current` file names the current snapshot by its directory's name. Python reads it here (`read_current`) as the binary reads it before a take or an install (`current_snapshot` in `snapshot.blood`), and the two are held to one table of cases (`engine/sweep-blood/fixtures/current-cases.json`): a missing file means no snapshot is current; a snapshot directory's name, twelve lowercase hex digits with spaces, tabs and line ends around it allowed, names the current snapshot when that directory holds a record and is dangling when it does not, the snapshot it named being gone; and anything else, a file that does not read, is not UTF-8 or holds no such name, is refused with one message naming the file and what mends it, pointing it at a snapshot directory or deleting it, and nothing is deleted on its word. A take or an install deletes older snapshot directories only over a `current` that names a snapshot that is there (`Current.prunes`); with `current` missing or dangling it deletes none, since nothing says what a lost name kept, so deleting a `current` as its refusal says loses no snapshot, and the next take or install over a `current` that names a snapshot prunes as usual, so the home does not grow without bound.
 
@@ -31,7 +31,7 @@ import re
 import subprocess
 import sys
 import tempfile
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
 from pathlib import Path
@@ -46,7 +46,7 @@ DEFAULT_HOME = REPO_ROOT / "var" / "keep" / "review-snapshot"
 POINTER_RELATIVE = "engine/review-snapshot.json"
 POINTER_PATH = REPO_ROOT / POINTER_RELATIVE
 
-SNAPSHOT_FORMAT = "ams-review-snapshot/7"
+SNAPSHOT_FORMAT = "ams-review-snapshot/8"
 POINTER_FORMAT = "ams-review-snapshot-pointer/1"
 RECORD_NAME = "snapshot.json"
 # A one-line file beside the snapshot directories naming the current one; a plain file, written by rename, so a reader never sees half a name and the home copies or archives as ordinary files.
@@ -56,12 +56,6 @@ KERN_NAME = "kern.tsv.gz"
 WINDOWS_DIR = "windows"
 DIGEST_NAME_LENGTH = 12
 _SNAPSHOT_DIR = re.compile(rf"[0-9a-f]{{{DIGEST_NAME_LENGTH}}}")
-# Restates `conform.SETTLEMENT_CONFIGS`, the configurations the build settles and writes tables for, because importing conform would pull the conformance sweep into the corpus build's import closure; `engine/test_review_snapshot.py` ties the two. Every snapshot `take` writes covers them, and the corpus covers them (`check_manifest` in `engine/sweep-blood/review_check.blood`).
-SETTLED_CONFIGS = ("default", "ss03", "ss04", "ss05", "ss03+ss05", "ss07")
-# Restates `every_set.TABLE`, the table that settles a text under every combination of the stylistic sets and is no configuration, for the same reason; the same test ties the two.
-EVERY_SET = "every-set"
-# What a take covers, and what a whole build makes (`every_set.tables`).
-TAKEN_CONFIGS = (*SETTLED_CONFIGS, EVERY_SET)
 
 
 class SnapshotError(ValueError):
@@ -92,12 +86,8 @@ class Snapshot:
         return self.record.get("tables_stamp")
 
     @property
-    def configs(self) -> tuple[str, ...]:
-        return tuple(self.record.get("configs") or ())
-
-    @property
     def windows(self) -> Path:
-        """The directory holding every configuration's windows output, which `table.materialized_windows` reads as it reads a build's."""
+        """The directory holding the table's windows output, which `table.materialized_windows` reads as it reads a build's."""
         return self.directory / WINDOWS_DIR
 
 
@@ -118,7 +108,7 @@ def _installed(stdout: bytes, command: str, format_: str) -> Snapshot:
 
 
 def load(directory: Path, *, build: bool = True) -> Snapshot:
-    """Check the snapshot in `directory` in the binary (`ams-sweep snapshot-load`): the record is in `SNAPSHOT_FORMAT`, every file it names is there and its content has the sha256 and length recorded, every configuration it lists has its three files and windows rows whose head records the `table_digest` and tables' stamp the record does, the font and the kern table are there, and the digest is the record's own. Raises `SnapshotError` naming what is wrong. With `build` unset the binary is not built, and must be current already (`snapshot_exec.run`), for a caller that must build nothing."""
+    """Check the snapshot in `directory` in the binary (`ams-sweep snapshot-load`): the record is in `SNAPSHOT_FORMAT`, every file it names is there and its content has the sha256 and length recorded, the table has its three files and windows rows whose head records the `table_digest` and tables' stamp the record does, the font and the kern table are there, and the digest is the record's own. Raises `SnapshotError` naming what is wrong. With `build` unset the binary is not built, and must be current already (`snapshot_exec.run`), for a caller that must build nothing."""
     directory = Path(directory)
     try:
         ran = snapshot_exec.run(["snapshot-load", str(directory)], None, lifeline=False, build=build)
@@ -188,7 +178,7 @@ def take(
     spec=None,
     repo_root: Path = REPO_ROOT,
 ) -> Snapshot:
-    """Take a snapshot of the build in `tables_dir` into `home` in the binary (`ams-sweep snapshot-take`, with a lifeline) and make it the current one. Every configuration in `TAKEN_CONFIGS` must have its settlement and join tables and a windows head that reads, every head must carry the same tables' stamp, each head's rules must be the settlement table's rules, input for input, and every part of its windows rows must be the one its head records; `Senior-Regular.otf` and `kern.tsv` must be there, and `current` under `home`, when there is one, must name a snapshot directory there. A refusal raises `SnapshotError` and leaves `home` as it was. `spec` spells the certificates out and defaults to the spec of the store under `repo_root` (`snapshot_exec.write_spec`), which must be the one the build was loaded from; one that does not load is a refusal.
+    """Take a snapshot of the build in `tables_dir` into `home` in the binary (`ams-sweep snapshot-take`, with a lifeline) and make it the current one. The table must have its settlement and join files and a windows head that reads, the head's rules must be the settlement table's rules, input for input, and every part of its windows rows must be the one its head records; `Senior-Regular.otf` and `kern.tsv` must be there, and `current` under `home`, when there is one, must name a snapshot directory there. A refusal raises `SnapshotError` and leaves `home` as it was. `spec` spells the certificates out and defaults to the spec of the store under `repo_root` (`snapshot_exec.write_spec`), which must be the one the build was loaded from; one that does not load is a refusal.
 
     The files are written into a staging directory under `home` and renamed into place under the digest's first `DIGEST_NAME_LENGTH` hex digits, so a reader never sees a half-written snapshot; a directory already holding that digest is left as it is. `current` is then pointed at it, and, when `current` named a snapshot that is there, every other snapshot directory but that one is deleted (`Current.prunes`). Two takes into one home at once are kept apart by their staging directories, but two of one build can still refuse one of them, its rename meeting the other's directory: the accept's pass and store locks, not the take, rule that out.
     """
@@ -201,7 +191,6 @@ def take(
                 "tables": str(tables_dir),
                 "home": str(home),
                 "spec": str(spec_path),
-                "configs": list(TAKEN_CONFIGS),
                 "source": _relative(tables_dir, repo_root),
                 "python": platform.python_version(),
             }
@@ -347,16 +336,13 @@ def reading(tables_dir: Path) -> AbstractContextManager[None]:
     return build_lock.reading(tables_dir)
 
 
-def tables_stamp(tables_dir: Path, configs: Sequence[str] = TAKEN_CONFIGS) -> str | None:
-    """The tables' stamp of the build in `tables_dir`: the `inputs` stamp the windows head of each of `configs` records, or None when a head or the head file it records does not read (`table.read_head_line`), as after a table build that stopped once its kernel had started, when two disagree, or when it is the stamp of sources no fingerprint names (`table.UNNAMED_INPUTS`). The table-diff manifest copies it as its `tables` component, and the accept compares it with the corpus's."""
-    stamps: set[object] = set()
-    for config in configs:
-        try:
-            head, _line = table.read_head_line(Path(tables_dir), config)
-        except OSError, ValueError:
-            return None
-        stamps.add(head.stamps.get(table.INPUTS_STAMP))
-    found = stamps.pop() if len(stamps) == 1 else None
+def tables_stamp(tables_dir: Path) -> str | None:
+    """The tables' stamp of the build in `tables_dir`: the `inputs` stamp the table's windows head records, or None when the head or the head file it records does not read (`table.read_head_line`), as after a table build that stopped once its kernel had started, or when it is the stamp of sources no fingerprint names (`table.UNNAMED_INPUTS`). The table-diff manifest copies it as its `tables` component, and the accept compares it with the corpus's."""
+    try:
+        head, _line = table.read_head_line(Path(tables_dir))
+    except OSError, ValueError:
+        return None
+    found = head.stamps.get(table.INPUTS_STAMP)
     return found if isinstance(found, str) and found != table.UNNAMED_INPUTS else None
 
 
@@ -372,7 +358,6 @@ def describe(snapshot: Snapshot) -> Iterator[str]:
     yield f"  digest     {snapshot.digest}"
     yield f"  taken_at   {snapshot.taken_at}"
     yield f"  python     {snapshot.python}"
-    yield f"  configs    {', '.join(snapshot.configs)}"
     yield f"  tables     {snapshot.tables_stamp}"
 
 

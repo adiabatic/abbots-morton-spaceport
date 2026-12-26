@@ -16,8 +16,10 @@ from typing import Any
 import pytest
 
 from engine.pipeline import kernel_exec
+from engine.pipeline.table import TABLE
 from engine.tools import console
 
+# The combinations the replays name, and the configurations built alone.
 CONFIGS = ("default", "ss03")
 FAMILIES = ("settlement", "joins", "windows")
 BOTH = "--configs=default,ss03"
@@ -234,12 +236,12 @@ def spec(tmp_path_factory) -> Path:
 
 
 def _build(spec: Path, out: Path, *more: object) -> bytes:
-    return _clean("build-tables", spec, out, BOTH, INPUTS, *more)
+    return _clean("build-tables", spec, out, INPUTS, *more)
 
 
 @pytest.fixture(scope="module")
 def tables(spec, tmp_path_factory) -> Path:
-    """The mini spec's tables for both configurations, which no test changes."""
+    """The mini spec's table, which no test changes."""
     out = tmp_path_factory.mktemp("cli-tables") / "tables"
     _build(spec, out)
     return out
@@ -247,7 +249,7 @@ def tables(spec, tmp_path_factory) -> Path:
 
 @pytest.fixture(scope="module")
 def answers(spec, tables, tmp_path_factory) -> bytes:
-    """The answer lines of the build that made `tables`."""
+    """The answer line of the build that made `tables`."""
     return _build(spec, tmp_path_factory.mktemp("cli-again") / "tables")
 
 
@@ -255,18 +257,36 @@ def _files(out: Path) -> dict[str, bytes]:
     return {path.name: path.read_bytes() for path in sorted(out.iterdir())}
 
 
-def _table_answers(stdout: bytes) -> list[dict[str, Any]]:
-    lines = [json.loads(line) for line in stdout.splitlines()]
-    assert all(list(line) == ["config", "digest", "windows_bytes"] for line in lines)
-    return lines
+def _table_answer(stdout: bytes) -> dict[str, Any]:
+    (line,) = (json.loads(line) for line in stdout.splitlines())
+    assert list(line) == ["digest", "windows_bytes"]
+    return line
+
+
+def _head(tables: Path) -> dict[str, Any]:
+    """The windows head of the table under `tables`."""
+    return json.loads((tables / f"windows-{TABLE}.tsv").read_text().partition("\n")[0].partition("\t")[2])
+
+
+def _sets(tables: Path) -> list[str]:
+    """The settlement sets of the table under `tables`, in bit order, from its join table's first line."""
+    first = (tables / f"joins-{TABLE}.tsv").read_text().partition("\n")[0]
+    listed = first.partition(", sets ")[2]
+    return listed.split(",") if listed else []
+
+
+def _default_rule_line(tables: Path) -> int:
+    """The line of the settlement table under `tables` that holds the first rule `default`'s texts reach, which the head's `combinations.rules` masks say."""
+    masks = _head(tables)["combinations"]["rules"]
+    return 2 + next(at for at, mask in enumerate(masks) if mask & 1)
 
 
 def _edited(tables: Path, out: Path, edit) -> Path:
-    """A copy of `tables` whose `default` settlement table is what `edit` makes of its text."""
+    """A copy of `tables` whose settlement table is what `edit` makes of its text."""
     out.mkdir()
     for name, data in _files(tables).items():
         (out / name).write_bytes(data)
-    path = out / "settlement-default.tsv"
+    path = out / f"settlement-{TABLE}.tsv"
     path.write_text(edit(path.read_text()))
     return out
 
@@ -287,87 +307,87 @@ class TestTheTableBuild:
         ids=" ".join,
     )
     def test_no_width_and_no_ceiling_moves_a_byte(self, spec, tables, answers, tmp_path, flags):
-        """Every flag that says how a build runs, and not what it builds, leaves the files and the answer lines alone."""
+        """Every flag that says how a build runs, and not what it builds, leaves the files and the answer line alone."""
         assert _build(spec, tmp_path / "out", *flags) == answers
         assert _files(tmp_path / "out") == _files(tables)
 
-    def test_the_table_for_every_set_is_built_beside_the_others_and_moves_none_of_their_bytes(
-        self, spec, tables, answers, tmp_path
+    def test_the_files_and_the_answer_line_of_a_build(self, tables, answers):
+        line = _table_answer(answers)
+        assert sorted(_files(tables)) == sorted(f"{kind}-{TABLE}.tsv" for kind in FAMILIES)
+        windows = (tables / f"windows-{TABLE}.tsv").read_bytes()
+        assert line["windows_bytes"] == len(windows)
+        head, columns = windows.decode().splitlines()[:2]
+        assert head.startswith("# ams-windows/4\t") and '"inputs":"cli-stamp"' in head
+        assert columns == "input\tleft\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome"
+        assert "ss03" in _sets(tables)
+        joins = (tables / f"joins-{TABLE}.tsv").read_text().splitlines()
+        assert joins[0] == f"# join table, config {TABLE}, sets {','.join(_sets(tables))}"
+        assert joins[1] == "left\tright\tjunction\textension\tunder"
+        assert (
+            (tables / f"settlement-{TABLE}.tsv")
+            .read_text()
+            .startswith(f"# settlement table, config {TABLE}\n")
+        )
+
+    def test_a_configuration_built_alone_is_the_view_of_the_table_under_its_combination(
+        self, spec, tables, tmp_path
     ):
-        """One table more, the same at any width and under small ceilings, whose rules answer every text of each configuration."""
+        """`--alone=` builds each configuration's own table, the same at any width and under small ceilings, and answers a line for each in the order named. Each one's join rows are the rows of the table whose `under` holds its combination's bit, in the same order."""
         found = []
         for name, flags in (
             ("one", ("--threads=1",)),
             ("many", ("--threads=8",)),
             ("small", (*SMALL_CEILINGS, SMALL_TRACE_CEILING, "--threads=2")),
         ):
-            lines = _build(spec, tmp_path / name, "--every-set", *flags)
+            lines = _build(spec, tmp_path / name, f"--alone={','.join(CONFIGS)}", *flags)
             found.append((lines, _files(tmp_path / name)))
         assert found[1] == found[0] and found[2] == found[0]
         lines, files = found[0]
-        assert lines.startswith(answers) and json.loads(lines[len(answers) :])["config"] == "every-set"
-        assert files == _files(tables) | {name: files[name] for name in files if "every-set" in name}
-        replay = ("replay-strings", spec, tmp_path / "one", BOTH, "--max-length=4")
-        assert _clean(*replay, "--rules=every-set").count(b"\n") == len(CONFIGS)
-
-    def test_the_files_and_the_answer_lines_of_a_build(self, tables, answers):
-        lines = _table_answers(answers)
-        assert [line["config"] for line in lines] == list(CONFIGS)
-        assert sorted(_files(tables)) == sorted(
-            f"{kind}-{token}.tsv" for kind in FAMILIES for token in CONFIGS
-        )
-        for line in lines:
-            token = line["config"]
-            windows = (tables / f"windows-{token}.tsv").read_bytes()
-            assert line["windows_bytes"] == len(windows)
-            head, columns = windows.decode().splitlines()[:2]
-            assert head.startswith("# ams-windows/3\t") and '"inputs":"cli-stamp"' in head
-            assert columns == "input\tleft\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome"
-            for kind, word in (("settlement", "settlement"), ("joins", "join")):
-                text = (tables / f"{kind}-{token}.tsv").read_text()
-                assert text.startswith(f"# {word} table, config {token}\n")
+        answered = [json.loads(line) for line in lines.splitlines()]
+        assert [list(line) for line in answered] == [["config", "digest", "windows_bytes"]] * len(CONFIGS)
+        assert [line["config"] for line in answered] == list(CONFIGS)
+        assert sorted(files) == sorted(f"{kind}-{token}.tsv" for kind in FAMILIES for token in CONFIGS)
+        sets = _sets(tables)
+        rows = [row.split("\t") for row in (tables / f"joins-{TABLE}.tsv").read_text().splitlines()[2:]]
+        for token in CONFIGS:
+            bit = 1 << sum(1 << sets.index(name) for name in token.split("+") if token != "default")
+            alone = files[f"joins-{token}.tsv"].decode().splitlines()
+            assert alone[0] == f"# join table, config {token}, sets "
+            assert [row.split("\t") for row in alone[2:]] == [
+                [*row[:4], "1"] for row in rows if int(row[4], 16) & bit
+            ]
 
     def test_small_ceilings_clear_the_memos_and_the_default_ones_never_fill(self, spec, tmp_path):
         """The memos pass their ceilings in the builds the test above compares, so that comparison is not of builds that never cleared one."""
 
-        def stats(name: str, *flags: str) -> dict[str, dict[str, int]]:
-            done = _run("build-tables", spec, tmp_path / name, BOTH, INPUTS, "--cache-stats", *flags)
+        def stats(name: str, *flags: str) -> dict[str, int]:
+            done = _run("build-tables", spec, tmp_path / name, INPUTS, "--cache-stats", *flags)
             assert done.returncode == 0, done.stderr
             lines = done.stderr.decode().splitlines()
-            out = {}
-            for token in CONFIGS:
-                (line,) = (line for line in lines if line.startswith(f"[c] {token} memo_clears "))
-                out[token] = {
-                    key: int(count) for key, count in (pair.split("=") for pair in line.split()[3:])
-                }
-            return out
+            (line,) = (line for line in lines if line.startswith(f"[c] {TABLE} memo_clears "))
+            return {key: int(count) for key, count in (pair.split("=") for pair in line.split()[3:])}
 
-        for counts in stats("plain").values():
-            assert counts == {"prospect": 0, "candidates": 0, "trace": 0}
-        for counts in stats("small", *SMALL_CEILINGS).values():
-            assert counts["prospect"] > 0 and counts["candidates"] > 0
-        for counts in stats("trace", SMALL_TRACE_CEILING).values():
-            assert counts["trace"] > 0
+        assert stats("plain") == {"prospect": 0, "candidates": 0, "trace": 0}
+        counts = stats("small", *SMALL_CEILINGS)
+        assert counts["prospect"] > 0 and counts["candidates"] > 0
+        assert stats("trace", SMALL_TRACE_CEILING)["trace"] > 0
 
     def test_a_timed_build_names_its_phases_in_order(self, spec, answers, tmp_path):
-        done = _run("build-tables", spec, tmp_path / "out", BOTH, INPUTS, "--threads=2", "--timings")
+        done = _run("build-tables", spec, tmp_path / "out", INPUTS, "--threads=2", "--timings")
         assert (done.returncode, done.stdout) == (0, answers)
-        folds = ("enumerate", "fold.prefixes", "fold.exchange", "fold.partition", "fold.windows", "fold")
-        assert _phases(done.stderr) == [
-            "spec_parse",
-            *(f"{phase}[{token}]" for token in CONFIGS for phase in folds),
-            "tables_total",
-        ]
+        phases = _phases(done.stderr)
+        assert phases[0] == "spec_parse" and phases[-1] == "tables_total"
+        assert phases[1] == f"enumerate[{TABLE}]"
+        assert all(phase.endswith(f"[{TABLE}]") for phase in phases[1:-1])
 
     def test_a_build_over_previous_rows_writes_the_rows_that_differ(self, spec, tables, answers, tmp_path):
-        head, _columns, *rows = (tables / "windows-ss03.tsv").read_text().splitlines()
-        digests = [line["digest"] for line in _table_answers(answers)]
+        head, _columns, *rows = (tables / f"windows-{TABLE}.tsv").read_text().splitlines()
+        digest = _table_answer(answers)["digest"]
 
         def built(kept: Sequence[str], count: int) -> CompletedProcess:
             previous = tmp_path / "previous.tsv"
             previous.write_text("".join(f"{row}\n" for row in kept))
-            flag = f"--previous=ss03={previous}:{count}"
-            return _run("build-tables", spec, tmp_path / "merged", BOTH, INPUTS, flag)
+            return _run("build-tables", spec, tmp_path / "merged", INPUTS, f"--previous={previous}:{count}")
 
         for kept, wanted in (
             (rows[:1] + rows[2:], f"{head}\n+\t{rows[1]}\n"),
@@ -375,39 +395,36 @@ class TestTheTableBuild:
         ):
             done = built(kept, len(kept))
             assert (done.returncode, done.stderr) == (0, b"")
-            lines = _table_answers(done.stdout)
-            assert [line["digest"] for line in lines] == digests
-            assert (tmp_path / "merged/windows-ss03.tsv").read_text() == wanted
-            assert lines[1]["windows_bytes"] == len(wanted.encode())
-            assert (tmp_path / "merged/windows-default.tsv").read_bytes() == (
-                tables / "windows-default.tsv"
-            ).read_bytes()
-        _failed(built(rows, len(rows) + 1), "ss03", "previous.tsv", str(len(rows)), str(len(rows) + 1))
+            line = _table_answer(done.stdout)
+            assert line["digest"] == digest
+            assert (tmp_path / f"merged/windows-{TABLE}.tsv").read_text() == wanted
+            assert line["windows_bytes"] == len(wanted.encode())
+        _failed(built(rows, len(rows) + 1), "previous.tsv", str(len(rows)), str(len(rows) + 1))
 
     def test_a_window_file_goes_where_windows_names_it(self, spec, tables, answers, tmp_path):
-        payload = (tables / "windows-ss03.tsv").read_bytes()
+        payload = (tables / f"windows-{TABLE}.tsv").read_bytes()
         named = tmp_path / "elsewhere.tsv"
-        assert _build(spec, tmp_path / "moved", f"--windows=ss03={named}") == answers
+        assert _build(spec, tmp_path / "moved", f"--windows={named}") == answers
         assert named.read_bytes() == payload
         assert sorted(_files(tmp_path / "moved")) == [
-            name for name in sorted(_files(tables)) if name != "windows-ss03.tsv"
+            name for name in sorted(_files(tables)) if name != f"windows-{TABLE}.tsv"
         ]
         # The path may be a pipe the child holds, as `kernel_exec` hands one.
-        piped = _run("build-tables", spec, tmp_path / "piped", BOTH, INPUTS, "--windows=ss03=/dev/fd/2")
+        piped = _run("build-tables", spec, tmp_path / "piped", INPUTS, "--windows=/dev/fd/2")
         assert (piped.returncode, piped.stdout, piped.stderr) == (0, answers, payload)
-        assert not (tmp_path / "piped/windows-ss03.tsv").exists()
+        assert not (tmp_path / f"piped/windows-{TABLE}.tsv").exists()
         head, _columns, *rows = payload.decode().splitlines()
         previous = tmp_path / "previous.tsv"
         previous.write_text("".join(f"{row}\n" for row in rows[:1] + rows[2:]))
-        flags = (f"--previous=ss03={previous}:{len(rows) - 1}", "--windows=ss03=/dev/fd/2")
-        done = _run("build-tables", spec, tmp_path / "piped", BOTH, INPUTS, *flags)
+        flags = (f"--previous={previous}:{len(rows) - 1}", "--windows=/dev/fd/2")
+        done = _run("build-tables", spec, tmp_path / "piped", INPUTS, *flags)
         assert done.returncode == 0 and done.stderr.decode() == f"{head}\n+\t{rows[1]}\n"
-        assert _table_answers(done.stdout)[1]["windows_bytes"] == len(done.stderr)
+        assert _table_answer(done.stdout)["windows_bytes"] == len(done.stderr)
 
     def test_a_second_build_leaves_its_unchanged_tables_in_place(self, spec, tmp_path):
         out = tmp_path / "tables"
         _build(spec, out)
-        kept = [out / f"{kind}-{token}.tsv" for kind in ("settlement", "joins") for token in CONFIGS]
+        kept = [out / f"{kind}-{TABLE}.tsv" for kind in ("settlement", "joins")]
         for path in kept:
             os.utime(path, ns=(1_000_000_000, 1_000_000_000))
 
@@ -418,31 +435,27 @@ class TestTheTableBuild:
         _build(spec, out)
         assert identities() == first
         # A table path linked to another file is written through, as the cycle's `/dev/null` links are.
-        linked = out / "joins-ss03.tsv"
+        linked = out / f"joins-{TABLE}.tsv"
         linked.unlink()
         linked.symlink_to("/dev/null")
         _build(spec, out)
         assert linked.is_symlink()
 
-    def test_a_table_that_cannot_be_written_fails_the_run_naming_the_earliest_configuration(
-        self, spec, tmp_path
-    ):
-        for token in CONFIGS:
-            (tmp_path / f"out/settlement-{token}.tsv").mkdir(parents=True)
-        done = _run("build-tables", spec, tmp_path / "out", BOTH, INPUTS, "--threads=2")
-        _failed(done, "settlement-default.tsv")
-        assert b"settlement-ss03.tsv" not in done.stderr
+    def test_a_table_that_cannot_be_written_fails_the_run_naming_it(self, spec, tmp_path):
+        (tmp_path / f"out/settlement-{TABLE}.tsv").mkdir(parents=True)
+        done = _run("build-tables", spec, tmp_path / "out", INPUTS, "--threads=2")
+        _failed(done, f"settlement-{TABLE}.tsv")
 
     def test_a_three_letter_ligatures_table_holds_every_text(self, tmp_path):
         """·Tea after ·Pea is in a ligature except before a ·May that forms the longer one, so its own rows are where it stands after another letter. The replay finds a rule for every window of every text."""
         spec = tmp_path / "spec.json"
         spec.write_text(_three_letter_ligature_dump())
-        _clean("build-tables", spec, tmp_path / "out", "--configs=default", INPUTS, "--threads=1")
+        _clean("build-tables", spec, tmp_path / "out", INPUTS, "--threads=1")
         (line,) = _clean(
             "replay-strings", spec, tmp_path / "out", "--configs=default", "--max-length=6"
         ).splitlines()
         assert json.loads(line)["texts"] > 0
-        settlement = (tmp_path / "out/settlement-default.tsv").read_text()
+        settlement = (tmp_path / f"out/settlement-{TABLE}.tsv").read_text()
         assert any(row.startswith("qsTea\t") for row in settlement.splitlines())
 
 
@@ -463,27 +476,27 @@ class TestTheStatuses:
             "guard-sweep SPEC --config=default --config=ss03",
             "guard-sweep SPEC --features=ss03",
             "guard-sweep SPEC --no-such-flag",
-            "build-tables SPEC OUT --inputs=s --configs=+ss03",
-            "build-tables SPEC OUT --inputs=s --configs=ss03++ss05",
-            "build-tables SPEC OUT --inputs=s --configs=ss03+",
-            "build-tables SPEC OUT --configs=default",
-            "build-tables SPEC OUT --configs=default --inputs=",
-            "build-tables SPEC OUT --inputs=stamp",
-            "build-tables SPEC OUT --configs=default --inputs=a --inputs=b",
-            "build-tables SPEC OUT --configs=default --inputs=a --features=ss03",
+            "build-tables SPEC OUT",
+            "build-tables SPEC OUT --inputs=",
+            "build-tables SPEC OUT --inputs=a --inputs=b",
+            "build-tables SPEC OUT --inputs=a --features=ss03",
             *(
-                f"build-tables SPEC OUT --configs=default,ss03 --inputs=s {flags}"
+                f"build-tables SPEC OUT --inputs=s {flags}"
                 for flags in (
+                    "--configs=default",
+                    "--every-set",
+                    "--alone=",
+                    "--alone=+ss03",
+                    "--alone=ss03++ss05",
+                    "--alone=ss03+",
+                    "--alone=default,default",
+                    "--alone=default --alone=ss03",
                     "--threads=+3",
-                    "--windows=ss05=x",
-                    "--windows=ss03=x --windows=ss03=x",
-                    "--windows=ss03=x --windows=ss03=y",
-                    "--windows=ss03=",
-                    "--windows==x",
-                    "--windows=ss03",
-                    "--previous=ss05=x:1",
-                    "--previous=ss03=x",
-                    "--previous=ss03=x:1 --previous=ss03=x:1",
+                    "--windows=x --windows=x",
+                    "--windows=x --windows=y",
+                    "--windows=",
+                    "--previous=x",
+                    "--previous=x:1 --previous=x:1",
                     "--threads=0",
                     "--no-default-memo-sharing",
                     "--no-verdict-sharing",
@@ -511,7 +524,8 @@ class TestTheStatuses:
                     *SMALL_CEILINGS,
                     SMALL_TRACE_CEILING,
                     "--no-trace-memo-skip",
-                    "--windows=default=x",
+                    "--windows=x",
+                    f"--rules={TABLE}",
                 )
             ),
             *(f"{verb} SPEC" for verb in ("resolve-kern", "kern-inventory", "ligature-outgoing")),
@@ -561,20 +575,23 @@ class TestTheStatuses:
         assert (done.returncode, done.stdout) == (USAGE_ERROR, b"")
 
     def test_a_feature_the_spec_never_mentions_is_a_failed_run_that_names_it(self, spec, tmp_path):
-        _failed(_run("build-tables", spec, tmp_path / "out", "--configs=ss05", INPUTS), "ss05")
+        _failed(_run("build-tables", spec, tmp_path / "out", "--alone=ss05", INPUTS), "ss05")
         _failed(_run("guard-sweep", spec, "--config=ss05"), "ss05")
 
     def test_a_table_at_fault_is_a_finding_and_a_walk_that_cannot_run_is_not(self, spec, tables, tmp_path):
+        """The rule edited is one `default`'s texts reach, so the replay of `default` alone meets it."""
+        at = _default_rule_line(tables)
+
         def wrong(text: str) -> str:
             lines = text.splitlines()
-            fields = lines[2].split("\t")
+            fields = lines[at].split("\t")
             fields[6] = "qsPea.wrong"
-            return "\n".join([*lines[:2], "\t".join(fields), *lines[3:]]) + "\n"
+            return "\n".join([*lines[:at], "\t".join(fields), *lines[at + 1 :]]) + "\n"
 
         def replay(out: Path) -> CompletedProcess:
             return _run("replay-strings", spec, out, "--configs=default", "--max-length=4")
 
-        table = (tables / "settlement-default.tsv").read_text()
+        table = (tables / f"settlement-{TABLE}.tsv").read_text()
         assert replay(tables).returncode == 0
         assert _walk_in_order(tables, tmp_path, table).returncode == 0
         walked = _walk_in_order(tables, tmp_path, wrong(table))
@@ -585,21 +602,21 @@ class TestTheStatuses:
         assert (replayed.returncode, replayed.stdout) == (FINDING, b"")
         assert b"replay disagreement" in replayed.stderr
         assert _walk_in_order(tables, tmp_path, "no table\n\n").returncode == 1
-        (faulty / "settlement-default.tsv").unlink()
-        _failed(replay(faulty), "settlement-default.tsv")
+        (faulty / f"settlement-{TABLE}.tsv").unlink()
+        _failed(replay(faulty), f"settlement-{TABLE}.tsv")
 
 
 def _walk_in_order(tables: Path, scratch: Path, order: str, *more: str) -> CompletedProcess:
-    """The walk of the `default` rows in the order of `order`, a table's text."""
+    """The walk of the table's rows in the order of `order`, a table's text."""
     (scratch / "order.tsv").write_text(order)
     (scratch / "context.tsv").write_text("")
     flags = (
-        f"--table={tables / 'settlement-default.tsv'}",
+        f"--table={tables / f'settlement-{TABLE}.tsv'}",
         f"--order={scratch / 'order.tsv'}",
         f"--order-rules={len(order.splitlines()) - 2}",
         f"--context={scratch / 'context.tsv'}",
     )
-    return _run("replay-emitted", tables / "windows-default.tsv", "--config=default", *flags, *more)
+    return _run("replay-emitted", tables / f"windows-{TABLE}.tsv", *flags, *more)
 
 
 class TestTheSpecVerbs:
@@ -629,15 +646,15 @@ class TestTheSpecVerbs:
             assert _clean("guard-sweep", spec, f"--config={token}").count(b"\n") == whole.count(b"\n")
 
 
-# ·May's labels under `ss03`, each with the label its copy has.
+# ·May's labels, each with the label of a copy.
 MAY_RENAMES: dict[str, str] = {"qsMay": "qsMay.ss03", "qsMay.noentry": "qsMay.ss03.noentry"}
 
 
 class TestTheShippedOrderWalk:
     @pytest.fixture
     def walk(self, tables, tmp_path):
-        """The `ss03` table's own rules in its own order, written in the labels of ·May's `ss03` copy, and the walk of a payload against them with some flags changed."""
-        table = tables / "settlement-ss03.tsv"
+        """The table's own rules in its own order, written in the labels of a copy of ·May, and the walk of a payload against them with some flags changed."""
+        table = tables / f"settlement-{TABLE}.tsv"
         order = table.read_text().splitlines()
         for at in range(2, len(order)):
             fields = order[at].split("\t")
@@ -651,7 +668,6 @@ class TestTheShippedOrderWalk:
             "".join(f"rename\t{raw}\t{copy}\n" for raw, copy in MAY_RENAMES.items())
         )
         given = {
-            "config": "ss03",
             "table": table,
             "order": tmp_path / "order.tsv",
             "order-rules": len(order) - 2,
@@ -668,17 +684,22 @@ class TestTheShippedOrderWalk:
     def test_a_tables_own_order_answers_its_rows_from_a_file_from_stdin_and_in_parts(
         self, tables, tmp_path, walk
     ):
-        windows = tables / "windows-ss03.tsv"
+        windows = tables / f"windows-{TABLE}.tsv"
         lines = windows.read_text().splitlines()
         done = walk(windows)
         assert (done.returncode, done.stderr) == (0, b"")
         answer = json.loads(done.stdout)
-        assert list(answer) == ["config", "rows", "checked_per_member", "open_rows", "continued"]
-        assert (answer["config"], answer["rows"]) == ("ss03", len(lines) - 2)
+        assert list(answer) == ["rows", "checked_per_member", "open_rows", "continued"]
+        assert answer["rows"] == len(lines) - 2
         assert (answer["checked_per_member"], answer["continued"]) == (0, 0) and answer["open_rows"] > 0
         piped = walk("-", "--timings", stdin=windows.read_bytes())
         assert (piped.returncode, piped.stdout) == (0, done.stdout)
-        assert _phases(piped.stderr) == ["replay_emitted[ss03]", "replay_emitted_total"]
+        phases = _phases(piped.stderr)
+        assert (
+            len(phases) == 2
+            and phases[0].startswith("replay_emitted")
+            and phases[1] == "replay_emitted_total"
+        )
         # A base with every other row, and a segment with the rest.
         base, segment = lines[:2] + lines[3::2], [f"+\t{line}" for line in lines[2::2]]
         (tmp_path / "base.tsv").write_text("\n".join(base) + "\n")
@@ -686,18 +707,25 @@ class TestTheShippedOrderWalk:
         segments = f"--segments={tmp_path / 'segment.tsv'}:{len(segment)}"
         parted = walk(tmp_path / "base.tsv", f"--base-rows={len(base) - 2}", segments)
         assert (parted.returncode, parted.stdout) == (0, done.stdout), parted.stderr
-        _failed(walk(tmp_path / "base.tsv", f"--base-rows={len(base) - 1}", segments), "ss03", "the base")
+        _failed(walk(tmp_path / "base.tsv", f"--base-rows={len(base) - 1}", segments), "the base")
         assert walk(tmp_path / "base.tsv", segments).returncode == USAGE_ERROR
 
     def test_an_order_or_a_context_that_is_not_what_the_line_says_is_refused(self, tables, tmp_path, walk):
-        windows = tables / "windows-ss03.tsv"
+        windows = tables / f"windows-{TABLE}.tsv"
         (tmp_path / "stray.tsv").write_text("label\tx\n")
         _failed(walk(windows, context=tmp_path / "stray.tsv"), "stray.tsv", "line 1")
-        rules = len((tables / "settlement-ss03.tsv").read_text().splitlines()) - 2
+        rules = len((tables / f"settlement-{TABLE}.tsv").read_text().splitlines()) - 2
         _failed(walk(windows, order_rules=rules + 1), "order.tsv", str(rules), str(rules + 1))
         for name in ("context", "order_rules"):
             assert walk(windows, **{name: None}).returncode == USAGE_ERROR
         assert walk(windows, "--no-such-flag").returncode == USAGE_ERROR
+
+
+def _added(symbols: int, groups: list) -> bytes:
+    """What `--answer-groups` puts in place of a replay line's closing brace: `symbols` and `groups`, compact, and the brace."""
+    return (
+        "," + json.dumps({"symbols": symbols, "groups": groups}, separators=(",", ":"))[1:-1] + "}"
+    ).encode()
 
 
 class TestTheReplay:
@@ -711,23 +739,31 @@ class TestTheReplay:
         return {line["config"]: line for line in map(json.loads, done.stdout.splitlines())}
 
     def test_answer_groups_adds_the_families_and_their_places(self, spec, tables):
-        for families, groups in (
+        """`--answer-groups` adds the alphabet's size and each line's groups: those of the combination's sets first (`ss03` renames ·May), then the one of `--families=`."""
+        sets = {"default": [], "ss03": [{"families": ["qsMay"], "positions": [4]}]}
+        for families, named_group in (
             ((), []),
             (("--families=qsIt,qsPea",), [{"families": ["qsIt", "qsPea"], "positions": [2, 5]}]),
         ):
             plain = self._replay(spec, tables, 2, *families)
             named = self._replay(spec, tables, 2, *families, "--answer-groups")
-            added = json.dumps({"symbols": 6, "groups": groups}, separators=(",", ":"))
-            assert named.stdout == plain.stdout.replace(b"}\n", f",{added[1:]}\n".encode())
+            expected = b"".join(
+                line[:-2] + _added(6, [*sets[json.loads(line)["config"]], *named_group]) + b"\n"
+                for line in plain.stdout.splitlines(keepends=True)
+            )
+            assert named.stdout == expected
 
     def test_the_walks_of_each_last_symbol_make_up_the_whole_walk(self, spec, tables):
+        """`default` walks every text, and `ss03` those that hold a letter `ss03` changes, skipping the others, so each walks or skips every text ending in the last symbol, and the walks of every last symbol add up to the whole walk."""
         whole = self._counts(self._replay(spec, tables, 3))
-        summed: dict[str, int] = dict.fromkeys(CONFIGS, 0)
+        summed = {token: [0, 0] for token in CONFIGS}
         for symbol in (0x20, 0x200C, *(LETTERS[name] for name in FOUR)):
             for token, line in self._counts(self._replay(spec, tables, 3, f"--last=U+{symbol:04X}")).items():
-                assert (line["texts"], line["skipped"]) == (1 + 6 + 36, 0)
-                summed[token] += line["texts"]
-        assert summed == {token: line["texts"] for token, line in whole.items()}
+                assert line["texts"] + line["skipped"] == 1 + 6 + 36
+                summed[token][0] += line["texts"]
+                summed[token][1] += line["skipped"]
+        assert summed == {token: [line["texts"], line["skipped"]] for token, line in whole.items()}
+        assert whole["default"]["skipped"] == 0 and 0 < whole["ss03"]["texts"] < whole["default"]["texts"]
         _failed(self._replay(spec, tables, 3, "--last=U+0041"), "U+0041")
 
     def test_a_memo_ceiling_and_a_width_leave_the_texts_alone(self, spec, tables):
@@ -785,98 +821,84 @@ class TestTheReplay:
         assert held and max(held) <= ceiling
 
 
-def _certificates(tables: Path, token: str) -> list[str]:
-    """A configuration's certificates as `witness-rules` reads them, a line a rule, from its window file's head."""
-    head = (tables / f"windows-{token}.tsv").read_text().partition("\n")[0].partition("\t")[2]
-    return ["\t".join(tokens) for tokens in json.loads(head)["certificates"]]
+def _certificates(tables: Path) -> list[str]:
+    """The table's certificates as `witness-rules` reads them, a line a rule, from its window file's head."""
+    return ["\t".join(tokens) for tokens in _head(tables)["certificates"]]
 
 
 class TestTheWitnessCheck:
     @pytest.fixture
-    def flags(self, tables, tmp_path) -> dict[str, str]:
-        out = {}
-        for token in CONFIGS:
-            path = tmp_path / f"certificates-{token}.tsv"
-            path.write_text("".join(f"{line}\n" for line in _certificates(tables, token)))
-            out[token] = f"--certificates={token}={path}"
-        return out
+    def flag(self, tables, tmp_path) -> str:
+        path = tmp_path / "certificates.tsv"
+        path.write_text("".join(f"{line}\n" for line in _certificates(tables)))
+        return f"--certificates={path}"
 
-    def test_every_rule_fires_in_its_certificate(self, spec, tables, flags):
-        wanted = b""
-        for token in CONFIGS:
-            count = len(_certificates(tables, token))
-            assert count > 0
-            line = {"config": token, "rules": count, "witnessed": count, "guards": 0, "failures": []}
-            wanted += json.dumps(line, separators=(",", ":")).encode() + b"\n"
-        for width in ("--threads=1", "--threads=2"):
-            assert _clean("witness-rules", spec, tables, BOTH, *flags.values(), width) == wanted
-        timed = _run("witness-rules", spec, tables, BOTH, *flags.values(), "--timings")
+    def test_every_rule_fires_in_its_certificate(self, spec, tables, flag):
+        count = len(_certificates(tables))
+        assert count > 0
+        line = {"rules": count, "witnessed": count, "failures": []}
+        wanted = json.dumps(line, separators=(",", ":")).encode() + b"\n"
+        assert _clean("witness-rules", spec, tables, flag) == wanted
+        timed = _run("witness-rules", spec, tables, flag, "--timings")
         assert timed.stdout == wanted
-        assert _phases(timed.stderr) == [
-            "spec_parse",
-            "rule_witnesses[default]",
-            "rule_witnesses[ss03]",
-            "rule_witnesses_total",
-        ]
+        phases = _phases(timed.stderr)
+        assert len(phases) == 3 and phases[0] == "spec_parse" and phases[2] == "rule_witnesses_total"
+        assert phases[1].startswith("rule_witnesses")
 
-    def test_a_certificate_its_rule_does_not_fire_in_is_a_failure_of_the_answer(
-        self, spec, tables, tmp_path, flags
-    ):
-        lines = _certificates(tables, "ss03")
+    def test_a_certificate_its_rule_does_not_fire_in_is_a_failure_of_the_answer(self, spec, tables, tmp_path):
+        lines = _certificates(tables)
         last = len(lines) - 1
         lines[last] = next(line for line in lines if line != lines[last])
         (tmp_path / "poisoned.tsv").write_text("\n".join(lines) + "\n")
-        poisoned = f"--certificates=ss03={tmp_path / 'poisoned.tsv'}"
-        answered = _clean("witness-rules", spec, tables, BOTH, flags["default"], poisoned)
-        default, ss03 = map(json.loads, answered.splitlines())
-        assert default["failures"] == []
-        (failure,) = ss03["failures"]
-        assert failure.startswith(f"ss03 rule {last} (") and failure.endswith("and never this one")
-        assert ss03["witnessed"] == last
+        answered = json.loads(
+            _clean("witness-rules", spec, tables, f"--certificates={tmp_path / 'poisoned.tsv'}")
+        )
+        (failure,) = answered["failures"]
+        assert f"rule {last} (" in failure and failure.endswith("and never this one")
+        assert answered["witnessed"] == last
 
-    def test_a_line_names_the_certificates_of_its_tables_and_no_others(self, spec, tables, tmp_path, flags):
-        absent = f"--certificates=ss03={tmp_path / 'absent.tsv'}"
-        _failed(_run("witness-rules", spec, tables, BOTH, flags["default"], absent), "absent.tsv")
+    def test_a_line_names_one_certificate_file(self, spec, tables, tmp_path, flag):
+        _failed(
+            _run("witness-rules", spec, tables, f"--certificates={tmp_path / 'absent.tsv'}"), "absent.tsv"
+        )
         for words in (
-            (BOTH, flags["default"]),
-            ("--configs=default", *flags.values()),
-            (BOTH, flags["default"], flags["ss03"].replace("=ss03=", "=ss05=")),
-            (BOTH, *flags.values(), "--cache-stats"),
-            (BOTH, *flags.values(), "--max-length=2"),
+            (),
+            (flag, flag),
+            (BOTH, flag),
+            (flag, "--every-set"),
+            (flag, "--threads=2"),
+            (flag, "--cache-stats"),
+            (flag, "--max-length=2"),
         ):
             assert _run("witness-rules", spec, tables, *words).returncode == USAGE_ERROR
 
 
 def test_a_table_that_is_not_the_one_the_caller_hashed_is_refused(spec, tables, tmp_path):
     """The change is to a rule's provenance, in which no walk has anything to disagree with, so only the hash tells it."""
-    table = (tables / "settlement-default.tsv").read_text()
-    (tmp_path / "certificates.tsv").write_text(
-        "".join(f"{line}\n" for line in _certificates(tables, "default"))
-    )
-    certificates = f"--certificates=default={tmp_path / 'certificates.tsv'}"
+    table = (tables / f"settlement-{TABLE}.tsv").read_text()
+    (tmp_path / "certificates.tsv").write_text("".join(f"{line}\n" for line in _certificates(tables)))
+    certificates = f"--certificates={tmp_path / 'certificates.tsv'}"
 
     def walks(out: Path, *more: str) -> list[CompletedProcess]:
         return [
             _run("replay-strings", spec, out, "--configs=default", "--max-length=3", *more),
-            _run("witness-rules", spec, out, "--configs=default", certificates, *more),
+            _run("witness-rules", spec, out, certificates, *more),
             _walk_in_order(out, tmp_path, table, *more),
         ]
 
     digest = hashlib.sha256(table.encode()).hexdigest()
-    hashed = f"--settlement-sha256=default={digest}"
+    hashed = f"--settlement-sha256={digest}"
     assert [done.returncode for done in walks(tables, hashed)] == [0, 0, 0]
     edited = _edited(tables, tmp_path / "edited", lambda text: text.removesuffix("\n") + "edited\n")
     assert [done.returncode for done in walks(edited)] == [0, 0, 0]
     for done in walks(edited, hashed):
-        _failed(done, "settlement-default.tsv", "SHA-256")
-    other = hashed.replace("=default=", "=ss03=")
+        _failed(done, f"settlement-{TABLE}.tsv", "SHA-256")
     for refused in (
-        (other,),
-        (hashed, other),
         (hashed, hashed),
-        ("--settlement-sha256=default=0123",),
-        ("--settlement-sha256=default",),
-        (f"--settlement-sha256=default={digest.upper()}",),
+        (f"--settlement-sha256=default={digest}",),
+        ("--settlement-sha256=0123",),
+        ("--settlement-sha256=",),
+        (f"--settlement-sha256={digest.upper()}",),
     ):
         assert [done.returncode for done in walks(tables, *refused)] == [USAGE_ERROR] * 3, refused
 
@@ -924,6 +946,9 @@ BESIDE = {
     for side, label in (("before", "qsIt"), ("after", "qsTea"))
 }
 
+# A join row's `under` mask with every combination of the sets `ss03` bit set.
+EVERY = 3
+
 A_ROW_IS_A_BREAK = (
     "a row is a break exactly when its left cell has no live exit and its right cell has no live entry"
 )
@@ -937,22 +962,36 @@ class Kern:
         self.spec = root / "spec.json"
         self.spec.write_text(_kern_dump())
 
-    def joins(self, config: str, *rows: tuple[str, str, str], name: str | None = None) -> Path:
+    def joins(
+        self,
+        *rows: tuple[str, str, str],
+        sets: Sequence[str] = ("ss03",),
+        under: int = EVERY,
+        config: str = TABLE,
+        name: str | None = None,
+    ) -> Path:
+        """Writes a join table of the sets `sets` with `rows`, each reached under the combinations of `under`."""
         path = self.root / (name or f"joins-{config}.tsv")
-        lines = [f"# join table, config {config}", "left\tright\tjunction\textension"]
-        path.write_text("\n".join(lines + ["\t".join((*row, "0")) for row in rows]) + "\n")
+        lines = [
+            f"# join table, config {config}, sets {','.join(sets)}",
+            "left\tright\tjunction\textension\tunder",
+        ]
+        path.write_text("\n".join(lines + ["\t".join((*row, "0", f"{under:x}")) for row in rows]) + "\n")
         return path
 
     def request(
         self,
         name: str,
-        tables: Iterable[tuple[str, Path, Mapping[str, Any] | None]],
+        joins: Path,
         *,
+        configs: Sequence[str] = CONFIGS,
+        sets: Sequence[str] = ("ss03",),
         records: Sequence[dict[str, Any]] = (),
         cells: Sequence[dict[str, Any]] = (),
         words: Sequence[Sequence[int]] | None = None,
     ) -> Path:
-        """Writes a request with ·It alone, entered and exiting, ·No and ·Tea as its cells, the period as its one kern glyph, and, where `words` is given, an inventory section over them."""
+        """Writes a request with ·It alone, entered and exiting, ·No and ·Tea as its cells, the period as its one kern glyph, the reported combinations `configs`, the join table `joins` of the sets `sets` with `BESIDE` beside it under every combination, and, where `words` is given, an inventory section over them."""
+        every = (1 << (1 << len(sets))) - 1
         blocks = {
             rune: {"records": list(records) if rune == "qsIt" else [], "inherits": {}}
             for rune in KERN_LETTERS
@@ -968,7 +1007,7 @@ class Kern:
             }
         )
         document = {
-            "format": "ams-kern-request/1",
+            "format": "ams-kern-request/2",
             "kern": {
                 "narrowed": False,
                 "runes": blocks,
@@ -984,9 +1023,15 @@ class Kern:
                 *cells,
             ],
             "realized": [],
-            "tables": [
-                {"config": config, "joins": str(joins), "beside": beside} for config, joins, beside in tables
-            ],
+            "configs": list(configs),
+            "table": {
+                "joins": str(joins),
+                "beside": BESIDE,
+                "combinations": {
+                    "sets": list(sets),
+                    "beside": {key: [every] * len(labels) for key, labels in BESIDE.items()},
+                },
+            },
             "ss10": [["qsTea.ss10", 4]],
             "inventory": inventory,
         }
@@ -1016,14 +1061,14 @@ def kern(tmp_path) -> Kern:
 
 class TestTheKernVerbs:
     def test_an_echo_writes_the_request_back_byte_for_byte(self, kern):
-        request = kern.request("request.json", [("default", kern.joins("default"), BESIDE)])
+        request = kern.request("request.json", kern.joins())
         assert _clean("kern-echo", request) == request.read_bytes() + b"\n"
-        (kern.root / "malformed.json").write_text('{"format":"ams-kern-request/1"}')
+        (kern.root / "malformed.json").write_text('{"format":"ams-kern-request/2"}')
         _failed(_run("kern-echo", kern.root / "malformed.json"), "malformed.json")
 
     def test_a_resolution_answers_its_breaks_sides_and_pairs(self, kern):
-        tables = [("default", kern.joins("default", ("qsIt", "qsTea", "break")), BESIDE)]
-        request = kern.request("request.json", tables, records=[_kerned("qsIt", "qsTea")])
+        joins = kern.joins(("qsIt", "qsTea", "break"))
+        request = kern.request("request.json", joins, records=[_kerned("qsIt", "qsTea")])
         resolved = _clean("resolve-kern", kern.spec, request)
         assert resolved.count(b"\n") == 1 and resolved.endswith(b"\n")
         answer = json.loads(resolved)
@@ -1045,10 +1090,10 @@ class TestTheKernVerbs:
         ]
 
     def test_records_that_match_nothing_and_rows_that_cannot_be_are_answers(self, kern):
-        tables = [("default", kern.joins("default", ("qsIt", "qsTea", "break")), BESIDE)]
-        request = kern.request("request.json", tables, records=[_kerned("qsIt", "qsNo")])
+        joins = kern.joins(("qsIt", "qsTea", "break"))
+        request = kern.request("request.json", joins, records=[_kerned("qsIt", "qsNo")])
         assert json.loads(_clean("resolve-kern", kern.spec, request)) == {
-            "configs": ["default", "ss10", "ss12"],
+            "configs": [*CONFIGS, TABLE, "ss10", "ss12"],
             "issues": [
                 [
                     "E-KERN-UNMATCHED",
@@ -1056,47 +1101,53 @@ class TestTheKernVerbs:
                 ]
             ],
         }
-        broken = [("default", kern.joins("default", ("qsIt.ex", "qsNo", "break")), None)]
+        broken = kern.joins(("qsIt.ex", "qsNo", "break"))
         request = kern.request("request.json", broken, records=[_kerned("qsIt", "qsTea")])
-        assert json.loads(_clean("resolve-kern", kern.spec, request)) == {
-            "internal": f"default join row qsIt.ex\tqsNo\tbreak: {A_ROW_IS_A_BREAK}"
-        }
+        (internal,) = json.loads(_clean("resolve-kern", kern.spec, request)).values()
+        assert f"join row qsIt.ex\tqsNo\tbreak: {A_ROW_IS_A_BREAK}" in internal
 
-    def test_a_resolution_answers_the_breaks_of_each_of_its_tables(self, kern):
-        row = ("qsIt", "qsTea", "break")
-        tables = [("default", kern.joins("default", row), BESIDE), ("ss03", kern.joins("ss03", row), None)]
-        answer = json.loads(_clean("resolve-kern", kern.spec, kern.request("request.json", tables)))
-        assert answer["configs"] == ["default", "ss03", "ss10", "ss12"]
+    def test_a_resolution_answers_the_breaks_of_each_reported_combination_and_of_the_table(self, kern):
+        """A row the table reaches under both combinations is a break of `default`, of `ss03` and of the table, and a row reached under `ss03` alone of `ss03` and the table. The same pair also meets across a ZWNJ under every combination (`BESIDE`), and the merged break lists its configurations in the order they are first met: the join row's, then `default` from the ZWNJ."""
+        whole = kern.joins(("qsIt", "qsTea", "break"))
+        answer = json.loads(_clean("resolve-kern", kern.spec, kern.request("request.json", whole)))
+        assert answer["configs"] == [*CONFIGS, TABLE, "ss10", "ss12"]
         sets, breaks = answer["sets"], answer["breaks"]
-        assert sets[:2] == [[], [0, 1]] and breaks[0] == [0, 4, 1]
+        assert sets[:2] == [[], [0, 1, 2]] and breaks[0] == [0, 4, 1]
         assert all(len(row) == 3 for row in breaks)
         # ·Tea's ss10 copy meets itself under the overlay, and ·It meets the period, cell 5, before the run edge.
-        assert any(row[:2] == [4, 4] and 2 in sets[row[2]] for row in breaks)
+        assert any(row[:2] == [4, 4] and 3 in sets[row[2]] for row in breaks)
         assert any(row[:2] == [0, 5] for row in breaks)
+        narrow = kern.joins(("qsIt", "qsTea", "break"), under=2, name="narrow.tsv")
+        answer = json.loads(_clean("resolve-kern", kern.spec, kern.request("narrow.json", narrow)))
+        (row,) = (row for row in answer["breaks"] if row[:2] == [0, 4])
+        assert answer["sets"][row[2]] == [1, 2, 0]
 
     def test_a_resolution_that_cannot_read_an_input_names_it(self, kern):
-        joins = kern.joins("default")
-        fine = kern.request("request.json", [("default", joins, None)])
+        joins = kern.joins()
+        fine = kern.request("request.json", joins)
         _clean("resolve-kern", kern.spec, fine)
         _failed(_run("resolve-kern", kern.root / "absent-spec.json", fine), "absent-spec.json")
         (kern.root / "malformed.json").write_text("{}")
-        (kern.root / "broken.tsv").write_text("# join table, config default\nleft\tright\n")
+        (kern.root / "broken.tsv").write_text(f"# join table, config {TABLE}, sets ss03\nleft\tright\n")
+        alone = kern.joins(sets=(), under=1, config="default")
+        unset = kern.joins(sets=(), under=1, name="unset.tsv")
         top = _kern_cell("qsNo", "top", None, "qsNo.top")
         for request, *named in (
             (kern.root / "absent-request.json", "absent-request.json"),
             (kern.root / "malformed.json", "malformed.json", "format"),
-            (kern.request("a.json", [("default", kern.root / "absent.tsv", None)]), "absent.tsv"),
-            (kern.request("b.json", [("default", kern.root / "broken.tsv", None)]), "broken.tsv"),
-            (kern.request("c.json", [("default", kern.joins("ss03"), None)]), "ss03", "default"),
-            (kern.request("d.json", [("default", joins, None)], cells=[top]), "d.json", "top"),
-            (kern.request("e.json", [("default", joins, None)], words=[]), "e.json", "inventory"),
+            (kern.request("a.json", kern.root / "absent.tsv"), "absent.tsv"),
+            (kern.request("b.json", kern.root / "broken.tsv"), "broken.tsv"),
+            (kern.request("c.json", alone, sets=(), configs=["default"]), "joins-default.tsv", "default"),
+            (kern.request("u.json", unset), "unset.tsv", "ss03"),
+            (kern.request("d.json", joins, cells=[top]), "d.json", "top"),
+            (kern.request("e.json", joins, words=[]), "e.json", "inventory"),
         ):
             _failed(_run("resolve-kern", kern.spec, request), *named)
 
     def test_an_inventory_answers_a_summary_and_the_document(self, kern):
-        tables = [("default", kern.joins("default", ("qsIt", "qsTea", "break")), BESIDE)]
+        joins = kern.joins(("qsIt", "qsTea", "break"))
         text = (LETTERS["qsIt"], LETTERS["qsTea"])
-        request = kern.request("request.json", tables, words=[text])
+        request = kern.request("request.json", joins, configs=["default"], words=[text])
         canned = kern.canned("answers.json", {text: ["qsIt", "qsTea"]})
 
         def read(stdout: bytes) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -1134,24 +1185,23 @@ class TestTheKernVerbs:
         assert counted.stdout == walked and b"[c] default walk_memo " in counted.stderr
 
     def test_an_inventory_answers_a_break_no_pair_holds_and_a_resolutions_faults(self, kern):
-        tables = [("default", kern.joins("default", ("qsIt", "qsTea", "break")), BESIDE)]
+        joins = kern.joins(("qsIt", "qsTea", "break"))
         text = (LETTERS["qsNo"], LETTERS["qsTea"])
         canned = kern.canned("answers.json", {text: ["qsNo", "qsTea"]})
 
         def answered(request: Path) -> dict[str, Any]:
             return json.loads(_clean("kern-inventory", kern.spec, request, canned))
 
-        assert answered(kern.request("request.json", tables, words=[text])) == {
+        assert answered(kern.request("request.json", joins, configs=["default"], words=[text])) == {
             "inventory_error": "E666:E652 breaks between qsNo.loop and qsTea.full under default, which no facing pair holds"
         }
-        unmatched = kern.request("request.json", tables, records=[_kerned("qsIt", "qsNo")], words=[])
+        unmatched = kern.request("request.json", joins, records=[_kerned("qsIt", "qsNo")], words=[])
         assert answered(unmatched)["issues"][0][0] == "E-KERN-UNMATCHED"
-        broken = [("default", kern.joins("default", ("qsIt.ex", "qsNo", "break")), None)]
+        broken = kern.joins(("qsIt.ex", "qsNo", "break"))
         assert A_ROW_IS_A_BREAK in answered(kern.request("request.json", broken, words=[]))["internal"]
 
     def test_an_inventory_types_a_kern_glyph_with_its_mark_and_nothing_without_a_code_point(self, kern):
-        tables = [("default", kern.joins("default", ("qsIt", "qsTea", "break")), BESIDE)]
-        request = kern.request("request.json", tables, words=[])
+        request = kern.request("request.json", kern.joins(("qsIt", "qsTea", "break")), words=[])
         _summary, line = _clean("kern-inventory", kern.spec, request).splitlines()
         period = json.loads(line)["runes"][-1]
         assert period == {"name": "period", "label": ".", "letters": [0x2E], "glyph": True}
@@ -1170,13 +1220,13 @@ class TestTheKernVerbs:
         }
 
     def test_an_inventory_that_cannot_read_an_input_names_it(self, kern):
-        tables = [("default", kern.joins("default"), None)]
-        request = kern.request("request.json", tables, words=[])
+        joins = kern.joins()
+        request = kern.request("request.json", joins, words=[])
         canned = kern.canned("answers.json", {})
         _clean("kern-inventory", kern.spec, request, canned)
         (kern.root / "malformed.json").write_text('{"format":"ams-settle-answers/1"}')
         for path, flag, named in (
-            (kern.request("plain.json", tables), canned, "plain.json"),
+            (kern.request("plain.json", joins), canned, "plain.json"),
             (request, f"--settle-answers={kern.root / 'absent.json'}", "absent.json"),
             (request, f"--settle-answers={kern.root / 'malformed.json'}", "malformed.json"),
             (request, kern.canned("strict.json", {}, unlisted="error"), "strict.json"),

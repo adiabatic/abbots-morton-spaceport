@@ -68,7 +68,7 @@ REMAKE_CARGO_TARGET = ROOT / "engine" / "out" / "snapshot-remake-cargo"
 OLD_PROGRAMS_ENV = "AMS_PROGRAMS"
 RETAKE_REMEDY = "make review-accept ARGS='--apply --retake'"
 # The `format` values of the sweep binary's accept-apply request and its two answers (`engine/sweep-blood/accept_apply.blood`).
-ACCEPT_REQUEST_FORMAT = "ams-accept-apply-request/1"
+ACCEPT_REQUEST_FORMAT = "ams-accept-apply-request/2"
 ACCEPT_PLAN_FORMAT = "ams-accept-plan/1"
 ACCEPT_APPLY_FORMAT = "ams-accept-apply/1"
 # The line a whole accept ends with.
@@ -95,7 +95,7 @@ def read_corpus(corpus: Path) -> dict:
 
 
 def build_marks(tables: Path) -> dict[str, str | None]:
-    """What tells the build in `tables` from another: its Senior-Regular.otf's SHA-256 (`font`) and the stamp its windows heads record (`tables`, `snapshot.tables_stamp`), each None where there is none."""
+    """What tells the build in `tables` from another: its Senior-Regular.otf's SHA-256 (`font`) and the stamp its windows head records (`tables`, `snapshot.tables_stamp`), each None where there is none."""
     try:
         font = fingerprint.file_sha256(Path(tables) / snapshot.FONT_NAME)
     except OSError:
@@ -433,7 +433,7 @@ def accept_apply(
     swept: Outcome | None,
     checked: Mapping[str, str | None] | None = None,
 ) -> Written:
-    """Run the accept's section in the sweep binary (`ams-sweep accept-apply`, `accept_request`'s arguments) with a lifeline, saying its lines through `say` as they come, and return the whole accept once everything is written (`Written` in state `all`, its `digest` the snapshot's, its message empty when the binary answered). The take reads `spec`'s dump, this checkout's store when None, as `snapshot_exec.write_spec` writes it, and covers `snapshot.TAKEN_CONFIGS`; `now`, for the tests, fixes the time the empty store is stamped. Raises `Refused` with the binary's refusal, nothing written, and `PartlyWritten` with its message when a step after the take's install failed. A binary that does not build, or fails its first run, raises `Refused`, nothing having run. One that ends without its answer, by a stop before the take's install (exit 3), a crash or SIGKILL, is judged by what is on disk against what was there before it (`accept_written`): nothing written raises `Refused`, everything written returns that judgment, and part of it raises `PartlyWritten` naming what is written. A Ctrl-C to this process, which reaches the binary beside it, is waited out as `snapshot_exec.run` waits for a binary that finishes after its commit, and `Interrupted` is raised with the state on disk."""
+    """Run the accept's section in the sweep binary (`ams-sweep accept-apply`, `accept_request`'s arguments) with a lifeline, saying its lines through `say` as they come, and return the whole accept once everything is written (`Written` in state `all`, its `digest` the snapshot's, its message empty when the binary answered). The take reads `spec`'s dump, this checkout's store when None, as `snapshot_exec.write_spec` writes it; `now`, for the tests, fixes the time the empty store is stamped. Raises `Refused` with the binary's refusal, nothing written, and `PartlyWritten` with its message when a step after the take's install failed. A binary that does not build, or fails its first run, raises `Refused`, nothing having run. One that ends without its answer, by a stop before the take's install (exit 3), a crash or SIGKILL, is judged by what is on disk against what was there before it (`accept_written`): nothing written raises `Refused`, everything written returns that judgment, and part of it raises `PartlyWritten` naming what is written. A Ctrl-C to this process, which reaches the binary beside it, is waited out as `snapshot_exec.run` waits for a binary that finishes after its commit, and `Interrupted` is raised with the state on disk."""
     places = dict(store=store, home=home, pointer=pointer)
     with tempfile.TemporaryDirectory(prefix="accept-apply-spec-") as scratch:
         try:
@@ -442,7 +442,6 @@ def accept_apply(
             raise Refused(str(refusal)) from None
         take = {
             "spec": str(spec_path),
-            "configs": list(snapshot.TAKEN_CONFIGS),
             "source": snapshot._relative(Path(tables), Path(repo_root)),
             "python": platform.python_version(),
         }
@@ -988,15 +987,15 @@ def _installed(home: Path, digest: str) -> bool:
 
 
 def build_sources(out: Path) -> None:
-    """Build what a snapshot is taken from into `out` from this tree's sources, as a full run builds it: its tables (`table_build_exec.write_tables`), stamped with `run_build.tables_inputs`, and what the glyph chain makes over them (`run_build._run_glyph_chain`), which writes Senior-Regular.otf and kern.tsv beside them. Both binaries are built first."""
-    from engine.pipeline import conform, run_build, table_build_exec
+    """Build what a snapshot is taken from into `out` from this tree's sources, as a full run builds it: its table (`table_build_exec.write_tables`), stamped with `run_build.tables_inputs`, and what the glyph chain makes over it (`run_build._run_glyph_chain`), which writes Senior-Regular.otf and kern.tsv beside it. Both binaries are built first."""
+    from engine.pipeline import run_build, table_build_exec
     from engine.pipeline.spec_load import load_default_spec
 
     out.mkdir(parents=True, exist_ok=True)
     inputs = run_build.tables_inputs()
     spec = load_default_spec()
     table_build_exec.write_tables(spec, out, inputs)
-    run_build._run_glyph_chain(spec, conform.SETTLEMENT_CONFIGS, out, None, inputs)
+    run_build._run_glyph_chain(spec, out, None, inputs)
 
 
 def main(argv: list[str] | None = None) -> int:

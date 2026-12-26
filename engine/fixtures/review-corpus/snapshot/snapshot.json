@@ -1,12 +1,9 @@
 {
- "format": "ams-review-snapshot/7",
- "digest": "76b0e00ea3e8a5fb6986a44abfba2ff7f7444240905dc5173aea458d0639419d",
+ "format": "ams-review-snapshot/8",
+ "digest": "4769c9c6e223a6aa5d2ec177831061bc452e4ad94560785d55e1e5916aa5d529",
  "taken_at": "2026-12-01T00:00:00Z",
  "python": "3.15.2",
  "tables_stamp": "fp-fixture",
- "configs": [
-  "every-set"
- ],
  "source": "engine/out/build",
  "files": {
   "Senior-Regular.otf": {
@@ -22,8 +19,8 @@
    "bytes": 430
   },
   "joins-every-set.tsv.gz": {
-   "sha256": "ac0047c0f9c4727484ed370d35bc4315410cbacae60eecb1bf78fa69a188f7bf",
-   "bytes": 112
+   "sha256": "d5bb1a78b826f215999e8e577e582ab08a8ba3271c172491847e1db9bb9c5b02",
+   "bytes": 154
   },
   "certificates-every-set.ndjson.gz": {
    "sha256": "1caa471e84ac95709546d4fd2c87b4aa468c0409fd105e7dc7e5da6e880bab3c",

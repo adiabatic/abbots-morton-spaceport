@@ -172,7 +172,7 @@ test "a change of the table for every combination is listed under the first comb
 test "a combination with a witness is scanned though no rule of its own changed, and none is without a witness" {
     let (view_of_runes, combinations) = mini_combinations()?
     let held = SweepSpec { spelling: small_spelling("space")?, view_of_runes, compared: ComparedSets.of(move combinations) }
-    let change = TableChange { config: ams_kernel.EVERY_SET.clone(), state: .Changed, settlement: [], joins: [], old: [], new: [] }
+    let change = TableChange { config: ams_kernel.EVERY_SET.clone(), state: .Changed, settlement: [], joins: [], old: [], new: [], sets: [], markers: [], reached: [] }
     for (label, wanted) in [("qsTea@ss05", "ss04+ss05"), ("qsNone", "")] {
         let cell = WindowCell { input: "qsTea@ss05", old: "qsTea.x", new: "qsTea.y", windows: 1, example: [], witnesses: [[label.clone()]] }
         let table = WindowDiff { config: ams_kernel.EVERY_SET.clone(), groups: 1, differing: 1, one_sided: 0, windows: 1, cells: [], seconds: 0.0 }
@@ -183,11 +183,11 @@ test "a combination with a witness is scanned though no rule of its own changed,
     }
 }
 
-priv fn certified(input: str, move text: Option<Vec<u32>>) -> RuleCertificate { RuleCertificate { input: input.clone(), outcome: "", text } }
+priv fn certified(input: str, move text: Option<Vec<u32>>) -> RuleCertificate { RuleCertificate { input: input.clone(), outcome: "", text, reach: EVERY_COMBINATION } }
 
 test "the scan's letters are the ones whose settlement changes, with the certificates of both tables" {
-    let value = SettlementValue { outcome: "o", joint: false, provenance: "p" }
-    let change = TableChange { config: "ss03", state: .Changed, settlement: [], joins: [], old: [], new: [] }
+    let value = SettlementValue { outcome: "o", joint: false, provenance: "p", reach: EVERY_COMBINATION, row: 0 }
+    let change = TableChange { config: "ss03", state: .Changed, settlement: [], joins: [], old: [], new: [], sets: [], markers: [], reached: [] }
     for (bucket, input) in [(DiffBucket.Changed, "qsTea.noentry"), (DiffBucket.ProvenanceOnly, "qsPea"), (DiffBucket.Added, "qsIt"), (DiffBucket.Removed, "qsTea")] {
         change.settlement.push(SettlementEntry { bucket, key: SettlementKey { input: input.clone(), slots: [] }, old: .None, new: .Some(value.clone()), paired: [] })
     }

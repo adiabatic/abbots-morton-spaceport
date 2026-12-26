@@ -1,23 +1,23 @@
 // `ams-build kern-inventory`: the kern inventory, `kern-inventory.json`, which holds the witness texts that the review app's kerning view draws. A build makes its inventory over the glyph chain's minted cells, through the same functions as this command: [`read_inventory_sources`], the keep check and [`write_inventory`].
 //
-// **The request** is one JSON object, `ams-kern-inventory-request/1`, with the glyph chain's fields but `emit` and `compile`, with every `outputs` path null and `answered` empty, and an `inventory` section of exactly `pages`, the Manual's pages as `{"name", "path"}` in the order of `kern_inventory.MANUAL_PAGES`, `glyph_names`, the path of the glyph-name map, and `target`, the path of the inventory. A page or a map that does not exist is read as missing. The map is read on every run, for the stamp, and parsed only where the spec has kern glyphs, whose code points it gives.
+// **The request** is one JSON object, `ams-kern-inventory-request/2`, with the glyph chain's fields but `emit` and `compile`, with every `outputs` path null and `answered` empty, and an `inventory` section of exactly `pages`, the Manual's pages as `{"name", "path"}` in the order of `kern_inventory.MANUAL_PAGES`, `glyph_names`, the path of the glyph-name map, and `target`, the path of the inventory. A page or a map that does not exist is read as missing. The map is read on every run, for the stamp, and parsed only where the spec has kern glyphs, whose code points it gives.
 //
 // **The stamp** is the request's `inputs`, under `tables`, and a digest of the other sources, under `manual`: the SHA-256 of a line for each page and one for the map, each a name, a tab, and the SHA-256 of the bytes or `missing`. `kern_inventory.sources_digest` computes the same digest.
 //
-// **The run**, each step's failure ending it: the request, the pages and the map; the spec; the kern glyphs' code points; the Manual's words; the late-formation guard's whole sweep, unless the texts settle from canned answers; the tables and the minting; the kern request, the breaks and the resolution; the witnesses; the document; its shape check; the file.
+// **The run**, each step's failure ending it: the request, the pages and the map; the spec; the kern glyphs' code points; the Manual's words; the late-formation guard's whole sweep, unless the texts settle from canned answers; the table and the minting; the kern request, the breaks and the resolution; the witnesses; the document; its shape check; the file.
 //
 // **The keep check** ([`InventorySources.kept`]) keeps a document that has exactly this run's stamp, holds the inventory's shape and lists the facing pairs that the run's kern stage resolved, in order. A document is only ever renamed into place whole, so one that carries the stamp is what a run over these sources wrote, unless the file was edited or damaged where it lies. A change that leaves the shape and the pairs' names is not found: a list emptied or cut where nothing left refers to what it lost, or a pair's `configs`, `reach`, `members` or witness altered to a value the shape allows. The gates' position check (`run_build_gates.kern_inventory_check_failure`) finds an altered text that the font shapes otherwise than the document says, and none of the rest. Once the file is deleted, the next build writes it anew.
 //
 // **The answer** is one line of JSON, and the exit status is 0 whichever it is. It holds `format` and one of:
 // - `state`, which is `built`, with the counts `texts`, `pairs` and `settled`, `sources`, the count of witnesses each step of the search found, and `file`, what writing it did: `changed`, `written` or `kept`.
-// - `issues`, the kern stage's authoring errors as `[code, message]`, with `configs`, the configurations the breaks were collected over.
+// - `issues`, the kern stage's authoring errors as `[code, message]`, with `configs`, the configurations the breaks were collected over: the reported ones, `every-set`, then the overlay's.
 // - `internal`, the message of a broken invariant of the kern stage.
 // - `inventory_error`, the message for a kern glyph that no code point types, a witness that the search or the document refuses, or a document that breaks its own shape.
 //
 // No file is written with the last three. With `--kern-request` it is the kern request in place of an answer, and nothing settles and no file is written. The timings go to standard error after it.
 namespace ams_build
 
-pub const INVENTORY_REQUEST_FORMAT: str = "ams-kern-inventory-request/1"
+pub const INVENTORY_REQUEST_FORMAT: str = "ams-kern-inventory-request/2"
 priv const INVENTORY_ANSWER_FORMAT: str = "ams-kern-inventory-answer/1"
 /// The name that the glyph-name map's line has in the digest.
 priv const GLYPH_NAMES_LABEL: str = "postscript_glyph_names.yaml"
@@ -77,7 +77,7 @@ pub fn read_inventory_section(doc: ams_kernel.Json, section: u32) -> InventoryPa
     InventoryPaths { pages, glyph_names, target }
 }
 
-/// The inventory's sources besides the tables, read once, and the stamp of a document built from them.
+/// The inventory's sources besides the table, read once, and the stamp of a document built from them.
 pub struct InventorySources {
     pages: Vec<ManualPage>,
     /// The glyph-name map's bytes, or None for a map that does not exist.
@@ -86,7 +86,7 @@ pub struct InventorySources {
     stamp_manual: str,
 }
 
-/// The digest of the inventory's sources besides the tables, which its stamp carries.
+/// The digest of the inventory's sources besides the table, which its stamp carries.
 priv fn sources_digest(pages: [ManualPage], glyph_names: Option<Vec<u8>>) -> str {
     let lines = ""
     for page in pages { push_digest_line(mut lines, page.name, page.bytes) }
@@ -101,7 +101,7 @@ priv fn push_digest_line(mut lines: str, name: str, bytes: Option<Vec<u8>>) {
     if bytes is .Some(held) { lines.push(ams_kernel.sha256_hex(held)) } else { lines.push("missing") }
 }
 
-/// Reads the pages and the glyph-name map. `inputs` is the stamp of the tables.
+/// Reads the pages and the glyph-name map. `inputs` is the stamp of the table.
 pub fn read_inventory_sources(paths: InventoryPaths, inputs: str) -> InventorySources needs { std.sys.Fs } fails { BuildError } {
     let pages = read_manual_pages(paths.pages)?
     let glyph_names = read_if_present(paths.glyph_names)?
@@ -206,7 +206,7 @@ priv fn lists_facing(doc: ams_kernel.Json, facing: [(str, str)]) -> bool {
     true
 }
 
-/// The keep check: whether the file at `target` is an inventory with exactly these sources' stamp that holds the inventory's shape and lists the facing pairs `facing`, each the names of its leading and its following side. The file is parsed only once its head holds, because an ordinary build finds an inventory of other tables in place, and a parsed one takes several times its bytes.
+/// The keep check: whether the file at `target` is an inventory with exactly these sources' stamp that holds the inventory's shape and lists the facing pairs `facing`, each the names of its leading and its following side. The file is parsed only once its head holds, because an ordinary build finds an inventory of an earlier table in place, and a parsed one takes several times its bytes.
 pub fn InventorySources.kept(sources: InventorySources, target: str, facing: [(str, str)]) -> bool needs { std.sys.Fs } {
     let read = try std.sys.Fs.read(target)
     let bytes: Vec<u8> = []
@@ -257,10 +257,11 @@ pub struct InventoryInputs {
     pub cells: view Vec<ChainGlyph>,
     /// Each letter with its ss10 copy, in the spec's rune order.
     pub ss10_copies: view Vec<(ams_kernel.Sym, ams_kernel.Sym)>,
-    /// Each configuration's paths, table and join table, in table order.
-    pub paths: view Vec<TablePaths>,
-    pub tables: view Vec<Table>,
-    pub joins: view Vec<ams_kernel.JoinTable>,
+    /// The table's paths, the reported configurations, the table and its join table.
+    pub paths: view TablePaths,
+    pub configs: view Vec<str>,
+    pub table: view Table,
+    pub joins: view ams_kernel.JoinTable,
 }
 
 /// Finds the witnesses and lays out the document. A fault's message begins with `source`, the file whose fault it is.
@@ -300,10 +301,10 @@ pub fn build_inventory(
     settlement: InventorySettlement,
     mut clock: ams_kernel.Timings,
 ) -> InventoryBuilt needs { std.sys.Clock } fails { BuildError } {
-    let built = kern_request(index, mut pool, move payload, inputs.cells.view_of(), inputs.ss10_copies.view_of(), inputs.paths.view_of(), inputs.tables.view_of()) catch { BuildError { message } => fail build_failure("$request_name: $message") }
+    let built = kern_request(index, mut pool, move payload, inputs.cells.view_of(), inputs.ss10_copies.view_of(), inputs.paths, inputs.configs.view_of(), inputs.table) catch { BuildError { message } => fail build_failure("$request_name: $message") }
     let request = std.mem.replace(mut built.request, ams_kernel.empty_kern_request())
     let since = std.sys.Clock.now()
-    let c = kern_collection(index, move request, inputs.joins.view_of()) catch { BuildError { message } => fail build_failure("$request_name: $message") }
+    let c = kern_collection(index, move request, inputs.joins) catch { BuildError { message } => fail build_failure("$request_name: $message") }
     let collected = try c.collect()
     let gathered = try c.collect_reaches()
     clock.record("kern_breaks", since)
@@ -513,31 +514,29 @@ priv fn run_inventory(plan: InventoryPlan, mut clock: ams_kernel.Timings) -> str
 
     since = std.sys.Clock.now()
     let pool = glyph_pool(index)
-    let tables: Vec<Table> = []
-    let joins: Vec<ams_kernel.JoinTable> = []
-    for paths in request.chain.tables {
-        let read = read_table(paths, request.chain.inputs)?
-        tables.push(std.mem.replace(mut read.table, no_table()))
-        joins.push(std.mem.replace(mut read.joins, ams_kernel.JoinTable { config: "", rows: [] }))
-    }
-    let reachable: Vec<Vec<ams_kernel.KernCell>> = []
-    for table in tables { reachable.push(table_cells(mut pool, table)) }
+    let read = read_table(request.chain.table, request.chain.inputs)?
+    let table = std.mem.replace(mut read.table, no_table())
+    let joins = std.mem.replace(mut read.joins, no_joins())
+    let reachable = table_cells(mut pool, table)
     let cells = mint_cells(index, mut pool, reachable)?
     let raw = mint_raw(index, mut pool)?
     clock.record("glyph_minting", since)
     if plan.echo {
-        let built = kern_request(index, mut pool, move payload, cells, raw.ss10_copies, request.chain.tables, tables) catch { BuildError { message } => fail build_failure("${plan.request}: $message") }
+        let built = kern_request(index, mut pool, move payload, cells, raw.ss10_copies, request.chain.table, request.chain.configs, table) catch { BuildError { message } => fail build_failure("${plan.request}: $message") }
         let line = ams_kernel.emit_kern_request(built.request)
         line.push("\n")
         return line
     }
-    let inputs = InventoryInputs { cells, ss10_copies: raw.ss10_copies, paths: request.chain.tables, tables, joins }
+    let inputs = InventoryInputs { cells, ss10_copies: raw.ss10_copies, paths: request.chain.table, configs: request.chain.configs, table, joins }
     let written = write_inventory(index, mut pool, plan.spec, plan.request, move payload, inputs, settlement, request.inventory.target, .Over, mut clock)?
     inventory_answer(written)
 }
 
 /// A table that holds nothing.
-priv fn no_table() -> Table { Table { config: "", cells: [], beside: [], cited: Set.new(), rules: 0 } }
+pub fn no_table() -> Table { Table { cells: [], beside: [], beside_under: [], sets: [], cited: Set.new(), rules: 0 } }
+
+/// A join table that holds nothing.
+pub fn no_joins() -> ams_kernel.JoinTable { ams_kernel.JoinTable { config: "", sets: [], rows: [] } }
 
 /// The reachable cells of a table, with their names in the glyph pool.
 pub fn table_cells(mut pool: ams_kernel.Interner, table: Table) -> Vec<ams_kernel.KernCell> {

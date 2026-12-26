@@ -1,5 +1,5 @@
 {
- "format": "ams-review-manifest/2",
+ "format": "ams-review-manifest/3",
  "mode": "table-diff",
  "generated_at": "2026-11-26T00:00:00Z",
  "repo_head": "fixture",
@@ -93,7 +93,7 @@
   }
  },
  "table_rows": {
-  "default": {
+  "every-set": {
    "settlement": {
     "changed": 2
    },

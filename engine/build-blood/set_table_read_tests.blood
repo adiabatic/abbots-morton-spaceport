@@ -1,0 +1,70 @@
+// The tests of the reading of the window rows over several threads: the fixture table of `set_table_tests.blood` read in batches of a few lines.
+namespace ams_build
+
+/// [`SetTable.read`] of `windows-every-set.tsv` in batches of about `batch` bytes.
+priv fn read_whole_windows(directory: str, letters: SetLetters, mut faults: TableFaults, workers: u64, batch: u64) -> SetTable needs { std.sys.Fs, std.sys.Stdio, ams_sweep.Posix, std.tasks.Tasks } fails { BuildError } {
+    let t = SetTable.new(letters)?
+    let stop = std.sync.Atomic.new(false)
+    SetTable.read_whole_file(mut t, directory, letters, mut faults, workers, batch, stop)?
+    SetTable.finish_rows(mut t, letters, mut faults, workers)?
+    t
+}
+
+/// What reading the windows in `directory` comes to, in batches of about `batch` bytes on `workers` threads: the cells in their order and each letter's rows, or the failure.
+priv fn read_in_batches(index: ams_kernel.Index, directory: str, workers: u64, batch: u64) -> (Vec<str>, Vec<Vec<u64>>, str) needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix } {
+    let read = try {
+        let letters = SetLetters.new(index, settlement_sets(index))?
+        let faults = TableFaults { kinds: [] }
+        let t = read_whole_windows(directory, letters, mut faults, workers, batch)?
+        (t.cells.clone(), t.rows.clone())
+    }
+    match read {
+        .Ok(found) => (found.0.clone(), found.1.clone(), ""),
+        .Err(error) => ([], [], error.message.clone()),
+    }
+}
+
+/// Writes the fixture table into `directory` with its windows' line `line` put in place of the one there, where it is not 0.
+priv fn put_table(directory: str, line: u64, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for file in ["settlement", "joins"] { put_text(ams_sweep.path_in(directory, "$file-every-set.tsv"), whole_text("$SETS_FIXTURES/table/$file-every-set.tsv"))? }
+    let lines = std.text.lines(whole_text("$SETS_FIXTURES/table/windows-every-set.tsv"))
+    let out = ""
+    for at in 0..lines.len() {
+        out.push(if at + 1 == line { text } else { lines[at] })
+        out.push("\n")
+    }
+    put_text(ams_sweep.path_in(directory, SET_WINDOWS), out)?
+}
+
+test "rows read in batches of any size on any number of threads come out alike" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix } {
+        let index = table_index()?
+        let dir = std.r#test.TempDir.with_prefix("ams-set-table-read")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let directory = dir.path().clone()
+        put_table(directory, 0, "")?
+        let whole = read_in_batches(index, directory, 1, BATCH_BYTES)
+        assert whole.2 == "" && whole.0.len() > 5 && !whole.1.is_empty()
+        for workers in [1u64, 3, 8] { for batch in [1u64, 90, 700] { assert read_in_batches(index, directory, workers, batch) == whole } }
+    }
+}
+
+test "the first row that cannot be read is named, whatever the batches" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix } {
+        let index = table_index()?
+        let dir = std.r#test.TempDir.with_prefix("ams-set-table-read")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let directory = dir.path().clone()
+        let lines = std.text.lines(whole_text("$SETS_FIXTURES/table/windows-every-set.tsv"))
+        let fields = lines[702].split("\t")
+        // Row 701 names a cell of no letter, in its outcome; row 9 has a field too few.
+        let unknown = "${std.text.join(fields.slice(0, 6), "\t")}\tqsNothing.sole"
+        put_table(directory, 703, unknown)?
+        let said = read_in_batches(index, directory, 1, BATCH_BYTES).2
+        assert said == "$SET_WINDOWS: row 701 names `qsNothing`, which is no letter of the derived spec and no boundary"
+        for workers in [1u64, 4] { for batch in [1u64, 200] { assert read_in_batches(index, directory, workers, batch).2 == said } }
+        let short = std.text.join(lines[10].split("\t").slice(0, 6), "\t")
+        put_table(directory, 11, short)?
+        for workers in [1u64, 4] { for batch in [1u64, 200, BATCH_BYTES] { assert read_in_batches(index, directory, workers, batch).2 == "$SET_WINDOWS: row 9 has not seven fields" } }
+    }
+}

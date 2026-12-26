@@ -1,4 +1,4 @@
-// The check that the one table built for every combination of the stylistic sets answers every text someone can type. `ams-build check-sets <spec> <derived spec> <directory>` runs it, after the check of the derived spec ([`check_projection`]), over the windows, `settlement-every-set.tsv` and `joins-every-set.tsv` there. The windows are `windows-every-set.tsv`, which the kernel writes by itself, or the parts a build keeps them in (`windows_parts.blood`).
+// The check that the one table built for every combination of the stylistic sets answers every text someone can type. `ams-build check-sets <spec> <derived spec> <directory>` runs it ([`check_set_table`]), after the check of the derived spec ([`check_projection`]), over the windows, `settlement-every-set.tsv` and `joins-every-set.tsv` there, and a table build runs it as a gate over the parts it keeps the windows in ([`check_kept_set_table`]). The windows are `windows-every-set.tsv`, which the kernel writes by itself, or those parts (`windows_parts.blood`); `set_table_read.blood` reads them.
 //
 // The table has no row for a window whose letters disagree on a set, nor for any other window no text reaches, so a missing row is a mistake only where a text holds the window. Which windows those are is worked out here, and nothing the kernel says of it is read: not the windows it passed over, nor its search for the rows a text reaches.
 //
@@ -8,17 +8,20 @@
 // - *The rules answer each such row as the row says*, first match first, also where a rule reads a slot the row leaves unread, for each token a text can have there.
 // - *Each rule has a certificate*, a text whose letters agree on the sets, in which the rule is the first to match somewhere, and which the rules settle as the original spec does under those sets.
 // - `settlement-every-set.tsv` holds the head's rules, `joins-every-set.tsv` a line for each two cells a text sets side by side, and `cited_provenance` every record a rule cites.
+// - *The masks of combinations are those the search finds*: a join line's `under`, the combinations of the rows a text reaches whose cell before and outcome are its two cells; a beside list's mask, those of the rows whose outcome is the cell and whose first slot, or cell before, is the boundary, and the list holds every such cell; a rule's mask in the head, those of the rows a text reaches that it is the first to take, where a rule that asks something of a slot the row leaves unread does not take it. A file names its sets in the order of its masks' bits, which is read from it.
 //
 // **What it does not see.**
 //
 // - Whether a row is right, beyond the texts of the certificates: a row and its rules that agree on a wrong answer pass. The kernel's replays settle texts by the original spec and find those.
 // - Whether `passed_over` is the right count. It has to be a count, and the answer repeats it. The windows it counts are gone from the table, and how many there are depends on where the kernel's own search over windows no text holds stops, so to count them again would be to run that search.
-// - A rule left out of every place that holds it (the head's `rules`, `certificates` and `buckets`, and `settlement-every-set.tsv`), where a later rule answers the same: every text still settles the same.
-// - Whether `cited_provenance` names a record only windows no text holds use, and whether a join's line says the right thing.
+// - A rule left out of every place that holds it (the head's `rules`, `certificates` and `combinations.rules`, and `settlement-every-set.tsv`), where a later rule answers the same: every text still settles the same.
+// - Whether `cited_provenance` names a record only windows no text holds use, and whether a join's junction and extension are right.
 //
 // A row no text reaches answers nothing and is no fault. The answer counts them.
 //
 // **How it is held.** A token is a number below 256: `#NA`, one of the four boundaries, or a letter's copy. A cell is one below 65,536, the boundaries first, under their own token numbers. The rows are kept by their letter, each a word: the cell before the letter, the four slots after it and the outcome, from the highest bits down, so that a letter's rows in order have those of one cell together, and among them those with the same first slots.
+//
+// **How it runs.** The reading and the search share their work between threads, as many as asked for and no more than there are cores, and what is found is the same on any number of them: which combinations reach each row is the union of what every way to it brings, whatever order the ways are taken in, and the faults are put in order before they are told. A search that wants texts for the faults it tells runs on one thread, so that each text is the same too.
 namespace ams_build
 
 priv const SET_WINDOWS: str = "windows-every-set.tsv"
@@ -58,7 +61,7 @@ priv struct FaultKind {
     shown: Vec<str>,
 }
 
-priv fn TableFaults.add(mut faults: TableFaults, kind: str, fault: str) {
+pub fn TableFaults.add(mut faults: TableFaults, kind: str, fault: str) {
     let at: u64 = 0
     while at < faults.kinds.len() && faults.kinds[at].kind != kind { at += 1 }
     if at == faults.kinds.len() { faults.kinds.push(FaultKind { kind: kind.clone(), count: 0, shown: [] }) }
@@ -67,7 +70,7 @@ priv fn TableFaults.add(mut faults: TableFaults, kind: str, fault: str) {
 }
 
 /// The message of the faults, the kinds in the order of their names.
-priv fn TableFaults.text(faults: TableFaults) -> str {
+pub fn TableFaults.text(faults: TableFaults) -> str {
     let order: Vec<u64> = []
     for at in 0..faults.kinds.len() { order.push(at) }
     order.sort_by() { a, b => faults.kinds[a].kind.cmp(faults.kinds[b].kind) }
@@ -164,13 +167,13 @@ pub fn SetLetters.new(index: ams_kernel.Index, sets: Vec<str>) -> SetLetters fai
     l
 }
 
-priv fn SetLetters.token(l: SetLetters, name: str) -> u64 fails { BuildError } {
+pub fn SetLetters.token(l: SetLetters, name: str) -> u64 fails { BuildError } {
     let .Some(token) = l.ids.get_cloned_str(name) else { fail build_failure("names `$name`, which is no letter of the derived spec and no boundary") }
     token
 }
 
 /// A row's or a rule's letter, and whether it is the letter's form after a ZWNJ.
-priv fn SetLetters.letter(l: SetLetters, name: str) -> (u64, bool) fails { BuildError } {
+pub fn SetLetters.letter(l: SetLetters, name: str) -> (u64, bool) fails { BuildError } {
     let after_zwnj = name.ends_with(ams_kernel.LOCKED_SUFFIX)
     let end = if after_zwnj { name.len() - ams_kernel.LOCKED_SUFFIX.len() } else { name.len() }
     (l.token(name[..end])?, after_zwnj)
@@ -189,20 +192,93 @@ priv fn SetLetters.may_form(l: SetLetters, stream: [u8], from: u64) -> bool {
     false
 }
 
+/// [`SetLetters.may_form`] of the letter a row is of, the letter of the cell before it, which may be a boundary's, and the letter after it.
+priv fn SetLetters.may_follow(l: SetLetters, before: u64, input: u64, next: u64) -> bool {
+    let width = l.names.len()
+    l.ligature[before] || l.ligature[input] || l.ligature[next] || l.pairs[before * width + input] || l.pairs[input * width + next]
+}
+
 /// Whether some text goes on so that these tokens stand in it, its ligatures formed. `stream` starts at a boundary, or at a letter the letter before does not take into a ligature, and is one token longer than a stream asked about before, so only its last tokens are looked at: as many as the longest ligature has letters, and the two its formation reads after them.
 pub fn SetLetters.stands(mut l: SetLetters, index: ams_kernel.Index, stream: [u8]) -> bool fails { BuildError } {
-    let end = stream.len()
-    for at in 0..end - 1 { if stream[at].to_u64() == AT_EDGE { return false } }
-    let from = if end > l.longest + 2 { end - (l.longest + 2) } else { 0 }
-    if !l.may_form(stream, from) { return true }
-    // A stream of more tokens than a word holds is worked out each time.
-    if end - from > 8 { return l.continuation(index, stream[from..])?.is_some() }
-    let key: u64 = 0
-    for at in from..end { key = (key << 8) | l.bare_ids[stream[at]] }
+    let (plain, from, key) = l.stands_key(stream)
+    if plain is .Some(answer) { return answer }
+    if key == 0 { return l.continuation(index, stream[from..])?.is_some() }
     if l.formed.get(key) is .Some(known) { return known == 2 }
     let stands = l.continuation(index, stream[from..])?.is_some()
     l.formed.put(key, if stands { 2 } else { 1 })
     stands
+}
+
+/// What [`SetLetters.stands`] decides before it looks at a memo: the answer where the stream gives it, and otherwise where the tokens that count start and the key they are remembered by, which is never 0, or 0 for more tokens than a word holds, which are worked out each time.
+priv fn SetLetters.stands_key(l: SetLetters, stream: [u8]) -> (Option<bool>, u64, u64) {
+    let end = stream.len()
+    for at in 0..end - 1 { if stream[at].to_u64() == AT_EDGE { return (.Some(false), 0, 0) } }
+    let from = if end > l.longest + 2 { end - (l.longest + 2) } else { 0 }
+    if !l.may_form(stream, from) { return (.Some(true), 0, 0) }
+    if end - from > 8 { return (.None, from, 0) }
+    // Every token of a stream is a boundary or a letter, whose `bare_ids` are not 0.
+    let key: u64 = 0
+    for at in from..end { key = (key << 8) | l.bare_ids[stream[at]] }
+    (.None, from, key)
+}
+
+/// [`SetLetters.stands`] with the memo that the workers of a search share in place of its own.
+priv fn SetLetters.stands_shared(mut l: SetLetters, index: ams_kernel.Index, stream: [u8], memo: FormedMemo) -> bool fails { BuildError } {
+    let (plain, from, key) = l.stands_key(stream)
+    if plain is .Some(answer) { return answer }
+    if key != 0 {
+        let known = memo_find(memo.keys, memo.answers, memo.mask, key)
+        if known != 0 { return known == 2 }
+    }
+    let stands = l.continuation(index, stream[from..])?.is_some()
+    if key != 0 { memo_keep(memo.keys, memo.answers, memo.mask, key, if stands { 2 } else { 1 }) }
+    stands
+}
+
+/// What [`SetLetters.stands`] has answered, for the workers of a search to share: a table of keys, 0 where a place is free, each with its answer, 2 for yes, 1 for no and 0 while it is being worked out. A key is looked for in the few places after its own, and one that finds no room is worked out each time it is asked about, so the table never grows.
+priv struct FormedMemo {
+    keys: Vec<std.sync.Atomic<u64>>,
+    answers: Vec<std.sync.Atomic<u32>>,
+    mask: u64,
+}
+
+/// How many places after its own a key of [`FormedMemo`] is looked for in.
+priv const MEMO_PROBES: u64 = 32
+
+/// A memo of about twice as many places as `wanted`, a power of two.
+priv fn FormedMemo.new(wanted: u64) -> FormedMemo {
+    let places: u64 = 1024
+    while places < wanted * 2 { places *= 2 }
+    FormedMemo { keys: Vec.zeroed_atomic_u64(places), answers: Vec.zeroed_atomic_u32(places), mask: places - 1 }
+}
+
+/// The answer kept for a key, or 0 for none.
+priv fn memo_find(keys: [std.sync.Atomic<u64>], answers: [std.sync.Atomic<u32>], mask: u64, key: u64) -> u32 {
+    let place = ams_kernel.scramble(key) & mask
+    for _ in 0..MEMO_PROBES {
+        let held = keys[place].load(.Acquire)
+        if held == key { return answers[place].load(.Acquire) }
+        if held == 0 { return 0 }
+        place = (place + 1) & mask
+    }
+    0
+}
+
+/// Keeps an answer for a key, where there is room.
+priv fn memo_keep(keys: [std.sync.Atomic<u64>], answers: [std.sync.Atomic<u32>], mask: u64, key: u64, answer: u32) {
+    let place = ams_kernel.scramble(key) & mask
+    for _ in 0..MEMO_PROBES {
+        let held = keys[place].load(.Acquire)
+        if held == 0 {
+            let swapped = keys[place].compare_exchange(0, key, .AcqRel, .Acquire)
+            held = if swapped.1 { key } else { swapped.0 }
+        }
+        if held == key {
+            answers[place].store(answer, .Release)
+            return
+        }
+        place = (place + 1) & mask
+    }
 }
 
 /// The tokens as someone types them.
@@ -298,6 +374,11 @@ priv struct SetTable {
     rules_of: Vec<Vec<u32>>,
     certificates: Vec<Vec<u8>>,
     passed_over: u64,
+    /// What the head says of the combinations: the sets in the order of its masks' bits, the cells of each beside list by [`ams_kernel.BESIDE_KEYS`] with their masks, and each rule's mask.
+    head_sets: Vec<str>,
+    beside_names: Vec<Vec<str>>,
+    beside_masks: Vec<Vec<u64>>,
+    rule_masks: Vec<u64>,
 }
 
 @inline
@@ -314,7 +395,7 @@ priv fn rules_place(input: u64, after_zwnj: bool) -> u64 { input * 2 + (if after
 
 /// A table with the boundaries' cells and nothing else.
 pub fn SetTable.new(letters: SetLetters) -> SetTable fails { BuildError } {
-    let t = SetTable { cells: [], cell_ids: Map.new(), cell_letters: [], rows: [], starts: [], rules: [], rules_of: [], certificates: [], passed_over: 0 }
+    let t = SetTable { cells: [], cell_ids: Map.new(), cell_letters: [], rows: [], starts: [], rules: [], rules_of: [], certificates: [], passed_over: 0, head_sets: [], beside_names: [], beside_masks: [], rule_masks: [] }
     let _ = t.cell("#NA", letters)?
     for name in BOUNDARY_NAMES { let _ = t.cell(name, letters)? }
     for _ in 0..letters.names.len() {
@@ -396,7 +477,7 @@ priv fn SetTable.window(t: SetTable, letters: SetLetters, input: u64, left: u64,
     "${letters.label(input)} after $before and before ${std.text.join(after, ", ")}"
 }
 
-priv fn SetTable.row_window(t: SetTable, letters: SetLetters, input: u64, row: u64) -> str {
+pub fn SetTable.row_window(t: SetTable, letters: SetLetters, input: u64, row: u64) -> str {
     t.window(letters, input, row_left(row), [row_slot(row, 0), row_slot(row, 1), row_slot(row, 2), row_slot(row, 3)])
 }
 
@@ -497,15 +578,6 @@ priv struct DeepSlots {
     members: Vec<Vec<u64>>,
 }
 
-/// Where the tokens of a deep slot's name are among the members.
-priv fn DeepSlots.of(mut d: DeepSlots, name: str, letters: SetLetters) -> u64 fails { BuildError } {
-    if d.ids.get_cloned_str(name) is .Some(id) { return id }
-    let token = letters.token(name)?
-    d.members.push([token])
-    d.ids.insert(name.clone(), d.members.len() - 1)
-    d.members.len() - 1
-}
-
 /// Reads the head's rules, certificates and counts, and answers its classes of tokens.
 priv fn SetTable.read_head(mut t: SetTable, doc: ams_kernel.Json, letters: SetLetters, mut faults: TableFaults) -> DeepSlots fails { BuildError } {
     let config = "null"
@@ -531,15 +603,39 @@ priv fn SetTable.read_head(mut t: SetTable, doc: ams_kernel.Json, letters: SetLe
     for at in 0..doc.len(records) { if doc.kind(doc.item(records, at)) == .String { cited.insert(doc.text(doc.item(records, at)).to_owned(), true) } }
     let rules = head_list(doc, "rules")?
     for at in 0..doc.len(rules) { t.read_rule(doc, doc.item(rules, at), letters, mut cited, mut faults)? }
-    let buckets = doc.len(head_list(doc, "buckets")?)
-    if buckets != t.rules.len() { faults.add(COUNTS_DIFFER, "the head has $buckets `buckets` for ${t.rules.len()} rules") }
     let certificates = head_list(doc, "certificates")?
     for at in 0..doc.len(certificates) {
         let tokens: Vec<u8> = []
         for name in listed_names(doc, .Some(doc.item(certificates, at)), "certificate")? { tokens.push(letters.token(name)?.to_u8()) }
         t.certificates.push(tokens)
     }
+    let .Some(combinations) = head_value(doc, "combinations") else { fail build_failure("has no `combinations`") }
+    if doc.kind(combinations) != .Object { fail build_failure("has `combinations` that is no mapping") }
+    t.head_sets = listed_names(doc, doc.field(combinations, "sets"), "list of the sets")?
+    let beside = doc.field(combinations, "beside")
+    for key in ams_kernel.BESIDE_KEYS {
+        t.beside_names.push(listed_names(doc, head_value(doc, key), "beside list")?)
+        let masks: Option<u32> = .None
+        if beside is .Some(node) { if doc.kind(node) == .Object { masks = doc.field(node, key) } }
+        t.beside_masks.push(head_masks(doc, masks, "`combinations.beside.$key`")?)
+    }
+    t.rule_masks = head_masks(doc, doc.field(combinations, "rules"), "`combinations.rules`")?
     deep
+}
+
+/// The masks of combinations that a value of the head lists.
+priv fn head_masks(doc: ams_kernel.Json, node: Option<u32>, what: str) -> Vec<u64> fails { BuildError } {
+    let .Some(list) = node else { fail build_failure("has no $what") }
+    if doc.kind(list) != .Array { fail build_failure("has a $what that is no list of masks") }
+    let out: Vec<u64> = []
+    for at in 0..doc.len(list) {
+        let item = doc.item(list, at)
+        let mask: Option<u64> = .None
+        if doc.kind(item) == .Number { mask = ams_kernel.parse_count(doc.text(item)) }
+        let .Some(value) = mask else { fail build_failure("has a $what that is no list of masks") }
+        out.push(value)
+    }
+    out
 }
 
 /// The lines of a file of the table after its first two, read one at a time.
@@ -556,6 +652,13 @@ priv fn SetFileLines.open(directory: str, name: str) -> SetFileLines needs { std
     let lines = SetFileLines { name: name.clone(), bytes, at: 0 }
     for _ in 0..2 { lines.at = std.num.min(std.bytes.find_byte(lines.bytes, lines.at, lines.bytes.len(), '\n') + 1, lines.bytes.len()) }
     lines
+}
+
+/// The first line of the file, without its end.
+priv fn SetFileLines.first(lines: SetFileLines) -> str fails { BuildError } {
+    let end = std.bytes.find_byte(lines.bytes, 0, lines.bytes.len(), '\n')
+    if end > 0 && end < lines.bytes.len() && lines.bytes[end - 1] == '\r' { end -= 1 }
+    std.text.from_utf8_slice(lines.bytes.view_range(0, end)) catch { std.Malformed { .. } => fail build_failure("${lines.name}: stream did not contain valid UTF-8") }
 }
 
 /// The next line, without its end.
@@ -611,211 +714,84 @@ priv fn check_settlement(directory: str, doc: ams_kernel.Json, mut faults: Table
     for number in differ { faults.add("rules that differ between the settlement table and the head of the windows", "rule $number") }
 }
 
-/// What a column of the rows held last and what it was read as, so that a value that comes again and again is looked up once.
-priv struct ColumnMemo {
-    text: str,
-    value: u64,
-}
-
-priv fn no_memo() -> ColumnMemo { ColumnMemo { text: "", value: 0 } }
-
-/// Reads the rows of the windows into a table.
-priv struct RowReader {
-    number: u64,
-    deep: DeepSlots,
-    input: ColumnMemo,
-    left: ColumnMemo,
-    outcome: ColumnMemo,
-    near: Vec<ColumnMemo>,
-}
-
-priv fn RowReader.new(move deep: DeepSlots) -> RowReader {
-    RowReader { number: 0, deep: move deep, input: no_memo(), left: no_memo(), outcome: no_memo(), near: [no_memo(), no_memo(), no_memo(), no_memo()] }
-}
-
-/// Reads a row's fields into the table.
-priv fn RowReader.read_fields(mut r: RowReader, line: str, letters: SetLetters, mut t: SetTable) fails { BuildError } {
-    let ends: [u64; 7] = [0; 7]
-    let count: u64 = 0
-    for at in 0..line.len() {
-        if line.byte(at) != '\t' { continue }
-        if count < 7 { ends[count] = at }
-        count += 1
-    }
-    if count < 2 { fail build_failure("has too few fields") }
-    if count != 6 { fail build_failure("has not seven fields") }
-    ends[6] = line.len()
-    // Until a row is read whole, what the columns held last is nothing.
-    let fresh = r.number == 1
-    if fresh || line[ends[0] + 1..ends[1]] != r.left.text {
-        let value = t.cell(line[ends[0] + 1..ends[1]].clone(), letters)?
-        r.left = ColumnMemo { text: line[ends[0] + 1..ends[1]].clone(), value }
-    }
-    if fresh || line[..ends[0]] != r.input.text {
-        let (token, locked) = letters.letter(line[..ends[0]].clone())?
-        r.input = ColumnMemo { text: line[..ends[0]].clone(), value: rules_place(token, locked) }
-    }
-    if ((r.input.value & 1) == 1) != (r.left.value == AT_ZWNJ) { fail build_failure("has a letter for after a ZWNJ and no ZWNJ before it, or the other way about") }
-    if fresh || line[ends[5] + 1..] != r.outcome.text {
-        let value = t.cell(line[ends[5] + 1..].clone(), letters)?
-        r.outcome = ColumnMemo { text: line[ends[5] + 1..].clone(), value }
-    }
-    for at in 0..SLOTS {
-        let from = ends[at + 1] + 1
-        let end = ends[at + 2]
-        if !fresh && line[from..end] == r.near[at].text { continue }
-        let value = if at < 2 { letters.token(line[from..end].clone())? } else { r.deep.of(line[from..end].clone(), letters)? }
-        r.near[at] = ColumnMemo { text: line[from..end].clone(), value }
-    }
-    let row = (r.left.value << 48) | (r.near[0].value << 40) | (r.near[1].value << 32) | r.outcome.value
-    let input = r.input.value >> 1
-    for third in r.deep.members[r.near[2].value] { for fourth in r.deep.members[r.near[3].value] { t.rows[input].push(row | (third << 24) | (fourth << 16)) } }
-}
-
-/// Reads the next row, with its line end.
-priv fn RowReader.read(mut r: RowReader, line: [u8], letters: SetLetters, mut t: SetTable) fails { BuildError } {
-    r.number += 1
-    let end = line.len()
-    while end > 0 && line[end - 1] == '\n' { end -= 1 }
-    let text = std.text.from_utf8_slice(line[..end]) catch { std.Malformed { .. } => fail build_failure("$SET_WINDOWS: row ${r.number} ${ams_kernel.utf8_flaw(line) ?? "is not UTF-8"}") }
-    r.read_fields(text, letters, mut t) catch { BuildError { message } => fail build_failure("$SET_WINDOWS: row ${r.number} $message") }
-}
-
-/// Reads what the windows' head line says, holds the settlement table to it, and answers the reader of the rows after it.
-priv fn SetTable.read_head_line(mut t: SetTable, directory: str, line: str, letters: SetLetters, mut faults: TableFaults) -> RowReader needs { std.sys.Fs } fails { BuildError } {
-    if !line.starts_with(WINDOWS_LINE_MARKER) { fail build_failure("$SET_WINDOWS: the first line is no `ams-windows/3` head") }
-    let doc = ams_kernel.parse_json(line[WINDOWS_LINE_MARKER.len()..]) catch { ams_kernel.JsonError { .. } => fail build_failure("$SET_WINDOWS: the first line is no `ams-windows/3` head") }
+/// Reads what the windows' head line says, holds the settlement table to it, and answers the head's classes of tokens for the rows after it.
+pub fn SetTable.read_head_line(mut t: SetTable, directory: str, line: str, letters: SetLetters, mut faults: TableFaults) -> DeepSlots needs { std.sys.Fs } fails { BuildError } {
+    if !line.starts_with(WINDOWS_LINE_MARKER) { fail build_failure("$SET_WINDOWS: the first line is no `${WINDOWS_LINE_MARKER[2..WINDOWS_LINE_MARKER.len() - 1]}` head") }
+    let doc = ams_kernel.parse_json(line[WINDOWS_LINE_MARKER.len()..]) catch { ams_kernel.JsonError { .. } => fail build_failure("$SET_WINDOWS: the first line is no `${WINDOWS_LINE_MARKER[2..WINDOWS_LINE_MARKER.len() - 1]}` head") }
     let deep = t.read_head(doc, letters, mut faults) catch { BuildError { message } => fail build_failure("$SET_WINDOWS: the head $message") }
     check_settlement(directory, doc, mut faults)?
-    RowReader.new(move deep)
-}
-
-/// Moves to the next line of the kernel's file of windows, and answers whether there is one.
-priv fn next_window_line(mut source: ams_kernel.LineSource, ports: ams_kernel.Ports) -> bool needs { std.sys.Fs, std.sys.Stdio } fails { BuildError } {
-    source.advance(ports) catch { std.sys.IoError { kind, .. } => fail build_failure("$SET_WINDOWS: ${ams_kernel.io_text(kind)}") }
-}
-
-/// Reads the windows from the one file the kernel writes them in.
-priv fn SetTable.read_whole_file(mut t: SetTable, directory: str, letters: SetLetters, mut faults: TableFaults, mut ports: ams_kernel.Ports) needs { std.sys.Fs, std.sys.Stdio } fails { BuildError } {
-    let path = ams_sweep.path_in(directory, SET_WINDOWS)
-    let port = ports.open(path) catch { std.sys.IoError { kind, .. } => fail build_failure("$path: ${ams_kernel.io_text(kind)}") }
-    let source = ams_kernel.LineSource.of_port(port)
-    let head: Vec<str> = []
-    for _ in 0..2 {
-        let _ = next_window_line(mut source, ports)?
-        head.push(std.text.from_utf8_slice(source.line()) catch { std.Malformed { .. } => fail build_failure("$SET_WINDOWS: stream did not contain valid UTF-8") })
-    }
-    let reader = t.read_head_line(directory, head[0], letters, mut faults)?
-    while next_window_line(mut source, ports)? { reader.read(source.line(), letters, mut t)? }
-}
-
-/// Unpacks a part's next bytes into its reader where it holds none, and answers whether it holds any, or what cuts them short.
-priv fn next_piece(mut reader: GzipPartReader) -> (bool, Option<str>) needs { ams_sweep.Posix } {
-    let filled = try reader.fill()
-    match filled {
-        .Ok(more) => (more, .None),
-        .Err(error) => (false, .Some(error.message.clone())),
-    }
-}
-
-/// Reads the windows from the head file, base and segments that a build keeps, whose parts are open as `handles`.
-priv fn SetTable.read_parts(mut t: SetTable, directory: str, letters: SetLetters, mut faults: TableFaults, head: Head, line: [u8], handles: [i32], ports: ams_kernel.Ports) needs { std.sys.Fs, std.sys.Stdio, ams_sweep.Posix } fails { BuildError } {
-    let readers: Vec<GzipPartReader> = []
-    let base: Vec<ams_kernel.PartRows> = []
-    let segments: Vec<ams_kernel.PartRows> = []
-    for number in 0..handles.len() {
-        let reader = GzipPartReader.new(handles[number])
-        strip_header(mut reader, head, number) catch { PartsError { message, .. } => fail build_failure("$directory: $message") }
-        let source = ams_kernel.LineSource.fed()
-        while source.is_hungry() {
-            let (more, fault) = next_piece(mut reader)
-            if more {
-                source.feed(reader.held())
-                reader.consume(reader.held().len())
-            } else {
-                source.end_feed(fault)
-            }
-        }
-        readers.push(move reader)
-        let part = ams_kernel.PartRows { source: move source, rows: head.part(number).rows }
-        if number == 0 { base.push(move part) } else { segments.push(move part) }
-    }
-    let text = std.text.from_utf8_slice(line) catch { std.Malformed { .. } => fail build_failure("$SET_WINDOWS: ${ams_kernel.utf8_flaw(line) ?? "is not UTF-8"}") }
-    let first = base.pop() catch { std.NotFound {} => fail build_failure("$directory: a head without a base") }
-    let merge = ams_kernel.KeyedMerge.new(SET_WINDOWS, move first, move segments, ports) catch { ams_kernel.MergeError { message } => fail build_failure(message) }
-    let reader = t.read_head_line(directory, text, letters, mut faults)?
-    let row = std.bytes.Bytes.new()
-    loop {
-        while merge.hungry() is .Some(part) {
-            let (more, fault) = next_piece(mut readers[part])
-            if more {
-                merge.feed(part, readers[part].held())
-                readers[part].consume(readers[part].held().len())
-            } else {
-                merge.end_feed(part, fault)
-            }
-        }
-        let turn = merge.turn(ports, mut row) catch { ams_kernel.MergeError { message } => fail build_failure(message) }
-        if turn == .End { return }
-        if turn == .Row { reader.read(row, letters, mut t)? }
-    }
-}
-
-/// Reads the table from its files: the windows from `windows-every-set.tsv` where the kernel wrote it whole, and otherwise from the parts that a build keeps.
-priv fn SetTable.read(directory: str, letters: SetLetters, mut faults: TableFaults) -> SetTable needs { std.sys.Fs, std.sys.Stdio, ams_sweep.Posix } fails { BuildError } {
-    let t = SetTable.new(letters)?
-    let ports = ams_kernel.Ports.new()
-    let found = try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(ams_sweep.path_in(directory, SET_WINDOWS)))
-    let read = if found.is_ok() { try t.read_whole_file(directory, letters, mut faults, mut ports) } else { try t.read_kept(directory, letters, mut faults, ports) }
-    ports.close()
-    if read is .Err(error) { fail build_failure(error.message) }
-    t.settle_rows()
-    if t.starts[t.rows.len()] > MOST_ROWS { fail build_failure("the table has more rows than this check numbers") }
-    for input in 0..t.rows.len() {
-        for at in 1..t.rows[input].len() {
-            if t.rows[input][at] >> 16 == t.rows[input][at - 1] >> 16 { faults.add("windows that have two rows", t.row_window(letters, input, t.rows[input][at])) }
-        }
-    }
-    t
-}
-
-/// [`SetTable.read_parts`] of the parts that the head in the directory lists, each checked against it and closed after.
-priv fn SetTable.read_kept(mut t: SetTable, directory: str, letters: SetLetters, mut faults: TableFaults, ports: ams_kernel.Ports) needs { std.sys.Fs, std.sys.Stdio, ams_sweep.Posix } fails { BuildError } {
-    let (head, line) = read_head_line(directory, ams_kernel.EVERY_SET) catch { PartsError { message, .. } => fail build_failure("$directory: $message") }
-    let opened = open_parts(directory, head, true) catch { PartsError { message, .. } => fail build_failure("$directory: $message") }
-    let read = try t.read_parts(directory, letters, mut faults, head, line, opened.handles, ports)
-    opened.close()
-    if read is .Err(error) { fail build_failure(error.message) }
+    deep
 }
 
 /// The window a step looks up: the number of the row it comes from plus one, or 0; its letter; the cell before it; the slots the row before it read; and how many tokens of the stream come before its slots.
 @derive(Copy)
 priv struct StepWindow {
-    from: u64,
+    from: u32,
     input: u64,
     left: u64,
     known: [u64; 3],
     before: u64,
 }
 
-/// The search for the windows a text reaches.
-priv struct WindowSearch {
-    /// The combinations each row is reached under.
-    reached: Vec<u32>,
-    /// Rows still to go on from, each with the combinations that are new to it in the low half, the first reached first, so that a text is about as short as it can be. Those reached meanwhile wait in `later`.
-    waiting: Vec<u64>,
-    later: Vec<u64>,
-    /// The combinations a step has been taken for, by all that decides where it leads: the letter and the cell before it, the slots known, and the letters before them where those can form a ligature with what follows. Many rows lead to one step.
+/// A step to take, as one worker hands it to another: [`step_key`]'s key, the combinations it is taken for, and, where the search wants texts, the number of the row it was first asked for from plus one.
+@derive(Copy)
+priv struct StepItem {
+    key: u64,
+    under: u32,
+    from: u32,
+}
+
+/// All that decides where a step leads, as one word: its letter, the cell before it, the slots the row before it read, and the letters before it where those can form a ligature with what follows (`forming`, the letter before them and theirs, or 0). Many rows lead to one step.
+priv fn step_key(next: u64, left: u64, known: [u64; 3], forming: u64) -> u64 { (next << 56) | (left << 40) | (known[0] << 32) | (known[1] << 24) | (known[2] << 16) | forming }
+
+/// The worker that takes the steps of a key.
+priv fn step_owner(key: u64, workers: u64) -> u64 { (ams_kernel.scramble(key) >> 32) % workers }
+
+/// The steps one worker made in a round, by the worker that takes each, and what stopped it, if anything did.
+priv struct SearchRound {
+    out: Vec<Vec<StepItem>>,
+    failure: Option<BuildError>,
+}
+
+/// What one worker of the search keeps from round to round.
+priv struct SearchWorker {
+    /// Its own memos of what forms.
+    letters: SetLetters,
+    /// The combinations each step it takes has been taken for.
     taken: ams_kernel.WordMap<u32>,
     /// The windows a text reaches and no row answers, each with its combinations: the letter, the cell before it and the slots up to the first that no row has, packed so that they are in the order of those.
     missing: ams_kernel.WordMap<u32>,
-    /// The missing windows a text is wanted for, and a text for each, its ligatures formed. Where there are any, `from` has the row each row was first reached from, plus one.
+    /// The steps it hands on this round, by the worker that takes each, and where each key is among them, plus one, so that a step is handed on once with all its combinations.
+    out: Vec<Vec<StepItem>>,
+    sent: ams_kernel.WordMap<u32>,
+    /// Room for the tokens of the window it is at: the letters before it where they count, the letter, and the slots so far.
+    stream: Vec<u8>,
+    /// The missing windows a text is wanted for, and a text for each, its ligatures formed. Where there are any, the search has one worker, and `from` has the row each row was first reached from, plus one.
     wanted: Vec<u64>,
     texts: Vec<Vec<u8>>,
     from: Vec<u32>,
 }
 
-/// A window as [`WindowSearch.missing`] has it, from its slots.
+priv fn SearchWorker.new(letters: SetLetters, workers: u64, wanted: Vec<u64>, rows: u64) -> SearchWorker {
+    let w = SearchWorker {
+        letters: letters.clone(), taken: ams_kernel.WordMap.new(0), missing: ams_kernel.WordMap.new(0), out: [], sent: ams_kernel.WordMap.new(0), stream: Vec.with_capacity(8), wanted: wanted.clone(), texts: [],
+        from: if wanted.is_empty() { [] } else { Vec.filled(rows, 0) },
+    }
+    for _ in 0..workers { w.out.push([]) }
+    for _ in wanted { w.texts.push([]) }
+    w
+}
+
+/// What the search finds: the combinations each row is reached under, the windows a text reaches and no row answers, and the texts of those it was asked for.
+priv struct WindowSearch {
+    reached: Vec<u32>,
+    missing: ams_kernel.WordMap<u32>,
+    texts: Vec<Vec<u8>>,
+}
+
+priv fn stopped() -> BuildError { build_failure("stopped") }
+
+/// A window as [`SearchWorker.missing`] has it, from its slots.
 priv fn missing_key(input: u64, left: u64, slots: [u8]) -> u64 {
     let key = (input << 16) | left
     for at in 0..SLOTS { key = (key << 8) | (if at < slots.len() { slots[at].to_u64() } else { 0 }) }
@@ -823,81 +799,139 @@ priv fn missing_key(input: u64, left: u64, slots: [u8]) -> u64 {
 }
 
 /// Runs the search for the combinations in `under`, with a text for each of the `wanted` windows.
-priv fn search_windows(index: ams_kernel.Index, table: SetTable, mut letters: SetLetters, under: u32, wanted: Vec<u64>) -> WindowSearch fails { BuildError } {
+///
+/// The search goes in rounds. Each worker takes the steps whose keys it owns ([`step_owner`]), the rows they reach take their combinations with one atomic `or` each, and the steps those rows lead to go to their owners for the next round. What a row is reached under is the union of what every way to it brings, so it is the same however the steps are shared out. A search that wants texts runs on one worker, so that each text is the same whatever the number of workers asked for.
+priv fn search_windows(index: ams_kernel.Index, table: SetTable, letters: SetLetters, under: u32, wanted: Vec<u64>, workers: u64, stop: std.sync.Atomic<bool>) -> WindowSearch needs { std.tasks.Tasks } fails { BuildError } {
     let count = table.starts[table.rows.len()]
-    let s = WindowSearch {
-        reached: Vec.filled(count, 0), waiting: [], later: [], taken: ams_kernel.WordMap.new(0), missing: ams_kernel.WordMap.new(0), wanted: wanted.clone(), texts: [],
-        from: if wanted.is_empty() { [] } else { Vec.filled(count, 0) },
-    }
-    for _ in wanted { s.texts.push([]) }
+    let width = if wanted.is_empty() { ams_kernel.worker_count(workers, count) } else { 1 }
+    let reached = Vec.zeroed_atomic_u32(count)
+    let memo = FormedMemo.new(count / 16)
+    let states: Vec<Option<SearchWorker>> = []
+    for _ in 0..width { states.push(.Some(SearchWorker.new(letters, width, wanted, count))) }
+    let held = std.sync.Mutex.new(move states)
+    let start: Vec<Vec<StepItem>> = []
+    for _ in 0..width { start.push([]) }
     for boundary in AT_EDGE..FIRST_LETTER {
         for input in FIRST_LETTER..letters.names.len() {
-            s.step(index, table, mut letters, StepWindow { from: 0, input, left: boundary, known: [AT_NONE; 3], before: 1 }, [input.to_u8()], under & letters.under[input])?
+            let here = under & letters.under[input]
+            let key = step_key(input, boundary, [AT_NONE; 3], 0)
+            if here != 0 { start[step_owner(key, width)].push(StepItem { key, under: here, from: 0 }) }
         }
     }
-    while !s.later.is_empty() {
-        std.mem.swap(mut s.waiting, mut s.later)
-        s.later.clear()
-        for at in 0..s.waiting.len() { s.follow(index, table, mut letters, s.waiting[at] >> 32, (s.waiting[at] & 0xFFFF_FFFF).to_u32())? }
+    let inbox: Vec<SearchRound> = [SearchRound { out: move start, failure: .None }]
+    let failure: Option<BuildError> = .None
+    loop {
+        let waiting: u64 = 0
+        for one in inbox { for list in one.out { waiting += list.len() } }
+        if waiting == 0 { break }
+        if stop.load(.Relaxed) {
+            failure = .Some(stopped())
+            break
+        }
+        let made = std.tasks.run_workers(width) { worker => search_round(index, table, reached, held, memo, inbox, worker, stop) }
+        // A failure is that of the first worker that failed, and a stop is reported as one.
+        for one in made { if failure.is_none() && one.failure is .Some(error) { failure = .Some(error.clone()) } }
+        if failure.is_some() { break }
+        inbox = move made
     }
-    s
+    let states = std.sync.Mutex.into_inner(move held)
+    if failure is .Some(error) { fail error }
+    let found = WindowSearch { reached: loaded(reached), missing: ams_kernel.WordMap.new(0), texts: [] }
+    for state in states {
+        let .Some(worker) = state else { continue }
+        for place in 0..worker.missing.places() {
+            let key = worker.missing.key_at(place)
+            if key != 0 { found.missing.put_found(key, (found.missing.find(key) ?? 0) | worker.missing.value_at(place)) }
+        }
+        if !worker.wanted.is_empty() { found.texts = worker.texts.clone() }
+    }
+    found
 }
 
-/// Goes on from a row to the windows of the letter after it.
-priv fn WindowSearch.follow(mut s: WindowSearch, index: ams_kernel.Index, table: SetTable, mut letters: SetLetters, number: u64, under: u32) fails { BuildError } {
-    let input = table.input_of(number)
-    let row = table.rows[input][number - table.starts[input]]
-    let next = row_slot(row, 0)
-    if next < FIRST_LETTER { return }
-    let before = table.cell_letters[row_left(row)]
-    let stream: Vec<u8> = Vec.with_capacity(8)
-    if before >= FIRST_LETTER { stream.push(before.to_u8()) }
-    stream.push(input.to_u8())
-    stream.push(next.to_u8())
-    let forming = if letters.may_form(stream, 0) { (before << 8) | input } else { 0 }
-    let known = [row_slot(row, 1), row_slot(row, 2), row_slot(row, 3)]
-    let left = row_outcome(row)
-    let step = (next << 56) | (left << 40) | (known[0] << 32) | (known[1] << 24) | (known[2] << 16) | forming
-    let taken = s.taken.get(step) ?? 0
-    let new = under & ~taken
+/// The values of atomic cells.
+priv fn loaded(cells: [std.sync.Atomic<u32>]) -> Vec<u32> {
+    let out: Vec<u32> = Vec.with_capacity(cells.len())
+    for at in 0..cells.len() { out.push(cells[at].load(.Relaxed)) }
+    out
+}
+
+/// One worker's round: it takes the steps handed to it, in the order of the workers that made them.
+priv fn search_round(index: ams_kernel.Index, table: SetTable, reached: [std.sync.Atomic<u32>], held: std.sync.Mutex<Vec<Option<SearchWorker>>>, memo: FormedMemo, inbox: [SearchRound], worker: u64, stop: std.sync.Atomic<bool>) -> SearchRound {
+    let taken_out: Option<SearchWorker> = held.with { mut all => std.mem.replace(mut all[worker], .None) }
+    let .Some(mine) = taken_out else { return SearchRound { out: [], failure: .Some(build_failure("a worker of the search lost its state")) } }
+    let failure: Option<BuildError> = .None
+    let done: u64 = 0
+    for one in inbox {
+        if failure.is_some() { break }
+        for item in one.out[worker] {
+            done += 1
+            if (done & 4095) == 0 && stop.load(.Relaxed) {
+                failure = .Some(stopped())
+                break
+            }
+            let took = try mine.take(index, table, reached, memo, item)
+            if took is .Err(error) {
+                failure = .Some(error.clone())
+                break
+            }
+        }
+    }
+    let out: Vec<Vec<StepItem>> = []
+    for _ in 0..mine.out.len() { out.push([]) }
+    std.mem.swap(mut out, mut mine.out)
+    mine.sent.clear()
+    held.with { mut all => all[worker] = .Some(move mine) }
+    SearchRound { out: move out, failure }
+}
+
+/// Takes a step for the combinations it has not been taken for yet.
+priv fn SearchWorker.take(mut w: SearchWorker, index: ams_kernel.Index, table: SetTable, reached: [std.sync.Atomic<u32>], memo: FormedMemo, item: StepItem) fails { BuildError } {
+    let taken = w.taken.get(item.key) ?? 0
+    let new = item.under & ~taken
     if new == 0 { return }
-    s.taken.put(step, taken | under)
-    s.step(index, table, mut letters, StepWindow { from: number + 1, input: next, left, known, before: stream.len() }, stream, new)?
-}
-
-/// Reaches the rows of the windows of a letter after a cell whose slots are the known ones, where one is known, and that a text can hold. `stream` ends in the letter.
-priv fn WindowSearch.step(mut s: WindowSearch, index: ams_kernel.Index, table: SetTable, mut letters: SetLetters, window: StepWindow, stream: [u8], under: u32) fails { BuildError } {
-    if under == 0 { return }
+    w.taken.put(item.key, taken | new)
+    let next = item.key >> 56
+    let forming = item.key & 0xFFFF
+    let stream = std.mem.take(mut w.stream)
+    stream.clear()
+    if forming != 0 {
+        if (forming >> 8) >= FIRST_LETTER { stream.push((forming >> 8).to_u8()) }
+        stream.push((forming & 0xFF).to_u8())
+    }
+    stream.push(next.to_u8())
+    let window = StepWindow { from: item.from, input: next, left: (item.key >> 40) & 0xFFFF, known: [(item.key >> 32) & 0xFF, (item.key >> 24) & 0xFF, (item.key >> 16) & 0xFF], before: stream.len() }
     let low = first_after(table.rows[window.input], window.left)
     let high = first_after(table.rows[window.input], window.left + 1)
-    let read = stream.to_vec()
-    s.slot(index, table, mut letters, window, low, high, 0, mut read, under)?
+    let took = try w.slot(index, table, reached, memo, window, low, high, 0, mut stream, new)
+    w.stream = move stream
+    took?
 }
 
-priv fn WindowSearch.slot(mut s: WindowSearch, index: ams_kernel.Index, table: SetTable, mut letters: SetLetters, window: StepWindow, low: u64, high: u64, at: u64, mut stream: Vec<u8>, under: u32) fails { BuildError } {
+/// Reaches the rows of the window's letter from slot `at` on, among those from `low` to `high`, whose slots before it are the stream's. A slot the row before read is known, and its token stands in a text already, as the stream did when that row was reached; any other is each token a text can hold there.
+priv fn SearchWorker.slot(mut w: SearchWorker, index: ams_kernel.Index, table: SetTable, reached: [std.sync.Atomic<u32>], memo: FormedMemo, window: StepWindow, low: u64, high: u64, at: u64, mut stream: Vec<u8>, under: u32) fails { BuildError } {
     if at == SLOTS || (low < high && row_slot(table.rows[window.input][low], at) == AT_NONE) {
         let number = table.starts[window.input] + low
-        let new = under & ~s.reached[number]
+        let was = reached[number].fetch_or(under, .Relaxed)
+        let new = under & ~was
         if new != 0 {
-            if s.reached[number] == 0 && !s.from.is_empty() { s.from[number] = window.from.to_u32() }
-            s.reached[number] = s.reached[number] | new
-            s.later.push((number << 32) | new.to_u64())
+            if was == 0 && !w.from.is_empty() { w.from[number] = window.from }
+            w.follow(table, window.input, low, number, new)
         }
         return
     }
     let known = if at < 3 { window.known[at] } else { AT_NONE }
     let token = if known == AT_NONE { AT_EDGE } else { known }
-    let end = if known == AT_NONE { letters.names.len() } else { known + 1 }
+    let end = if known == AT_NONE { w.letters.names.len() } else { known + 1 }
     // The rows come in the order of the tokens, so each token's are looked for from where the last one's were.
     let from = low
     while token < end {
-        let here = under & letters.under[token]
+        let here = under & w.letters.under[token]
         if here != 0 {
             stream.push(token.to_u8())
-            if letters.stands(index, stream)? {
+            if known != AT_NONE || w.letters.stands_shared(index, stream, memo)? {
                 from = first_with(table.rows[window.input], from, high, at, token)
                 let to = first_with(table.rows[window.input], from, high, at, token + 1)
-                if from < to { s.slot(index, table, mut letters, window, from, to, at + 1, mut stream, here)? } else { s.miss(table, window, stream, here) }
+                if from < to { w.slot(index, table, reached, memo, window, from, to, at + 1, mut stream, here)? } else { w.miss(table, window, stream, here) }
                 from = to
             }
             stream.truncate(stream.len() - 1)
@@ -906,27 +940,44 @@ priv fn WindowSearch.slot(mut s: WindowSearch, index: ams_kernel.Index, table: S
     }
 }
 
-priv fn WindowSearch.miss(mut s: WindowSearch, table: SetTable, window: StepWindow, stream: [u8], under: u32) {
+/// Hands on the step that a row leads to, for the combinations new to the row.
+priv fn SearchWorker.follow(mut w: SearchWorker, table: SetTable, input: u64, at: u64, number: u64, under: u32) {
+    let row = table.rows[input][at]
+    let next = row_slot(row, 0)
+    if next < FIRST_LETTER { return }
+    let before = table.cell_letters[row_left(row)]
+    let forming = if w.letters.may_follow(before, input, next) { (before << 8) | input } else { 0 }
+    let key = step_key(next, row_outcome(row), [row_slot(row, 1), row_slot(row, 2), row_slot(row, 3)], forming)
+    let owner = step_owner(key, w.out.len())
+    if w.sent.get(key) is .Some(place) {
+        w.out[owner][place.to_u64() - 1].under = w.out[owner][place.to_u64() - 1].under | under
+        return
+    }
+    w.out[owner].push(StepItem { key, under, from: (number + 1).to_u32() })
+    w.sent.put(key, w.out[owner].len().to_u32())
+}
+
+priv fn SearchWorker.miss(mut w: SearchWorker, table: SetTable, window: StepWindow, stream: [u8], under: u32) {
     let place = missing_key(window.input, window.left, stream[window.before..])
-    for at in 0..s.wanted.len() {
-        if s.wanted[at] != place || !s.texts[at].is_empty() { continue }
+    for at in 0..w.wanted.len() {
+        if w.wanted[at] != place || !w.texts[at].is_empty() { continue }
         // The letters of the rows that lead here, from the last back, and the boundary before the first.
         let back: Vec<u8> = []
-        let number = window.from
+        let number = window.from.to_u64()
         let left = window.left
         while number != 0 {
             let input = table.input_of(number - 1)
             back.push(input.to_u8())
             left = row_left(table.rows[input][number - 1 - table.starts[input]])
-            number = s.from[number - 1].to_u64()
+            number = w.from[number - 1].to_u64()
         }
         back.push(left.to_u8())
         let text: Vec<u8> = []
         for place_back in 0..back.len() { text.push(back[back.len() - 1 - place_back]) }
         for token in stream[window.before - 1..] { text.push(token) }
-        s.texts[at] = text
+        w.texts[at] = text
     }
-    s.missing.put(place, (s.missing.get(place) ?? 0) | under)
+    w.missing.put(place, (w.missing.get(place) ?? 0) | under)
 }
 
 /// What a table that passes holds: the windows a text reaches, the rows no text does, the rules, and how many windows the kernel says it passed over.
@@ -941,21 +992,49 @@ pub fn TablePassed.text(passed: TablePassed) -> str {
     "the table answers every window a text reaches: ${passed.rows} windows, ${passed.rules} rules, each with its certificate; ${passed.unreached} windows no text reaches have a row, and the kernel passed over ${passed.passed_over}"
 }
 
-/// Checks the table `every-set` in `directory`, built for the spec `index` was read from, whose settlement sets are `sets`, sorted. A file that is missing or malformed is one fault.
-pub fn check_set_table(index: ams_kernel.Index, sets: Vec<str>, directory: str) -> TablePassed needs { std.sys.Fs, std.sys.Stdio, ams_sweep.Posix } fails { BuildError } {
+/// What a table that does not pass holds that it should not, or lacks: [`TableFaults.text`]. A file that cannot be read, or a spec the check cannot follow, is a [`BuildError`] instead.
+pub struct SetTableFaults { pub message: str }
+
+/// The settlement sets of a spec, sorted: every set some letter has of its own.
+pub fn settlement_sets(index: ams_kernel.Index) -> Vec<str> {
+    let sets: Vec<str> = []
+    for own in Markers.new(index).sets { for set in own { if !sets.contains(set) { sets.push(set.clone()) } } }
+    sets.sort()
+    sets
+}
+
+/// Checks the table `every-set` in `directory`, built for the spec `index` was read from, with `workers` threads at most. The windows are `windows-every-set.tsv` where it stands there, and otherwise the parts that the head in the directory lists. When `stop` turns true the check fails soon after, as `stopped`.
+pub fn check_set_table(index: ams_kernel.Index, directory: str, workers: u64, stop: std.sync.Atomic<bool>) -> TablePassed needs { std.sys.Fs, std.sys.Stdio, ams_sweep.Posix, std.tasks.Tasks } fails { BuildError, SetTableFaults } {
+    check_table_read_by(index, directory, workers, stop) { letters, faults => try SetTable.read(directory, letters, mut faults, workers, stop) }?
+}
+
+/// [`check_set_table`] of the windows in the parts of `head`, whose head line is `line`, as a table build keeps them in `directory` beside the settlement table and the join table.
+pub fn check_kept_set_table(index: ams_kernel.Index, directory: str, head: Head, line: [u8], workers: u64, stop: std.sync.Atomic<bool>) -> TablePassed needs { std.sys.Fs, std.sys.Stdio, ams_sweep.Posix, std.tasks.Tasks } fails { BuildError, SetTableFaults } {
+    check_table_read_by(index, directory, workers, stop) { letters, faults => try SetTable.read_kept_head(directory, head, line, letters, mut faults, workers, stop) }?
+}
+
+/// The check of a table whose windows `read` reads.
+priv fn check_table_read_by(index: ams_kernel.Index, directory: str, workers: u64, stop: std.sync.Atomic<bool>, read: (SetLetters, mut TableFaults) -> Result<SetTable, BuildError>) -> TablePassed needs { std.sys.Fs, std.tasks.Tasks } fails { BuildError, SetTableFaults } {
     let faults = TableFaults { kinds: [] }
+    let sets = settlement_sets(index)
     let letters = SetLetters.new(index, sets)?
-    let table = SetTable.read(directory, letters, mut faults)?
-    let every = letters.under[AT_EDGE]
-    let search = search_windows(index, table, mut letters, every, [])?
+    let table = match read(letters, mut faults) {
+        .Ok(read_table) => read_table,
+        .Err(error) => { fail error },
+    }
+    let search = search_windows(index, table, letters, letters.under[AT_EDGE], [], workers, stop)?
     let reached = std.mem.take(mut search.reached)
     let missing = std.mem.replace(mut search.missing, ams_kernel.WordMap.new(0))
-    search.taken = ams_kernel.WordMap.new(0)
-    report_missing(index, table, mut letters, sets, missing, mut faults)?
-    check_rules(index, table, mut letters, sets, reached, mut faults)?
+    let own = letters.clone()
+    report_missing(index, table, mut own, sets, missing, mut faults, stop)?
+    if stop.load(.Relaxed) { fail stopped() }
+    let credited = check_rules(index, table, mut own, sets, reached, mut faults)?
+    let numbers = head_numbers(table.head_sets, sets, mut faults)
+    if numbers is .Some(order) { check_rule_masks(table, order, credited, mut faults) }
     check_certificates(index, table, letters, sets, mut faults)?
-    check_joins(directory, table, reached, mut faults)?
-    if !faults.kinds.is_empty() { fail build_failure(faults.text()) }
+    let beside = check_joins(directory, table, sets, reached, mut faults)?
+    if numbers is .Some(order) { check_beside(table, order, beside, mut faults) }
+    if !faults.kinds.is_empty() { fail SetTableFaults { message: faults.text() } }
     let unreached: u64 = 0
     for under in reached { if under == 0 { unreached += 1 } }
     TablePassed { rows: reached.len() - unreached, unreached, rules: table.rules.len(), passed_over: table.passed_over }
@@ -973,6 +1052,77 @@ priv fn sets_on(sets: Vec<str>, under: u32) -> str {
     let on = masked(sets, first_combination(under))
     if on.is_empty() { "no set on" } else { "${listed(on)} on" }
 }
+
+/// For each combination as a file numbers it over the sets `theirs`, the number of that combination over `sets`, or None where the two are not the same sets.
+priv fn combination_numbers(sets: Vec<str>, theirs: Vec<str>) -> Option<Vec<u64>> {
+    if theirs.len() != sets.len() { return .None }
+    let places: Vec<u64> = []
+    for set in theirs {
+        let at: u64 = 0
+        while at < sets.len() && sets[at] != set { at += 1 }
+        if at == sets.len() || places.contains(at) { return .None }
+        places.push(at)
+    }
+    let out: Vec<u64> = []
+    for number in 0..(1u64 << theirs.len()) {
+        let mine: u64 = 0
+        for bit in 0..places.len() { if ((number >> bit) & 1) == 1 { mine |= 1u64 << places[bit] } }
+        out.push(mine)
+    }
+    .Some(out)
+}
+
+/// A file's mask, numbered by `numbers`, as this check numbers the combinations, or None where it has a bit for no combination.
+priv fn mask_from(numbers: Vec<u64>, mask: u64) -> Option<u32> {
+    if numbers.len() < 64 && (mask >> numbers.len()) != 0 { return .None }
+    let mine: u32 = 0
+    for number in 0..numbers.len() { if ((mask >> number) & 1) == 1 { mine |= 1u32 << numbers[number].to_u32() } }
+    .Some(mine)
+}
+
+/// A mask of this check's as a file numbered by `numbers` has it.
+priv fn mask_to(numbers: Vec<u64>, mine: u32) -> u64 {
+    let theirs: u64 = 0
+    for number in 0..numbers.len() { if ((mine.to_u64() >> numbers[number]) & 1) == 1 { theirs |= 1u64 << number } }
+    theirs
+}
+
+/// A number in lowercase hexadecimal.
+priv fn hex_text(value: u64) -> str {
+    let digits = "0123456789abcdef"
+    let out = ""
+    let rest = value
+    loop {
+        out = "${digits[(rest & 15)..(rest & 15) + 1]}$out"
+        rest = rest >> 4
+        if rest == 0 { break }
+    }
+    out
+}
+
+/// A mask as the join table writes it: lowercase hexadecimal, without a prefix, never zero.
+priv fn parse_mask(text: str) -> Option<u64> {
+    if text.is_empty() || text.len() > 16 { return .None }
+    let value: u64 = 0
+    for at in 0..text.len() {
+        let c = text.byte(at)
+        let digit = if c >= '0' && c <= '9' { (c - '0').to_u64() } else if c >= 'a' && c <= 'f' { (c - 'a').to_u64() + 10 } else { return .None }
+        value = (value << 4) | digit
+    }
+    if value == 0 { .None } else { .Some(value) }
+}
+
+/// The sets of a file as a list of names.
+priv fn sets_named(sets: Vec<str>) -> str { if sets.is_empty() { "no sets" } else { listed(sets) } }
+
+/// [`combination_numbers`] of the head's sets, with a fault where they are not the spec's.
+priv fn head_numbers(theirs: Vec<str>, sets: Vec<str>, mut faults: TableFaults) -> Option<Vec<u64>> {
+    let numbers = combination_numbers(sets, theirs)
+    if numbers.is_none() { faults.add(SETS_DIFFER, "the head of the windows names ${sets_named(theirs)} and the spec ${sets_named(sets)}") }
+    numbers
+}
+
+priv const SETS_DIFFER: str = "sets a file names otherwise than the spec"
 
 /// A walk that settles texts by the original spec with the sets of a combination on.
 priv fn combination_walk(index: ams_kernel.Index, sets: Vec<str>, combination: u64) -> ams_kernel.Walk {
@@ -1009,7 +1159,7 @@ priv fn spelled_raw(index: ams_kernel.Index, raw: [ams_kernel.Token]) -> str {
 }
 
 /// Reports the windows without a row, the first few of them each with a text that holds it.
-priv fn report_missing(index: ams_kernel.Index, table: SetTable, mut letters: SetLetters, sets: Vec<str>, missing: ams_kernel.WordMap<u32>, mut faults: TableFaults) fails { BuildError } {
+priv fn report_missing(index: ams_kernel.Index, table: SetTable, mut letters: SetLetters, sets: Vec<str>, missing: ams_kernel.WordMap<u32>, mut faults: TableFaults, stop: std.sync.Atomic<bool>) needs { std.tasks.Tasks } fails { BuildError } {
     let places: Vec<u64> = []
     for place in 0..missing.places() { if missing.key_at(place) != 0 { places.push(ams_kernel.unscramble(missing.key_at(place))) } }
     places.sort()
@@ -1035,7 +1185,7 @@ priv fn report_missing(index: ams_kernel.Index, table: SetTable, mut letters: Se
                 wanted.push(shown[at])
                 slots_of.push(at)
             }
-            let again = search_windows(index, table, mut letters, only, wanted)?
+            let again = search_windows(index, table, letters, only, wanted, 1, stop)?
             for at in 0..slots_of.len() { texts[slots_of[at]] = again.texts[at].clone() }
         }
         let input = place >> 48
@@ -1071,8 +1221,9 @@ priv fn SetTable.taking(t: SetTable, rules: Vec<u32>, at: u64, token: u64) -> Ve
     out
 }
 
-/// Checks that the rules answer each row a text reaches as the row does.
-priv fn check_rules(index: ams_kernel.Index, table: SetTable, mut letters: SetLetters, sets: Vec<str>, reached: Vec<u32>, mut faults: TableFaults) fails { BuildError } {
+/// Checks that the rules answer each row a text reaches as the row does, and answers, for each rule, the combinations of the rows it is the first to take: a rule that asks something of a slot the row leaves unread does not take it.
+priv fn check_rules(index: ams_kernel.Index, table: SetTable, mut letters: SetLetters, sets: Vec<str>, reached: Vec<u32>, mut faults: TableFaults) -> Vec<u32> fails { BuildError } {
+    let credited: Vec<u32> = Vec.filled(table.rules.len(), 0)
     for input in FIRST_LETTER..table.rows.len() {
         // The rows after one cell are together, and among them those with one first slot, so the rules are narrowed by each of these as it moves.
         let at_place: Vec<u32> = []
@@ -1094,13 +1245,14 @@ priv fn check_rules(index: ams_kernel.Index, table: SetTable, mut letters: SetLe
             if next_moved { at_next = table.taking(at_place, 0, row_slot(row, 0)) }
             if next_moved || (before >> 32) != (row >> 32) { near = table.taking(at_next, 1, row_slot(row, 1)) }
             was = .Some(row)
-            check_table_row(index, table, mut letters, sets, input, row, near, under, mut faults)?
+            if check_table_row(index, table, mut letters, sets, input, row, near, under, mut faults)? is .Some(rule) { credited[rule.to_u64()] = credited[rule.to_u64()] | under }
         }
     }
+    credited
 }
 
-/// Checks that the first of the rules `near` that takes a row, wherever a text can go on after it, answers as the row does.
-priv fn check_table_row(index: ams_kernel.Index, table: SetTable, mut letters: SetLetters, sets: Vec<str>, input: u64, row: u64, near: Vec<u32>, under: u32, mut faults: TableFaults) fails { BuildError } {
+/// Checks that the first of the rules `near` that takes a row, wherever a text can go on after it, answers as the row does, and answers the first that takes the row as it stands, where there is one.
+priv fn check_table_row(index: ams_kernel.Index, table: SetTable, mut letters: SetLetters, sets: Vec<str>, input: u64, row: u64, near: Vec<u32>, under: u32, mut faults: TableFaults) -> Option<u32> fails { BuildError } {
     let read: u64 = 0
     while read < SLOTS && row_slot(row, read) != AT_NONE { read += 1 }
     let earlier: Vec<u32> = []
@@ -1115,13 +1267,28 @@ priv fn check_table_row(index: ams_kernel.Index, table: SetTable, mut letters: S
                     "windows a rule answers otherwise than their row",
                     "${table.row_window(letters, input, row)}, with ${sets_on(sets, under)}: rule ${number + 1} gives `${table.cells[rule.outcome]}`, and the row `${table.cells[row_outcome(row)]}`",
                 )
-                return
+                return if rule.reads <= read { .Some(number) } else { .None }
             }
         }
-        if rule.reads <= read { return }
+        if rule.reads <= read { return .Some(number) }
         earlier.push(number)
     }
     faults.add("windows no rule answers", "${table.row_window(letters, input, row)}, with ${sets_on(sets, under)}")
+    .None
+}
+
+/// Holds each rule's mask in the head to the combinations of the rows it is the first to take.
+priv fn check_rule_masks(table: SetTable, numbers: Vec<u64>, credited: Vec<u32>, mut faults: TableFaults) {
+    if table.rule_masks.len() != table.rules.len() {
+        faults.add(COUNTS_DIFFER, "the head has ${table.rule_masks.len()} masks in `combinations.rules` for ${table.rules.len()} rules")
+        return
+    }
+    for number in 0..table.rules.len() {
+        let theirs = table.rule_masks[number]
+        if mask_from(numbers, theirs) == .Some(credited[number]) { continue }
+        let found = if credited[number] == 0 { "it is the first to take no row a text reaches" } else { "the rows it is the first to take are reached under ${mask_to(numbers, credited[number])}" }
+        faults.add("rules whose combinations are not those of the rows they take", "rule ${number + 1} has $theirs in the head, and $found")
+    }
 }
 
 /// Whether some text holds a window whose first `read` slots are the row's, in which `rule` takes the slots after them and none of the `earlier` rules does.
@@ -1238,32 +1405,103 @@ priv fn SetTable.first_rule(t: SetTable, input: u64, left: u64, slots: [u64; 4])
     .None
 }
 
-/// Checks that each two cells a text sets side by side have a line in the join table.
-priv fn check_joins(directory: str, table: SetTable, reached: Vec<u32>, mut faults: TableFaults) needs { std.sys.Fs } fails { BuildError } {
-    let held: ams_kernel.WordMap<u32> = ams_kernel.WordMap.new(0)
-    let lines = SetFileLines.open(directory, SET_JOINS)?
-    while lines.next()? is .Some(line) {
-        let middle = std.bytes.find_byte(line, 0, line.len(), '\t')
-        if middle == line.len() { continue }
-        let end = std.bytes.find_byte(line, middle + 1, line.len(), '\t')
-        let .Some(left) = table.cell_ids.get_cloned_str(line[..middle]) else { continue }
-        let .Some(right) = table.cell_ids.get_cloned_str(line[middle + 1..end]) else { continue }
-        held.put(join_key(left, right), 1)
-    }
+/// What the join table's first line says before its sets.
+priv const JOINS_HEAD: str = "# join table, config every-set, sets "
+
+/// The boundaries of the beside lists, in the order of [`ams_kernel.BESIDE_KEYS`], each list's cells being those settled before the boundary and then those settled after it.
+priv const BESIDE_BOUNDARIES: [u64; 3] = [AT_ZWNJ, AT_EDGE, 4]
+
+/// Where a boundary's lists are among the beside lists, or none for a boundary that has none.
+priv fn beside_place(boundary: u64) -> Option<u64> {
+    for at in 0..BESIDE_BOUNDARIES.len() { if BESIDE_BOUNDARIES[at] == boundary { return .Some(at * 2) } }
+    .None
+}
+
+/// Checks that each two cells a text sets side by side have a line in the join table, and that each line's mask is the combinations of the texts that set its two cells so. Answers, for each beside list, the combinations under which a text sets each cell beside its boundary, by cell.
+priv fn check_joins(directory: str, table: SetTable, sets: Vec<str>, reached: Vec<u32>, mut faults: TableFaults) -> Vec<Vec<u32>> needs { std.sys.Fs } fails { BuildError } {
     let wanted: ams_kernel.WordMap<u32> = ams_kernel.WordMap.new(0)
-    let absent: Vec<u64> = []
+    let beside: Vec<Vec<u32>> = []
+    for _ in ams_kernel.BESIDE_KEYS { beside.push(Vec.filled(table.cells.len(), 0)) }
+    let order: Vec<u64> = []
     for input in 0..table.rows.len() {
         for at in 0..table.rows[input].len() {
+            let under = reached[table.starts[input] + at]
+            if under == 0 { continue }
             let row = table.rows[input][at]
-            if reached[table.starts[input] + at] == 0 || row_left(row) < FIRST_LETTER { continue }
-            let join = join_key(row_left(row), row_outcome(row))
-            if wanted.get(join).is_some() { continue }
-            wanted.put(join, 1)
-            if held.get(join).is_none() { absent.push(join) }
+            let left = row_left(row)
+            let outcome = row_outcome(row)
+            if beside_place(row_slot(row, 0)) is .Some(place) { beside[place][outcome] = beside[place][outcome] | under }
+            if left < FIRST_LETTER {
+                if beside_place(left) is .Some(place) { beside[place + 1][outcome] = beside[place + 1][outcome] | under }
+                continue
+            }
+            let join = join_key(left, outcome)
+            let had = wanted.get(join) ?? 0
+            if had == 0 { order.push(join) }
+            wanted.put(join, had | under)
         }
     }
+    let lines = SetFileLines.open(directory, SET_JOINS)?
+    let first = lines.first()?
+    if !first.starts_with(JOINS_HEAD) { fail build_failure("$SET_JOINS: the first line is no `${JOINS_HEAD}…` line") }
+    let named = first[JOINS_HEAD.len()..].clone()
+    let theirs: Vec<str> = []
+    if !named.is_empty() { for set in named.split(",") { theirs.push(set.clone()) } }
+    let numbers = combination_numbers(sets, theirs)
+    if numbers.is_none() { faults.add(SETS_DIFFER, "$SET_JOINS names ${sets_named(theirs)} and the spec ${sets_named(sets)}") }
+    let held: ams_kernel.WordMap<u32> = ams_kernel.WordMap.new(0)
+    let number: u64 = 2
+    while lines.next()? is .Some(line) {
+        number += 1
+        let fields: Vec<str> = []
+        for field in line.split("\t") { fields.push(field.clone()) }
+        if fields.len() < 2 { continue }
+        let left = table.cell_ids.get_cloned_str(fields[0])
+        let right = table.cell_ids.get_cloned_str(fields[1])
+        let join = if left is .Some(one) { if right is .Some(other) { join_key(one, other) } else { 0 } } else { 0 }
+        if join != 0 { held.put(join, 1) }
+        let .Some(order_of) = numbers else { continue }
+        let mask: Option<u64> = .None
+        if fields.len() == 5 { mask = parse_mask(fields[4]) }
+        let .Some(theirs_mask) = mask else {
+            faults.add("join lines without a mask of combinations", "line $number")
+            continue
+        }
+        let found = if join == 0 { 0 } else { wanted.get(join) ?? 0 }
+        if mask_from(order_of, theirs_mask) == .Some(found) { continue }
+        let texts = if found == 0 { "no text sets the two side by side" } else { "texts set the two side by side under ${hex_text(mask_to(order_of, found))}" }
+        faults.add("join lines whose combinations are not the texts'", "`${fields[0]}` before `${fields[1]}` has `under` ${fields[4]}, and $texts")
+    }
+    let absent: Vec<u64> = []
+    for join in order { if held.get(join).is_none() { absent.push(join) } }
     absent.sort()
     for join in absent { faults.add("joins without a line", "`${table.cells[(join >> 16) & 0xFFFF]}` before `${table.cells[join & 0xFFFF]}`") }
+    beside
+}
+
+/// Holds the head's beside lists and their masks to the cells a text sets beside each boundary and the combinations it does so under.
+priv fn check_beside(table: SetTable, numbers: Vec<u64>, found: Vec<Vec<u32>>, mut faults: TableFaults) {
+    for list in 0..ams_kernel.BESIDE_KEYS.len() {
+        let key = ams_kernel.BESIDE_KEYS[list]
+        let names = table.beside_names[list]
+        let masks = table.beside_masks[list]
+        if names.len() != masks.len() {
+            faults.add(COUNTS_DIFFER, "the head lists ${names.len()} cells in `$key` and ${masks.len()} masks for them")
+            continue
+        }
+        let listed_cells: Vec<bool> = Vec.filled(table.cells.len(), false)
+        for at in 0..names.len() {
+            let cell = table.cell_ids.get_cloned_str(names[at])
+            let mine = if cell is .Some(id) { found[list][id] } else { 0 }
+            if cell is .Some(id) { listed_cells[id] = true }
+            if mask_from(numbers, masks[at]) == .Some(mine) { continue }
+            let texts = if mine == 0 { "no text sets it so" } else { "texts set it so under ${mask_to(numbers, mine)}" }
+            faults.add("beside lists whose combinations are not the texts'", "`${names[at]}` in `$key` has ${masks[at]}, and $texts")
+        }
+        for cell in 0..table.cells.len() {
+            if found[list][cell] != 0 && !listed_cells[cell] { faults.add("cells beside a boundary that the head does not list", "`${table.cells[cell]}` in `$key`, under ${mask_to(numbers, found[list][cell])}") }
+        }
+    }
 }
 
 /// Two cells as one key, which is never zero, and whose order is theirs.

@@ -1,0 +1,227 @@
+// A configuration's view of the table diff, and the combinations' reading of it.
+namespace ams_sweep
+
+/// A settlement entry of one side or both, its lookaheads after its backtrack in `slots` with `,` between them, each side's mask or none for a side without the row.
+priv fn view_entry(bucket: DiffBucket, input: str, slots: str, old: Option<u32>, new: Option<u32>) -> SettlementEntry {
+    let entry = SettlementEntry { bucket, key: SettlementKey { input: input.clone(), slots: slots.split(",") }, old: .None, new: .None, paired: [] }
+    if old is .Some(reach) { entry.old = .Some(SettlementValue { outcome: "a", joint: false, provenance: "p", reach, row: 0 }) }
+    if new is .Some(reach) { entry.new = .Some(SettlementValue { outcome: if bucket == .Changed { "b" } else { "a" }, joint: false, provenance: if bucket == .ProvenanceOnly { "q" } else { "p" }, reach, row: 0 }) }
+    entry
+}
+
+priv fn view_join(bucket: DiffBucket, left: str, old: Option<(str, u32)>, new: Option<(str, u32)>) -> JoinEntry {
+    let entry = JoinEntry { bucket, left: left.clone(), right: "qsTea.x", old: .None, new: .None }
+    if old is .Some(value) { entry.old = .Some(JoinValue { junction: value.0.clone(), extension: 0, under: value.1 }) }
+    if new is .Some(value) { entry.new = .Some(JoinValue { junction: value.0.clone(), extension: 0, under: value.1 }) }
+    entry
+}
+
+priv fn view_certificate(input: str, reach: u32) -> RuleCertificate { RuleCertificate { input: input.clone(), outcome: "", text: .None, reach } }
+
+// The sets are ss03 and then ss05, so a mask's bit 0 is default, bit 1 ss03, bit 2 ss05 and bit 3 ss03+ss05. The snapshot gives ·Tea a copy under ss03, and the build under ss03 and ss05.
+priv fn viewed_change() -> TableChange {
+    let change = TableChange.of(ams_kernel.EVERY_SET, .Changed)
+    change.sets = ["ss03", "ss05"]
+    change.markers = [test_markers(["qsTea ss03"]), test_markers(["qsTea ss03 ss05"])]
+    let regrouped = view_entry(.Regrouped, "qsPea", "-,qsTea@ss03,-,-,-", .None, .None)
+    regrouped.paired = [view_entry(.Removed, "qsPea", "-,qsTea@ss03,-,-,-", .Some(15), .None), view_entry(.Added, "qsPea", "-,qsTea@ss03 qsTea@ss03_ss05,qsIt,-,-", .None, .Some(15))]
+    change.settlement = [
+        view_entry(.Changed, "qsIt", "qsTea@ss03,qsTea qsTea@ss03 qsTea@ss03_ss05 qsTea@ss05,-,-,-", .Some(15), .Some(15)),
+        view_entry(.ProvenanceOnly, "qsTea@ss03", "-,-,-,-,-", .Some(2), .Some(2)),
+        view_entry(.ReachOnly, "qsOy", "-,-,-,-,-", .Some(1), .Some(3)),
+        regrouped,
+        view_entry(.Removed, "qsMay", "-,-,-,-,-", .Some(4), .None),
+        view_entry(.Added, "qsTea@ss05", "-,-,-,-,-", .None, .Some(12)),
+    ]
+    change.joins = [
+        view_join(.Changed, "qsIt.a", .Some(("x-height", 15)), .Some(("baseline", 15))),
+        view_join(.Changed, "qsOy.a", .Some(("baseline", 1)), .Some(("baseline", 3))),
+        view_join(.Removed, "qsMay.a", .Some(("baseline", 4)), .None),
+        view_join(.Added, "qsPea.a", .None, .Some(("x-height", 8))),
+    ]
+    change.old = [view_certificate("qsIt", 15), view_certificate("qsMay", 4)]
+    change.new = [view_certificate("qsIt", 15), view_certificate("qsTea@ss05", 12)]
+    change
+}
+
+priv fn push_view_entry(mut out: Vec<str>, entry: SettlementEntry, lead: str) {
+    let old = if entry.old is .Some(value) { "${value.outcome}${value.provenance}" } else { "-" }
+    let new = if entry.new is .Some(value) { "${value.outcome}${value.provenance}" } else { "-" }
+    out.push("$lead${entry.bucket.name()} ${entry.key.input} ${std.text.join(entry.key.slots, ",")} $old>$new")
+    for member in entry.paired { push_view_entry(mut out, member, "  ") }
+}
+
+/// A diff or view, a line for each entry, each join and each side's certificates.
+priv fn view_said(c: TableChange) -> Vec<str> {
+    let out: Vec<str> = ["${c.config} ${if c.state == .Changed { "changed" } else if c.state == .Unchanged { "unchanged" } else { "other" }}"]
+    for entry in c.settlement { push_view_entry(mut out, entry, "") }
+    for entry in c.joins {
+        let old = if entry.old is .Some(value) { value.junction } else { "-" }
+        let new = if entry.new is .Some(value) { value.junction } else { "-" }
+        out.push("${entry.bucket.name()} ${entry.left}+${entry.right} $old>$new")
+    }
+    for side in 0..2 {
+        let inputs: Vec<str> = []
+        for certificate in if side == 0 { c.old } else { c.new } { inputs.push(certificate.input.clone()) }
+        out.push("${if side == 0 { "old" } else { "new" }} [${std.text.join(inputs, " ")}]")
+    }
+    out
+}
+
+test "a configuration's number counts the sets it has among the diff's" {
+    let sets: [str; 2] = ["ss03", "ss05"]
+    assert view_number(sets, "default") == 0 && view_number(sets, "ss03") == 1 && view_number(sets, "ss05") == 2 && view_number(sets, "ss03+ss05") == 3
+    assert view_number(sets, "ss04") == 0 && view_number(sets, "ss03+ss04") == 1
+}
+
+test "a label is named by its rune alone where it names its letter as the configuration's texts do" {
+    let markers = test_markers(["qsTea ss03 ss05"])
+    let on: [str; 1] = ["ss03"]
+    assert markers.label_under("qsTea@ss03.half", on) == .Some("qsTea.half") && markers.label_under("qsTea@ss03", on) == .Some("qsTea")
+    assert markers.label_under("qsTea.half", on).is_none() && markers.label_under("qsTea@ss03_ss05", on).is_none() && markers.label_under("qsTea@ss05", on).is_none()
+    assert markers.label_under("qsMay.x", on) == .Some("qsMay.x") && markers.label_under("qsTea", []) == .Some("qsTea")
+}
+
+// Default and ss04, which the table does not have, see what the texts without either set reach: the change of ·It before ·Tea alone, and not the row whose mask alone changed.
+test "a configuration's view holds the rows its texts reach, named by their runes" {
+    let change = viewed_change()
+    let unset: Vec<str> = [
+        "changed qsIt qsTea@ss03,qsTea,-,-,- ap>bp",
+        "changed qsIt.a+qsTea.x x-height>baseline",
+        "old [qsIt]",
+        "new [qsIt]",
+    ]
+    for config in ["default", "ss04"] {
+        let expected: Vec<str> = ["$config changed"]
+        for line in unset { expected.push(line.clone()) }
+        assert view_said(change.view(config)) == expected
+    }
+    assert view_said(change.view("ss03")) == [
+        "ss03 changed",
+        "changed qsIt qsTea@ss03,qsTea,-,-,- ap>bp",
+        "provenance-only qsTea -,-,-,-,- ap>aq",
+        "regrouped qsPea -,qsTea,-,-,- ->-",
+        "  removed qsPea -,qsTea,-,-,- ap>-",
+        "  added qsPea -,qsTea,qsIt,-,- ->ap",
+        "added qsOy -,-,-,-,- ->ap",
+        "changed qsIt.a+qsTea.x x-height>baseline",
+        "added qsOy.a+qsTea.x ->baseline",
+        "old [qsIt]",
+        "new [qsIt]",
+    ]
+    assert view_said(change.view("ss05")) == [
+        "ss05 changed",
+        "changed qsIt qsTea@ss03,qsTea,-,-,- ap>bp",
+        "removed qsMay -,-,-,-,- ap>-",
+        "added qsTea -,-,-,-,- ->ap",
+        "changed qsIt.a+qsTea.x x-height>baseline",
+        "removed qsMay.a+qsTea.x baseline>-",
+        "old [qsIt qsMay]",
+        "new [qsIt qsTea@ss05]",
+    ]
+    // The snapshot names ·Tea with ss03 alone under ss03+ss05, and the build with both, so the build's copy for ss05 alone is no row of this view.
+    assert view_said(change.view("ss03+ss05")) == [
+        "ss03+ss05 changed",
+        "changed qsIt qsTea@ss03,qsTea,-,-,- ap>bp",
+        "regrouped qsPea -,qsTea,-,-,- ->-",
+        "  removed qsPea -,qsTea,-,-,- ap>-",
+        "  added qsPea -,qsTea,qsIt,-,- ->ap",
+        "changed qsIt.a+qsTea.x x-height>baseline",
+        "added qsPea.a+qsTea.x ->x-height",
+        "old [qsIt]",
+        "new [qsIt qsTea@ss05]",
+    ]
+}
+
+test "a view without a row of its own, or of a diff that is not changed, is unchanged" {
+    let change = viewed_change()
+    change.settlement = [view_entry(.Removed, "qsMay", "-,-,-,-,-", .Some(4), .None)]
+    change.joins = [view_join(.Changed, "qsOy.a", .Some(("baseline", 1)), .Some(("baseline", 3)))]
+    let view = change.view("default")
+    assert view.state == .Unchanged && view.settlement.is_empty() && view.joins.is_empty() && view.config == "default"
+    assert change.view("ss05").state == .Changed
+    let same = TableChange.of(ams_kernel.EVERY_SET, .Unchanged)
+    assert view_said(same.view("ss03")) == ["ss03 unchanged", "old []", "new []"]
+}
+
+test "the combinations' reading leaves out what changed in its masks alone" {
+    assert view_said(viewed_change().across()) == [
+        "every-set changed",
+        "changed qsIt qsTea@ss03,qsTea qsTea@ss03 qsTea@ss03_ss05 qsTea@ss05,-,-,- ap>bp",
+        "provenance-only qsTea@ss03 -,-,-,-,- ap>aq",
+        "regrouped qsPea -,qsTea@ss03,-,-,- ->-",
+        "  removed qsPea -,qsTea@ss03,-,-,- ap>-",
+        "  added qsPea -,qsTea@ss03 qsTea@ss03_ss05,qsIt,-,- ->ap",
+        "removed qsMay -,-,-,-,- ap>-",
+        "added qsTea@ss05 -,-,-,-,- ->ap",
+        "changed qsIt.a+qsTea.x x-height>baseline",
+        "removed qsMay.a+qsTea.x baseline>-",
+        "added qsPea.a+qsTea.x ->x-height",
+        "old [qsIt qsMay]",
+        "new [qsIt qsTea@ss05]",
+    ]
+    let across = viewed_change().across()
+    assert across.sets == ["ss03", "ss05"] && across.markers == viewed_change().markers
+}
+
+test "a view keeps the forms of a backtrack that its texts hold, and reads rows that differ in their backtracks alone as one" {
+    let change = TableChange.of(ams_kernel.EVERY_SET, .Changed)
+    change.sets = ["ss03", "ss05"]
+    change.markers = [test_markers(["qsTea ss03"]), test_markers(["qsTea ss03"])]
+    // A text holds ·Day.b only with ss03 on, alone or with ss05.
+    let reached: Map<str, u32> = Map.new()
+    reached.insert("qsDay.a", 15)
+    reached.insert("qsDay.b", 10)
+    reached.insert("qsDay.c", 15)
+    change.reached = [reached.clone(), reached]
+    let narrowed = view_entry(.Regrouped, "qsIt", "qsDay.a qsDay.b,-,-,-,-", .None, .None)
+    narrowed.paired = [view_entry(.Removed, "qsIt", "qsDay.a qsDay.b,-,-,-,-", .Some(15), .None), view_entry(.Added, "qsIt", "qsDay.a,-,-,-,-", .None, .Some(15))]
+    let split = view_entry(.Regrouped, "qsMay", "qsDay.a qsDay.c,-,-,-,-", .None, .None)
+    split.paired = [view_entry(.Removed, "qsMay", "qsDay.a qsDay.c,-,-,-,-", .Some(15), .None), view_entry(.Added, "qsMay", "qsDay.a,-,-,-,-", .None, .Some(15)), view_entry(.Added, "qsMay", "qsDay.c,-,-,-,-", .None, .Some(15))]
+    change.settlement = [narrowed, split]
+    assert change.view("default").state == .Unchanged && change.view("ss05").state == .Unchanged
+    std.test.assert_eq("the view under ss03", std.text.join(view_said(change.view("ss03")), " | "), std.text.join(["ss03 changed", "regrouped qsIt qsDay.a qsDay.b,-,-,-,- ->-", "  removed qsIt qsDay.a qsDay.b,-,-,-,- ap>-", "  added qsIt qsDay.a,-,-,-,- ->ap", "old []", "new []"], " | "))
+    assert !change.shows_under(change.settlement[0], "default") && change.shows_under(change.settlement[0], "ss03+ss05")
+    assert !change.shows_under(change.settlement[1], "default") && !change.shows_under(change.settlement[1], "ss03")
+    assert change.view("ss03").reached.len() == 2
+}
+
+/// An entry with its sides at these places of their tables.
+priv fn at_rows(move entry: SettlementEntry, old: u64, new: u64) -> SettlementEntry {
+    let out = entry
+    if out.old is .Some(value) { out.old = .Some(SettlementValue { outcome: value.outcome.clone(), joint: value.joint, provenance: value.provenance.clone(), reach: value.reach, row: old }) }
+    if out.new is .Some(value) { out.new = .Some(SettlementValue { outcome: value.outcome.clone(), joint: value.joint, provenance: value.provenance.clone(), reach: value.reach, row: new }) }
+    out
+}
+
+/// A row that the build alone has, at its place in the build's table, reached under every combination.
+priv fn added_row(input: str, slots: str, outcome: str, row: u64) -> SettlementEntry {
+    SettlementEntry { bucket: .Added, key: SettlementKey { input: input.clone(), slots: slots.split(",") }, old: .None, new: .Some(SettlementValue { outcome: outcome.clone(), joint: false, provenance: "p", reach: 15, row }), paired: [] }
+}
+
+// With ss03 alone on, the build's rows of ·It before `qsTea@ss03` and before `qsTea@ss03 qsTea@ss03_ss05` both read as ·It before ·Tea.
+test "where rows of a side read as one key of a view, the first in its table is the one the view holds" {
+    let change = TableChange.of(ams_kernel.EVERY_SET, .Changed)
+    change.sets = ["ss03", "ss05"]
+    change.markers = [test_markers(["qsTea ss03 ss05"]), test_markers(["qsTea ss03 ss05"])]
+    let first = at_rows(view_entry(.Added, "qsIt", "-,qsTea@ss03 qsTea@ss03_ss05,-,-,-", .None, .Some(15)), 0, 3)
+    // The changed row comes after the added one in the build, so with ss03 alone on ·It still settles as it did.
+    change.settlement = [at_rows(view_entry(.Changed, "qsIt", "-,qsTea@ss03,-,-,-", .Some(15), .Some(15)), 3, 5), first.clone()]
+    assert change.view("ss03").state == .Unchanged
+    std.test.assert_eq("the view under ss03+ss05", std.text.join(view_said(change.view("ss03+ss05")), " | "), "ss03+ss05 changed | added qsIt -,qsTea,-,-,- ->ap | old [] | new []")
+    // Before it, the changed row is the one that settles ·It, and the added row is no row of the view.
+    change.settlement = [at_rows(view_entry(.Changed, "qsIt", "-,qsTea@ss03,-,-,-", .Some(15), .Some(15)), 3, 2), first]
+    std.test.assert_eq("the view under ss03", std.text.join(view_said(change.view("ss03")), " | "), "ss03 changed | changed qsIt -,qsTea,-,-,- ap>bp | old [] | new []")
+}
+
+// The build's rows of ·May before ·Ah and before ·Day settle alike, and its row before either settles otherwise between them.
+test "rows that settle alike are one row of a view, which stands where its first was, beside a row between them that settles otherwise" {
+    let change = TableChange.of(ams_kernel.EVERY_SET, .Changed)
+    change.sets = ["ss03", "ss05"]
+    change.markers = [test_markers(["qsTea ss03"]), test_markers(["qsTea ss03"])]
+    change.settlement = [added_row("qsMay", "-,qsAh,-,-,-", "a", 1), added_row("qsMay", "-,qsAh qsDay,-,-,-", "b", 2), added_row("qsMay", "-,qsDay,-,-,-", "a", 3)]
+    std.test.assert_eq("the view", std.text.join(view_said(change.view("default")), " | "), "default changed | added qsMay -,qsAh qsDay,-,-,- ->ap | added qsMay -,qsAh qsDay,-,-,- ->bp | old [] | new []")
+    // A removed row with the key is one row with the first of them alone.
+    change.settlement.push(SettlementEntry { bucket: .Removed, key: SettlementKey { input: "qsMay", slots: "-,qsAh qsDay,-,-,-".split(",") }, old: .Some(SettlementValue { outcome: "a", joint: false, provenance: "p", reach: 15, row: 0 }), new: .None, paired: [] })
+    std.test.assert_eq("beside a removed row", std.text.join(view_said(change.view("default")), " | "), "default changed | added qsMay -,qsAh qsDay,-,-,- ->bp | old [] | new []")
+}

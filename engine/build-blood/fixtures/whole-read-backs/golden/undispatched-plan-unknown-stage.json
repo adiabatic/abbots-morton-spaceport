@@ -3,18 +3,18 @@
   "font": "target/test-scratch/readback/undispatched-plan-unknown-stage/font.otf",
   "checked": {
     "gsub_budget": {
-      "gsub_bytes": 892,
+      "gsub_bytes": 998,
       "lookups": 12,
       "subtables": 15,
       "lookuplist_offset_headroom": 65419,
-      "subtable_offset_headroom": 65239,
+      "subtable_offset_headroom": 65203,
       "tightest_lookup_index": 9,
       "floor": 16384
     },
     "gsub_features": 5,
     "gsub_lookups_flag_checked": 12,
     "boundary_glyphs": {
-      "substituted_positions": 65,
+      "substituted_positions": 115,
       "uni200C": {
         "advance": 0,
         "inked": false
@@ -28,7 +28,7 @@
     "isolation": {
       "cmap_letters": 2,
       "copies": 2,
-      "positions_checked": 62
+      "positions_checked": 112
     },
     "marker_substitutions": 7,
     "plain_ligatures": 1,

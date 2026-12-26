@@ -250,8 +250,7 @@ priv fn deep_dumps() -> Vec<(str, str)> {
 
 /// The rows of one configuration, with nothing else of the enumeration.
 priv fn enumerated(index: Index, modes: TableModes) -> Product {
-    let stop: std.sync.Atomic<bool> = std.sync.Atomic.new(false)
-    let done = enumerate_settled(index, [], modes, stop) catch { SettleError { message, .. } => {
+    let done = enumerate_settled(index, [], modes) catch { SettleError { message, .. } => {
         dbg(message.clone())
         assert false
     } }
@@ -337,8 +336,7 @@ priv fn busy_every_set() -> Index {
 
 /// The rows of an every-set spec under all of its sets at once.
 priv fn enumerated_sets(every: Index) -> Product {
-    let stop: std.sync.Atomic<bool> = std.sync.Atomic.new(false)
-    let done = enumerate_settled(every, sets_of(every), TABLE_MODES, stop) catch { SettleError { message, .. } => {
+    let done = enumerate_settled(every, sets_of(every), TABLE_MODES) catch { SettleError { message, .. } => {
         dbg(message.clone())
         assert false
     } }
@@ -371,4 +369,10 @@ priv fn boundary_kinds_dump() -> str {
         inclined("qsMay", [shape("plain", ["x-height"], ["x-height"], [])], [unjoined_when("qsMay", 0, "exit", [("word", "\"initial\"")])]),
         inclined("qsIt", [shape("solo", ["x-height"], [], [])], [unjoined_when("qsIt", 0, "entry", [("word", "\"final\"")])]),
     ], true, [])
+}
+
+/// Enumerates one table, and stops on a window that does not settle where no text is known to hold it.
+pub fn enumerate_settled(index: Index, features: Vec<Sym>, modes: TableModes) -> Enumeration fails { SettleError } {
+    let untold: Vec<str> = []
+    settled_all(index, enumerate_telling(index, features, modes, enumeration_stands(index), false, mut untold) { 0 }?)?
 }

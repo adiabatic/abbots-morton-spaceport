@@ -390,7 +390,7 @@ INVENTORY = kernel_io.inventory_section(
 
 
 def _kern_request(subject: ResolvedSpec, inventory: dict | None = None) -> str:
-    """A kern request over `subject`: its kern records, the isolated cells of its first two runes as minted cells and its third's as a realized one, each with the glyph record `geometry.realize` gives it, a table whose head lists two of them under every key but one, a table handed alone, an ss10 copy of each, and the inventory section `inventory`."""
+    """A kern request over `subject`: its kern records, the isolated cells of its first two runes as minted cells and its third's as a realized one, each with the glyph record `geometry.realize` gives it, the reported configurations `default` and `ss03`, the table with the sets `ss03` whose head lists two of them under every key but one, the first under both combinations and the second under `ss03` alone, an ss10 copy of each, and the inventory section `inventory`."""
     from engine.pipeline import geometry, surface
     from engine.pipeline import table as table_module
     from engine.pipeline.settle import cell_label
@@ -407,13 +407,19 @@ def _kern_request(subject: ResolvedSpec, inventory: dict | None = None) -> str:
             )
         )
     labels = [record.name for _cell, record in cells]
-    beside: dict[str, frozenset[str] | None] = {
-        key: frozenset(labels[:2]) for key in table_module.BESIDE_KEYS
-    }
-    beside["namer_dot_after"] = None
-    tables = [("default", "/dev/fd/9", beside), ("ss03", "joins-ss03.tsv", None)]
+    under = {labels[0]: 3, labels[1]: 2}
+    listed = {key: sorted(labels[:2]) for key in table_module.BESIDE_KEYS}
+    listed["namer_dot_after"] = []
+    table = kernel_io.KernTable(
+        joins="/dev/fd/9",
+        beside={key: frozenset(found) for key, found in listed.items()},
+        sets=("ss03",),
+        masks={key: tuple(under[label] for label in found) for key, found in listed.items()},
+    )
     ss10 = [(f"{cell.rune}.ss10", index) for index, (cell, _record) in enumerate(cells)]
-    return kernel_io.kern_request_json(subject, cells[:2], cells[2:], tables, ss10, inventory)
+    return kernel_io.kern_request_json(
+        subject, cells[:2], cells[2:], ["default", "ss03"], table, ss10, inventory
+    )
 
 
 class TestTheKernRequest:
@@ -424,7 +430,8 @@ class TestTheKernRequest:
             "kern",
             "cells",
             "realized",
-            "tables",
+            "configs",
+            "table",
             "ss10",
             "inventory",
         ]

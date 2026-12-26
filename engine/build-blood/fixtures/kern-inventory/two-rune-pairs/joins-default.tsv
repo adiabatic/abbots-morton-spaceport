@@ -1,4 +1,0 @@
-# join table, config default
-left	right	junction	extension
-qsDay.sole	qsUtter_qsIt.sole	break	0
-qsDay_qsUtter.full	qsIt.sole	break	0

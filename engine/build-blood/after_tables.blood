@@ -1,4 +1,4 @@
-// `ams-build after-tables`: everything a build does once its tables are written, in one process: the glyph chain with its emission and its compile of Senior Regular and Bold ([`run_chain_stages`]), the chain's own files, read-back of the two fonts from their files, and the kern inventory over the cells the chain minted. `run` takes the same phases ([`after_phases`]) beside the other parts of a build, through a host of its own ([`AfterHost`]).
+// `ams-build after-tables`: everything a build does once its table is written, in one process: the glyph chain with its emission and its compile of Senior Regular and Bold ([`run_chain_stages`]), the chain's own files, read-back of the two fonts from their files, and the kern inventory over the cells the chain minted. `run` takes the same phases ([`after_phases`]) beside the other parts of a build, through a host of its own ([`AfterHost`]).
 //
 // `ams-build after-tables <spec> <request> [--timings]` reads a spec dump and a request ([`read_after_request`]), whose rule for the files it names holds before anything is written or removed ([`distinct_files`]).
 //
@@ -7,20 +7,20 @@
 // - `glyph_chain`. Every stage of the chain runs before any file is written, so a refusal of the chain's or of the kern stage's writes nothing. Then the texts the `emit` names a path for, unless the emission refused, and the two fonts, unless the emission or the compile refused. Then `kern.tsv`; the emission's refusal; the shipped order, handed over; the compile's refusal; and `leftover` is removed.
 // - `font_intent`. The build's intent, computed from the records the chain minted, the glyph files and the glyph-name map the `compile` names, and each rune's code point.
 // - `readback`. The fonts are read from the files the compile wrote and held to the plan's text, to the intent, and the sidecar's text to the font's glyph order. A refusal writes a summary that names it; otherwise the report is written, and one that does not pass ends the run. Then `kern-classes.json`, the coverage check's refusal, and the sidecar.
-// - `kern_inventory`, for a request with an `inventory`: the keep check, or else the inventory built over the chain's cells, copies, tables and join tables, its witnesses settled through the kernel's walks.
+// - `kern_inventory`, for a request with an `inventory`: the keep check, or else the inventory built over the chain's cells, copies, table and join table, its witnesses settled through the kernel's walks.
 //
 // Then `pipeline_summary.json`. Before read-back the run drops everything the chain made but what the later phases read. `kern.tsv`, the summaries, `kern-classes.json` and the sidecar are each written in place unless the file there already holds the same bytes, and counted ([`count_output`]); the inventory goes in place through a staging file of the run's making, and is counted; the chain's own files are not counted.
 //
-// **The shipped order** at `ship` is one line of JSON, `{"format", "order": <bytes>, "contexts": [[<configuration>, <bytes>], …]}`, then the order's bytes, then each configuration's context's in table order, each as many bytes as the line counts. Down a pipe, the reader takes the counted bytes while the run goes on, and does not wait for the end of the stream, which comes only when the process exits. Fewer bytes than the line counts are a short order, and none at all mean that the run handed no order over. The order is written in one piece, and the run waits in that write until the pipe is drained, so the reader drains it beside standard output and error. A regular file, or a path nothing stands at, outside `/dev/` and `/proc/`, is filled at its staging path and renamed into place, and one an earlier run left there is removed when the run starts, so a run that hands no order over leaves none to be read as its own. Anything else is written as it stands and never removed.
+// **The shipped order** at `ship` is one line of JSON, `{"format", "order": <bytes>, "contexts": [["every-set", <bytes>]]}`, then the order's bytes, then the table's context's, each as many bytes as the line counts. Down a pipe, the reader takes the counted bytes while the run goes on, and does not wait for the end of the stream, which comes only when the process exits. Fewer bytes than the line counts are a short order, and none at all mean that the run handed no order over. The order is written in one piece, and the run waits in that write until the pipe is drained, so the reader drains it beside standard output and error. A regular file, or a path nothing stands at, outside `/dev/` and `/proc/`, is filled at its staging path and renamed into place, and one an earlier run left there is removed when the run starts, so a run that hands no order over leaves none to be read as its own. Anything else is written as it stands and never removed.
 //
 // **The lines** go to standard error as they happen: one `[warn]` line for the records no window uses, which names the first of them, and one for the kern records that decide no pair; and with `--timings` `[phase] <name>` as each phase starts, the chain's own `[t]` lines, and a `[t] <phase> <secs>s` line as each phase ends. After its seconds `glyph_chain` has `facing_pairs` and `kern_rules`, which is 0 for an emission that refused; `readback` the commit and the figures of the settlement lookup, and it comes before a report that does not pass ends the run; and `kern_inventory` `kept=true` and nothing more, or `facing_pairs`, `texts`, `settled` and each source's count. The `rss_gb` that ends each of these lines but a `kept=true` one is this process's resident peak so far, which is no phase's own.
 //
-// **The answer** is one line of JSON on standard output: `format`; `phases`, each that ran to its `[t]` line, `{"name", "seconds", "resident", "footprint"}`, with this process's peaks at its end in bytes, null where the system does not tell them; and then `summary`, the object `pipeline_summary.json` holds, with `ships` after it when the font's rules are the table `every-set`'s, or `refused`, `{"class", "message"}`, the exception the caller raises and its message, with `issues`, `[[code, message], …]`, after them for a `KernError`. The exit status is 0 either way. A request that breaks its form or its rule, a file of this run's own that cannot be written, a leftover or a stale order that cannot be removed and a line that cannot be written exit 1 with a message and no answer.
+// **The answer** is one line of JSON on standard output: `format`; `phases`, each that ran to its `[t]` line, `{"name", "seconds", "resident", "footprint"}`, with this process's peaks at its end in bytes, null where the system does not tell them; and then `summary`, the object `pipeline_summary.json` holds, or `refused`, `{"class", "message"}`, the exception the caller raises and its message, with `issues`, `[[code, message], …]`, after them for a `KernError`. The exit status is 0 either way. A request that breaks its form or its rule, a file of this run's own that cannot be written, a leftover or a stale order that cannot be removed and a line that cannot be written exit 1 with a message and no answer.
 //
 // The classes of a refusal: `GlyphChainError` for a spec, a table, a glyph file or a stage of the chain, or a file of the chain's that cannot be written; `KernError` and `KernInternalError` for the kern stage, the chain's or the inventory's; `KernPlanError` and `EmitError` for the emission; `FontCompileError` for the compile; `FontSourceError` for the intent's sources; `ReadbackRunError` for a font, a plan, a sidecar or an intent that read-back cannot read, and `ReadbackError` for a report that does not pass; `GlyphFactsError` for a sidecar that does not cover the font; `KernInventoryRefusal` for an input the inventory cannot read or use, or a file it cannot write; and `KernInventoryError` for an inventory that cannot be built.
 namespace ams_build
 
-priv const AFTER_ANSWER_FORMAT: str = "ams-after-tables/1"
+priv const AFTER_ANSWER_FORMAT: str = "ams-after-tables/2"
 priv const AFTER_USAGE: str = "usage: ams-build after-tables <spec> <request> [--timings]"
 /// How many unused records the line names before it counts the rest: a build of a few runes leaves most of the others' records unused.
 priv const UNUSED_RECORDS_NAMED: u64 = 8
@@ -48,18 +48,17 @@ priv fn kern_refusal(move issues: Vec<ams_kernel.KernIssue>) -> AfterRefusal {
     AfterRefusal { class: "KernError", message: std.text.join(lines, "\n"), issues: .Some(issues) }
 }
 
-/// What a run that wrote everything made: what `pipeline_summary.json` holds, and whether the font's rules are the table `every-set`'s.
+/// What a run that wrote everything made: what `pipeline_summary.json` holds.
 pub struct AfterMade {
     pub summary: ChainSummary,
-    pub ships_every_set: bool,
 }
 
 /// What a run waits and writes through. A run of the command waits for nothing and writes in place ([`AfterHost.InPlace`]); one that runs beside others in its process may be given up between two steps, and each of its files stands whole or not at all whatever ends the process.
 pub service AfterHost {
     /// Asked before each step that writes, removes or starts a phase: a failure ends the run there.
     fn go_on() fails { BuildError };
-    /// Waits for a configuration's tables, or tells why they will not come.
-    fn ready(config: str) fails { BuildError };
+    /// Waits for the table, or tells why it will not come.
+    fn ready() fails { BuildError };
     /// Puts a text at a path, unless the file there holds it already, and counts it.
     fn put(path: str, text: str) fails { BuildError };
     /// Puts one of the emission's files, which nothing counts.
@@ -75,7 +74,7 @@ pub service AfterHost {
 /// The host of a run of the command, whose shipped order goes to `shipping`.
 priv layer AfterHost.InPlace(shipping: view Option<str>): AfterHost needs { ams_sweep.Posix, std.sys.Fs, std.sys.Env } {
     fn go_on() fails { BuildError } {}
-    fn ready(config: str) fails { BuildError } {}
+    fn ready() fails { BuildError } {}
     fn put(path: str, text: str) fails { BuildError } { write_counted(path, text)? }
     fn put_uncounted(path: str, text: str) fails { BuildError } { write_chain_output(path, text)? }
     fn fonts_placed() {}
@@ -182,8 +181,8 @@ priv struct AfterMinting {
     cells: Vec<ChainGlyph>,
     /// Each letter with its ss10 copy.
     ss10_copies: Vec<(ams_kernel.Sym, ams_kernel.Sym)>,
-    tables: Vec<Table>,
-    joins: Vec<ams_kernel.JoinTable>,
+    table: Table,
+    joins: ams_kernel.JoinTable,
     /// The facing pairs the kern stage resolved, in its order, each the names of its leading and its following side.
     facing: Vec<(str, str)>,
 }
@@ -194,7 +193,6 @@ priv struct AfterCarried {
     facts: str,
     classes: str,
     summary: ChainSummary,
-    ships_every_set: bool,
     intent: IntentSources,
     /// For a request with an inventory and no other.
     minting: Option<AfterMinting>,
@@ -252,14 +250,12 @@ priv fn intent_glyphs(pool: ams_kernel.Interner, minted: Minted) -> Vec<MintedGl
     out
 }
 
-/// Runs the chain's stages, each configuration's tables read once the host says they are ready.
+/// Runs the chain's stages, the table read once the host says it is ready.
 priv fn chain_stages(index: ams_kernel.Index, asked: AfterAsked, mut request: AfterRequest, mut timings: ChainTimings, started: u64) -> Chained needs { AfterHost, std.sys.Clock, std.sys.Fs } fails { BuildError, AfterRefusal } {
     let keeps = request.inventory.is_some()
     let sources = begin_chain_read(index, asked.request_name, request.chain) catch { BuildError { message } => fail after_refusal("GlyphChainError", message) }
-    for at in 0..request.chain.chain.tables.len() {
-        AfterHost.ready(request.chain.chain.tables[at].config)?
-        sources.read_next(request.chain, at) catch { BuildError { message } => fail after_refusal("GlyphChainError", message) }
-    }
+    AfterHost.ready()?
+    sources.read(request.chain) catch { BuildError { message } => fail after_refusal("GlyphChainError", message) }
     run_chain_stages(index, mut request.chain, move sources, keeps, mut timings, started) catch { BuildError { message } => fail after_refusal("GlyphChainError", message) }
 }
 
@@ -278,9 +274,9 @@ priv fn chain_phase(index: ams_kernel.Index, asked: AfterAsked, mut request: Aft
         },
         .Ran(found) => found,
     }
-    let ChainRan { pool, minted, resolved, facts, summary, emission, compiled, compiled_files, tables, joins, .. } = ran
+    let ChainRan { pool, minted, resolved, facts, summary, emission, compiled, compiled_files, table, joins, .. } = ran
     let refused: Option<AfterRefusal> = .None
-    let emitted = Emitted { files: [], answered: [], contexts: [], gsub_rule_count: 0, kern_rules: 0, rune: .None, ships_every_set: false }
+    let emitted = Emitted { files: [], answered: [], context: .None, gsub_rule_count: 0, kern_rules: 0, rune: .None }
     match move emission {
         .Some(.Emitted(found)) => { emitted = found },
         .Some(.Refused(class, message)) => { refused = .Some(after_refusal(class, message)) },
@@ -317,12 +313,8 @@ priv fn chain_phase(index: ams_kernel.Index, asked: AfterAsked, mut request: Aft
         }
     }
     if request.hands {
-        let contexts: Vec<NamedText> = []
-        for context in move std.mem.take(mut emitted.contexts) {
-            let (name, value) = context
-            contexts.push(NamedText { name, value })
-        }
-        AfterHost.ship(ShippedOrder { order, contexts })?
+        let value = std.mem.replace(mut emitted.context, .None) ?? ""
+        AfterHost.ship(ShippedOrder { order, contexts: [NamedText { name: ams_kernel.EVERY_SET.clone(), value }] })?
     }
     match move compiled {
         .Some(.Written(_fonts)) => {},
@@ -360,13 +352,15 @@ priv fn chain_phase(index: ams_kernel.Index, asked: AfterAsked, mut request: Aft
         let facing: Vec<(str, str)> = []
         for pair in sides.pairs { facing.push((sides.names[pair.0].clone(), sides.names[pair.1].clone())) }
         let Minted { cells, raw, .. } = minted
-        minting = .Some(AfterMinting { pool, cells, ss10_copies: raw.ss10_copies, tables, joins, facing })
+        let .Some(kept) = table else { assert false }
+        let .Some(joined) = joins else { assert false }
+        minting = .Some(AfterMinting { pool, cells, ss10_copies: raw.ss10_copies, table: kept, joins: joined, facing })
     }
-    AfterCarried { subject, facts, classes, summary, ships_every_set: emitted.ships_every_set, intent, minting }
+    AfterCarried { subject, facts, classes, summary, intent, minting }
 }
 
 /// The `kern_inventory` phase over what the chain left it.
-priv fn inventory_phase(index: ams_kernel.Index, asked: AfterAsked, inputs: str, tables: Vec<TablePaths>, move section: AfterInventory, move minting: AfterMinting, mut done: Vec<AfterPhase>) needs { AfterHost, ams_sweep.Posix, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } fails { BuildError, AfterRefusal } {
+priv fn inventory_phase(index: ams_kernel.Index, asked: AfterAsked, inputs: str, table: TablePaths, configs: [str], move section: AfterInventory, move minting: AfterMinting, mut done: Vec<AfterPhase>) needs { AfterHost, ams_sweep.Posix, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } fails { BuildError, AfterRefusal } {
     AfterHost.go_on()?
     say_phase(asked, "kern_inventory")?
     let since = std.sys.Clock.now()
@@ -380,7 +374,7 @@ priv fn inventory_phase(index: ams_kernel.Index, asked: AfterAsked, inputs: str,
         let swept = try ams_kernel.sweep_guard(mut guard, index)
         if swept is .Err(error) { fail after_refusal("KernInventoryRefusal", "${asked.spec}: ${error.message}") }
         AfterHost.go_on()?
-        built = .Some(build_inventory_file(index, asked, tables, paths.target, move payload, mut minting)?)
+        built = .Some(build_inventory_file(index, asked, table, configs, paths.target, move payload, mut minting)?)
     }
     let (took, peak) = end_phase(mut done, "kern_inventory", since)
     let tail = "kept=true"
@@ -394,10 +388,11 @@ priv fn inventory_phase(index: ams_kernel.Index, asked: AfterAsked, inputs: str,
 }
 
 /// Builds the inventory over the chain's cells and puts it in place, or refuses.
-priv fn build_inventory_file(index: ams_kernel.Index, asked: AfterAsked, paths: Vec<TablePaths>, target: str, move payload: ams_kernel.KernRequest, mut minting: AfterMinting) -> InventoryCounts needs { ams_sweep.Posix, std.sys.Clock, std.sys.Env, std.sys.Fs } fails { AfterRefusal } {
+priv fn build_inventory_file(index: ams_kernel.Index, asked: AfterAsked, paths: TablePaths, configs: [str], target: str, move payload: ams_kernel.KernRequest, mut minting: AfterMinting) -> InventoryCounts needs { ams_sweep.Posix, std.sys.Clock, std.sys.Env, std.sys.Fs } fails { AfterRefusal } {
     let clock = ams_kernel.Timings.new(false)
-    let AfterMinting { pool, cells, ss10_copies, tables, joins, .. } = std.mem.replace(mut minting, no_minting(index))
-    let inputs = InventoryInputs { cells, ss10_copies, paths, tables, joins }
+    let AfterMinting { pool, cells, ss10_copies, table, joins, .. } = std.mem.replace(mut minting, no_minting(index))
+    let reported = configs.to_vec()
+    let inputs = InventoryInputs { cells, ss10_copies, paths, configs: reported, table, joins }
     let written = write_inventory(index, mut pool, asked.spec, asked.request_name, move payload, inputs, .Walks, target, .Fresh, mut clock) catch { BuildError { message } => fail after_refusal("KernInventoryRefusal", message) }
     match move written {
         .Built(counts, _outcome) => counts,
@@ -407,12 +402,12 @@ priv fn build_inventory_file(index: ams_kernel.Index, asked: AfterAsked, paths: 
     }
 }
 
-priv fn no_minting(index: ams_kernel.Index) -> AfterMinting { AfterMinting { pool: glyph_pool(index), cells: [], ss10_copies: [], tables: [], joins: [], facing: [] } }
+priv fn no_minting(index: ams_kernel.Index) -> AfterMinting { AfterMinting { pool: glyph_pool(index), cells: [], ss10_copies: [], table: no_table(), joins: no_joins(), facing: [] } }
 
 /// The phases after the chain's, over what the chain left them.
 priv fn later_phases(index: ams_kernel.Index, asked: AfterAsked, move request: AfterRequest, move carried: AfterCarried, mut done: Vec<AfterPhase>) -> AfterMade needs { AfterHost, ams_sweep.Posix, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } fails { BuildError, AfterRefusal } {
     let AfterRequest { chain, fonts, outputs, commit, inventory, .. } = request
-    let AfterCarried { subject, facts, classes, summary, ships_every_set, intent: sources, minting } = carried
+    let AfterCarried { subject, facts, classes, summary, intent: sources, minting } = carried
     AfterHost.go_on()?
     say_phase(asked, "font_intent")?
     let since = std.sys.Clock.now()
@@ -441,10 +436,10 @@ priv fn later_phases(index: ams_kernel.Index, asked: AfterAsked, move request: A
 
     if move inventory is .Some(section) {
         let .Some(kept) = minting else { assert false }
-        inventory_phase(index, asked, chain.chain.inputs, chain.chain.tables, move section, move kept, mut done)?
+        inventory_phase(index, asked, chain.chain.inputs, chain.chain.table, chain.chain.configs, move section, move kept, mut done)?
     }
     AfterHost.put(outputs.pipeline_summary, summary.text())?
-    AfterMade { summary, ships_every_set }
+    AfterMade { summary }
 }
 
 /// Runs every phase over a request, for a caller that has held every path it touches to be a file of its own ([`distinct_files`]): each phase that ends goes to `done`. `dump` is the spec dump's text, or None for one that is read at `spec`, and `request_name` where the request was read.
@@ -502,10 +497,6 @@ priv fn after_answer(phases: [AfterPhase], ended: Result<AfterMade, AfterRefusal
         .Ok(made) => {
             pen.key("summary")
             made.summary.pen(mut pen)
-            if made.ships_every_set {
-                pen.key("ships")
-                pen.text(ams_kernel.EVERY_SET)
-            }
         },
         .Err(refusal) => {
             pen.key("refused")

@@ -40,7 +40,7 @@ priv fn no_sets() -> SetReads { SetReads { sets: [], symbols: [0, 0, 0], states:
 
 test "a unit's texts are its groups in sweep order, a text of two groups once" {
     let plan = TargetedPlan { configs: [], slices: [], alphabet: [0xE650, 0x20, 0x200C] }
-    let held = GatheredTexts { contexts: TextSet.new(), certificates: TextSet.new(), rules: 1, guards: 0 }
+    let held = GatheredTexts { contexts: TextSet.new(), certificates: TextSet.new(), rules: 1 }
     for text in [[0u8, 1].to_vec(), [1u8].to_vec()] { let _ = held.contexts.add(text) }
     for text in [[1u8].to_vec(), [2u8, 0].to_vec()] { let _ = held.certificates.add(text) }
     plan.add("default", move held, 0, no_sets(), 4)
@@ -55,7 +55,7 @@ test "a context without a letter of a configuration's set is shaped only after t
     assert reads.config("default") == 0 && reads.config("ss05") == 2 && reads.config("ss03+ss05") == 3 && reads.config("ss03+ss09") == 1 | UNREAD_SET
     assert reads.missing(3, [0, 2]) == 2 && reads.before(2) == [1] && reads.before(0) == [0, 1, 2] && reads.before(3).is_empty()
     let plan = TargetedPlan { configs: [], slices: [], alphabet: [97, 98, 99] }
-    let held = GatheredTexts { contexts: TextSet.new(), certificates: TextSet.new(), rules: 1, guards: 0 }
+    let held = GatheredTexts { contexts: TextSet.new(), certificates: TextSet.new(), rules: 1 }
     let _ = held.contexts.add([0, 2])
     plan.add("ss05", move held, 2, reads, 100)
     assert std.text.from_utf8_lossy(plan.texts_input(plan.slices[0])) == "62 61 63\n"
@@ -103,36 +103,12 @@ test "a table with a certificate too few or too many for its rules is refused" {
     }
 }
 
-test "a configuration's rules give each of their contexts alone and after every symbol, and a guard's certificate goes to the configuration it names" {
-    provide { std.sys.Host, Posix } {
-        let scratch = std.r#test.TempDir.with_prefix("ams-sweep-targeted")?
-        defer scratch.close()?
-        let at = scratch.path().clone()
-        let kept = ams_kernel.parse_json(std.text.from_utf8(gunzip(std.sys.Fs.read(sweep_package_file("fixtures/kept/combinations.json.gz"))?)?)?)?
-        std.sys.Fs.write_atomic("$at/spec.json", kept_bytes(kept.text(field_of(kept, field_of(kept, kept.root, "files"), "spec.json")).to_owned()))?
-        // The first two rules count: they read one letter back and four ahead. Two settled cells of ·Tea in a class are one letter.
-        let rules = r#"["qsAh",["qsTea.full.ex-y5","qsTea.full","qsIt.sole"],["qsAh"],["qsTea"],["qsIt"],["qsTea","space"],"o",[],false],["qsTea",["qsAh.sole"],["qsAh"],["qsAh"],["qsAh"],["qsAh"],"o",[],false],["qsAh",null,["qsAh"],["qsAh"],["qsAh"],["qsAh"],"o",[],false],["qsAh",["qsAh.sole"],["qsAh"],["qsAh"],["qsAh"],null,"o",[],false]"#
-        let head = r#"{"config":"CONFIG","inputs":"fp","cells":[],"rules":[RULES],"identity_guard_rules":0,"cited_provenance":[],"deep_classes":[],"certificates":[CERTIFICATES]}"#
-        let certificates = "[\"qsTea\",\"qsTea\"],[\"${ams_kernel.GUARD_MARKER}\",\"ss03\",\"qsTea\",\"qsIt\"],[\"qsAh\"],[\"qsAh\",\"qsAh\"]"
-        write_config_windows(at, "default", "${head.replace("CONFIG", "default").replace("RULES", rules).replace("CERTIFICATES", certificates)}\n", "a|b|c|d|e|f|1\n", "")?
-        write_config_windows(at, "ss03", "${head.replace("CONFIG", "ss03").replace("RULES", "").replace("CERTIFICATES", "")}\n", "a|b|c|d|e|f|1\n", "")?
-        let alphabet: Vec<u32> = [0x20, 0xB7, 0x200C, 0xE652, 0xE65C, 0xE670, 0xE676]
-        let plan = plan_targeted(at, ["default", "ss03"], false, alphabet, "$at/spec.json", 1000)?
-        assert plan.configs[0].rules == 2 && plan.configs[0].guards == 1 && plan.configs[1].rules == 0 && plan.configs[1].guards == 0
-        // Four contexts of the first rule and one of the second, each alone and after each of the seven symbols, and one certificate.
-        assert plan.configs[0].texts == 5 * 8 + 1 && plan.configs[1].texts == 1 && plan.slices.len() == 2
-        let texts = "\n${std.text.from_utf8_lossy(plan.texts_input(plan.slices[0]))}"
-        for text in ["E652 E652", "E652 E676 E676 E652 E670 E652", "E670 E676 E676 E652 E670 20", "200C E676 E652 E676 E676 E676 E676"] { assert texts.contains("\n$text\n") }
-        assert std.text.from_utf8_lossy(plan.texts_input(plan.slices[1])) == "E652 E670\n"
-    }
-}
-
 /// Plans the configurations from a table `every-set` of one rule: its input, its first letter ahead and its certificate. The spec stands in the folder.
 priv fn every_set_plan(at: str, input: str, ahead: str, certificate: str, configs: [str]) -> TargetedPlan needs { std.sys.Host, Posix } fails { SweepError } {
     let rule = r#"["INPUT", ["qsAh.sole"], ["AHEAD"], ["qsAh"], ["qsAh"], ["qsAh"], "o", [], false]"#.replace("INPUT", input).replace("AHEAD", ahead)
     let line = r#"{"config":"every-set","inputs":"fp","cells":[],"rules":[RULE],"identity_guard_rules":0,"cited_provenance":[],"deep_classes":[],"certificates":[[CERTIFICATE]]}"#.replace("RULE", rule).replace("CERTIFICATE", certificate)
     write_config_windows(at, "every-set", "$line\n", "a|b|c|d|e|f|1\n", "")?
-    plan_targeted(at, configs, true, [0x20, 0xB7, 0x200C, 0xE652, 0xE65C, 0xE670, 0xE676], "$at/spec.json", 1000)?
+    plan_targeted(at, configs, [0x20, 0xB7, 0x200C, 0xE652, 0xE65C, 0xE670, 0xE676], "$at/spec.json", 1000)?
 }
 
 test "the table for every combination gives each one the texts its sets can hold" {

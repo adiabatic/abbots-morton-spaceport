@@ -16,16 +16,11 @@ pub fn read_kern_request(path: str) -> KernRequest needs { std.sys.Fs, std.sys.S
     parse_kern_request(text) catch { IngestError { message } => fail failed("$path: $message") }
 }
 
-/// Reads the join tables a request names, in its order. Their labels join the request's symbols, and only one table's text is held at a time.
-pub fn read_kern_joins(mut request: KernRequest) -> Vec<KernJoins> needs { std.sys.Fs } fails { RunError } {
-    let joins: Vec<KernJoins> = []
-    for i in 0..request.tables.len() {
-        let path = request.tables[i].joins.clone()
-        let text = read_file(path)?
-        let table = read_join_tsv(text) catch { RunError { message, .. } => fail failed("$path: $message") }
-        joins.push(KernJoins.of(mut request.symbols, table))
-    }
-    joins
+/// Reads the join table a request names.
+pub fn read_kern_joins(request: KernRequest) -> JoinTable needs { std.sys.Fs } fails { RunError } {
+    let path = request.table.joins.clone()
+    let text = read_file(path)?
+    read_join_tsv(text) catch { RunError { message, .. } => fail failed("$path: $message") }
 }
 
 /// Runs `resolve-kern <spec> <request> [--timings]`.
@@ -37,7 +32,7 @@ pub fn resolve_kern(flags: Flags) needs { std.sys.Host } fails { RunError } {
     clock.record("spec_parse", since)
     since = std.sys.Clock.now()
     let request = read_kern_request(path)?
-    let joins = read_kern_joins(mut request)?
+    let joins = read_kern_joins(request)?
     clock.record("kern_request", since)
     since = std.sys.Clock.now()
     if !request.inventory.is_empty() {
@@ -70,10 +65,10 @@ priv fn walked_features(index: Index, spec: str, token: str) -> Vec<Sym> fails {
     feature_syms(index, spec, requests[0].features)?
 }
 
-/// The settler of a run with no canned answers: a walk for each table but `every-set`, and for each combination of sets that has none.
+/// The settler of a run with no canned answers: a walk for each configuration the request names, and for each combination of sets it names none for.
 pub fn walk_settler(index: Index, c: Collection, spec: str, modes: Modes) -> WalkSettle {
     let walks = WalkSettle.new(modes)
-    for i in 0..c.request.tables.len() {
+    for i in 0..c.joins.len() {
         if c.configs[i] == EVERY_SET { continue }
         let read = try walked_features(index, spec, c.configs[i])
         match read {
@@ -133,7 +128,7 @@ pub fn kern_inventory(flags: Flags, modes: Modes) needs { std.sys.Host } fails {
     clock.record("spec_parse", since)
     since = std.sys.Clock.now()
     let request = read_kern_request(path)?
-    let joins = read_kern_joins(mut request)?
+    let joins = read_kern_joins(request)?
     clock.record("kern_request", since)
     // One document, or none without the flag.
     let canned: Vec<SettleAnswers> = []

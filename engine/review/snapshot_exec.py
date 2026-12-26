@@ -28,10 +28,10 @@ from engine.tools import sweep_binary
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 
 # The `format` values of `snapshot.blood`'s and `accept_sweep.blood`'s requests and answers.
-TAKE_REQUEST_FORMAT = "ams-snapshot-take-request/1"
-TAKE_ANSWER_FORMAT = "ams-snapshot-take/1"
-LOAD_ANSWER_FORMAT = "ams-snapshot-load/1"
-INSTALL_ANSWER_FORMAT = "ams-snapshot-install/1"
+TAKE_REQUEST_FORMAT = "ams-snapshot-take-request/2"
+TAKE_ANSWER_FORMAT = "ams-snapshot-take/2"
+LOAD_ANSWER_FORMAT = "ams-snapshot-load/2"
+INSTALL_ANSWER_FORMAT = "ams-snapshot-install/2"
 SWEEP_REQUEST_FORMAT = "ams-accept-sweep-request/1"
 SWEEP_ANSWER_FORMAT = "ams-accept-sweep/1"
 ERROR_PREFIX = "ams-sweep: "

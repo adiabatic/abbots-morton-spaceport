@@ -53,9 +53,9 @@ priv struct SplitRow {
 }
 
 /// Keeps the rows some text reaches under a combination of the sets, with their chains, and refuses a table that passed over a window some text can hold.
-pub fn Grain.keep_held(mut g: Grain, index: Index) -> Chains fails { SettleError } {
-    let combinations = LetterCombinations.new(index)
-    let stands = combinations.of_labels(index, g.product.labels)
+pub fn Grain.keep_held(mut g: Grain, index: Index, standing: Standing) -> Chains fails { SettleError } {
+    let combinations: view LetterCombinations = standing.combinations
+    let stands: [u32] = standing.stands
     for window in g.product.passed_over {
         let labels = window_labels(window)
         if stands_all(stands, combinations.every(), raw_labels(labels)) != 0 {

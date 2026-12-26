@@ -8,13 +8,13 @@
   "method": "window-diff/3"
  },
  "cost": {
-  "configs": 5,
-  "windows": 5360,
+  "configs": 9,
+  "windows": 2900,
   "diff_seconds": 0,
   "peak_diff_bytes": 0,
-  "letters": 5,
-  "witnesses": 20,
-  "texts": 26,
+  "letters": 9,
+  "witnesses": 52,
+  "texts": 64,
   "threads_asked": 2,
   "seconds": 0,
   "peak_scan_bytes": 0
@@ -34,7 +34,11 @@
   "ss07": [
    "E653:E67A:E652"
   ],
-  "ss04+ss05": []
+  "ss02": [],
+  "ss02+ss04": [],
+  "ss02+ss05": [],
+  "ss04+ss05": [],
+  "ss02+ss04+ss05": []
  },
  "changes": [
   {

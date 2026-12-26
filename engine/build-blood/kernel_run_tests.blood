@@ -32,7 +32,7 @@ priv fn gathered_of(watch: RunWatch, pid: i32, move events: Vec<KernelEvent>, wa
     let wake = Wake.open()?
     for _ in 0..events.len() { let _ = ams_sweep.Posix.write(bell.1, b"e")? }
     let crew = KernelCrew { payloads: 0, counts: OutputCounts.none(), bell: bell.1, wake: wake.read, state: Mutex.new(CrewState { jobs: [], feeds: [], events: move events }) }
-    let came = gather_kernel(crew, KernelProcess { pid, stdout: -1, stderr: -1 }, bell.0, waiting, ["default"], RunLimits { kernel: A_MINUTE, relink: A_MINUTE, grace: A_MINUTE }, mut wake, watch)
+    let came = gather_kernel(crew, KernelProcess { pid, stdout: -1, stderr: -1 }, bell.0, waiting, [ams_kernel.EVERY_SET], RunLimits { kernel: A_MINUTE, relink: A_MINUTE, grace: A_MINUTE }, mut wake, watch)
     let KernelCrew { state, .. } = crew
     let _ = Mutex.into_inner(move state)
     wake.close()
@@ -51,7 +51,7 @@ test "a failure of the run's own is a kill only of a kernel that stays" {
                 let own = code > 0
                 if own { ams_sweep.wait_exit(pid) catch { ams_sweep.SweepError { message } => fail build_failure(message) } }
                 let event: KernelEvent = if kind == FAILED_TAKER { .Taken { place: 0, taken: .Err("no space") } } else { .Fed { label: "spec", whole: .Err("no space") } }
-                let message = if kind == FAILED_TAKER { "default: no space" } else { "spec: no space" }
+                let message = if kind == FAILED_TAKER { "every-set: no space" } else { "spec: no space" }
                 let began = std.sys.Clock.now()
                 let gathered = gathered_of(watch, pid, [move event], 2)?
                 assert own || std.sys.Clock.now() - began >= SETTLES_NS

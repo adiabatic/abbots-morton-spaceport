@@ -1,0 +1,4 @@
+# join table, config every-set, sets 
+left	right	junction	extension	under
+qsDay.sole	qsUtter_qsIt.sole	break	0	1
+qsDay_qsUtter.full	qsIt.sole	break	0	1

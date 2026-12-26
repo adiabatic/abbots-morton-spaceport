@@ -1,4 +1,4 @@
-// Every glyph the chain makes from the spec, the tables' reachable cells and what the spec leaves out, each with the cell it is keyed by.
+// Every glyph the chain makes from the spec, the table's reachable cells and what the spec leaves out, each with the cell it is keyed by.
 //
 // - **Settled cells.** Each reachable cell of a modeled rune once, in the order of the labels, drawn by its plan and named by its label, which is at most [`MAX_GLYPH_NAME_BYTES`] long.
 // - **Raw glyphs**, keyed under the stance [`RAW_STANCE`]. For each rune, in the spec's order, the bare glyph is its isolated cell's drawing under the rune's name with no anchor and no check. Its copies are the same drawing under other names: for a letter, the ss10 copy; the marker copies ([`marker_states`]); and the locked copy of the bare name and of each marker copy's.
@@ -117,19 +117,17 @@ priv fn renamed(record: ams_kernel.GlyphRecord, name: ams_kernel.Sym) -> ams_ker
     out
 }
 
-/// The settled cells' glyphs. `reachable` holds lists of reachable cells, one for each configuration.
-pub fn mint_cells(index: ams_kernel.Index, mut pool: ams_kernel.Interner, reachable: [Vec<ams_kernel.KernCell>]) -> Vec<ChainGlyph> fails { BuildError } {
+/// The settled cells' glyphs, from the table's reachable cells.
+pub fn mint_cells(index: ams_kernel.Index, mut pool: ams_kernel.Interner, reachable: [ams_kernel.KernCell]) -> Vec<ChainGlyph> fails { BuildError } {
     let seen: Map<ams_kernel.KernCell, bool> = Map.new()
     let cells: Vec<ams_kernel.KernCell> = []
     let labels: Vec<(str, u64)> = []
-    for list in reachable {
-        for cell in list {
-            if index.rune(cell.rune).is_none() || seen.contains(cell) { continue }
-            seen.insert(cell.clone(), true)
-            check_cell(pool, cell)?
-            labels.push((chain_label(index, pool, cell)?, cells.len()))
-            cells.push(cell.clone())
-        }
+    for cell in reachable {
+        if index.rune(cell.rune).is_none() || seen.contains(cell) { continue }
+        seen.insert(cell.clone(), true)
+        check_cell(pool, cell)?
+        labels.push((chain_label(index, pool, cell)?, cells.len()))
+        cells.push(cell.clone())
     }
     labels.sort()
     let out: Vec<ChainGlyph> = []
@@ -282,8 +280,8 @@ pub fn mint_dots(mut pool: ams_kernel.Interner, extras: Extras) -> Vec<ChainGlyp
     out
 }
 
-/// Every glyph of the chain over the configurations' reachable cells.
-pub fn mint_all(index: ams_kernel.Index, mut pool: ams_kernel.Interner, extras: Extras, reachable: [Vec<ams_kernel.KernCell>]) -> Minted fails { BuildError } {
+/// Every glyph of the chain over the table's reachable cells.
+pub fn mint_all(index: ams_kernel.Index, mut pool: ams_kernel.Interner, extras: Extras, reachable: [ams_kernel.KernCell]) -> Minted fails { BuildError } {
     let cells = mint_cells(index, mut pool, reachable)?
     let raw = mint_raw(index, mut pool)?
     let cosmetic = mint_cosmetic(index, mut pool, extras, cells)

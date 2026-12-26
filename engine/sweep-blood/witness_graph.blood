@@ -1,4 +1,4 @@
-// The labels of a windows output's rows, and the graph that finds a text for a window. A state is a settled cell and the raw token after it, and a row with input Y, left L and right1 X that settles to M leads from (L, Y) to (M, X), at the code points Y spells. A text starts at the run's edge, at no cost, or after a boundary, at one code point, so the cheapest path to (L, X) gives the shortest inputs after which X follows a position settled to L.
+// The labels of a windows output's rows, and the graph that finds a text for a window. A state is a settled cell and the raw token after it, and a row with input Y, left L and right1 X that settles to M leads from (L, Y) to (M, X), at the code points Y spells. A text starts at the run's edge, at no cost, or after a boundary, at one code point, so the cheapest path to (L, X) gives the shortest inputs after which X follows a position settled to L. `window_combined.blood` searches it.
 namespace ams_sweep
 
 /// A run's edge, a slot with nothing in it, and the stand-in for any token that no row names.
@@ -141,25 +141,16 @@ priv const MOST_LABELS: u64 = 65_536
 /// No state's place.
 priv const NO_STATE: u32 = 0xFFFF_FFFF
 
-/// The graph of states.
+/// The graph of states, before its edges are taken out for a search (`window_combined.blood`).
 pub struct WitnessGraph {
     pub labels: LabelTable,
-    /// Each row's left, input, right1 and outcome, packed in that order, until the graph is solved.
+    /// Each row's left, input, right1 and outcome, packed in that order.
     priv edges: Vec<u64>,
-    /// Each state that a path reaches or starts from, by its cell and token.
-    priv states: Map<u32, u32>,
-    /// By state: the fewest code points before it, the state before it on the cheapest path, or `NO_STATE` before there is one, and the input between the two.
-    priv costs: Vec<u64>,
-    priv before: Vec<u32>,
-    priv inputs: Vec<u32>,
-    priv cells: Vec<u32>,
-    /// By state, whether a text can start there.
-    priv begins: Vec<bool>,
     /// The code points each label spells at least.
     pub letters: Vec<u64>,
 }
 
-pub fn WitnessGraph.new() -> WitnessGraph { WitnessGraph { labels: LabelTable.new(), edges: [], states: Map.new(), costs: [], before: [], inputs: [], cells: [], begins: [], letters: [] } }
+pub fn WitnessGraph.new() -> WitnessGraph { WitnessGraph { labels: LabelTable.new(), edges: [], letters: [] } }
 
 /// The number of a label, which it is given where it has none.
 pub fn WitnessGraph.id(mut g: WitnessGraph, label: [u8]) -> u32 fails { SweepError } {
@@ -182,82 +173,5 @@ pub fn WitnessGraph.add(mut g: WitnessGraph, left: [u8], input: [u8], right1: [u
     }
 }
 
-/// A state's place, which it is given where it has none, with a cost above any path's.
-priv fn WitnessGraph.state(mut g: WitnessGraph, cell_and_token: u32) -> u32 {
-    if g.states.lookup(cell_and_token) is .Some(held) { return held }
-    let state = g.costs.len().to_u32()
-    g.states.insert(cell_and_token, state)
-    g.costs.push(0xFFFF_FFFF)
-    g.before.push(NO_STATE)
-    g.inputs.push(0)
-    g.cells.push(cell_and_token)
-    g.begins.push(false)
-    state
-}
-
 /// Counts the code points that each label spells.
 pub fn WitnessGraph.count_letters(mut g: WitnessGraph, classes: TokenClasses) { for id in 0..g.labels.len() { g.letters.push(classes.letters(g.labels.label(id.to_u32()))) } }
-
-/// Finds the cheapest path to every state, and lets the edges go. States of equal cost are settled in the order of their cell's and then their token's number, and a path that is no cheaper replaces none.
-pub fn WitnessGraph.solve(mut g: WitnessGraph, classes: TokenClasses) {
-    g.count_letters(classes)
-    let edges = std.mem.take(mut g.edges)
-    std.slice.sort_u64(mut edges)
-    edges.dedup()
-    let edge = g.labels.find(std.bytes.of_str(EDGE_LABEL))
-    // Where each state's edges start, for the states that have any. Their places come first.
-    let starts: Vec<u64> = []
-    // The least cost and cell and token come first.
-    let queue: std.BinaryHeap<u64> = std.BinaryHeap.new()
-    for at in 0..edges.len() {
-        let source = (edges[at] >> 32).to_u32()
-        if at > 0 && (edges[at - 1] >> 32).to_u32() == source { continue }
-        let state = g.state(source)
-        starts.push(at)
-        let left = source >> 16
-        let at_edge = if edge is .Some(id) { id == left } else { false }
-        if !at_edge && !is_plain_boundary(g.labels.label(left)) { continue }
-        g.begins[state] = true
-        g.costs[state] = if at_edge { 0 } else { 1 }
-        queue.push(~(g.costs[state] << 32 | source.to_u64()))
-    }
-    starts.push(edges.len())
-    while queue.pop() is .Some(kept) {
-        let cost = ~kept >> 32
-        let state = g.states.lookup((~kept & 0xFFFF_FFFF).to_u32()) ?? NO_STATE
-        if cost > g.costs[state] || state.to_u64() + 1 >= starts.len() { continue }
-        for at in starts[state]..starts[state + 1] {
-            let input = (edges[at] >> 32 & 0xFFFF).to_u32()
-            let reached = cost + g.letters[input]
-            let target = ((edges[at] & 0xFFFF) << 16 | edges[at] >> 16 & 0xFFFF).to_u32()
-            let next = g.state(target)
-            if reached >= g.costs[next] { continue }
-            g.costs[next] = reached
-            g.before[next] = state
-            g.inputs[next] = input
-            queue.push(~(reached << 32 | target.to_u64()))
-        }
-    }
-}
-
-/// The cheapest inputs after which `input` follows a position settled to `left`, put into `path` in text order, and their code points: none after the edge, and the boundary itself after one. None where no path leads there.
-pub fn WitnessGraph.prefix(g: WitnessGraph, left: u32, input: u32, mut path: Vec<u32>) -> Option<u64> {
-    path.clear()
-    if g.labels.label(left) == std.bytes.of_str(EDGE_LABEL) { return .Some(0) }
-    if is_plain_boundary(g.labels.label(left)) {
-        path.push(left)
-        return .Some(1)
-    }
-    let .Some(state) = g.states.lookup(left << 16 | input) else { return .None }
-    let cost = g.costs[state]
-    if cost == 0xFFFF_FFFF { return .None }
-    let at = state
-    while !g.begins[at] {
-        path.push(g.inputs[at])
-        at = g.before[at]
-    }
-    let first = g.cells[at] >> 16
-    if is_plain_boundary(g.labels.label(first)) { path.push(first) }
-    path.reverse()
-    .Some(cost)
-}

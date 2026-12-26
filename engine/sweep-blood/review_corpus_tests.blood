@@ -60,15 +60,15 @@ test "a snapshot's record is read in its one format, and refused in any other" {
         let scratch = std.r#test.TempDir.with_prefix("ams-sweep-corpus")?
         defer scratch.close()?
         let at = scratch.path().clone()
-        let whole = r#"{"format": "ams-review-snapshot/7", "digest": "d", "taken_at": "t", "configs": ["default"]}"#
+        let whole = r#"{"format": "ams-review-snapshot/8", "digest": "d", "taken_at": "t"}"#
         std.sys.write_text("$at/snapshot.json", whole)?
         let record = read_snapshot_record(at)?
-        assert record.digest() == "d" && record.taken_at() == .Some("t") && record.configs() == ["default"]
-        let mend = "snapshot, and this reader reads only ams-review-snapshot/7; remake the accepted one with `make review-snapshot-remake`, or take a new one with `uv run python -m engine.review.snapshot take`"
-        assert record_refusal(at, whole.replace("snapshot/7", "snapshot/6"))? == "AT is a 'ams-review-snapshot/6' $mend"
+        assert record.digest() == "d" && record.taken_at() == .Some("t")
+        let mend = "snapshot, and this reader reads only ams-review-snapshot/8; remake the accepted one with `make review-snapshot-remake`, or take a new one with `uv run python -m engine.review.snapshot take`"
+        assert record_refusal(at, whole.replace("snapshot/8", "snapshot/7"))? == "AT is a 'ams-review-snapshot/7' $mend"
         assert record_refusal(at, "[]")? == "AT is a None $mend" && record_refusal(at, r#"{"format": "it's"}"#)? == "AT is a \"it's\" $mend" && record_refusal(at, r#"{"format": [1, 2]}"#)? == "AT is a [1,2] $mend"
-        for (field, refusal) in [("\"digest\": 1", "records no digest"), ("\"digest\": \"d\", \"taken_at\": 1", "records a taken_at that is not a time"), ("\"configs\": 1", "lists no configurations"), ("\"configs\": [1]", "lists a configuration that is not a name")] {
-            let text = "{\"format\": \"ams-review-snapshot/7\", $field"
+        for (field, refusal) in [("\"digest\": 1", "records no digest"), ("\"digest\": \"d\", \"taken_at\": 1", "records a taken_at that is not a time")] {
+            let text = "{\"format\": \"ams-review-snapshot/8\", $field"
             text.push_scalar('}')
             assert record_refusal(at, text)? == "AT/snapshot.json $refusal"
         }
@@ -84,46 +84,66 @@ priv fn write_head(at: str, config: str, inputs: str) needs { std.sys.Fs } fails
     std.sys.Fs.write("$at/windows-$config.head.json.gz", packed)?
 }
 
-test "the tables have a stamp only where every head is whole and records one stamp" {
+test "the tables have a stamp only where the head of every-set is whole and records one" {
     provide { std.sys.Host, Posix } {
         let scratch = std.r#test.TempDir.with_prefix("ams-sweep-corpus")?
         defer scratch.close()?
         let at = scratch.path().clone()
+        let table = ams_kernel.EVERY_SET
         assert tables_stamp(at)?.is_none()
+        // The heads of other outputs are not read.
         for config in SETTLED_CONFIGS { write_head(at, config, "one")? }
         assert tables_stamp(at)?.is_none()
-        write_head(at, ams_kernel.EVERY_SET, "one")?
+        write_head(at, table, "one")?
         assert tables_stamp(at)? == .Some("one")
         write_head(at, "ss03", "two")?
-        assert tables_stamp(at)?.is_none()
-        write_head(at, "ss03", "one")?
-        std.sys.Fs.remove("$at/windows-ss03.head.json.gz")?
-        assert tables_stamp(at)?.is_none()
-        write_head(at, "ss03", "one")?
-        write_head(at, ams_kernel.EVERY_SET, "two")?
-        assert tables_stamp(at)?.is_none()
-        for config in diffed_configs() { write_head(at, config, UNNAMED_INPUTS)? }
-        assert tables_stamp(at)?.is_none()
         std.sys.write_text("$at/windows-default.tsv.gz.head", "{}")?
+        assert tables_stamp(at)? == .Some("one")
+        std.sys.Fs.remove("$at/windows-$table.head.json.gz")?
+        assert tables_stamp(at)?.is_none()
+        write_head(at, table, UNNAMED_INPUTS)?
+        assert tables_stamp(at)?.is_none()
+        std.sys.write_text("$at/windows-$table.tsv.gz.head", "{}")?
         assert (try tables_stamp(at)).is_err()
     }
 }
 
-test "the outcomes of a snapshot's rules go with their certificates' texts" {
+/// A head line of the table with ·A's rule and ·B's, ·B's reached under the combinations of the mask `b`.
+priv fn outcome_head(b: u32) -> str { "{\"config\":\"every-set\",\"inputs\":\"fp\",\"cells\":[],\"rules\":[[\"qsA\",null,null,null,null,null,\"qsA.x\",[],false],[\"qsB\",null,null,null,null,null,\"qsB.x\",[],true]],\"identity_guard_rules\":0,\"cited_provenance\":[],\"deep_classes\":[],\"certificates\":[[],[]],\"combinations\":{\"sets\":[\"ss05\",\"ss03\"],\"beside\":{},\"rules\":[1,$b]}}\n" }
+
+// The snapshot's sets are ss05 and then ss03, so ·B's mask 9 is the combinations without either set and with both; ss04 and ss07, which the table does not have, shape as default does.
+test "the outcomes of a snapshot's rules go with their certificates' texts, under the table and each configuration that reaches them" {
     provide { std.sys.Host, Posix } {
         let scratch = std.r#test.TempDir.with_prefix("ams-sweep-corpus")?
         defer scratch.close()?
         let at = scratch.path().clone()
+        let table = ams_kernel.EVERY_SET
         let record = Snapshot { directory: at.clone(), record: ams_kernel.parse_json("{}")? }
-        std.sys.Fs.write("$at/settlement-ss03.tsv.gz", pack(std.bytes.of_str("# comment\ninput\tx\ty\nqsA\t-\tqsA.x\t-\tp\nqsB\t-\tqsB.x\tjoint\tq\n")))?
-        std.sys.Fs.write("$at/certificates-ss03.ndjson.gz", pack(std.bytes.of_str("{\"text\": null}\n{\"text\": [58960, 58961]}\n")))?
+        make_directories("$at/$WINDOWS_DIRECTORY")?
+        std.sys.Fs.write("$at/${settlement_name(table)}", pack(std.bytes.of_str("# comment\ninput\tx\ty\nqsA\t-\tqsA.x\t-\tp\nqsB\t-\tqsB.x\tjoint\tq\n")))?
+        std.sys.Fs.write("$at/${certificates_name(table)}", pack(std.bytes.of_str("{\"text\": null}\n{\"text\": [58960, 58961]}\n")))?
+        write_config_windows("$at/$WINDOWS_DIRECTORY", table, outcome_head(9), "", "")?
         let book = ReviewBook.new()
         let out: Vec<OutcomeText> = []
-        record.add_outcomes(mut book, "ss03", mut out)?
-        assert out.len() == 1 && book.name(out[0].outcome) == "qsB.x" && book.texts.get(out[0].text) == [58960, 58961] && !out[0].is_new
-        std.sys.Fs.write("$at/certificates-ss03.ndjson.gz", pack(std.bytes.of_str("{}\n")))?
-        let refused = try record.add_outcomes(mut book, "ss03", mut out)
-        assert refused is .Err(error) && error.message == "$at/certificates-ss03.ndjson.gz holds 1 certificates for 2 rules; take the snapshot again"
+        record.add_outcomes(mut book, mut out)?
+        let under: Vec<str> = []
+        for outcome in out {
+            assert book.name(outcome.outcome) == "qsB.x" && book.texts.get(outcome.text) == [58960, 58961] && !outcome.is_new
+            under.push(book.name(outcome.config).to_owned())
+        }
+        assert under == [table.clone(), "default", "ss04", "ss03+ss05", "ss07"]
+        // A rule that only the table reaches goes under the table alone.
+        write_config_windows("$at/$WINDOWS_DIRECTORY", table, outcome_head(0), "", "")?
+        out.clear()
+        record.add_outcomes(mut book, mut out)?
+        assert out.len() == 1 && book.name(out[0].config) == table
+        std.sys.Fs.write("$at/${certificates_name(table)}", pack(std.bytes.of_str("{}\n")))?
+        let refused = try record.add_outcomes(mut book, mut out)
+        assert refused is .Err(error) && error.message == "$at/${certificates_name(table)} holds 1 certificates for 2 rules; take the snapshot again"
+        std.sys.Fs.write("$at/${certificates_name(table)}", pack(std.bytes.of_str("{\"text\": null}\n{\"text\": null}\n{\"text\": null}\n")))?
+        std.sys.Fs.write("$at/${settlement_name(table)}", pack(std.bytes.of_str("# comment\ninput\tx\ty\nqsA\t-\tqsA.x\t-\tp\nqsB\t-\tqsB.x\tjoint\tq\nqsC\t-\tqsC.x\t-\tr\n")))?
+        let short = try record.add_outcomes(mut book, mut out)
+        assert short is .Err(error) && error.message == "$at's $table windows head holds 2 rules for 3 certificates; take the snapshot again"
     }
 }
 
@@ -157,31 +177,33 @@ test "without a spec there is no corpus where only a join table changed, nor a c
         make_directories("$at/new")?
         std.sys.Fs.write("$at/new/f.otf", font_bytes(metric_tables(550)))?
         let rule = "qsAh|-|-|-|-|-|qsAh.a|-|\n"
-        let configs: Vec<str> = []
-        for config in diffed_configs() {
-            configs.push("\"$config\"")
-            write_tables("$at/old", config, rule, "a|b|y0|0\n", true)?
-            write_file("$at/old/${certificates_name(config)}", pack(b"{\"rule\":0,\"text\":[58998],\"under\":null}\n"))?
-            write_tables("$at/new", config, rule, "a|b|break|0\n", false)?
-        }
-        let snapshot = Snapshot { directory: "$at/old", record: ams_kernel.parse_json("{\"configs\":[${std.text.join(configs, ",")}]}")? }
+        let config = ams_kernel.EVERY_SET
+        // The windows head of ·Ah's rule alone.
+        let line = two_rules_under(TEST_SETS, [15, 15]).replace(",[\"qsBay_qsAh\",null,null,null,null,null,\"lig\",[],false]", "").replace(",[\"qsBay_qsAh\"]", "").replace("[15,15]", "[15]")
+        write_tables("$at/old", config, rule, "a|b|y0|0|f\n", true)?
+        write_file("$at/old/${certificates_name(config)}", pack(b"{\"rule\":0,\"text\":[58998]}\n"))?
+        make_directories("$at/old/$WINDOWS_DIRECTORY")?
+        write_config_windows("$at/old/$WINDOWS_DIRECTORY", config, line, "a|b|c|d|e|f|1\n", "")?
+        write_tables("$at/new", config, rule, "a|b|break|0|f\n", false)?
+        write_config_windows("$at/new", config, line, "a|b|c|d|e|f|1\n", "")?
+        let snapshot = Snapshot { directory: "$at/old", record: ams_kernel.parse_json("{}")? }
         let found = try find_units(parse_corpus_request(request_json(at, []))?, snapshot, .None, 1)
         assert (if found is .Err(error) { error.message.clone() } else if found is .Ok(none) { if none.is_none() { "no spec" } else { "a corpus" } } else { "" }) == "no spec"
-        // A side without the table for every combination is refused by its name, and so are two.
-        let what = "has no `every-set` table, the one for every combination of the stylistic sets, so what changes under a combination cannot be compared"
-        let of_build = "the build $at/new $what; rebuild it with `uv run python -m engine.pipeline.run_build`"
-        let of_snapshot = "the snapshot $at/old $what; $SNAPSHOT_REMEDY"
-        let without = Snapshot { directory: "$at/old", record: ams_kernel.parse_json("{\"configs\":[\"default\"]}")? }
+        // A build without the table is refused by its name, and a snapshot without it by the file it lacks; a build is looked at first.
+        let of_build = "the build $at/new has no `every-set` table; rebuild it with `uv run python -m engine.pipeline.run_build`"
+        let of_snapshot = "$at/bare/${settlement_name(ams_kernel.EVERY_SET)}: No such file or directory (os error 2); take the snapshot again"
+        make_directories("$at/bare")?
+        let without = Snapshot { directory: "$at/bare", record: ams_kernel.parse_json("{}")? }
         let refused = try find_units(parse_corpus_request(request_json(at, []))?, without, .None, 1)
-        assert refused is .Err(error) && error.message == of_snapshot
+        assert (if refused is .Err(error) { error.message.clone() } else { "" }) == of_snapshot
         remove_file_quietly("$at/new/joins-every-set.tsv")
         let part = try find_units(parse_corpus_request(request_json(at, []))?, snapshot, .None, 1)
-        assert part is .Err(error) && error.message == of_build
+        assert (if part is .Err(error) { error.message.clone() } else { "" }) == of_build
         remove_file_quietly("$at/new/settlement-every-set.tsv")
         let gone = try find_units(parse_corpus_request(request_json(at, []))?, snapshot, .None, 1)
         assert gone is .Err(error) && error.message == of_build
         let neither = try find_units(parse_corpus_request(request_json(at, []))?, without, .None, 1)
-        assert neither is .Err(error) && error.message == of_snapshot
+        assert (if neither is .Err(error) { error.message.clone() } else { "" }) == of_build
     }
 }
 

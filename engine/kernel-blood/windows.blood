@@ -1,8 +1,8 @@
 // The windows file of a table, uncompressed, and the digest that says whether two builds of one configuration agree. The file is a head line, the format's mark and a JSON object, and then either every class row under a line of column names, or, against the rows of an earlier build, only the rows that differ.
 //
-// The head holds the rules again, with what a reader needs beside them: the cells some text reaches, the classes' members, the certificates, the imported windows, where the rules are expected in the font, and the cells beside each boundary. The digest covers the rules, the rows, the joins, the cells, the cited records and the count of identity guards. The rest is evidence about the rules, or follows from the rows, and is left out of it.
+// The head holds the rules again, with what a reader needs beside them: the cells some text reaches, the classes' members, the certificates, the cells beside each boundary, and the combinations of the sets under which a text reaches each of those cells and each rule. The digest covers the rules, the rows, the joins with their combinations, the cells, the cited records, the count of identity guards and the head's `combinations` object, so a change only in which combinations reach a row changes it. The rest is evidence about the rules, or follows from the rows, and is left out of it.
 //
-// **The head line** is `# ams-windows/3`, a tab and one JSON object with these keys in this order:
+// **The head line** is `# ams-windows/4`, a tab and one JSON object with these keys in this order:
 //
 // - `config`, and `inputs`, the stamp of the sources the table was built from.
 // - `identity_guard_rules`, the count of rules that leave their input as it is, and `cited_provenance`, the records that fired while the table was made or that a rule cites.
@@ -10,15 +10,14 @@
 // - `deep_classes`, each `[token, [member, …]]`.
 // - `rules`, each `[input, left, lookahead1, lookahead2, lookahead3, lookahead4, outcome, [provenance, …], joint]`, a slot the list of its labels, or `null` where the rule does not read it.
 // - `certificates`, one a rule, each a list of tokens (`certificate.blood`).
-// - `imports`, the rows taken from other configurations.
-// - `fold_order`, the configurations in the order the emission is expected to visit them, and `buckets`, where it is expected to ship each rule (`crossconfig.blood`).
 // - `zwnj_before`, `zwnj_after`, `edge_before`, `edge_after`, `namer_dot_before` and `namer_dot_after`, the cells settled right before and right after each boundary.
+// - `combinations`: `sets`, the sets in the order of the bits of a combination's number (bit i is `sets[i]`), none in a configuration's table, which has the one combination 0; `beside`, under the six keys above, for each listed cell the mask of the combinations under which a text settles it there (bit n is combination n); and `rules`, for each rule the mask of the combinations that reach the rows it is credited with. Each row a text reaches credits its first-matching rule with the whole mask of the combinations that reach it, where a rule that constrains a slot the row leaves unread does not match it. No mask is zero.
 // - `passed_over`, in the table `every-set` alone: how many windows do not settle and are in no text, so they have no row.
 //
 // **The rows** come in key order, the first six fields being the key. A file of differences has no line of column names; a row that is new or changed is `+`, a tab and the row, and the key of a row that is gone is `-`, a tab and its six fields.
 namespace ams_kernel
 
-priv const WINDOWS_FORMAT: str = "ams-windows/3"
+priv const WINDOWS_FORMAT: str = "ams-windows/4"
 priv const WINDOWS_COLUMNS: str = "input\tleft\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome"
 
 /// How many bytes of rows are made before they are written out and hashed.
@@ -128,16 +127,7 @@ priv fn windows_head(f: Folded, cells: Vec<CellNames>, inputs: str) -> str {
     }
     out.push("],\"certificates\":")
     push_text_lists(mut out, f.certificates)
-    out.push(",\"imports\":")
-    push_text_lists(mut out, f.imports)
-    out.push(",\"fold_order\":")
-    push_json_strs(mut out, f.fold_order)
-    out.push(",\"buckets\":[")
-    for at in 0..f.buckets.len() {
-        if at > 0 { out.push(",") }
-        out.push("${f.buckets[at]}")
-    }
-    out.push("],\"zwnj_before\":")
+    out.push(",\"zwnj_before\":")
     push_json_strs(mut out, f.zwnj.before)
     out.push(",\"zwnj_after\":")
     push_json_strs(mut out, f.zwnj.after)
@@ -149,10 +139,41 @@ priv fn windows_head(f: Folded, cells: Vec<CellNames>, inputs: str) -> str {
     push_json_strs(mut out, f.namer_dot.before)
     out.push(",\"namer_dot_after\":")
     push_json_strs(mut out, f.namer_dot.after)
+    out.push(",\"combinations\":")
+    out.push(combinations_json(f))
     if p.config == EVERY_SET { out.push(",\"passed_over\":${p.passed_over.len()}") }
     out.push("}")
     out.push("\n")
     out
+}
+
+/// The head's `combinations` object, compact and in ASCII, which the table's digest also hashes.
+priv fn combinations_json(f: Folded) -> str {
+    let out = "{\"sets\":"
+    push_json_strs(mut out, f.joins.sets)
+    out.push(",\"beside\":{")
+    let names: [str; 6] = ["zwnj_before", "zwnj_after", "edge_before", "edge_after", "namer_dot_before", "namer_dot_after"]
+    for at in 0..names.len() {
+        if at > 0 { out.push(",") }
+        push_json_str(mut out, names[at])
+        out.push(":")
+        let side: view Beside = if at < 2 { f.zwnj } else if at < 4 { f.edge } else { f.namer_dot }
+        push_masks(mut out, if at % 2 == 0 { side.before_under } else { side.after_under })
+    }
+    out.push("},\"rules\":")
+    push_masks(mut out, f.rule_under)
+    out.push("}")
+    out
+}
+
+/// Appends masks as an array of integers.
+priv fn push_masks(mut out: str, masks: [u32]) {
+    out.push("[")
+    for at in 0..masks.len() {
+        if at > 0 { out.push(",") }
+        out.push_u64(masks[at].to_u64())
+    }
+    out.push("]")
 }
 
 /// Appends the lines of one base's rows: six labels and the outcome.
@@ -292,7 +313,11 @@ priv fn Folded.write_to(f: Folded, index: Index, inputs: str, path: str, mut ear
         count += differing.len()
     }
     text = "--joins--\n"
-    for row in f.joins.rows { text.push("${row.left}\t${row.right}\t${row.junction}\t${row.extension}\n") }
+    for row in f.joins.rows {
+        text.push("${row.left}\t${row.right}\t${row.junction}\t${row.extension}\t")
+        push_mask(mut text, row.under)
+        text.push("\n")
+    }
     text.push("--cells--\n")
     for cell in cells {
         let adjustments: Vec<str> = []
@@ -303,7 +328,9 @@ priv fn Folded.write_to(f: Folded, index: Index, inputs: str, path: str, mut ear
     }
     text.push("--provenance--\n")
     for pointer in f.cited { text.push("$pointer\n") }
-    text.push("--guards--\t${f.identity_guards}\n")
+    text.push("--guards--\t${f.identity_guards}\n--combinations--\n")
+    text.push(combinations_json(f))
+    text.push("\n")
     hasher.update(std.bytes.of_str(text))
     let digest = ""
     for b in hasher.finish() { push_hex(mut digest, b.to_u32(), 2) }

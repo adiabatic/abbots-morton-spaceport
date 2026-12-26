@@ -147,14 +147,11 @@ pub struct LetterCombinations {
     priv all: u32,
 }
 
+/// The combinations of the every-set table, numbered by the sets of the spec as written ([`sets_of`]); a configuration's index has none.
 pub fn LetterCombinations.new(index: Index) -> LetterCombinations {
     let copies: Vec<RuneCopy> = []
     for derived in index.derivation { copies = derived.copies.clone() }
-    let sets: Vec<Sym> = []
-    for copy in copies {
-        for set in copy.sets { if !sets.contains(set) { sets.push(set) } }
-    }
-    sets.sort()
+    let sets: Vec<Sym> = if index.is_every_set() { sets_of(index.original()) } else { [] }
     assert sets.len() <= MOST_SETS
     let one: u32 = 1
     let count = one << sets.len().to_u32()
@@ -176,6 +173,13 @@ pub fn LetterCombinations.new(index: Index) -> LetterCombinations {
     LetterCombinations { sets, stands, all }
 }
 
+/// The sets that a combination has on, in symbol order, by the combination's bit.
+pub fn LetterCombinations.sets_on(c: LetterCombinations, bit: u32) -> Vec<Sym> {
+    let out: Vec<Sym> = []
+    for at in 0..c.sets.len() { if ((bit >> at.to_u32()) & 1) == 1 { out.push(c.sets[at]) } }
+    out
+}
+
 /// The combinations a text that holds a token can stand under.
 @inline
 pub fn LetterCombinations.of(c: LetterCombinations, token: Token) -> u32 { c.stands[token.code().to_u64()] }
@@ -190,6 +194,18 @@ pub fn LetterCombinations.of_all(c: LetterCombinations, tokens: [Token]) -> u32 
 /// A bit for each combination.
 @inline
 pub fn LetterCombinations.every(c: LetterCombinations) -> u32 { c.all }
+
+/// The combinations of the sets, and the ones each label of a table's pool can stand under, by its id.
+pub struct Standing {
+    pub combinations: LetterCombinations,
+    pub stands: Vec<u32>,
+}
+
+pub fn Standing.of(index: Index, labels: LabelPool) -> Standing {
+    let combinations = LetterCombinations.new(index)
+    let stands = combinations.of_labels(index, labels)
+    Standing { combinations, stands }
+}
 
 /// The combinations each label of a pool can stand under, by its id. An input label carries its letter's stance or lock after the letter's name, and a label that names no copy stands under every combination.
 pub fn LetterCombinations.of_labels(c: LetterCombinations, index: Index, labels: LabelPool) -> Vec<u32> {

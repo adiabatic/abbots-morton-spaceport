@@ -42,7 +42,7 @@ GREEN_RECORDS = (
     "BUILD_GREEN",
     "MAKE_TEST_GREEN",
     "PYRIGHT_GREEN",
-    "DEEP_REPLAY_EVERY_SET_GREEN",
+    "DEEP_REPLAY_GREEN",
 )
 
 ENGINE_DIR = Path(__file__).resolve().parent

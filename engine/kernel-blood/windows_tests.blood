@@ -50,148 +50,158 @@ priv fn merged_parts(parts: [PriorPart]) -> str needs { std.sys.Fs, std.sys.Stdi
 }
 
 test "the rows that differ from an earlier build's are written, and merge back into the table's own" {
-    provide { std.sys.Host } {
-        let dir = std.r#test.TempDir.with_prefix("ams-windows")?
-        defer std.r#test.TempDir.close_quiet(move dir)
-        let index = mini_index()
-        let folded = folded_of(index)?
-        let whole = filed(index, folded, "${dir.path()}/whole.tsv", [])
-        let text = std.sys.Fs.read_text("${dir.path()}/whole.tsv")?
-        assert whole.bytes == text.len()
-        let rows = lines_after(text, 2)
-        let g: view Grain = folded.grain
-        assert rows.len() == g.product.rows.len()
-        for at in 0..g.product.bases.len() {
-            let base = g.product.bases[at]
-            for row in base.from.to_u64()..base.to.to_u64() { assert rows[row] == "${std.text.join(g.product.key(base, g.product.rows[row]), "\t")}\t${g.product.labels.text(g.product.outcomes[g.product.rows[row].settled.to_u64()])}\n" }
-        }
-        // Earlier builds that lack every third row, settle every fifth otherwise, or have keys of their own among, before and after the table's.
-        for case in 0..5 {
-            let earlier: Vec<str> = []
-            if case == 3 { earlier.push("A\tfirst\tof\tall\tthe\trows\tx\n") }
-            for at in 0..rows.len() {
-                if case == 4 || (case == 0 && at % 3 == 0) { continue }
-                if case == 1 && at % 5 == 0 { earlier.push(rows[at].replace("\n", ".before\n")) } else { earlier.push(rows[at].clone()) }
-                if case == 2 && at % 4 == 0 { earlier.push("${std.text.join(key_of_line(rows[at]), "\t")}~\tx\n") }
+    provide { std.tasks.PoolTasks } {
+        provide { std.sys.Host } {
+            let dir = std.r#test.TempDir.with_prefix("ams-windows")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let index = mini_index()
+            let folded = folded_of(index)?
+            let whole = filed(index, folded, "${dir.path()}/whole.tsv", [])
+            let text = std.sys.Fs.read_text("${dir.path()}/whole.tsv")?
+            assert whole.bytes == text.len()
+            let rows = lines_after(text, 2)
+            let g: view Grain = folded.grain
+            assert rows.len() == g.product.rows.len()
+            for at in 0..g.product.bases.len() {
+                let base = g.product.bases[at]
+                for row in base.from.to_u64()..base.to.to_u64() { assert rows[row] == "${std.text.join(g.product.key(base, g.product.rows[row]), "\t")}\t${g.product.labels.text(g.product.outcomes[g.product.rows[row].settled.to_u64()])}\n" }
             }
-            if case == 3 { earlier.push("z\tlast\tof\tall\tthe\trows\tx\n") }
-            let before = "${dir.path()}/before.tsv"
-            let after = "${dir.path()}/after.tsv"
-            std.sys.write_text(before, std.text.join(earlier, ""))?
-            let base = PriorPart { path: before.clone(), rows: earlier.len() }
-            let changed = filed(index, folded, after, [base])
-            let written = std.sys.Fs.read_text(after)?
-            assert changed.bytes == written.len() && changed.digest == whole.digest
-            assert lines_after(written, 0)[0] == lines_after(text, 0)[0]
-            let changes = lines_after(written, 1)
-            assert changes == plain_changes(earlier, rows) && !changes.is_empty()
-            let segment = "${dir.path()}/segment.tsv"
-            std.sys.write_text(segment, std.text.join(changes, ""))?
-            let parts: Vec<PriorPart> = [PriorPart { path: before.clone(), rows: earlier.len() }, PriorPart { path: segment, rows: changes.len() }]
-            assert merged_parts(parts)? == std.text.join(rows, "")
-            // Against both parts, which make the table's own rows, nothing differs.
-            assert filed(index, folded, after, parts).bytes == lines_after(text, 0)[0].len()
+            // Earlier builds that lack every third row, settle every fifth otherwise, or have keys of their own among, before and after the table's.
+            for case in 0..5 {
+                let earlier: Vec<str> = []
+                if case == 3 { earlier.push("A\tfirst\tof\tall\tthe\trows\tx\n") }
+                for at in 0..rows.len() {
+                    if case == 4 || (case == 0 && at % 3 == 0) { continue }
+                    if case == 1 && at % 5 == 0 { earlier.push(rows[at].replace("\n", ".before\n")) } else { earlier.push(rows[at].clone()) }
+                    if case == 2 && at % 4 == 0 { earlier.push("${std.text.join(key_of_line(rows[at]), "\t")}~\tx\n") }
+                }
+                if case == 3 { earlier.push("z\tlast\tof\tall\tthe\trows\tx\n") }
+                let before = "${dir.path()}/before.tsv"
+                let after = "${dir.path()}/after.tsv"
+                std.sys.write_text(before, std.text.join(earlier, ""))?
+                let base = PriorPart { path: before.clone(), rows: earlier.len() }
+                let changed = filed(index, folded, after, [base])
+                let written = std.sys.Fs.read_text(after)?
+                assert changed.bytes == written.len() && changed.digest == whole.digest
+                assert lines_after(written, 0)[0] == lines_after(text, 0)[0]
+                let changes = lines_after(written, 1)
+                assert changes == plain_changes(earlier, rows) && !changes.is_empty()
+                let segment = "${dir.path()}/segment.tsv"
+                std.sys.write_text(segment, std.text.join(changes, ""))?
+                let parts: Vec<PriorPart> = [PriorPart { path: before.clone(), rows: earlier.len() }, PriorPart { path: segment, rows: changes.len() }]
+                assert merged_parts(parts)? == std.text.join(rows, "")
+                // Against both parts, which make the table's own rows, nothing differs.
+                assert filed(index, folded, after, parts).bytes == lines_after(text, 0)[0].len()
+            }
         }
     }
 }
 
-test "the digest changes with every rule, row, join, cell, record and guard, and with nothing else" {
-    provide { std.sys.Host } {
-        let dir = std.r#test.TempDir.with_prefix("ams-digest")?
-        defer std.r#test.TempDir.close_quiet(move dir)
-        let path = "${dir.path()}/windows.tsv"
-        let index = mini_index()
-        let folded = folded_of(index)?
-        let seen: Vec<str> = [filed(index, folded, path, []).digest]
-        assert seen[0].len() == 64
-        let again = folded_of(index)?
-        assert filed(index, again, path, []).digest == seen[0]
-        // The evidence beside the rules and the stamp of the sources are not part of it.
-        again.certificates = []
-        again.fold_order = ["default"]
-        again.zwnj.before = []
-        assert (write_windows(index, again, "another stamp", path, [])?).digest == seen[0]
-        for change in 0..8 {
-            let other = folded_of(index)?
-            if change == 0 { other.table.rules.truncate(other.table.rules.len() - 1) }
-            if change == 1 { other.table.rules[0].joint = !other.table.rules[0].joint }
-            if change == 2 {
-                let last = other.grain.product.bases.len() - 1
-                other.grain.product.bases[last].to -= 1
+test "the digest changes with every rule, row, join, cell, record, guard and combination that reaches them, and with nothing else" {
+    provide { std.tasks.PoolTasks } {
+        provide { std.sys.Host } {
+            let dir = std.r#test.TempDir.with_prefix("ams-digest")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let path = "${dir.path()}/windows.tsv"
+            let index = mini_index()
+            let folded = folded_of(index)?
+            let seen: Vec<str> = [filed(index, folded, path, []).digest]
+            assert seen[0].len() == 64
+            let again = folded_of(index)?
+            assert filed(index, again, path, []).digest == seen[0]
+            // The evidence beside the rules and the stamp of the sources are not part of it.
+            again.certificates = []
+            again.zwnj.before = []
+            assert (write_windows(index, again, "another stamp", path, [])?).digest == seen[0]
+            for change in 0..11 {
+                let other = folded_of(index)?
+                if change == 0 { other.table.rules.truncate(other.table.rules.len() - 1) }
+                if change == 1 { other.table.rules[0].joint = !other.table.rules[0].joint }
+                if change == 2 {
+                    let last = other.grain.product.bases.len() - 1
+                    other.grain.product.bases[last].to -= 1
+                }
+                if change == 3 { other.joins.rows.truncate(other.joins.rows.len() - 1) }
+                if change == 4 { other.grain.product.reached.truncate(1) }
+                if change == 5 { other.cited.push("qsPea.yaml:x") }
+                if change == 6 { other.identity_guards += 1 }
+                if change == 7 { other.grain.product.config = "ss03" }
+                if change == 8 { other.joins.rows[0].under = 3 }
+                if change == 9 { other.rule_under[0] = 3 }
+                if change == 10 { other.joins.sets.push("ss03") }
+                let digest = filed(index, other, path, []).digest
+                assert !seen.contains(digest)
+                seen.push(digest)
             }
-            if change == 3 { other.joins.rows.truncate(other.joins.rows.len() - 1) }
-            if change == 4 { other.grain.product.reached.truncate(1) }
-            if change == 5 { other.cited.push("qsPea.yaml:x") }
-            if change == 6 { other.identity_guards += 1 }
-            if change == 7 { other.grain.product.config = "ss03" }
-            let digest = filed(index, other, path, []).digest
-            assert !seen.contains(digest)
-            seen.push(digest)
         }
     }
 }
 
 test "the head lists each cell once, in order by its names, and each class by its label" {
-    provide { std.sys.Host } {
-        let dir = std.r#test.TempDir.with_prefix("ams-head")?
-        defer std.r#test.TempDir.close_quiet(move dir)
-        let path = "${dir.path()}/windows.tsv"
-        let index = index_of_dump(live_fourth_dump(letters_after(["qsIt"])))
-        let folded = folded_of(index)?
-        filed(index, folded, path, [])
-        let text = std.sys.Fs.read_text(path)?
-        // Another record of the first cell, which joins with other pixels, adds no cell.
-        let words = folded.grain.product.settled.get(folded.grain.product.reached[0]).to_vec()
-        words[0] = settled_head(words[0], 1, 9)
-        folded.grain.product.reached.push(folded.grain.product.settled.intern(words))
-        filed(index, folded, path, [])
-        assert std.sys.Fs.read_text(path)? == text
-        let head = lines_after(text, 0)[0].clone()
-        assert head.starts_with("# ams-windows/3\t{\"config\":\"default\",\"inputs\":\"stamp\",") && head.ends_with("}\n")
-        let from = head.find("\"cells\":[[")? + 10
-        let to = head.find("]],\"deep_classes\":[[")?
-        // A side that does not join and a cell with no adjustment come first.
-        let cells = head[from..to].clone().replace("null", "\"\"").replace("[]", "").split("],[")
-        assert cells.len() > 3
-        for at in 1..cells.len() { assert cells[at - 1].cmp(cells[at]) == .Less }
-        let labels: Vec<str> = []
-        for class in folded.grain.product.classes {
-            let line = "[${json_str(folded.grain.product.labels.text(class.label))},${name_list(folded.grain.product.labels.spelled(class.members))}]"
-            labels.push(line)
+    provide { std.tasks.PoolTasks } {
+        provide { std.sys.Host } {
+            let dir = std.r#test.TempDir.with_prefix("ams-head")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let path = "${dir.path()}/windows.tsv"
+            let index = index_of_dump(live_fourth_dump(letters_after(["qsIt"])))
+            let folded = folded_of(index)?
+            filed(index, folded, path, [])
+            let text = std.sys.Fs.read_text(path)?
+            // Another record of the first cell, which joins with other pixels, adds no cell.
+            let words = folded.grain.product.settled.get(folded.grain.product.reached[0]).to_vec()
+            words[0] = settled_head(words[0], 1, 9)
+            folded.grain.product.reached.push(folded.grain.product.settled.intern(words))
+            filed(index, folded, path, [])
+            assert std.sys.Fs.read_text(path)? == text
+            let head = lines_after(text, 0)[0].clone()
+            assert head.starts_with("# ams-windows/4\t{\"config\":\"default\",\"inputs\":\"stamp\",") && head.ends_with("}\n")
+            let from = head.find("\"cells\":[[")? + 10
+            let to = head.find("]],\"deep_classes\":[[")?
+            // A side that does not join and a cell with no adjustment come first.
+            let cells = head[from..to].clone().replace("null", "\"\"").replace("[]", "").split("],[")
+            assert cells.len() > 3
+            for at in 1..cells.len() { assert cells[at - 1].cmp(cells[at]) == .Less }
+            let labels: Vec<str> = []
+            for class in folded.grain.product.classes {
+                let line = "[${json_str(folded.grain.product.labels.text(class.label))},${name_list(folded.grain.product.labels.spelled(class.members))}]"
+                labels.push(line)
+            }
+            labels.sort()
+            assert labels.len() > 1 && head.contains("\"deep_classes\":[${std.text.join(labels, ",")}],\"rules\":[")
         }
-        labels.sort()
-        assert labels.len() > 1 && head.contains("\"deep_classes\":[${std.text.join(labels, ",")}],\"rules\":[")
     }
 }
 
 test "the head writes a cell's two heights and its adjustments out" {
-    provide { std.sys.Host } {
-        let dir = std.r#test.TempDir.with_prefix("ams-cells")?
-        defer std.r#test.TempDir.close_quiet(move dir)
-        let path = "${dir.path()}/windows.tsv"
-        let index = mini_index()
-        let folded = folded_of(index)?
-        let low = index.names.height(known_sym(index, "baseline"))
-        let high = index.names.height(known_sym(index, "x-height"))
-        let pulled = known_sym(index, "pulled-back").id.to_i64()
-        let cases: Vec<(str, u32, u32, Vec<Adjustment>, str)> = [
-            ("qsPea", low, high, [], r#"["qsPea","half","baseline","x-height",[]]"#),
-            ("qsTea", 0, low, [Adjustment.of(.Locked, .Entry, 0)], r#"["qsTea","half",null,"baseline",["locked"]]"#),
-            ("qsTea", high, 0, [Adjustment.of(.Extend, .Entry, 1), Adjustment.of(.Bind, .Exit, pulled)], r#"["qsTea","half","x-height",null,["en-ext-1","ex-bind-pulled-back"]]"#),
-            // It has none with a trim or a contraction.
-            ("qsTea", high, 0, [Adjustment.of(.Trim, .Entry, 3), Adjustment.of(.Contract, .Exit, 2)], r#"["qsTea","half","x-height",null,["en-trim-3","ex-con-2"]]"#),
-        ]
-        let shown: Vec<str> = []
-        folded.grain.product.reached.clear()
-        for case in cases {
-            let stance = index.forms.stances[place_of_stance(index, case.0, "half")].ordinal.to_u32()
-            let words: Vec<u64> = [settled_head(packed_cell(letter_named(index, case.0).code(), stance, case.1, case.2), case.2, 0)]
-            for item in case.3 { words.push(item.bits) }
-            folded.grain.product.reached.push(folded.grain.product.settled.intern(words))
-            shown.push(case.4.clone())
+    provide { std.tasks.PoolTasks } {
+        provide { std.sys.Host } {
+            let dir = std.r#test.TempDir.with_prefix("ams-cells")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let path = "${dir.path()}/windows.tsv"
+            let index = mini_index()
+            let folded = folded_of(index)?
+            let low = index.names.height(known_sym(index, "baseline"))
+            let high = index.names.height(known_sym(index, "x-height"))
+            let pulled = known_sym(index, "pulled-back").id.to_i64()
+            let cases: Vec<(str, u32, u32, Vec<Adjustment>, str)> = [
+                ("qsPea", low, high, [], r#"["qsPea","half","baseline","x-height",[]]"#),
+                ("qsTea", 0, low, [Adjustment.of(.Locked, .Entry, 0)], r#"["qsTea","half",null,"baseline",["locked"]]"#),
+                ("qsTea", high, 0, [Adjustment.of(.Extend, .Entry, 1), Adjustment.of(.Bind, .Exit, pulled)], r#"["qsTea","half","x-height",null,["en-ext-1","ex-bind-pulled-back"]]"#),
+                // It has none with a trim or a contraction.
+                ("qsTea", high, 0, [Adjustment.of(.Trim, .Entry, 3), Adjustment.of(.Contract, .Exit, 2)], r#"["qsTea","half","x-height",null,["en-trim-3","ex-con-2"]]"#),
+            ]
+            let shown: Vec<str> = []
+            folded.grain.product.reached.clear()
+            for case in cases {
+                let stance = index.forms.stances[place_of_stance(index, case.0, "half")].ordinal.to_u32()
+                let words: Vec<u64> = [settled_head(packed_cell(letter_named(index, case.0).code(), stance, case.1, case.2), case.2, 0)]
+                for item in case.3 { words.push(item.bits) }
+                folded.grain.product.reached.push(folded.grain.product.settled.intern(words))
+                shown.push(case.4.clone())
+            }
+            filed(index, folded, path, [])
+            assert std.sys.Fs.read_text(path)?.contains("\"cells\":[${std.text.join(shown, ",")}],\"deep_classes\"")
         }
-        filed(index, folded, path, [])
-        assert std.sys.Fs.read_text(path)?.contains("\"cells\":[${std.text.join(shown, ",")}],\"deep_classes\"")
     }
 }
 
@@ -199,7 +209,9 @@ test "the head of the table for every set alone counts the windows passed over" 
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let dir = std.r#test.TempDir.with_prefix("ams-passed")?
         defer std.r#test.TempDir.close_quiet(move dir)
-        filed_tables(index_of_dump(busy_dump()), ["default", "ss03"], true, dir.path())?
+        let index = index_of_dump(busy_dump())
+        let _ = build_alone(index, configs_of(index, ["default", "ss03"]), plain_plan(dir.path()))?
+        filed_table(index, dir.path())?
         for (token, counted) in [("default", false), ("ss03", false), (EVERY_SET, true)] {
             let head = lines_after(files_of(dir.path(), token)[2], 0)[0].clone()
             assert head.contains("\"passed_over\"") == counted && head.ends_with(",\"passed_over\":0}\n") == counted

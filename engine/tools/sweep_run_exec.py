@@ -1,6 +1,6 @@
 """Run the sweep driver in the sweep binary, `ams-sweep sweep-run` (`engine/sweep-blood/sweep_run.blood`, whose head describes the run and its stops; `sweep_request.blood` beside it reads the request, and `sweep_merge.blood` writes the answer): gate:conform's sweep (`run_build_gates.run_font_conformance`) and `make conform-deep`'s, exhaustive and targeted (`engine/tools/deep_sweep.py`).
 
-`facts_written` writes the facts file every unit reads into a scratch directory it removes when its block ends, through the build binary (`sweep_facts_exec.sweep_facts`, over the settlement tables a build left and the kern assignment beside its font). `request_document` writes the request over those facts, `plan` asks the binary for the units it would run (`--plan`), and `run` runs it and returns its answer, which `Answer.of` reads and refuses unless every field the driver writes is there and its counts agree with one another. `conform_sweep` is gate:conform's whole sweep: the facts, the request and the run.
+`facts_written` writes the facts file every unit reads into a scratch directory it removes when its block ends, through the build binary (`sweep_facts_exec.sweep_facts`, over the table a build left and the kern assignment beside its font). `request_document` writes the request over those facts, `plan` asks the binary for the units it would run (`--plan`), and `run` runs it and returns its answer, which `Answer.of` reads and refuses unless every field the driver writes is there and its counts agree with one another. `conform_sweep` is gate:conform's whole sweep: the facts, the request and the run.
 
 `run` passes the binary a lifeline (`--lifeline`), the read end of a pipe whose write end this process holds until the binary is reaped and passes to no other child, so however this process ends the binary stops and kills its units, and each unit stops through a lifeline of its own if the binary itself is killed outright. Each line the binary writes to stderr that is not its error, the `[progress]` lines and the deep sweep's report, goes to `say` as it arrives, `console.say` by default, so the lines reach this process's stdout as the run makes them. An exception that ends the wait, a stop signal's `KeyboardInterrupt` among them (`artifact_cycle.CycleStopped`, which `artifact_cycle.stop_signals` raises), forwards the stop to the binary by closing the lifeline and then the request's standard input, so a binary still reading its request meets the end of it, and gives the binary `STOP_GRACE_SECONDS` to kill its units, wait for their pipes to close and exit before it is killed, and the exception then propagates.
 
@@ -28,7 +28,7 @@ from itertools import combinations
 from pathlib import Path
 from typing import IO, cast
 
-from engine.pipeline import conform, every_set, kernel_exec
+from engine.pipeline import conform, kernel_exec
 from engine.pipeline.labels import features_for_config
 from engine.pipeline.model import (
     ResolvedSpec,
@@ -37,9 +37,9 @@ from engine.pipeline.model import (
 )
 from engine.tools import console, sweep_binary, sweep_facts_exec
 
-REQUEST_FORMAT = "ams-sweep-run-request/2"
+REQUEST_FORMAT = "ams-sweep-run-request/3"
 ANSWER_FORMAT = "ams-sweep-run/1"
-PLAN_FORMAT = "ams-sweep-run-plan/2"
+PLAN_FORMAT = "ams-sweep-run-plan/3"
 ERROR_PREFIX = "ams-sweep: "
 # The font a build leaves under its directory, which every sweep shapes.
 FONT_NAME = "Senior-Regular.otf"
@@ -77,7 +77,7 @@ RESULT_KEYS = frozenset(
 )
 EXEMPLAR_KEYS = frozenset({"text", "position", "expected", "got", "kind", "length", "rank"})
 DRIVER_PEAK_KEYS = frozenset({"footprint", "resident"})
-TARGETED_KEYS = frozenset({"rules", "guards", "texts"})
+TARGETED_KEYS = frozenset({"rules", "texts"})
 PLAN_KEYS = frozenset({"format", "width", "units", "config_texts", "targeted"})
 
 
@@ -181,20 +181,15 @@ def plan_texts(planned: Mapping, configs: Sequence[str]) -> dict[str, int]:
 
 
 def targeted_texts(build: Path, unit_texts: int) -> dict:
-    """The targeted mode: the `settle:bk1-la4` rules' texts read from the settlement tables' heads in `build`, or from the head of `every-set` alone where a build ships that table (`every_set.field`), cut into units of at least `unit_texts` texts (`deep_sweep.TARGETED_UNIT_TEXTS`)."""
-    return {
-        "kind": "targeted",
-        "build": str(build),
-        "unit_texts": unit_texts,
-        **every_set.field(conform.SETTLEMENT_CONFIGS),
-    }
+    """The targeted mode: the `settle:bk1-la4` rules' texts read from the head of the table in `build`, cut into units of at least `unit_texts` texts (`deep_sweep.TARGETED_UNIT_TEXTS`)."""
+    return {"kind": "targeted", "build": str(build), "unit_texts": unit_texts}
 
 
 @contextmanager
 def facts_written(
     spec: ResolvedSpec, out_dir: Path, inputs: str, kern_classes: Path | None, prefix: str
 ) -> Iterator[Path]:
-    """Write the facts every unit reads for the font under `out_dir` into a scratch directory named with `prefix`, removed when the block ends, and yield their path: the build binary's (`sweep_facts_exec.sweep_facts`) over every settlement configuration's tables under `out_dir`, which must carry the stamp `inputs`, and the kern assignment at `kern_classes`. Raises `sweep_facts_exec.SweepFactsRunError` when the binary refuses them or they cannot be written."""
+    """Write the facts every unit reads for the font under `out_dir` into a scratch directory named with `prefix`, removed when the block ends, and yield their path: the build binary's (`sweep_facts_exec.sweep_facts`) over the table under `out_dir`, which must carry the stamp `inputs`, and the kern assignment at `kern_classes`. Raises `sweep_facts_exec.SweepFactsRunError` when the binary refuses them or they cannot be written."""
     try:
         directory = tempfile.TemporaryDirectory(prefix=prefix)
     except OSError as error:
@@ -205,7 +200,6 @@ def facts_written(
             Path(out_dir) / FONT_NAME,
             spec,
             Path(out_dir),
-            conform.SETTLEMENT_CONFIGS,
             inputs,
             kern_classes,
         )
@@ -368,7 +362,7 @@ def _are_strings(value: object) -> bool:
 
 
 def _is_targeted(value: object) -> bool:
-    """Whether `value` is the targeted mode's counts, each configuration's rules, guards and texts, or None, the exhaustive mode's."""
+    """Whether `value` is the targeted mode's counts, each configuration's rules and texts, or None, the exhaustive mode's."""
     return value is None or (
         isinstance(value, dict) and all(_are_counts(counts, TARGETED_KEYS) for counts in value.values())
     )
@@ -512,7 +506,7 @@ def _contradictions(document: Mapping) -> list[str]:
 
 @dataclass(frozen=True)
 class Answer:
-    """What a run answers: the dict `run_font_conformance` returns (`summary`, whose `pass` alone says whether the font passed), the texts each configuration shaped, each configuration's merged result as the answer spells it, each configuration's highest unit peak, the driver's own peak footprint and resident peak, the unit count and width, and for the targeted mode each settlement configuration's rules, guard certificates and texts."""
+    """What a run answers: the dict `run_font_conformance` returns (`summary`, whose `pass` alone says whether the font passed), the texts each configuration shaped, each configuration's merged result as the answer spells it, each configuration's highest unit peak, the driver's own peak footprint and resident peak, the unit count and width, and for the targeted mode each configuration's rules and texts."""
 
     summary: dict
     sequences_by_config: dict[str, int]
@@ -549,7 +543,7 @@ class Answer:
         units: int,
         targeted: Mapping[str, Mapping[str, int]] | None = None,
     ) -> Answer:
-        """Return the answer when it is the run that was asked for, or raise `sweep_binary.SweepRunError` naming each way it is not: results for configurations other than `texts`' in its order, other counts of the texts each shaped than `texts`, another count of units than `units`, a peak for a configuration not asked for, and in the targeted mode (`targeted`, each configuration's rules, guards and texts as planned) other counts, or targeted counts at all in the exhaustive mode."""
+        """Return the answer when it is the run that was asked for, or raise `sweep_binary.SweepRunError` naming each way it is not: results for configurations other than `texts`' in its order, other counts of the texts each shaped than `texts`, another count of units than `units`, a peak for a configuration not asked for, and in the targeted mode (`targeted`, each configuration's rules and texts as planned) other counts, or targeted counts at all in the exhaustive mode."""
         configs = list(texts)
         wrong = [
             *_unplanned(
@@ -561,7 +555,7 @@ class Answer:
             *_unplanned("it counted the units as", self.units, units),
             *_unplanned("it answered peaks for", sorted(set(self.peaks) - set(configs)), []),
             *_unplanned(
-                "it counted the targeted rules, guards and texts as",
+                "it counted the targeted rules and texts as",
                 (
                     None
                     if self.targeted is None

@@ -1,8 +1,8 @@
 // The tests of the table gates' request and of the shipped order the walks read.
 namespace ams_build
 
-/// A request that reads, over the configurations `default` and `ss03`.
-pub const GATES_REQUEST: str = "{\"format\":\"ams-table-gates-request/1\",\"kernel\":\"/k/kernel\",\"relink_lock\":\"/k/lock\",\"spec\":\"/k/spec.json\",\"directory\":\"/k/build\",\"configs\":[\"default\",\"ss03\"],\"settlement_configs\":[\"default\",\"ss03\"],\"every_set\":true,\"inputs\":\"stamp\",\"structure\":\"5555555555555555555555555555555555555555555555555555555555555555\",\"runes\":{\"qsPea\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"qsIt\":\"2222222222222222222222222222222222222222222222222222222222222222\"},\"max_length\":2,\"shipped\":null,\"threads\":{\"replay\":2,\"witnesses\":3,\"walks\":1},\"seconds\":{\"replay\":60,\"witnesses\":61,\"walk\":62.5,\"relink\":10,\"grace\":5}}"
+/// A request that reads.
+pub const GATES_REQUEST: str = "{\"format\":\"ams-table-gates-request/2\",\"kernel\":\"/k/kernel\",\"relink_lock\":\"/k/lock\",\"spec\":\"/k/spec.json\",\"directory\":\"/k/build\",\"inputs\":\"stamp\",\"structure\":\"5555555555555555555555555555555555555555555555555555555555555555\",\"runes\":{\"qsPea\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"qsIt\":\"2222222222222222222222222222222222222222222222222222222222222222\"},\"max_length\":2,\"shipped\":null,\"threads\":{\"replay\":2,\"set_table\":1},\"seconds\":{\"replay\":60,\"witnesses\":61,\"walk\":62.5,\"set_table\":30,\"relink\":10,\"grace\":5}}"
 
 priv fn gates_request_refusal(text: str) -> str {
     let tried = try parse_gates_request(std.bytes.of_str(text))
@@ -15,31 +15,32 @@ priv fn gates_request_refusal(text: str) -> str {
 test "a request of the gates holds every field as it was written" {
     let request = parse_gates_request(std.bytes.of_str(GATES_REQUEST))?
     assert request.kernel == "/k/kernel" && request.relink_lock == "/k/lock" && request.spec == "/k/spec.json" && request.directory == "/k/build"
-    assert request.configs == ["default", "ss03"] && request.tables == ["default", "ss03", "every-set"] && request.every_set()
     assert request.inputs == "stamp" && request.structure == std.text.repeat("5", 64) && request.max_length == 2 && request.shipped == .None
     assert request.runes.len() == 2 && request.runes[0].name == "qsPea" && request.runes[1].value == std.text.repeat("2", 64)
-    assert request.threads.replay == 2 && request.threads.witnesses == 3 && request.threads.walks == 1
+    assert request.threads.replay == 2 && request.threads.set_table == 1
     let limits = request.seconds.limits(request.seconds.walk)
-    assert limits.kernel == 62_500_000_000 && limits.relink == 10_000_000_000 && limits.grace == 5_000_000_000
-    let plain = parse_gates_request(std.bytes.of_str(GATES_REQUEST.replace("\"every_set\":true,", "").replace("\"shipped\":null", "\"shipped\":\"/k/order\"")))?
-    assert !plain.every_set() && plain.tables == ["default", "ss03"] && plain.shipped == .Some("/k/order")
+    assert limits.kernel == 62_500_000_000 && limits.relink == 10_000_000_000 && limits.grace == 5_000_000_000 && request.seconds.set_table == 30_000_000_000
+    let shipped = parse_gates_request(std.bytes.of_str(GATES_REQUEST.replace("\"shipped\":null", "\"shipped\":\"/k/order\"")))?
+    assert shipped.shipped == .Some("/k/order")
 }
 
 test "a request of the gates that is not whole is refused by the field" {
     for (from, to, said) in [
-        ("gates-request/1", "gates-request/2", "not an ams-table-gates-request/1 request"),
+        ("gates-request/2", "gates-request/1", "not an ams-table-gates-request/2 request"),
         ("\"inputs\":\"stamp\",", "", "has no inputs"),
         ("22\"}", "2\"}", "runes.qsIt is \"2222"),
         ("\"inputs\":", "\"more\":1,\"inputs\":", "holds \"more\", which it has no field for"),
-        ("\"inputs\":", "\"runes\":{},\"inputs\":", "not an ams-table-gates-request/1 request: an object holds \"runes\" twice"),
-        ("\"every_set\":true", "\"every_set\":1", "every_set is not true or false"),
-        ("\"walks\":1", "\"walks\":0", "threads.walks is 0, not an integer from 1 to 1024"),
-        ("\"walks\":1", "\"walks\":1,\"more\":1", "threads holds \"more\", which it has no field for"),
+        ("\"inputs\":", "\"runes\":{},\"inputs\":", "not an ams-table-gates-request/2 request: an object holds \"runes\" twice"),
+        ("\"inputs\":", "\"configs\":[\"default\"],\"inputs\":", "holds \"configs\", which it has no field for"),
+        ("\"set_table\":1", "\"set_table\":0", "threads.set_table is 0, not an integer from 1 to 1024"),
+        ("\"set_table\":1", "\"set_table\":1,\"walks\":1", "threads holds \"walks\", which it has no field for"),
+        (",\"set_table\":1", "", "threads has no set_table"),
+        ("\"replay\":2,", "\"replay\":2,\"witnesses\":3,", "threads holds \"witnesses\", which it has no field for"),
         ("\"grace\":5", "\"grace\":0", "seconds.grace is 0"),
+        (",\"set_table\":30", "", "seconds has no set_table"),
+        ("\"set_table\":30", "\"set_table\":0", "seconds.set_table is 0"),
         ("\"max_length\":2", "\"max_length\":0", "max_length is 0, not an integer from 1 to 16"),
-        ("\"configs\":[\"default\",\"ss03\"],\"set", "\"configs\":[\"default\"],\"set", "a narrowed replay (default) cannot record"),
         ("\"shipped\":null", "\"shipped\":\"\"", "shipped is not a string that holds something"),
-        ("\"configs\":[\"default\",\"ss03\"],\"set", "\"configs\":[\"default\",\"ss04\"],\"set", "a narrowed replay (default, ss04) cannot record"),
         ("\"grace\":5", "\"grace\":5,\"more\":1", "seconds holds \"more\", which it has no field for"),
     ] {
         let refused = gates_request_refusal(GATES_REQUEST.replace(from, to))

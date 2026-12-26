@@ -1,6 +1,6 @@
 // The `[c]` lines of a table build that is asked for its caches' sizes (`--cache-stats`): what each table's enumeration, its memos and the rows it keeps for the fold hold, and what the process holds at the moments between them.
 //
-// A line says what this program has. No line stands for a table that it does not keep: every configuration is enumerated by itself, so there is no snapshot of one configuration's memo for another, no store of its verdicts and no pool of settled records apart from the engine's.
+// A line says what this program has. No line stands for a store that it does not keep: each table is enumerated by itself, so there is no snapshot of one table's memo for another, no store of its verdicts and no pool of settled records apart from the engine's.
 namespace ams_kernel
 
 /// Whether an engine keeps the memo of this name at all; one it does not keep has no line.
@@ -24,23 +24,4 @@ pub fn parked_line(config: str, grain: Grain, chains: Chains) -> str {
     let p: view Product = grain.product
     let bytes = p.rows.cap() * std.mem.size_of<Row>() + p.bases.cap() * std.mem.size_of<Base>() + grain.index_bytes() + chains.bytes()
     "[c] $config parked bytes=$bytes class_rows=${p.rows.len()} fold_rows=${grain.len()} stretches=${chains.starts.len()}"
-}
-
-/// The bytes that the process has allocated, by macOS's `/usr/bin/heap`, which stops the process while it counts. None where there is no such tool or it does not tell.
-pub fn heap_bytes() -> Option<u64> needs { std.sys.Process } {
-    let command = std.sys.command("/usr/bin/heap")
-    command.args = ["-q", "${std.os.current_pid()}"]
-    let .Some(output) = (try std.sys.Process.run(command)).ok() else { return .None }
-    heap_total(output.stdout)
-}
-
-/// The bytes that the tool's line `All zones: <n> nodes (<bytes> bytes)` gives.
-pub fn heap_total(told: str) -> Option<u64> {
-    for line in told.lines() {
-        let text = line.trim()
-        if !text.starts_with("All zones: ") || !text.ends_with(" bytes)") { continue }
-        let .Some(open) = (try text.find("(")).ok() else { continue }
-        return parse_count(text[open + 1..text.len() - " bytes)".len()])
-    }
-    .None
 }

@@ -23,7 +23,7 @@ priv fn refuses(line: str, endings: [str]) {
 }
 
 priv const CASES_LINE: str = "settle-cases spec.json cases.txt"
-priv const TABLES_LINE: str = "build-tables spec.json out --inputs=stamp --configs=default"
+priv const TABLES_LINE: str = "build-tables spec.json out --inputs=stamp"
 priv const REPLAY_LINE: str = "replay-strings spec.json out --configs=default --max-length=4"
 
 test "a replay names its configurations, its longest text, its families and its last symbol" {
@@ -44,12 +44,12 @@ test "a replay refuses a length, a family list, a last symbol or a ceiling that 
     refuses(REPLAY_LINE, ["--memo-windows=", "--memo-windows=0", "--memo-windows=+3", "--memo-windows=2.5M", "--memo-windows=5 --memo-windows=5"])
     refuses("replay-strings spec.json out --max-length=4", [""])
     refuses("replay-strings spec.json --configs=default --max-length=4", [""])
-    refuses(REPLAY_LINE, ["--inputs=stamp", "--features=ss03", "--every-set"])
+    refuses(REPLAY_LINE, ["--inputs=stamp", "--features=ss03"])
 }
 
 test "a flag of one subcommand is refused by the others" {
     refuses(CASES_LINE, ["--max-length=4", "--memo-windows=5", "--threads=4", "--configs=default", "--timings", "--cache-stats"])
-    refuses(TABLES_LINE, ["--families=qsPea", "--memo-windows=5", "--last=U+E650", "--features=ss03"])
+    refuses(TABLES_LINE, ["--families=qsPea", "--memo-windows=5", "--last=U+E650", "--features=ss03", "--configs=default"])
 }
 
 test "a feature list is named once and is never empty" {
@@ -61,18 +61,18 @@ test "a feature list is named once and is never empty" {
 test "a line with too few words, too many or an unknown flag is refused" {
     refuses("settle-cases", ["", "spec.json"])
     refuses(CASES_LINE, ["extra.txt", "--live-only"])
-    refuses("build-tables spec.json --inputs=stamp --configs=default", [""])
+    refuses("build-tables spec.json --inputs=stamp", [""])
     refuses(TABLES_LINE, ["extra", "--live-only"])
     refuses("no-such-command", ["", "spec.json"])
 }
 
-test "a table build names each configuration once, by the token its features spell" {
-    let .Some(configs) = config_requests(read_line("build-tables spec.json out --inputs=stamp --configs=default,ss03,ss03+ss05").items("configs")) else { assert false }
+test "an oracle build names each configuration once, by the token its features spell" {
+    let .Some(configs) = config_requests(read_line("$TABLES_LINE --alone=default,ss03,ss03+ss05").items("alone")) else { assert false }
     let told: Vec<str> = []
     for config in configs { told.push("${config.token}: ${std.text.join(config.features.clone(), " ")}") }
     assert told == ["default: ", "ss03: ss03", "ss03+ss05: ss03 ss05"]
-    refuses("build-tables spec.json out --inputs=stamp", [
-        "", "--configs=", "--configs=default,default", "--configs=default --configs=ss03", "--configs=ss05+ss03", "--configs=ss03+ss03", "--configs=+ss03", "--configs=ss03+", "--configs=ss03++ss05", "--configs=default,,ss03",
+    refuses(TABLES_LINE, [
+        "--alone=", "--alone=default,default", "--alone=default --alone=ss03", "--alone=ss05+ss03", "--alone=ss03+ss03", "--alone=+ss03", "--alone=ss03+", "--alone=ss03++ss05", "--alone=default,,ss03",
     ])
 }
 
@@ -84,30 +84,20 @@ test "a thread count is one positive count" {
     assert plan_tables(words[1..]).is_none()
 }
 
-test "the table for every set is asked for by its own flag, wherever it stands" {
-    assert !read_line(TABLES_LINE).has("every-set")
-    let asked = read_line("$TABLES_LINE --every-set")
-    assert asked.has("every-set") && asked.items("configs") == ["default"]
-    assert read_line("$TABLES_LINE --windows=every-set=rows.tsv --every-set").named("windows", EVERY_SET) == .Some("rows.tsv")
-    refuses(TABLES_LINE, ["--windows=every-set=rows.tsv", "--previous=every-set=rows.tsv:1"])
+test "the windows of the table go where they are told, against the rows named for them" {
+    assert read_line("$TABLES_LINE --windows=rows.tsv").text("windows") == .Some("rows.tsv")
+    assert read_line("$TABLES_LINE --previous=rows.tsv:1").text("previous") == .Some("rows.tsv:1")
+    refuses(TABLES_LINE, ["--windows=", "--windows=a --windows=b", "--windows=every-set=rows.tsv --alone=default", "--previous=rows.tsv:1 --alone=default"])
 }
 
-test "the checks of the table for every set are asked for by its name" {
-    assert read_line("$REPLAY_LINE --rules=every-set").has("rules")
-    refuses(REPLAY_LINE, ["--rules=", "--rules=default", "--rules=own", "--rules=every-set --rules=every-set"])
-    let (own, every): (str, str) = ("--certificates=default=a", "--certificates=every-set=b")
-    let alone = read_line("witness-rules spec.json out --configs=default $own")
-    assert !alone.has("every-set") && alone.named("certificates", "default") == .Some("a")
-    let both: str = "witness-rules spec.json out --configs=default $own $every --every-set"
-    assert read_line(both).named("certificates", EVERY_SET) == .Some("b")
-    assert read_line("witness-rules spec.json out --every-set $every").items("configs").is_empty()
-    refuses("witness-rules spec.json out", ["--every-set", "--every-set $own", every.clone(), "--configs=default $own $every", "--configs=default $own --every-set"])
+test "the checks of the table name its certificates and its hash once" {
     let zeros: str = "0000000000000000000000000000000000000000000000000000000000000000"
-    let (own_hash, every_hash): (str, str) = ("--settlement-sha256=default=$zeros", "--settlement-sha256=every-set=$zeros")
-    assert read_line("$REPLAY_LINE --rules=every-set $every_hash").has("rules")
-    refuses(REPLAY_LINE, ["--rules=every-set $own_hash", every_hash.clone()])
-    assert read_line("$both $own_hash $every_hash").has("every-set")
-    refuses(both, [own_hash])
+    let witness: str = "witness-rules spec.json out --certificates=a"
+    assert read_line(witness).text("certificates") == .Some("a")
+    assert read_line("$witness --settlement-sha256=$zeros").text("settlement-sha256") == .Some(zeros.clone())
+    refuses("witness-rules spec.json out", ["", "--certificates=", "--certificates=a --certificates=b", "--certificates=a --configs=default", "--certificates=a --threads=2"])
+    assert read_line("$REPLAY_LINE --settlement-sha256=$zeros").text("settlement-sha256") == .Some(zeros.clone())
+    refuses(REPLAY_LINE, ["--settlement-sha256=every-set=$zeros", "--settlement-sha256=${zeros.replace("0", "A")}", "--settlement-sha256=00", "--settlement-sha256=$zeros --settlement-sha256=$zeros"])
 }
 
 test "a diagnostic is asked for by its own flag" {

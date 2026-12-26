@@ -102,9 +102,8 @@ pub fn Spelling.witness(s: Spelling, labels: [str]) -> Option<Vec<u32>> fails { 
     .Some(out)
 }
 
-/// The text of a certificate, whose first two tokens are a marker and a configuration where it is a guard's. None where no token is left.
+/// The text of a certificate's tokens. None where there are none.
 pub fn Spelling.certificate(s: Spelling, tokens: [str]) -> Option<Vec<u32>> fails { SweepError } {
-    let from: u64 = if tokens.len() > 0 && tokens[0] == ams_kernel.GUARD_MARKER { 2 } else { 0 }
-    if tokens.len() <= from { return .None }
-    .Some(s.spell(tokens[from..tokens.len()])?)
+    if tokens.is_empty() { return .None }
+    .Some(s.spell(tokens)?)
 }

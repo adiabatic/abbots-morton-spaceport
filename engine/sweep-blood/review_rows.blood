@@ -1,4 +1,4 @@
-// What the review corpus keeps of the table diff (`table_diff.blood`): each configuration's changed settlement rows by the rune of their input, its changed join rows, and the certificates that spell texts. A configuration's diff is read into the book's ids and then dropped.
+// What the review corpus keeps of the table diff (`table_diff.blood`): each settled configuration's view of it (`table_view.blood`), with its changed settlement rows by the rune of their input, its changed join rows and the certificates that spell texts. A view is read into the book's ids and then dropped.
 //
 // The rows of the table for every combination of the stylistic sets are kept once, each with the list of the combinations it belongs to, since most belong to many.
 namespace ams_sweep
@@ -13,7 +13,8 @@ priv const BUCKET_BITS: [u8; 5] = [1, 2, 4, 8, 16]
 priv fn DiffBucket.place(bucket: DiffBucket) -> u64 {
     match bucket {
         .Added => 0,
-        .Changed => 1,
+        // No row the corpus keeps changed in its mask alone: a view and the combinations' reading leave such a row out.
+        .Changed | .ReachOnly => 1,
         .ProvenanceOnly => 2,
         .Regrouped => 3,
         .Removed => 4,
@@ -93,7 +94,7 @@ pub fn ChangedRows.belongs(r: ChangedRows, book: ReviewBook, place: u32, config:
 /// The place of a rune's span under a configuration, if any of its rows changed there.
 pub fn ChangedRows.span(r: ChangedRows, config: u32, rune: u32) -> Option<u32> { r.span_of.get(config.to_u64() << 32 | rune.to_u64()) }
 
-/// What the fold reads of one configuration's diff beside its rows.
+/// What the fold reads of one configuration's view beside its rows.
 pub struct ConfigDiff {
     pub config: u32,
     /// The letters with a row that changed in more than its provenance, in the order the diff first has them.
@@ -134,7 +135,7 @@ priv fn ReviewBook.certificate_texts(mut b: ReviewBook, certificates: [RuleCerti
 
 /// The counts of a table whose diff is not added yet.
 priv fn ChangedRows.counts_for(r: ChangedRows, config: u32, name: str) -> ConfigCounts fails { SweepError } {
-    for known in r.counts { if known.config == config { fail sweep_failure("$name is added already: a finder takes each configuration's diff once") } }
+    for known in r.counts { if known.config == config { fail sweep_failure("$name is added already: a finder takes each configuration's view once") } }
     ConfigCounts { config, settlement: [0; 5], joins: [0; 5], letters: 0, texts: 0 }
 }
 
@@ -224,6 +225,21 @@ pub fn ChangedRows.add_combined(mut r: ChangedRows, mut book: ReviewBook, change
     let _ = book.join_changes(change.joins, mut counts)
     counts.letters = letters
     r.counts.push(counts)
+}
+
+/// Counts the rows of the table for every combination whose masks alone changed ([`TableChange.reach_moves`]) as added and removed rows of the table.
+pub fn ChangedRows.add_reach_moves(mut r: ChangedRows, mut book: ReviewBook, change: TableChange) {
+    let moves = change.reach_moves()
+    if moves[0][0] + moves[0][1] + moves[1][0] + moves[1][1] == 0 { return }
+    let config = book.id(change.config)
+    let at: u64 = 0
+    while at < r.counts.len() && r.counts[at].config != config { at += 1 }
+    let counts = if at < r.counts.len() { r.counts[at] } else { ConfigCounts { config, settlement: [0; 5], joins: [0; 5], letters: 0, texts: 0 } }
+    counts.settlement[0] += moves[0][0]
+    counts.settlement[4] += moves[0][1]
+    counts.joins[0] += moves[1][0]
+    counts.joins[4] += moves[1][1]
+    if at < r.counts.len() { r.counts[at] = counts } else { r.counts.push(counts) }
 }
 
 /// Where the rows of one of a diff's entries are: its rune's span, its label's number, and the range of its rows.

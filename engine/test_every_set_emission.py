@@ -1,4 +1,4 @@
-"""Tests of the emission of the table `every-set`, the one table that covers every combination of the stylistic sets (`engine/build-blood/emit_gsub.blood`). Its rules ship in place of the fold of the configurations' tables, so a font of it shapes every combination as settlement over the rune files does, where a font of the fold shapes only the configurations it folds.
+"""Tests of the emission of the table `every-set`, the one table that covers every combination of the stylistic sets (`engine/build-blood/emit_gsub.blood`): a font of it shapes every combination as settlement over the rune files does.
 
 The table is the `every-set` fixture of `engine/fixtures/make_emit_fixtures.py`: six runes of the rune files, every letter a settlement set changes (·Tea, ·It and ·Owe) and ·Tea's ligature with ·Oy among them. The texts the program emits from it are goldens of the build package (`engine/build-blood/emit_build_tests.blood`).
 """
@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import itertools
 import json
+import subprocess
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
@@ -14,22 +15,14 @@ from pathlib import Path
 import pytest
 
 from engine.fixtures import make_emit_fixtures as writer
-from engine.pipeline import (
-    compile_exec,
-    conform,
-    every_set,
-    fixtures,
-    kernel_exec,
-    labels,
-    settle,
-    table_build_exec,
-)
+from engine.pipeline import compile_exec, fixtures, kernel_exec, labels, settle, table
 from engine.pipeline.model import CellId, ResolvedSpec, marker_glyph_name
-from engine.test_emission import edit_head, walked
+from engine.test_combined_sweep import _short, with_it_and_tea
+from engine.test_emission import combination_context_of, edit_head
+from engine.test_every_set import build_tables, head_of
 from engine.test_shaper import Shaper
 
-FIXTURE = next(fixture for fixture in writer.FIXTURES if fixture.name == every_set.TABLE)
-STAMP = "every-set-fold"
+FIXTURE = next(fixture for fixture in writer.FIXTURES if fixture.name == table.TABLE)
 # The length of the longest text each font is shaped over. A window reaches four letters ahead, and a text of four letters holds every combination of ·Tea, ·It and ·Owe with a letter to spare.
 MAX_LENGTH = 4
 BOUNDARY_GLYPHS = {
@@ -55,17 +48,16 @@ class Built:
             for chosen in itertools.combinations(self.sets, count)
         ]
 
+    def combinations(self) -> list[str]:
+        """Each subset's configuration token."""
+        return ["+".join(sorted(features)) or "default" for features in self.subsets()]
+
 
 def _emission(spec: ResolvedSpec, build: Path) -> fixtures.Emission:
     """What the build binary emits for the fixture's table under `build`."""
     extras = json.loads(FIXTURE.extras.read_text())
     return fixtures.emission(
-        spec,
-        build,
-        FIXTURE.configs,
-        inputs=FIXTURE.stamp,
-        ships=every_set.TABLE,
-        extras={key: extras[key] for key in writer.EXTRAS_KEYS},
+        spec, build, inputs=FIXTURE.stamp, extras={key: extras[key] for key in writer.EXTRAS_KEYS}
     )
 
 
@@ -79,11 +71,11 @@ def built(tmp_path_factory) -> Built:
 
 
 @pytest.fixture(scope="module")
-def folded(built, tmp_path_factory) -> tuple[Path, fixtures.Emission]:
-    """The same alphabet's tables under the settlement configurations, which the kernel builds, and what the build binary emits for their fold."""
-    out_dir = tmp_path_factory.mktemp("every-set-fold")
-    table_build_exec.build_tables(built.spec, out_dir, inputs=STAMP)
-    return out_dir, fixtures.emission(built.spec, out_dir, conform.SETTLEMENT_CONFIGS, inputs=STAMP)
+def alone(built, tmp_path_factory) -> Path:
+    """The same alphabet's table under each combination built alone (`build-tables --alone=`), which no build makes."""
+    out_dir = tmp_path_factory.mktemp("every-set-alone")
+    build_tables(built.spec, out_dir, f"--alone={','.join(built.combinations())}")
+    return out_dir
 
 
 def _shaper(emission: fixtures.Emission, path: Path) -> Shaper:
@@ -143,13 +135,29 @@ def test_the_font_of_the_one_table_shapes_every_combination_as_settlement_does(b
     assert _wrong_texts(built, shaper) == {}
 
 
-def test_the_font_of_the_fold_shapes_every_combination_it_does_not_fold_wrongly(built, folded, tmp_path):
-    """The control of the test above: over the same alphabet and texts, the fold of the configurations' tables is right for each configuration and wrong for every other combination."""
-    _out_dir, emission = folded
-    wrong = _wrong_texts(built, _shaper(emission, tmp_path / "Folded.otf"))
-    combinations = {"+".join(sorted(features)) or "default" for features in built.subsets()}
-    assert set(wrong) == combinations - set(conform.SETTLEMENT_CONFIGS)
-    assert len(wrong) == 10
+def test_a_font_without_the_rules_only_ss04_beside_a_set_of_tea_reaches_shapes_those_combinations_wrongly(
+    built, tmp_path
+):
+    """The control of the test above: over the same alphabet and texts, a font of the table without the rules for a copy of ·Tea before ·It's copy for ss04 (`_short`) is right under every combination but the ones that turn ss04 on beside one of ·Tea's sets."""
+    build = tmp_path / "short"
+    writer.stage(FIXTURE, build)
+    edit_head(build, _short)
+    emission = _emission(built.spec, build)
+    assert emission.refused is None, emission.refused
+    wrong = _wrong_texts(built, _shaper(emission, tmp_path / "Short.otf"))
+    assert (
+        set(wrong)
+        == {config for config in built.combinations() if with_it_and_tea(built.spec, config)}
+        == {
+            "ss03+ss04",
+            "ss04+ss05",
+            "ss03+ss04+ss05",
+            "ss03+ss04+ss07",
+            "ss04+ss05+ss07",
+            "ss03+ss04+ss05+ss07",
+        }
+    )
+    assert all(count > 0 for count in wrong.values())
 
 
 def _raw_names(shaper: Shaper, text: str, order: tuple[str, ...]) -> list[str]:
@@ -209,37 +217,47 @@ def test_a_set_that_only_redraws_and_the_isolated_set_stand_beside_every_combina
     assert changed
 
 
-def test_every_row_of_every_configuration_reaches_its_outcome_in_the_one_table_s_shipped_order(
-    built, folded, tmp_path
+def _walked(spec: ResolvedSpec, alone: Path, config: str, order: str, scratch: Path):
+    """The shipped-order walk (`replay-emitted`) of `config`'s own rows, built alone under `alone`, against the shipped order `order`, with the labels read as a font under `config` reads them (`combination_context_of`)."""
+    (scratch / "order.tsv").write_text(order)
+    (scratch / "context.tsv").write_text(
+        combination_context_of(spec, config, dict(head_of(alone, config)["deep_classes"]))
+    )
+    return subprocess.run(
+        [
+            str(kernel_exec.BINARY),
+            "replay-emitted",
+            str(alone / f"windows-{config}.tsv"),
+            f"--table={alone / f'settlement-{config}.tsv'}",
+            f"--order={scratch / 'order.tsv'}",
+            f"--order-rules={len(order.splitlines()) - 2}",
+            f"--context={scratch / 'context.tsv'}",
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+
+
+def test_every_row_of_every_combination_reaches_its_outcome_in_the_one_table_s_shipped_order(
+    built, alone, tmp_path
 ):
-    """The shipped-order walk (`replay-emitted`) over the configurations' own rows and the order the one table ships in, which no configuration's table had a part in. Without one of the rules the walk fails."""
-    out_dir, emission = folded
+    """The shipped-order walk over each combination's own rows, built alone, and the order the one table ships in. Without one of the rules the walk fails under some combination and not under all."""
     order = built.emission.texts["emitted_order"]
-    for config, context in emission.contexts.items():
-        walk = walked(out_dir, config, order, context, tmp_path)
-        assert walk.returncode == 0, walk.stderr
+    for config in built.combinations():
+        walk = _walked(built.spec, alone, config, order, tmp_path)
+        assert walk.returncode == 0, f"{config}: {walk.stderr}"
     lines = order.splitlines(keepends=True)
     last = max(at for at, line in enumerate(lines) if line.startswith("qsTea\t"))
     without = "".join(lines[:last] + lines[last + 1 :])
-    walks = [
-        walked(out_dir, config, without, context, tmp_path) for config, context in emission.contexts.items()
-    ]
+    walks = [_walked(built.spec, alone, config, without, tmp_path) for config in built.combinations()]
     assert {walk.returncode for walk in walks} == {0, 3}
 
 
 @pytest.mark.parametrize(
     "edit, message",
     [
-        (lambda head: head.pop("buckets"), "every-set: the table carries 0 rule buckets for"),
-        (lambda head: head.pop("fold_order"), "every-set: the table's fold order is [], and it ships alone"),
-        (
-            lambda head: head["fold_order"].insert(0, "default"),
-            "every-set: the table's fold order is ['default', 'every-set'], and it ships alone",
-        ),
-        (
-            lambda head: head["buckets"].__setitem__(0, head["buckets"][0] ^ 1),
-            "here, but the table placed it in bucket",
-        ),
         (
             lambda head: head["rules"][0].__setitem__(2, ["qsIt@ss07"]),
             "names qsIt with the sets ['ss07'] on, and qsIt has a copy for each combination of ['ss04']",
@@ -269,14 +287,8 @@ def test_every_row_of_every_configuration_reaches_its_outcome_in_the_one_table_s
 def test_a_table_that_cannot_ship_is_refused(built, tmp_path, edit, message):
     build = tmp_path / "edited"
     writer.stage(FIXTURE, build)
-    edit_head(build, every_set.TABLE, edit)
+    edit_head(build, edit)
     refused = _emission(built.spec, build).refused
     assert refused is not None
     error, said = refused
     assert error == "EmitError" and message in said
-
-
-def test_the_table_never_folds_with_the_configurations(built):
-    """The one table is no configuration's, so given among the tables of a fold it is refused."""
-    fold = fixtures.emission(built.spec, built.build, FIXTURE.configs, inputs=FIXTURE.stamp)
-    assert fold.refused is not None and "it is not a configuration" in fold.refused[1]

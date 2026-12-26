@@ -153,7 +153,7 @@ def _seed_refreshable_corpus(
     (corpus / "fonts").mkdir(parents=True, exist_ok=True)
     (corpus / "fonts" / "after.otf").write_bytes(font_bytes)
     manifest = {
-        **({"format": "ams-review-manifest/2", "mode": mode} if mode is not None else {}),
+        **({"format": "ams-review-manifest/3", "mode": mode} if mode is not None else {}),
         "generated_at": "2026-01-01T00:00:00Z",
         "repo_head": "0" * 40,
         "inputs_fingerprint": dict(inputs_fingerprint),

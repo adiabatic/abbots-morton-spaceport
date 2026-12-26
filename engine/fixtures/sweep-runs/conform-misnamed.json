@@ -2,7 +2,7 @@
   "summary": {
     "sequences": 1884,
     "shaping_runs": 15228,
-    "divergences": 3255,
+    "divergences": 1380,
     "pass": false,
     "notes": [],
     "divergence_exemplars": [
@@ -443,19 +443,13 @@
       "sequences": 1884,
       "shaping_runs": 1884,
       "divergences_by_kind": {
-        "name": 574,
-        "kern-side": 353
+        "name": 182
       },
       "first_seen": {
         "name": [
           1,
           4,
           0
-        ],
-        "kern-side": [
-          2,
-          45,
-          1
         ]
       },
       "exemplars": [
@@ -469,15 +463,6 @@
           "rank": 4
         },
         {
-          "text": "\ue670",
-          "position": 0,
-          "expected": "qsIt.sole",
-          "got": "qsIt.ss04",
-          "kind": "name",
-          "length": 1,
-          "rank": 9
-        },
-        {
           "text": " \ue652",
           "position": 1,
           "expected": "qsTea.misnamed",
@@ -485,15 +470,6 @@
           "kind": "name",
           "length": 2,
           "rank": 4
-        },
-        {
-          "text": " \ue670",
-          "position": 1,
-          "expected": "qsIt.sole",
-          "got": "qsIt.ss04",
-          "kind": "name",
-          "length": 2,
-          "rank": 9
         },
         {
           "text": "\u00b7\ue652",
@@ -505,24 +481,6 @@
           "rank": 16
         },
         {
-          "text": "\u00b7\ue670",
-          "position": 0,
-          "expected": "periodcentered.lowered",
-          "got": "periodcentered",
-          "kind": "name",
-          "length": 2,
-          "rank": 21
-        },
-        {
-          "text": "\u200c\ue670",
-          "position": 1,
-          "expected": "qsIt.sole.locked",
-          "got": "qsIt.ss04.noentry",
-          "kind": "name",
-          "length": 2,
-          "rank": 33
-        },
-        {
           "text": "\ue650\ue652",
           "position": 1,
           "expected": "qsTea.misnamed",
@@ -530,24 +488,6 @@
           "kind": "name",
           "length": 2,
           "rank": 40
-        },
-        {
-          "text": "\ue650\ue670",
-          "position": 0,
-          "expected": "qsPea.half.ex-y5",
-          "got": "qsPea.full",
-          "kind": "name",
-          "length": 2,
-          "rank": 45
-        },
-        {
-          "text": "\ue650\ue670",
-          "position": 0,
-          "expected": "a facing pair in kern-classes.json for qsPea.full | qsIt.ss04",
-          "got": "no facing pair of their sides",
-          "kind": "kern-side",
-          "length": 2,
-          "rank": 45
         },
         {
           "text": "\ue652 ",
@@ -595,49 +535,103 @@
           "rank": 52
         },
         {
-          "text": "\ue652\ue670",
-          "position": 0,
-          "expected": "qsTea.half.ex-y5",
+          "text": "\ue665\ue652",
+          "position": 1,
+          "expected": "qsTea.misnamed",
           "got": "qsTea.full",
           "kind": "name",
           "length": 2,
-          "rank": 57
+          "rank": 88
         },
         {
-          "text": "\ue652\ue670",
-          "position": 0,
-          "expected": "a facing pair in kern-classes.json for qsTea.full | qsIt.ss04",
-          "got": "no facing pair of their sides",
-          "kind": "kern-side",
-          "length": 2,
-          "rank": 57
-        },
-        {
-          "text": "\ue653\ue670",
-          "position": 0,
-          "expected": "qsDay.full.ex-y0",
-          "got": "qsDay.full",
-          "kind": "name",
-          "length": 2,
-          "rank": 69
-        },
-        {
-          "text": "\ue653\ue670",
-          "position": 0,
-          "expected": "a facing pair in kern-classes.json for qsDay.full | qsIt.ss04",
-          "got": "no facing pair of their sides",
-          "kind": "kern-side",
-          "length": 2,
-          "rank": 69
-        },
-        {
-          "text": "\ue65a\ue670",
+          "text": "\ue667\ue652",
           "position": 1,
-          "expected": "qsIt.sole",
-          "got": "qsIt.ss04",
+          "expected": "qsTea.misnamed",
+          "got": "qsTea.full",
           "kind": "name",
           "length": 2,
-          "rank": 81
+          "rank": 100
+        },
+        {
+          "text": "\ue670\ue652",
+          "position": 1,
+          "expected": "qsTea.misnamed",
+          "got": "qsTea.full",
+          "kind": "name",
+          "length": 2,
+          "rank": 112
+        },
+        {
+          "text": "  \ue652",
+          "position": 2,
+          "expected": "qsTea.misnamed",
+          "got": "qsTea.full",
+          "kind": "name",
+          "length": 3,
+          "rank": 4
+        },
+        {
+          "text": " \u00b7\ue652",
+          "position": 2,
+          "expected": "qsTea.misnamed",
+          "got": "qsTea.full",
+          "kind": "name",
+          "length": 3,
+          "rank": 16
+        },
+        {
+          "text": " \ue650\ue652",
+          "position": 2,
+          "expected": "qsTea.misnamed",
+          "got": "qsTea.full",
+          "kind": "name",
+          "length": 3,
+          "rank": 40
+        },
+        {
+          "text": " \ue652 ",
+          "position": 1,
+          "expected": "qsTea.misnamed",
+          "got": "qsTea.full",
+          "kind": "name",
+          "length": 3,
+          "rank": 48
+        },
+        {
+          "text": " \ue652\u00b7",
+          "position": 1,
+          "expected": "qsTea.misnamed",
+          "got": "qsTea.full",
+          "kind": "name",
+          "length": 3,
+          "rank": 49
+        },
+        {
+          "text": " \ue652\u200c",
+          "position": 1,
+          "expected": "qsTea.misnamed",
+          "got": "qsTea.full",
+          "kind": "name",
+          "length": 3,
+          "rank": 50
+        },
+        {
+          "text": " \ue652\ue650",
+          "position": 1,
+          "expected": "qsTea.misnamed",
+          "got": "qsTea.full",
+          "kind": "name",
+          "length": 3,
+          "rank": 51
+        },
+        {
+          "text": " \ue652\ue652",
+          "position": 1,
+          "expected": "qsTea.misnamed",
+          "got": "qsTea.full",
+          "kind": "name",
+          "length": 3,
+          "rank": 52
         }
       ],
       "notes": [],
@@ -648,19 +642,13 @@
       "sequences": 1884,
       "shaping_runs": 1884,
       "divergences_by_kind": {
-        "name": 398,
-        "kern-side": 330
+        "name": 182
       },
       "first_seen": {
         "name": [
           1,
           4,
           0
-        ],
-        "kern-side": [
-          2,
-          40,
-          1
         ]
       },
       "exemplars": [
@@ -668,7 +656,7 @@
           "text": "\ue652",
           "position": 0,
           "expected": "qsTea.misnamed",
-          "got": "qsTea.ss05",
+          "got": "qsTea.full",
           "kind": "name",
           "length": 1,
           "rank": 4
@@ -677,7 +665,7 @@
           "text": " \ue652",
           "position": 1,
           "expected": "qsTea.misnamed",
-          "got": "qsTea.ss05",
+          "got": "qsTea.full",
           "kind": "name",
           "length": 2,
           "rank": 4
@@ -686,35 +674,17 @@
           "text": "\u00b7\ue652",
           "position": 1,
           "expected": "qsTea.misnamed",
-          "got": "qsTea.ss05",
+          "got": "qsTea.full",
           "kind": "name",
           "length": 2,
           "rank": 16
         },
         {
-          "text": "\u200c\ue652",
-          "position": 1,
-          "expected": "qsTea.full.locked",
-          "got": "qsTea.ss05.noentry",
-          "kind": "name",
-          "length": 2,
-          "rank": 28
-        },
-        {
           "text": "\ue650\ue652",
           "position": 1,
           "expected": "qsTea.misnamed",
-          "got": "qsTea.ss05",
+          "got": "qsTea.full",
           "kind": "name",
-          "length": 2,
-          "rank": 40
-        },
-        {
-          "text": "\ue650\ue652",
-          "position": 0,
-          "expected": "a facing pair in kern-classes.json for qsPea.full | qsTea.ss05",
-          "got": "no facing pair of their sides",
-          "kind": "kern-side",
           "length": 2,
           "rank": 40
         },
@@ -722,7 +692,7 @@
           "text": "\ue652 ",
           "position": 0,
           "expected": "qsTea.misnamed",
-          "got": "qsTea.ss05",
+          "got": "qsTea.full",
           "kind": "name",
           "length": 2,
           "rank": 48
@@ -731,7 +701,7 @@
           "text": "\ue652\u00b7",
           "position": 0,
           "expected": "qsTea.misnamed",
-          "got": "qsTea.ss05",
+          "got": "qsTea.full",
           "kind": "name",
           "length": 2,
           "rank": 49
@@ -740,7 +710,7 @@
           "text": "\ue652\u200c",
           "position": 0,
           "expected": "qsTea.misnamed",
-          "got": "qsTea.ss05",
+          "got": "qsTea.full",
           "kind": "name",
           "length": 2,
           "rank": 50
@@ -749,17 +719,8 @@
           "text": "\ue652\ue650",
           "position": 0,
           "expected": "qsTea.misnamed",
-          "got": "qsTea.ss05",
+          "got": "qsTea.full",
           "kind": "name",
-          "length": 2,
-          "rank": 51
-        },
-        {
-          "text": "\ue652\ue650",
-          "position": 0,
-          "expected": "a facing pair in kern-classes.json for qsTea.ss05 | qsPea.full",
-          "got": "no facing pair of their sides",
-          "kind": "kern-side",
           "length": 2,
           "rank": 51
         },
@@ -767,82 +728,109 @@
           "text": "\ue652\ue652",
           "position": 0,
           "expected": "qsTea.misnamed",
-          "got": "qsTea.ss05",
+          "got": "qsTea.full",
           "kind": "name",
           "length": 2,
           "rank": 52
         },
         {
-          "text": "\ue652\ue652",
-          "position": 0,
-          "expected": "a facing pair in kern-classes.json for qsTea.ss05 | qsTea.ss05",
-          "got": "no facing pair of their sides",
-          "kind": "kern-side",
+          "text": "\ue665\ue652",
+          "position": 1,
+          "expected": "qsTea.misnamed",
+          "got": "qsTea.full",
+          "kind": "name",
           "length": 2,
+          "rank": 88
+        },
+        {
+          "text": "\ue667\ue652",
+          "position": 1,
+          "expected": "qsTea.misnamed",
+          "got": "qsTea.full",
+          "kind": "name",
+          "length": 2,
+          "rank": 100
+        },
+        {
+          "text": "\ue670\ue652",
+          "position": 1,
+          "expected": "qsTea.misnamed",
+          "got": "qsTea.full",
+          "kind": "name",
+          "length": 2,
+          "rank": 112
+        },
+        {
+          "text": "  \ue652",
+          "position": 2,
+          "expected": "qsTea.misnamed",
+          "got": "qsTea.full",
+          "kind": "name",
+          "length": 3,
+          "rank": 4
+        },
+        {
+          "text": " \u00b7\ue652",
+          "position": 2,
+          "expected": "qsTea.misnamed",
+          "got": "qsTea.full",
+          "kind": "name",
+          "length": 3,
+          "rank": 16
+        },
+        {
+          "text": " \ue650\ue652",
+          "position": 2,
+          "expected": "qsTea.misnamed",
+          "got": "qsTea.full",
+          "kind": "name",
+          "length": 3,
+          "rank": 40
+        },
+        {
+          "text": " \ue652 ",
+          "position": 1,
+          "expected": "qsTea.misnamed",
+          "got": "qsTea.full",
+          "kind": "name",
+          "length": 3,
+          "rank": 48
+        },
+        {
+          "text": " \ue652\u00b7",
+          "position": 1,
+          "expected": "qsTea.misnamed",
+          "got": "qsTea.full",
+          "kind": "name",
+          "length": 3,
+          "rank": 49
+        },
+        {
+          "text": " \ue652\u200c",
+          "position": 1,
+          "expected": "qsTea.misnamed",
+          "got": "qsTea.full",
+          "kind": "name",
+          "length": 3,
+          "rank": 50
+        },
+        {
+          "text": " \ue652\ue650",
+          "position": 1,
+          "expected": "qsTea.misnamed",
+          "got": "qsTea.full",
+          "kind": "name",
+          "length": 3,
+          "rank": 51
+        },
+        {
+          "text": " \ue652\ue652",
+          "position": 1,
+          "expected": "qsTea.misnamed",
+          "got": "qsTea.full",
+          "kind": "name",
+          "length": 3,
           "rank": 52
-        },
-        {
-          "text": "\ue652\ue653",
-          "position": 0,
-          "expected": "qsTea.full.ex-y0",
-          "got": "qsTea.ss05",
-          "kind": "name",
-          "length": 2,
-          "rank": 53
-        },
-        {
-          "text": "\ue652\ue653",
-          "position": 0,
-          "expected": "a facing pair in kern-classes.json for qsTea.ss05 | qsDay.full",
-          "got": "no facing pair of their sides",
-          "kind": "kern-side",
-          "length": 2,
-          "rank": 53
-        },
-        {
-          "text": "\ue652\ue65a",
-          "position": 0,
-          "expected": "qsTea.full.ex-y0",
-          "got": "qsTea.ss05",
-          "kind": "name",
-          "length": 2,
-          "rank": 54
-        },
-        {
-          "text": "\ue652\ue65a",
-          "position": 0,
-          "expected": "a facing pair in kern-classes.json for qsTea.ss05 | qsSee.normal",
-          "got": "no facing pair of their sides",
-          "kind": "kern-side",
-          "length": 2,
-          "rank": 54
-        },
-        {
-          "text": "\ue652\ue665",
-          "position": 0,
-          "expected": "qsTea.full.ex-y0",
-          "got": "qsTea.ss05",
-          "kind": "name",
-          "length": 2,
-          "rank": 55
-        },
-        {
-          "text": "\ue652\ue665",
-          "position": 0,
-          "expected": "a facing pair in kern-classes.json for qsTea.ss05 | qsMay.loop",
-          "got": "no facing pair of their sides",
-          "kind": "kern-side",
-          "length": 2,
-          "rank": 55
-        },
-        {
-          "text": "\ue652\ue667",
-          "position": 0,
-          "expected": "qsTea.full.ex-y0",
-          "got": "qsTea.ss05",
-          "kind": "name",
-          "length": 2,
-          "rank": 56
         }
       ],
       "notes": [],
@@ -853,19 +841,13 @@
       "sequences": 1884,
       "shaping_runs": 1884,
       "divergences_by_kind": {
-        "name": 398,
-        "kern-side": 330
+        "name": 144
       },
       "first_seen": {
         "name": [
           1,
           4,
           0
-        ],
-        "kern-side": [
-          2,
-          40,
-          1
         ]
       },
       "exemplars": [
@@ -873,7 +855,7 @@
           "text": "\ue652",
           "position": 0,
           "expected": "qsTea.misnamed",
-          "got": "qsTea.ss03_ss05",
+          "got": "qsTea.full",
           "kind": "name",
           "length": 1,
           "rank": 4
@@ -882,7 +864,7 @@
           "text": " \ue652",
           "position": 1,
           "expected": "qsTea.misnamed",
-          "got": "qsTea.ss03_ss05",
+          "got": "qsTea.full",
           "kind": "name",
           "length": 2,
           "rank": 4
@@ -891,35 +873,17 @@
           "text": "\u00b7\ue652",
           "position": 1,
           "expected": "qsTea.misnamed",
-          "got": "qsTea.ss03_ss05",
+          "got": "qsTea.full",
           "kind": "name",
           "length": 2,
           "rank": 16
         },
         {
-          "text": "\u200c\ue652",
-          "position": 1,
-          "expected": "qsTea.full.locked",
-          "got": "qsTea.ss03_ss05.noentry",
-          "kind": "name",
-          "length": 2,
-          "rank": 28
-        },
-        {
           "text": "\ue650\ue652",
           "position": 1,
           "expected": "qsTea.misnamed",
-          "got": "qsTea.ss03_ss05",
+          "got": "qsTea.full",
           "kind": "name",
-          "length": 2,
-          "rank": 40
-        },
-        {
-          "text": "\ue650\ue652",
-          "position": 0,
-          "expected": "a facing pair in kern-classes.json for qsPea.full | qsTea.ss03_ss05",
-          "got": "no facing pair of their sides",
-          "kind": "kern-side",
           "length": 2,
           "rank": 40
         },
@@ -927,7 +891,7 @@
           "text": "\ue652 ",
           "position": 0,
           "expected": "qsTea.misnamed",
-          "got": "qsTea.ss03_ss05",
+          "got": "qsTea.full",
           "kind": "name",
           "length": 2,
           "rank": 48
@@ -936,7 +900,7 @@
           "text": "\ue652\u00b7",
           "position": 0,
           "expected": "qsTea.misnamed",
-          "got": "qsTea.ss03_ss05",
+          "got": "qsTea.full",
           "kind": "name",
           "length": 2,
           "rank": 49
@@ -945,7 +909,7 @@
           "text": "\ue652\u200c",
           "position": 0,
           "expected": "qsTea.misnamed",
-          "got": "qsTea.ss03_ss05",
+          "got": "qsTea.full",
           "kind": "name",
           "length": 2,
           "rank": 50
@@ -954,17 +918,8 @@
           "text": "\ue652\ue650",
           "position": 0,
           "expected": "qsTea.misnamed",
-          "got": "qsTea.ss03_ss05",
+          "got": "qsTea.full",
           "kind": "name",
-          "length": 2,
-          "rank": 51
-        },
-        {
-          "text": "\ue652\ue650",
-          "position": 0,
-          "expected": "a facing pair in kern-classes.json for qsTea.ss03_ss05 | qsPea.full",
-          "got": "no facing pair of their sides",
-          "kind": "kern-side",
           "length": 2,
           "rank": 51
         },
@@ -972,82 +927,109 @@
           "text": "\ue652\ue652",
           "position": 0,
           "expected": "qsTea.misnamed",
-          "got": "qsTea.ss03_ss05",
+          "got": "qsTea.full",
           "kind": "name",
           "length": 2,
           "rank": 52
         },
         {
-          "text": "\ue652\ue652",
-          "position": 0,
-          "expected": "a facing pair in kern-classes.json for qsTea.ss03_ss05 | qsTea.ss03_ss05",
-          "got": "no facing pair of their sides",
-          "kind": "kern-side",
+          "text": "\ue670\ue652",
+          "position": 1,
+          "expected": "qsTea.misnamed",
+          "got": "qsTea.full",
+          "kind": "name",
           "length": 2,
+          "rank": 112
+        },
+        {
+          "text": "  \ue652",
+          "position": 2,
+          "expected": "qsTea.misnamed",
+          "got": "qsTea.full",
+          "kind": "name",
+          "length": 3,
+          "rank": 4
+        },
+        {
+          "text": " \u00b7\ue652",
+          "position": 2,
+          "expected": "qsTea.misnamed",
+          "got": "qsTea.full",
+          "kind": "name",
+          "length": 3,
+          "rank": 16
+        },
+        {
+          "text": " \ue650\ue652",
+          "position": 2,
+          "expected": "qsTea.misnamed",
+          "got": "qsTea.full",
+          "kind": "name",
+          "length": 3,
+          "rank": 40
+        },
+        {
+          "text": " \ue652 ",
+          "position": 1,
+          "expected": "qsTea.misnamed",
+          "got": "qsTea.full",
+          "kind": "name",
+          "length": 3,
+          "rank": 48
+        },
+        {
+          "text": " \ue652\u00b7",
+          "position": 1,
+          "expected": "qsTea.misnamed",
+          "got": "qsTea.full",
+          "kind": "name",
+          "length": 3,
+          "rank": 49
+        },
+        {
+          "text": " \ue652\u200c",
+          "position": 1,
+          "expected": "qsTea.misnamed",
+          "got": "qsTea.full",
+          "kind": "name",
+          "length": 3,
+          "rank": 50
+        },
+        {
+          "text": " \ue652\ue650",
+          "position": 1,
+          "expected": "qsTea.misnamed",
+          "got": "qsTea.full",
+          "kind": "name",
+          "length": 3,
+          "rank": 51
+        },
+        {
+          "text": " \ue652\ue652",
+          "position": 1,
+          "expected": "qsTea.misnamed",
+          "got": "qsTea.full",
+          "kind": "name",
+          "length": 3,
           "rank": 52
         },
         {
-          "text": "\ue652\ue653",
-          "position": 0,
-          "expected": "qsTea.full.ex-y0",
-          "got": "qsTea.ss03_ss05",
+          "text": " \ue670\ue652",
+          "position": 2,
+          "expected": "qsTea.misnamed",
+          "got": "qsTea.full",
           "kind": "name",
-          "length": 2,
-          "rank": 53
+          "length": 3,
+          "rank": 112
         },
         {
-          "text": "\ue652\ue653",
-          "position": 0,
-          "expected": "a facing pair in kern-classes.json for qsTea.ss03_ss05 | qsDay.full",
-          "got": "no facing pair of their sides",
-          "kind": "kern-side",
-          "length": 2,
-          "rank": 53
-        },
-        {
-          "text": "\ue652\ue65a",
-          "position": 0,
-          "expected": "qsTea.full.ex-y0",
-          "got": "qsTea.ss03_ss05",
+          "text": "\u00b7 \ue652",
+          "position": 2,
+          "expected": "qsTea.misnamed",
+          "got": "qsTea.full",
           "kind": "name",
-          "length": 2,
-          "rank": 54
-        },
-        {
-          "text": "\ue652\ue65a",
-          "position": 0,
-          "expected": "a facing pair in kern-classes.json for qsTea.ss03_ss05 | qsSee.normal",
-          "got": "no facing pair of their sides",
-          "kind": "kern-side",
-          "length": 2,
-          "rank": 54
-        },
-        {
-          "text": "\ue652\ue665",
-          "position": 0,
-          "expected": "qsTea.full.ex-y0",
-          "got": "qsTea.ss03_ss05",
-          "kind": "name",
-          "length": 2,
-          "rank": 55
-        },
-        {
-          "text": "\ue652\ue665",
-          "position": 0,
-          "expected": "a facing pair in kern-classes.json for qsTea.ss03_ss05 | qsMay.loop",
-          "got": "no facing pair of their sides",
-          "kind": "kern-side",
-          "length": 2,
-          "rank": 55
-        },
-        {
-          "text": "\ue652\ue667",
-          "position": 0,
-          "expected": "qsTea.full.ex-y0",
-          "got": "qsTea.ss03_ss05",
-          "kind": "name",
-          "length": 2,
-          "rank": 56
+          "length": 3,
+          "rank": 148
         }
       ],
       "notes": [],
@@ -1662,5 +1644,5 @@
     }
   ],
   "targeted": null,
-  "summary_file": "{\n  \"font\": \"<font>\",\n  \"sequences\": 1884,\n  \"shaping_runs\": 15228,\n  \"divergences\": 3255,\n  \"divergences_by_kind\": {\n    \"name\": 2242,\n    \"kern-side\": 1013\n  },\n  \"pass\": false,\n  \"notes\": []\n}\n"
+  "summary_file": "{\n  \"font\": \"<font>\",\n  \"sequences\": 1884,\n  \"shaping_runs\": 15228,\n  \"divergences\": 1380,\n  \"divergences_by_kind\": {\n    \"name\": 1380\n  },\n  \"pass\": false,\n  \"notes\": []\n}\n"
 }

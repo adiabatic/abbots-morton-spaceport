@@ -1,6 +1,6 @@
 """Tests of `ams-build after-tables` through its command line: arguments, a request and the run's streams in; exit status, stdout, stderr and files out.
 
-The inputs are the small build of `engine/build-blood/fixtures/mini-build/`: a spec, its two tables, a glyph file of two letters, the metadata, a glyph-name map and a Manual page. `mini-build-golden/` beside it holds what a run over it writes and says, with the paths, the seconds and the peaks masked.
+The inputs are the small build of `engine/build-blood/fixtures/mini-build/`: a spec, its one table (`every-set`), a glyph file of two letters, the metadata, a glyph-name map and a Manual page. `mini-build-golden/` beside it holds what a run over it writes and says, with the paths, the seconds and the peaks masked.
 
 Which files a run may write, and what a refusal leaves, are most of what is here: a request can name one file twice through a spelling, a link, a descriptor or a staging name, and nothing may be lost by it. `engine/test_after_tables_exec.py` tests the caller's side.
 """
@@ -273,7 +273,7 @@ def test_a_run_writes_what_its_parts_write_in_processes_of_their_own(build, pyte
     (build.out / LEFTOVER).write_text("{}\n")
     done = build.run("--timings")
     answer = _answer(done)
-    assert answer["format"] == "ams-after-tables/1"
+    assert answer["format"] == "ams-after-tables/2"
     assert _phases(answer) == [
         "glyph_chain",
         "font_intent",
@@ -284,8 +284,7 @@ def test_a_run_writes_what_its_parts_write_in_processes_of_their_own(build, pyte
     summary = (build.out / "pipeline_summary.json").read_text()
     assert json.loads(summary) == answer["summary"]
     assert list(answer["summary"]) == [
-        "configs",
-        "rules_per_config",
+        "rules",
         "settled_cell_glyphs",
         "total_glyphs",
         "gsub_rule_count",
@@ -322,15 +321,15 @@ def test_a_run_writes_what_its_parts_write_in_processes_of_their_own(build, pyte
     directory, chained, read_back = _alone(build)
     for name in CHAIN | {"kern.tsv", "kern-classes.json", "Senior.glyph-facts.json"}:
         assert (build.out / name).read_bytes() == (directory / name).read_bytes(), name
-    contexts = chained["emission"]["contexts"]
+    context = chained["emission"]["context"]
     order = (directory / "emitted-order.tsv").read_text()
     line = {
         "format": "ams-shipped-order/1",
         "order": len(order.encode()),
-        "contexts": [[config, len(text.encode())] for config, text in contexts.items()],
+        "contexts": [["every-set", len(context.encode())]],
     }
     head = json.dumps(line, separators=(",", ":")) + "\n"
-    assert (build.out / ORDER).read_text() == head + order + "".join(contexts.values())
+    assert (build.out / ORDER).read_text() == head + order + context
     assert (read_back["summary"], read_back["coverage"]) == (read_back_summary, None)
     assert answer["summary"] == chained["summary"] | {
         "gsub_rule_count": chained["emission"]["gsub_rule_count"],
@@ -365,7 +364,7 @@ def test_a_second_run_keeps_and_counts_what_the_first_wrote(build):
 
 def test_a_run_with_no_order_and_no_inventory_writes_neither(build):
     build.request |= {"ship": None, "inventory": None, "commit": None}
-    build.request["chain"]["emit"] |= {"answered": ["plan"], "contexts": False}
+    build.request["chain"]["emit"] |= {"answered": ["plan"], "context": False}
     done = build.run("--timings")
     assert _phases(_answer(done)) == ["glyph_chain", "font_intent", "readback"]
     assert build.files() == WRITTEN - {ORDER, INVENTORY}
@@ -519,7 +518,7 @@ def test_a_refused_kern_stage_writes_nothing_and_shows_the_stages_before_it(buil
     ]
 
     build.set_kern()
-    joins = build.input / "joins-default.tsv"
+    joins = build.input / "joins-every-set.tsv"
     rows = [line.split("\t") for line in joins.read_text().splitlines()]
     next(row for row in rows[2:] if row[2] != "break")[2] = "break"
     joins.write_text("".join("\t".join(row) + "\n" for row in rows))
@@ -665,8 +664,8 @@ def test_an_output_reached_through_a_linked_directory_is_refused(build):
         ),
         (
             "kern_tsv",
-            "joins-ss03.tsv",
-            "outputs.kern_tsv names a file the run reads, chain.tables[1].joins: <scratch>/in/joins-ss03.tsv and <scratch>/in/joins-ss03.tsv are one file",
+            "joins-every-set.tsv",
+            "outputs.kern_tsv names a file the run reads, chain.table.joins: <scratch>/in/joins-every-set.tsv and <scratch>/in/joins-every-set.tsv are one file",
         ),
         (
             "glyph_facts",
@@ -1031,7 +1030,7 @@ def _no_compile(request: dict[str, Any]) -> None:
     del request["chain"]["compile"]
 
 
-SHIPPING = "chain.emit answers the shipped order and its contexts exactly when `ship` names where they go"
+SHIPPING = "chain.emit answers the shipped order and its context exactly when `ship` names where they go"
 
 
 @pytest.mark.parametrize(
@@ -1039,7 +1038,7 @@ SHIPPING = "chain.emit answers the shipped order and its contexts exactly when `
     [
         (
             lambda request: request.update(format="ams-after-tables-request/0"),
-            'not an ams-after-tables-request/1 request: its format is "ams-after-tables-request/0"',
+            'not an ams-after-tables-request/2 request: its format is "ams-after-tables-request/0"',
         ),
         (lambda request: request.update(extra=None), "the request holds the fields"),
         (lambda request: request["chain"].update(inputs=""), "chain: inputs is empty"),
@@ -1054,7 +1053,7 @@ SHIPPING = "chain.emit answers the shipped order and its contexts exactly when `
             "chain.emit.answered does not list plan",
         ),
         (lambda request: request.update(ship=None), SHIPPING),
-        (lambda request: request["chain"]["emit"].update(contexts=False), SHIPPING),
+        (lambda request: request["chain"]["emit"].update(context=False), SHIPPING),
         (
             lambda request: request["chain"]["compile"]["outputs"].update(bold=None),
             "chain.compile.outputs.bold is null",

@@ -1,6 +1,6 @@
 """Tests for the units of the table-diff corpus, which the sweep binary builds (`ams-sweep review-corpus`, `engine/sweep-blood/review_units.blood`), through `build.build_table_diff`: the units an edit's visible changes make, folded across configurations and left neighbors and merged where they show one text, with their clusters, groups, pair bands and ids, the quiet and provenance units, a join row no text holds, the glyph and kern units, the zero-unit corpus of an empty diff and of a machine with no snapshot. A build whose corpus breaks the contract fails (`engine/sweep-blood/review_check.blood`), so each corpus built here holds it. The sweep package's own tests hold the parts these units are made of: the merge, the fold, the identity, the substitutions and the ink comparison.
 
-Every corpus here is built from real builds of the pipeline's mini fixture spec (`kernable_spec`): its tables and windows heads from `table_build_exec.build_tables`, and its font compiled from what the build binary emits for them (`fixtures.emission`), without the kern lookup. The edit removes ·Tea's x-height entry extension, so ·Day+Utter ~x~ ·Tea loses a pixel under every configuration whose ·Tea is half there, which is every settled configuration but those with ss03 on. The rows a synthetic test edits are copies of the unedited build's, which keep their windows heads.
+Every corpus here is built from real builds of the pipeline's mini fixture spec (`kernable_spec`): its table and windows head from `table_build_exec.build_tables`, and its font compiled from what the build binary emits for them (`fixtures.emission`), without the kern lookup. The edit removes ·Tea's x-height entry extension, so ·Day+Utter ~x~ ·Tea loses a pixel under every configuration whose ·Tea is half there, which is every settled configuration but those with ss03 on. The rows a synthetic test edits are copies of the unedited build's, which keep their windows heads.
 """
 
 import dataclasses
@@ -14,6 +14,7 @@ from typing import Any
 import pytest
 
 from engine.pipeline import compile_exec, conform, fixtures, table_build_exec
+from engine.pipeline import table as table_module
 from engine.review import build, snapshot, sweep_record, unit_ids
 from engine.review.enrich import LETTERS
 from engine.test_glyph_chain_exec import kernable_spec
@@ -41,18 +42,29 @@ def _mini_build(
     beside=(),
     midword=(),
     fea: Callable[[list[str]], list[Any]] = lambda names: [],
-    ships: str | None = None,
 ) -> Path:
-    """Build `spec`'s tables and windows heads into `out` and compile its font there, with the glyph records of `beside` after the letters' own, the `midword` glyphs keeping the namer dot's height after them, and the feature statements `fea` gives for the font's glyph names after the runes' own, and an empty kern table beside it. The font's rules are the fold of the configurations' tables, or with `ships` that table's."""
+    """Build `spec`'s table and windows head into `out` and compile its font there, with the glyph records of `beside` after the letters' own, the `midword` glyphs keeping the namer dot's height after them, and the feature statements `fea` gives for the font's glyph names after the runes' own, and an empty kern table beside it."""
     out.mkdir(parents=True, exist_ok=True)
     table_build_exec.build_tables(spec, out, inputs=inputs)
-    tables = conform.SETTLEMENT_CONFIGS if ships is None else (*conform.SETTLEMENT_CONFIGS, ships)
-    emission = fixtures.emission(spec, out, tables, inputs=inputs, midword=midword, ships=ships)
+    emission = fixtures.emission(spec, out, inputs=inputs, midword=midword)
     glyphs = {**emission.glyphs, **{record.name: record for record in beside}}
     names = sorted({record.name for record in glyphs.values()})
     compile_exec.build_font(glyphs, emission.code(kern=False) + fea(names), out / "Senior-Regular.otf")
     (out / "kern.tsv").write_text("# kern table\n", encoding="utf-8")
     return out
+
+
+def _append_join(build_dir: Path, row: str, configs) -> None:
+    """Append the join row `row`, its four columns tab-separated, to the join table under `build_dir`, reached under each configuration of `configs`: its `under` mask holds the bit of each one's combination, numbered in the order of the sets the table's first line names."""
+    path = table_module.joins_path(build_dir)
+    first = path.read_text(encoding="utf-8").split("\n", 1)[0]
+    sets = [one for one in first.split(", sets ", 1)[1].split(",") if one]
+    mask = 0
+    for config in configs:
+        on = () if config == "default" else config.split("+")
+        mask |= 1 << sum(1 << sets.index(one) for one in on)
+    with open(path, "a", encoding="utf-8") as handle:
+        handle.write(f"{row}\t{mask:x}\n")
 
 
 @pytest.fixture(scope="module")
@@ -94,7 +106,7 @@ def _junction_unit(shards):
 
 def test_the_manifest_names_its_configurations_its_baseline_and_its_classes(corpus):
     _out, manifest, _shards = corpus
-    assert manifest["configs"] == list(snapshot.SETTLED_CONFIGS)
+    assert manifest["configs"] == list(conform.SETTLEMENT_CONFIGS)
     assert manifest["baseline"]["present"] is True and manifest["baseline"]["digest"]
     assert [meta["id"] for meta in manifest["classes"]] == ["joins", "provenance-only"]
 
@@ -119,14 +131,14 @@ def test_the_edited_junction_is_one_unit_for_its_join_rows_and_its_cell_change(c
 
 
 def test_a_cell_change_folds_its_left_neighbors_into_one_change_they_are_evidence_of(corpus):
-    """·Tea settles to the same new cell after every ·Day+Utter cell that reaches it at the x-height, so there is one cell change, which names the left glyphs it was seen after in its explain."""
+    """·Tea settles to the same new cell after the ·Day+Utter cell its rule's certificate, `·Day·Utter·Tea`, reaches it from at the x-height, so there is one cell change, which names the left glyph it was seen after in its explain."""
     _out, _manifest, shards = corpus
     carrying = [unit for unit in _units(shards) if "settlement qsTea:" in unit["row_key"]]
     assert carrying == [_junction_unit(shards)]
     explain = carrying[0]["explain"]
     seen = next(line for line in explain.splitlines() if line.startswith("  seen after: "))
     lefts = seen.removeprefix("  seen after: ").split(", ")
-    assert lefts == ["qsDay_qsUtter.full.en-y5.ex-y5", "qsDay_qsUtter.full.ex-y5"]
+    assert lefts == ["qsDay_qsUtter.full.ex-y5"]
 
 
 def test_units_that_show_the_same_pixels_share_a_cluster(corpus):
@@ -142,7 +154,7 @@ def test_every_join_row_of_the_edit_finds_a_text_and_twins_merge(corpus):
     """The rows the bounded search alone cannot reach, a ligature's left cell before another letter, take the prefix that settles the left cell followed by the right letter. Each removed row and its added twin show one text, so each pair is one unit."""
     _out, manifest, shards = corpus
     assert all(unit["codepoints"] for unit in shards["joins"])
-    assert manifest["table_rows"]["default"]["joins"] == {"added": 28, "removed": 28}
+    assert manifest["table_rows"][table_module.TABLE]["joins"] == {"added": 28, "removed": 28}
     assert manifest["classes"][0]["unit_count"] == 28
     assert all({"added", "removed"} <= set(unit["kinds"]) for unit in shards["joins"])
 
@@ -196,7 +208,7 @@ def test_rows_that_change_with_nothing_visible_are_a_machine_approved_quiet_unit
     """A rule whose joint flag flips settles the same cells, so no candidate text draws differently: the letter's unit is machine-approved over a text that draws alike."""
     accepted, _edited, taken = builds
     new = _copy(accepted, tmp_path / "new")
-    path = new / "settlement-default.tsv"
+    path = new / f"settlement-{table_module.TABLE}.tsv"
     lines = path.read_text(encoding="utf-8").splitlines()
     index = next(number for number, line in enumerate(lines) if line.startswith("qsMay\t"))
     fields = lines[index].split("\t")
@@ -208,7 +220,7 @@ def test_rows_that_change_with_nothing_visible_are_a_machine_approved_quiet_unit
     (meta,) = manifest["classes"]
     assert (meta["id"], meta["unit_count"], meta["machine_approved_count"]) == ("settlement", 1, 1)
     (unit,) = json.loads((out / meta["shards"][0]).read_text(encoding="utf-8"))
-    assert unit["configs"] == ["default"] and unit["kinds"] == ["changed"]
+    assert unit["configs"] == list(conform.SETTLEMENT_CONFIGS) and unit["kinds"] == ["changed"]
     assert unit["ink_identical"] is True and unit["cluster"] is None
     assert "no candidate text shows it settled differently" in unit["summary"]
     assert manifest["human_unit_ids"] == []
@@ -217,8 +229,7 @@ def test_rows_that_change_with_nothing_visible_are_a_machine_approved_quiet_unit
 def test_a_join_row_no_text_holds_is_a_unit_shown_by_its_notation(builds, tmp_path):
     accepted, _edited, taken = builds
     new = _copy(accepted, tmp_path / "new")
-    with open(new / "joins-ss04.tsv", "a", encoding="utf-8") as handle:
-        handle.write("qsTea.full\tqsMay.loop.en-y9\tx-height\t0\n")
+    _append_join(new, "qsTea.full\tqsMay.loop.en-y9\tx-height\t0", ["ss04"])
     out = tmp_path / "out"
     manifest = build.build_table_diff(out, taken.directory, new, spec=kernable_spec())
     (unit,) = json.loads((out / manifest["classes"][0]["shards"][0]).read_text(encoding="utf-8"))
@@ -355,7 +366,7 @@ def test_a_moved_kern_value_is_a_unit_drawn_with_kerning_on_that_takes_no_verdic
     """A kern edit leaves the tables and every glyph as they were and moves a row of `kern.tsv`: one unit in `kerning`, drawn with kerning on over the kerning inventory's witness of the pair, outside the triage index."""
     accepted, _edited, taken = builds
     new = _copy(accepted, tmp_path / "new")
-    every = ",".join(snapshot.SETTLED_CONFIGS)
+    every = ",".join(conform.SETTLEMENT_CONFIGS)
     (new / "kern.tsv").write_text(
         _kern_table(
             [("qsTea", "qsTea", "qsMay", "qsMay[loop]", -1, "glyph_data/runes/qsTea.yaml:kern[0]", every, "")]

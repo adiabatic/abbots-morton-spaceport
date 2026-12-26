@@ -45,9 +45,9 @@ def test_the_float_reprs_are_what_their_writer_writes(tmp_path, monkeypatch):
     assert (tmp_path / "reprs.txt").read_bytes() == held
 
 
-@pytest.mark.parametrize("name", ["letters", "narrowed", "every-set"])
+@pytest.mark.parametrize("name", [fixture.name for fixture in make_emit_fixtures.FIXTURES])
 def test_the_emission_tables_are_what_their_writer_writes(name, tmp_path):
-    """The heads and join tables the kernel builds from each fixture's checked-in dump, and `letters`' extras. The dumps and the other extras are left out, as the writer's module docstring says."""
+    """The head and join table the build binary builds from each fixture's checked-in dump, and `letters`' extras. The dumps and the other extras are left out, as the writer's module docstring says."""
     fixture = next(fixture for fixture in make_emit_fixtures.FIXTURES if fixture.name == name)
     tables = tmp_path / "tables"
     tables.mkdir()
@@ -57,10 +57,7 @@ def test_the_emission_tables_are_what_their_writer_writes(name, tmp_path):
         (tables / "extras.json").write_text(make_emit_fixtures.letters_extras())
     else:
         del held["spec.json"], held["extras.json"]
-    if name == "every-set":
-        make_emit_fixtures.every_set_table(moved, tmp_path)
-    else:
-        make_emit_fixtures.build_tables(moved, tmp_path)
+    make_emit_fixtures.build_tables(moved, tmp_path)
     assert _files(tables) == held
 
 

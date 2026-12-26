@@ -10,7 +10,7 @@ priv const SLEEPER: str = "echo $$$$ >> \"$${0%/*}/pids\"\nexec sleep 60\n"
 priv fn write_run(directory: str, body: str, jobs: u64) -> str needs { std.sys.Host, Posix } fails { SweepError } {
     write_script("$directory/unit", "#!/bin/sh\n$body")?
     write_script("$directory/facts.json", "{\"format\": \"ams-sweep-facts/2\", \"alphabet\": [97, 98]}")?
-    "{\"format\": \"ams-sweep-run-request/2\", \"driver\": \"conform\", \"spec\": \"unread.json\", \"facts\": \"$directory/facts.json\", \"font\": \"f.otf\", \"summary\": \"$directory/summary.json\", \"jobs\": $jobs, \"memo_windows\": null, \"report_seconds\": null, \"relink_lock\": \"$directory/relink.lock\", \"unit_program\": \"$directory/unit\", \"configs\": ${configs_text("")}, \"overlay_max_length\": 1, \"cosmetic_max_length\": 1, \"combined_max_length\": 5, \"texts\": ${exhaustive_text(1, "")}}"
+    "{\"format\": \"ams-sweep-run-request/3\", \"driver\": \"conform\", \"spec\": \"unread.json\", \"facts\": \"$directory/facts.json\", \"font\": \"f.otf\", \"summary\": \"$directory/summary.json\", \"jobs\": $jobs, \"memo_windows\": null, \"report_seconds\": null, \"relink_lock\": \"$directory/relink.lock\", \"unit_program\": \"$directory/unit\", \"configs\": ${configs_text("")}, \"overlay_max_length\": 1, \"cosmetic_max_length\": 1, \"combined_max_length\": 5, \"texts\": ${exhaustive_text(1, "")}}"
 }
 
 /// Whether a file is there.
@@ -294,7 +294,7 @@ test "a request that does not read yields to a lifeline that has closed, in a ru
         let scratch = std.r#test.TempDir.with_prefix("ams-sweep-run")?
         defer scratch.close()?
         let short = "${scratch.path()}/short.json"
-        replace_bytes(short, "$short.new", false, b"{\"format\": \"ams-sweep-run-request/2\", ")?
+        replace_bytes(short, "$short.new", false, b"{\"format\": \"ams-sweep-run-request/3\", ")?
         for path in [short, "${scratch.path()}/none.json"] {
             for plan in [false, true] {
                 let command = RunCommand { request: path.clone(), lifeline: .None, plan }
@@ -516,7 +516,14 @@ test "a configuration whose units shape fewer or more texts than it has fails th
         // A targeted unit is given its texts, and a stand-in answers one fewer than it is given.
         lay_case("sweep-runs", at)?
         write_script("$at/listed", "#!/bin/sh\nconfig=default\nfor a; do case \"$$a\" in --config=*) config=\"$${a#--config=}\";; esac; done\nn=$$(wc -l | tr -d ' ')\n[ \"$$config\" != ss03 ] || n=$$((n - 1))\nprintf '{\"config\":\"%s\",\"sequences\":%s,\"shaping_runs\":%s,\"divergences_by_kind\":{},\"first_seen\":{},\"exemplars\":[],\"modes\":[]}' \"$$config\" \"$$n\" \"$$n\"\n")?
-        let targeted = triggered.replace("unread.json", "$at/spec.json").replace("$at/unit", "$at/listed").replace(exhaustive_text(1, "\"ss03\": [[98]]"), "{\"kind\": \"targeted\", \"build\": \"$at/heads\", \"unit_texts\": 60}")
+        // The targeted mode sweeps every combination of the sets that the table's letters have.
+        let ss07 = config_text("ss07", "settlement", "\"ss07\"", "\"ss07\"")
+        let every: Vec<str> = []
+        for name in ["ss02+ss03", "ss02+ss04", "ss02+ss05", "ss03+ss04", "ss04+ss05", "ss02+ss03+ss04", "ss02+ss03+ss05", "ss02+ss04+ss05", "ss03+ss04+ss05", "ss02+ss03+ss04+ss05"] {
+            let quoted = "\"${name.replace("+", "\", \"")}\""
+            every.push(config_text(name, "combined", quoted, quoted))
+        }
+        let targeted = triggered.replace(configs_text(""), configs_text(", ${std.text.join(every, ", ")}")).replace(ss07, "$ss07, ${config_text("ss02", "settlement", "\"ss02\"", "\"ss02\"")}").replace("unread.json", "$at/spec.json").replace("$at/unit", "$at/listed").replace(exhaustive_text(1, "\"ss03\": [[98]]"), "{\"kind\": \"targeted\", \"build\": \"$at/heads\", \"unit_texts\": 60}")
         let told = ending_of(targeted, .None)?
         assert told.starts_with("deep sweep[ss03]: its targeted units shaped ") && told.ends_with(" planned for it")
         assert !is_there("$at/summary.json")

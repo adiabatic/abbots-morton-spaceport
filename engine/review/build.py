@@ -263,7 +263,7 @@ def main(argv: list[str] | None = None) -> None:
         dest="new_dir",
         type=Path,
         default=BUILD_OUT,
-        help="the build to compare, whose tables, windows heads and Senior-Regular.otf it reads",
+        help="the build to compare, whose table, windows head and Senior-Regular.otf it reads",
     )
     parser.add_argument(
         "--scan-threads",

@@ -1,8 +1,8 @@
 // Tests of the kern request's reader and writer.
 namespace ams_kernel
 
-/// A request with a record of every key, a kern glyph with anchors and an advance, a group, a minted cell and a realized one, a table with a head and one without, and an ss10 copy.
-priv const KERN_SAMPLE: str = r##"{"format":"ams-kern-request/1","kern":{"narrowed":true,"runes":{"qsNo":{"records":[{"rune":"qsNo","right":{"family":["qsTea","qsIt"],"klass":null,"stance":"half","exit":"none","bitmap":"padded-left-1","except_":[{"family":["qsIt"],"klass":"shorts","stance":null,"exit":null,"bitmap":null,"except_":[],"glyph":[]}],"glyph":[]},"by":-2,"stance":"flipped","entry":"baseline","bitmap":null,"why":"The \u00b7No\u2014\u00b7Tea gap reads \"wide\".","provenance":["qsNo.yaml","kern[0]"]}],"inherits":{}},"qsTea_qsIt":{"records":[],"inherits":{"full":"sole","half":"sole"}}},"kern_glyphs":{"period":{"name":"period","record":{"name":"period","bitmap":["#","# "],"y_offset":-1,"entry":[0,5],"exit":null,"entry_curs_only":[1,2],"advance_width":4,"exit_ink_y":3,"convention_exempt":["entry"],"safety_checks":[["exit","baseline"]],"provenance":"punctuation.yaml"},"kern":{"records":[],"inherits":{}}}},"kern_groups":{"dots":{"name":"dots","glyphs":["period"],"kern":{"records":[],"inherits":{}}}}},"cells":[{"cell":["qsNo","flipped","baseline",null,["en-bind-low"]],"record":{"name":"qsNo.flipped.en-y0","bitmap":["#"],"y_offset":0,"entry":null,"exit":null,"entry_curs_only":null,"advance_width":null,"exit_ink_y":null,"convention_exempt":[],"safety_checks":[],"provenance":""}}],"realized":[{"cell":["qsIt","sole",null,null,[]],"record":{"name":"qsIt","bitmap":["#"],"y_offset":0,"entry":null,"exit":null,"entry_curs_only":null,"advance_width":null,"exit_ink_y":null,"convention_exempt":[],"safety_checks":[],"provenance":""}}],"tables":[{"config":"default","joins":"joins.tsv","beside":{"zwnj_before":["qsNo.flipped.en-y0"],"zwnj_after":[],"edge_before":["a","b"],"edge_after":null,"namer_dot_before":[],"namer_dot_after":["qsIt"]}},{"config":"ss03","joins":"joins-ss03.tsv","beside":null}],"ss10":[["qsIt.ss10",1]],"inventory":{"words":[[58992,8204,58962],[],[46]],"marks":{"period":46},"stamp":{"tables":"tables-1","manual":"manual-1"}}}"##
+/// A request with a record of every key, a kern glyph with anchors and an advance, a group, a minted cell and a realized one, two configurations and the table of two sets, and an ss10 copy.
+priv const KERN_SAMPLE: str = r##"{"format":"ams-kern-request/2","kern":{"narrowed":true,"runes":{"qsNo":{"records":[{"rune":"qsNo","right":{"family":["qsTea","qsIt"],"klass":null,"stance":"half","exit":"none","bitmap":"padded-left-1","except_":[{"family":["qsIt"],"klass":"shorts","stance":null,"exit":null,"bitmap":null,"except_":[],"glyph":[]}],"glyph":[]},"by":-2,"stance":"flipped","entry":"baseline","bitmap":null,"why":"The \u00b7No\u2014\u00b7Tea gap reads \"wide\".","provenance":["qsNo.yaml","kern[0]"]}],"inherits":{}},"qsTea_qsIt":{"records":[],"inherits":{"full":"sole","half":"sole"}}},"kern_glyphs":{"period":{"name":"period","record":{"name":"period","bitmap":["#","# "],"y_offset":-1,"entry":[0,5],"exit":null,"entry_curs_only":[1,2],"advance_width":4,"exit_ink_y":3,"convention_exempt":["entry"],"safety_checks":[["exit","baseline"]],"provenance":"punctuation.yaml"},"kern":{"records":[],"inherits":{}}}},"kern_groups":{"dots":{"name":"dots","glyphs":["period"],"kern":{"records":[],"inherits":{}}}}},"cells":[{"cell":["qsNo","flipped","baseline",null,["en-bind-low"]],"record":{"name":"qsNo.flipped.en-y0","bitmap":["#"],"y_offset":0,"entry":null,"exit":null,"entry_curs_only":null,"advance_width":null,"exit_ink_y":null,"convention_exempt":[],"safety_checks":[],"provenance":""}}],"realized":[{"cell":["qsIt","sole",null,null,[]],"record":{"name":"qsIt","bitmap":["#"],"y_offset":0,"entry":null,"exit":null,"entry_curs_only":null,"advance_width":null,"exit_ink_y":null,"convention_exempt":[],"safety_checks":[],"provenance":""}}],"configs":["default","ss03"],"table":{"joins":"joins-every-set.tsv","beside":{"zwnj_before":["qsNo.flipped.en-y0"],"zwnj_after":[],"edge_before":["a","b"],"edge_after":[],"namer_dot_before":[],"namer_dot_after":["qsIt"]},"combinations":{"sets":["ss03","ss05"],"beside":{"zwnj_before":[3],"zwnj_after":[],"edge_before":[1,15],"edge_after":[],"namer_dot_before":[],"namer_dot_after":[2]}}},"ss10":[["qsIt.ss10",1]],"inventory":{"words":[[58992,8204,58962],[],[46]],"marks":{"period":46},"stamp":{"tables":"tables-1","manual":"manual-1"}}}"##
 
 priv fn swapped(text: str, from: str, to: str) -> str {
     let .Some(parts) = split_once(text, from) else { return "the text has no $from" }
@@ -15,7 +15,7 @@ test "a request is written back byte for byte from its model" {
     assert request.narrowed && request.minted == 1 && request.cells.len() == 2 && request.cell_count() == 3
     assert request.text(request.runes[1].kern.inherits[1].0) == "half"
     assert request.glyphs[0].record.entry == .Some((0, 5))
-    assert !request.tables[0].beside[3].listed && request.tables[1].beside.is_empty()
+    assert request.configs.len() == 2 && request.table.sets == ["ss03", "ss05"] && request.table.beside[2].under == [1, 15] && request.table.beside[3].labels.is_empty()
     assert request.ss10[0].source == 1 && request.record(2).advance_width == .Some(4)
     assert request.inventory[0].word_count() == 3 && request.inventory[0].word(1).len() == 0 && request.inventory[0].word(2)[0] == 46
     assert request.symbols.find("low").is_some()
@@ -29,7 +29,7 @@ test "the names every request holds have fixed symbols" {
 
 test "a damaged request is refused where the fault is" {
     let cases: Vec<(str, str, str)> = [
-        ("ams-kern-request/1", "ams-kern-request/0", "not an ams-kern-request/1 request: format marker is \"ams-kern-request/0\""),
+        ("ams-kern-request/2", "ams-kern-request/1", "not an ams-kern-request/2 request: format marker is \"ams-kern-request/1\""),
         (",\"ss10\":[[\"qsIt.ss10\",1]]", "", "a kern request carries exactly the fields kernel_io writes: missing [\"ss10\"], unknown []"),
         ("\"by\":-2,", "\"by\":-2,\"depth\":1,", "at kern.runes.qsNo.records.0: a KernRecord carries exactly the fields model.py declares: missing [], unknown [\"depth\"]"),
         ("\"by\":-2", "\"by\":true", "at kern.runes.qsNo.records.0.by: expected an integer, got a boolean"),
@@ -40,15 +40,39 @@ test "a damaged request is refused where the fault is" {
         ("[\"qsIt.ss10\",1]", "[\"qsIt.ss10\",-1]", "at ss10.0.1: -1 is not a cell index"),
         ("[\"qsIt.ss10\",1]", "[\"qsIt.ss10\",2]", "at ss10.0: qsIt.ss10 names the cell 2, past the 2 minted and realized cells"),
         ("[\"qsIt.ss10\",1]", "[\"qsIt.ss10\",1],[\"qsIt.ss10\",0]", "at ss10.1: the copy qsIt.ss10 is named twice"),
-        ("[\"a\",\"b\"]", "[\"b\",\"a\"]", "at tables.0.beside.edge_before.1: the labels \"b\" and \"a\" are not in strictly ascending order"),
+        ("[\"a\",\"b\"]", "[\"b\",\"a\"]", "at table.beside.edge_before.1: the labels \"b\" and \"a\" are not in strictly ascending order"),
         ("[\"qsIt\",\"sole\",null,null,[]]", "[\"qsNo\",\"flipped\",\"baseline\",null,[\"en-bind-low\"]]", "at realized.0: the cell KernCell { rune: \"qsNo\", stance: \"flipped\", entry: Some(\"baseline\"), exit: None, adjustments: [\"en-bind-low\"] } is listed twice across cells and realized"),
-        ("\"config\":\"ss03\"", "\"config\":\"default\"", "at tables.1: the configuration default has a second table"),
+        ("[\"default\",\"ss03\"]", "[\"default\",\"default\"]", "at configs.1: the configuration default is named twice"),
+        ("\"configs\":[\"default\",\"ss03\"]", "\"configs\":[]", "at configs: the request names no configuration, where the Manual's words and the first typing of every rune pair settle under the first one it names"),
+        ("\"edge_before\":[1,15]", "\"edge_before\":[1]", "at table.combinations.beside.edge_before: 1 masks for the 2 labels of beside.edge_before"),
+        ("\"edge_before\":[1,15]", "\"edge_before\":[1,16]", "at table.combinations.beside.edge_before.1: 16 is not a nonzero mask of the 4 combinations of the sets"),
+        ("\"edge_before\":[1,15]", "\"edge_before\":[0,15]", "at table.combinations.beside.edge_before.0: 0 is not a nonzero mask of the 4 combinations of the sets"),
+        ("[\"ss03\",\"ss05\"]", "[\"ss03\",\"ss03\"]", "at table.combinations.sets.1: the set \"ss03\" is named twice"),
+        ("\"edge_after\":[],\"namer_dot_before\":[],\"namer_dot_after\":[\"qsIt\"]", "\"edge_after\":null,\"namer_dot_before\":[],\"namer_dot_after\":[\"qsIt\"]", "at table.beside.edge_after: expected an array, got null"),
         ("\"marks\":{\"period\":46}", "\"marks\":{}", "at inventory.marks: the marks name the kern glyphs [], where the payload's kern glyphs are [\"period\"]; every kern glyph is typed with a code point, in the payload's order"),
         ("[46]", "[1114112]", "at inventory.words.2.0: 1114112 is not a code point"),
     ]
     for (from, to, wanted) in cases {
         let tried = try parse_kern_request(swapped(KERN_SAMPLE, from, to))
         if tried is .Err(error) { assert error.message == wanted } else { assert false }
+    }
+}
+
+test "a table's beside lists and their masks are each required" {
+    let lists: [(str, str); 6] = [("zwnj_before", "[\"qsNo.flipped.en-y0\"]"), ("zwnj_after", "[]"), ("edge_before", "[\"a\",\"b\"]"), ("edge_after", "[]"), ("namer_dot_before", "[]"), ("namer_dot_after", "[\"qsIt\"]")]
+    let masks: [(str, str); 6] = [("zwnj_before", "[3]"), ("zwnj_after", "[]"), ("edge_before", "[1,15]"), ("edge_after", "[]"), ("namer_dot_before", "[]"), ("namer_dot_after", "[2]")]
+    for (part, entries) in [("table.beside", lists), ("table.combinations.beside", masks)] {
+        let whole: Vec<str> = []
+        for (key, value) in entries { whole.push("\"$key\":$value") }
+        let written = "{${std.text.join(whole, ",")}}"
+        assert KERN_SAMPLE.contains(written)
+        for left in 0..entries.len() {
+            let kept: Vec<str> = []
+            for at in 0..entries.len() { if at != left { kept.push(whole[at].clone()) } }
+            let tried = try parse_kern_request(swapped(KERN_SAMPLE, written, "{${std.text.join(kept, ",")}}"))
+            let .Err(error) = tried else { assert false }
+            assert error.message == "at $part: a beside carries exactly the fields kernel_io writes: missing [\"${entries[left].0}\"], unknown []"
+        }
     }
 }
 

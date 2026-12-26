@@ -1,6 +1,6 @@
 """Run `ams-build build-tables` (`engine/build-blood/table_build.blood`, whose opening comment specifies the request, the build, the lines, the answer and the settle), one table build in one process of the build binary, which starts the kernel and writes the windows beside its tables.
 
-`request_document` writes the request, which is also the `tables` section of a whole build's (`run_build_exec.request_document`): the kernel and its relink lock, the spec's dump, the directory, the configurations, the width (`table_build_threads`), the limits of each wait, the build's record for the timings journal and the table-reuse key. `build` runs one and decodes its answer. `settle` writes the table-reuse record of a build whose run has gone green (`build-tables --settle`). `write_tables` is the build for callers that want the files (the accept's remake and `engine/tools/scratch_build.py`), and `build_tables`, which reads them back, is the tests'.
+`request_document` writes the request, which is also the `tables` section of a whole build's (`run_build_exec.request_document`): the kernel and its relink lock, the spec's dump, the directory, the width (`table_build_threads`), the limits of each wait, the build's record for the timings journal and the table-reuse key. `build` runs one and decodes its answer. `settle` writes the table-reuse record of a build whose run has gone green (`build-tables --settle`). `write_tables` is the build for callers that want the files (the accept's remake and `engine/tools/scratch_build.py`), and `build_tables`, which reads the table back, is the tests'. A build makes the one table, `every-set` (`table.TABLE`).
 """
 
 from __future__ import annotations
@@ -8,24 +8,25 @@ from __future__ import annotations
 import json
 import re
 import tempfile
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import ExitStack
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from engine.pipeline import build_exec, conform, every_set, glyph_chain_exec, kernel_exec
+from engine.pipeline import build_exec, conform, glyph_chain_exec, kernel_exec
 from engine.pipeline import table as table_module
 from engine.pipeline.model import ResolvedSpec
+from engine.pipeline.table import DecisionTable, JoinTable
 from engine.tools import console, cycle_paths
 from engine.tools.cores import usable_cores
 
-REQUEST_FORMAT = "ams-table-build-request/1"
-ANSWER_FORMAT = "ams-table-build/1"
-SETTLE_FORMAT = "ams-table-settle-request/1"
+REQUEST_FORMAT = "ams-table-build-request/2"
+ANSWER_FORMAT = "ams-table-build/2"
+SETTLE_FORMAT = "ams-table-settle-request/2"
 SETTLE_ANSWER_FORMAT = "ams-table-settle/1"
-ANSWER_KEYS = ("format", "reused", "why", "configs", "lines", "kernel", "driver", "pending")
-CONFIG_KEYS = ("config", "digest", "route", "reason", "wrote", "windows_bytes")
+ANSWER_KEYS = ("format", "reused", "why", "table", "lines", "kernel", "driver", "pending")
+TABLE_KEYS = ("digest", "route", "reason", "wrote", "windows_bytes")
 SETTLE_ANSWER_KEYS = ("format", "recorded", "why")
 # How long the binary waits for each thing that is no kernel's work: what is left of a run it has stopped, and a reader to take its answer. A process that has been stopped is waited for twice as long (`STOP_SECONDS`), since the binary may spend one grace on its kernels and another on its answer.
 GRACE_SECONDS = 20.0
@@ -52,21 +53,20 @@ class Reuse:
 
 @dataclass(frozen=True)
 class Answer:
-    """What a table build came to: whether it reused the tables on disk; each configuration's table digest; the lines for the build's check line; and the record to settle, or None for a build that has none to write."""
+    """What a table build came to: whether it reused the table on disk; its table digest; the lines for the build's check line; and the record to settle, or None for a build that has none to write."""
 
     reused: bool
-    digests: dict[str, str]
+    digest: str
     lines: tuple[str, ...]
     pending: Any
 
 
-def table_build_threads(kernel_threads: int | None, configs: int = len(conform.SETTLEMENT_CONFIGS)) -> int:
-    """Return the table build's width for a build of `configs` configurations: `kernel_threads`, or `kernel_exec.kernel_threads_default`, capped at the settlement configuration count and the cores this process may run on. The string replay has a width of its own (`run_build_exec.replay_threads`)."""
+def table_build_threads(kernel_threads: int | None) -> int:
+    """Return the table build's width, the threads of its re-settle: `kernel_threads`, or `kernel_exec.kernel_threads_default`, capped at the cores this process may run on. The string replay has a width of its own (`run_build_exec.replay_threads`)."""
     return max(
         1,
         min(
-            kernel_threads or kernel_exec.kernel_threads_default(configs=configs),
-            len(conform.SETTLEMENT_CONFIGS),
+            kernel_threads or kernel_exec.kernel_threads_default(),
             usable_cores(),
         ),
     )
@@ -83,13 +83,11 @@ def request_document(
     directory: Path,
     inputs: str | None,
     *,
-    configs: Sequence[str] = conform.SETTLEMENT_CONFIGS,
     kernel_threads: int | None = None,
     record: Mapping[str, Any] | None = None,
     reuse: Reuse | None = None,
 ) -> dict[str, Any]:
-    """The request for the tables of `configs` over the dump of `spec` at `spec_path`, into `directory`, stamped `inputs`. `kernel_threads` states the width (`table_build_threads`). `record` is the build's record for the timings journal, and `reuse` the table-reuse key; a build with none runs the kernel and leaves nothing to settle."""
-    configs = tuple(configs)
+    """The request for the table over the dump of `spec` at `spec_path`, into `directory`, stamped `inputs`. `kernel_threads` states the width (`table_build_threads`). `record` is the build's record for the timings journal, and `reuse` the table-reuse key; a build with none runs the kernel and leaves nothing to settle."""
     return {
         "format": REQUEST_FORMAT,
         "kernel": str(kernel_exec.BINARY),
@@ -97,11 +95,8 @@ def request_document(
         "spec": str(spec_path),
         "directory": str(directory),
         "claims": str(cycle_paths.CYCLE_VAR),
-        "configs": list(configs),
-        "settlement_configs": list(conform.SETTLEMENT_CONFIGS),
-        **every_set.field(configs),
         "inputs": inputs,
-        "threads": table_build_threads(kernel_threads, len(configs)),
+        "threads": table_build_threads(kernel_threads),
         "seconds": limits(kernel=kernel_exec.build_tables_timeout(len(conform.spec_alphabet(spec)))),
         "record": None if record is None else dict(record),
         "reuse": None if reuse is None else {"force": reuse.force, "lines": dict(reuse.lines)},
@@ -120,16 +115,13 @@ def one_line(
     keys: Sequence[str],
     what: str,
     refuse: type[build_exec.RunError],
-    shipping: Sequence[str] = (),
 ) -> dict[str, Any]:
-    """The one line of JSON a run of `what` answered, in UTF-8 and with no field given twice, held to its format and its keys in order. `shipping` names the configurations of a run that makes a font over their tables, whose answer is held to what it was asked to ship (`every_set.ships_taken`). Raises `refuse` for any other."""
+    """The one line of JSON a run of `what` answered, in UTF-8 and with no field given twice, held to its format and its keys in order. Raises `refuse` for any other."""
     text = stdout.decode(errors="replace")
     try:
         answer = json.loads(stdout.decode(), object_pairs_hook=glyph_chain_exec.unique_fields)
     except ValueError:
         answer = None
-    if shipping and isinstance(answer, dict):
-        answer = every_set.ships_taken(answer, shipping, refuse)
     if (
         not isinstance(answer, dict)
         or text.count("\n") != 1
@@ -164,14 +156,17 @@ def build(request: Mapping[str, Any], *, say: Callable[[str], None] = console.sa
         )
     stdout = ended_well(ran, "build-tables", TableBuildError)
     answer = one_line(stdout, ANSWER_FORMAT, ANSWER_KEYS, "table_build.blood", TableBuildError)
-    entries = answer["configs"]
-    if [entry.get("config") for entry in entries] != every_set.tables(request["configs"]) or any(
-        tuple(entry) != CONFIG_KEYS or not re.fullmatch(r"[0-9a-f]{64}", entry["digest"]) for entry in entries
+    built = answer["table"]
+    if (
+        not isinstance(built, dict)
+        or tuple(built) != TABLE_KEYS
+        or not isinstance(built["digest"], str)
+        or not re.fullmatch(r"[0-9a-f]{64}", built["digest"])
     ):
-        raise TableBuildError(f"build-tables answered other tables than the ones asked for: {entries!r:.300}")
+        raise TableBuildError(f"build-tables answered a table its docs do not specify: {built!r:.300}")
     return Answer(
         answer["reused"],
-        {entry["config"]: entry["digest"] for entry in entries},
+        built["digest"],
         tuple(answer["lines"]),
         answer["pending"],
     )
@@ -198,15 +193,12 @@ def settle(
     return answer["recorded"] is True
 
 
-def read_tables(directory: Path, configs: Iterable[str]) -> dict[str, tuple]:
-    """Each configuration's decision table, without its window rows, paired with its join table, as a build left them under `directory`."""
-    return {
-        config: (
-            table_module.read_windows_head(directory, config)[1],
-            table_module.read_join_tsv(Path(directory) / f"joins-{config}.tsv"),
-        )
-        for config in configs
-    }
+def read_tables(directory: Path) -> tuple[DecisionTable, JoinTable]:
+    """The decision table, without its window rows, paired with its join table, as a build left them under `directory`."""
+    return (
+        table_module.read_windows_head(directory)[1],
+        table_module.read_join_tsv(table_module.joins_path(directory)),
+    )
 
 
 def write_tables(
@@ -214,18 +206,16 @@ def write_tables(
     out_dir: Path,
     inputs: str,
     *,
-    configs: Sequence[str] = conform.SETTLEMENT_CONFIGS,
     kernel_threads: int | None = None,
     say: Callable[[str], None] = console.say,
 ) -> Answer:
-    """Build the tables of `configs` from `spec` into `out_dir`, their heads stamped `inputs`, for a caller other than a whole build. It neither reads nor writes a table-reuse record, and deletes the one under `out_dir`."""
+    """Build the table from `spec` into `out_dir`, its head stamped `inputs`, for a caller other than a whole build. It neither reads nor writes a table-reuse record, and deletes the one under `out_dir`."""
     ensure_built()
     request = request_document(
         spec,
         kernel_exec._spec_dump(spec),
         Path(out_dir),
         inputs,
-        configs=configs,
         kernel_threads=kernel_threads,
     )
     return build(request, say=say)
@@ -236,18 +226,15 @@ def build_tables(
     out_dir: Path | None = None,
     inputs: str = UNNAMED_INPUTS,
     *,
-    configs: Sequence[str] = conform.SETTLEMENT_CONFIGS,
     kernel_threads: int | None = None,
     say: Callable[[str], None] = console.say,
-) -> tuple[dict[str, tuple], dict[str, str]]:
-    """`write_tables` into `out_dir`, or into a scratch directory removed once they are read, for a caller that reads them: each configuration's decision table paired with its join table (`read_tables`), and each one's table digest. A caller whose spec no fingerprint names leaves the stamp to `UNNAMED_INPUTS`."""
+) -> tuple[tuple[DecisionTable, JoinTable], str]:
+    """`write_tables` into `out_dir`, or into a scratch directory removed once it is read, for a caller that reads it: the decision table paired with its join table (`read_tables`), and its table digest. A caller whose spec no fingerprint names leaves the stamp to `UNNAMED_INPUTS`."""
     with ExitStack() as scratch:
         directory = (
             Path(out_dir)
             if out_dir is not None
             else Path(scratch.enter_context(tempfile.TemporaryDirectory()))
         )
-        answer = write_tables(
-            spec, directory, inputs, configs=configs, kernel_threads=kernel_threads, say=say
-        )
-        return read_tables(directory, configs), answer.digests
+        answer = write_tables(spec, directory, inputs, kernel_threads=kernel_threads, say=say)
+        return read_tables(directory), answer.digest

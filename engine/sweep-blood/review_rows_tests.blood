@@ -3,14 +3,14 @@ namespace ams_sweep
 
 /// A row of ·Tea in a bucket whose five slots, between spaces, are `slots`, a `-` for one that is not constrained.
 priv fn slotted_entry(bucket: DiffBucket, slots: str) -> SettlementEntry {
-    SettlementEntry { bucket, key: SettlementKey { input: "qsTea.half", slots: slots.split(" ") }, old: .None, new: .Some(SettlementValue { outcome: "qsTea.full", joint: false, provenance: "" }), paired: [] }
+    SettlementEntry { bucket, key: SettlementKey { input: "qsTea.half", slots: slots.split(" ") }, old: .None, new: .Some(SettlementValue { outcome: "qsTea.full", joint: false, provenance: "", reach: EVERY_COMBINATION, row: 0 }), paired: [] }
 }
 
 /// What ·Tea's span says of some rows: how many there are, how many labels they have and what buckets they are in.
 priv fn rows_said(move entries: Vec<SettlementEntry>) -> str {
     let book = ReviewBook.new()
     let rows = ChangedRows.new()
-    let found = try rows.add(mut book, TableChange { config: "ss05", state: .Changed, settlement: move entries, joins: [], old: [], new: [] })
+    let found = try rows.add(mut book, TableChange { config: "ss05", state: .Changed, settlement: move entries, joins: [], old: [], new: [], sets: [], markers: [], reached: [] })
     assert found.is_ok()
     let config = book.id("ss05")
     let rune = book.id("qsTea")

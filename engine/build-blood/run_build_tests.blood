@@ -1,7 +1,7 @@
 // The tests of what a run's parts share: the glyph chain's waits and writes, what a run that ends early removes, and the reds. Whole runs are in `run_whole_tests.blood`.
 namespace ams_build
 
-test "a configuration is read once its own head is committed, and not before" {
+test "the table is read once its head is committed, and not before" {
     provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix } {
         let watch = RunWatch.new()
         defer watch.release()
@@ -12,55 +12,58 @@ test "a configuration is read once its own head is committed, and not before" {
         let seen: Vec<str> = []
         scope {
             let reading = fork {
-                for config in ["default", "ss03"] {
-                    let name = if (try links.ready(watch, config)).is_ok() { config.clone() } else { "given up" }
-                    let _ = reached.send(name)
-                }
+                let name = if (try links.ready(watch)).is_ok() { "read" } else { "given up" }
+                let _ = reached.send(name)
+                let _ = reached.send(if links.landed() { "landed" } else { "never" })
             }
-            for commits in ["", "default", "ss03"] {
-                if commits != "" { links.committed(commits) }
-                // What was committed is read at once, and nothing after it.
-                for limit in [5_000_000_000u64, 100_000_000] {
-                    if commits == "" && limit > 100_000_000 { continue }
-                    let read = reached.recv_timeout(limit).ok() ?? "none"
-                    seen.push(read)
-                }
-            }
-            links.give_up()
+            seen.push(reached.recv_timeout(100_000_000).ok() ?? "none")
+            links.committed()
+            // What was committed is read at once.
+            for _ in 0..2 { seen.push(reached.recv_timeout(5_000_000_000).ok() ?? "none") }
             std.tasks.Task.join_ok(move reading)
         }
-        assert seen == ["none", "default", "none", "ss03", "none"]
+        assert seen == ["none", "read", "landed"]
     }
 }
 
-test "a wait for a head ends with the commits or the run" {
+test "a wait for the head ends with the commits or the run" {
     provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix } {
         for gives_up in [false, true] {
             let watch = RunWatch.new()
             defer watch.release()
             let links = RunLinks.new()
             defer links.release()
-            let ended = scope {
-                let waiting = fork { try links.ready(watch, "ss03") }
+            let (ended, landed) = scope {
+                let waiting = fork { try links.ready(watch) }
+                let landing = fork { links.landed() }
                 std.sys.Clock.sleep(std.time.millis(50))
                 if gives_up { links.give_up() } else { links.commits_ended() }
-                std.tasks.Task.join_ok(move waiting)
+                (std.tasks.Task.join_ok(move waiting), std.tasks.Task.join_ok(move landing))
             }
-            let message = if gives_up { "the run gave the glyph chain up" } else { "ss03's windows head was never committed" }
-            assert ended is .Err(error) && error.message == message
+            let message = if gives_up { "the run gave the glyph chain up" } else { "the windows head was never committed" }
+            assert ended is .Err(error) && error.message == message && !landed
         }
     }
 }
 
-test "a failure after the last commit ends both branches" {
+test "a commit that is given up after it lands is not one the set-table check reads" {
+    let links = RunLinks.new()
+    defer links.release()
+    links.committed()
+    links.give_up()
+    links.commits_ended()
+    assert !links.landed()
+}
+
+test "a failure after the commit ends both branches" {
     provide { std.sys.Host, ams_sweep.Posix, KernelPosix } {
         let watch = RunWatch.new()
         defer watch.release()
         let links = RunLinks.new()
         defer links.release()
         watch.begin()?
-        links.committed("default")
-        links.ready(watch, "default")?
+        links.committed()
+        links.ready(watch)?
         links.go_on(watch)?
         let kernels = watch.branch()
         defer kernels.release()
@@ -71,7 +74,7 @@ test "a failure after the last commit ends both branches" {
         let one = start_watched(first, "sleep 60", -1)?
         let other = start_watched(second, "sleep 60", -1)?
         give_all_up(kernels, links)
-        assert (try links.go_on(watch)).is_err() && (try links.ready(watch, "default")).is_err()
+        assert (try links.go_on(watch)).is_err() && (try links.ready(watch)).is_err()
         assert ended_with(first, one)? == -9 && ended_with(second, other)? == -9
         let refused = try first.check()
         assert refused is .Err(why) && why == .GivenUp
@@ -165,7 +168,7 @@ test "a withdrawal leaves what the run put there, and tells what it could not re
 
 test "a font of an earlier build is left without its kern assignment" {
     provide { std.sys.Host, ams_sweep.Posix } {
-        // Whether the heads may be this run's, and whether the fonts are.
+        // Whether the head may be this run's, and whether the fonts are.
         for told in [(false, false), (true, false), (true, true)] {
             let dir = std.r#test.TempDir.with_prefix("ams-run-classes")?
             defer std.r#test.TempDir.close_quiet(move dir)
@@ -214,12 +217,13 @@ test "of two reds the first noted is the run's, and each is what its own stage c
     answer.goes_red(failed_red(.Packing, "a"))
     answer.goes_red(found_red(.Replay, "SystemExit", "b"))
     assert answer.red is .Some(red) && red.part == .Packing && red.message == "a"
-    assert answer.stages == [.NotRun, .NotRun, .Failed, .Refused, .NotRun, .NotRun, .NotRun]
+    assert answer.stages == [.NotRun, .NotRun, .Failed, .Refused, .NotRun, .NotRun, .NotRun, .NotRun]
 }
 
-priv fn gates_that(chain: Option<str>, replay: GateStage, emitted: Option<str>) -> GatesEnded {
+priv fn gates_that(chain: Option<str>, replay: GateStage, sets: Option<str>, emitted: Option<str>) -> GatesEnded {
     let ended = GatesEnded.none()
     if chain is .Some(message) { ended.chain = .Some(.Failed { failure: run_failure(message) }) }
+    if sets is .Some(message) { ended.set_table = .Some(.Found { finding: GateFinding { class: "SystemExit", message: message.clone() } }) }
     if emitted is .Some(message) { ended.emitted = .Some(.Failed { failure: run_failure(message) }) }
     ended.stages.replay = replay
     ended
@@ -232,10 +236,11 @@ priv fn told_red(move ended: GatesEnded) -> (str, str) {
 }
 
 test "the gates' red is the first stage's" {
-    assert told_red(gates_that(.Some("a"), .Failed, .Some("b"))) == ("replay", "a")
-    assert told_red(gates_that(.Some("a"), .Passed, .Some("b"))) == ("witnesses", "a")
-    assert told_red(gates_that(.None, .Passed, .Some("b"))) == ("shipped_order", "b")
-    assert told_red(gates_that(.None, .Passed, .None)) == ("", "")
+    assert told_red(gates_that(.Some("a"), .Failed, .Some("s"), .Some("b"))) == ("replay", "a")
+    assert told_red(gates_that(.Some("a"), .Passed, .Some("s"), .Some("b"))) == ("witnesses", "a")
+    assert told_red(gates_that(.None, .Passed, .Some("s"), .Some("b"))) == ("set_table", "s")
+    assert told_red(gates_that(.None, .Passed, .None, .Some("b"))) == ("shipped_order", "b")
+    assert told_red(gates_that(.None, .Passed, .None, .None)) == ("", "")
 }
 
 test "the answer of a run that ended before its tables holds every member" {
@@ -245,7 +250,7 @@ test "the answer of a run that ended before its tables holds every member" {
         answer.outgoing = .Some(.Refused { refusal: OutgoingRefusal { class: "OutgoingError", bucket: .Some("stance"), message: "m" } })
         answer.phases = [AfterPhase { name: "glyph_chain", took: 1_499_600, peaks: RunPeaks { resident: .Some(5), footprint: .None } }]
         let text = answer.text()
-        assert text.starts_with("{\"format\":\"ams-run-build/1\",\"red\":{\"stage\":\"outgoing\",\"class\":\"OutgoingError\",\"bucket\":\"stance\",\"message\":\"m\",\"issues\":[[\"E\",\"one\"]]},\"stages\":{\"outgoing\":\"refused\",\"tables\":\"not run\",\"packing\":\"not run\",\"replay\":\"not run\",\"witnesses\":\"not run\",\"shipped_order\":\"not run\",\"glyph_chain\":\"not run\"},\"replaced\":false,\"summary\":null,\"outgoing\":{\"mappings\":null,\"windows\":null},\"tables\":null,\"lines\":[],\"phases\":[{\"name\":\"glyph_chain\",\"milliseconds\":1,\"resident\":5,\"footprint\":null}],\"peaks\":{\"outgoing\":null,\"tables\":null,\"replay\":null,\"witnesses\":null,\"walks\":{},\"driver\":{")
+        assert text.starts_with("{\"format\":\"ams-run-build/2\",\"red\":{\"stage\":\"outgoing\",\"class\":\"OutgoingError\",\"bucket\":\"stance\",\"message\":\"m\",\"issues\":[[\"E\",\"one\"]]},\"stages\":{\"outgoing\":\"refused\",\"tables\":\"not run\",\"packing\":\"not run\",\"replay\":\"not run\",\"witnesses\":\"not run\",\"set_table\":\"not run\",\"shipped_order\":\"not run\",\"glyph_chain\":\"not run\"},\"replaced\":false,\"summary\":null,\"outgoing\":{\"mappings\":null,\"windows\":null},\"tables\":null,\"lines\":[],\"phases\":[{\"name\":\"glyph_chain\",\"milliseconds\":1,\"resident\":5,\"footprint\":null}],\"peaks\":{\"outgoing\":null,\"tables\":null,\"replay\":null,\"witnesses\":null,\"walk\":null,\"driver\":{")
         assert text.ends_with(",\"pending\":null}")
     }
 }

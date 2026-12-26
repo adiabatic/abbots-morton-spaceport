@@ -1,4 +1,4 @@
-// The substitution half of the feature code, with its structured copy for the read-back, its behavior classes, the settlement order it ships and each configuration's label context for the kernel's replay. The settlement tables become rules whose backtrack reads settled glyphs, since a lookup's backtrack sees what the pass has already replaced, and whose lookahead reads raw ones.
+// The substitution half of the feature code, with its structured copy for the read-back, its behavior classes, the settlement order it ships and the table's label context for the kernel's replay. The table's rules become settlement rules whose backtrack reads settled glyphs, since a lookup's backtrack sees what the pass has already replaced, and whose lookahead reads raw ones.
 //
 // **The lookups**, in the order they must apply, which is the order they are defined in: that order fixes their places in the font's lookup list, and both HarfBuzz and CoreText apply the lookups of different features in the list's order.
 //
@@ -11,9 +11,9 @@
 // 7. The namer dot, which is lowered before a Short letter, its `.ss10` copy among them ([`namer_dot_lookup`]). After a Latin letter or digit a `·` is a mid-word middot, as in Catalan `l·l`, and keeps its height; a ZWNJ between the two ends the word.
 // 8. One lookup for each cosmetic set, last, since nothing reads the copies.
 //
-// **The fold.** Without the table `every-set`, the configurations' rules fold into one list, the configurations in the order of their lists of sets. A rule's labels are spelled as the configuration's marker copies, and rules with one input and equal slots are one row, whose outcome must agree. With the table `every-set`, its rules alone are the rows, and its labels name their sets. Either way the table says which bucket each rule ships in, and a rule that sorts into another here is refused.
+// **The rows** are the rules of the table `every-set`, whose labels name their sets and are spelled as the marker copies for them. Rules with one input and slots that spell alike are one row, whose outcome must agree.
 //
-// **The shipped order.** An input's rows ship with the ones that have a backtrack first, and among those and the others the ones whose lookahead names a marker copy or the ZWNJ first; ties keep the fold's order. The inputs of a family, the name up to the first dot, ship together.
+// **The shipped order.** An input's rows ship with the ones that have a backtrack first, and among those and the others the ones whose lookahead names a marker copy or the ZWNJ first; ties keep the table's order. The inputs of a family, the name up to the first dot, ship together.
 //
 // **The refusals** are the emission's own ([`EmitRefusal`]), which the answer carries; a guard that has no verdict is an error of the run.
 namespace ams_build
@@ -27,7 +27,7 @@ pub const NAMER_DOT_LOOKUP: str = "qs_namer_dot_word_start"
 priv const BOUNDARY_GLYPHS: [str; 3] = ["uni200C", "space", "periodcentered"]
 /// The class whose letters lower the namer dot before them.
 priv const SHORTS_CLASS: str = "shorts"
-priv const LOCK_CLASS_FAULT: str = "the ZWNJ lock's input class is every rune and every marker copy (`lock_inputs`), so this is a fault in the emission or the tables, not in a rune: the class misses a glyph the tables settle, or a table names a glyph that is neither"
+priv const LOCK_CLASS_FAULT: str = "the ZWNJ lock's input class is every rune and every marker copy (`lock_inputs`), so this is a fault in the emission or the table, not in a rune: the class misses a glyph the table settles, or the table names a glyph that is neither"
 /// The lookups `calt` can have, whose shapes [`behavior_classes`] names.
 priv const CALT_STAGES: [str; 5] = ["qs_formation_guarded", "qs_formation", "qs_zwnj", "qs_settle", NAMER_DOT_LOOKUP]
 priv const NO_ENTRY: u32 = 0xFFFF_FFFF
@@ -36,12 +36,6 @@ priv const NO_ENTRY: u32 = 0xFFFF_FFFF
 pub struct EmitRefusal { pub message: str }
 
 pub fn emit_refusal(message: str) -> EmitRefusal { EmitRefusal { message: message.clone() } }
-
-/// A table as the emission reads it.
-pub struct GsubTable {
-    pub config: str,
-    pub shipping: Shipping,
-}
 
 /// Some labels, by id.
 struct LabelSet { bits: Vec<bool> }
@@ -58,13 +52,6 @@ fn LabelSet.has(set: LabelSet, id: u32) -> bool { id.to_u64() < set.bits.len() &
 
 /// A glyph's family: its name up to the first dot.
 priv fn family_len(name: str) -> u64 { name.find(".") catch { NotFound => name.len() } }
-
-/// The sets of a configuration's name, sorted.
-pub fn config_features(config: str) -> Vec<str> {
-    let held: Vec<str> = []
-    for feature in config.split("+") { if feature != "default" { held.push(feature.clone()) } }
-    sorted_set(held)
-}
 
 /// Some texts in order, each once.
 pub fn sorted_set(texts: [str]) -> Vec<str> {
@@ -163,8 +150,6 @@ priv fn same_labels(a: [u32], b: [u32]) -> bool {
 /// A table rule that a row folds.
 @derive(Copy)
 pub struct RowSource {
-    /// The table's place among the ones that ship.
-    pub table: u32,
     pub rule: u32,
     /// The row's next source, or [`NO_SOURCE`].
     pub next: u32,
@@ -182,7 +167,7 @@ pub struct GsubFold {
     pub order: Vec<u32>,
 }
 
-/// What a label of one table is to the fold.
+/// What a label of the table is to the fold.
 @derive(Copy, Eq)
 enum LabelKind {
     Unread,
@@ -192,25 +177,18 @@ enum LabelKind {
     Unsettled,
     /// It names sets that no copy stands for.
     Unspelled,
-    /// A marker tag of a configuration's lookahead that the spec gives another configuration.
-    Tag,
 }
 
-/// How one table's labels are spelled as glyphs.
+/// How the table's labels are spelled as glyphs.
 struct Spelling {
-    every_set: bool,
-    config: str,
-    features: Vec<str>,
     /// Each label's glyph where the renaming gives it one, by the label's id.
     renamed: Vec<u32>,
-    renames: bool,
     kinds: Vec<LabelKind>,
 }
 
-fn Spelling.new(mut labels: Labels, markers: Markers, config: str, every_set: bool) -> Spelling {
-    let features = config_features(config)
-    let pairs = if every_set { markers.every_set_renames() } else { markers.renames(features) }
-    let out = Spelling { every_set, config: config.clone(), features, renamed: [], renames: !pairs.is_empty(), kinds: [] }
+fn Spelling.new(mut labels: Labels, markers: Markers) -> Spelling {
+    let pairs = markers.every_set_renames()
+    let out = Spelling { renamed: [], kinds: [] }
     for pair in pairs {
         let raw = labels.intern(pair.0)
         let copy = labels.intern(pair.1)
@@ -235,28 +213,10 @@ priv fn letter_and_sets(label: str) -> Option<(str, str)> {
     .Some((pair.before.clone(), pair.after.clone()))
 }
 
-priv fn sets_of_text(state: str) -> Vec<str> { if state.is_empty() { [] } else { state.split("_") } }
-
-/// The glyph a tag names: `qsTea@` the bare letter, `qsTea@ss03` its marker copy and `qsTea.noentry@ss03` that copy's lock output.
-priv fn tag_glyph(tag: str) -> str {
-    let .Some(parts) = letter_and_sets(tag) else { return tag.clone() }
-    let rune = unlocked(parts.0)
-    let name = marker_glyph_name(rune, sets_of_text(parts.1))
-    if rune == parts.0 { name } else { locked_name(name) }
-}
-
-/// The glyph a label stands for in the font.
-fn Spelling.spell(mut spelling: Spelling, mut labels: Labels, id: u32) -> u32 {
+/// The glyph a label stands for in the font: its renaming's, or itself where it has none.
+fn Spelling.spell(spelling: Spelling, id: u32) -> u32 {
     let known = spelling.glyph_of(id)
-    if known != NO_ENTRY { return known }
-    let glyph = id
-    if labels.name(id).contains(ams_kernel.COPY_SEPARATOR) {
-        let tag = labels.name(id).to_owned()
-        let name = tag_glyph(tag)
-        glyph = labels.intern(name)
-    }
-    spelling.rename_to(id, glyph)
-    glyph
+    if known != NO_ENTRY { known } else { id }
 }
 
 fn Spelling.kind(mut spelling: Spelling, labels: Labels, markers: Markers, id: u32) -> LabelKind {
@@ -270,31 +230,12 @@ fn Spelling.kind(mut spelling: Spelling, labels: Labels, markers: Markers, id: u
 
 fn Spelling.read_kind(spelling: Spelling, labels: Labels, markers: Markers, id: u32) -> LabelKind {
     let label = labels.name(id).to_owned()
-    if !spelling.every_set { return if label.contains(ams_kernel.COPY_SEPARATOR) { .Tag } else { .Glyph } }
     let letter = unlocked(label)
     if letter_and_sets(letter) is .Some(parts) {
         if spelling.glyph_of(id) == NO_ENTRY { return .Unspelled }
         letter = parts.0
     }
     if has_text(markers.runes, letter) { .Unsettled } else { .Glyph }
-}
-
-/// Refuses a lookahead's marker tag unless it names some of a letter's sets, and others than the configuration turns on.
-fn Spelling.check_tag(spelling: Spelling, markers: Markers, input: str, tag: str) fails { EmitRefusal } {
-    let raw = tag.clone()
-    let state = ""
-    if letter_and_sets(tag) is .Some(parts) {
-        raw = parts.0
-        state = parts.1
-    }
-    let relevant: [str] = markers.of(unlocked(raw))
-    let named = sorted_set(sets_of_text(state))
-    let known = true
-    for set in named { known = known && has_text(relevant, set) }
-    let own: Vec<str> = []
-    for set in relevant { if has_text(spelling.features, set) { own.push(set.clone()) } }
-    if !relevant.is_empty() && known && named != sorted_set(own) { return }
-    fail emit_refusal("${spelling.config}: the rule for $input names the marker tag $tag, which this spec's marker features do not give another configuration (relevant features ${repr_texts(relevant)})")
 }
 
 /// Refuses a label of the table `every-set` that no glyph spells, or that names an unsettled letter where only a settled one stands.
@@ -313,7 +254,7 @@ fn Spelling.check_state(mut spelling: Spelling, labels: Labels, markers: Markers
     let letter = bare.clone()
     let on = ""
     if letter_and_sets(bare) is .Some(parts) {
-        letter = parts.0
+        letter = parts.0.clone()
         on = repr_texts(parts.1.split("_"))
     }
     if kind == .Unsettled {
@@ -323,30 +264,6 @@ fn Spelling.check_state(mut spelling: Spelling, labels: Labels, markers: Markers
     let relevant: [str] = markers.of(letter)
     let has = if relevant.is_empty() { "has no copy for any set" } else { "has a copy for each combination of ${repr_texts(relevant)}, its sets in that order" }
     fail emit_refusal("${ams_kernel.EVERY_SET}: the rule for $input names $letter with the sets $on on, and $letter $has")
-}
-
-/// Refuses a table `every-set` that does not ship alone or lacks a bucket for a rule.
-priv fn check_every_set_table(table: GsubTable) fails { EmitRefusal } {
-    let every_set = ams_kernel.EVERY_SET
-    let shipping: view Shipping = table.shipping
-    if table.config != every_set { fail emit_refusal("$every_set: the table given for it is ${table.config}'s") }
-    if shipping.fold_order != [every_set.clone()] { fail emit_refusal("$every_set: the table's fold order is ${repr_texts(shipping.fold_order)}, and it ships alone, so its fold order is ${repr_texts([every_set])}") }
-    if shipping.buckets.len() != shipping.rules.len() { fail emit_refusal("$every_set: the table carries ${shipping.buckets.len()} rule buckets for ${shipping.rules.len()} rules") }
-}
-
-/// Refuses a table whose model of the shipped order is not the one folded here.
-priv fn check_fold_order(table: GsubTable, visited: [str]) fails { EmitRefusal } {
-    let shipping: view Shipping = table.shipping
-    if !shipping.buckets.is_empty() && shipping.buckets.len() != shipping.rules.len() {
-        fail emit_refusal("${table.config}: the table carries ${shipping.buckets.len()} rule buckets for ${shipping.rules.len()} rules")
-    }
-    if shipping.fold_order.is_empty() { return }
-    let here: Vec<str> = []
-    for name in visited { if has_text(shipping.fold_order, name) { here.push(name.clone()) } }
-    let there: Vec<str> = []
-    for name in shipping.fold_order { if has_text(visited, name) { there.push(name.clone()) } }
-    if here == there { return }
-    fail emit_refusal("${table.config}: the kernel's exchange expects the fold to visit ${repr_texts(shipping.fold_order)} in that order, but the emission visits ${repr_texts(visited)}; `fold_ranks` in engine/kernel-blood/spellings.blood and `fold_rules` in engine/build-blood/emit_gsub.blood disagree")
 }
 
 /// One rule with its labels spelled as glyphs.
@@ -375,34 +292,21 @@ fn SpelledRule.bucket(rule: SpelledRule, early: LabelSet) -> u64 {
 }
 
 /// Checks a table's rule, and spells it as glyphs.
-fn Spelling.read_rule(mut spelling: Spelling, mut labels: Labels, markers: Markers, rules: RuleList, number: u64, mut out: SpelledRule) fails { EmitRefusal } {
+fn Spelling.read_rule(mut spelling: Spelling, labels: Labels, markers: Markers, rules: RuleList, number: u64, mut out: SpelledRule) fails { EmitRefusal } {
     let head = rules.rule(number)
-    let tagged = false
-    if spelling.every_set {
-        spelling.check_state(labels, markers, head.input, head.input, "")?
-        for slot in 0..RULE_SLOTS {
-            for id in rules.slot(number, slot) {
-                spelling.check_state(labels, markers, head.input, id, if slot == 0 { "before it" } else { "" })?
-                tagged = tagged || (slot > 0 && !spelling.renames && labels.name(id).contains(ams_kernel.COPY_SEPARATOR))
-            }
-        }
-        spelling.check_state(labels, markers, head.input, head.outcome, "as its outcome")?
-    } else {
-        for slot in 1..RULE_SLOTS {
-            for id in rules.slot(number, slot) {
-                if spelling.kind(labels, markers, id) != .Tag { continue }
-                tagged = true
-                spelling.check_tag(markers, labels.name(head.input), labels.name(id))?
-            }
+    spelling.check_state(labels, markers, head.input, head.input, "")?
+    for slot in 0..RULE_SLOTS {
+        for id in rules.slot(number, slot) {
+            spelling.check_state(labels, markers, head.input, id, if slot == 0 { "before it" } else { "" })?
         }
     }
-    let spells = tagged || spelling.renames
-    out.input = if spells { spelling.spell(mut labels, head.input) } else { head.input }
-    out.outcome = if spells { spelling.spell(mut labels, head.outcome) } else { head.outcome }
+    spelling.check_state(labels, markers, head.input, head.outcome, "as its outcome")?
+    out.input = spelling.spell(head.input)
+    out.outcome = spelling.spell(head.outcome)
     out.joint = head.joint
     out.members.clear()
     for slot in 0..RULE_SLOTS {
-        for id in rules.slot(number, slot) { out.members.push(if spells { spelling.spell(mut labels, id) } else { id }) }
+        for id in rules.slot(number, slot) { out.members.push(spelling.spell(id)) }
         out.ends[slot + 1] = out.members.len()
     }
 }
@@ -420,69 +324,46 @@ priv fn repr_label_slot(labels: Labels, members: [u32]) -> str {
     repr_text_tuple(names)
 }
 
-/// Folds the rules of the tables that ship. `every_set` says that they are the table `every-set`'s, which is then the only one, and `early` holds the marker copies, their locked copies and the ZWNJ.
-pub fn fold_rules(mut labels: Labels, markers: Markers, tables: [GsubTable], every_set: bool, early: LabelSet) -> GsubFold fails { EmitRefusal } {
-    if every_set {
-        check_every_set_table(tables[0])?
-    } else {
-        for table in tables {
-            if table.config == ams_kernel.EVERY_SET { fail emit_refusal("${ams_kernel.EVERY_SET} is among the configurations' tables, and it is not a configuration: its rules ship in place of theirs, never folded with them") }
-        }
-    }
-    let visiting: Vec<(Vec<str>, u64)> = []
-    for at in 0..tables.len() { visiting.push((config_features(tables[at].config), at)) }
-    visiting.sort()
-    let visited: Vec<str> = []
-    for table in visiting { visited.push(tables[table.1].config.clone()) }
+/// Folds the table's rules into rows. `early` holds the marker copies, their locked copies and the ZWNJ.
+pub fn fold_rules(mut labels: Labels, markers: Markers, table: Shipping, early: LabelSet) -> GsubFold fails { EmitRefusal } {
     // Every rule number, row number and source number below is less than this count.
-    let all: u64 = 0
-    for table in tables { all += table.shipping.rules.len() }
-    assert all < NO_SOURCE.to_u64()
+    assert table.rules.len() < NO_SOURCE.to_u64()
     let fold = GsubFold { rows: RuleList.new(), first: [], last: [], sources: [], order: [] }
     let latest: Map<u64, u32> = Map.new()
     let before: Vec<u32> = []
     let rule = SpelledRule { input: 0, outcome: 0, joint: false, members: [], ends: [0; 6] }
     let shipped_in: Vec<u8> = []
-    for at in 0..visiting.len() {
-        let place = visiting[at].1
-        let table: view GsubTable = tables[place]
-        check_fold_order(table, visited)?
-        let spelling = Spelling.new(mut labels, markers, table.config, every_set)
-        for number in 0..table.shipping.rules.len() {
-            spelling.read_rule(mut labels, markers, table.shipping.rules, number, mut rule)?
-            let bucket = rule.bucket(early)
-            if number < table.shipping.buckets.len() && bucket != table.shipping.buckets[number] {
-                let placed = if every_set { "table" } else { "kernel's exchange" }
-                fail emit_refusal("${table.config}: rule $number for ${labels.name(rule.input)} sorts into bucket $bucket here, but the $placed placed it in bucket ${table.shipping.buckets[number]}; `rule_buckets` in engine/kernel-blood/published.blood and `SpelledRule.bucket` in engine/build-blood/emit_gsub.blood disagree")
+    let spelling = Spelling.new(mut labels, markers)
+    for number in 0..table.rules.len() {
+        spelling.read_rule(labels, markers, table.rules, number, mut rule)?
+        let bucket = rule.bucket(early)
+        let hash = rule.hash()
+        let known = latest.lookup(hash) ?? NO_ENTRY
+        let row = known
+        while row != NO_ENTRY && !fold.is_row(row, rule) { row = before[row] }
+        let source = fold.sources.len().to_u32()
+        fold.sources.push(RowSource { rule: number.to_u32(), next: NO_SOURCE })
+        if row != NO_ENTRY {
+            let outcome = fold.rows.rule(row.to_u64()).outcome
+            if outcome != rule.outcome {
+                let slots: Vec<str> = []
+                for slot in 0..RULE_SLOTS { slots.push(repr_label_slot(labels, rule.slot(slot))) }
+                fail emit_refusal("feature fold conflict at (${repr_text(labels.name(rule.input))}, ${std.text.join(slots, ", ")}): ${labels.name(outcome)} vs ${labels.name(rule.outcome)} — the marker encoding cannot express this")
             }
-            let hash = rule.hash()
-            let known = latest.lookup(hash) ?? NO_ENTRY
-            let row = known
-            while row != NO_ENTRY && !fold.is_row(row, rule) { row = before[row] }
-            let source = fold.sources.len().to_u32()
-            fold.sources.push(RowSource { table: place.to_u32(), rule: number.to_u32(), next: NO_SOURCE })
-            if row != NO_ENTRY {
-                let outcome = fold.rows.rule(row.to_u64()).outcome
-                if outcome != rule.outcome {
-                    let slots: Vec<str> = []
-                    for slot in 0..RULE_SLOTS { slots.push(repr_label_slot(labels, rule.slot(slot))) }
-                    fail emit_refusal("feature fold conflict at (${repr_text(labels.name(rule.input))}, ${std.text.join(slots, ", ")}): ${labels.name(outcome)} vs ${labels.name(rule.outcome)} — the marker encoding cannot express this")
-                }
-                fold.sources[fold.last[row]].next = source
-                fold.last[row] = source
-                continue
-            }
-            latest.insert(hash, fold.rows.len().to_u32())
-            before.push(known)
-            for slot in 0..RULE_SLOTS {
-                for id in rule.slot(slot) { fold.rows.push_member(id) }
-                fold.rows.end_slot()
-            }
-            fold.rows.end_rule(rule.input, rule.outcome, rule.joint)
-            fold.first.push(source)
-            fold.last.push(source)
-            shipped_in.push(bucket.to_u8()) // at most 3
+            fold.sources[fold.last[row]].next = source
+            fold.last[row] = source
+            continue
         }
+        latest.insert(hash, fold.rows.len().to_u32())
+        before.push(known)
+        for slot in 0..RULE_SLOTS {
+            for id in rule.slot(slot) { fold.rows.push_member(id) }
+            fold.rows.end_slot()
+        }
+        fold.rows.end_rule(rule.input, rule.outcome, rule.joint)
+        fold.first.push(source)
+        fold.last.push(source)
+        shipped_in.push(bucket.to_u8()) // at most 3
     }
     fold.order = shipped_order(labels, fold.rows, shipped_in)
     fold
@@ -900,8 +781,8 @@ pub struct GsubEmission {
     pub fold: GsubFold,
 }
 
-/// Emits the substitution half from the tables that ship, or refuses them, in the order of the steps here.
-pub fn emit_gsub(index: ams_kernel.Index, pool: ams_kernel.Interner, mut labels: Labels, tables: [GsubTable], every_set: bool, minted: Minted, midword: [str], markers: Markers) -> GsubEmission fails { EmitRefusal, BuildError } {
+/// Emits the substitution half from the table, or refuses it, in the order of the steps here.
+pub fn emit_gsub(index: ams_kernel.Index, pool: ams_kernel.Interner, mut labels: Labels, table: Shipping, minted: Minted, midword: [str], markers: Markers) -> GsubEmission fails { EmitRefusal, BuildError } {
     let marker_lookups = markers.lookups()
     let early = LabelSet.new()
     for glyph in marker_lookups.glyphs {
@@ -909,7 +790,7 @@ pub fn emit_gsub(index: ams_kernel.Index, pool: ams_kernel.Interner, mut labels:
         early.add(labels.intern(locked_name(glyph.0)))
     }
     early.add(labels.intern(FEA_ZWNJ))
-    let fold = fold_rules(mut labels, markers, tables, every_set, early)?
+    let fold = fold_rules(mut labels, markers, table, early)?
     let formation = formation_lookups(index)?
     check_formation_order(index, formation)?
     let outcomes = outcome_lookups(labels, fold)
@@ -978,8 +859,8 @@ pub fn emit_gsub(index: ams_kernel.Index, pool: ams_kernel.Interner, mut labels:
     }
     for name in BOUNDARY_GLYPHS { planned.boundary.add(labels.intern(name)) }
     check_row_glyphs(labels, fold, planned)?
-    for row in fold.order { check_row_boundaries(labels, fold, tables, row, planned)? }
-    for row in fold.order { check_row_gap(labels, fold, tables, row)? }
+    for row in fold.order { check_row_boundaries(labels, fold, row, planned)? }
+    for row in fold.order { check_row_gap(labels, fold, row)? }
 
     let namer_midword: Vec<str> = if followers.is_empty() { [] } else { sorted_set(midword) }
     let plan = GsubPlan { code, markers: marker_lookups, lock_inputs: inputs, named_glyphs, ss10_input, formation, namer_followers: followers, namer_midword, calt_stages: stages, cosmetic }
@@ -987,14 +868,14 @@ pub fn emit_gsub(index: ams_kernel.Index, pool: ams_kernel.Interner, mut labels:
 }
 
 /// How a refusal names a row: its input, its outcome and the table rules it folds.
-priv fn row_label(labels: Labels, fold: GsubFold, tables: [GsubTable], row: u32) -> str {
+priv fn row_label(labels: Labels, fold: GsubFold, row: u32) -> str {
     let head = fold.rows.rule(row.to_u64())
     let out = "${labels.name(head.input)} -> ${labels.name(head.outcome)} (from "
     let source = fold.first[row]
     while source != NO_SOURCE {
         let held = fold.sources[source]
         if source != fold.first[row] { out.push("; ") }
-        out.push("${tables[held.table].config}#${held.rule}")
+        out.push("${ams_kernel.EVERY_SET}#${held.rule}")
         source = held.next
     }
     out.push(")")
@@ -1031,7 +912,7 @@ priv fn check_row_glyphs(labels: Labels, fold: GsubFold, planned: PlannedGlyphs)
 }
 
 /// Refuses a row that HarfBuzz could match across a ZWNJ, which it skips in a context unless the class there names it. No row can be, since every input is a lock input or a lock output, every lookahead member is a boundary glyph or a lock input, a lock output has no backtrack unless it names the ZWNJ, and a class with the space or the namer dot also names the ZWNJ.
-priv fn check_row_boundaries(labels: Labels, fold: GsubFold, tables: [GsubTable], row: u32, planned: PlannedGlyphs) fails { EmitRefusal } {
+priv fn check_row_boundaries(labels: Labels, fold: GsubFold, row: u32, planned: PlannedGlyphs) fails { EmitRefusal } {
     let zwnj = labels.get(FEA_ZWNJ) ?? NO_ENTRY
     let rows: view RuleList = fold.rows
     for slot in 0..RULE_SLOTS {
@@ -1040,7 +921,7 @@ priv fn check_row_boundaries(labels: Labels, fold: GsubFold, tables: [GsubTable]
         if bare.is_empty() || names_label(rows.slot(row.to_u64(), slot), zwnj) { continue }
         let names = sorted_names(labels, bare)
         let place = if slot == 0 { "its backtrack" } else { "its lookahead slot $slot" }
-        fail emit_refusal("settlement rule ${row_label(labels, fold, tables, row)}: $place names ${std.text.join(names, " and ")} but not uni200C, so HarfBuzz skips a ZWNJ there and tries the slot on the ${names[0]} after it, across the ZWNJ — name uni200C in every class that names a boundary glyph, so that a ZWNJ there is matched rather than skipped")
+        fail emit_refusal("settlement rule ${row_label(labels, fold, row)}: $place names ${std.text.join(names, " and ")} but not uni200C, so HarfBuzz skips a ZWNJ there and tries the slot on the ${names[0]} after it, across the ZWNJ — name uni200C in every class that names a boundary glyph, so that a ZWNJ there is matched rather than skipped")
     }
     for slot in 1..RULE_SLOTS {
         let loose: Vec<u32> = []
@@ -1049,16 +930,16 @@ priv fn check_row_boundaries(labels: Labels, fold: GsubFold, tables: [GsubTable]
         let names = sorted_names(labels, loose)
         let shown = std.text.join(names[0..std.num.min(names.len(), 5)].to_vec(), ", ")
         if names.len() > 5 { shown.push(" and ${names.len() - 5} more") }
-        fail emit_refusal("settlement rule ${row_label(labels, fold, tables, row)}: its lookahead slot $slot names $shown, which the ZWNJ lock does not replace, so it can follow a ZWNJ raw and a class that names it can match it across a skipped ZWNJ — $LOCK_CLASS_FAULT")
+        fail emit_refusal("settlement rule ${row_label(labels, fold, row)}: its lookahead slot $slot names $shown, which the ZWNJ lock does not replace, so it can follow a ZWNJ raw and a class that names it can match it across a skipped ZWNJ — $LOCK_CLASS_FAULT")
     }
     let input = rows.rule(row.to_u64()).input
     if planned.locked.has(input) {
         let backtrack = rows.slot(row.to_u64(), 0)
         if backtrack.is_empty() || names_label(backtrack, zwnj) { return }
-        fail emit_refusal("settlement rule ${row_label(labels, fold, tables, row)}: its input is a ZWNJ lock output, which always follows a ZWNJ, and its backtrack does not name uni200C, so HarfBuzz skips that ZWNJ and tries the backtrack on the glyph before it, across the ZWNJ — the kernel files a lock output's rows with the ZWNJ as their only left, so its rules carry no backtrack, and one here is a fault in the kernel's enumeration or its fold")
+        fail emit_refusal("settlement rule ${row_label(labels, fold, row)}: its input is a ZWNJ lock output, which always follows a ZWNJ, and its backtrack does not name uni200C, so HarfBuzz skips that ZWNJ and tries the backtrack on the glyph before it, across the ZWNJ — the kernel files a lock output's rows with the ZWNJ as their only left, so its rules carry no backtrack, and one here is a fault in the kernel's enumeration or its fold")
     }
     if !planned.lock_inputs.has(input) {
-        fail emit_refusal("settlement rule ${row_label(labels, fold, tables, row)}: its input is neither a ZWNJ lock input nor a lock output, so it follows a ZWNJ raw, where HarfBuzz tries a backtrack of its rules on the glyph before the ZWNJ and the tables' rows for it sit under a lock output the font never makes — $LOCK_CLASS_FAULT")
+        fail emit_refusal("settlement rule ${row_label(labels, fold, row)}: its input is neither a ZWNJ lock input nor a lock output, so it follows a ZWNJ raw, where HarfBuzz tries a backtrack of its rules on the glyph before the ZWNJ and the table's rows for it sit under a lock output the font never makes — $LOCK_CLASS_FAULT")
     }
 }
 
@@ -1069,10 +950,10 @@ priv fn names_label(members: [u32], id: u32) -> bool {
 }
 
 /// Refuses a row with a free lookahead slot before a set one: its rule lists the set slots one after another, so the font would read the later class one letter early.
-priv fn check_row_gap(labels: Labels, fold: GsubFold, tables: [GsubTable], row: u32) fails { EmitRefusal } {
+priv fn check_row_gap(labels: Labels, fold: GsubFold, row: u32) fails { EmitRefusal } {
     for slot in 1..RULE_SLOTS - 1 {
         if !fold.rows.slot(row.to_u64(), slot).is_empty() || fold.rows.slot(row.to_u64(), slot + 1).is_empty() { continue }
-        fail emit_refusal("settlement rule ${row_label(labels, fold, tables, row)}: its lookahead slot ${slot + 1} is set and slot $slot is free, and the font's rule lists its set slots one after another, so it would read slot ${slot + 1}'s class at slot $slot — a fault in the kernel's enumeration or its fold, not in a rune")
+        fail emit_refusal("settlement rule ${row_label(labels, fold, row)}: its lookahead slot ${slot + 1} is set and slot $slot is free, and the font's rule lists its set slots one after another, so it would read slot ${slot + 1}'s class at slot $slot — a fault in the kernel's enumeration or its fold, not in a rune")
     }
 }
 
@@ -1144,14 +1025,14 @@ priv fn guard_token(row: FormationRow) -> str fails { EmitRefusal } {
 }
 
 /// The shipped order as a settlement table the kernel reads, for the walks that replay it: a line for each row, whose provenance is the table rules it folds.
-pub fn emitted_order_tsv(labels: Labels, fold: GsubFold, tables: [GsubTable]) -> str {
+pub fn emitted_order_tsv(labels: Labels, fold: GsubFold) -> str {
     let size: u64 = 128
     for row in 0..fold.rows.len() {
         let head = fold.rows.rule(row)
         size += labels.name(head.input).len() + labels.name(head.outcome).len() + 16
         for slot in 0..RULE_SLOTS { for id in fold.rows.slot(row, slot) { size += labels.name(id).len() + 1 } }
     }
-    for source in fold.sources { size += tables[source.table].config.len() + 9 }
+    size += fold.sources.len() * (ams_kernel.EVERY_SET.len() + 9)
     let out = std.text.with_capacity(size)
     out.push("# settlement table, config emitted\ninput\tbacktrack\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome\tjoint\tprovenance\n")
     for row in fold.order {
@@ -1172,7 +1053,7 @@ pub fn emitted_order_tsv(labels: Labels, fold: GsubFold, tables: [GsubTable]) ->
         while source != NO_SOURCE {
             let held = fold.sources[source]
             if source != fold.first[row] { out.push("; ") }
-            out.push(tables[held.table].config)
+            out.push(ams_kernel.EVERY_SET)
             out.push("#")
             out.push_u64(held.rule.to_u64())
             source = held.next
@@ -1182,11 +1063,9 @@ pub fn emitted_order_tsv(labels: Labels, fold: GsubFold, tables: [GsubTable]) ->
     out
 }
 
-/// One table's label context for the kernel's replay: a `rename` line for each label the font spells as another glyph, a `class` line for each deep class of its rows, and a `foreign` line for each raw glyph that stands for other sets than the configuration's. The table `every-set` has no foreign label, since it holds every combination.
-pub fn emitted_context_tsv(markers: Markers, config: str, shipping: Shipping) -> str {
-    let every_set = config == ams_kernel.EVERY_SET
-    let features = config_features(config)
-    let renames = if every_set { markers.every_set_renames() } else { markers.renames(features) }
+/// The table's label context for the kernel's replay: a `rename` line for each label the font spells as another glyph, and a `class` line for each deep class of its rows.
+pub fn emitted_context_tsv(markers: Markers, shipping: Shipping) -> str {
+    let renames = markers.every_set_renames()
     renames.sort()
     let out = ""
     for pair in renames { out.push("rename\t${pair.0}\t${pair.1}\n") }
@@ -1197,21 +1076,5 @@ pub fn emitted_context_tsv(markers: Markers, config: str, shipping: Shipping) ->
     for name in classes.keys_view() { order.push((name.clone(), classes.lookup(name) ?? 0)) }
     order.sort()
     for class in order { out.push("class\t${class.0}\t${std.text.join(shipping.deep_classes[class.1].1, " ")}\n") }
-    if every_set { return out }
-    let foreign: Vec<str> = []
-    for at in 0..markers.runes.len() {
-        let relevant: [str] = markers.sets[at]
-        if relevant.is_empty() { continue }
-        let own: Vec<str> = []
-        for set in relevant { if has_text(features, set) { own.push(set.clone()) } }
-        let states = marker_states(markers.runes[at], relevant)
-        states.push(MarkerState { glyph: markers.runes[at].clone(), sets: [] })
-        for state in states {
-            if state.sets == own { continue }
-            foreign.push(state.glyph.clone())
-            foreign.push(locked_name(state.glyph))
-        }
-    }
-    for label in sorted_set(foreign) { out.push("foreign\t$label\n") }
     out
 }

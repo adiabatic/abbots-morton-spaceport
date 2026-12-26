@@ -1,0 +1,196 @@
+// The re-settle check of the table `every-set`: a table that agrees with the spec as written passes at every width, and a table with one row altered in each way it is there to catch fails, naming the row.
+namespace ams_kernel
+
+/// What the check says of a table, empty where it passes.
+priv fn resettle_said(index: Index, folding: Folding, chains: Chains, workers: u64) -> str needs { std.tasks.Tasks } {
+    match try folding.resettle(index, chains, workers) {
+        .Ok(settled) => {
+            assert settled >= folding.grain.len()
+            ""
+        },
+        .Err(error) => error.message.clone(),
+    }
+}
+
+/// The table for every set of the busy letters, before its rules are folded, and its chains.
+priv fn busy_folding(every: Index) -> (Folding, Chains) needs { std.tasks.Tasks } fails { SettleError } {
+    let folding = folding_of(every, enumerated_sets(every))?
+    let chains = folding.chains(every)?
+    (folding, chains)
+}
+
+/// The every-set index of the busy letters with the spec as written replaced by `written`, which names every letter and set as they do.
+priv fn written_otherwise(every: Index, written: str) -> Index {
+    let other = every.clone()
+    let original = index_of_dump(written)
+    for name in ["qsPea", "qsTea", "qsMay", "qsIt", "qsOwe", "ss03", "ss04", "ss05", "ss07"] { assert original.sym_of(name) == every.original().sym_of(name) }
+    other.derivation[0].original[0] = original
+    other
+}
+
+priv const LOW: (str, str) = ("exit", "\"baseline\"")
+
+test "a table that agrees with the spec as written passes at every width" {
+    provide { std.tasks.PoolTasks } {
+        let every = busy_every_set()
+        let (folding, chains) = busy_folding(every)?
+        for workers in [1u64, 2, 5] { assert resettle_said(every, folding, chains, workers) == "" }
+    }
+}
+
+/// A class row only one label row has, of a letter's copy, and its record.
+priv fn lone_copy_row(g: Grain) -> (u32, u64) {
+    let shared: Vec<u32> = Vec.filled(g.product.rows.len(), 0)
+    for row in 0..g.len() { shared[g.deep[row].class_row().to_u64()] += 1 }
+    for row in 0u32..g.len().to_u32() {
+        let class = g.deep[row.to_u64()].class_row().to_u64()
+        if shared[class] == 1 && g.product.labels.text(g.key(row).input).contains(COPY_SEPARATOR) { return (row, class) }
+    }
+    assert false
+}
+
+test "a row with another cell is found, with the cell the spec gives it and the records it cites" {
+    provide { std.tasks.PoolTasks } {
+        let every = busy_every_set()
+        let (folding, chains) = busy_folding(every)?
+        let (row, class) = lone_copy_row(folding.grain)
+        let p: view Product = folding.grain.product
+        let held = p.rows[class].settled
+        let other: u16 = 0
+        while other.to_u64() < p.outcomes.len() && (p.outcomes[other.to_u64()] == p.outcomes[held.to_u64()] || p.outcomes[other.to_u64()].to_u64() >= p.labels.len()) { other += 1 }
+        assert other.to_u64() < p.outcomes.len()
+        let wanted = p.labels.text(p.outcomes[held.to_u64()]).to_owned()
+        folding.grain.product.rows[class].settled = other
+        let said = resettle_said(every, folding, chains, 2)
+        assert said.starts_with("the table settles the row ${window_text(folding.grain.spelled(row))} to ") && said.contains(", settles it to $wanted joining ") && said.contains("(derive.blood)")
+    }
+}
+
+test "a row with another adjustment is found, though its cell is the one the spec gives" {
+    provide { std.tasks.PoolTasks } {
+        let every = busy_every_set()
+        let (folding, chains) = busy_folding(every)?
+        let (_, class) = lone_copy_row(folding.grain)
+        let held = folding.grain.product.rows[class].settled
+        let words = folding.grain.product.settled.get(held.to_u32()).to_vec()
+        // The same cell, joining with a pixel more.
+        words[0] = settled_head(words[0] & 0x7FF_FFFF, head_junction(words[0]), settled_of(words).extension().to_i64() + 1)
+        let id = folding.grain.product.settled.intern(words)
+        while folding.grain.product.outcomes.len() <= id.to_u64() { folding.grain.product.outcomes.push(folding.grain.product.outcomes[held.to_u64()]) }
+        folding.grain.product.rows[class].settled = id.to_u16()
+        let said = resettle_said(every, folding, chains, 2)
+        let cell = folding.grain.product.labels.text(folding.grain.product.outcomes[held.to_u64()]).to_owned()
+        assert said.contains(" to $cell joining ") && said.contains(", settles it to $cell joining ") && said.contains("extra pixel(s)")
+    }
+}
+
+/// The spec as written refuses ·It's baseline exit before ·Pea under `ss05`, which no letter of such a window shows, so the table, whose rows come from a spec without that record, agrees with it under the fewest sets and not under the most.
+test "a record that depends on a set the row's letters do not show is found under the most sets" {
+    provide { std.tasks.PoolTasks } {
+        let every = busy_every_set()
+        let (folding, chains) = busy_folding(every)?
+        let tea = condition_json([("family", name_list(["qsTea"]))])
+        let own = list_of([gated_json("refuse", [("right", condition_json([("family", name_list(["qsPea", "qsIt"])), ("then", tea.clone())]))], [LOW])])
+        let gated = gated_json("refuse", [("right", condition_json([("family", name_list(["qsPea"]))])), ("feature", "\"ss05\"")], [LOW])
+        let dump = busy_dump()
+        assert dump.contains(own)
+        let both = list_of([gated_json("refuse", [("right", condition_json([("family", name_list(["qsPea", "qsIt"])), ("then", tea)]))], [LOW]), gated])
+        let written = written_otherwise(every, dump.replace(own, both))
+        let said = resettle_said(written, folding, chains, 2)
+        assert said.starts_with("the table settles the row qsIt ") && said.contains("with ss05 on and ")
+    }
+}
+
+/// A row of a bare letter whose second slot holds a letter that another row of its base, with another letter there, settles otherwise. Writing it as unread there claims its outcome for every letter in that slot, and a row whose filled slot is one the outcome does not hold for finds it. Which letter fills a slot depends on the row, so the first of these rows that some fill finds is the one checked, and some one is.
+test "a slot read but recorded as unread is found by a row whose filled slot reads otherwise" {
+    provide { std.tasks.PoolTasks } {
+        let every = busy_every_set()
+        let (first, _) = busy_folding(every)?
+        let g: view Grain = first.grain
+        let candidates: Vec<u32> = []
+        for b in 0..g.product.bases.len() {
+            if g.product.labels.text(g.product.bases[b].input).contains(COPY_SEPARATOR) { continue }
+            let from = g.starts[b]
+            let to = g.starts[b + 1]
+            for row in from..to {
+                let right2 = g.class_of(row).right2
+                if right2 == g.order.na || !g.product.labels.text(right2).starts_with("qs") { continue }
+                let differs = false
+                for other in from..to {
+                    let theirs = g.class_of(other).right2
+                    if theirs != right2 && theirs != g.order.na && g.product.labels.text(theirs).starts_with("qs") && g.outcome(other) != g.outcome(row) { differs = true }
+                }
+                if differs { candidates.push(row) }
+            }
+        }
+        assert !candidates.is_empty()
+        let found = false
+        for row in candidates {
+            if found { break }
+            let (folding, chains) = busy_folding(every)?
+            let class = folding.grain.deep[row.to_u64()].class_row().to_u64()
+            let na = folding.grain.order.na
+            folding.grain.product.rows[class].right2 = na
+            let said = resettle_said(every, folding, chains, 2)
+            if said.is_empty() { continue }
+            let spelled = folding.grain.spelled(row)
+            assert said.starts_with("the table settles the row ") && said.contains(", settles it to ")
+            assert spelled[3] == NA_LABEL
+            found = true
+        }
+        assert found
+    }
+}
+
+test "the two combinations a row is settled under have the fewest sets on and differ in the most, whichever set the fewest share" {
+    // Under the odd combinations and four even ones, the fewest-set ones are 1 and 8, of which 1 has the first set on, like every combination with the most sets.
+    let reached: u32 = 0xAAAA | (1u32 << 8) | (1u32 << 10) | (1u32 << 12) | (1u32 << 14)
+    let picks: WordMap<u32> = WordMap.new(0)
+    let firsts: Vec<u32> = []
+    for row in 0u32..4 {
+        let .Some(first) = combination_of(mut picks, reached, row, 0) else { assert false }
+        let .Some(second) = combination_of(mut picks, reached, row, 1) else { assert false }
+        assert first.to_u64().popcount() == 1 && ((reached >> first) & 1) == 1 && ((reached >> second) & 1) == 1
+        assert (first ^ second) == 15
+        if !firsts.contains(first) { firsts.push(first) }
+    }
+    firsts.sort()
+    assert firsts == [1u32, 8]
+    assert combination_of(mut picks, 1u32 << 6, 3, 0) == .Some(6u32) && combination_of(mut picks, 1u32 << 6, 3, 1) == .None
+    assert combination_of(mut picks, 0, 3, 0) == .None
+}
+
+test "a right slot that holds a label that is neither unread nor a letter or boundary is an internal error" {
+    provide { std.tasks.PoolTasks } {
+        let every = busy_every_set()
+        let (folding, chains) = busy_folding(every)?
+        // A label the table holds that names nothing in the spec as written.
+        let label = folding.grain.product.labels.intern("qsNothing")
+        let g: view Grain = folding.grain
+        let tokens = original_tokens(every, g.product.labels)
+        let shared: Vec<u32> = Vec.filled(g.product.rows.len(), 0)
+        for row in 0..g.len() { shared[g.deep[row].class_row().to_u64()] += 1 }
+        let picked: Option<u64> = .None
+        for row in 0u32..g.len().to_u32() {
+            let class = g.deep[row.to_u64()].class_row().to_u64()
+            if shared[class] == 1 && tokens[g.key(row).right1.to_u64()].is_letter() && picked.is_none() { picked = .Some(class) }
+        }
+        let .Some(class) = picked else { assert false }
+        folding.grain.product.rows[class].right2 = label
+        let said = resettle_said(every, folding, chains, 2)
+        assert said.starts_with("internal error: the row ") && said.contains(" in a right slot, which names no letter or boundary of the spec as written")
+    }
+}
+
+test "copies that leave out a set a record is gated on are refused" {
+    let written = index_of_dump(busy_dump())
+    let derived = derive(written)?
+    let set = written.sym_of("ss05") ?? { assert false }
+    let kept: Vec<RuneCopy> = []
+    for copy in derived.copies { if !copy.sets.contains(set) { kept.push(copy.clone()) } }
+    assert kept.len() < derived.copies.len()
+    assert (try check_copied_sets(written, derived.copies)).is_ok()
+    let refused = try check_copied_sets(written, kept)
+    let .Err(error) = refused else { assert false }
+    assert error.message.starts_with("internal error: the derived spec has no copy with ss05 on, which a record of qs")
+}

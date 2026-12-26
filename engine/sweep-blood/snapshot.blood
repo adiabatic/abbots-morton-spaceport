@@ -1,22 +1,22 @@
-// The accepted snapshots: a build's tables, certificates, windows outputs, font and kern table, kept under a home, one directory each, with a record of what each file holds. `snapshot-take` makes one from a build, `snapshot-load` checks one, and `snapshot-install` moves one made elsewhere into a home.
+// The accepted snapshots: a build's table for every combination of the stylistic sets ([`ams_kernel.EVERY_SET`]), its certificates and windows output, the font and the kern table, kept under a home, one directory each, with a record of what each file holds. `snapshot-take` makes one from a build, `snapshot-load` checks one, and `snapshot-install` moves one made elsewhere into a home.
 //
-// A snapshot's directory is named for the first `DIGEST_NAME_LENGTH` hex digits of its digest. It holds `snapshot.json`, the record; each configuration's settlement table, join table and certificates, and the kern table, all gzipped; the font; and in `windows/` each configuration's windows output. The record is `format`, `digest`, `taken_at`, `python`, `tables_stamp`, `configs`, `source`, `files`, the SHA-256 and length of each file beside the record, and `windows`, each configuration's `table_digest` stamp. A gzipped file's content is what it unpacks to, so nothing records how it was packed.
+// A snapshot's directory is named for the first `DIGEST_NAME_LENGTH` hex digits of its digest. It holds `snapshot.json`, the record; the table's settlement rows, join rows and certificates, and the kern table, all gzipped; the font; and in `windows/` the table's windows output as the build writes it. The record is `format`, `digest`, `taken_at`, `python`, `tables_stamp`, `source`, `files`, the SHA-256 and length of each file beside the record, and `windows`, `{"every-set": {"table_digest"}}`, the windows head's stamp. A gzipped file's content is what it unpacks to, so nothing records how it was packed.
 //
-// The digest is the SHA-256 of `configs`, `files` with only their SHA-256s, `format`, `tables_stamp` and `windows`, as JSON with sorted keys and no spaces.
+// The digest is the SHA-256 of `files` with only their SHA-256s, `format`, `tables_stamp` and `windows`, as JSON with sorted keys and no spaces.
 //
 // The home's `current` file names the current snapshot. A take writes into a staging directory `.taking-<suffix>` under the home, beside a lock file that it holds locked until it ends, so that a later take can tell what a killed one left. An install checks everything first. Then, where no stop can cut it short, it renames the directory, points `current` at it, and deletes every other snapshot but the one that was current. Where `current` named no snapshot that is there, it deletes none, since nothing says what the lost name kept.
 //
-// A take's request is one JSON object with exactly these fields: `format`; `tables`, the build's directory; `home`, the snapshots' home; `spec`, the dump of the spec that the build was loaded from, over which the certificates are spelled; `configs`, the configurations to take, each once; and `source` and `python`, which the record carries as they are given. Each command answers one line of JSON: `{"format", "directory", "record"}` for a take and an install, and `{"format", "record"}` for a load.
+// A take's request is one JSON object with exactly these fields: `format`; `tables`, the build's directory; `home`, the snapshots' home; `spec`, the dump of the spec that the build was loaded from, over which the certificates are spelled; and `source` and `python`, which the record carries as they are given. Each command answers one line of JSON: `{"format", "directory", "record"}` for a take and an install, and `{"format", "record"}` for a load.
 namespace ams_sweep
 
-/// The format of a snapshot's record, the only one that is read. A take of a build lists the table for every combination of the stylistic sets ([`ams_kernel.EVERY_SET`]) among the configurations.
-pub const SNAPSHOT_FORMAT: str = "ams-review-snapshot/7"
+/// The format of a snapshot's record, the only one that is read.
+pub const SNAPSHOT_FORMAT: str = "ams-review-snapshot/8"
 
 /// The formats of a take's request, and of the three commands' answers.
-pub const TAKE_REQUEST_FORMAT: str = "ams-snapshot-take-request/1"
-pub const TAKE_ANSWER_FORMAT: str = "ams-snapshot-take/1"
-pub const LOAD_ANSWER_FORMAT: str = "ams-snapshot-load/1"
-pub const INSTALL_ANSWER_FORMAT: str = "ams-snapshot-install/1"
+pub const TAKE_REQUEST_FORMAT: str = "ams-snapshot-take-request/2"
+pub const TAKE_ANSWER_FORMAT: str = "ams-snapshot-take/2"
+pub const LOAD_ANSWER_FORMAT: str = "ams-snapshot-load/2"
+pub const INSTALL_ANSWER_FORMAT: str = "ams-snapshot-install/2"
 
 /// The names of the record, the font and the directory of windows outputs in a snapshot. The font has the same name in a build.
 pub const RECORD_NAME: str = "snapshot.json"
@@ -37,12 +37,12 @@ priv const STAGING_PREFIX: str = ".taking-"
 
 priv const REBUILD: str = "run `uv run python -m engine.pipeline.run_build`"
 
-priv const TAKE_FIELDS: [str; 7] = ["format", "tables", "home", "spec", "configs", "source", "python"]
+priv const TAKE_FIELDS: [str; 6] = ["format", "tables", "home", "spec", "source", "python"]
 
 /// How many bytes at a time a windows part is copied, where it cannot be linked.
 priv const COPY_BYTES: u64 = 1_048_576
 
-/// The name of a configuration's settlement table in a snapshot.
+/// The name of a configuration's settlement table in a snapshot, which holds [`ams_kernel.EVERY_SET`]'s alone.
 pub fn settlement_name(config: str) -> str { "settlement-$config.tsv.gz" }
 
 /// The name of its join table.
@@ -68,28 +68,11 @@ pub fn Snapshot.digest(s: Snapshot) -> str { s.text("digest") ?? "" }
 /// When the snapshot was taken, where its record says.
 pub fn Snapshot.taken_at(s: Snapshot) -> Option<str> { s.text("taken_at") }
 
-/// The configurations it holds.
-pub fn Snapshot.configs(s: Snapshot) -> Vec<str> { configs_of(s.record) ?? [] }
-
 /// The path of its font.
 pub fn Snapshot.font(s: Snapshot) -> str { path_in(s.directory, FONT_NAME) }
 
 /// The directory of its windows outputs.
 pub fn Snapshot.windows(s: Snapshot) -> str { path_in(s.directory, WINDOWS_DIRECTORY) }
-
-/// A record's configurations, none where it has none, or what is wrong with them.
-priv fn configs_of(record: ams_kernel.Json) -> Vec<str> fails { SweepError } {
-    let out: Vec<str> = []
-    let .Some(node) = record.field(record.root, "configs") else { return out }
-    if record.kind(node) == .Null { return out }
-    if record.kind(node) != .Array { fail sweep_failure("lists no configurations") }
-    for at in 0..record.len(node) {
-        let item = record.item(node, at)
-        if record.kind(item) != .String { fail sweep_failure("lists a configuration that is not a name") }
-        out.push(record.text(item).to_owned())
-    }
-    out
-}
 
 /// What a file system call's failure reads as.
 priv fn io_failure(path: str, kind: std.sys.IoKind) -> SweepError { sweep_failure("$path: ${ams_kernel.io_text(kind)}") }
@@ -196,10 +179,8 @@ priv fn push_sorted_field(mut out: str, doc: ams_kernel.Json, node: u32, field: 
 
 /// The digest of what a record holds.
 priv fn record_digest(record: ams_kernel.Json) -> str fails { SweepError } {
-    let out = "{\"configs\":"
+    let out = "{\"files\":"
     try {
-        push_sorted_field(mut out, record, record.root, "configs")?
-        out.push(",\"files\":")
         push_sorted_fields(mut out, record, record.field(record.root, "files"), "sha256")?
         out.push(",\"format\":")
         push_sorted_field(mut out, record, record.root, "format")?
@@ -249,18 +230,18 @@ priv fn to_the_second(seconds: i64) -> str {
 /// The time now in UTC, to the second.
 pub fn utc_now() -> str needs { std.sys.Clock } { to_the_second(std.num.max(std.sys.Clock.wall().ns, 0) / 1_000_000_000) }
 
-/// Checks a configuration's windows output in a snapshot: its head and head file read, each part the head lists is there at its size, and the head's stamp is `stamp`. Answers its `table_digest` stamp.
-priv fn check_windows(directory: str, config: str, stamp: Option<str>) -> str needs { std.sys.Fs } fails { SweepError } {
-    let head = checked_output(directory, config) catch { SweepError { message } => fail sweep_failure("$directory's $config windows rows are not the ones their head records: $message") }
-    if stamp != .Some(head.inputs.clone()) { fail sweep_failure("$directory's $config windows head is stamped ${repr(head.inputs)}, not ${repr_option(stamp)}") }
+/// Checks the windows output in a directory: its head and head file read, each part the head lists is there at its size, and the head's stamp is `stamp`. Answers its `table_digest` stamp.
+priv fn check_windows(directory: str, stamp: Option<str>) -> str needs { std.sys.Fs } fails { SweepError } {
+    let head = checked_output(directory) catch { SweepError { message } => fail sweep_failure("$directory's windows rows are not the ones their head records: $message") }
+    if stamp != .Some(head.inputs.clone()) { fail sweep_failure("$directory's windows head is stamped ${repr(head.inputs)}, not ${repr_option(stamp)}") }
     let digest = head.stamp(TABLE_DIGEST_STAMP) ?? ""
-    if digest.is_empty() { fail sweep_failure("$directory's $config windows head records no $TABLE_DIGEST_STAMP") }
+    if digest.is_empty() { fail sweep_failure("$directory's windows head records no $TABLE_DIGEST_STAMP") }
     digest
 }
 
 /// The head of a windows output whose parts are there and whose head line reads.
-priv fn checked_output(directory: str, config: str) -> WindowsHead needs { std.sys.Fs } fails { SweepError } {
-    let output = WindowsOutput.open(directory, config)?
+priv fn checked_output(directory: str) -> WindowsHead needs { std.sys.Fs } fails { SweepError } {
+    let output = WindowsOutput.open(directory, ams_kernel.EVERY_SET)?
     let line = try output.head_line()
     let head = output.head.clone()
     output.close()
@@ -268,7 +249,7 @@ priv fn checked_output(directory: str, config: str) -> WindowsHead needs { std.s
     head
 }
 
-/// Reads the record of the snapshot in a directory without checking it against the directory's files. It must be in [`SNAPSHOT_FORMAT`], its digest a string, its time a string or null, and its configurations a list of names or null.
+/// Reads the record of the snapshot in a directory without checking it against the directory's files. It must be in [`SNAPSHOT_FORMAT`], its digest a string and its time a string or null.
 pub fn read_snapshot_record(directory: str) -> Snapshot needs { std.sys.Fs } fails { SweepError } {
     let path = path_in(directory, RECORD_NAME)
     let text = std.sys.Fs.read_text(path) catch {
@@ -279,7 +260,6 @@ pub fn read_snapshot_record(directory: str) -> Snapshot needs { std.sys.Fs } fai
     let format: Option<u32> = if record.kind(record.root) == .Object { record.field(record.root, "format") } else { .None }
     let known = if format is .Some(node) { record.kind(node) == .String && record.text(node) == SNAPSHOT_FORMAT } else { false }
     if !known { fail sweep_failure(wrong_format(directory, record, format)) }
-    let _ = configs_of(record) catch { SweepError { message } => fail sweep_failure("$path $message") }
     let snapshot = Snapshot { directory: directory.clone(), record: move record }
     if snapshot.text("digest").is_none() { fail sweep_failure("$path records no digest") }
     if snapshot.record.field(snapshot.record.root, "taken_at") is .Some(time) {
@@ -301,39 +281,30 @@ priv fn wrong_format(directory: str, record: ams_kernel.Json, format: Option<u32
     "$directory is a $found snapshot, and this reader reads only $SNAPSHOT_FORMAT; $SNAPSHOT_REMEDY"
 }
 
-/// Reads the snapshot in a directory and checks it: every file its record names is there with the content the record says, every configuration has its files and a windows output with the record's stamps, the font and the kern table are there, and the digest is the record's own.
+/// Reads the snapshot in a directory and checks it: every file its record names is there with the content the record says, the table's files, the font and the kern table are among them, the windows output is there with the record's stamps, and the digest is the record's own.
 pub fn load_snapshot(directory: str) -> Snapshot needs { std.sys.Fs } fails { SweepError } {
     let snapshot = read_snapshot_record(directory)?
     let record = snapshot.record
     let shown = path_in(directory, RECORD_NAME)
-    let configs = snapshot.configs()
     let files = record.field(record.root, "files") ?? record.root
     if files == record.root || record.kind(files) != .Object { fail sweep_failure("$shown names no files") }
-    check_names(record, files, configs) catch { SweepError { message } => fail sweep_failure("$shown $message") }
+    check_names(record, files) catch { SweepError { message } => fail sweep_failure("$shown $message") }
     for at in sorted_keys(record, files) { check_file(record, record.value(files, at), path_in(directory, record.key(files, at).to_owned()))? }
     let windows = record.field(record.root, "windows") ?? record.root
-    if windows == record.root || !are_the_keys(record, windows, configs) { fail sweep_failure("$shown does not record every configuration's windows rows") }
+    if windows == record.root || !are_the_keys(record, windows, [ams_kernel.EVERY_SET]) { fail sweep_failure("$shown does not record the windows rows of ${ams_kernel.EVERY_SET} alone") }
     let computed = record_digest(record) catch { SweepError { message } => fail sweep_failure("$shown $message") }
     if snapshot.digest() != computed { fail sweep_failure("$shown's digest is not the digest of what it records") }
-    let stamp = snapshot.text("tables_stamp")
-    for config in configs {
-        let held = check_windows(snapshot.windows(), config, stamp)?
-        let entry = field_of(record, windows, config)
-        let recorded: Option<u32> = if record.kind(entry) == .Object { record.field(entry, "table_digest") } else { .None }
-        let same = if recorded is .Some(node) { is_the_text(record, node, held) } else { false }
-        if !same { fail sweep_failure("${snapshot.windows()}'s $config windows rows are not the ones $RECORD_NAME records") }
-    }
+    let held = check_windows(snapshot.windows(), snapshot.text("tables_stamp"))?
+    let entry = field_of(record, windows, ams_kernel.EVERY_SET)
+    let recorded: Option<u32> = if record.kind(entry) == .Object { record.field(entry, "table_digest") } else { .None }
+    let same = if recorded is .Some(node) { is_the_text(record, node, held) } else { false }
+    if !same { fail sweep_failure("${snapshot.windows()}'s windows rows are not the ones $RECORD_NAME records") }
     snapshot
 }
 
 /// Checks that a record's files name every file a snapshot must have.
-priv fn check_names(record: ams_kernel.Json, files: u32, configs: [str]) fails { SweepError } {
-    let names: Vec<str> = [FONT_NAME, KERN_NAME]
-    for config in configs {
-        names.push(settlement_name(config))
-        names.push(joins_name(config))
-        names.push(certificates_name(config))
-    }
+priv fn check_names(record: ams_kernel.Json, files: u32) fails { SweepError } {
+    let names: Vec<str> = [FONT_NAME, KERN_NAME, settlement_name(ams_kernel.EVERY_SET), joins_name(ams_kernel.EVERY_SET), certificates_name(ams_kernel.EVERY_SET)]
     let missing: Vec<str> = []
     for name in names { if record.field(files, name).is_none() { missing.push(name.clone()) } }
     missing.sort()
@@ -487,7 +458,6 @@ pub struct TakeRequest {
     pub home: str,
     /// The spec dump that the certificates are spelled over, or `-` for standard input.
     pub spec: str,
-    pub configs: Vec<str>,
     /// What the record says of the build's place and of the caller's Python.
     pub source: str,
     pub python: str,
@@ -506,20 +476,10 @@ pub fn parse_take_request(text: str) -> TakeRequest fails { SweepError } {
     check_record(doc, top, "the request", TAKE_FIELDS)?
     let format = field_of(doc, top, "format")
     if !is_the_text(doc, format, TAKE_REQUEST_FORMAT) { fail sweep_failure("not an $TAKE_REQUEST_FORMAT request: its format is ${json_value_text(doc, format)}") }
-    let list = field_of(doc, top, "configs")
-    check_list(doc, list, "configs")?
-    let configs: Vec<str> = []
-    for at in 0..doc.len(list) {
-        let config = nonempty_string(doc, doc.item(list, at), "a configuration")?
-        for byte in std.bytes.of_str(config) { if byte == '/' || byte == '\t' || byte == '\n' || byte == '\r' { fail sweep_failure("${ams_kernel.debug_str(config)} is not a configuration's name") } }
-        if configs.contains(config) { fail sweep_failure("configs lists $config a second time") }
-        configs.push(move config)
-    }
     TakeRequest {
         tables: nonempty_string(doc, field_of(doc, top, "tables"), "tables")?,
         home: nonempty_string(doc, field_of(doc, top, "home"), "home")?,
         spec: nonempty_string(doc, field_of(doc, top, "spec"), "spec")?,
-        configs: move configs,
         source: string_of(doc, field_of(doc, top, "source"), "source")?.to_owned(),
         python: string_of(doc, field_of(doc, top, "python"), "python")?.to_owned(),
     }
@@ -572,14 +532,13 @@ priv fn compare_rules(table: str, rules: HeadRules) -> (u64, bool) {
     (count, same && count == rules.len())
 }
 
-/// The lines of a configuration's certificates file, one for each rule: its number, the text its certificate's tokens spell, or null for no tokens, and the configuration a guard's certificate is under, or null.
-priv fn certificates_text(spelling: Spelling, config: str, rules: HeadRules) -> str fails { SweepError } {
+/// The lines of the certificates file, one for each rule: its number, and the text its certificate's tokens spell, or null for no tokens.
+priv fn certificates_text(spelling: Spelling, rules: HeadRules) -> str fails { SweepError } {
     let pen = JsonPen.new(COMPACT)
     let out = ""
     for rule in 0..rules.len() {
         let tokens = rules.certificate(rule)
-        let guard = !tokens.is_empty() && tokens[0] == ams_kernel.GUARD_MARKER
-        let text = spelling.certificate(tokens) catch { SweepError { message } => fail sweep_failure("$config: rule $rule's certificate ${repr_list(tokens[if guard { 2 } else { 0 }..])} does not spell out ($message)") }
+        let text = spelling.certificate(tokens) catch { SweepError { message } => fail sweep_failure("rule $rule's certificate ${repr_list(tokens)} does not spell out ($message)") }
         pen.begin_map()
         pen.key("rule")
         pen.count(rule)
@@ -589,8 +548,6 @@ priv fn certificates_text(spelling: Spelling, config: str, rules: HeadRules) -> 
             for point in points { pen.count(point.to_u64()) }
             pen.end_list()
         } else { pen.null() }
-        pen.key("under")
-        if guard && tokens.len() > 1 { pen.text(tokens[1]) } else { pen.null() }
         pen.end_map()
         out.push(pen.out)
         out.push("\n")
@@ -636,7 +593,8 @@ priv fn place_file(from: str, to: str) needs { Posix, std.sys.Fs } fails { Sweep
 }
 
 /// Puts a build's windows output into a directory: its parts and its head file, and then its head.
-priv fn place_windows(tables: str, to: str, config: str) needs { Posix, std.sys.Fs } fails { SweepError } {
+priv fn place_windows(tables: str, to: str) needs { Posix, std.sys.Fs } fails { SweepError } {
+    let config = ams_kernel.EVERY_SET
     let path = path_in(tables, windows_head_name(config))
     let text = utf8_text(path, read_whole(path)?)?
     let head = parse_windows_head(path, text)?
@@ -758,13 +716,9 @@ priv fn read_spelling(path: str) -> Spelling needs { std.sys.Host } fails { Swee
     Spelling.of(spec)
 }
 
-/// Checks that the build has every file but the windows outputs'.
+/// Checks that the build has every file but the windows output's.
 priv fn check_sources(request: TakeRequest) needs { std.sys.Fs } fails { SweepError } {
-    let names: Vec<str> = [FONT_NAME, KERN_SOURCE]
-    for config in request.configs {
-        names.push("settlement-$config.tsv")
-        names.push("joins-$config.tsv")
-    }
+    let names: Vec<str> = [FONT_NAME, KERN_SOURCE, "settlement-${ams_kernel.EVERY_SET}.tsv", "joins-${ams_kernel.EVERY_SET}.tsv"]
     let missing: Vec<str> = []
     for name in names { if !is_plain_file(path_in(request.tables, name)) { missing.push(name.clone()) } }
     missing.sort()
@@ -776,37 +730,32 @@ priv fn stage_snapshot(life: Lifeline, request: TakeRequest, spelling: Spelling,
     let tables = request.tables
     let windows = path_in(staging, WINDOWS_DIRECTORY)
     std.sys.Fs.create_dir_mode(windows, 0o777) catch { std.sys.IoError { kind, .. } => fail io_failure(windows, kind) }
-    let stamps: Vec<str> = []
-    let digests: Vec<str> = []
-    for config in request.configs {
-        let stamp = stage_tables(tables, staging, spelling, config)?
-        place_windows(tables, windows, config) catch { SweepError { message } => fail sweep_failure("$tables's $config windows rows do not read ($message); $REBUILD") }
-        digests.push(check_windows(windows, config, .Some(stamp.clone()))?)
-        if !stamps.contains(stamp) { stamps.push(move stamp) }
-    }
-    if stamps.len() != 1 { fail sweep_failure("$tables's windows heads carry ${stamps.len()} tables' stamps, so they are not one build's") }
-    if stamps[0] == UNNAMED_INPUTS { fail sweep_failure("$tables's tables were built from sources no fingerprint names (they are stamped ${stamps[0]}), as a scratch build's are, so no snapshot is taken of them") }
+    let stamp = stage_tables(tables, staging, spelling)?
+    place_windows(tables, windows) catch { SweepError { message } => fail sweep_failure("$tables's windows rows do not read ($message); $REBUILD") }
+    let table_digest = check_windows(windows, .Some(stamp.clone()))?
+    if stamp == UNNAMED_INPUTS { fail sweep_failure("$tables's tables were built from sources no fingerprint names (they are stamped $stamp), as a scratch build's are, so no snapshot is taken of them") }
     write_file(path_in(staging, FONT_NAME), read_whole(path_in(tables, FONT_NAME))?)?
     gzip_file(path_in(tables, KERN_SOURCE), path_in(staging, KERN_NAME))?
     let files = staged_files(staging)?
     let taken_at = utc_now()
-    let unnamed = record_text(request, stamps[0], digests, files, taken_at, .None)
+    let unnamed = record_text(request, stamp, table_digest, files, taken_at, .None)
     let parsed = ams_kernel.parse_json(unnamed) catch { ams_kernel.JsonError { .. } => { assert false } }
-    let text = record_text(request, stamps[0], digests, files, taken_at, .Some(record_digest(parsed)?))
+    let text = record_text(request, stamp, table_digest, files, taken_at, .Some(record_digest(parsed)?))
     write_file(path_in(staging, RECORD_NAME), std.bytes.of_str(text))?
     install_snapshot_checked(life, staging, request.home, check)?
 }
 
-/// Writes a configuration's certificates and tables into the staging directory, once its head's rules are found to be the settlement table's. Answers the head's stamp.
-priv fn stage_tables(tables: str, staging: str, spelling: Spelling, config: str) -> str needs { Posix, std.sys.Fs } fails { SweepError } {
+/// Writes the table's certificates, settlement rows and join rows into the staging directory, once its head's rules are found to be the settlement table's. Answers the head's stamp.
+priv fn stage_tables(tables: str, staging: str, spelling: Spelling) -> str needs { Posix, std.sys.Fs } fails { SweepError } {
+    let config = ams_kernel.EVERY_SET
     let rules = read_head_rules(config, path_in(tables, windows_head_name(config)), path_in(tables, windows_head_file_name(config))) catch {
-        SweepError { message } => fail sweep_failure("$tables's $config windows head does not read ($message); $REBUILD"),
+        SweepError { message } => fail sweep_failure("$tables's windows head does not read ($message); $REBUILD"),
     }
     let settlement = path_in(tables, "settlement-$config.tsv")
     let table = whole_lines(settlement, read_whole(settlement)?)?
     let (held, same) = compare_rules(table, rules)
-    if !same { fail sweep_failure("$tables's $config settlement table holds $held rules and its windows head ${rules.len()}, not the same rules; $REBUILD") }
-    let certificates = certificates_text(spelling, config, rules)?
+    if !same { fail sweep_failure("$tables's settlement table holds $held rules and its windows head ${rules.len()}, not the same rules; $REBUILD") }
+    let certificates = certificates_text(spelling, rules)?
     write_file(path_in(staging, certificates_name(config)), pack_best(std.bytes.of_str(certificates)))?
     gzip_file(settlement, path_in(staging, settlement_name(config)))?
     gzip_file(path_in(tables, "joins-$config.tsv"), path_in(staging, joins_name(config)))?
@@ -832,8 +781,8 @@ priv fn staged_files(staging: str) -> Vec<StagedContent> needs { std.sys.Fs } fa
     out
 }
 
-/// The text of a record. `digests` are the windows heads' stamps, by the configurations of the request.
-priv fn record_text(request: TakeRequest, stamp: str, digests: [str], files: [StagedContent], taken_at: str, digest: Option<str>) -> str {
+/// The text of a record. `table_digest` is the windows head's stamp of that name.
+priv fn record_text(request: TakeRequest, stamp: str, table_digest: str, files: [StagedContent], taken_at: str, digest: Option<str>) -> str {
     let pen = JsonPen.new(INDENTED)
     pen.begin_map()
     pen.key("format")
@@ -846,8 +795,6 @@ priv fn record_text(request: TakeRequest, stamp: str, digests: [str], files: [St
     pen.text(request.python)
     pen.key("tables_stamp")
     pen.text(stamp)
-    pen.key("configs")
-    pen.texts(request.configs)
     pen.key("source")
     pen.text(request.source)
     pen.key("files")
@@ -864,13 +811,11 @@ priv fn record_text(request: TakeRequest, stamp: str, digests: [str], files: [St
     pen.end_map()
     pen.key("windows")
     pen.begin_map()
-    for at in 0..digests.len() {
-        pen.key(request.configs[at])
-        pen.begin_map()
-        pen.key("table_digest")
-        pen.text(digests[at])
-        pen.end_map()
-    }
+    pen.key(ams_kernel.EVERY_SET)
+    pen.begin_map()
+    pen.key("table_digest")
+    pen.text(table_digest)
+    pen.end_map()
     pen.end_map()
     pen.end_map()
     "${pen.out}\n"

@@ -1,6 +1,9 @@
 // The kernel's own command line under a lifeline, and what a driver does with one of its own and one that it was given. The kernel here is the tests' binary, which a test starts again for itself with the command line in its environment, and [`be_the_program`] at the test's beginning is then the kernel.
 namespace ams_build
 
+/// A small spec and the join table its build writes, which the kernel builds in a moment.
+priv const LIFELINE_TABLE: str = "fixtures/check-sets/table"
+
 /// The variable that makes the tests' binary a kernel, with its arguments, one a line.
 priv const PROGRAM_WORDS_VARIABLE: str = "AMS_BUILD_TEST_WORDS"
 /// The one word that makes it a driver instead, which was given a lifeline.
@@ -32,7 +35,7 @@ test "a kernel under a lifeline answers what it answers without one, and ends as
         let dir = std.r#test.TempDir.with_prefix("ams-line")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let out = "${dir.path()}/out"
-        let tables = ["settlement-default.tsv", "joins-default.tsv"]
+        let tables = ["settlement-every-set.tsv", "joins-every-set.tsv"]
         let line = open_lifeline()?
         // A pipe of the caller's that holds something is no lifeline, whatever variable names it, its writer there or gone.
         let foreign = open_pipe()?
@@ -41,11 +44,11 @@ test "a kernel under a lifeline answers what it answers without one, and ends as
         close_file(left.1)
         for given in [line.read, foreign.0, left.0] {
             std.sys.Fs.make_dir_all(out)?
-            let told = kernel_says(program_under(given, ["build-tables", package_file("$MINI_BUILD/spec.json"), out.clone(), "--configs=default", "--inputs=x", "--threads=2"])?)?
-            assert told.2 == 0 && told.1 == "" && told.0.starts_with("{\"config\":\"default\",\"digest\":\"")
-            assert std.sys.Fs.read_text("$out/joins-default.tsv")? == whole_text("$MINI_BUILD/joins-default.tsv")
-            assert names_held(out) == ["joins-default.tsv", "settlement-default.tsv", "windows-default.tsv"]
-            let missing = kernel_says(program_under(given, ["build-tables", "$out/none.json", out.clone(), "--configs=default", "--inputs=x"])?)?
+            let told = kernel_says(program_under(given, ["build-tables", package_file("$LIFELINE_TABLE/original.json"), out.clone(), "--inputs=x", "--threads=2"])?)?
+            assert told.2 == 0 && told.1 == "" && told.0.starts_with("{\"digest\":\"")
+            assert std.sys.Fs.read_text("$out/joins-every-set.tsv")? == whole_text("$LIFELINE_TABLE/joins-every-set.tsv")
+            assert names_held(out) == ["joins-every-set.tsv", "settlement-every-set.tsv", "windows-every-set.tsv"]
+            let missing = kernel_says(program_under(given, ["build-tables", "$out/none.json", out.clone(), "--inputs=x"])?)?
             assert missing.2 == 1 && missing.0 == "" && missing.1.starts_with("ams-kernel: ")
             std.sys.Fs.remove_tree(out)?
         }
@@ -53,12 +56,12 @@ test "a kernel under a lifeline answers what it answers without one, and ends as
         // Nothing is written to the pipe that this one reads its spec from.
         assert shell_says("mkdir '$out' && mkfifo '${dir.path()}/spec'", -1, [], false)?.2 == 0
         for name in tables { for end in ["", ".partial"] { put_text("$out/$name$end", "half")? } }
-        let held = program_under(line.read, ["build-tables", "${dir.path()}/spec", out.clone(), "--configs=default", "--inputs=x"])?
+        let held = program_under(line.read, ["build-tables", "${dir.path()}/spec", out.clone(), "--inputs=x"])?
         assert wait_ready(held.stdout, false, -1, .Some(deadline_after(300_000_000)))? == .Late
         line.close()
         let closed = std.sys.Clock.now()
         assert kernel_says(held)? == ("", "", 4) && std.sys.Clock.now() - closed < KERNEL_OUTLIVES_NS
-        assert names_held(out) == ["joins-default.tsv", "settlement-default.tsv"]
+        assert names_held(out) == ["joins-every-set.tsv", "settlement-every-set.tsv"]
     }
 }
 

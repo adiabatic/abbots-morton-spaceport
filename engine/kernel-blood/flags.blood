@@ -13,16 +13,10 @@ priv enum FlagKind {
     Count,
     /// A count above zero, given once.
     Positive,
-    /// `name=value`, given once for each name.
-    Named,
-    /// `name=value` with a value that is not empty, given once for each name.
-    NamedPath,
-    /// `table=<64 lowercase hex digits>`, given once for each table.
+    /// 64 lowercase hex digits, given once.
     Hash,
     /// `U+` and four to six uppercase hex digits, given once.
     Codepoint,
-    /// The one value `every-set`, given once.
-    EverySet,
 }
 
 /// The parsed flags and positionals of one command line.
@@ -33,15 +27,12 @@ pub struct Flags {
 
 priv fn kind_of_flag(name: str) -> FlagKind {
     match name {
-        "features" | "configs" | "config" | "inputs" | "families" | "table" | "order" | "context" | "settle-answers" => .Text,
+        "features" | "configs" | "config" | "alone" | "inputs" | "families" | "table" | "order" | "context" | "settle-answers" | "previous" | "windows" | "certificates" => .Text,
         "segments" => .Any,
         "order-rules" | "base-rows" => .Count,
         "threads" | "max-length" | "memo-windows" | "prospect-memo-buckets" | "candidates-memo-buckets" | "trace-memo-buckets" => .Positive,
-        "previous" => .Named,
-        "windows" | "certificates" => .NamedPath,
         "settlement-sha256" => .Hash,
         "last" => .Codepoint,
-        "rules" => .EverySet,
         _ => .Switch,
     }
 }
@@ -126,25 +117,15 @@ pub fn scan_flags(rest: [str], allowed: [str], stdin: bool) -> Option<Flags> {
             }
             return .None
         }
-        let repeats = kind is .Named || kind is .NamedPath || kind is .Hash
-        if !repeats && flags.has(name) { return .None }
+        if flags.has(name) { return .None }
         let fits = match kind {
             .Switch => false,
             .Text => !text.is_empty(),
             .Any => true,
             .Count => parse_count(text).is_some(),
             .Positive => (parse_count(text) ?? 0) > 0,
-            .Named | .NamedPath | .Hash => {
-                let .Some(parts) = split_once(text, "=") else { return .None }
-                if flags.named(name, parts.0).is_some() { return .None }
-                match kind {
-                    .Named => !parts.0.is_empty(),
-                    .NamedPath => !parts.0.is_empty() && !parts.1.is_empty(),
-                    _ => is_hash(parts.1),
-                }
-            },
+            .Hash => is_hash(text),
             .Codepoint => parse_codepoint(text).is_some(),
-            .EverySet => text == "every-set",
         }
         if !fits { return .None }
         flags.given.push((name.clone(), text.clone()))
@@ -169,22 +150,6 @@ pub fn Flags.count(flags: Flags, name: str) -> Option<u64> {
 pub fn Flags.items(flags: Flags, name: str) -> Vec<str> {
     let .Some(text) = flags.text(name) else { return [] }
     text.split(",")
-}
-
-/// The value a repeated flag gives a name.
-pub fn Flags.named(flags: Flags, name: str, key: str) -> Option<str> {
-    for item in flags.named_values(name) { if item.0 == key { return .Some(item.1.clone()) } }
-    .None
-}
-
-/// Every name and value of a repeated flag, in order.
-pub fn Flags.named_values(flags: Flags, name: str) -> Vec<(str, str)> {
-    let out: Vec<(str, str)> = []
-    for item in flags.given {
-        if item.0 != name { continue }
-        if split_once(item.1, "=") is .Some(parts) { out.push(parts) }
-    }
-    out
 }
 
 /// A configuration as the command line names it.

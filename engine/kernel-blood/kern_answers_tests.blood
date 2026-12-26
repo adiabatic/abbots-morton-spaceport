@@ -1,21 +1,21 @@
 // The order a kern request's breaks are found in, the first broken invariant of several, and whole answer lines.
 namespace ams_kernel
 
-/// The word's breaks come first, then the ZWNJ's, the overlay's and the kern glyphs', and a break has its configurations in the order they reached it: `ss03` breaks ·It from ·Tea in a join row, and `default` across a ZWNJ.
+/// The word's breaks come first, then the ZWNJ's, the overlay's and the kern glyphs', and a break has its configurations in the order they reached it: `ss03` and `every-set` break ·It from ·Tea in a join row, and `default` across a ZWNJ.
 test "the merged breaks keep the order they are found in" {
     let sketch = kern_sketch(break_cells())
     sketch.marks = [("period", [])]
     sketch.tables = [("default", [], beside_json([["it"], ["tea"], ["tea"], ["tea"], ["tea"], ["tea"]])), ("ss03", ["it tea break"], beside_json([["no"], ["tea"], ["tea"], ["tea"], ["tea"], ["tea"]]))]
     sketch.copies = [("qsTea.ss10", 4)]
     let collection = sketch.collection(kern_index(true)?)?
-    assert collection.configs == ["default", "ss03", "ss10", "ss12"]
+    assert collection.configs == ["default", "ss03", EVERY_SET, "ss10", "ss12"]
     let merged = collection.collect()?
     // The period is cell 6. The run edge's cells beside it come before the ZWNJ's.
-    assert breaks_text(merged).starts_with("0-4:1,0 3-4:1 4-4:2,3 4-6:0,1,2,3 0-6:0")
+    assert breaks_text(merged).starts_with("0-4:1,2,0 3-4:1,2 4-4:3,4 4-6:0,1,2,3,4 0-6:0,2")
     let (word, zwnj, overlay) = (collection.collect_reach(.Word)?, collection.collect_reach(.Zwnj)?, collection.collect_reach(.Overlay)?)
-    assert "${breaks_text(word)} ".contains("0-4:1 ") && "${breaks_text(word)} ".contains("6-6:0,1 ")
-    assert "${breaks_text(zwnj)} ".contains("0-4:0 ")
-    assert overlay.find(0, 4).is_none() && "${breaks_text(overlay)} ".contains("4-6:2,3 ")
+    assert "${breaks_text(word)} ".contains("0-4:1,2 ") && "${breaks_text(word)} ".contains("6-6:0,1,2 ")
+    assert "${breaks_text(zwnj)} ".contains("0-4:0,2 ")
+    assert overlay.find(0, 4).is_none() && "${breaks_text(overlay)} ".contains("4-6:3,4 ")
     for pair in merged.pairs { assert word.find(pair.0, pair.1).is_some() || zwnj.find(pair.0, pair.1).is_some() || overlay.find(pair.0, pair.1).is_some() }
 }
 
@@ -36,13 +36,13 @@ test "an answer names each configuration list once, the empty one first" {
     let sketch = kern_sketch(break_cells())
     sketch.tables = [("default", ["it tea break"], beside_json([["it"], ["tea"], [], [], [], []]))]
     sketch.copies = [("qsNo.ss10", 3)]
-    assert answer_of(sketch)?.starts_with(r#"{"configs":["default","ss10","ss12"],"sets":[[],[0],[1,2]],"breaks":[[0,4,1],[3,3,2]]"#)
+    assert answer_of(sketch)?.starts_with(r#"{"configs":["default","every-set","ss10","ss12"],"sets":[[],[0,1],[2,3]],"breaks":[[0,4,1],[3,3,2]]"#)
 }
 
 test "an answer carries the breaks, the sides, each cell's sides and the pairs with their deciders" {
     let record = kern_record_json("qsIt", r#"family=["qsTea"]"#, -1, "", 0)
     assert answer_of(pair_sketch(false, [record], [], ["qsIt.sole qsTea.full break"]))? == std.text.join([
-        r#"{"configs":["default","ss10","ss12"],"sets":[[],[0],[1,2]],"breaks":[[0,4,1],[5,5,2]]"#,
+        r#"{"configs":["default","every-set","ss10","ss12"],"sets":[[],[0,1],[0,1,2,3]],"breaks":[[0,4,1],[5,5,2]]"#,
         r#""sides":[["qsIt","leading",null,null,null,false],["period","leading",null,null,null,false],["qsTea","following",null,null,null,false],["period","following",null,null,null,false]]"#,
         r#""leading":[[0,0],[5,1]]"#, r#""following":[[4,2],[5,3]]"#, r#""pairs":[[0,2,-1,[[0,false]],1,[0]],[1,3,0,[],2,[1]]]}"#,
     ], ",")

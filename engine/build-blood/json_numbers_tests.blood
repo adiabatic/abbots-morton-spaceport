@@ -27,33 +27,32 @@ test "`compile` prints a format's numbers as they are kept" {
     assert tried is .Err(error) && error.message == "kern.classes is not an ams-kern-classes/2 document: its format is 0"
 }
 
-test "`glyph-chain` prints the numbers of its format and of the table it ships as they are kept" {
-    assert told_by(try parse_chain_ask(ODD_FORMAT)) == other_format("ams-glyph-chain-request/1")
-    assert ask_refusal(",\"emit\":${CHAIN_EMIT.replace("\"contexts\"", "\"ships\":-0,\"contexts\"")},\"compile\":null").starts_with("emit.ships is 0, where it is \"every-set\"")
+test "`glyph-chain` prints a format's numbers as they are kept" {
+    assert told_by(try parse_chain_ask(ODD_FORMAT)) == other_format("ams-glyph-chain-request/2")
 }
 
 test "`kern-inventory` prints a format's numbers as they are kept" {
-    assert told_by(try parse_inventory_request(ODD_FORMAT)) == other_format("ams-kern-inventory-request/1")
+    assert told_by(try parse_inventory_request(ODD_FORMAT)) == other_format("ams-kern-inventory-request/2")
 }
 
 test "`after-tables` prints a format's numbers as they are kept" {
-    assert told_by(try parse_after_request(ODD_FORMAT)) == other_format("ams-after-tables-request/1")
+    assert told_by(try parse_after_request(ODD_FORMAT)) == other_format("ams-after-tables-request/2")
 }
 
 test "`sweep-facts` prints the numbers of its format and of a windows head as they are kept" {
-    assert told_by(try read_facts_request(ODD_FORMAT)) == other_format("ams-sweep-facts-request/1")
-    let paths = TablePaths { config: "default", head: "windows-default.tsv.gz.head", head_file: "f", joins: "j" }
-    let part = "{\"name\":\"windows-default.tsv.gz.2.base\",\"size\":0,\"sha256\":\"\",\"rows\":0,\"rows_bytes\":0}"
-    let head = "{\"format\":\"ams-row-delta-head/1\",\"output\":\"windows-default.tsv.gz\",\"generation\":2,\"content\":0,\"stamps\":{},\"base\":$part,\"segments\":[],\"merge\":\"key\"}"
-    let output = try check_table_head(paths, head.replace("\"output\":\"windows-default.tsv.gz\"", "\"output\":-0"), "s")
-    assert output is .Err(error) && error.message == "the head names the output 0, not windows-default.tsv.gz"
+    assert told_by(try read_facts_request(ODD_FORMAT)) == other_format("ams-sweep-facts-request/2")
+    let paths = TablePaths { head: "windows-every-set.tsv.gz.head", head_file: "f", joins: "j" }
+    let part = "{\"name\":\"windows-every-set.tsv.gz.2.base\",\"size\":0,\"sha256\":\"\",\"rows\":0,\"rows_bytes\":0}"
+    let head = "{\"format\":\"ams-row-delta-head/1\",\"output\":\"windows-every-set.tsv.gz\",\"generation\":2,\"content\":0,\"stamps\":{},\"base\":$part,\"segments\":[],\"merge\":\"key\"}"
+    let output = try check_table_head(paths, head.replace("\"output\":\"windows-every-set.tsv.gz\"", "\"output\":-0"), "s")
+    assert output is .Err(error) && error.message == "the head names the output 0, not windows-every-set.tsv.gz"
     let merge = try check_table_head(paths, head.replace("\"key\"", ODD_NUMBERS), "s")
     assert merge is .Err(error) && error.message == "the head merges its parts by $PRINTED_NUMBERS"
 }
 
 test "`build-tables` prints the numbers of a build's and of a settling's request as they are kept" {
-    assert told_by(try parse_table_build(std.bytes.of_str(ODD_FORMAT))) == other_format("ams-table-build-request/1")
-    assert told_by(try parse_table_settle(std.bytes.of_str(ODD_FORMAT))) == other_format("ams-table-settle-request/1")
+    assert told_by(try parse_table_build(std.bytes.of_str(ODD_FORMAT))) == other_format("ams-table-build-request/2")
+    assert told_by(try parse_table_settle(std.bytes.of_str(ODD_FORMAT))) == other_format("ams-table-settle-request/2")
     assert build_refusal("\"threads\": 3", "\"threads\": -0") == "threads is 0, not an integer from 1 to 1024"
 }
 
@@ -62,7 +61,7 @@ test "`ligature-outgoing` prints a format's numbers as they are kept" {
 }
 
 test "`table-gates` prints the numbers of its request, of the shipped order and of a kernel's answer as they are kept" {
-    assert told_by(try parse_gates_request(std.bytes.of_str(ODD_FORMAT))) == other_format("ams-table-gates-request/1")
+    assert told_by(try parse_gates_request(std.bytes.of_str(ODD_FORMAT))) == other_format("ams-table-gates-request/2")
     assert shipped_refusal("{\"format\":\"ams-shipped-order/1\",\"order\":0,\"contexts\":[$ODD_NUMBERS]}\n") == "the shipped order lists a context as $PRINTED_NUMBERS"
     let told = try count_at("witness-rules", unique_json(std.bytes.of_str("{\"rules\":[-0,1E5]}"))?, "rules")
     assert told is .Err(error) && error.message == "witness-rules answered rules=[0,1e+5], which is no count"
@@ -70,8 +69,8 @@ test "`table-gates` prints the numbers of its request, of the shipped order and 
 
 test "`run` hands a section's numbers to its reader as they are kept" {
     provide { std.sys.Host } {
-        let text = whole_run_request().replace("\"format\":\"ams-table-build-request/1\"", "\"format\":$ODD_NUMBERS")
-        assert whole_refusal(text).contains(other_format("ams-table-build-request/1"))
+        let text = whole_run_request().replace("\"format\":\"ams-table-build-request/2\"", "\"format\":$ODD_NUMBERS")
+        assert whole_refusal(text).contains(other_format("ams-table-build-request/2"))
     }
 }
 
@@ -83,7 +82,7 @@ test "`readback` prints the numbers of a request's and of a plan's format as the
 }
 
 test "`check-sets` prints a configuration's numbers as they are kept" {
-    provide { std.sys.Host, ams_sweep.Posix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix } {
         let dir = std.r#test.TempDir.with_prefix("ams-odd-config")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let directory = dir.path().clone()

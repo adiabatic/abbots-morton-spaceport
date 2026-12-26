@@ -1,0 +1,7 @@
+rename	qsIt@ss04	qsIt.ss04
+rename	qsIt@ss04.noentry	qsIt.ss04.noentry
+rename	qsLow@ss03	qsLow.ss03
+rename	qsLow@ss03.noentry	qsLow.ss03.noentry
+class	#C04e35a025b9a	qsLow qsLow@ss03
+class	#C0c61587e0c7c	qsExam qsIt@ss04 qsSee qsSee_qsUtter qsUtter
+class	#C1105c0d6922c	qsExam qsIt qsSee qsSee_qsUtter qsUtter

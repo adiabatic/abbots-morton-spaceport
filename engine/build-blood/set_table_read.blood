@@ -1,0 +1,520 @@
+// The reading of the window rows for [`check_set_table`], from `windows-every-set.tsv` or from the parts a build keeps (`windows_parts.blood`), over several threads.
+//
+// One thread reads the rows, from the file or from the merge of the parts' unpacked bytes, and cuts them into batches of whole lines; the others parse batches. They go in rounds: in each, the reader makes the next group of batches while the parsers take this group's. A parser gives a cell the head does not name a number of the batch's own, and after the round the batches are taken in order, so each such cell is numbered in the order of the row that first names it, its rows are renumbered, and the first row that cannot be read is the one reported. What is read is the same whatever the number of threads.
+namespace ams_build
+
+/// About how many bytes of rows a batch holds.
+priv const BATCH_BYTES: u64 = 2_097_152
+/// How many batches a round gives each parser.
+priv const BATCHES_PER_PARSER: u64 = 4
+/// Where the slot numbers of single tokens start, above the head's classes.
+priv const DEEP_TOKEN: u64 = 0x1_0000_0000
+
+/// The fields of a row, in the order they are read, for which of two faults of one row comes first.
+priv const AT_FIELDS: u64 = 0
+priv const AT_LEFT: u64 = 1
+priv const AT_INPUT: u64 = 2
+priv const AT_OUTCOME: u64 = 4
+priv const AT_SLOTS: u64 = 5
+
+/// What a column of the rows held last and what it was read as, so that a value that comes again and again is looked up once.
+priv struct ColumnMemo {
+    text: str,
+    value: u64,
+}
+
+priv fn no_memo() -> ColumnMemo { ColumnMemo { text: "", value: 0 } }
+
+/// A cell that a batch names and the table did not hold when its round began: the row that names it first in the batch and in which field, and its letter, or none where its name has no letter.
+priv struct NewCell {
+    name: str,
+    letter: Option<u64>,
+    row: u64,
+    field: u64,
+}
+
+/// The first row of a batch that cannot be read, and why.
+priv struct RowFailure {
+    row: u64,
+    message: str,
+}
+
+/// What one batch reads as: its rows, each with its letter, the cells new to it, numbered from the cells the table held when the round began, and how many lines it has.
+priv struct ParsedBatch {
+    lines: u64,
+    rows: Vec<u64>,
+    inputs: Vec<u8>,
+    cells: Vec<NewCell>,
+    failure: Option<RowFailure>,
+}
+
+/// Reads the rows of one batch.
+priv struct RowParser {
+    /// How many cells the table held when the round began.
+    known: u64,
+    ids: Map<str, u64>,
+    input: ColumnMemo,
+    left: ColumnMemo,
+    outcome: ColumnMemo,
+    near: Vec<ColumnMemo>,
+    /// The field being read, for a fault.
+    field: u64,
+}
+
+/// A cell's number: the table's own, or `known` and after for one new to the batch.
+priv fn RowParser.cell(mut p: RowParser, mut out: ParsedBatch, name: str, t: SetTable, letters: SetLetters) -> u64 fails { BuildError } {
+    if t.cell_ids.get_cloned_str(name) is .Some(cell) { return cell }
+    if p.ids.get_cloned_str(name) is .Some(local) { return p.known + local }
+    let row = out.lines
+    let letter = try SetLetters.token(letters, name[..std.bytes.find_byte(name, 0, name.len(), '.')])
+    match letter {
+        .Ok(token) => {
+            let local = out.cells.len()
+            out.cells.push(NewCell { name: name.clone(), letter: .Some(token), row, field: p.field })
+            p.ids.insert(name.clone(), local)
+            p.known + local
+        },
+        .Err(error) => {
+            out.cells.push(NewCell { name: name.clone(), letter: .None, row, field: p.field })
+            fail error.clone()
+        },
+    }
+}
+
+/// Where the tokens of a deep slot's name are: a class of the head's by its name, and any other name by itself.
+priv fn deep_place(deep: DeepSlots, name: str, letters: SetLetters) -> u64 fails { BuildError } {
+    if deep.ids.get_cloned_str(name) is .Some(id) { return id }
+    DEEP_TOKEN + SetLetters.token(letters, name)?
+}
+
+priv fn deep_members(deep: DeepSlots, place: u64) -> Vec<u64> { if place >= DEEP_TOKEN { [place - DEEP_TOKEN] } else { deep.members[place].clone() } }
+
+/// Reads a row's fields into the batch. `fresh` says that no row of the batch is read before it.
+priv fn RowParser.read_fields(mut p: RowParser, mut out: ParsedBatch, line: str, fresh: bool, t: SetTable, letters: SetLetters, deep: DeepSlots) fails { BuildError } {
+    p.field = AT_FIELDS
+    let ends: [u64; 7] = [0; 7]
+    let count: u64 = 0
+    for at in 0..line.len() {
+        if line.byte(at) != '\t' { continue }
+        if count < 7 { ends[count] = at }
+        count += 1
+    }
+    if count < 2 { fail build_failure("has too few fields") }
+    if count != 6 { fail build_failure("has not seven fields") }
+    ends[6] = line.len()
+    p.field = AT_LEFT
+    if fresh || line[ends[0] + 1..ends[1]] != p.left.text {
+        let value = p.cell(mut out, line[ends[0] + 1..ends[1]].clone(), t, letters)?
+        p.left = ColumnMemo { text: line[ends[0] + 1..ends[1]].clone(), value }
+    }
+    p.field = AT_INPUT
+    if fresh || line[..ends[0]] != p.input.text {
+        let (token, locked) = SetLetters.letter(letters, line[..ends[0]].clone())?
+        p.input = ColumnMemo { text: line[..ends[0]].clone(), value: rules_place(token, locked) }
+    }
+    if ((p.input.value & 1) == 1) != (p.left.value == AT_ZWNJ) { fail build_failure("has a letter for after a ZWNJ and no ZWNJ before it, or the other way about") }
+    p.field = AT_OUTCOME
+    if fresh || line[ends[5] + 1..] != p.outcome.text {
+        let value = p.cell(mut out, line[ends[5] + 1..].clone(), t, letters)?
+        p.outcome = ColumnMemo { text: line[ends[5] + 1..].clone(), value }
+    }
+    p.field = AT_SLOTS
+    for at in 0..SLOTS {
+        let from = ends[at + 1] + 1
+        let end = ends[at + 2]
+        if !fresh && line[from..end] == p.near[at].text { continue }
+        let value = if at < 2 { SetLetters.token(letters, line[from..end].clone())? } else { deep_place(deep, line[from..end].clone(), letters)? }
+        p.near[at] = ColumnMemo { text: line[from..end].clone(), value }
+    }
+    let row = (p.left.value << 48) | (p.near[0].value << 40) | (p.near[1].value << 32) | p.outcome.value
+    let input = (p.input.value >> 1).to_u8()
+    for third in deep_members(deep, p.near[2].value) {
+        for fourth in deep_members(deep, p.near[3].value) {
+            out.rows.push(row | (third << 24) | (fourth << 16))
+            out.inputs.push(input)
+        }
+    }
+}
+
+/// Reads one row, with its line end.
+priv fn RowParser.read_row(mut p: RowParser, mut out: ParsedBatch, line: [u8], t: SetTable, letters: SetLetters, deep: DeepSlots) fails { BuildError } {
+    p.field = AT_FIELDS
+    let end = line.len()
+    while end > 0 && line[end - 1] == '\n' { end -= 1 }
+    let text = std.text.from_utf8_slice(line[..end]) catch { std.Malformed { .. } => fail build_failure(ams_kernel.utf8_flaw(line) ?? "is not UTF-8") }
+    p.read_fields(mut out, text, out.lines == 1, t, letters, deep)?
+}
+
+/// Reads the rows of a batch of whole lines, up to the first that cannot be read. `known` is how many cells the table holds.
+priv fn parse_batch(bytes: [u8], t: SetTable, letters: SetLetters, deep: DeepSlots) -> ParsedBatch {
+    let p = RowParser { known: t.cells.len(), ids: Map.new(), input: no_memo(), left: no_memo(), outcome: no_memo(), near: [no_memo(), no_memo(), no_memo(), no_memo()], field: AT_FIELDS }
+    let out = ParsedBatch { lines: 0, rows: Vec.with_capacity(bytes.len() / 24), inputs: Vec.with_capacity(bytes.len() / 24), cells: [], failure: .None }
+    let from: u64 = 0
+    while from < bytes.len() {
+        let end = std.num.min(std.bytes.find_byte(bytes, from, bytes.len(), '\n') + 1, bytes.len())
+        out.lines += 1
+        let read = try p.read_row(mut out, bytes[from..end], t, letters, deep)
+        if read is .Err(error) {
+            out.failure = .Some(RowFailure { row: out.lines, message: error.message.clone() })
+            break
+        }
+        from = end
+    }
+    out
+}
+
+/// Takes a parsed batch into the table: numbers its new cells, which fails at the first beyond what this check numbers, renumbers its rows and adds them to their letters'. A batch that cannot be read whole fails with its first fault. `before` is how many rows come before the batch.
+priv fn SetTable.take_batch(mut t: SetTable, move batch: ParsedBatch, before: u64, known: u64) fails { BuildError } {
+    let numbers: Vec<u64> = Vec.with_capacity(batch.cells.len())
+    for cell in batch.cells {
+        if t.cell_ids.get_cloned_str(cell.name) is .Some(number) {
+            numbers.push(number)
+            continue
+        }
+        if t.cells.len() >= MOST_CELLS { fail build_failure("$SET_WINDOWS: row ${before + cell.row} the table has more cells than this check numbers") }
+        let .Some(letter) = cell.letter else { break }
+        numbers.push(t.cells.len())
+        t.cell_ids.insert(cell.name.clone(), t.cells.len())
+        t.cells.push(cell.name.clone())
+        t.cell_letters.push(letter)
+    }
+    if batch.failure is .Some(failure) { fail build_failure("$SET_WINDOWS: row ${before + failure.row} ${failure.message}") }
+    for at in 0..batch.rows.len() {
+        let row = batch.rows[at]
+        let left = row_left(row)
+        let outcome = row_outcome(row)
+        if left >= known { row = (row & 0x0000_FFFF_FFFF_FFFF) | (numbers[left - known] << 48) }
+        if outcome >= known { row = (row & 0xFFFF_FFFF_FFFF_0000) | numbers[outcome - known] }
+        t.rows[batch.inputs[at].to_u64()].push(row)
+    }
+}
+
+/// Where the rows come from: the one file the kernel writes them in, or the merge of a build's parts.
+priv linear struct WindowRowSource {
+    ports: ams_kernel.Ports,
+    whole: Option<ams_kernel.LineSource>,
+    readers: Vec<GzipPartReader>,
+    merge: Option<ams_kernel.KeyedMerge>,
+    row: std.bytes.Bytes,
+    /// About how many bytes of rows a batch holds.
+    batch: u64,
+    ended: bool,
+    failure: Option<str>,
+    /// The batches made for the next round.
+    ready: Vec<std.bytes.Bytes>,
+}
+
+priv fn WindowRowSource.of(move ports: ams_kernel.Ports, batch: u64) -> WindowRowSource { WindowRowSource { ports: move ports, whole: .None, readers: [], merge: .None, row: std.bytes.Bytes.new(), batch, ended: false, failure: .None, ready: [] } }
+
+/// Moves to the next line of the kernel's file of windows, and answers whether there is one.
+priv fn next_window_line(mut source: ams_kernel.LineSource, ports: ams_kernel.Ports) -> bool needs { std.sys.Fs, std.sys.Stdio } fails { BuildError } {
+    source.advance(ports) catch { std.sys.IoError { kind, .. } => fail build_failure("$SET_WINDOWS: ${ams_kernel.io_text(kind)}") }
+}
+
+/// Unpacks a part's next bytes into its reader where it holds none, and answers whether it holds any, or what cuts them short.
+priv fn next_piece(mut reader: GzipPartReader) -> (bool, Option<str>) needs { ams_sweep.Posix } {
+    let filled = try reader.fill()
+    match filled {
+        .Ok(more) => (more, .None),
+        .Err(error) => (false, .Some(error.message.clone())),
+    }
+}
+
+/// Adds a row to a batch, with a line end.
+priv fn push_window_line(mut batch: std.bytes.Bytes, line: [u8]) {
+    batch.push_bytes(line)
+    if line.is_empty() || line[line.len() - 1] != '\n' { batch.push_byte('\n') }
+}
+
+/// Adds rows to a batch until it holds about `s.batch` bytes or the rows end.
+priv fn WindowRowSource.fill_batch(mut s: WindowRowSource, mut batch: std.bytes.Bytes) needs { std.sys.Fs, std.sys.Stdio, ams_sweep.Posix } fails { BuildError } {
+    match std.mem.replace(mut s.whole, .None) {
+        .Some(source) => {
+            let read = try fill_from_lines(mut source, s.ports, mut batch, s.batch)
+            s.whole = .Some(move source)
+            if read? { s.ended = true }
+            return
+        },
+        .None => {},
+    }
+    let merge = match std.mem.replace(mut s.merge, .None) {
+        .Some(merge) => move merge,
+        .None => {
+            s.ended = true
+            return
+        },
+    }
+    while batch.len() < s.batch {
+        while merge.hungry() is .Some(part) {
+            let (more, fault) = next_piece(mut s.readers[part])
+            if more {
+                merge.feed(part, s.readers[part].held())
+                s.readers[part].consume(s.readers[part].held().len())
+            } else {
+                merge.end_feed(part, fault)
+            }
+        }
+        let turn = try merge.turn(s.ports, mut s.row)
+        match turn {
+            .Ok(done) => {
+                if done == .End {
+                    s.ended = true
+                    break
+                }
+                if done == .Row { push_window_line(mut batch, s.row) }
+            },
+            .Err(error) => {
+                s.merge = .Some(move merge)
+                fail build_failure(error.message)
+            },
+        }
+    }
+    s.merge = .Some(move merge)
+}
+
+/// Adds lines to a batch until it holds about `bytes` bytes, and answers whether the lines have ended.
+priv fn fill_from_lines(mut source: ams_kernel.LineSource, ports: ams_kernel.Ports, mut batch: std.bytes.Bytes, bytes: u64) -> bool needs { std.sys.Fs, std.sys.Stdio } fails { BuildError } {
+    while batch.len() < bytes {
+        if !next_window_line(mut source, ports)? { return true }
+        push_window_line(mut batch, source.line())
+    }
+    false
+}
+
+/// Makes up to `count` batches for the next round. What stops the rows short is kept, after the batches made before it.
+priv fn WindowRowSource.fill(mut s: WindowRowSource, count: u64, stop: std.sync.Atomic<bool>) needs { std.sys.Fs, std.sys.Stdio, ams_sweep.Posix } {
+    while s.failure.is_none() && !s.ended && s.ready.len() < count && !stop.load(.Relaxed) {
+        let batch = std.bytes.Bytes.with_capacity(s.batch + 4096)
+        let filled = try s.fill_batch(mut batch)
+        if filled is .Err(error) { s.failure = .Some(error.message.clone()) }
+        if batch.len() > 0 { s.ready.push(move batch) }
+    }
+}
+
+/// Reads every row from `source` into the table, over `workers` parsers and one reader, and closes the source's files. The head is read already.
+priv fn SetTable.read_rows(mut t: SetTable, letters: SetLetters, deep: DeepSlots, move source: WindowRowSource, workers: u64, stop: std.sync.Atomic<bool>) needs { std.sys.Fs, std.sys.Stdio, ams_sweep.Posix, std.tasks.Tasks } fails { BuildError } {
+    let parsers = ams_kernel.worker_count(workers, std.u64.MAX)
+    let group_size = parsers * BATCHES_PER_PARSER
+    let held = Mutex.new(move source)
+    let read = try SetTable.read_rounds(mut t, letters, deep, held, parsers, group_size, stop)
+    let WindowRowSource { ports, .. } = Mutex.into_inner(move held)
+    ports.close()
+    if read is .Err(error) { fail error.clone() }
+}
+
+priv fn fill_held(held: Mutex<WindowRowSource>, count: u64, stop: std.sync.Atomic<bool>) needs { std.sys.Fs, std.sys.Stdio, ams_sweep.Posix } { held.with { mut s => s.fill(count, stop) } }
+
+priv fn take_ready(held: Mutex<WindowRowSource>) -> Vec<std.bytes.Bytes> { held.with { mut s => std.mem.take(mut s.ready) } }
+
+priv fn failure_held(held: Mutex<WindowRowSource>) -> Option<str> { held.with { mut s => s.failure.clone() } }
+
+/// The reader's part of a round: the batches of the next.
+priv fn fill_turn(held: Mutex<WindowRowSource>, count: u64, stop: std.sync.Atomic<bool>) -> ams_kernel.WorkerAnswers<ParsedBatch, u64> needs { std.sys.Fs, std.sys.Stdio, ams_sweep.Posix } {
+    fill_held(held, count, stop)
+    ams_kernel.WorkerAnswers.new()
+}
+
+/// A parser's part of a round: the batches of the group it takes. A `stop` that is set makes the rest fail.
+priv fn parse_turn(list: ams_kernel.Worklist, group: Vec<std.bytes.Bytes>, t: SetTable, letters: SetLetters, deep: DeepSlots, stop: std.sync.Atomic<bool>) -> ams_kernel.WorkerAnswers<ParsedBatch, u64> {
+    let mine: ams_kernel.WorkerAnswers<ParsedBatch, u64> = ams_kernel.WorkerAnswers.new()
+    while mine.next(list) is .Some(at) {
+        if stop.load(.Relaxed) {
+            mine.put(list, at, .Err(at))
+        } else {
+            mine.put(list, at, .Ok(parse_batch(group[at].view_range(0, group[at].len()), t, letters, deep)))
+        }
+    }
+    mine
+}
+
+/// The rounds of [`SetTable.read_rows`].
+priv fn SetTable.read_rounds(mut t: SetTable, letters: SetLetters, deep: DeepSlots, held: Mutex<WindowRowSource>, parsers: u64, group_size: u64, stop: std.sync.Atomic<bool>) needs { std.sys.Fs, std.sys.Stdio, ams_sweep.Posix, std.tasks.Tasks } fails { BuildError } {
+    let rows_before: u64 = 0
+    fill_held(held, group_size, stop)
+    let group = take_ready(held)
+    while !group.is_empty() {
+        if stop.load(.Relaxed) { fail stopped() }
+        let list = ams_kernel.Worklist.new(group.len())
+        let made = std.tasks.run_workers(parsers + 1) { id => if id == 0 { fill_turn(held, group_size, stop) } else { parse_turn(list, group, t, letters, deep, stop) } }
+        let known = t.cells.len()
+        let parsed = match ams_kernel.gather(move made, group.len()) {
+            .Ok(batches) => move batches,
+            .Err(_) => { fail stopped() },
+        }
+        for batch in move parsed {
+            let lines = batch.lines
+            SetTable.take_batch(mut t, move batch, rows_before, known)?
+            rows_before += lines
+        }
+        group = take_ready(held)
+    }
+    if stop.load(.Relaxed) { fail stopped() }
+    let failure = failure_held(held)
+    if failure is .Some(message) { fail build_failure(message) }
+}
+
+/// Reads the windows from the one file the kernel writes them in.
+pub fn SetTable.read_whole_file(mut t: SetTable, directory: str, letters: SetLetters, mut faults: TableFaults, workers: u64, batch: u64, stop: std.sync.Atomic<bool>) needs { std.sys.Fs, std.sys.Stdio, ams_sweep.Posix, std.tasks.Tasks } fails { BuildError } {
+    let ports = ams_kernel.Ports.new()
+    let path = ams_sweep.path_in(directory, SET_WINDOWS)
+    let opened = try ports.open(path)
+    let port = match opened {
+        .Ok(port) => port,
+        .Err(error) => {
+            ports.close()
+            fail build_failure("$path: ${ams_kernel.io_text(error.kind)}")
+        },
+    }
+    let source = ams_kernel.LineSource.of_port(port)
+    let head = try read_window_head(mut source, ports)
+    let deep: Result<DeepSlots, BuildError> = match head {
+        .Ok(line) => try SetTable.read_head_line(mut t, directory, line, letters, mut faults),
+        .Err(error) => .Err(error.clone()),
+    }
+    let rows = WindowRowSource.of(move ports, batch)
+    rows.whole = .Some(move source)
+    match deep {
+        .Ok(slots) => SetTable.read_rows(mut t, letters, slots, move rows, workers, stop)?,
+        .Err(error) => {
+            let WindowRowSource { ports: left, .. } = move rows
+            left.close()
+            fail error.clone()
+        },
+    }
+}
+
+/// The head line of the kernel's file of windows, past the line of column names after it.
+priv fn read_window_head(mut source: ams_kernel.LineSource, ports: ams_kernel.Ports) -> str needs { std.sys.Fs, std.sys.Stdio } fails { BuildError } {
+    let head: Vec<str> = []
+    for _ in 0..2 {
+        let _ = next_window_line(mut source, ports)?
+        head.push(std.text.from_utf8_slice(source.line()) catch { std.Malformed { .. } => fail build_failure("$SET_WINDOWS: stream did not contain valid UTF-8") })
+    }
+    head[0].clone()
+}
+
+/// Reads the windows from the head file, base and segments that a build keeps, whose parts are open as `handles`.
+priv fn SetTable.read_parts(mut t: SetTable, directory: str, letters: SetLetters, mut faults: TableFaults, head: Head, line: [u8], handles: [i32], workers: u64, stop: std.sync.Atomic<bool>) needs { std.sys.Fs, std.sys.Stdio, ams_sweep.Posix, std.tasks.Tasks } fails { BuildError } {
+    let readers: Vec<GzipPartReader> = []
+    let base: Vec<ams_kernel.PartRows> = []
+    let segments: Vec<ams_kernel.PartRows> = []
+    for number in 0..handles.len() {
+        let reader = GzipPartReader.new(handles[number])
+        strip_header(mut reader, head, number) catch { PartsError { message, .. } => fail build_failure("$directory: $message") }
+        let source = ams_kernel.LineSource.fed()
+        while source.is_hungry() {
+            let (more, fault) = next_piece(mut reader)
+            if more {
+                source.feed(reader.held())
+                reader.consume(reader.held().len())
+            } else {
+                source.end_feed(fault)
+            }
+        }
+        readers.push(move reader)
+        let part = ams_kernel.PartRows { source: move source, rows: head.part(number).rows }
+        if number == 0 { base.push(move part) } else { segments.push(move part) }
+    }
+    let text = std.text.from_utf8_slice(line) catch { std.Malformed { .. } => fail build_failure("$SET_WINDOWS: ${ams_kernel.utf8_flaw(line) ?? "is not UTF-8"}") }
+    let first = base.pop() catch { std.NotFound {} => fail build_failure("$directory: a head without a base") }
+    let ports = ams_kernel.Ports.new()
+    let merged = try ams_kernel.KeyedMerge.new(SET_WINDOWS, move first, move segments, ports)
+    let merge = match merged {
+        .Ok(merge) => move merge,
+        .Err(error) => {
+            ports.close()
+            fail build_failure(error.message)
+        },
+    }
+    let deep = try SetTable.read_head_line(mut t, directory, text, letters, mut faults)
+    let rows = WindowRowSource.of(move ports, BATCH_BYTES)
+    rows.readers = move readers
+    rows.merge = .Some(move merge)
+    match deep {
+        .Ok(slots) => SetTable.read_rows(mut t, letters, slots, move rows, workers, stop)?,
+        .Err(error) => {
+            let WindowRowSource { ports: left, .. } = move rows
+            left.close()
+            fail error.clone()
+        },
+    }
+}
+
+/// Sorts each letter's rows over `workers` threads, the letters with the most rows first, a wave of as many letters as threads at a time, so that what is held twice is a wave's rows. On one thread each is sorted where it is.
+priv fn sort_letter_rows(mut t: SetTable, workers: u64) needs { std.tasks.Tasks } {
+    let order: Vec<u64> = []
+    for input in 0..t.rows.len() { if t.rows[input].len() > 1 { order.push(input) } }
+    order.sort_by() { a, b => t.rows[b].len().cmp(t.rows[a].len()) }
+    let width = ams_kernel.worker_count(workers, order.len())
+    if width == 1 {
+        for input in order { t.rows[input].sort() }
+        return
+    }
+    let from: u64 = 0
+    while from < order.len() {
+        let wave = order.slice(from, std.num.min(from + width, order.len()))
+        let list = ams_kernel.Worklist.new(wave.len())
+        let made = std.tasks.run_workers(width) { _ => sort_rows_turn(list, wave, t) }
+        if ams_kernel.gather(move made, wave.len()) is .Ok(sorted) {
+            let at: u64 = 0
+            for rows in move sorted {
+                t.rows[wave[at]] = move rows
+                at += 1
+            }
+        }
+        from += wave.len()
+    }
+}
+
+/// A thread's part of a wave: each letter's rows it takes, sorted.
+priv fn sort_rows_turn(list: ams_kernel.Worklist, wave: [u64], t: SetTable) -> ams_kernel.WorkerAnswers<Vec<u64>, u64> {
+    let mine: ams_kernel.WorkerAnswers<Vec<u64>, u64> = ams_kernel.WorkerAnswers.new()
+    while mine.next(list) is .Some(at) {
+        let rows = t.rows[wave[at]].clone()
+        rows.sort()
+        mine.put(list, at, .Ok(move rows))
+    }
+    mine
+}
+
+/// Puts each letter's rows in order, numbers them, and reports the windows that have two rows.
+pub fn SetTable.finish_rows(mut t: SetTable, letters: SetLetters, mut faults: TableFaults, workers: u64) needs { std.tasks.Tasks } fails { BuildError } {
+    sort_letter_rows(mut t, workers)
+    SetTable.settle_rows(mut t)
+    if t.starts[t.rows.len()] > MOST_ROWS { fail build_failure("the table has more rows than this check numbers") }
+    for input in 0..t.rows.len() {
+        for at in 1..t.rows[input].len() {
+            if t.rows[input][at] >> 16 == t.rows[input][at - 1] >> 16 { TableFaults.add(mut faults, "windows that have two rows", SetTable.row_window(t, letters, input, t.rows[input][at])) }
+        }
+    }
+}
+
+/// Reads the table from its files: the windows from `windows-every-set.tsv` where the kernel wrote it whole, and otherwise from the parts that a build keeps, over `workers` threads besides the one that reads them. A `stop` that is set fails it.
+pub fn SetTable.read(directory: str, letters: SetLetters, mut faults: TableFaults, workers: u64, stop: std.sync.Atomic<bool>) -> SetTable needs { std.sys.Fs, std.sys.Stdio, ams_sweep.Posix, std.tasks.Tasks } fails { BuildError } {
+    let t = SetTable.new(letters)?
+    let found = try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(ams_sweep.path_in(directory, SET_WINDOWS)))
+    if found.is_ok() {
+        SetTable.read_whole_file(mut t, directory, letters, mut faults, workers, BATCH_BYTES, stop)?
+    } else {
+        let (head, line) = read_head_line(directory, ams_kernel.EVERY_SET) catch { PartsError { message, .. } => fail build_failure("$directory: $message") }
+        SetTable.read_kept(mut t, directory, head, line, letters, mut faults, workers, stop)?
+    }
+    SetTable.finish_rows(mut t, letters, mut faults, workers)?
+    t
+}
+
+/// Reads the table from the parts in `directory` that `head` lists, whose head line is `line`, as [`SetTable.read`] does.
+pub fn SetTable.read_kept_head(directory: str, head: Head, line: [u8], letters: SetLetters, mut faults: TableFaults, workers: u64, stop: std.sync.Atomic<bool>) -> SetTable needs { std.sys.Fs, std.sys.Stdio, ams_sweep.Posix, std.tasks.Tasks } fails { BuildError } {
+    let t = SetTable.new(letters)?
+    SetTable.read_kept(mut t, directory, head, line, letters, mut faults, workers, stop)?
+    SetTable.finish_rows(mut t, letters, mut faults, workers)?
+    t
+}
+
+/// [`SetTable.read_parts`] of the parts that `head` lists, each checked against it and closed after.
+priv fn SetTable.read_kept(mut t: SetTable, directory: str, head: Head, line: [u8], letters: SetLetters, mut faults: TableFaults, workers: u64, stop: std.sync.Atomic<bool>) needs { std.sys.Fs, std.sys.Stdio, ams_sweep.Posix, std.tasks.Tasks } fails { BuildError } {
+    let opened = open_parts(directory, head, true) catch { PartsError { message, .. } => fail build_failure("$directory: $message") }
+    let read = try SetTable.read_parts(mut t, directory, letters, mut faults, head, line, opened.handles, workers, stop)
+    opened.close()
+    if read is .Err(error) { fail build_failure(error.message) }
+}

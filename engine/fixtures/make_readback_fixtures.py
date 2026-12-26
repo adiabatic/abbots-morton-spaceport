@@ -761,9 +761,13 @@ def _offset_padding(lookups: int) -> list[Any]:
 
 
 def _contextual(
-    substituted: tuple[str, str], name: str, called: tuple[str, str], kerned: str, around: tuple[str, str]
+    substituted: tuple[str, str],
+    name: str,
+    called: tuple[str, str],
+    around: tuple[str, str],
+    kerned: tuple[str, str],
 ) -> list[Any]:
-    """Latin feature statements of a single substitution of `substituted`'s first glyph by its second in ccmp, a GSUB contextual rule in ccmp over the two glyphs of `around` that calls the lookup `name`, substituting `called`'s first glyph by its second at the first, and a GPOS contextual rule in kern over the same two glyphs that calls a lookup moving `kerned` 10 units to the left at the first, each rule over a context of no backtrack and no lookahead."""
+    """Latin feature statements of a single substitution of `substituted`'s first glyph by its second in ccmp, a GSUB contextual rule in ccmp over the two glyphs of `around` that calls the lookup `name`, substituting `called`'s first glyph by its second at the first, and a GPOS contextual rule in kern over the two glyphs of `kerned` that calls a lookup moving the first 10 units to the left at the first, each rule over a context of no backtrack and no lookahead."""
     first, second = around
     return [
         {"feature": "ccmp", "statements": [{"sub": [substituted[0]], "by": substituted[1]}]},
@@ -772,14 +776,14 @@ def _contextual(
             "feature": "ccmp",
             "statements": [{"chain": "sub", "before": [], "at": [[first, name], [second]], "after": []}],
         },
-        {"lookup": "readback_fixture_kern", "statements": [{"pos": [kerned], "value": [0, 0, -10, 0]}]},
+        {"lookup": "readback_fixture_kern", "statements": [{"pos": [kerned[0]], "value": [0, 0, -10, 0]}]},
         {
             "feature": "kern",
             "statements": [
                 {
                     "chain": "pos",
                     "before": [],
-                    "at": [[first, "readback_fixture_kern"], [second]],
+                    "at": [[kerned[0], "readback_fixture_kern"], [kerned[1]]],
                     "after": [],
                 }
             ],
@@ -791,14 +795,18 @@ def _contextual(
 FOREIGN_FEATURES: tuple[tuple[str, list[Any], str, str | None], ...] = (
     (
         "full-foreign-contextual",
-        _contextual(("idieresis", "dotlessi"), "readback_fixture_b", ("a", "b"), "a", ("a", "b")),
+        _contextual(("idieresis", "dotlessi"), "readback_fixture_b", ("a", "b"), ("a", "b"), ("a", "b")),
         "full with Latin features of a GSUB multiple substitution (`sub idieresis by dotlessi uni0308`), a GSUB contextual lookup and a GPOS contextual lookup over Latin glyphs, which read back as foreign lookups that leave the runes alone.",
         None,
     ),
     (
         "full-foreign-contextual-runes",
         _contextual(
-            ("qsPea", "qsPea"), "readback_fixture_tea", ("qsTea", "qsPea"), "qsPea", ("qsTea", "qsPea")
+            ("qsPea", "qsPea"),
+            "readback_fixture_tea",
+            ("qsTea", "qsPea"),
+            ("qsTea", "qsPea"),
+            ("qsPea", "qsTea"),
         ),
         "full with Latin features of a GSUB multiple substitution, a GSUB contextual lookup and a GPOS contextual lookup over rune glyphs, each a foreign lookup touching what only the plan's lookups may.",
         None,

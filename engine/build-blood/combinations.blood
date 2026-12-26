@@ -1,6 +1,6 @@
-// Whether a text holds a join row that only the table for every set has.
+// Which text holds a join row that no reported configuration reaches.
 //
-// That table is folded over an alphabet with a letter for each state of its sets, so its windows also mix letters with a set on and letters with it off, which no text does. A join row does not keep the sets of its letters, so a row of that table that no configuration's table has comes either from a combination of the sets that has no table of its own, or from such a mixed window alone. [`row_holders`] tells the two apart by settling texts: under each of those combinations, the fewest sets first, the row's two letters with nothing, a letter or a boundary on each side. It does not find a row whose cells need more letters around them than that, so what a caller says of a row that is not found says how far the search went.
+// A join row does not keep the sets of its letters, so a row that no reported configuration reaches comes from a combination of the sets that none of them is. [`row_holders`] finds a text for it by settling texts: under each of those combinations, the fewest sets first, the row's two letters with nothing, a letter or a boundary on each side. It does not find a row whose cells need more letters around them than that, so what a caller says of a row that is not found says how far the search went.
 namespace ams_build
 
 /// A join row to look for: its two cells by label, the height they join at, or None for a break, and the pixels the junction carries.
@@ -44,7 +44,7 @@ priv fn entry_extension(settled: ams_kernel.Settled) -> i64 {
     out
 }
 
-/// For each of `rows`, the junctions of the runes `left` and `right`, a text that holds it with its sets, as `qsNo qsMay with ss04 on`, or None. `tabled` names the configurations that have a table of their own, which hold none of the rows. A text the engine refuses holds nothing.
+/// For each of `rows`, the junctions of the runes `left` and `right`, a text that holds it with its sets, as `qsNo qsMay with ss04 on`, or None. `tabled` names the reported configurations, which reach none of the rows. A text the engine refuses holds nothing.
 pub fn row_holders(index: ams_kernel.Index, tabled: [str], left: str, right: str, rows: [JoinRow]) -> Vec<Option<str>> fails { BuildError } {
     let found: Vec<Option<str>> = []
     for _ in rows { found.push(.None) }

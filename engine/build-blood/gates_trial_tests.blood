@@ -1,28 +1,65 @@
-// The tests of `ams-build table-gates` as a process, over tables that `ams-build build-tables` wrote and the stand-in kernel `fixtures/table-gates/kernel.sh`: what it writes, what it answers, and what it finds.
+// The tests of `ams-build table-gates` as a process, over a table that `ams-build build-tables` wrote and the stand-in kernel `fixtures/table-gates/kernel.sh`: what it writes, what it answers, and what it finds.
 namespace ams_build
 
-/// A build's tables, and the request of the gates over them.
+/// A build's table, and the request of the gates over it.
 pub struct GatesTrial {
     /// Its request is the whole run's that the gates' was taken from.
     bench: WholeBench,
     request: str,
 }
 
+/// The rows of the table's base.
+pub fn GatesTrial.rows(trial: GatesTrial) -> u64 needs { std.sys.Fs } { std.text.lines(whole_text("$GATES_TABLE/windows-every-set.tsv")).len() - 2 }
+
+/// The row a segment adds again, where there is one.
+pub fn GatesTrial.row(trial: GatesTrial) -> str needs { std.sys.Fs } { std.text.lines(whole_text("$GATES_TABLE/windows-every-set.tsv"))[9].clone() }
+
 /// Two rules under the header comment and the column names.
 priv const TRIAL_ORDER: str = "# the shipped order\ninput\toutcome\nqsPea\tqsPea\nqsTea\tqsTea\n"
 
-/// A trial over the tables of `default` and `ss03`, each a base of eight rows with, where `segment` asks for it, a segment of one, and an answer to each question that passes.
-pub fn GatesTrial.new(root: str, segment: bool) -> GatesTrial needs { std.sys.Host, ams_sweep.Posix, KernelPosix } fails { std.sys.IoError, BuildError, ams_kernel.JsonError, ams_kernel.IngestError, std.os.Errno, ams_sweep.SweepError } {
+/// The gates' request with each rune of `index` given the digest the bench gives every rune.
+priv fn trial_runes(request: str, index: ams_kernel.Index) -> str {
+    let from = request.find("\"runes\":{") ?? 0
+    let to = request.find_from("},\"max_length\"", from) ?? 0
+    assert from > 0 && to > from
+    let runes: Vec<str> = []
+    for entry in rune_closure(index) { runes.push("\"${entry.rune}\":\"${"5".repeat(64)}\"") }
+    "${request[..from + 9]}${std.text.join(runes, ",")}${request[to..]}"
+}
+
+/// A trial over the table of `fixtures/check-sets/table/`, which the stand-in build writes from its files and the set-table check holds to its spec: a base of its rows with, where `segment` asks for it, a segment that adds one of them again, and an answer to each question that passes.
+pub fn GatesTrial.new(root: str, segment: bool) -> GatesTrial needs { std.sys.Host, ams_sweep.Posix, KernelPosix } fails { std.sys.IoError, BuildError, ams_kernel.JsonError, ams_kernel.IngestError, std.os.Errno, ams_sweep.SweepError, std.Malformed } {
     let bench = WholeBench.new(root)?
-    bench.write("section.json", run_section_text(bench.request, "tables", "gates"))?
+    let table = ams_kernel.EVERY_SET
+    let gates = run_section_text(bench.request, "gates", "after_tables").replace("\"shipped\":null", "\"shipped\":\"$root/shipped\"")
+    let asked = parse_gates_request(std.bytes.of_str(gates))?
+    let earlier = ams_kernel.sha256_hex(std.bytes.of_str(bench.read("spec.json")))
+    bench.write("spec.json", whole_text("$GATES_TABLE/original.json"))?
+    bench.write("derived", whole_text("$GATES_TABLE/derived.json"))?
+    // The outgoing check sends one mapping of this spec's ligatures, which comes to 392 windows under the two of its configurations that the spec registers.
+    bench.write("answer.ligature-outgoing", "{\"mappings\":1,\"windows\":392}\n")?
+    for file in ["settlement", "joins"] { bench.write("$table.$file", whole_text("$GATES_TABLE/$file-every-set.tsv"))? }
+    let windows = whole_text("$GATES_TABLE/windows-every-set.tsv")
+    let lines = std.text.lines(windows)
+    let head = lines[0].replace("\"inputs\":\"x\"", "\"inputs\":\"${asked.inputs}\"")
+    assert head != lines[0]
+    bench.write("$table.base", "$head\n${windows[lines[0].len() + 1..]}")?
+    bench.write("$table.segment", "$head\n")?
+    bench.write("answer.replay-strings", combined_answer(asked.max_length, [])?)?
+    let rules = head_line_rules("$head\n", "the fixture's head line", asked.inputs)?
+    bench.write("answer.witness-rules", "{\"rules\":$rules,\"witnessed\":$rules,\"failures\":[]}\n")?
+    let rows = lines.len() - 2
+    bench.write("answer.replay-emitted", "{\"rows\":$rows,\"checked_per_member\":0,\"open_rows\":3,\"continued\":1}\n")?
+    let row = lines[9].clone()
+    // The build's key holds the hash of the spec it reads.
+    bench.write("section.json", run_section_text(bench.request, "tables", "gates").replace(earlier, ams_kernel.sha256_hex(std.bytes.of_str(bench.read("spec.json")))))?
     assert bench.command(["build-tables", "$root/section.json"])?.status == 0
     if segment {
-        for config in ["default", "ss03"] { bench.write("$config.segment", "${bench.read("$config.segment")}+\tqsTea\t-\t-\t-\t-\t-\tqsTea\n")? }
+        bench.write("$table.segment", "$head\n+\t$row\n")?
         assert bench.command(["build-tables", "$root/section.json"])?.status == 0
     }
-    let request = run_section_text(bench.request, "gates", "after_tables").replace("\"shipped\":null", "\"shipped\":\"$root/shipped\"")
-    let trial = GatesTrial { bench, request }
-    trial.ship(TRIAL_ORDER, ["default", "ss03"])?
+    let trial = GatesTrial { bench, request: trial_runes(gates, gates_index()?) }
+    trial.ship(TRIAL_ORDER, [table.clone()])?
     trial
 }
 
@@ -72,15 +109,15 @@ pub fn GatesTrial.summary(trial: GatesTrial, name: str) -> str needs { std.sys.F
 
 pub fn GatesTrial.forget(trial: GatesTrial) needs { std.sys.Fs } { for name in [REPLAY_SUMMARY, WITNESS_SUMMARY, EMITTED_SUMMARY] { let _ = try std.sys.Fs.remove(trial.at(name)) } }
 
-/// What the gates answered: the finding, `-` for none, as its class and message, and what the stages came to.
+/// What the gates answered: the finding, `-` for none, as its class and message, and what the stages came to, in the order replay, witnesses, set table, shipped order.
 pub fn WholeEnd.verdict(end: WholeEnd) -> (str, str) {
     let read = try { ams_kernel.parse_json(end.answer)? }
     let .Ok(doc) = move read else { return ("no answer: ${end.errors}", "") }
-    assert end.status == 0 && text_at(doc, doc.root, "format") == "ams-table-gates/1"
+    assert end.status == 0 && text_at(doc, doc.root, "format") == "ams-table-gates/2"
     let refused = at_key(doc, doc.root, "refused")
     let stages = at_key(doc, doc.root, "stages")
     let told: Vec<str> = []
-    for name in ["replay", "witnesses", "shipped_order"] { told.push(text_at(doc, stages, name)) }
+    for name in ["replay", "witnesses", "set_table", "shipped_order"] { told.push(text_at(doc, stages, name)) }
     (if doc.kind(refused) == .Null { "-" } else { "${text_at(doc, refused, "class")}: ${text_at(doc, refused, "message")}" }, std.text.join(told, ", "))
 }
 
@@ -91,57 +128,55 @@ test "the gates' summaries, lines and arguments are the ones they document" {
         defer std.r#test.TempDir.close_quiet(move dir)
         let trial = GatesTrial.new(dir.path(), true)?
         let bench = trial.bench
-        let end = trial.run(trial.but("{\"replay\":1,\"witnesses\":1", "{\"replay\":4,\"witnesses\":3"))?
-        assert end.verdict() == ("-", "passed, passed, passed")
+        let end = trial.run(trial.but("\"threads\":{\"replay\":1,\"set_table\":1}", "\"threads\":{\"replay\":4,\"set_table\":3}"))?
+        assert end.verdict() == ("-", "passed, passed, passed, passed")
+        let tokens = combination_tokens()?
+        let longest = parse_gates_request(std.bytes.of_str(trial.request))?.max_length
         let record = trial.summary(REPLAY_SUMMARY)
-        let doc = ams_kernel.parse_json(record)?
-        let imports = text_at(doc, doc.root, "imports")
-        let counts = "      \"texts\": 156,\n      \"windows\": 7,\n      \"skipped\": 0\n    }"
-        let opening = "{\n  \"format\": \"ams-replay/1\",\n  \"max_length\": 2,\n  \"families\": null,\n  \"walked\": true,\n  \"configs\": {\n    \"default\": {\n$counts,\n    \"ss03\": {\n$counts\n  },\n  \"structure\": \"${"5".repeat(64)}\",\n  \"runes\": {\n"
-        assert imports.len() == 64 && record.starts_with(opening) && record.ends_with("\n  },\n  \"imports\": \"$imports\",\n  \"pass\": true,\n  \"error\": null\n}\n")
-        for rune in ["qsDay", "qsDay_qsUtter", "qsIt", "qsLow", "qsMay", "qsOy", "qsPea", "qsSee", "qsTea", "qsTea_qsOy", "qsUtter"] { assert record.contains("    \"$rune\": \"${"5".repeat(64)}\"") }
-        let walked = "      \"rows\": 8,\n      \"checked_per_member\": 0,\n      \"open_rows\": 3,\n      \"continued\": 1\n    }"
-        assert trial.summary(EMITTED_SUMMARY) == "{\n  \"pass\": true,\n  \"configs\": {\n    \"default\": {\n$walked,\n    \"ss03\": {\n$walked\n  },\n  \"error\": null,\n  \"rules\": 2\n}\n"
+        assert record.starts_with("{\n  \"format\": \"ams-replay/2\",\n  \"max_length\": $longest,\n  \"families\": null,\n  \"walked\": true,\n  \"combinations\": {\n    \"default\": {\n      \"texts\": ") && record.ends_with("\n  },\n  \"pass\": true,\n  \"error\": null\n}\n") && !record.contains("imports")
+        for token in tokens { assert record.contains("    \"$token\": {\n      \"texts\": ") }
+        for entry in rune_closure(gates_index()?) { assert record.contains("    \"${entry.rune}\": \"${"5".repeat(64)}\"") }
+        let walked = "      \"rows\": ${trial.rows()},\n      \"checked_per_member\": 0,\n      \"open_rows\": 3,\n      \"continued\": 1\n    }"
+        assert trial.summary(EMITTED_SUMMARY) == "{\n  \"pass\": true,\n  \"configs\": {\n    \"every-set\": {\n$walked\n  },\n  \"error\": null,\n  \"rules\": 2\n}\n"
         let lines: Vec<str> = []
         let told = ""
+        let checked = ""
         for line in end.errors.trim().split("\n") {
             let masked = masked_line(line)
-            if masked.starts_with("[t] rule_witnesses ") { told = masked } else { lines.push(masked) }
+            if masked.starts_with("[t] rule_witnesses ") { told = masked } else if masked.starts_with("[t] check_set_table ") { checked = masked } else { lines.push(masked) }
         }
         lines.sort()
         assert lines == [
-            "[phase] emitted_order", "[phase] replay_strings", "[phase] rule_witnesses", "[t] emitted_order", "[t] emitted_order[default] rows=8 checked_per_member=0 open_rows=3 continued=1 parts=2",
-            "[t] emitted_order[ss03] rows=8 checked_per_member=0 open_rows=3 continued=1 parts=2", "[t] replay_strings scope=full", "[t] stand_in[replay-emitted.default]", "[t] stand_in[replay-emitted.ss03]", "[t] stand_in[replay-strings]", "[t] stand_in[witness-rules]",
-            "replay_strings: maximum length 2, every text",
+            "[phase] check_set_table", "[phase] emitted_order", "[phase] replay_strings", "[phase] rule_witnesses", "[t] emitted_order", "[t] emitted_order[every-set] rows=${trial.rows()} checked_per_member=0 open_rows=3 continued=1 parts=2",
+            "[t] replay_strings scope=full", "[t] stand_in[replay-emitted]", "[t] stand_in[replay-strings]", "[t] stand_in[witness-rules]", "replay_strings: maximum length $longest, every text",
         ]
-        // The witnesses' line counts over the configurations.
-        let rules: u64 = 0
         let witnesses = ams_kernel.parse_json(trial.summary(WITNESS_SUMMARY))?
-        for config in ["default", "ss03"] { rules += number_at(witnesses, at_key(witnesses, at_key(witnesses, witnesses.root, "configs"), config), "rules") }
-        assert rules > 2 && told == "[t] rule_witnesses rules=$rules witnessed=$rules guards=0"
+        let rules = number_at(witnesses, at_key(witnesses, at_key(witnesses, witnesses.root, "configs"), "every-set"), "rules")
+        assert rules > 2 && told == "[t] rule_witnesses rules=$rules witnessed=$rules"
+        // The set-table check settles the table over the spec, on the threads the request gives it.
+        assert checked.starts_with("[t] check_set_table rows=") && checked.contains(" rules=$rules ") && checked.ends_with(" workers=3")
         let answered = ams_kernel.parse_json(end.answer)?
-        assert answered.len(at_key(answered, answered.root, "lines")) == 9 && number_at(answered, at_key(answered, answered.root, "replay"), "walks") == 2
+        assert answered.len(at_key(answered, answered.root, "lines")) == 8 && number_at(answered, at_key(answered, answered.root, "replay"), "walks") == 4
+        assert text_at(answered, at_key(answered, answered.root, "stages"), "set_table") == "passed"
         for one in ["replay", "witnesses", "driver"] { assert number_at(answered, at_key(answered, answered.root, one), "resident") > 0 }
-        // Each kernel is told the hash of the settlement tables it reads.
-        let held: Vec<str> = []
-        for config in ["default", "ss03"] { held.push("--settlement-sha256=$config=${ams_kernel.sha256_hex(std.sys.Fs.read(trial.at("settlement-$config.tsv"))?)}") }
+        // Each kernel is told the hash of the settlement table it reads.
+        let held = "--settlement-sha256=${ams_kernel.sha256_hex(std.sys.Fs.read(trial.at("settlement-every-set.tsv"))?)}"
         let words = bench.read("arguments.replay-strings").trim().split("\n")
         assert words[0] == "replay-strings" && words[1].starts_with("/dev/fd/")
-        assert words[2..].to_vec() == [bench.tables.clone(), "--configs=default,ss03", "--max-length=2", "--threads=4", "--answer-groups", held[0].clone(), held[1].clone(), "--timings"]
+        assert words[2..].to_vec() == [bench.tables.clone(), "--configs=${std.text.join(tokens, ",")}", "--max-length=$longest", "--threads=4", "--answer-groups", held.clone(), "--timings"]
         words = bench.read("arguments.witness-rules").trim().split("\n")
-        assert words[2..6].to_vec() == [bench.tables.clone(), "--configs=default,ss03", held[0].clone(), held[1].clone()] && words[6].starts_with("--certificates=default=/dev/fd/") && words[7].starts_with("--certificates=ss03=/dev/fd/")
-        assert words[8..].to_vec() == ["--threads=3", "--timings"]
-        words = bench.read("arguments.replay-emitted.ss03").trim().split("\n")
-        assert words[1..5].to_vec() == ["-", "--config=ss03", "--table=${trial.at("settlement-ss03.tsv")}", held[1].clone()]
-        assert words[5].starts_with("--order=/dev/fd/") && words[6] == "--order-rules=2" && words[7].starts_with("--context=/dev/fd/") && words[8] == "--base-rows=8" && words[9].starts_with("--segments=/dev/fd/") && words[9].ends_with(":1") && words[10] == "--timings" && words.len() == 11
+        assert words.len() == 6 && words[1].starts_with("/dev/fd/") && words[2] == bench.tables && words[3].starts_with("--certificates=/dev/fd/") && words[4] == held && words[5] == "--timings"
+        words = bench.read("arguments.replay-emitted").trim().split("\n")
+        assert words[1..4].to_vec() == ["-", "--table=${trial.at("settlement-every-set.tsv")}", held.clone()]
+        assert words[4].starts_with("--order=/dev/fd/") && words[5] == "--order-rules=2" && words[6].starts_with("--context=/dev/fd/") && words[7] == "--base-rows=${trial.rows()}" && words[8].starts_with("--segments=/dev/fd/") && words[8].ends_with(":1") && words[9] == "--timings" && words.len() == 10
         for verb in ["replay-strings", "witness-rules"] { assert bench.read("seen.$verb.spec") == bench.read("spec.json") }
-        assert bench.read("seen.replay-emitted.default.order") == TRIAL_ORDER && bench.read("seen.replay-emitted.ss03.context") == "rename\tss03\tss03.copy\n"
-        assert bench.read("seen.replay-emitted.ss03.stdin") == bench.read("ss03.base") && bench.read("seen.replay-emitted.ss03.segment.1") == "+\tqsTea\t-\t-\t-\t-\t-\tqsTea\n"
+        assert bench.read("seen.replay-emitted.order") == TRIAL_ORDER && bench.read("seen.replay-emitted.context") == "rename\tevery-set\tevery-set.copy\n"
+        assert bench.read("seen.replay-emitted.stdin") == bench.read("every-set.base") && bench.read("seen.replay-emitted.segment.1") == "+\t${trial.row()}\n"
         if !std.os.linux() { assert bench.read("environment.replay-strings") == "MallocLargeCache=0\n" && bench.read("environment.witness-rules") == "MallocLargeCache=\n" }
     }
 }
 
-test "gates over tables that have not moved walk no text, record that anew, and leave the other two summaries in place" {
+test "gates over a table that has not moved walk no text, record that anew, check the table again, and leave the other two summaries in place" {
     provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
         be_the_command()
         let dir = std.r#test.TempDir.with_prefix("ams-trial-again")?
@@ -153,13 +188,13 @@ test "gates over tables that have not moved walk no text, record that anew, and 
         for name in names { before.push(stat_there(trial.at(name))) }
         trial.bench.write("counts", "")?
         let end = trial.bench.command_after(["table-gates", trial.words(trial.request)?[2].clone()], "export AMS_OUTPUT_COUNTS=\"$$1/counts\"")?
-        assert end.errors == "" && end.verdict() == ("-", "passed, passed, passed") && end.member("replay") == "null"
-        assert trial.bench.begun_kernels() == "replay-emitted.default replay-emitted.ss03 witness-rules"
+        assert end.errors == "" && end.verdict() == ("-", "passed, passed, passed, passed") && end.member("replay") == "null"
+        assert trial.bench.begun_kernels() == "replay-emitted witness-rules"
         for at in 0..3 {
             let (.Some(was), .Some(now)) = (before[at], stat_there(trial.at(names[at]))) else { assert false }
             assert (was.inode == now.inode) == (at > 0)
         }
-        assert trial.summary(REPLAY_SUMMARY).contains("  \"families\": [],\n  \"walked\": false,\n  \"configs\": {},\n")
+        assert trial.summary(REPLAY_SUMMARY).contains("  \"families\": [],\n  \"walked\": false,\n  \"combinations\": {\n    \"default\": {")
         let counted = trial.bench.read("counts").trim().split("\n")
         assert counted.len() == 2 && counted[0].starts_with("kept\t") && counted[1].starts_with("kept\t")
     }

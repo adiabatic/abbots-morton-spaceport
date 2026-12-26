@@ -86,20 +86,6 @@ pub fn Markers.of(markers: Markers, rune: str) -> [str] from { markers } {
     markers.no_sets
 }
 
-/// What a configuration calls the letters its sets change: for each rune with a set among `on`, in the spec's order, the rune with its marker copy, then the rune's locked copy with the marker copy's.
-pub fn Markers.renames(markers: Markers, on: [str]) -> Vec<(str, str)> {
-    let out: Vec<(str, str)> = []
-    for at in 0..markers.runes.len() {
-        let relevant: Vec<str> = []
-        for set in markers.sets[at] { if has_text(on, set) { relevant.push(set.clone()) } }
-        if relevant.is_empty() { continue }
-        let marker = marker_glyph_name(markers.runes[at], relevant)
-        out.push((markers.runes[at].clone(), marker.clone()))
-        out.push((locked_name(markers.runes[at]), locked_name(marker)))
-    }
-    out
-}
-
 /// The glyphs the labels of the table for every set stand for: for each marker copy, in the spec's order and then in mask order, its locked label with the locked copy, then its label with the copy. A label is the rune, `@`, and the sets joined by `_`. A bare rune is its own glyph and is not listed.
 pub fn Markers.every_set_renames(markers: Markers) -> Vec<(str, str)> {
     let out: Vec<(str, str)> = []

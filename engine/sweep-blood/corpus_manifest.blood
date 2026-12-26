@@ -4,7 +4,7 @@
 namespace ams_sweep
 
 /// The manifest's `format` and `mode`.
-priv const MANIFEST_FORMAT: str = "ams-review-manifest/2"
+priv const MANIFEST_FORMAT: str = "ams-review-manifest/3"
 priv const MANIFEST_MODE: str = "table-diff"
 
 priv const BUILD_COMMAND: str = "uv run python -m engine.review.build"
@@ -297,13 +297,10 @@ priv fn stamped_inputs(request: CorpusRequest, inputs: CorpusInputs) -> Vec<str>
     let out: Vec<str> = [request.after_font.clone(), path_in(request.new, "kern.tsv"), path_in(request.new, "kern-inventory.json")]
     if inputs.sweep is .Some(record) { if record.count() > 0 { out.push(record.path.clone()) } }
     if inputs.snapshot is .Some(held) { out.push(path_in(held.directory, RECORD_NAME)) }
-    let tables: Vec<str> = SETTLED_CONFIGS.to_vec()
-    tables.push(ams_kernel.EVERY_SET.clone())
-    for config in tables {
-        out.push(path_in(request.new, "settlement-$config.tsv"))
-        out.push(path_in(request.new, "joins-$config.tsv"))
-        out.push(path_in(request.new, windows_head_name(config)))
-    }
+    let config = ams_kernel.EVERY_SET
+    out.push(path_in(request.new, "settlement-$config.tsv"))
+    out.push(path_in(request.new, "joins-$config.tsv"))
+    out.push(path_in(request.new, windows_head_name(config)))
     out
 }
 
@@ -439,9 +436,8 @@ pub fn write_corpus(request: CorpusRequest, life: Lifeline, inputs: CorpusInputs
     if move writer is .Some(held) {
         shards = fill_shards(mut held, found.units, classes, glosses)?
         combinations = combinations_shown(mut held.book, found.units, found.combinations)
-        let tables: Vec<str> = SETTLED_CONFIGS.to_vec()
-        tables.push(ams_kernel.EVERY_SET.clone())
-        for config in tables { for counts in held.rows.counts { if held.book.name(counts.config) == config { table_rows.push((config.clone(), counts)) } } }
+        let table = ams_kernel.EVERY_SET
+        for counts in held.rows.counts { if held.book.name(counts.config) == table { table_rows.push((table.clone(), counts)) } }
     }
     // The classes with a unit to judge come first.
     let present: Vec<u64> = []

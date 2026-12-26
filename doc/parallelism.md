@@ -1,6 +1,6 @@
 # Parallelism
 
-A fan-out runs as many units at once as there are units and usable cores, whichever is fewer. The artifact cycle splits the cores between its two lanes (`split_cores` in `engine/tools/cores.py`), and `make artifact-cycle ARGS=--dry-run` prints every width a pass would use with its reason. Memory sets one width: on a machine with less than 24 GB the table build runs one configuration at a time (`kernel_threads_default` in `engine/pipeline/kernel_exec.py`).
+A fan-out runs as many units at once as there are units and usable cores, whichever is fewer. The artifact cycle splits the cores between its two lanes (`split_cores` in `engine/tools/cores.py`), and `make artifact-cycle ARGS=--dry-run` prints every width a pass would use with its reason. The table build's width is the threads its re-settle runs on, the usable cores unless a width is stated (`kernel_threads_default` in `engine/pipeline/kernel_exec.py`); the rest of the table build runs on one thread. The string replay and the set-table check run side by side, each at the replay's width. The kernel's `witness-rules` takes no width.
 
 ## Overriding a width
 
@@ -8,8 +8,9 @@ For a one-off run, set an environment variable or pass the command's flag. Never
 
 | Fan-out                                                    | Variable                        | Flag                              |
 | ---------------------------------------------------------- | ------------------------------- | --------------------------------- |
-| The table build                                            | `AMS_KERNEL_THREADS`            | `run_build --kernel-threads`      |
-| The string replay                                          | `AMS_REPLAY_THREADS`            | `run_build --replay-threads`      |
+| The table build's re-settle                                | `AMS_KERNEL_THREADS`            | `run_build --kernel-threads`      |
+| The string replay and the set-table check beside it        | `AMS_REPLAY_THREADS`            | `run_build --replay-threads`      |
+| The set-table check by hand (`ams-build check-sets`)       |                                 | `--threads`                       |
 | The ligature outgoing check                                | `AMS_LIGATURE_OUTGOING_THREADS` |                                   |
 | The candidate scan of the review corpus and of the accept  | `AMS_REVIEW_SCAN_THREADS`       | `review.build --scan-threads`     |
 | The conformance sweep by hand (`run_build --conform-only`) |                                 | `--jobs`                          |
@@ -22,12 +23,13 @@ For a one-off run, set an environment variable or pass the command's flag. Never
 ## Measuring
 
 - Read `make cycle-timings` before deciding a run is hung and before choosing a watcher's timeout.
-- The kernel's `--cache-stats` flag on `build-tables` and `replay-strings` prints what each memo holds per configuration. Use it for any memory argument about the kernel.
+- The kernel's `--cache-stats` flag on `build-tables` and `replay-strings` prints what each memo holds: at each step of the table's build, and for each combination of the sets a replay walks. Use it for any memory argument about the kernel.
 - The cycle's summary table and the `rss_gb=` and `footprint_gb=` figures on `[t]` lines give each step's peak memory.
+- The `[t]` lines give each step's time: `[t] resettle[every-set]` for the table build's re-settle, and `[t] replay_strings` and `[t] check_set_table` for the two checks that run side by side after it.
 
 ## Writing fast code
 
-- Think about the working set before the algorithm: what the code holds live at its peak, for how long, and whether that is the whole corpus, one configuration, one unit, or one row. Stream instead of materializing a list. Release a large structure after its last reader, not at function exit. Prefer one pass that folds everything over several passes that each re-read the input.
+- Think about the working set before the algorithm: what the code holds live at its peak, for how long, and whether that is the whole corpus, the whole table, one combination of the sets, one unit, or one row. Stream instead of materializing a list. Release a large structure after its last reader, not at function exit. Prefer one pass that folds everything over several passes that each re-read the input.
 - Don't buy memory with SSD writes. Writing intermediate data to disk only to read it back later wears the SSD on every pass. Partition the work so each part goes from the code that produces it to the code that consumes it in memory, recompute what is cheap to recompute, and read inputs once, in order, since reads cost the SSD nothing. A scratch spool is the last resort, and a change that adds one states how many bytes a pass writes.
 - A pass writes in proportion to what it changes. An output whose bytes would come out the same is not written again: a whole-file writer goes through `engine/pipeline/output_sink.py`'s `write_output` or `replace_output` with `keep_if_equal=True`, which compares the new bytes with the file on disk in chunks and leaves an equal file in place, and the kernel's table writer makes the same compare. A large output is split so that a small edit rewrites only the parts it touches. A code edit that changes no output and a verdict pass write megabytes; a rune edit writes the rows it changes, which is hundreds of megabytes, since a rune's rows run through every part of each large output; a letter batch writes what it changes.
 - A perf check writes no more than 1 GB of its own, but for the fault kit, each of whose rows compiles the programs its patch changes, which rewrites the Blood compiler's store, and which writes no more than `WRITE_CAP_BYTES` in engine/tools/fault_kit.py, whose comment argues it. A perf check's timed runs write no outputs, so it trades timing fidelity for SSD wear rather than the other way round.

@@ -2,9 +2,9 @@
 //
 // **The request** ([`kern_request`]) serves the stage and the kern inventory. Its cells are the settled cells' glyphs in minting order, then the realized ones: the letters' isolated cells, which their ss10 copies draw, that no settled cell is, each once and in the spec's rune order. It keeps its names in a pool of its own, apart from the glyph pool. A cell's index counts through the cells, the realized cells and then the payload's kern glyphs, each of which stands for the cell `(glyph, #glyph)`.
 //
-// **Outcomes.** A request that does not fit its spec or its join tables, and a cell that has no label, are errors of the run. A broken invariant of the collection is the stage's internal error, and the authoring errors are its issues. None of them writes a file.
+// **Outcomes.** A request that does not fit its spec or its join table, and a cell that has no label, are errors of the run. A broken invariant of the collection is the stage's internal error, and the authoring errors are its issues. None of them writes a file.
 //
-// **`kern.tsv`** is a comment line, the column line and a row for each facing pair in the resolution's order. A row's `record` lists its deciders joined by `, `, its `configs` lists the pair's configurations without `every-set`, which is no configuration, and its `mixed` lists which of its two sides are mixed.
+// **`kern.tsv`** is a comment line, the column line and a row for each facing pair in the resolution's order. A row's `record` lists its deciders joined by `, `, its `configs` lists the reported configurations that reach the pair, then the overlay's, without `every-set`, which is no configuration, and its `mixed` lists which of its two sides are mixed.
 //
 // **`kern-classes.json`** gives each glyph's leading and following side, in glyph name order, and every facing pair's value, 0 included, in the resolution's order: `{"format": "ams-kern-classes/2", "leading": {glyph: side}, "following": {glyph: side}, "values": [[leading side, following side, by], …]}`, with `by` in pixels. The conformance sweep checks every break it shapes against it, and a kern request can carry it (`kern_compile.blood`).
 namespace ams_build
@@ -87,15 +87,16 @@ priv fn position_of(position: Map<ams_kernel.KernCell, u32>, cell: ams_kernel.Ke
     position.get(cell) catch { std.NotFound { .. } => { assert false } }
 }
 
-/// Builds the kern request over the settled cells' glyphs in minting order, each letter with its ss10 copy in the spec's rune order, and each configuration's paths and table in table order. `payload` is a request that holds the kern records alone, and may hold the inventory's section.
+/// Builds the kern request over the settled cells' glyphs in minting order, each letter with its ss10 copy in the spec's rune order, the reported configurations `configs`, and the table at `paths`. `payload` is a request that holds the kern records alone, and may hold the inventory's section.
 pub fn kern_request(
     index: ams_kernel.Index,
     mut pool: ams_kernel.Interner,
     move payload: ams_kernel.KernRequest,
     cells: [ChainGlyph],
     ss10_copies: [(ams_kernel.Sym, ams_kernel.Sym)],
-    paths: [TablePaths],
-    tables: [Table],
+    paths: TablePaths,
+    configs: [str],
+    table: Table,
 ) -> KernBuilt fails { BuildError } {
     let request = move payload
     let position: Map<ams_kernel.KernCell, u32> = Map.new()
@@ -117,15 +118,16 @@ pub fn kern_request(
         push_request_cell(pool, mut request, glyph)
         realized.push(move glyph)
     }
-    for at in 0..tables.len() {
-        let beside: Vec<ams_kernel.BesideList> = []
-        for list in tables[at].beside {
-            let labels: Vec<ams_kernel.Sym> = []
-            if list is .Some(held) { for label in held { labels.push(request.symbols.intern(label)) } }
-            beside.push(ams_kernel.BesideList { listed: list.is_some(), labels })
-        }
-        request.tables.push(ams_kernel.TableInput { config: request.symbols.intern(tables[at].config), joins: paths[at].joins.clone(), beside })
+    let beside: Vec<ams_kernel.BesideList> = []
+    for at in 0..table.beside.len() {
+        let .Some(held) = table.beside[at] else { fail build_failure("${paths.head_file}: the head line has no list ${ams_kernel.BESIDE_KEYS[at]}, which the kern request needs") }
+        let labels: Vec<ams_kernel.Sym> = []
+        for label in held { labels.push(request.symbols.intern(label)) }
+        let under: Vec<u32> = if table.beside_under[at] is .Some(masks) { masks.clone() } else { [] }
+        beside.push(ams_kernel.BesideList { labels, under })
     }
+    for config in configs { request.configs.push(request.symbols.intern(config)) }
+    request.table = ams_kernel.TableInput { joins: paths.joins.clone(), beside, sets: table.sets.clone() }
     for source in sources {
         let copy = request.symbols.intern(pool.resolve(source.0))
         request.ss10.push(ams_kernel.Ss10Copy { copy, source: position_of(position, source.1).to_u64() })
@@ -133,25 +135,23 @@ pub fn kern_request(
     KernBuilt { request, realized, sources, position }
 }
 
-/// The collection of a request's breaks over the join tables.
-pub fn kern_collection(index: ams_kernel.Index, move request: ams_kernel.KernRequest, joins: [ams_kernel.JoinTable]) -> ams_kernel.Collection fails { BuildError } {
-    let held = move request
-    let tables: Vec<ams_kernel.KernJoins> = []
-    for table in joins { tables.push(ams_kernel.KernJoins.of(mut held.symbols, table)) }
-    ams_kernel.Collection.new(index, move held, move tables) catch { ams_kernel.KernFault { message } => fail build_failure(message) }
+/// The collection of a request's breaks over a copy of the join table, which the defect gates read after it.
+pub fn kern_collection(index: ams_kernel.Index, move request: ams_kernel.KernRequest, joins: ams_kernel.JoinTable) -> ams_kernel.Collection fails { BuildError } {
+    ams_kernel.Collection.new(index, move request, joins.clone()) catch { ams_kernel.KernFault { message } => fail build_failure(message) }
 }
 
-/// Runs the stage over the minted glyphs and the tables. `payload` is a request that holds the kern records alone.
+/// Runs the stage over the minted glyphs and the table. `payload` is a request that holds the kern records alone.
 pub fn run_kern_stage(
     index: ams_kernel.Index,
     mut pool: ams_kernel.Interner,
     move payload: ams_kernel.KernRequest,
     minted: Minted,
-    paths: [TablePaths],
-    tables: [Table],
-    joins: [ams_kernel.JoinTable],
+    paths: TablePaths,
+    configs: [str],
+    table: Table,
+    joins: ams_kernel.JoinTable,
 ) -> KernStage fails { BuildError } {
-    let built = kern_request(index, mut pool, move payload, minted.cells, minted.raw.ss10_copies, paths, tables)?
+    let built = kern_request(index, mut pool, move payload, minted.cells, minted.raw.ss10_copies, paths, configs, table)?
     let request = std.mem.replace(mut built.request, ams_kernel.empty_kern_request())
     let c = kern_collection(index, move request, joins)?
     let collected = try c.collect()

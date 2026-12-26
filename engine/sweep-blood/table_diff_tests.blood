@@ -1,13 +1,27 @@
 namespace ams_sweep
 
 priv const TABLE_HEAD: str = "# settlement table, config default\ninput\tbacktrack\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome\tjoint\tprovenance\n"
-priv const JOIN_HEAD: str = "# join table, config default\nleft\tright\tjunction\textension\n"
+priv const JOIN_HEAD: str = "# join table, config default, sets ss03,ss05\nleft\tright\tjunction\textension\tunder\n"
+
+/// The sets of the tests' tables, in the bit order of their masks.
+priv const TEST_SETS: [str; 2] = ["ss03", "ss05"]
+
+/// A mask that holds every combination of any sets.
+priv const EVERY_COMBINATION: u32 = 0xFFFF_FFFF
 
 /// A table of rows written with `|` for a tab.
 priv fn table_of(rows: str, settles: bool) -> DiffTable fails { SweepError } {
     let table = read_table("t", .Some("${if settles { TABLE_HEAD } else { JOIN_HEAD }}${rows.replace("|", "\t")}"), "default", settles)?
     table.index_rows("t")?
     table
+}
+
+/// A side of the diff with these settlement rows and join rows over the sets of [`TEST_SETS`], each settlement row reached under every combination.
+priv fn test_side(rows: str, joins: str) -> DiffSide fails { SweepError } {
+    let rules = table_of(rows, true)?
+    let head = HeadRules { stamp: "", names: [], name_ids: Map.new(), inputs: [], tokens: [], ends: [], sets: TEST_SETS.to_vec(), reach: Vec.filled(rules.rows.len(), EVERY_COMBINATION), beside: [], beside_labels: [], beside_masks: [] }
+    let reach: Vec<u32> = Vec.filled(rules.rows.len(), 0xF)
+    DiffSide { rules, joins: table_of(joins, false)?, head, numbers: side_numbers(TEST_SETS, TEST_SETS), reach, forms: Map.new() }
 }
 
 priv fn push_summary(mut out: str, entry: SettlementEntry, lead: str) {
@@ -20,7 +34,7 @@ priv fn push_summary(mut out: str, entry: SettlementEntry, lead: str) {
 /// The settlement diff of two tables' rows, an entry a line and a regrouped entry's members after it.
 priv fn diffed(old: str, new: str) -> str fails { SweepError } {
     let out = ""
-    for entry in diff_settlement(table_of(old, true)?, table_of(new, true)?) { push_summary(mut out, entry, "") }
+    for entry in diff_settlement(test_side(old, "")?, test_side(new, "")?) { push_summary(mut out, entry, "") }
     out
 }
 
@@ -45,14 +59,14 @@ test "slots compare as sets, and provenance alone is a bucket of its own" {
 }
 
 test "each slot of a row has its own place in the key" {
-    let entries = diff_settlement(table_of("qsPea|b1|l1|l2b l2|l3|l4|qsPea.full|joint|p\n", true)?, table_of("", true)?)
+    let entries = diff_settlement(test_side("qsPea|b1|l1|l2b l2|l3|l4|qsPea.full|joint|p\n", "")?, test_side("", "")?)
     assert entries.len() == 1 && std.text.join(entries[0].key.slots, ",") == "b1,l1,l2 l2b,l3,l4"
-    assert entries[0].old == .Some(SettlementValue { outcome: "qsPea.full", joint: true, provenance: "p" }) && entries[0].new.is_none()
+    assert entries[0].old == .Some(SettlementValue { outcome: "qsPea.full", joint: true, provenance: "p", reach: 0xF, row: 0 }) && entries[0].new.is_none()
 }
 
 test "the join diff keeps the snapshot's order and then the build's" {
     let out = ""
-    for entry in diff_joins(table_of("a|b|break|0\nc|d|y5|0\ne|f|y0|1\n", false)?, table_of("g|h|y0|0\ne|f|y0|1\nc|d|y5|-1\n", false)?) {
+    for entry in diff_joins(test_side("", "a|b|break|0|1\nc|d|y5|0|1\ne|f|y0|1|1\n")?, test_side("", "g|h|y0|0|1\ne|f|y0|1|1\nc|d|y5|-1|1\n")?) {
         let new = if entry.new is .Some(value) { "${value.junction} ${value.extension}" } else { "-" }
         out.push("${entry.bucket.name()} ${entry.left} ${entry.right} $new\n")
     }
@@ -70,7 +84,7 @@ test "a table that is not in the kernel's form is refused" {
     assert table_refusal("$row$row", true) == "t: line 4 holds the key of line 3" && table_refusal("$row\n$row", true) != ""
     assert table_refusal("qsPea|a|-|-|-|-|x|-\n", true) == "t: line 3: a settlement row has 8 fields, not 9"
     assert table_refusal("qsPea|a a|-|-|-|-|x|-|\n", true) == "t: line 3: the slot \"a a\" names a twice" && table_refusal("qsPea|a  b|-|-|-|-|x|-|\n", true) != ""
-    assert table_refusal("a|b|y0|01\n", false) == "t: line 3: the extension \"01\" is not an integer as Python writes one" && table_refusal("a|b|y0|-12\n", false) == ""
+    assert table_refusal("a|b|y0|01|1\n", false) == "t: line 3: the extension \"01\" is not an integer as Python writes one" && table_refusal("a|b|y0|-12|1\n", false) == ""
     let other = try read_table("t", .Some(TABLE_HEAD), "ss03", true)
     assert other.is_err()
 }
@@ -105,25 +119,24 @@ test "each way a table can leave the kernel's form is refused at its line" {
     assert unended.rows.len() == 1 && read_table("t", .Some(TABLE_HEAD), "default", true)?.rows.is_empty()
     // One set in two orders is one key.
     assert table_refusal("qsIt|a b|-|-|-|-|x|-|\nqsIt|b a|-|-|-|-|y|-|\n", true) == "t: line 4 holds the key of line 3"
-    assert text_refusal("${JOIN_HEAD}left|x|y|0\n", false) == "t: line 3 repeats the column line's first field"
-    for extension in ["+1", "01", "-0", "1.0", " 1", "1_0", "", "x"] { assert table_refusal("a|b|y0|$extension\n", false) == "t: line 3: the extension \"$extension\" is not an integer as Python writes one" }
+    assert text_refusal("${JOIN_HEAD}left|x|y|0|1\n", false) == "t: line 3 repeats the column line's first field"
+    for extension in ["+1", "01", "-0", "1.0", " 1", "1_0", "", "x"] { assert table_refusal("a|b|y0|$extension|1\n", false) == "t: line 3: the extension \"$extension\" is not an integer as Python writes one" }
     for (extension, value) in [("0", 0i64), ("12", 12), ("-3", -3)] {
-        let entries = diff_joins(table_of("a|b|y0|$extension\n", false)?, table_of("", false)?)
-        assert entries.len() == 1 && entries[0].old == .Some(JoinValue { junction: "y0", extension: value })
+        let entries = diff_joins(test_side("", "a|b|y0|$extension|a\n")?, test_side("", "")?)
+        assert entries.len() == 1 && entries[0].old == .Some(JoinValue { junction: "y0", extension: value, under: 0xA })
     }
 }
 
 test "a certificates file holds one record for each rule, in rule order" {
-    let texts = read_certificates("{\"rule\":0,\"text\":[58998,32],\"under\":null}\n{\"rule\":1,\"text\":null,\"under\":\"ss03\"}\n")?
+    let texts = read_certificates("{\"rule\":0,\"text\":[58998,32]}\n{\"rule\":1,\"text\":null}\n")?
     assert texts.len() == 2 && texts[0] == .Some([58998, 32]) && texts[1].is_none() && read_certificates("")?.is_empty()
     let cases: Vec<(str, str)> = [
-        ("{\"rule\":1,\"text\":null,\"under\":null}", "not rule 0"),
-        ("{\"rule\":0,\"text\":null}", "has no \"under\""),
-        ("{\"rule\":0,\"text\":null,\"under\":null,\"extra\":1}", "not one of its fields"),
-        ("{\"rule\":0,\"text\":[-1],\"under\":null}", "not a code point"),
-        ("{\"rule\":0,\"text\":[1114112],\"under\":null}", "not a code point"),
-        ("{\"rule\":0,\"text\":\"ab\",\"under\":null}", "not a list"),
-        ("{\"rule\":0,\"text\":null,\"under\":3}", "not a string"),
+        ("{\"rule\":1,\"text\":null}", "not rule 0"),
+        ("{\"rule\":0}", "has no \"text\""),
+        ("{\"rule\":0,\"text\":null,\"under\":null}", "not one of its fields"),
+        ("{\"rule\":0,\"text\":[-1]}", "not a code point"),
+        ("{\"rule\":0,\"text\":[1114112]}", "not a code point"),
+        ("{\"rule\":0,\"text\":\"ab\"}", "not a list"),
         ("", "not JSON"),
     ]
     for case in cases {
@@ -151,13 +164,23 @@ priv fn small_spec() -> str {
     "{\"format\":\"ams-spec/1\",\"runes\":{${std.text.join(runes, ",")}},\"registry\":{\"heights\":{},\"boundary_tokens\":{\"space\":{\"codepoint\":32,\"splits_runs\":true},\"zwnj\":{\"codepoint\":8204,\"splits_runs\":true},\"namer-dot\":{\"codepoint\":183,\"splits_runs\":false}},\"features\":{},\"interactions\":[],\"predicate_classes\":{},\"families\":{}}}"
 }
 
-/// The head line of a build whose table has ·Ah's rule and the ligature's.
-priv const TWO_RULES: str = "{\"config\":\"default\",\"inputs\":\"fp\",\"cells\":[],\"rules\":[[\"qsAh\",null,null,null,null,null,\"qsAh.b\",[],false],[\"qsBay_qsAh\",null,null,null,null,null,\"lig\",[],false]],\"identity_guard_rules\":0,\"cited_provenance\":[],\"deep_classes\":[],\"certificates\":[[\"#guard\",\"ss03\",\"qsAh\",\"space\"],[\"qsBay_qsAh\"]]}\n"
+/// The head line of a build whose table has ·Ah's rule and the ligature's, over the sets ss03 and ss05, each rule reached under every combination.
+priv const TWO_RULES: str = "{\"config\":\"default\",\"inputs\":\"fp\",\"cells\":[],\"rules\":[[\"qsAh\",null,null,null,null,null,\"qsAh.b\",[],false],[\"qsBay_qsAh\",null,null,null,null,null,\"lig\",[],false]],\"identity_guard_rules\":0,\"cited_provenance\":[],\"deep_classes\":[],\"certificates\":[[\"qsAh\",\"space\"],[\"qsBay_qsAh\"]],\"combinations\":{\"sets\":[\"ss03\",\"ss05\"],\"beside\":{},\"rules\":[15,15]}}\n"
 
-/// Writes a build's or, gzipped, a snapshot's two tables of a configuration.
-priv fn write_tables(directory: str, config: str, settlement: str, joins: str, gzipped: bool) needs { Posix } fails { SweepError } {
+/// The combinations of [`TWO_RULES`].
+priv const TWO_COMBINATIONS: str = "\"combinations\":{\"sets\":[\"ss03\",\"ss05\"],\"beside\":{},\"rules\":[15,15]}"
+
+/// [`TWO_RULES`] as the table's head line, over some sets in bit order, with the masks of its two rules.
+priv fn two_rules_under(sets: [str], masks: [u32; 2]) -> str {
+    let names: Vec<str> = []
+    for set in sets { names.push("\"$set\"") }
+    TWO_RULES.replace("\"default\"", "\"${ams_kernel.EVERY_SET}\"").replace(TWO_COMBINATIONS, "\"combinations\":{\"sets\":[${std.text.join(names, ",")}],\"beside\":{},\"rules\":[${masks[0]},${masks[1]}]}")
+}
+
+/// Writes a build's or, gzipped, a snapshot's two tables of a configuration, the join table over some sets.
+priv fn write_set_tables(directory: str, config: str, sets: [str], settlement: str, joins: str, gzipped: bool) needs { Posix } fails { SweepError } {
     let head = TABLE_HEAD.replace("default", config)
-    let join_head = JOIN_HEAD.replace("default", config)
+    let join_head = "# join table, config $config, sets ${std.text.join(sets.to_vec(), ",")}\nleft\tright\tjunction\textension\tunder\n"
     let table = std.bytes.of_str("$head${settlement.replace("|", "\t")}")
     let join_table = std.bytes.of_str("$join_head${joins.replace("|", "\t")}")
     if gzipped {
@@ -169,129 +192,196 @@ priv fn write_tables(directory: str, config: str, settlement: str, joins: str, g
     write_file("$directory/joins-$config.tsv", join_table)?
 }
 
-test "a configuration is answered in the state its files put it in, and its certificates are spelled" {
-    provide { std.sys.Host, Posix } {
-        let scratch = std.r#test.TempDir.with_prefix("ams-sweep-table-diff")?
-        defer scratch.close()?
-        let old = "${scratch.path()}/old"
-        let new = "${scratch.path()}/new"
-        make_directories(old)?
-        make_directories(new)?
-        write_file("$new/spec.json", std.bytes.of_str(small_spec()))?
-        write_tables(old, "default", "qsAh|-|-|-|-|-|qsAh.a|-|\n", "a|b|y0|0\n", true)?
-        write_file("$old/${certificates_name("default")}", pack(b"{\"rule\":0,\"text\":[58998],\"under\":null}\n"))?
-        write_tables(new, "default", "qsAh|-|-|-|-|-|qsAh.b|-|\nqsBay_qsAh|-|-|-|-|-|lig|-|\n", "a|b|y0|0\n", false)?
-        write_windows(new, TWO_RULES, "a|b|c|d|e|f|1\n", "")?
-        write_tables(old, "ss03", "qsAh|a b|-|-|-|-|qsAh.a|-|\n", "a|b|y0|0\n", true)?
-        write_tables(new, "ss03", "qsAh|b a|-|-|-|-|qsAh.a|-|\n", "a|b|y0|0\n", false)?
-        write_tables(old, "ss04", "qsAh|-|-|-|-|-|qsAh.a|-|\n", "a|b|y0|0\n", true)?
-        write_tables(new, "ss04", "qsAh|-|-|-|-|-|qsAh.a|-|\n", "a|b|y0|0\n", false)?
-        let configs: Vec<str> = ["ss07", "ss04", "ss03", "default"]
-        let held: Vec<str> = ["default", "ss03", "ss04"]
-        let diff = TableDiff.new(old, held, new, configs, .Some("$new/spec.json"))
-        let states: Vec<DiffState> = []
-        let last: Option<TableChange> = .None
-        while diff.next()? is .Some(change) {
-            states.push(change.state)
-            last = .Some(move change)
-        }
-        assert states == [.Absent, .Same, .Unchanged, .Changed]
-        let .Some(change) = last else { assert false }
-        assert change.settlement.len() == 2 && change.joins.is_empty()
-        assert change.old == [RuleCertificate { input: "qsAh", outcome: "", text: .Some([58998]) }]
-        assert change.new == [RuleCertificate { input: "qsAh", outcome: "qsAh.b", text: .Some([58998, 32]) }, RuleCertificate { input: "qsBay_qsAh", outcome: "lig", text: .Some([58999, 58998]) }]
-        let unspelled = TableDiff.new(old, held, new, ["default", "ss04"], .None)
-        assert unspelled.next()? is .Some(first) && first.state == .Unspelled && unspelled.next()?.is_none()
-        // The head's rules must be the build table's.
-        write_tables(new, "default", "qsAh|-|-|-|-|-|qsAh.b|-|\n", "a|b|y0|0\n", false)?
-        let crossed = TableDiff.new(old, held, new, ["default"], .Some("$new/spec.json"))
-        assert (try crossed.next()).is_err()
-    }
+/// Writes a build's or, gzipped, a snapshot's two tables of a configuration, the join table over the sets of [`TEST_SETS`].
+priv fn write_tables(directory: str, config: str, settlement: str, joins: str, gzipped: bool) needs { Posix } fails { SweepError } { write_set_tables(directory, config, TEST_SETS, settlement, joins, gzipped)? }
+
+/// Writes the table of the snapshot, side 0, under `at/old`, with its certificates and its windows head in its `windows` folder, or of the build, side 1, under `at/new`: these rows and joins, over these sets, with ·Ah's rule and the ligature's reached under the masks `masks`.
+priv fn write_side(at: str, side: u64, rows: str, joins: str, sets: [str], masks: [u32; 2]) needs { std.sys.Fs, Posix } fails { SweepError } {
+    let table = ams_kernel.EVERY_SET
+    let directory = if side == 0 { "$at/old" } else { "$at/new" }
+    write_set_tables(directory, table, sets, rows, joins, side == 0)?
+    let windows = if side == 0 { "$directory/$WINDOWS_DIRECTORY" } else { directory.clone() }
+    make_directories(windows) catch { std.os.Errno { .. } => fail sweep_failure("$windows cannot be made") }
+    if side == 0 { write_file("$directory/${certificates_name(table)}", pack(b"{\"rule\":0,\"text\":[58998]}\n{\"rule\":1,\"text\":null}\n"))? }
+    write_config_windows(windows, table, two_rules_under(sets, masks), "a|b|c|d|e|f|1\n", "")?
 }
 
-/// Writes a snapshot's and a build's tables of a configuration, ·Ah's rule and the ligature's, once their rows and joins are the ones given, with the snapshot's certificates and the build's windows output.
-priv fn write_sides(at: str, config: str, old_rows: str, old_joins: str, new_rows: str, new_joins: str) needs { std.sys.Fs, Posix } fails { SweepError } {
-    write_tables("$at/old", config, old_rows, old_joins, true)?
-    write_file("$at/old/${certificates_name(config)}", pack(b"{\"rule\":0,\"text\":[58998],\"under\":null}\n{\"rule\":1,\"text\":null,\"under\":\"ss03\"}\n"))?
-    write_tables("$at/new", config, new_rows, new_joins, false)?
-    write_config_windows("$at/new", config, TWO_RULES.replace("\"default\"", "\"$config\""), "a|b|c|d|e|f|1\n", "")?
+/// Writes both sides with the sets of [`TEST_SETS`] and each rule reached under every combination.
+priv fn write_sides(at: str, old_rows: str, old_joins: str, new_rows: str, new_joins: str) needs { std.sys.Fs, Posix } fails { SweepError } {
+    write_side(at, 0, old_rows, old_joins, TEST_SETS, [15, 15])?
+    write_side(at, 1, new_rows, new_joins, TEST_SETS, [15, 15])?
 }
 
 priv const PLAIN_ROWS: str = "qsAh|-|-|-|-|-|qsAh.b|-|p\nqsBay_qsAh|-|-|-|-|-|lig|-|\n"
-priv const PLAIN_JOINS: str = "a|b|y0|0\n"
+priv const PLAIN_JOINS: str = "a|b|y0|0|f\n"
 
-/// What a diff of some configurations finds, a line for each, and why it ends where it fails.
-priv fn answers_said(at: str, configs: [str], spec: Option<str>) -> Vec<str> needs { std.sys.Host } {
-    let diff = TableDiff.new("$at/old", configs, "$at/new", configs, spec)
-    let out: Vec<str> = []
-    loop {
-        let read = try diff.next()
-        match move read {
-            .Ok(.None) => { return out },
-            .Ok(.Some(change)) => {
-                let state: str = match change.state { .Absent => "absent", .Same => "same", .Unchanged => "unchanged", .Unspelled => "unspelled", .Changed => "changed" }
-                let line = "${change.config} $state"
-                for entry in change.settlement { push_summary(mut line, entry, " ") }
-                for entry in change.joins { line.push(" ${entry.left}+${entry.right} ${if entry.old is .Some(value) { "${value.junction}${value.extension}" } else { "-" }}>${if entry.new is .Some(value) { "${value.junction}${value.extension}" } else { "-" }}") }
-                for list in 0..2 { for rule in if list == 0 { change.old } else { change.new } { line.push(" [${rule.input} ${rule.outcome} ${if rule.text is .Some(points) { spelled_points(points) } else { "-" }}]") } }
-                out.push(line.replace("\n", ""))
-            },
-            .Err(error) => {
-                out.push(error.message.replace("$at/", ""))
-                return out
-            },
-        }
+priv fn value_said(value: Option<SettlementValue>) -> str { if value is .Some(held) { "${held.outcome}:${held.reach}" } else { "-" } }
+
+priv fn join_said(value: Option<JoinValue>) -> str { if value is .Some(held) { "${held.junction}${held.extension}:${held.under}" } else { "-" } }
+
+/// What the diff of the table between `at/old` and `at/new` finds, on one line, or why it is refused, without the folder's path. Masks are written in decimal.
+priv fn change_said(at: str, spec: Option<str>) -> str needs { std.sys.Host } {
+    let read = try diff_every_set("$at/old", "$at/new", spec)
+    match move read {
+        .Ok(change) => {
+            let state: str = match change.state { .Same => "same", .Unchanged => "unchanged", .Unspelled => "unspelled", .Changed => "changed" }
+            let line = "$state"
+            if !change.sets.is_empty() { line.push(" sets ${std.text.join(change.sets, ",")}") }
+            for entry in change.settlement { line.push(" ${entry.bucket.name()} ${entry.key.input} ${value_said(entry.old)}>${value_said(entry.new)}") }
+            for entry in change.joins { line.push(" ${entry.bucket.name()} ${entry.left}+${entry.right} ${join_said(entry.old)}>${join_said(entry.new)}") }
+            for list in 0..2 { for rule in if list == 0 { change.old } else { change.new } { line.push(" [${rule.input} ${rule.outcome} ${if rule.text is .Some(points) { spelled_points(points) } else { "-" }} ${rule.reach}]") } }
+            line
+        },
+        .Err(error) => error.message.replace("$at/", ""),
     }
 }
 
-test "a spec is read only where a settlement row changed" {
+/// Makes the folders `old` and `new` in a scratch folder, and writes the spec dump `spec.json` there.
+priv fn diff_folders(at: str) needs { std.sys.Fs, Posix } fails { SweepError } {
+    for folder in ["old", "new"] { make_directories("$at/$folder") catch { std.os.Errno { .. } => fail sweep_failure("$folder cannot be made") } }
+    write_file("$at/spec.json", std.bytes.of_str(small_spec()))?
+}
+
+test "the table is answered in the state its files put it in, and its certificates are spelled only where a settlement row changed" {
     provide { std.sys.Host, Posix } {
-        let scratch = std.r#test.TempDir.with_prefix("ams-sweep-table-spec")?
+        let scratch = std.r#test.TempDir.with_prefix("ams-sweep-table-diff")?
         defer scratch.close()?
         let at = scratch.path().clone()
-        make_directories("$at/old")?
-        make_directories("$at/new")?
-        write_file("$at/spec.json", std.bytes.of_str(small_spec()))?
-        write_sides(at, "default", PLAIN_ROWS, PLAIN_JOINS, PLAIN_ROWS, PLAIN_JOINS)?
-        write_sides(at, "ss03", PLAIN_ROWS, PLAIN_JOINS, PLAIN_ROWS, "a|b|y0|-1\n")?
-        write_sides(at, "ss04", PLAIN_ROWS, PLAIN_JOINS, PLAIN_ROWS.replace("|p", "|q"), PLAIN_JOINS)?
-        write_sides(at, "ss05", PLAIN_ROWS, PLAIN_JOINS, PLAIN_ROWS, PLAIN_JOINS)?
-        let configs: [str; 4] = ["default", "ss03", "ss04", "ss05"]
-        let joined_only = "ss03 changed a+b y00>y0-1 [qsAh  E676] [qsBay_qsAh  -]"
-        assert answers_said(at, configs, .None) == ["default same", joined_only.clone(), "ss04 unspelled"]
-        assert answers_said(at, configs, .Some("$at/spec.json")) == ["default same", joined_only.clone(), "ss04 changed provenance-only qsAh qsAh.b>qsAh.b [qsAh  E676] [qsBay_qsAh  -] [qsAh qsAh.b E676 0020] [qsBay_qsAh lig E677 E676]", "ss05 same"]
-        assert answers_said(at, configs, .Some("$at/gone.json")) == ["default same", joined_only, "gone.json: No such file or directory (os error 2)"]
+        diff_folders(at)?
+        let spec: Option<str> = .Some("$at/spec.json")
+        write_sides(at, PLAIN_ROWS, PLAIN_JOINS, PLAIN_ROWS, PLAIN_JOINS)?
+        assert change_said(at, .None) == "same"
+        // One set in two orders is one key.
+        write_sides(at, PLAIN_ROWS.replace("qsAh|-|", "qsAh|a b|"), PLAIN_JOINS, PLAIN_ROWS.replace("qsAh|-|", "qsAh|b a|"), PLAIN_JOINS)?
+        assert change_said(at, .None) == "unchanged"
+        let changed = PLAIN_ROWS.replace("|p", "|q")
+        write_sides(at, PLAIN_ROWS, PLAIN_JOINS, changed, PLAIN_JOINS)?
+        assert change_said(at, .None) == "unspelled"
+        assert change_said(at, spec) == "changed sets ss03,ss05 provenance-only qsAh qsAh.b:15>qsAh.b:15 [qsAh  E676 15] [qsBay_qsAh  - 15] [qsAh qsAh.b E676 0020 15] [qsBay_qsAh lig E677 E676 15]"
+        assert change_said(at, .Some("$at/gone.json")) == "gone.json: No such file or directory (os error 2)"
+        // A change to the joins alone reads the snapshot's certificates and spells none of the build's.
+        write_sides(at, PLAIN_ROWS, PLAIN_JOINS, PLAIN_ROWS, "a|b|y0|-1|f\n")?
+        assert change_said(at, .None) == "changed sets ss03,ss05 changed a+b y00:15>y0-1:15 [qsAh  E676 15] [qsBay_qsAh  - 15]"
+        assert change_said(at, .Some("$at/gone.json")) == change_said(at, .None)
     }
 }
 
-test "a configuration that is refused ends the answer after the ones before it" {
+test "a row whose combinations alone changed is in the diff" {
+    provide { std.sys.Host, Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-sweep-table-reach")?
+        defer scratch.close()?
+        let at = scratch.path().clone()
+        diff_folders(at)?
+        // The ligature's rule is reached with ss03 on alone, not under every combination.
+        write_sides(at, PLAIN_ROWS, PLAIN_JOINS, PLAIN_ROWS, PLAIN_JOINS)?
+        write_side(at, 1, PLAIN_ROWS, PLAIN_JOINS, TEST_SETS, [15, 2])?
+        assert change_said(at, .None) == "unspelled"
+        assert change_said(at, .Some("$at/spec.json")) == "changed sets ss03,ss05 reach-only qsBay_qsAh lig:15>lig:2 [qsAh  E676 15] [qsBay_qsAh  - 15] [qsAh qsAh.b E676 0020 15] [qsBay_qsAh lig E677 E676 2]"
+        // A join that the texts with ss05 on do not reach in the build.
+        write_sides(at, PLAIN_ROWS, PLAIN_JOINS, PLAIN_ROWS, "a|b|y0|0|3\n")?
+        assert change_said(at, .None) == "changed sets ss03,ss05 changed a+b y00:15>y00:3 [qsAh  E676 15] [qsBay_qsAh  - 15]"
+    }
+}
+
+// Bit i of a mask is the combination numbered i among its side's sets. The snapshot lists ss03 and then ss05, and the build ss05 and then ss03, so a rule or join reached with ss03 alone on is 2 in the snapshot and 4 in the build, and one reached with ss05 alone on is 4 in the snapshot and 2 in the build.
+test "the masks of both sides are written over the sets of both in name order" {
+    provide { std.sys.Host, Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-sweep-table-sets")?
+        defer scratch.close()?
+        let at = scratch.path().clone()
+        diff_folders(at)?
+        let crossed: [str; 2] = ["ss05", "ss03"]
+        write_side(at, 0, PLAIN_ROWS, "a|b|y0|0|4\n", TEST_SETS, [15, 4])?
+        write_side(at, 1, PLAIN_ROWS, "a|b|y0|0|2\n", crossed, [15, 2])?
+        assert change_said(at, .None) == "unchanged"
+        write_side(at, 1, PLAIN_ROWS, "a|b|y0|0|4\n", crossed, [15, 4])?
+        assert change_said(at, .Some("$at/spec.json")) == "changed sets ss03,ss05 reach-only qsBay_qsAh lig:4>lig:2 changed a+b y00:4>y00:2 [qsAh  E676 15] [qsBay_qsAh  - 4] [qsAh qsAh.b E676 0020 15] [qsBay_qsAh lig E677 E676 2]"
+        // A snapshot without ss05: there a combination with ss05 on reaches what it does with ss05 off.
+        let one: [str; 1] = ["ss03"]
+        write_side(at, 0, PLAIN_ROWS, "a|b|y0|0|2\n", one, [3, 2])?
+        write_side(at, 1, PLAIN_ROWS, "a|b|y0|0|a\n", TEST_SETS, [15, 10])?
+        assert change_said(at, .None) == "unchanged"
+        write_side(at, 1, PLAIN_ROWS, "a|b|y0|0|2\n", TEST_SETS, [15, 10])?
+        assert change_said(at, .None) == "changed sets ss03,ss05 changed a+b y00:10>y00:2 [qsAh  E676 15] [qsBay_qsAh  - 10]"
+        // A build with a set that the snapshot lacks lists it among the sets of both.
+        let three: [str; 3] = ["ss03", "ss05", "ss07"]
+        write_side(at, 1, PLAIN_ROWS, "a|b|y0|0|a\n", three, [255, 0xAA])?
+        assert change_said(at, .None) == "changed sets ss03,ss05,ss07 changed a+b y00:170>y00:10 [qsAh  E676 255] [qsBay_qsAh  - 170]"
+        // Sets of both past the most whose combinations a mask holds.
+        let low: [str; 3] = ["ss01", "ss02", "ss03"]
+        let high: [str; 3] = ["ss04", "ss05", "ss06"]
+        write_side(at, 0, PLAIN_ROWS, "a|b|y0|0|ff\n", low, [255, 255])?
+        write_side(at, 1, PLAIN_ROWS, "a|b|y0|0|ff\n", high, [255, 255])?
+        assert change_said(at, .None) == "the snapshot and the build name 6 sets between them (ss01, ss02, ss03, ss04, ss05, ss06), and a diff holds the combinations of 5 sets at most; take the snapshot again"
+    }
+}
+
+test "a table that its windows head does not match is refused" {
     provide { std.sys.Host, Posix } {
         let scratch = std.r#test.TempDir.with_prefix("ams-sweep-table-refused")?
         defer scratch.close()?
         let at = scratch.path().clone()
-        make_directories("$at/old")?
-        make_directories("$at/new")?
-        write_file("$at/spec.json", std.bytes.of_str(small_spec()))?
+        diff_folders(at)?
+        let spec: Option<str> = .Some("$at/spec.json")
         let changed = PLAIN_ROWS.replace("|p", "|q")
-        let mended = "; run `uv run python -m engine.pipeline.run_build`"
-        write_sides(at, "default", PLAIN_ROWS, PLAIN_JOINS, PLAIN_ROWS, PLAIN_JOINS)?
-        write_sides(at, "ss03", PLAIN_ROWS, PLAIN_JOINS, PLAIN_ROWS.replace("|-|p", "|yes|p"), PLAIN_JOINS)?
-        assert answers_said(at, ["default", "ss03"], .None) == ["default same", "new/settlement-ss03.tsv: line 3: the joint flag is \"yes\", not joint or -"]
+        write_sides(at, PLAIN_ROWS, PLAIN_JOINS, PLAIN_ROWS.replace("|-|p", "|yes|p"), PLAIN_JOINS)?
+        assert change_said(at, .None) == "new/settlement-every-set.tsv: line 3: the joint flag is \"yes\", not joint or -"
         // The build's rules are not the windows head's: another input, a rule fewer and a rule more.
         for rows in [changed.replace("qsBay_qsAh", "qsBay"), "qsAh|-|-|-|-|-|qsAh.b|-|q\n", "${changed}qsBay|-|-|-|-|-|x|-|\n"] {
-            write_sides(at, "ss04", PLAIN_ROWS, PLAIN_JOINS, rows, PLAIN_JOINS)?
-            assert answers_said(at, ["default", "ss04"], .Some("$at/spec.json")) == ["default same", "${at}/new's ss04 settlement table and windows head hold different rules$mended".replace("$at/", "")]
+            write_sides(at, PLAIN_ROWS, PLAIN_JOINS, rows, PLAIN_JOINS)?
+            assert change_said(at, spec) == "new/settlement-every-set.tsv and its windows head hold different rules"
         }
-        // Two certificates for one rule.
-        write_sides(at, "ss05", "qsAh|-|-|-|-|-|qsAh.b|-|p\n", PLAIN_JOINS, PLAIN_ROWS, PLAIN_JOINS)?
-        assert answers_said(at, ["ss05"], .Some("$at/spec.json")) == ["old/certificates-ss05.ndjson.gz holds 2 ss05 certificates for 1 rules; take the snapshot again"]
-        for name in [certificates_name("ss05"), joins_name("ss05"), settlement_name("ss05")] {
-            std.sys.Fs.remove("$at/old/$name")?
-            assert answers_said(at, ["default", "ss05"], .None) == ["default same", if name.starts_with("certificates") { "ss05 unspelled" } else { "old/$name: No such file or directory (os error 2)" }]
-        }
-        // A change to the joins alone reads the snapshot's certificates.
-        write_sides(at, "ss07", PLAIN_ROWS, PLAIN_JOINS, PLAIN_ROWS, "a|b|x|0\n")?
-        std.sys.Fs.remove("$at/old/${certificates_name("ss07")}")?
-        assert answers_said(at, ["ss07"], .None) == ["old/certificates-ss07.ndjson.gz: No such file or directory (os error 2)"]
+        write_sides(at, "qsAh|-|-|-|-|-|qsAh.b|-|p\n", PLAIN_JOINS, PLAIN_ROWS, PLAIN_JOINS)?
+        assert change_said(at, spec) == "old/settlement-every-set.tsv.gz and its windows head hold different rules"
+        // A join table whose sets are not its windows head's.
+        let crossed: [str; 2] = ["ss05", "ss03"]
+        write_sides(at, PLAIN_ROWS, PLAIN_JOINS, changed, PLAIN_JOINS)?
+        write_set_tables("$at/new", ams_kernel.EVERY_SET, crossed, changed, PLAIN_JOINS, false)?
+        assert change_said(at, spec) == "new/joins-every-set.tsv lists the sets ss05,ss03, and its windows head ss03,ss05"
+        write_sides(at, PLAIN_ROWS, PLAIN_JOINS, changed, PLAIN_JOINS)?
+        write_set_tables("$at/old", ams_kernel.EVERY_SET, [], PLAIN_ROWS, "a|b|y0|0|1\n", true)?
+        assert change_said(at, spec) == "old/joins-every-set.tsv.gz lists the sets , and its windows head ss03,ss05"
+        // A certificate for each of two rules where the snapshot has one.
+        let lone = two_rules_under(TEST_SETS, [15, 15]).replace(",[\"qsBay_qsAh\",null,null,null,null,null,\"lig\",[],false]", "").replace(",[\"qsBay_qsAh\"]", "").replace("[15,15]", "[15]")
+        write_sides(at, "qsAh|-|-|-|-|-|qsAh.b|-|p\n", PLAIN_JOINS, PLAIN_ROWS, PLAIN_JOINS)?
+        write_config_windows("$at/old/$WINDOWS_DIRECTORY", ams_kernel.EVERY_SET, lone, "a|b|c|d|e|f|1\n", "")?
+        assert change_said(at, spec) == "old/certificates-every-set.ndjson.gz holds 2 certificates for 1 rules; take the snapshot again"
+        // A side without its windows head or its table.
+        write_sides(at, PLAIN_ROWS, PLAIN_JOINS, changed, PLAIN_JOINS)?
+        std.sys.Fs.remove("$at/old/$WINDOWS_DIRECTORY/${windows_head_name(ams_kernel.EVERY_SET)}")?
+        assert change_said(at, spec).starts_with("the snapshot's every-set windows head does not read (")
+        write_sides(at, PLAIN_ROWS, PLAIN_JOINS, changed, PLAIN_JOINS)?
+        std.sys.Fs.remove("$at/new/${windows_head_file_name(ams_kernel.EVERY_SET)}")?
+        assert change_said(at, spec).starts_with("the every-set windows head does not read (")
+        std.sys.Fs.remove("$at/new/joins-every-set.tsv")?
+        assert change_said(at, spec) == "the build ${at}/new has no `every-set` table; rebuild it with `uv run python -m engine.pipeline.run_build`".replace("$at/", "")
+        write_sides(at, PLAIN_ROWS, PLAIN_JOINS, changed, PLAIN_JOINS)?
+        std.sys.Fs.remove("$at/old/${joins_name(ams_kernel.EVERY_SET)}")?
+        assert change_said(at, spec) == "old/joins-every-set.tsv.gz: No such file or directory (os error 2)"
     }
+}
+
+/// Why a join table of these rows over some sets is refused, or nothing where it reads.
+priv fn join_refusal(sets: str, rows: str) -> str {
+    let read = try read_table("t", .Some("# join table, config default, sets $sets\nleft\tright\tjunction\textension\tunder\n${rows.replace("|", "\t")}"), "default", false)
+    match move read { .Ok(_) => "", .Err(error) => error.message.clone() }
+}
+
+test "a join table lists its sets on its first line, and each row the combinations that reach it" {
+    let read = read_table("t", .Some("${JOIN_HEAD}a|b|y0|0|f\n".replace("|", "\t")), "default", false)?
+    assert read.sets == TEST_SETS.to_vec() && read.rows.len() == 1
+    let none = read_table("t", .Some("# join table, config default, sets \nleft\tright\tjunction\textension\tunder\na\tb\ty0\t0\t1\n"), "default", false)?
+    assert none.sets.is_empty() && none.rows.len() == 1
+    assert join_refusal("", "a|b|y0|0|2\n") == "t: line 3: the mask 2 names a combination past those of 0 sets"
+    assert join_refusal("ss03,ss05", "a|b|y0|0|10\n") == "t: line 3: the mask 10 names a combination past those of 2 sets"
+    assert join_refusal("a,b,c,d,e", "a|b|y0|0|ffffffff\n") == ""
+    for (sets, refusal) in [("ss03,ss03", "does not list each set once"), ("ss03,", "does not list each set once"), (",ss03", "does not list each set once"), ("a,b,c,d,e,f", "lists more than 5 sets")] { assert join_refusal(sets, "") == "t: line 1 $refusal" }
+    let unlisted = try read_table("t", .Some("# join table, config default\nleft\tright\tjunction\textension\tunder\n"), "default", false)
+    assert unlisted is .Err(error) && error.message == "t: line 1 is not `# join table, config default, sets ` and the sets"
+    let four = try read_table("t", .Some("# join table, config default, sets ss03\nleft\tright\tjunction\textension\n"), "default", false)
+    assert four is .Err(error) && error.message == "t: line 2 is not the column line"
+    assert join_refusal("ss03", "a|b|y0|0\n") == "t: line 3: a join row has 4 fields, not 5"
+    assert join_refusal("ss03", "a|b|y0|0|1|1\n") == "t: line 3: a join row has 6 fields, not 5"
+    for under in ["F", "0x1", "0", "01", "", "100000000", "-1", " 1", "g"] { assert join_refusal("ss03", "a|b|y0|0|$under\n") == "t: line 3: the mask \"$under\" is not lowercase hexadecimal of a nonzero 32-bit number without a prefix" }
+    assert written_mask("ffffffff") == .Some(0xFFFF_FFFF) && written_mask("a0") == .Some(160) && written_mask("A0").is_none()
 }

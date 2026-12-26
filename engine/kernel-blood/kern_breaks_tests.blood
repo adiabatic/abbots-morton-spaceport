@@ -22,13 +22,13 @@ priv fn break_fault(sketch: KernSketch, index: Index) -> str {
 }
 
 test "a break row breaks in every configuration that holds it and a join row in none" {
-    let index = kern_index(true)?
+    let index = kern_index(false)?
     let sketch = kern_sketch(break_cells())
     sketch.tables = [("default", ["it tea break", "it.ex tea.en baseline"], "null"), ("ss03", ["it tea break"], "null")]
     let collection = sketch.collection(index)?
-    assert collection.configs == ["default", "ss03", "ss10", "ss12"]
-    assert breaks_text(collection.collect()?) == "0-4:0,1"
-    assert breaks_text(collection.collect_reach(.Word)?) == "0-4:0,1"
+    assert collection.configs == ["default", "ss03", EVERY_SET, "ss10", "ss12"]
+    assert breaks_text(collection.collect()?) == "0-4:0,1,2"
+    assert breaks_text(collection.collect_reach(.Word)?) == "0-4:0,1,2"
     assert collection.collect_reach(.Zwnj)?.len() == 0
 }
 
@@ -50,15 +50,13 @@ test "a join row that breaks the invariant or names no minted cell is named" {
 
 test "every cell before a ZWNJ meets every cell after one" {
     let sketch = kern_sketch(break_cells())
-    sketch.tables = [("default", [], beside_json([["it", "no"], ["tea"], [], [], [], []])), ("ss03", [], "null")]
-    assert breaks_text(sketch.collection(kern_index(true)?)?.collect()?) == "0-4:0 3-4:0"
+    sketch.tables = [("default", [], beside_json([["it", "no"], ["tea"], [], [], [], []])), ("ss03", [], beside_json([["it"], ["tea"], [], [], [], []]))]
+    assert breaks_text(sketch.collection(kern_index(true)?)?.collect()?) == "0-4:0,1,2 3-4:0,2"
 }
 
 test "a head whose ZWNJ cells cannot be right is named" {
     let index = kern_index(true)?
-    let unlisted = fill(r#"{"zwnj_before":[],"zwnj_after":null,"edge_before":[],"edge_after":[],"namer_dot_before":[],"namer_dot_after":[]}"#, [])
     let cases: Vec<(str, str)> = [
-        (unlisted, "default's windows head lists no ZWNJ cells; the tables were written by a kernel that predates them, so rebuild them (run_build --fresh-tables)"),
         (beside_json([[], [], [], [], [], []]), "default's windows head lists no cell before and after a ZWNJ, though"),
         (beside_json([["it"], [], [], [], [], []]), "default's windows head lists no cell after a ZWNJ, though"),
         (beside_json([["nope"], ["tea"], [], [], [], []]), "default: the cell nope settles before a ZWNJ, but no minted glyph is that cell"),
@@ -79,11 +77,11 @@ test "under the overlay every ordered pair of letters breaks" {
     let sketch = kern_sketch(break_cells())
     sketch.realized = [plain_cell("qsNo", "flipped", "", "", "no.flipped")]
     sketch.copies = [("qsIt.ss10", 0), ("qsNo.ss10", 6)]
-    let collection = sketch.collection(kern_index(true)?)?
-    assert collection.configs == ["default", "ss10", "ss12"]
-    assert breaks_text(collection.collect()?) == "0-0:1,2 0-6:1,2 6-0:1,2 6-6:1,2"
+    let collection = sketch.collection(kern_index(false)?)?
+    assert collection.configs == ["default", EVERY_SET, "ss10", "ss12"]
+    assert breaks_text(collection.collect()?) == "0-0:2,3 0-6:2,3 6-0:2,3 6-6:2,3"
     sketch.copies = [("qsIt.ss10", 1)]
-    assert break_fault(sketch, kern_index(true)?) == "qsIt.ss10 copies it.en, which has a live side; an ss10 copy kerns as its source cell only when that cell has neither"
+    assert break_fault(sketch, kern_index(false)?) == "qsIt.ss10 copies it.en, which has a live side; an ss10 copy kerns as its source cell only when that cell has neither"
 }
 
 test "a mark stands beside the cells its boundary lists" {
@@ -91,24 +89,23 @@ test "a mark stands beside the cells its boundary lists" {
     sketch.marks = [("period", []), ("periodcentered", []), ("periodcentered.lowered", [])]
     sketch.tables = [("default", [], beside_json([["it"], ["it"], ["no"], ["tea"], ["tea"], ["it", "no"]]))]
     let collection = sketch.collection(kern_index(true)?)?
-    let marks: str = "6-6:0 6-7:0 6-8:0 7-6:0 7-7:0 7-8:0"
+    let marks: str = "6-6:0,1 6-7:0,1 6-8:0,1 7-6:0,1 7-7:0,1 7-8:0,1"
     // The period is cell 6, the namer dot 7 and the lowered one 8, which leads ·It alone, the one rune in `shorts`.
-    assert breaks_text(collection.collect_reach(.Word)?) == "3-6:0 6-4:0 4-7:0 7-0:0 7-3:0 4-8:0 8-0:0 $marks"
-    assert breaks_text(collection.collect_reach(.Zwnj)?) == "0-0:0 0-6:0 6-0:0 0-7:0 7-0:0 0-8:0 $marks"
+    assert breaks_text(collection.collect_reach(.Word)?) == "3-6:0,1 6-4:0,1 4-7:0,1 7-0:0,1 7-3:0,1 4-8:0,1 8-0:0,1 $marks"
+    assert breaks_text(collection.collect_reach(.Zwnj)?) == "0-0:0,1 0-6:0,1 6-0:0,1 0-7:0,1 7-0:0,1 0-8:0,1 $marks"
 }
 
 test "under the overlay every letter meets every mark" {
     let sketch = kern_sketch(break_cells())
     sketch.marks = [("period", []), ("periodcentered.lowered", [])]
     sketch.copies = [("qsIt.ss10", 0), ("qsNo.ss10", 3)]
-    let breaks = sketch.collection(kern_index(true)?)?.collect_reach(.Overlay)?
-    assert breaks_text(breaks) == "0-0:1,2 0-3:1,2 3-0:1,2 3-3:1,2 0-6:1,2 6-0:1,2 0-7:1,2 7-0:1,2 3-6:1,2 6-3:1,2 3-7:1,2 6-6:1,2 6-7:1,2"
+    let breaks = sketch.collection(kern_index(false)?)?.collect_reach(.Overlay)?
+    assert breaks_text(breaks) == "0-0:2,3 0-3:2,3 3-0:2,3 3-3:2,3 0-6:2,3 6-0:2,3 0-7:2,3 7-0:2,3 3-6:2,3 6-3:2,3 3-7:2,3 6-6:2,3 6-7:2,3"
 }
 
 test "a head whose cells beside a mark cannot be right is named" {
     let index = kern_index(true)?
     let cases: Vec<(str, str)> = [
-        (fill(r#"{"zwnj_before":["it"],"zwnj_after":["it"],"edge_before":["it"],"edge_after":null,"namer_dot_before":["it"],"namer_dot_after":["it"]}"#, []), "default's windows head has no edge_after; the tables were written by a kernel that predates the cells beside the run edge and the namer dot"),
         (beside_json([["it"], ["it"], [], ["it"], ["it"], []]), "default's windows head lists no cell in edge_before or namer_dot_after, though the alphabet has letters"),
         (beside_json([["it"], ["it"], ["it"], ["nope"], ["it"], ["it"]]), "default: the cell nope is in the windows head's edge_after, but no minted glyph is that cell"),
         (beside_json([["it"], ["it"], ["it"], ["it"], ["it.ex"], ["it"]]), "default: it.ex is in the windows head's namer_dot_before with a live exit; a cell beside a boundary has no live side facing it"),
@@ -128,13 +125,25 @@ test "a collection that does not fit its spec or its tables is refused" {
     sketch.copies = [("qsZoo.ss10", 0)]
     assert break_fault(sketch, index) == "qsZoo.ss10 copies a cell of qsZoo, which the spec does not model"
     let request = parse_kern_request(sketch.text())?
-    let made = try Collection.new(index, move request, [KernJoins { config: "ss03", rows: [] }])
-    if made is .Err(error) { assert error.message == "joins-default.tsv: the join table is ss03's, where the request names it default's" } else { assert false }
+    let made = try Collection.new(index, move request, JoinTable { config: "ss03", sets: [], rows: [] })
+    if made is .Err(error) { assert error.message == "joins-every-set.tsv: the join table is ss03's with the sets [], where the request names every-set's with the sets []" } else { assert false }
+    let request = parse_kern_request(swapped(sketch.text(), "\"configs\":[\"default\"]", "\"configs\":[\"ss03\"]"))?
+    let made = try Collection.new(index, move request, JoinTable { config: EVERY_SET, sets: [], rows: [] })
+    if made is .Err(error) { assert error.message == "the request names the configuration ss03, which is no combination of the sets [] of joins-every-set.tsv" } else { assert false }
     let request = parse_kern_request(swapped(sketch.text(), "\"qsNo\":{\"records\"", "\"qsDay\":{\"records\""))?
-    let made = try Collection.new(index, move request, [KernJoins { config: "default", rows: [] }])
+    let made = try Collection.new(index, move request, JoinTable { config: EVERY_SET, sets: [], rows: [] })
     if made is .Err(error) {
         assert error.message == "the request's kern blocks are the runes [\"qsIt\", \"qsDay\", \"qsTea\", \"qsIt_qsNo\"], where the spec models [\"qsIt\", \"qsNo\", \"qsTea\", \"qsIt_qsNo\"]"
     } else {
         assert false
     }
+}
+
+test "a configuration's token names a combination only in its canonical spelling" {
+    let t = JoinTable { config: EVERY_SET.clone(), sets: ["ss03", "ss04", "ss07", "ss05"], rows: [] }
+    assert t.config_combination("default") == .Some(0u32)
+    assert t.config_combination("ss05") == .Some(8u32)
+    assert t.config_combination("ss03+ss05") == .Some(9u32)
+    assert t.config_combination("ss03+ss04+ss05+ss07") == .Some(15u32)
+    for spelled in ["ss05+ss03", "ss03+ss03", "ss03+", "+ss03", "", "ss06", "ss03+ss06"] { assert t.config_combination(spelled) == .None }
 }

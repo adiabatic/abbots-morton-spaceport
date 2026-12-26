@@ -8,7 +8,7 @@ The codec walks `dataclasses.fields` and the resolved type hints, so a field add
 
 The dump includes the prose fields (`ductus`, `notes`, `why`) verbatim even though settlement does not read them, so a dump read back through this module reproduces the spec `spec_load` built, less the fields the codec skips.
 
-The kern request (`kern_request_json`, format `KERN_REQUEST_FORMAT`) is the second document: what the kern stage hands the kernel's `resolve-kern` beside the dump (`kernel_exec.resolve_kern`). It carries the kern records the dump leaves out (`kern_payload`), the cells the stage meets with their glyph records, each configuration's join table path and the cells its windows head lists beside a boundary, the letters' ss10 copies, and for the kernel's `kern-inventory` (`kernel_exec.kern_inventory`) the inventory section (`inventory_section`); `engine/kernel-blood/kern_input.blood` parses it, and the kernel's `kern-echo` must reproduce this text byte for byte (`engine/test_kernel_io.py`). Its records go through the same codec, in the same canonical form. No table hash, reuse key or stamp reads it, so a kern edit still changes no byte the table build reads.
+The kern request (`kern_request_json`, format `KERN_REQUEST_FORMAT`) is the second document: what the kern stage hands the kernel's `resolve-kern` beside the dump (`kernel_exec.resolve_kern`). It carries the kern records the dump leaves out (`kern_payload`), the cells the stage meets with their glyph records, the configurations kern.tsv reports, the table's join table path and the cells its windows head lists beside a boundary with the combinations each is beside under, the letters' ss10 copies, and for the kernel's `kern-inventory` (`kernel_exec.kern_inventory`) the inventory section (`inventory_section`); `engine/kernel-blood/kern_input.blood` parses it, and the kernel's `kern-echo` must reproduce this text byte for byte (`engine/test_kernel_io.py`). Its records go through the same codec, in the same canonical form. No table hash, reuse key or stamp reads it, so a kern edit still changes no byte the table build reads.
 
 The canned-answer document (`settle_answers_json`, format `SETTLE_ANSWERS_FORMAT`) is what `kern-inventory` settles texts from in place of the kernel when a test hands it a stand-in settler's answers.
 
@@ -38,7 +38,7 @@ from engine.pipeline.model import (
 )
 
 SPEC_FORMAT = "ams-spec/1"
-KERN_REQUEST_FORMAT = "ams-kern-request/1"
+KERN_REQUEST_FORMAT = "ams-kern-request/2"
 
 _NONE_TYPE = type(None)
 _HINTS: dict[Any, dict[str, Any]] = {}
@@ -243,35 +243,41 @@ def inventory_section(
     }
 
 
+@dataclasses.dataclass(frozen=True)
+class KernTable:
+    """The table as the kern request names it: the path of its join TSV, the labels its windows head lists beside each boundary by key (`table.BESIDE_KEYS`, in that order), its settlement sets in the bit order of a combination's number, and for each key the combinations each listed label is beside under, parallel to the labels sorted, as the head lists them."""
+
+    joins: str
+    beside: Mapping[str, Collection[str]]
+    sets: Sequence[str]
+    masks: Mapping[str, Sequence[int]]
+
+
 def kern_request_json(
     spec: ResolvedSpec,
     cells: Sequence[tuple[CellId, GlyphRecord]],
     realized: Sequence[tuple[CellId, GlyphRecord]],
-    tables: Sequence[tuple[str, str, Mapping[str, Collection[str] | None] | None]],
+    configs: Sequence[str],
+    table: KernTable,
     ss10: Sequence[tuple[str, int]],
     inventory: Mapping[str, Any] | None = None,
 ) -> str:
-    """Returns the kern request, `{"format": KERN_REQUEST_FORMAT, "kern": ..., "cells": ..., "realized": ..., "tables": ..., "ss10": ..., "inventory": ...}`, in the dump's canonical form: the spec's kern records (`kern_payload`); each minted cell with its glyph record, in the order of the stage's glyph mapping, and each overlay source cell the stage realized; each configuration as `(config, joins, beside)`, its join table's path and the label sets of its windows head by key, each written sorted and None as `null`, or None for a configuration handed a join table alone; each ss10 copy as `(copy, cell index)`; and the inventory section (`inventory_section`), None for a resolution. `engine/kernel-blood/kern_input.blood` reads it, and says what it refuses."""
+    """Returns the kern request, `{"format": KERN_REQUEST_FORMAT, "kern": ..., "cells": ..., "realized": ..., "configs": ..., "table": ..., "ss10": ..., "inventory": ...}`, in the dump's canonical form: the spec's kern records (`kern_payload`); each minted cell with its glyph record, in the order of the stage's glyph mapping, and each overlay source cell the stage realized; the configuration tokens kern.tsv reports, each a combination of the table's sets, from which the kernel makes each one's view of the table; the table (`KernTable`) as `{"joins", "beside", "combinations": {"sets", "beside"}}`, each label list sorted and each mask list parallel to it; each ss10 copy as `(copy, cell index)`; and the inventory section (`inventory_section`), None for a resolution. `engine/kernel-blood/kern_input.blood` reads it, and says what it refuses."""
     return json.dumps(
         {
             "format": KERN_REQUEST_FORMAT,
             "kern": kern_payload(spec),
             "cells": [_cell_glyph(cell, record) for cell, record in cells],
             "realized": [_cell_glyph(cell, record) for cell, record in realized],
-            "tables": [
-                {
-                    "config": config,
-                    "joins": joins,
-                    "beside": (
-                        None
-                        if beside is None
-                        else {
-                            key: None if labels is None else sorted(labels) for key, labels in beside.items()
-                        }
-                    ),
-                }
-                for config, joins, beside in tables
-            ],
+            "configs": list(configs),
+            "table": {
+                "joins": table.joins,
+                "beside": {key: sorted(labels) for key, labels in table.beside.items()},
+                "combinations": {
+                    "sets": list(table.sets),
+                    "beside": {key: list(masks) for key, masks in table.masks.items()},
+                },
+            },
             "ss10": [[copy, index] for copy, index in ss10],
             "inventory": inventory,
         },
@@ -283,12 +289,13 @@ def kern_request_bytes(
     spec: ResolvedSpec,
     cells: Sequence[tuple[CellId, GlyphRecord]],
     realized: Sequence[tuple[CellId, GlyphRecord]],
-    tables: Sequence[tuple[str, str, Mapping[str, Collection[str] | None] | None]],
+    configs: Sequence[str],
+    table: KernTable,
     ss10: Sequence[tuple[str, int]],
     inventory: Mapping[str, Any] | None = None,
 ) -> bytes:
     """Returns `kern_request_json` with a trailing newline as UTF-8 bytes, what `kernel_exec.resolve_kern` and `kernel_exec.kern_inventory` hand the kernel on its standard input. The request is ASCII, so the encoding changes no byte."""
-    return (kern_request_json(spec, cells, realized, tables, ss10, inventory) + "\n").encode("utf-8")
+    return (kern_request_json(spec, cells, realized, configs, table, ss10, inventory) + "\n").encode("utf-8")
 
 
 SETTLE_ANSWERS_FORMAT = "ams-settle-answers/1"

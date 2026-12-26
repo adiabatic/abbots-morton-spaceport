@@ -148,12 +148,14 @@ priv fn has_boundary_token(index: Index, token: str) -> bool {
     false
 }
 
-/// A kern request read against its spec and its join tables, ready to collect its breaks.
+/// A kern request read against its spec and its join table, with the table's view under each configuration it names, ready to collect its breaks.
 pub struct Collection {
     pub request: KernRequest,
-    /// One join table for each of the request's tables, in its order.
+    /// The join table of each configuration the request names, in its order, then the table `every-set` whole.
     pub joins: Vec<KernJoins>,
-    /// The tables' configurations, then each overlay's that is not among them. A break names its configurations by their places here.
+    /// The beside lists of each of those tables, in `BESIDE_KEYS` order.
+    pub beside: Vec<Vec<Vec<Sym>>>,
+    /// The configurations the request names, then `every-set` for the whole table, then each overlay's configuration that is not among them. A break names its configurations by their places here.
     pub configs: Vec<str>,
     /// The places in `configs` of the overlay's configurations.
     pub overlay: Vec<u32>,
@@ -179,22 +181,41 @@ priv fn intern_class_members(index: Index, mut symbols: Interner) {
     }
 }
 
-/// Reads a request against its spec and its join tables. Fails when the kern blocks are not the spec's runes in its order, a join table is another configuration's than the request names, or an ss10 copy is of a rune the spec does not model.
-pub fn Collection.new(index: Index, move request: KernRequest, move joins: Vec<KernJoins>) -> Collection fails { KernFault } {
+/// Reads a request against its spec and the join table `every-set`, which gives each configuration the request names the rows and the beside cells reached under its combination of the sets. Fails when the kern blocks are not the spec's runes in its order, the join table is another than the request names, a configuration is no combination of its sets, or an ss10 copy is of a rune the spec does not model.
+pub fn Collection.new(index: Index, move request: KernRequest, move table: JoinTable) -> Collection fails { KernFault } {
+    let path = request.table.joins.clone()
+    if table.config != EVERY_SET || table.sets != request.table.sets {
+        fail KernFault { message: "$path: the join table is ${table.config}'s with the sets ${debug_strs(table.sets)}, where the request names $EVERY_SET's with the sets ${debug_strs(request.table.sets)}" }
+    }
+    let configs: Vec<str> = []
+    let joins: Vec<KernJoins> = []
+    let beside: Vec<Vec<Vec<Sym>>> = []
+    for config in request.configs {
+        let token = request.text(config).to_owned()
+        let .Some(combination) = table.config_combination(token) else {
+            fail KernFault { message: "the request names the configuration $token, which is no combination of the sets ${debug_strs(table.sets)} of $path" }
+        }
+        joins.push(KernJoins.of(mut request.symbols, table.view(token, combination)))
+        let lists: Vec<Vec<Sym>> = []
+        for list in request.table.beside {
+            let reached: Vec<Sym> = []
+            for at in 0..list.labels.len() { if ((list.under[at] >> combination) & 1) == 1 { reached.push(list.labels[at]) } }
+            lists.push(move reached)
+        }
+        beside.push(move lists)
+        configs.push(token)
+    }
+    joins.push(KernJoins.of(mut request.symbols, table))
+    let whole: Vec<Vec<Sym>> = []
+    for list in request.table.beside { whole.push(list.labels.clone()) }
+    beside.push(move whole)
+    configs.push(EVERY_SET.clone())
     intern_class_members(index, mut request.symbols)
     let modeled: Vec<str> = []
     for i in 0..index.spec.root.runes.len() { modeled.push(index.resolve(index.spec.root.runes[i].0).to_owned()) }
     let blocks = [request.text(rune.name).to_owned() for rune in request.runes]
     if modeled != blocks {
         fail KernFault { message: "the request's kern blocks are the runes ${debug_strs(blocks)}, where the spec models ${debug_strs(modeled)}" }
-    }
-    let configs: Vec<str> = []
-    for i in 0..request.tables.len() {
-        let named = request.text(request.tables[i].config).to_owned()
-        if joins[i].config != named {
-            fail KernFault { message: "${request.tables[i].joins}: the join table is ${joins[i].config}'s, where the request names it $named's" }
-        }
-        configs.push(named)
     }
     let overlay: Vec<u32> = []
     for token in overlay_configs(index) {
@@ -230,7 +251,7 @@ pub fn Collection.new(index: Index, move request: KernRequest, move joins: Vec<K
         if index.sym_of(rune) is .Some(name) { known = index.rune(name).is_some() }
         if !known { fail KernFault { message: "${request.text(entry.copy)} copies a cell of $rune, which the spec does not model" } }
     }
-    Collection { request, joins, configs, overlay, labels, shorts, across: typed && has_boundary_token(index, "zwnj"), reached }
+    Collection { request, joins, beside, configs, overlay, labels, shorts, across: typed && has_boundary_token(index, "zwnj"), reached }
 }
 
 /// The minted cell a label names.
@@ -275,18 +296,14 @@ priv fn Collection.add_join_rows(c: Collection, mut breaks: Breaks) fails { Kern
     }
 }
 
-/// Adds the breaks a ZWNJ separates, in each configuration with a windows head. Fails on a head that does not list the ZWNJ's cells, or lists none on a side where some letter settles, on a label no minted cell has, and on a cell with a live side facing the ZWNJ.
+/// Adds the breaks a ZWNJ separates, under each configuration the request names and in the table `every-set` whole, from the cells the head lists beside a ZWNJ under it. Fails on a head that does not list the ZWNJ's cells, or lists none on a side where some letter settles, on a label no minted cell has, and on a cell with a live side facing the ZWNJ.
 priv fn Collection.add_across(c: Collection, mut breaks: Breaks) fails { KernFault } {
     let request: view KernRequest = c.request
-    for config in 0..request.tables.len() {
-        let table: view TableInput = request.tables[config]
-        if table.beside.is_empty() { continue }
+    for config in 0..c.beside.len() {
+        let lists: view Vec<Vec<Sym>> = c.beside[config]
         let token = c.configs[config].clone()
-        if !table.beside[ZWNJ_BEFORE].listed || !table.beside[ZWNJ_AFTER].listed {
-            fail KernFault { message: "$token's windows head lists no ZWNJ cells; the tables were written by a kernel that predates them, so rebuild them (run_build --fresh-tables)" }
-        }
-        let bare_before = table.beside[ZWNJ_BEFORE].labels.is_empty()
-        let bare_after = table.beside[ZWNJ_AFTER].labels.is_empty()
+        let bare_before = lists[ZWNJ_BEFORE].is_empty()
+        let bare_after = lists[ZWNJ_AFTER].is_empty()
         if c.across && (bare_before || bare_after) {
             let empty: str = if bare_before && bare_after { "before and after" } else if bare_before { "before" } else { "after" }
             fail KernFault { message: "$token's windows head lists no cell $empty a ZWNJ, though the registry has the ZWNJ token and the alphabet has letters, so some letter settles beside one; the kernel's ZWNJ cells (`Grain.beside`) missed them, and every pair across a ZWNJ would go unkerned" }
@@ -295,7 +312,7 @@ priv fn Collection.add_across(c: Collection, mut breaks: Breaks) fails { KernFau
         for key in [ZWNJ_BEFORE, ZWNJ_AFTER] {
             let side: str = if key == ZWNJ_BEFORE { "before" } else { "after" }
             let cells: Vec<u32> = []
-            for label in table.beside[key].labels {
+            for label in lists[key] {
                 let .Some(cell) = c.cell_of(label) else {
                     fail KernFault { message: "$token: the cell ${request.text(label)} settles $side a ZWNJ, but no minted glyph is that cell" }
                 }
@@ -352,18 +369,13 @@ priv fn Collection.add_beside_glyphs(c: Collection, mut breaks: Breaks, reaches:
         dotted.push(name == NAMER_DOT_GLYPH || name == NAMER_DOT_LOWERED_GLYPH)
         lowered.push(name == NAMER_DOT_LOWERED_GLYPH)
     }
-    for config in 0..request.tables.len() {
-        let table: view TableInput = request.tables[config]
-        if table.beside.is_empty() { continue }
+    for config in 0..c.beside.len() {
         let token = c.configs[config].clone()
         let lists: Vec<Vec<u32>> = Vec.filled(BESIDE_KEYS.len(), [])
         for key in GLYPH_BESIDE_ORDER {
             let name: str = BESIDE_KEYS[key]
-            if !table.beside[key].listed {
-                fail KernFault { message: "$token's windows head has no $name; the tables were written by a kernel that predates the cells beside the run edge and the namer dot, so rebuild them (run_build --fresh-tables)" }
-            }
             let before = name.ends_with("before")
-            for label in table.beside[key].labels {
+            for label in c.beside[config][key] {
                 let .Some(cell) = c.cell_of(label) else {
                     fail KernFault { message: "$token: the cell ${request.text(label)} is in the windows head's $name, but no minted glyph is that cell" }
                 }

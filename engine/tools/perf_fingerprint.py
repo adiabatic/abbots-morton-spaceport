@@ -1,4 +1,4 @@
-"""The output fingerprint #618's acceptance bar compares on the live tree, read before a change's first build and again after its landing pass: every configuration's table digest, the compiled and published fonts, the review corpus without its stamps, and the verdict store after the pass.
+"""The output fingerprint #618's acceptance bar compares on the live tree, read before a change's first build and again after its landing pass: the table's digest, the compiled and published fonts, the review corpus without its stamps, and the verdict store after the pass.
 
 Run it with the tree under test's own interpreter and code, never the harness's:
 
@@ -8,7 +8,7 @@ Run it with the tree under test's own interpreter and code, never the harness's:
 
 The output is one `ams-perf-fingerprint/3` document:
 
-- `tables`: for each configuration with a windows head under `engine/out/build` (`windows-<config>.tsv.gz.head`), `table.table_digest` over its decision table and `joins-<config>.tsv`, read one configuration at a time through the tree's own readers, so a missing configuration shows up as a difference. Each is read in its materialized form (`table.materialized_table_digest`): its head file checked against its head, every part's size and sha256 checked against it too, and the base and segments merged into the whole payload, each row line hashed as it streams, so no configuration's rows are held. The digest recomputed from those rows must equal the kernel's own, which the head records (`table.TABLE_DIGEST_STAMP`), and the script exits nonzero naming the configuration when it does not, so a fault in the merge cannot hide behind a digest the kernel reported of itself.
+- `tables`: when the table has a windows head under `engine/out/build` (`table.windows_head_path`), `table.table_digest` over its decision table and its join table under its name (`table.TABLE`), read through the tree's own readers, and nothing when it has none, so a missing table shows up as a difference. It is read in its materialized form (`table.materialized_table_digest`): its head file checked against its head, every part's size and sha256 checked against it too, and the base and segments merged into the whole payload, each row line hashed as it streams, so no rows are held. The digest recomputed from those rows must equal the kernel's own, which the head records (`table.TABLE_DIGEST_STAMP`), and the script exits nonzero naming the table when it does not, so a fault in the merge cannot hide behind a digest the kernel reported of itself.
 - `fonts`: `fingerprint.font_content_digest` of `engine/out/build/Senior-Regular.otf`, the corpus's `fonts/{before,after}.otf` and the six fonts under site/, which gate:make-test's session publishes from the build (`engine/tools/build_fonts.py`), null for a font that is missing.
 - `corpus`: one digest per file under `engine/out/review/`, and a digest over the sorted `path<TAB>digest` lines. `manifest.json` is digested as canonical JSON without the keys `MANIFEST_STAMPS` names and without each manifest font's raw `sha256`; a corpus font by its content digest; every other file raw.
 - `verdicts`: the store after the pass, projected to its `format`, the sorted `(unit, verdict, note)` of its records and the sorted unit ids it cleared, which leaves out the store's stamps (`manifest_generated_at`, `exported_at`) and every record's `at`, which records when a verdict was made (`store_digest`).
@@ -116,28 +116,22 @@ def store_digest(path: Path) -> str | None:
 
 
 class DigestMismatch(Exception):
-    """Raised when a configuration's table digest, recomputed from its materialized rows, is not the kernel's digest its windows head records."""
-
-
-def table_configs(build_out: Path) -> list[str]:
-    """Return each configuration with a windows head under `build_out` (`windows-<config>.tsv.gz.head`), in order."""
-    prefix, suffix = "windows-", ".tsv.gz.head"
-    return sorted(path.name[len(prefix) : -len(suffix)] for path in build_out.glob(f"{prefix}*{suffix}"))
+    """Raised when the table's digest, recomputed from its materialized rows, is not the kernel's digest its windows head records."""
 
 
 def table_digests(build_out: Path, table: ModuleType) -> dict[str, str]:
-    """Return `table.table_digest` per configuration with a windows head (`table_configs`), through the tree's own readers, one configuration at a time, from the materialized form with every part checked (`table.materialized_table_digest`), which hashes the rows as they stream and builds no `Window` row, and raising `DigestMismatch` naming the configuration when the digest is not the one its head records."""
-    digests: dict[str, str] = {}
-    for config in table_configs(build_out):
-        joins = table.read_join_tsv(build_out / f"joins-{config}.tsv")
-        recorded = table.windows_head(build_out, config).stamps.get(table.TABLE_DIGEST_STAMP)
-        digests[config] = table.materialized_table_digest(build_out, config, joins)
-        del joins
-        if digests[config] != recorded:
-            raise DigestMismatch(
-                f"{config}: the table digest of its materialized rows, {digests[config]}, is not the kernel's {recorded} its windows head records"
-            )
-    return digests
+    """Return `table.table_digest` of the table under its name (`table.TABLE`), or nothing when it has no windows head under `build_out`, through the tree's own readers, from the materialized form with every part checked (`table.materialized_table_digest`), which hashes the rows as they stream and builds no `Window` row, and raising `DigestMismatch` naming the table when the digest is not the one its head records."""
+    if not table.windows_head_path(build_out).is_file():
+        return {}
+    joins = table.read_join_tsv(table.joins_path(build_out))
+    recorded = table.windows_head(build_out).stamps.get(table.TABLE_DIGEST_STAMP)
+    digest = table.materialized_table_digest(build_out, joins)
+    del joins
+    if digest != recorded:
+        raise DigestMismatch(
+            f"{table.TABLE}: the table digest of its materialized rows, {digest}, is not the kernel's {recorded} its windows head records"
+        )
+    return {table.TABLE: digest}
 
 
 def fingerprint_tree(root: Path, *, table: ModuleType, font_digest: Callable[[Path], str]) -> dict:

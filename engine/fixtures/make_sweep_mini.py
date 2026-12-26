@@ -5,8 +5,8 @@ Every file is kept once, gzipped with no timestamp, under `sweep-mini/store/`, n
 - for each build, the spec's dump (`kernel_io.write_spec`), each font, and the facts the build binary writes for each font over the build's tables and, for `mini`, its kern assignment (`sweep_facts_exec.sweep_facts`; `leaky` has no kern lookup and its facts carry none);
 - for each build, the list of texts `listed_texts` gives, which a targeted unit's list stands for, and the letters of each ligature rune;
 - for `leaky`, the leak `_misordered` finds: its configuration, the glyph the row's input settles to before the ZWNJ and the glyph the misordered row gives it, the ligature's letters, and the texts that reach it;
-- for `toy`, the toy alphabet of `engine/test_deep_sweep.py`, whose `default` table holds one `settle:bk1-la4` rule beside two that are not: its spec's dump, its alphabet and every settlement configuration's heads, over which the sweep package's tests hold the driver's targeted plan;
-- for `mini`, the targeted mode's build directory (`heads`): each settlement configuration's windows head and head file, holding the head line's rules and certificates over the kernel's tables for the mini spec, with one rule of `default`'s given a guard certificate naming ss03, so a certificate is shaped under the configuration it names.
+- for `toy`, the toy alphabet of `engine/test_deep_sweep.py`, whose table holds one `settle:bk1-la4` rule beside two that are not: its spec's dump, its alphabet and the table's head, over which the sweep package's tests hold the driver's targeted plan;
+- for `mini`, the targeted mode's build directory (`heads`): the table's windows head and head file, holding the head line's rules and certificates of the table the build binary builds for the mini spec.
 
 The perturbations the tests sweep (a minted name the font lacks, every exit anchor a pixel off, the kern assignment zeroed, without leading sides or absent, the cosmetic renames misspelled) are edits of the facts the tests make themselves; the three fonts `mini` holds beside its own are the perturbations a font makes.
 
@@ -16,7 +16,6 @@ Run it from the repository root, after a change to the mini fixture, the facts o
 from __future__ import annotations
 
 import argparse
-import dataclasses
 import gzip
 import hashlib
 import json
@@ -25,7 +24,7 @@ import tempfile
 from pathlib import Path
 from types import SimpleNamespace
 
-from engine.pipeline import conform, kernel_exec, kernel_io
+from engine.pipeline import conform, kernel_io, table_build_exec
 from engine.pipeline import table as table_module
 from engine.pipeline.table import DecisionTable
 from engine.tools import sweep_facts_exec
@@ -34,8 +33,6 @@ OUT = Path(__file__).resolve().parent / "sweep-mini"
 STORE = OUT / "store"
 MANIFEST = OUT / "manifest.json"
 STAMP = "sweep-mini"
-# The `settle:bk1-la4` rule of `default`'s whose certificate is made a guard certificate naming this configuration.
-GUARD_CONFIG = "ss03"
 
 
 def store(directory: Path, data: bytes, kind: str) -> str:
@@ -52,50 +49,41 @@ def unpack(directory: Path, digest: str, kind: str) -> bytes:
     return gzip.decompress((directory / f"{digest}.{kind}.gz").read_bytes())
 
 
-def rules_head_line(config: str, decision: DecisionTable, stamp: str) -> str:
-    """A configuration's head line holding the decision table's rules and certificates and no cell: what the targeted mode reads of a head."""
+def rules_head_line(decision: DecisionTable, stamp: str) -> str:
+    """The table's head line holding the decision table's rules and certificates and no cell: what the targeted mode reads of a head."""
     head = {
         "inputs": stamp,
-        "config": config,
+        "config": table_module.TABLE,
         "rules": [table_module._rule_row(rule) for rule in decision.rules],
         "identity_guard_rules": 0,
         "cited_provenance": [],
         "deep_classes": [],
         "certificates": [list(tokens) for tokens in decision.certificates],
         "cells": [],
+        "combinations": {
+            "sets": list(decision.combinations.sets),
+            "beside": {},
+            "rules": list(decision.combinations.rules),
+        },
     }
     return f"# {table_module.WINDOWS_FORMAT}\t{json.dumps(head)}\n"
 
 
-def facts(spec, tables: dict, font: Path, kern_classes: Path | None, scratch: Path) -> bytes:
-    """The facts the build binary writes for `font` over `tables` and `kern_classes`."""
+def facts(spec, tables, font: Path, kern_classes: Path | None, scratch: Path) -> bytes:
+    """The facts the build binary writes for `font` over the table `tables` and `kern_classes`."""
     from engine.test_kern_inventory import write_tables
 
     build = scratch / "tables"
     if not build.is_dir():
         write_tables(build, tables, STAMP)
-    path = sweep_facts_exec.sweep_facts(
-        scratch / "facts.json", font, spec, build, tuple(tables), STAMP, kern_classes
-    )
+    path = sweep_facts_exec.sweep_facts(scratch / "facts.json", font, spec, build, STAMP, kern_classes)
     return path.read_bytes()
 
 
-def targeted_tables(spec) -> dict[str, DecisionTable]:
-    """Every settlement configuration's decision table over `spec`, built by the kernel, with the first `settle:bk1-la4` rule of `default`'s given a guard certificate naming `GUARD_CONFIG`."""
-    tables = {
-        config: kernel_exec.build_tables(spec, conform.features_for_config(config))[0]
-        for config in conform.SETTLEMENT_CONFIGS
-    }
-    decision = tables["default"]
-    at = next(
-        index
-        for index, rule in enumerate(decision.rules)
-        if rule.backtrack is not None and rule.look4 is not None
-    )
-    certificates = list(decision.certificates)
-    certificates[at] = ("#guard", GUARD_CONFIG, *certificates[at])
-    tables["default"] = dataclasses.replace(decision, certificates=tuple(certificates))
-    return tables
+def targeted_table(spec) -> DecisionTable:
+    """The decision table over `spec`, built by the build binary."""
+    (decision, _joins), _digest = table_build_exec.build_tables(spec)
+    return decision
 
 
 def entries(
@@ -134,8 +122,7 @@ def entries(
             "texts": leak.texts,
         }
         heads = Path(scratch) / "heads"
-        for config, decision in targeted_tables(mini.spec).items():
-            write_head(heads, config, rules_head_line(config, decision, STAMP), STAMP)
+        write_head(heads, rules_head_line(targeted_table(mini.spec), STAMP), STAMP)
         manifest["mini"]["heads"] = {
             path.relative_to(heads).as_posix(): store(store_dir, path.read_bytes(), "bin")
             for path in sorted(heads.rglob("*"))
@@ -146,16 +133,15 @@ def entries(
 
 
 def toy_entry(scratch: Path, store_dir: Path) -> dict:
-    """The toy alphabet of `engine/test_deep_sweep.py` (`toy_spec`, `toy_tables`) for the targeted plan's test: its spec's dump, its alphabet, and every settlement configuration's heads, `default`'s holding one `settle:bk1-la4` rule beside two that are not."""
-    from engine.test_deep_sweep import toy_spec, toy_tables
+    """The toy alphabet of `engine/test_deep_sweep.py` (`toy_spec`, `toy_table`) for the targeted plan's test: its spec's dump, its alphabet, and the head of its table, which holds one `settle:bk1-la4` rule beside two that are not."""
+    from engine.test_deep_sweep import toy_spec, toy_table
     from engine.test_kern_inventory import write_head
 
     spec = toy_spec()
     spec_path = scratch / "toy-spec.json"
     kernel_io.write_spec(spec, spec_path)
     heads = scratch / "toy-heads"
-    for config, decision in toy_tables().items():
-        write_head(heads, config, rules_head_line(config, decision, STAMP), STAMP)
+    write_head(heads, rules_head_line(toy_table(), STAMP), STAMP)
     return {
         "spec": store(store_dir, spec_path.read_bytes(), "json"),
         "alphabet": [ord(symbol) for symbol in conform.spec_alphabet(spec)],

@@ -17,7 +17,7 @@ test "a request is read whole, and one that breaks its form is refused by what b
         assert after_refusal_of("95521363", "95521364", false) == ""
         assert after_refusal_of("\"commit\":\"95521363\"", "\"commit\":3", false).starts_with("commit is ")
         assert after_refusal_of("\"answered\":[\"emitted_order\",\"plan\"]", "\"answered\":[\"emitted_order\"]", false) == "chain.emit.answered does not list plan, which read-back reads as the emission serialized it"
-        assert after_refusal_of("\"contexts\":true", "\"contexts\":false", false).starts_with("chain.emit answers the shipped order and its contexts exactly when `ship` names where they go")
+        assert after_refusal_of("\"context\":true", "\"context\":false", false).starts_with("chain.emit answers the shipped order and its context exactly when `ship` names where they go")
         assert after_refusal_of("\"kern_tsv\":null", "\"kern_tsv\":\"k\"", false).starts_with("chain names a glyph chain file to write or answer")
         assert after_refusal_of("\"bold\":\"@OUT@/Senior-Bold.otf\"", "\"bold\":null", false) == "chain.compile.outputs.bold is null, where the run compiles Bold beside Regular and reads both back"
         assert after_refusal_of("@OUT@/kern.tsv", "@OUT@/kern-classes.json", false) == "outputs.kern_classes names the path outputs.kern_tsv names, @OUT@/kern-classes.json"

@@ -4,11 +4,10 @@
 //
 // The two outputs are read side by side, each on a thread of its own, a group at a time. A group is the rows of one input, left, right1 and right2, and its rows differ only in what they say of right3 and right4, which may be classes of tokens. Where a group's rows differ, both sides are compared at each token that either names.
 //
-// The build's rows make a graph of states (`witness_graph.blood`), and the cheapest path to a changed window, its input and its right slots make a witness, a text that should show the change. A witness can still miss its window, since a path matches only the token after each position, so a cell change has up to `WITNESS_WINDOWS` of them, the cheapest first.
+// The build's rows make a graph of states (`witness_graph.blood`), and the cheapest path to a changed window, its input and its right slots make a witness, a text that should show the change; `window_combined.blood` searches it under each combination of the stylistic sets. A witness can still miss its window, since a path matches only the token after each position, so a cell change has up to `WITNESS_WINDOWS` of them, the cheapest first.
 //
 // Labels take numbers in the order they are met, and these decide between paths of equal cost: at the end of each run of groups with one input, left and right1, the left, the input, the right1 and the outcomes; at a group that differs, its four prefix fields, and then for each changed window its old and new cell and its right3 and right4.
 //
-// The table for every combination of the stylistic sets is walked and compared the same way, and its witnesses are searched for otherwise (`window_combined.blood`).
 namespace ams_sweep
 
 /// How many changed windows of one cell change have a witness at most.
@@ -405,98 +404,13 @@ priv fn text_of_label(labels: LabelTable, id: u32) -> str fails { SweepError } {
     std.text.from_utf8_lossy(labels.label(id))
 }
 
-priv fn texts_of_labels(labels: LabelTable, ids: [u32]) -> Vec<str> fails { SweepError } {
-    let out: Vec<str> = Vec.with_capacity(ids.len())
-    for id in ids { out.push(text_of_label(labels, id)?) }
-    out
-}
-
-/// A changed window's witness: its cost in code points, and where its labels lie among those of the others of its cell change.
-@derive(Copy)
-priv struct RankedWitness {
-    cost: u64,
-    start: u32,
-    end: u32,
-    window: u32,
-}
-
 /// Compares two lists of labels by their bytes, label by label, a list that ends first being the lesser.
 priv fn compare_labels(ranks: [u32], a: [u32], b: [u32]) -> Ordering {
     for at in 0..std.num.min(a.len(), b.len()) { if a[at] != b[at] { return ranks[a[at]].cmp(ranks[b[at]]) } }
     a.len().cmp(b.len())
 }
 
-/// Makes the cell changes of the changed windows, and their witnesses, once the graph is solved.
-priv fn WindowWalk.cells(mut walk: WindowWalk) -> Vec<WindowCell> fails { SweepError } {
-    let ranks = walk.graph.labels.ranks()
-    let order: Vec<u32> = Vec.with_capacity(walk.changed.len())
-    for at in 0..walk.changed.len() { order.push(at.to_u32()) }
-    order.sort_by() { a, b => compare_labels(ranks, change_key(walk.changed.at(a.to_u64())), change_key(walk.changed.at(b.to_u64()))) }
-    let out: Vec<WindowCell> = []
-    let first: u64 = 0
-    while first < order.len() {
-        let key = change_key(walk.changed.at(order[first].to_u64()))
-        let last = first + 1
-        while last < order.len() && change_key(walk.changed.at(order[last].to_u64())) == key { last += 1 }
-        out.push(walk.cell(ranks, key, order[first..last])?)
-        first = last
-    }
-    out
-}
-
 priv fn change_key(window: ChangedWindow) -> [u32; 3] { [window.slot(0), window.old(), window.new()] }
-
-/// Makes one cell change of the windows that make it, which are places among the changed ones, in the order they were met.
-priv fn WindowWalk.cell(walk: WindowWalk, ranks: [u32], key: [u32; 3], windows: [u32]) -> WindowCell fails { SweepError } {
-    let labels = walk.graph.labels
-    let edge = labels.find(std.bytes.of_str(EDGE_LABEL)) ?? NO_STATE
-    let empty = labels.find(std.bytes.of_str(NA_LABEL)) ?? NO_STATE
-    let any = labels.find(std.bytes.of_str(ANY_LABEL)) ?? NO_STATE
-    let spelled: Vec<u32> = []
-    let ranked: Vec<RankedWitness> = []
-    let path: Vec<u32> = []
-    for window in windows {
-        let slots = walk.changed.at(window.to_u64()).slots()
-        let .Some(before) = walk.graph.prefix(slots[1], slots[0], mut path) else { continue }
-        let start = spelled.len()
-        spelled.append_copy(path)
-        spelled.push(slots[0])
-        let cost = before + walk.graph.letters[slots[0]]
-        for at in 2..6 {
-            if slots[at] == edge || slots[at] == empty || slots[at] == any { break }
-            spelled.push(slots[at])
-            cost += walk.graph.letters[slots[at]]
-        }
-        for at in start..spelled.len() { let _ = text_of_label(labels, spelled[at])? }
-        ranked.push(RankedWitness { cost, start: start.to_u32(), end: spelled.len().to_u32(), window })
-    }
-    ranked.sort_by() { a, b =>
-        let by_cost = a.cost.cmp(b.cost)
-        if by_cost != .Equal { by_cost } else {
-            let by_text = compare_labels(ranks, spelled[a.start..a.end], spelled[b.start..b.end])
-            if by_text != .Equal { by_text } else { compare_labels(ranks, walk.changed.at(a.window.to_u64()).slots(), walk.changed.at(b.window.to_u64()).slots()) }
-        }
-    }
-    let example = windows[0]
-    if ranked.is_empty() {
-        for window in windows { if compare_labels(ranks, walk.changed.at(window.to_u64()).slots(), walk.changed.at(example.to_u64()).slots()) == .Less { example = window } }
-    } else {
-        example = ranked[0].window
-    }
-    let chosen: Vec<RankedWitness> = []
-    for witness in ranked {
-        if chosen.len() == WITNESS_WINDOWS { break }
-        let known = false
-        for other in chosen { known = known || spelled[other.start..other.end] == spelled[witness.start..witness.end] }
-        if !known { chosen.push(witness) }
-    }
-    let input = text_of_label(labels, key[0])?
-    let old = text_of_label(labels, key[1])?
-    let new = text_of_label(labels, key[2])?
-    let find = WindowCell { input: move input, old: move old, new: move new, windows: windows.len(), example: texts_of_labels(labels, walk.changed.at(example.to_u64()).slots())?, witnesses: [] }
-    for witness in chosen { find.witnesses.push(texts_of_labels(labels, spelled[witness.start..witness.end])?) }
-    find
-}
 
 /// Adds the deep classes that an output's head line defines.
 priv fn TokenClasses.read(mut classes: TokenClasses, output: WindowsOutput) fails { SweepError } {
@@ -563,15 +477,6 @@ priv fn classes_of(old: WindowsOutput, new: WindowsOutput, under: Option<Combina
     }
     classes.read(new)?
     ([], move classes)
-}
-
-/// Diffs a configuration's windows output in a snapshot's `windows` directory against the one in a build directory, and makes the witnesses of each cell change.
-pub fn diff_windows(old_directory: str, new_directory: str, config: str) -> WindowDiff needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { SweepError } {
-    let started = std.sys.Clock.now()
-    let walk = walk_outputs(old_directory, new_directory, config, .None, ChangedWindows.new())?
-    walk.graph.solve(walk.classes)
-    let cells = walk.cells()?
-    WindowDiff { config: config.clone(), groups: walk.groups, differing: walk.differing, one_sided: walk.one_sided, windows: walk.changed.len(), cells: move cells, seconds: (std.sys.Clock.now() - started).to_f64() / 1e9 }
 }
 
 /// Walks the windows outputs in two directories together, each side's rows projected onto the combination `under` where there is one, and gathers the changed windows in `changed`, which holds none.

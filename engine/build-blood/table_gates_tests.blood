@@ -1,4 +1,4 @@
-// The tests of what the gates make of the kernels' answers, and of whole gates over small tables with the stand-in kernel `fixtures/table-gates/kernel.sh`, which notes what it is asked and answers what the test wrote beside it.
+// The tests of what the gates make of the kernels' answers, and of whole gates over the table of `fixtures/check-sets/table/` with the stand-in kernel `fixtures/table-gates/kernel.sh`, which notes what it is asked and answers what the test wrote beside it. The set-table check runs for real over that table and its spec.
 namespace ams_build
 
 test "a stop counts until the answer is decided" {
@@ -25,45 +25,51 @@ test "a stage is named by what it came to" {
     assert stage_of(.Some(.Failed { failure: run_failure("late") })).name() == "failed"
     // Gates that could not begin failed at their first stage.
     let begun = GatesEnded.failed(run_failure("late"))
-    assert begun.stages.replay == .Failed && begun.stages.witnesses == .NotRun && begun.stages.shipped_order == .NotRun
+    assert begun.stages.replay == .Failed && begun.stages.witnesses == .NotRun && begun.stages.set_table == .NotRun && begun.stages.shipped_order == .NotRun
     let pen = ams_sweep.JsonPen.new(ams_sweep.COMPACT)
     begun.stages.push(mut pen)
-    assert pen.take() == "{\"replay\":\"failed\",\"witnesses\":\"not run\",\"shipped_order\":\"not run\"}"
+    assert pen.take() == "{\"replay\":\"failed\",\"witnesses\":\"not run\",\"set_table\":\"not run\",\"shipped_order\":\"not run\"}"
 }
 
-test "a finding of the chain comes before one of the walks" {
+test "the reds are taken in the order replay, witnesses, set table, shipped order" {
     let ended = GatesEnded.none()
-    ended.emitted = gate_found("SystemExit", "walks")
+    ended.emitted = gate_found("SystemExit", "walk")
+    ended.set_table = gate_found("SystemExit", "sets")
     ended.chain = gate_found("WitnessError", "chain")
-    assert ended.first_red() is .Some(.Found { finding: GateFinding { message: "chain", .. } })
-    assert ended.first_red() is .Some(.Found { finding: GateFinding { message: "walks", .. } })
+    ended.stages.replay = .Passed
+    assert ended.first_red() is .Some((.Witnesses, .Found { finding: GateFinding { message: "chain", .. } }))
+    assert ended.first_red() is .Some((.SetTable, .Found { finding: GateFinding { message: "sets", .. } }))
+    assert ended.first_red() is .Some((.ShippedOrder, .Found { finding: GateFinding { message: "walk", .. } }))
     assert ended.first_red().is_none()
+    // A red of the chain before the replay passed is the replay's.
+    let early = GatesEnded.none()
+    early.chain = gate_found("SystemExit", "replay")
+    assert early.first_red() is .Some((.Replay, _))
 }
 
-priv fn gate_table_of(rules: u64, certificates: u64) -> GateTable { GateTable { rules, settlement: "", certificates: Vec.filled(certificates, ["qsPea"]), imports: [] } }
+priv fn gate_table_of(rules: u64, certificates: u64) -> GateTable { GateTable { rules, settlement: "", certificates: Vec.filled(certificates, ["qsPea"]) } }
 
-priv fn witnesses_add_up(counts: [u64], failed: u64, table: GateTable) -> bool { (try check_witnessed("ss03", counts, failed, table)).is_ok() }
+priv fn witnesses_add_up(counts: [u64], failed: u64, table: GateTable) -> bool { (try check_witnessed(counts, failed, table)).is_ok() }
 
 test "witness counts must add up over the head line" {
     let whole = gate_table_of(3, 3)
     let short = gate_table_of(3, 2)
-    assert witnesses_add_up([3, 3, 1], 0, whole)
-    assert witnesses_add_up([3, 1, 0], 2, whole)
-    assert witnesses_add_up([3, 0, 0], 1, short)
+    assert witnesses_add_up([3, 3], 0, whole)
+    assert witnesses_add_up([3, 1], 2, whole)
+    assert witnesses_add_up([3, 0], 1, short)
     // The settlement table holds other rules than the head line.
-    assert witnesses_add_up([3, 2, 0], 1, gate_table_of(2, 3))
-    assert !witnesses_add_up([3, 3, 0], 0, gate_table_of(2, 3))
-    assert !witnesses_add_up([0, 0, 0], 0, gate_table_of(0, 0))
-    assert !witnesses_add_up([3, 2, 0], 0, whole)
-    assert !witnesses_add_up([3, 3, 0], 1, whole)
-    assert !witnesses_add_up([3, 3, 4], 0, whole)
-    assert !witnesses_add_up([3, 0, 0], 0, short)
-    assert !witnesses_add_up([3, 0, 0], 2, short)
-    assert !witnesses_add_up([3, 2, 0], 1, short)
-    assert !witnesses_add_up([std.u64.MAX, std.u64.MAX, 0], 1, whole)
+    assert witnesses_add_up([3, 2], 1, gate_table_of(2, 3))
+    assert !witnesses_add_up([3, 3], 0, gate_table_of(2, 3))
+    assert !witnesses_add_up([0, 0], 0, gate_table_of(0, 0))
+    assert !witnesses_add_up([3, 2], 0, whole)
+    assert !witnesses_add_up([3, 3], 1, whole)
+    assert !witnesses_add_up([3, 0], 0, short)
+    assert !witnesses_add_up([3, 0], 2, short)
+    assert !witnesses_add_up([3, 2], 1, short)
+    assert !witnesses_add_up([std.u64.MAX, std.u64.MAX], 1, whole)
 }
 
-priv fn walk_adds_up(counts: [u64], base: u64, segments: [u64]) -> bool { (try check_walked("ss03", counts, base, segments)).is_ok() }
+priv fn walk_adds_up(counts: [u64], base: u64, segments: [u64]) -> bool { (try check_walked(counts, base, segments)).is_ok() }
 
 test "walk counts must fit the rows that were fed" {
     assert walk_adds_up([8, 8, 8, 8], 8, [])
@@ -80,25 +86,17 @@ test "walk counts must fit the rows that were fed" {
     assert !walk_adds_up([8, 0, 0, 0], 8, [std.u64.MAX, 1])
 }
 
-test "the first fifty failures are listed across configurations" {
-    let named = numbered_failures("default", 30)
-    let failures: Vec<Vec<str>> = [named, [], numbered_failures("ss04", 30)]
-    let listed = first_failures(failures)
-    assert listed.len() == 50 && listed[29] == "default rule 29" && listed[30] == "ss04 rule 0" && listed[49] == "ss04 rule 19"
-    assert first_failures([[], []]).is_empty()
-}
-
-priv fn numbered_failures(name: str, count: u64) -> Vec<str> {
-    let out: Vec<str> = []
-    for rule in 0..count { out.push("$name rule $rule") }
-    out
+test "a segment may hold more rows than its base" {
+    check_walked([5, 0, 0, 0], 3, [9])?
+    check_walked([12, 0, 0, 0], 3, [9])?
+    assert (try check_walked([13, 0, 0, 0], 3, [9])).is_err()
 }
 
 test "a certificate goes to the kernel as a line" {
-    assert certificates_text("ss03", [["qsPea", "namer-dot"], ["space"]])? == "qsPea\tnamer-dot\nspace\n"
+    assert certificates_text([["qsPea", "namer-dot"], ["space"]])? == "qsPea\tnamer-dot\nspace\n"
     for token in ["", "qsPea\tqsTea", "qsPea\nqsTea", "qsPea\r"] {
-        let refused = try certificates_text("ss03", [["qsPea", token.clone()]])
-        assert refused is .Err(error) && error.message.starts_with("ss03's head holds a certificate with the token")
+        let refused = try certificates_text([["qsPea", token.clone()]])
+        assert refused is .Err(error) && error.message.starts_with("the head holds a certificate with the token")
     }
 }
 
@@ -107,235 +105,119 @@ test "an order counts its rules" {
     for order in ["", "# order\n", "# order\ncolumns\n", "# order\ncolumns\na", "# order\ncolumns\na\nb"] { assert (try order_rules(order)).is_err() }
 }
 
-/// A bench of whole gates in a directory of its own: tables of `default` and `ss03`, the stand-in kernel, and an answer to each question that passes.
+test "a walk's answer is one line, whose counts fit its rows" {
+    // Over a base of eight rows and a segment of one.
+    let walk = "{\"rows\":8,\"checked_per_member\":0,\"open_rows\":3,\"continued\":1}\n"
+    assert walk_counts("replay-emitted", walk, 8, [1])? == [8, 0, 3, 1]
+    let others: Vec<str> = ["", "$walk$walk"]
+    for (from, to) in [("\"rows\":8", "\"rows\":0"), ("\"rows\":8", "\"rows\":6"), ("\"rows\":8", "\"rows\":10"), ("\"checked_per_member\":0", "\"checked_per_member\":9"), ("\"open_rows\":3", "\"open_rows\":9"), ("\"continued\":1", "\"continued\":4"), ("\"continued\":1", "\"continued\":-1"), ("{", "{\"config\":\"every-set\",")] {
+        assert walk.contains(from)
+        others.push(walk.replace(from, to))
+    }
+    for other in others { assert (try walk_counts("replay-emitted", other, 8, [1])).is_err() }
+}
+
+test "a walk that has texts settles windows, and one that has none is a narrowed one" {
+    let some: Option<TextSplit> = .Some(TextSplit { walked: 5, skipped: 7 })
+    let none: Option<TextSplit> = .Some(TextSplit { walked: 0, skipped: 12 })
+    for narrowed in [false, true] {
+        assert read_texts(some, [5, 1, 7], narrowed) is .Right
+        for counts in [[5u64, 0, 7], [4, 1, 7], [5, 1, 6], [0, 0, 12]] { assert read_texts(some, counts, narrowed) is .Wrong }
+        assert read_texts(none, [0, 3, 12], narrowed) is .Wrong && read_texts(.None, [5, 1, 7], narrowed) is .Wrong
+    }
+    assert read_texts(none, [0, 0, 12], true) is .Right && read_texts(none, [0, 0, 12], false) is .Idle
+}
+
+/// The fixture table and its spec.
+priv const GATES_TABLE: str = "fixtures/check-sets/table"
+
+priv fn gates_index() -> ams_kernel.Index needs { std.sys.Fs } fails { ams_kernel.IngestError } { ams_kernel.Index.new(ams_kernel.parse_spec(whole_text("$GATES_TABLE/original.json"))?) }
+
+test "the combinations are every one of the spec's sets, the default first" {
+    provide { std.sys.Host } {
+        let names: Vec<str> = []
+        for one in gate_combinations(gates_index()?)? {
+            assert one.groups.is_empty() == (one.token == "default")
+            names.push(one.token.clone())
+        }
+        assert names.len() == 4 && names[0] == "default" && names.contains("ss03") && names.contains("ss05")
+    }
+}
+
+/// A bench of whole gates in a directory of its own: the fixture's table, committed under the stamp `x`, the stand-in kernel, and an answer to each question that passes.
 priv struct GatesBench {
     root: str,
     request: str,
 }
 
-priv const BENCH_ORDER: str = "# the shipped order\ninput\toutcome\nqsPea\tqsPea\n"
+priv const BENCH_ORDER: str = "# the shipped order\ninput\toutcome\nqsOy\tqsOy\n"
 
 priv fn GatesBench.put(bench: GatesBench, name: str, text: str) needs { std.sys.Host } fails { std.sys.IoError } { put_text(ams_sweep.path_in(bench.root, name), text)? }
 
 priv fn GatesBench.text(bench: GatesBench, name: str) -> Option<str> needs { std.sys.Host } { (try std.sys.Fs.read_text(ams_sweep.path_in(bench.root, name))).ok() }
 
-priv fn gates_bench(root: str) -> GatesBench needs { std.sys.Host, ams_sweep.Posix } fails { std.sys.IoError, ams_kernel.IngestError } {
-    std.sys.Fs.write_atomic(ams_sweep.path_in(root, "base"), [])?
+/// The bench's request with `from`, which it holds, changed to `to`.
+priv fn GatesBench.but(bench: GatesBench, from: str, to: str) -> GatesBench {
+    assert bench.request.contains(from)
+    GatesBench { root: bench.root.clone(), request: bench.request.replace(from, to) }
+}
+
+/// Commits `payload` as the table's windows in `directory`, under the stamp `x`.
+priv fn bench_windows(directory: str, payload: str) needs { std.sys.Host, ams_sweep.Posix } fails { PartsError } {
+    let route = route_of(directory, ams_kernel.EVERY_SET)?
+    let source = PipeSource.of_bytes(std.bytes.of_str(payload).clone())
+    let _ = take_windows(mut source, mut route, OutputCounts.none())?
+    let _ = pack_config(mut route, "x", "a digest", OutputCounts.none())?
+    route.close()
+}
+
+priv fn gates_bench(root: str) -> GatesBench needs { std.sys.Host, ams_sweep.Posix } fails { std.sys.IoError, ams_kernel.IngestError, BuildError, PartsError } {
+    let index = gates_index()?
     let runes: Vec<str> = []
-    for entry in rune_closure(mini_index()?) { runes.push("\"${entry.rune}\":\"${std.text.repeat("1", 64)}\"") }
-    let request = GATES_REQUEST.replace("/k/spec.json", "$root/spec.json").replace("/k/build", root).replace("/k/", "$root/").replace("\"qsPea\":\"${std.text.repeat("1", 64)}\",\"qsIt\":\"${std.text.repeat("2", 64)}\"", std.text.join(runes, ",")).replace("\"every_set\":true,", "")
+    for entry in rune_closure(index) { runes.push("\"${entry.rune}\":\"${std.text.repeat("1", 64)}\"") }
+    let request = GATES_REQUEST.replace("/k/spec.json", "$root/spec.json").replace("/k/build", root).replace("/k/", "$root/").replace("\"qsPea\":\"${std.text.repeat("1", 64)}\",\"qsIt\":\"${std.text.repeat("2", 64)}\"", std.text.join(runes, ",")).replace("\"inputs\":\"stamp\"", "\"inputs\":\"x\"")
     let bench = GatesBench { root: root.clone(), request }
-    bench.put("spec.json", whole_text(MINI_SPEC))?
+    bench.put("spec.json", whole_text("$GATES_TABLE/original.json"))?
     bench.put("kernel", whole_text("fixtures/table-gates/kernel.sh"))?
     ams_sweep.set_mode(ams_sweep.path_in(root, "kernel"), 0o755) catch { std.os.Errno { .. } => assert false }
-    let texts = ""
-    let fired = ""
-    for config in ["default", "ss03"] {
-        let line = TABLE_LINE.replace("\"config\":\"default\"", "\"config\":\"$config\"").replace("\"certificates\":[[]]", "\"certificates\":[[\"qsIt\"]]")
-        bench_tables(root, config, line)?
-        bench.put("settlement-$config.tsv", "$config\n")?
-        // The texts of up to two of the fixture's twelve symbols.
-        texts.push("{\"config\":\"$config\",\"texts\":156,\"windows\":7,\"skipped\":0,\"symbols\":12,\"groups\":[]}\n")
-        fired.push("{\"config\":\"$config\",\"rules\":1,\"witnessed\":1,\"guards\":0,\"failures\":[]}\n")
-        bench.put("answer.replay-emitted.$config", "{\"config\":\"$config\",\"rows\":1,\"checked_per_member\":0,\"open_rows\":0,\"continued\":0}\n")?
-    }
-    bench.put("answer.replay-strings", texts)?
-    bench.put("answer.witness-rules", fired)?
+    for file in ["settlement", "joins"] { bench.put("$file-every-set.tsv", whole_text("$GATES_TABLE/$file-every-set.tsv"))? }
+    bench_windows(root, whole_text("$GATES_TABLE/windows-every-set.tsv"))?
+    bench.combine(2, [])?
+    let table = read_gate_table(gate_table_paths(root), "x")?
+    bench.put("answer.witness-rules", "{\"rules\":${table.rules},\"witnessed\":${table.rules},\"failures\":[]}\n")?
+    bench.put("answer.replay-emitted", "{\"rows\":${bench.base_rows()?},\"checked_per_member\":0,\"open_rows\":0,\"continued\":0}\n")?
     bench
 }
 
-/// Writes one configuration's tables, whose base counts one row.
-priv fn bench_tables(root: str, config: str, line: str) needs { std.sys.Host, ams_sweep.Posix } fails { std.sys.IoError } {
-    let head_file = "windows-$config.head.json.gz"
-    let packed = packed_text(root, "$WINDOWS_LINE_MARKER$line\n", "")
-    std.sys.Fs.write_atomic(ams_sweep.path_in(root, head_file), packed)?
-    let base = "windows-$config.tsv.gz.0.base"
-    let rows = packed_text(root, "a row\n", "")
-    std.sys.Fs.write_atomic(ams_sweep.path_in(root, base), rows)?
-    let head = "{\"format\":\"ams-row-delta-head/1\",\"output\":\"windows-$config.tsv.gz\",\"generation\":0,\"content\":0,\"stamps\":{\"inputs\":\"stamp\",\"head_file\":{\"name\":\"$head_file\",\"size\":${packed.len()},\"sha256\":\"${ams_kernel.sha256_hex(packed)}\""
-    head.push("}},\"base\":{\"name\":\"$base\",\"size\":${rows.len()},\"sha256\":\"${ams_kernel.sha256_hex(rows)}\",\"rows\":1,\"rows_bytes\":6},\"segments\":[],\"merge\":\"key\"}")
-    put_text(ams_sweep.path_in(root, "windows-$config.tsv.gz.head"), head)?
+priv fn GatesBench.base_rows(bench: GatesBench) -> u64 needs { std.sys.Host, ams_sweep.Posix } fails { PartsError } {
+    let .Some(head) = read_head(bench.root, windows_output(ams_kernel.EVERY_SET))? else { assert false }
+    head.base.rows
 }
 
-/// Runs a bench's gates with a shipped order for both configurations, as [`GatesBench.run_shipped`] does.
-priv fn GatesBench.run(bench: GatesBench) -> (GatesEnded, Result<Option<GateFinding>, RunFailure>, Vec<str>) needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix, KernelPosix } fails { BuildError, RunFailure } { bench.run_shipped(["default", "ss03"])? }
-
-/// Runs a bench's gates with a shipped order for `configs`. Answers what they came to, the decision, and the summaries in the order they were placed.
-priv fn GatesBench.run_shipped(bench: GatesBench, configs: [str]) -> (GatesEnded, Result<Option<GateFinding>, RunFailure>, Vec<str>) needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix, KernelPosix } fails { BuildError, RunFailure } {
-    let contexts: Vec<NamedText> = []
-    for config in configs { contexts.push(NamedText { name: config.clone(), value: "${config[..1]}\n" }) }
-    let request = parse_gates_request(std.bytes.of_str(bench.request))?
-    let watch = RunWatch.new()
-    defer watch.release()
-    let log = GateLog.new(false, request.seconds.grace)
-    defer log.release()
-    let placed = PlacedSummaries.new()
-    defer placed.release()
-    let spec = std.bytes.of_str(whole_text(MINI_SPEC)).clone()
-    let gates = TableGates.read(move request, move spec)?
-    watch.begin()?
-    let ended = gates.run(watch, log, placed) { .Some(ShippedOrder { order: BENCH_ORDER.clone(), contexts: contexts.clone() }) }
-    let decided = try gates_decided(mut ended, watch)
-    (ended, decided, placed.names())
+/// The tokens of every combination, in the kernel's order.
+priv fn combination_tokens() -> Vec<str> needs { std.sys.Fs } fails { ams_kernel.IngestError, BuildError } {
+    let names: Vec<str> = []
+    for one in gate_combinations(gates_index()?)? { names.push(one.token.clone()) }
+    names
 }
 
-test "gates that pass write their summaries and ask each kernel for what the request implies" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
-        let dir = std.r#test.TempDir.with_prefix("ams-table-gates")?
-        defer std.r#test.TempDir.close_quiet(move dir)
-        let bench = gates_bench(dir.path())?
-        let (ended, decided, placed) = bench.run()?
-        assert decided is .Ok(.None)
-        assert ended.stages == GateStages { replay: .Passed, witnesses: .Passed, shipped_order: .Passed }
-        assert placed.len() == 3 && placed.contains(REPLAY_SUMMARY) && placed.contains(WITNESS_SUMMARY) && placed.contains(EMITTED_SUMMARY)
-        assert ended.replay.is_some() && ended.combinations.is_none() && ended.witnesses.is_some() && ended.walks.len() == 2 && ended.walks[1].config == "ss03"
-        assert bench.text(WITNESS_SUMMARY) == .Some("{\n  \"pass\": true,\n  \"configs\": {\n    \"default\": {\n      \"rules\": 1,\n      \"witnessed\": 1,\n      \"guards\": 0,\n      \"failures\": []\n    },\n    \"ss03\": {\n      \"rules\": 1,\n      \"witnessed\": 1,\n      \"guards\": 0,\n      \"failures\": []\n    }\n  },\n  \"failures\": []\n}\n")
-        let walks = bench.text("arguments.replay-emitted.ss03") ?? ""
-        assert walks.contains("--table=${bench.root}/settlement-ss03.tsv\n--settlement-sha256=ss03=") && walks.contains("--order-rules=1\n") && walks.contains("--base-rows=1\n") && !walks.contains("--segments")
-        assert bench.text("seen.replay-emitted.ss03.order") == .Some(BENCH_ORDER.clone()) && bench.text("seen.replay-emitted.ss03.context") == .Some("s\n") && bench.text("seen.replay-emitted.ss03.stdin") == .Some("a row\n")
-        assert bench.text("seen.witness-rules.certificates.default") == .Some("qsIt\n")
-        assert (bench.text("arguments.replay-strings") ?? "").contains("--configs=default,ss03\n--max-length=2\n--threads=2\n--answer-groups\n")
-        // Nothing has moved since that record, so the next replay walks nothing.
-        std.sys.Fs.remove(ams_sweep.path_in(bench.root, "started"))?
-        let (again, passed, _) = bench.run()?
-        assert passed is .Ok(.None) && again.replay.is_none() && again.stages.replay == .Passed
-        assert !(bench.text("started") ?? "").contains("replay-strings")
-    }
-}
-
-test "a finding or a wrong answer is the red of its stage" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
-        // What goes wrong, the stages it leaves, whether it is a finding, and its message.
-        for (name, text, replay, witnesses, order, is_found, said) in [
-            ("at.replay-strings", "echo 'a window' >&2; exit 3\n", GateStage.Refused, GateStage.NotRun, GateStage.Passed, true, "the string replay found the tables incomplete: a window"),
-            ("at.replay-strings", "echo no >&2; exit 1\n", .Failed, .NotRun, .Passed, false, "the kernel exited 1 on replay-strings: no"),
-            ("answer.replay-strings", "", .Failed, .NotRun, .Passed, false, "replay-strings answered for () where ('default', 'ss03') were asked for"),
-            ("answer.witness-rules", "{\"config\":\"default\",\"rules\":1,\"witnessed\":0,\"guards\":0,\"failures\":[\"rule 0\"]}\n{\"config\":\"ss03\",\"rules\":1,\"witnessed\":1,\"guards\":0,\"failures\":[]}\n", .Passed, .Refused, .Passed, true, "1 rule(s) whose certificate does not fire them; see "),
-            ("answer.witness-rules", "{\"config\":\"default\",\"rules\":1,\"witnessed\":0,\"guards\":0,\"failures\":[]}\n{\"config\":\"ss03\",\"rules\":1,\"witnessed\":1,\"guards\":0,\"failures\":[]}\n", .Passed, .Failed, .Passed, false, "which do not add up"),
-            ("at.replay-emitted.ss03", "echo 'a row' >&2; exit 3\n", .Passed, .Passed, .Refused, true, "the shipped settlement order answers a row differently from its table: a row"),
-            ("answer.replay-emitted.default", "{\"config\":\"default\",\"rows\":2,\"checked_per_member\":0,\"open_rows\":0,\"continued\":0}\n", .Passed, .Passed, .Failed, false, "over a base of 1 rows and segments of [], which do not add up"),
-        ] {
-            let dir = std.r#test.TempDir.with_prefix("ams-table-gates")?
-            defer std.r#test.TempDir.close_quiet(move dir)
-            let bench = gates_bench(dir.path())?
-            bench.put(name, text)?
-            let (ended, decided, placed) = bench.run()?
-            assert ended.stages == GateStages { replay, witnesses, shipped_order: order }
-            let told = ""
-            match decided {
-                .Ok(.Some(finding)) => {
-                    assert is_found
-                    told = finding.message.clone()
-                },
-                .Err(.Failed { message }) => {
-                    assert !is_found
-                    told = message.clone()
-                },
-                _ => {},
-            }
-            assert told.contains(said)
-            // Only a check that ran is recorded.
-            assert placed.contains(REPLAY_SUMMARY) == (replay != .Failed)
-            assert placed.contains(WITNESS_SUMMARY) == (witnesses == .Passed || witnesses == .Refused)
-            assert placed.contains(EMITTED_SUMMARY) == (order != .Failed)
-        }
-    }
-}
-
-/// The replay's answer for one configuration.
-priv fn replay_answer(config: str, texts: str, windows: u64, skipped: u64, rest: str) -> str { "{\"config\":\"$config\",\"texts\":$texts,\"windows\":$windows,\"skipped\":$skipped,\"symbols\":$rest}\n" }
-
-test "an answer that does not add up fails its stage" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
-        let dir = std.r#test.TempDir.with_prefix("ams-table-gates")?
-        defer std.r#test.TempDir.close_quiet(move dir)
-        let bench = gates_bench(dir.path())?
-        let mine = "12,\"groups\":[]"
-        let good = replay_answer("default", "156", 7, 0, mine)
-        let whole = replay_answer("ss03", "156", 7, 0, mine)
-        let of_letters = "for texts that name other letters than it was asked to walk"
-        let of_counts = "over 12 symbols up to length 2, which come to texts=156 skipped=0"
-        for (answer, said) in [
-            ("$good$good", "answered for ('default', 'default') where"), ("$good", "answered for ('default',) where"), ("$whole$good", "answered for ('ss03', 'default') where"),
-            (replay_answer("ss03", "155", 7, 1, mine), "$of_counts"),
-            (replay_answer("ss03", "156", 0, 0, mine), "windows=0"), (replay_answer("ss03", "0", 7, 156, mine), "$of_counts"),
-            (replay_answer("ss03", "-1", 7, 157, mine), "which is no count"), (replay_answer("ss03", "156.0", 7, 0, mine), "which is no count"), (replay_answer("ss03", "18446744073709551616", 7, 0, mine), "which is no count"),
-            (replay_answer("ss03", "156,\"texts\":156", 7, 0, mine), "is not JSON"), (replay_answer("ss03", "156,\"more\":0", 7, 0, mine), "answer"), ("nothing\n", "is not JSON"),
-            (replay_answer("ss03", "156", 7, 0, "13,\"groups\":[]"), "$of_letters"), (replay_answer("ss03", "156", 7, 0, "12,\"groups\":[[\"qsPea\"]]"), "$of_letters"), (std.text.trim_end(whole), "replay-strings's last line has no end"),
-        ] {
-            bench.put("answer.replay-strings", if said.contains("where") { answer.clone() } else { "$good$answer" })?
-            let (ended, decided, placed) = bench.run()?
-            assert decided is .Err(.Failed { message }) && message.contains(said)
-            assert ended.stages == GateStages { replay: .Failed, witnesses: .NotRun, shipped_order: .Passed } && !placed.contains(REPLAY_SUMMARY)
-        }
-    }
-}
-
-test "a walk's answer is one line of the table it was asked for, whose counts fit its rows" {
-    // Over a base of eight rows and a segment of one.
-    let walk = "{\"config\":\"ss03\",\"rows\":8,\"checked_per_member\":0,\"open_rows\":3,\"continued\":1}\n"
-    assert walk_counts("replay-emitted", walk, "ss03", 8, [1])? == [8, 0, 3, 1]
-    let others: Vec<str> = ["", "$walk$walk"]
-    for (from, to) in [("ss03", "default"), ("\"rows\":8", "\"rows\":0"), ("\"rows\":8", "\"rows\":6"), ("\"rows\":8", "\"rows\":10"), ("\"checked_per_member\":0", "\"checked_per_member\":9"), ("\"open_rows\":3", "\"open_rows\":9"), ("\"continued\":1", "\"continued\":4"), ("\"continued\":1", "\"continued\":-1")] {
-        assert walk.contains(from)
-        others.push(walk.replace(from, to))
-    }
-    for other in others { assert (try walk_counts("replay-emitted", other, "ss03", 8, [1])).is_err() }
-}
-
-test "a moved rune narrows the replay to the runes that read it" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
-        let dir = std.r#test.TempDir.with_prefix("ams-table-gates")?
-        defer std.r#test.TempDir.close_quiet(move dir)
-        let bench = gates_bench(dir.path())?
-        assert bench.run()?.1 is .Ok(.None)
-        let same = std.text.repeat("1", 64)
-        let moved = GatesBench { root: bench.root.clone(), request: bench.request.replace("\"qsOy\":\"$same\"", "\"qsOy\":\"${std.text.repeat("2", 64)}\"") }
-        let places: Vec<str> = []
-        let symbols = ReplaySymbols.of(mini_index()?)?
-        for (rune, named) in symbols.naming { if rune == "qsTea_qsOy" || rune == "qsOy" { for place in named { if !places.contains("$place") { places.push("$place") } } } }
-        // Ten symbols are neither ·Tea nor ·Oy, so 10 texts of one symbol and 100 of two name neither rune.
-        let read = "12,\"groups\":[{\"families\":[\"qsOy\",\"qsTea_qsOy\"],\"positions\":[${std.text.join(places, ",")}]"
-        read.push("}]")
-        // The letters of ·Tea and ·It, which are as many.
-        let others = replay_group(symbols, ["qsTea", "qsIt"]).replace("\"qsTea\",\"qsIt\"", "\"qsOy\",\"qsTea_qsOy\"")
-        for (texts, skipped, rest, said) in [
-            ("46", 110u64, "12,\"groups\":[$others]", "for texts that name other letters than it was asked to walk"), ("1", 155, "$read", "which come to texts=46 skipped=110"), ("47", 109, "$read", "which come to texts=46 skipped=110"), ("46", 110, "12,\"groups\":[]", "for texts that name other letters than it was asked to walk"), ("45", 111, "$read", "which come to texts=46 skipped=110"), ("156", 0, "$read", "which come to texts=46 skipped=110"), ("46", 110, "$read", ""),
-        ] {
-            moved.put("answer.replay-strings", "${replay_answer("default", texts, 5, skipped, rest)}${replay_answer("ss03", texts, 5, skipped, rest)}")?
-            let (ended, decided, _) = moved.run()?
-            assert (if decided is .Err(.Failed { message }) { message.contains(said) } else { said == "" && ended.stages.replay == .Passed })
-            assert (moved.text("arguments.replay-strings") ?? "").contains("\n--families=qsOy,qsTea_qsOy\n")
-        }
-        let record = moved.text(REPLAY_SUMMARY) ?? ""
-        assert record.contains("\"families\": [\n    \"qsOy\",\n    \"qsTea_qsOy\"\n  ]") && record.contains("\"skipped\": 110") && record.contains("\"qsOy\": \"${std.text.repeat("2", 64)}\"") && record.contains("\"qsIt\": \"$same\"")
-        // Against that record nothing has moved, and a rune that moves next is walked alone. A walk of no text checked nothing.
-        std.sys.Fs.remove(ams_sweep.path_in(bench.root, "started"))?
-        assert moved.run()?.1 is .Ok(.None) && !(moved.text("started") ?? "").contains("replay-strings")
-        let next = GatesBench { root: bench.root.clone(), request: moved.request.replace("\"qsSee\":\"$same\"", "\"qsSee\":\"${std.text.repeat("2", 64)}\"") }
-        let none = "12,\"groups\":[${replay_group(symbols, ["qsSee"])}]"
-        next.put("answer.replay-strings", "${replay_answer("default", "0", 0, 156, none)}${replay_answer("ss03", "0", 0, 156, none)}")?
-        assert next.run()?.1 is .Err(.Failed { message }) && message.contains("texts=0") && (next.text("arguments.replay-strings") ?? "").contains("\n--families=qsSee\n")
-        // Tables that lost their record are walked over every text.
-        std.sys.Fs.remove(ams_sweep.path_in(bench.root, REPLAY_SUMMARY))?
-        next.put("answer.replay-strings", "${replay_answer("default", "156", 7, 0, "12,\"groups\":[]")}${replay_answer("ss03", "156", 7, 0, "12,\"groups\":[]")}")?
-        assert next.run()?.1 is .Ok(.None) && !(next.text("arguments.replay-strings") ?? "").contains("--families=")
-    }
-}
-
-/// Has the replay of the combinations answer for the texts of up to `longest` symbols that name a letter of every set and, where there are any, one of the `moved` runes.
+/// Has the replay answer, for each combination, for the texts of up to `longest` symbols that name a letter of every set it has on and, where there are any, one of the `moved` runes.
 priv fn GatesBench.combine(bench: GatesBench, longest: u64, moved: [str]) needs { std.sys.Host } fails { std.sys.IoError, ams_kernel.IngestError, BuildError } {
-    let symbols = ReplaySymbols.of(mini_index()?)?
+    bench.put("answer.replay-strings", combined_answer(longest, moved)?)?
+}
+
+priv fn combined_answer(longest: u64, moved: [str]) -> str needs { std.sys.Fs } fails { ams_kernel.IngestError, BuildError } {
+    let symbols = ReplaySymbols.of(gates_index()?)?
     let answers = ""
-    for one in gate_combinations(mini_index()?, ["default", "ss03"])? {
+    for one in gate_combinations(gates_index()?)? {
         let groups: Vec<Vec<str>> = one.groups.clone()
         if !moved.is_empty() { groups.push(moved.to_vec()) }
         let listed: Vec<str> = []
         for runes in groups { listed.push(replay_group(symbols, runes)) }
         let .Some(split) = symbols.split(longest, groups) else { fail build_failure("past counting") }
-        answers.push(replay_answer(one.token, "${split.walked}", std.num.min(5, split.walked), split.skipped, "12,\"groups\":[${std.text.join(listed, ",")}]"))
+        answers.push(replay_answer(one.token, "${split.walked}", std.num.min(5, split.walked), split.skipped, "${symbols.count},\"groups\":[${std.text.join(listed, ",")}]"))
     }
-    bench.put("answer.replay-strings.${ams_kernel.EVERY_SET}", answers)?
+    answers
 }
 
 /// A group of runes as the kernel's answer gives it, with the place of each symbol that names one.
@@ -350,222 +232,24 @@ priv fn replay_group(symbols: ReplaySymbols, runes: Vec<str>) -> str {
     group
 }
 
-/// A bench with the table for all of the sets beside the two configurations' tables, with an answer to each question that passes.
-priv fn every_set_bench(root: str) -> GatesBench needs { std.sys.Host, ams_sweep.Posix } fails { std.sys.IoError, ams_kernel.IngestError, BuildError } {
-    let every = ams_kernel.EVERY_SET
-    let bench = gates_bench(root)?
-    bench_tables(root, every, TABLE_LINE.replace("\"config\":\"default\"", "\"config\":\"$every\"").replace("\"certificates\":[[]]", "\"certificates\":[[\"qsIt\"]]"))?
-    bench.put("settlement-$every.tsv", "every\n")?
-    bench.combine(2, [])?
-    bench.put("answer.witness-rules", "${bench.text("answer.witness-rules") ?? ""}{\"config\":\"$every\",\"rules\":1,\"witnessed\":1,\"guards\":0,\"failures\":[]}\n")?
-    bench.put("answer.replay-emitted.$every", "{\"config\":\"$every\",\"rows\":1,\"checked_per_member\":0,\"open_rows\":0,\"continued\":0}\n")?
-    GatesBench { root: root.clone(), request: bench.request.replace("\"inputs\"", "\"every_set\":true,\"inputs\"") }
+/// The replay's answer for one combination.
+priv fn replay_answer(config: str, texts: str, windows: u64, skipped: u64, rest: str) -> str { "{\"config\":\"$config\",\"texts\":$texts,\"windows\":$windows,\"skipped\":$skipped,\"symbols\":$rest}\n" }
+
+/// What gates came to: how they ended, the decision, the summaries in the order they were placed, and the lines they kept.
+priv struct BenchEnd {
+    ended: GatesEnded,
+    decided: Result<Option<GateFinding>, RunFailure>,
+    placed: Vec<str>,
+    lines: Vec<str>,
 }
 
-test "the table for all of the sets is checked with the configurations" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
-        let dir = std.r#test.TempDir.with_prefix("ams-table-gates")?
-        defer std.r#test.TempDir.close_quiet(move dir)
-        let every = ams_kernel.EVERY_SET
-        let bench = every_set_bench(dir.path())?
-        let names: Vec<str> = []
-        for one in gate_combinations(mini_index()?, ["default", "ss03"])? { names.push(one.token.clone()) }
-        let all = ["default", "ss03", every.clone()]
-        let (ended, decided, placed) = bench.run_shipped(all)?
-        assert decided is .Ok(.None) && placed.len() == 3 && ended.walks.len() == 3
-        assert ended.replay is .Some(own) && own.walks == 2
-        assert ended.combinations is .Some(held) && held.walks == std.num.min(2, names.len())
-        assert (bench.text("arguments.replay-strings.$every") ?? "").contains("\n--configs=${std.text.join(names, ",")}\n--max-length=2\n--threads=2\n--answer-groups\n--rules=$every\n--settlement-sha256=$every=")
-        assert !(bench.text("arguments.replay-strings") ?? "").contains("$every") && (bench.text("arguments.witness-rules") ?? "").contains("\n--configs=default,ss03\n--$every\n")
-        let record = bench.text(REPLAY_SUMMARY) ?? ""
-        for name in names { assert record.contains("    \"$name\": {\n      \"texts\": ") }
-        assert !record.contains("\"$every\"") && (bench.text(WITNESS_SUMMARY) ?? "").contains("    \"$every\": {\n") && (bench.text(EMITTED_SUMMARY) ?? "").contains("    \"$every\": {\n")
-        assert (bench.text("arguments.witness-rules") ?? "").contains("\n--certificates=$every=/dev/fd/") && (bench.text("arguments.replay-emitted.$every") ?? "").contains("\n--config=$every\n") && bench.text("seen.replay-emitted.$every.context") == .Some("e\n")
-        // A record that holds the combinations is a base for them, and one of the configurations alone is none.
-        std.sys.Fs.remove(ams_sweep.path_in(bench.root, "started"))?
-        let (again, passed, _) = bench.run_shipped(all)?
-        assert passed is .Ok(.None) && again.replay.is_none() && again.combinations.is_none() && !(bench.text("started") ?? "").contains("replay-strings")
-        for name in names { assert (bench.text(REPLAY_SUMMARY) ?? "").contains("    \"$name\": {") }
-        let whole = bench.text(REPLAY_SUMMARY) ?? ""
-        let from = whole.find("  \"combinations\": {") ?? 0
-        let to = whole.find_from("\n  },\n", from) ?? 0
-        assert from > 0 && to > from
-        bench.put(REPLAY_SUMMARY, "${whole[..from]}${whole[to + 6..]}")?
-        let (anew, walked, _) = bench.run_shipped(all)?
-        assert walked is .Ok(.None) && anew.replay.is_some() && anew.combinations.is_some()
-        // Exactly the tables that are walked have a context in the shipped order.
-        for (configs, said) in [("default ss03", "the shipped order holds no context for $every"), ("default ss03 $every ss04", "the shipped order holds a context for ss04, which is not among the tables the gates walk")] {
-            assert bench.run_shipped(std.text.split(configs, " "))?.1 is .Err(.Failed { message }) && message == said
-        }
-        std.sys.Fs.remove(ams_sweep.path_in(bench.root, REPLAY_SUMMARY))?
-        let good = bench.text("answer.replay-strings.$every") ?? ""
-        bench.put("answer.replay-strings.$every", good.replace("\"skipped\":", "\"skipped\":1"))?
-        assert bench.run_shipped(all)?.1 is .Err(.Failed { message }) && message.contains("which come to texts=")
-    }
-}
+/// Runs a bench's gates with a shipped order of the one table.
+priv fn GatesBench.run(bench: GatesBench) -> BenchEnd needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix, KernelPosix } fails { BuildError, RunFailure } { bench.run_with([ams_kernel.EVERY_SET.clone()], true)? }
 
-test "what is wrong with the table for all of the sets is told as a configuration's is" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
-        let dir = std.r#test.TempDir.with_prefix("ams-table-gates")?
-        defer std.r#test.TempDir.close_quiet(move dir)
-        let every = ams_kernel.EVERY_SET
-        let bench = every_set_bench(dir.path())?
-        let all = ["default", "ss03", every.clone()]
-        let good = bench.text("answer.replay-strings.$every") ?? ""
-        for (answer, said) in [("", "replay-strings answered for () where"), (good.replace("\"positions\":[", "\"positions\":[11,"), "for texts that name other letters than it was asked to walk")] {
-            bench.put("answer.replay-strings.$every", answer)?
-            let (ended, decided, _) = bench.run_shipped(all)?
-            assert ended.stages.replay == .Failed && decided is .Err(.Failed { message }) && message.contains(said) && bench.text(REPLAY_SUMMARY).is_none()
-        }
-        bench.put("answer.replay-strings.$every", good)?
-        // The tables of the bench are not their head lines', which a kernel that fails over them is told with.
-        bench.put("at.replay-strings.$every", "echo no >&2; exit 1\n")?
-        assert bench.run_shipped(all)?.1 is .Err(.Failed { message }) && message.contains("on replay-strings: no") && message.contains("settlement-$every.tsv was written over after")
-        bench.put("at.replay-strings.$every", "")?
-        bench.put("at.replay-emitted.$every", "echo 'a row' >&2; exit 3\n")?
-        assert bench.run_shipped(all)?.1 is .Ok(.Some(finding)) && finding.message == "the shipped settlement order answers a row differently from its table: a row"
-        // Gates that are not asked for the table do not pass its context over.
-        let plain = GatesBench { root: bench.root.clone(), request: bench.request.replace("\"every_set\":true,", "") }
-        plain.put("answer.witness-rules", "{\"config\":\"default\",\"rules\":1,\"witnessed\":1,\"guards\":0,\"failures\":[]}\n{\"config\":\"ss03\",\"rules\":1,\"witnessed\":1,\"guards\":0,\"failures\":[]}\n")?
-        assert plain.run_shipped(all)?.1 is .Err(.Failed { message }) && message == "the shipped order holds a context for $every, which is not among the tables the gates walk"
-    }
-}
-
-test "a combination with no text passes a narrowed replay alone" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
-        let dir = std.r#test.TempDir.with_prefix("ams-table-gates")?
-        defer std.r#test.TempDir.close_quiet(move dir)
-        let bench = every_set_bench(dir.path())?
-        let all = ["default", "ss03", ams_kernel.EVERY_SET.clone()]
-        assert bench.run_shipped(all)?.1 is .Ok(.None)
-        let moved = GatesBench { root: bench.root.clone(), request: bench.request.replace("\"qsSee\":\"${std.text.repeat("1", 64)}\"", "\"qsSee\":\"${std.text.repeat("2", 64)}\"") }
-        // One text of ·See alone, and it on either side of each of the twelve symbols.
-        let see = "12,\"groups\":[${replay_group(ReplaySymbols.of(mini_index()?)?, ["qsSee"])}]"
-        moved.put("answer.replay-strings", "${replay_answer("default", "24", 5, 132, see)}${replay_answer("ss03", "24", 5, 132, see)}")?
-        moved.combine(2, ["qsSee"])?
-        assert moved.run_shipped(all)?.1 is .Ok(.None)
-        // ·Tea and ·It have a set each, and with ·See they are three letters.
-        let record = moved.text(REPLAY_SUMMARY) ?? ""
-        assert record.contains("  \"families\": [\n    \"qsSee\"\n  ]") && record.contains("    \"ss02+ss04\": {\n      \"texts\": 0,\n") && record.contains("    \"ss02\": {\n      \"texts\": 2,\n")
-        // A full replay with no text for a combination checks nothing of it.
-        std.sys.Fs.remove(ams_sweep.path_in(bench.root, REPLAY_SUMMARY))?
-        let short = GatesBench { root: bench.root.clone(), request: moved.request.replace("\"max_length\":2", "\"max_length\":1") }
-        short.put("answer.replay-strings", "${replay_answer("default", "12", 5, 0, "12,\"groups\":[]")}${replay_answer("ss03", "12", 5, 0, "12,\"groups\":[]")}")?
-        short.combine(1, [])?
-        assert short.run_shipped(all)?.1 is .Err(.Failed { message }) && message.contains("no text of up to 1 symbols names a letter of every set of ss02+ss04, so a full walk checks nothing of it")
-        assert short.text(REPLAY_SUMMARY).is_none()
-    }
-}
-
-test "a witness or a walk answers for the tables that were asked for" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
-        let dir = std.r#test.TempDir.with_prefix("ams-table-gates")?
-        defer std.r#test.TempDir.close_quiet(move dir)
-        let bench = gates_bench(dir.path())?
-        let fired = bench.text("answer.witness-rules") ?? ""
-        let walked = bench.text("answer.replay-emitted.ss03") ?? ""
-        for (name, answer, said) in [
-            ("witness-rules", fired.replace("\"ss03\"", "\"ss04\""), "witness-rules answered for ('default', 'ss04') where ('default', 'ss03') were asked for"),
-            ("witness-rules", fired.replace("[]", "7"), "witness-rules answered default's failures with other than a list of lines"), ("witness-rules", fired.replace("[]", "[7]"), "witness-rules answered default's failures with other than a list of lines"),
-            ("replay-emitted.ss03", walked.replace("\"ss03\"", "\"default\""), "replay-emitted answered for ('default',) where ('ss03',) were asked for"),
-        ] {
-            let kept = bench.text("answer.$name") ?? ""
-            bench.put("answer.$name", answer)?
-            let told = bench.run()?.1
-            bench.put("answer.$name", kept)?
-            assert told is .Err(.Failed { message }) && message == said
-        }
-    }
-}
-
-test "a finding of the replay over the combinations is the replay's" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
-        let dir = std.r#test.TempDir.with_prefix("ams-table-gates")?
-        defer std.r#test.TempDir.close_quiet(move dir)
-        let bench = every_set_bench(dir.path())?
-        bench.put("at.replay-strings.${ams_kernel.EVERY_SET}", "echo 'ss04: wrong' >&2; exit 3\n")?
-        let (ended, decided, _) = bench.run()?
-        assert ended.stages.replay == .Refused && ended.stages.witnesses == .NotRun
-        assert decided is .Ok(.Some(finding)) && finding.message == "the string replay found the tables incomplete: ss04: wrong"
-        assert (bench.text(REPLAY_SUMMARY) ?? "").contains("\"pass\": false")
-        // A finding of the configurations is told, and the combinations are not walked after it.
-        std.sys.Fs.remove(ams_sweep.path_in(bench.root, "at.replay-strings.${ams_kernel.EVERY_SET}"))?
-        bench.put("at.replay-strings", "case \"$$*\" in *--rules=*) ;; *) echo 'default: wrong' >&2; exit 3 ;; esac\n")?
-        let (first, red, _) = bench.run()?
-        assert first.stages.replay == .Refused && first.combinations.is_none()
-        assert red is .Ok(.Some(finding)) && finding.message == "the string replay found the tables incomplete: default: wrong"
-    }
-}
-
-test "a segment may hold more rows than its base" {
-    check_walked("default", [5, 0, 0, 0], 3, [9])?
-    check_walked("default", [12, 0, 0, 0], 3, [9])?
-    assert (try check_walked("default", [13, 0, 0, 0], 3, [9])).is_err()
-}
-
-test "the finding of the walks is the first configuration's, whichever walk ends first" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
-        let dir = std.r#test.TempDir.with_prefix("ams-table-gates")?
-        defer std.r#test.TempDir.close_quiet(move dir)
-        let bench = gates_bench(dir.path())?
-        bench.put("at.replay-emitted.default", "until grep -q replay-emitted.ss03 \"$$here/started\"; do sleep 0.02; done; sleep 0.3\necho 'default: a row' >&2\nexit 3\n")?
-        bench.put("at.replay-emitted.ss03", "echo 'ss03: a row' >&2\nexit 3\n")?
-        let both = GatesBench { root: bench.root.clone(), request: bench.request.replace("\"walks\":1", "\"walks\":2") }
-        assert both.run()?.1 is .Ok(.Some(finding)) && finding.message == "the shipped settlement order answers a row differently from its table: default: a row"
-    }
-}
-
-test "a walk is held to the rows of the base and of each segment" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
-        let dir = std.r#test.TempDir.with_prefix("ams-table-gates")?
-        defer std.r#test.TempDir.close_quiet(move dir)
-        let bench = gates_bench(dir.path())?
-        let line = TABLE_LINE.replace("\"config\":\"default\"", "\"config\":\"ss03\"").replace("\"certificates\":[[]]", "\"certificates\":[[\"qsIt\"]]")
-        for name in [windows_output("ss03"), "windows-ss03.tsv.gz.0.base"] { let _ = try std.sys.Fs.remove(ams_sweep.path_in(bench.root, name)) }
-        std.sys.Fs.remove(windows_head_path(bench.root, "ss03"))?
-        // A base of three rows and a segment of two.
-        for rows in ["$WINDOWS_COLUMN_LINE${"qsPea\t-\t-\t-\t-\t-\tqsPea\n".repeat(3)}", "+\tqsTea\t-\t-\t-\t-\t-\tqsTea\n".repeat(2)] {
-            let route = route_of(bench.root, "ss03")?
-            let source = PipeSource.of_bytes(std.bytes.of_str("$WINDOWS_LINE_MARKER$line\n$rows"))
-            let _ = take_windows(mut source, mut route, OutputCounts.none())?
-            let _ = pack_config(mut route, "stamp", "a digest", OutputCounts.none())?
-            route.close()
-        }
-        for (rows, fits) in [("6", false), ("5", true), ("1", true)] {
-            bench.put("answer.replay-emitted.ss03", "{\"config\":\"ss03\",\"rows\":$rows,\"checked_per_member\":0,\"open_rows\":0,\"continued\":0}\n")?
-            let (_, decided, _) = bench.run()?
-            assert (if decided is .Err(.Failed { message }) { !fits && message.contains("over a base of 3 rows and segments of [2], which do not add up") } else { fits })
-        }
-        assert (bench.text("arguments.replay-emitted.ss03") ?? "").contains("--base-rows=3\n") && (bench.text("arguments.replay-emitted.ss03") ?? "").contains("--segments=")
-    }
-}
-
-test "a walk that has texts settles windows, and one that has none is a narrowed one" {
-    let some: Option<TextSplit> = .Some(TextSplit { walked: 5, skipped: 7 })
-    let none: Option<TextSplit> = .Some(TextSplit { walked: 0, skipped: 12 })
-    for narrowed in [false, true] {
-        assert read_texts(some, [5, 1, 7], narrowed) is .Right
-        for counts in [[5u64, 0, 7], [4, 1, 7], [5, 1, 6], [0, 0, 12]] { assert read_texts(some, counts, narrowed) is .Wrong }
-        assert read_texts(none, [0, 3, 12], narrowed) is .Wrong && read_texts(.None, [5, 1, 7], narrowed) is .Wrong
-    }
-    assert read_texts(none, [0, 0, 12], true) is .Right && read_texts(none, [0, 0, 12], false) is .Idle
-}
-
-test "the combinations of the sets are those that no configuration is" {
-    provide { std.sys.Host } {
-        let names: Vec<str> = []
-        for one in gate_combinations(mini_index()?, ["default", "ss02"])? {
-            assert !one.groups.is_empty()
-            names.push(one.token.clone())
-        }
-        let all: Vec<str> = []
-        for one in gate_combinations(mini_index()?, [])? { if one.token != "default" && one.token != "ss02" { all.push(one.token.clone()) } }
-        assert names == all && names.contains("ss04") && !names.is_empty()
-    }
-}
-
-/// Reads a bench's gates, writes over the settlement table of `config`, and runs them. Answers what is told.
-priv fn GatesBench.written_over(bench: GatesBench, config: str) -> str needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix, KernelPosix } fails { std.sys.IoError, BuildError, RunFailure } {
+/// Runs a bench's gates with a shipped order whose contexts are `contexts`, over a head that `committed` says is in place or never will be.
+priv fn GatesBench.run_with(bench: GatesBench, contexts: [str], committed: bool) -> BenchEnd needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix, KernelPosix } fails { BuildError, RunFailure } {
+    let named: Vec<NamedText> = []
+    for name in contexts { named.push(NamedText { name: name.clone(), value: "${name[..1]}\n" }) }
     let request = parse_gates_request(std.bytes.of_str(bench.request))?
     let watch = RunWatch.new()
     defer watch.release()
@@ -573,23 +257,283 @@ priv fn GatesBench.written_over(bench: GatesBench, config: str) -> str needs { s
     defer log.release()
     let placed = PlacedSummaries.new()
     defer placed.release()
-    let gates = TableGates.read(move request, std.bytes.of_str(whole_text(MINI_SPEC)).clone())?
-    // The bench's tables are not the ones their head lines render to, and here they stand for them.
-    for at in 0..gates.tables.len() { gates.tables[at].settlement = ams_kernel.sha256_hex(std.bytes.of_str(bench.text("settlement-${gates.request.tables[at]}.tsv") ?? "")) }
-    bench.put("settlement-$config.tsv", "another\n")?
-    let ended = gates.run(watch, log, placed) { .Some(ShippedOrder { order: BENCH_ORDER.clone(), contexts: [NamedText { name: "default", value: "d\n" }, NamedText { name: "ss03", value: "s\n" }] }) }
-    failure_of(try gates_decided(mut ended, watch))
+    let spec = std.bytes.of_str(whole_text("$GATES_TABLE/original.json")).clone()
+    let gates = TableGates.read(move request, move spec)?
+    watch.begin()?
+    let ended = gates.run(watch, log, placed, { => committed }, { => .Some(ShippedOrder { order: BENCH_ORDER.clone(), contexts: named.clone() }) })
+    let decided = try gates_decided(mut ended, watch)
+    BenchEnd { ended, decided, placed: placed.names(), lines: log.kept_lines() }
 }
 
-test "a kernel that fails over a table that was written over says so of that table" {
+/// A failure's message, or what ended the run otherwise.
+priv fn gates_failure<T>(ended: Result<T, RunFailure>) -> str {
+    match ended {
+        .Ok(_) => "no failure",
+        .Err(.Stopped { signal }) => "stopped $signal",
+        .Err(.Failed { message }) => message.clone(),
+        .Err(.GivenUp) => "given up",
+    }
+}
+
+priv fn line_starting(lines: [str], start: str) -> str {
+    for line in lines { if line.starts_with(start) { return line.clone() } }
+    ""
+}
+
+test "gates that pass write their summaries and ask each kernel for what the request implies" {
     provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
         let dir = std.r#test.TempDir.with_prefix("ams-table-gates")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let bench = gates_bench(dir.path())?
-        bench.put("at.replay-emitted.default", "echo no >&2; exit 1\n")?
-        for (name, said) in [("ss03", ""), ("default", "; ${bench.root}/settlement-default.tsv was written over after the build that wrote it")] {
-            assert bench.written_over(name)? == "the kernel exited 1 on replay-emitted: no$said"
+        let end = bench.run()?
+        assert end.decided is .Ok(.None)
+        assert end.ended.stages == GateStages { replay: .Passed, witnesses: .Passed, set_table: .Passed, shipped_order: .Passed }
+        assert end.placed.len() == 3 && end.placed.contains(REPLAY_SUMMARY) && end.placed.contains(WITNESS_SUMMARY) && end.placed.contains(EMITTED_SUMMARY)
+        let tokens = combination_tokens()?
+        assert end.ended.replay is .Some(own) && own.walks == 2 && end.ended.witnesses.is_some() && end.ended.walk.is_some()
+        let table = read_gate_table(gate_table_paths(bench.root), "x")?
+        let rules = table.rules
+        assert bench.text(WITNESS_SUMMARY) == .Some("{\n  \"pass\": true,\n  \"configs\": {\n    \"every-set\": {\n      \"rules\": $rules,\n      \"witnessed\": $rules,\n      \"failures\": []\n    }\n  },\n  \"failures\": []\n}\n")
+        // The set-table check settles the table over its spec, and says so.
+        let checked = line_starting(end.lines, "[t] check_set_table ")
+        assert checked.contains(" rules=$rules ") && checked.contains(" workers=1") && checked.contains(" unreached=0 ")
+        let held = "--settlement-sha256=${table.settlement}"
+        let replay = bench.text("arguments.replay-strings") ?? ""
+        assert replay.contains("\n${bench.root}\n--configs=${std.text.join(tokens, ",")}\n--max-length=2\n--threads=2\n--answer-groups\n$held\n--timings\n") && !replay.contains("--families=")
+        let witness = bench.text("arguments.witness-rules") ?? ""
+        assert witness.contains("\n${bench.root}\n--certificates=/dev/fd/") && witness.ends_with("\n$held\n--timings\n")
+        let walk = bench.text("arguments.replay-emitted") ?? ""
+        assert walk.contains("\n-\n--table=${bench.root}/settlement-every-set.tsv\n$held\n--order=/dev/fd/") && walk.contains("--order-rules=1\n") && walk.contains("--base-rows=${bench.base_rows()?}\n") && !walk.contains("--segments") && !walk.contains("--config")
+        assert bench.text("seen.replay-emitted.order") == .Some(BENCH_ORDER.clone()) && bench.text("seen.replay-emitted.context") == .Some("e\n")
+        assert bench.text("seen.witness-rules.certificates") == .Some(certificates_text(table.certificates)?)
+        let record = bench.text(REPLAY_SUMMARY) ?? ""
+        assert record.starts_with("{\n  \"format\": \"ams-replay/2\",\n  \"max_length\": 2,\n  \"families\": null,\n  \"walked\": true,\n  \"combinations\": {\n    \"default\": {\n      \"texts\": ") && !record.contains("imports") && !record.contains("\"configs\"")
+        for token in tokens { assert record.contains("    \"$token\": {\n      \"texts\": ") }
+        assert (bench.text(EMITTED_SUMMARY) ?? "").contains("  \"configs\": {\n    \"every-set\": {\n      \"rows\": ")
+        // Nothing has moved since that record, so the next replay walks nothing; the set-table check runs again all the same.
+        std.sys.Fs.remove(ams_sweep.path_in(bench.root, "started"))?
+        let again = bench.run()?
+        assert again.decided is .Ok(.None) && again.ended.replay.is_none() && again.ended.stages.replay == .Passed && again.ended.stages.set_table == .Passed
+        assert !(bench.text("started") ?? "").contains("replay-strings") && line_starting(again.lines, "[t] check_set_table ") != ""
+    }
+}
+
+test "a finding or a wrong answer is the red of its stage" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+        // What goes wrong, the stages it leaves, whether it is a finding, and its message.
+        for (name, text, replay, witnesses, order, is_found, said) in [
+            ("at.replay-strings", "echo 'a window' >&2; exit 3\n", GateStage.Refused, GateStage.NotRun, GateStage.Passed, true, "the string replay found the tables incomplete: a window"),
+            ("at.replay-strings", "echo no >&2; exit 1\n", .Failed, .NotRun, .Passed, false, "the kernel exited 1 on replay-strings: no"),
+            ("answer.replay-strings", "", .Failed, .NotRun, .Passed, false, "replay-strings answered for () where ("),
+            ("answer.witness-rules", "{\"rules\":36,\"witnessed\":35,\"failures\":[\"rule 0\"]}\n", .Passed, .Refused, .Passed, true, "1 rule(s) whose certificate does not fire them; see "),
+            ("answer.witness-rules", "{\"rules\":36,\"witnessed\":35,\"failures\":[]}\n", .Passed, .Failed, .Passed, false, "which do not add up"),
+            ("answer.witness-rules", "{\"rules\":36,\"witnessed\":36,\"guards\":0,\"failures\":[]}\n", .Passed, .Failed, .Passed, false, "witness-rules"),
+            ("answer.witness-rules", "{\"rules\":36,\"witnessed\":36,\"failures\":[]}\n{\"rules\":36,\"witnessed\":36,\"failures\":[]}\n", .Passed, .Failed, .Passed, false, "witness-rules answered 2 lines where one table was asked for"),
+            ("answer.witness-rules", "{\"rules\":36,\"witnessed\":36,\"failures\":7}\n", .Passed, .Failed, .Passed, false, "witness-rules answered the failures with other than a list of lines"),
+            ("at.replay-emitted", "echo 'a row' >&2; exit 3\n", .Passed, .Passed, .Refused, true, "the shipped settlement order answers a row differently from its table: a row"),
+            ("answer.replay-emitted", "{\"rows\":1,\"checked_per_member\":0,\"open_rows\":0,\"continued\":0}\n", .Passed, .Passed, .Failed, false, "rows and segments of [], which do not add up"),
+        ] {
+            let dir = std.r#test.TempDir.with_prefix("ams-table-gates")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let bench = gates_bench(dir.path())?
+            bench.put(name, text)?
+            let end = bench.run()?
+            assert end.ended.stages == GateStages { replay, witnesses, set_table: .Passed, shipped_order: order }
+            let told = ""
+            match end.decided {
+                .Ok(.Some(finding)) => {
+                    assert is_found
+                    told = finding.message.clone()
+                },
+                .Err(.Failed { message }) => {
+                    assert !is_found
+                    told = message.clone()
+                },
+                _ => {},
+            }
+            assert told.contains(said)
+            // Only a check that ran is recorded.
+            assert end.placed.contains(REPLAY_SUMMARY) == (replay != .Failed)
+            assert end.placed.contains(WITNESS_SUMMARY) == (witnesses == .Passed || witnesses == .Refused)
+            assert end.placed.contains(EMITTED_SUMMARY) == (order != .Failed)
         }
+    }
+}
+
+test "the fixture table has as many rules as the witness answers count" {
+    provide { std.sys.Host, ams_sweep.Posix } {
+        let dir = std.r#test.TempDir.with_prefix("ams-table-gates")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let bench = gates_bench(dir.path())?
+        // The witness cases above are written for this many.
+        assert read_gate_table(gate_table_paths(bench.root), "x")?.rules == 36
+    }
+}
+
+test "a table the spec settles otherwise is the set-table check's finding, and the others still run" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+        let dir = std.r#test.TempDir.with_prefix("ams-table-gates")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let bench = gates_bench(dir.path())?
+        // Without the join line of two ·Oy side by side.
+        let joins = bench.text("joins-every-set.tsv") ?? ""
+        let gone = "qsOy.sole\tqsOy.sole\t"
+        let from = joins.find(gone) ?? 0
+        assert from > 0
+        let to = joins.find_from("\n", from) ?? 0
+        bench.put("joins-every-set.tsv", "${joins[..from]}${joins[to + 1..]}")?
+        let end = bench.run()?
+        assert end.ended.stages == GateStages { replay: .Passed, witnesses: .Passed, set_table: .Refused, shipped_order: .Passed }
+        assert end.decided is .Ok(.Some(finding)) && finding.class == "SystemExit" && finding.message.starts_with("check_set_table: ") && finding.message.contains("joins without a line")
+        assert end.placed.len() == 3 && line_starting(end.lines, "[t] check_set_table ").contains(" faults=true")
+        // A finding of the replay comes before it, on a replay that walks every text.
+        std.sys.Fs.remove(ams_sweep.path_in(bench.root, REPLAY_SUMMARY))?
+        bench.put("at.replay-strings", "echo 'a window' >&2; exit 3\n")?
+        let both = bench.run()?
+        assert both.ended.stages.set_table == .Refused && both.decided is .Ok(.Some(first)) && first.message == "the string replay found the tables incomplete: a window"
+    }
+}
+
+test "a head that is never committed fails the set-table check" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+        let dir = std.r#test.TempDir.with_prefix("ams-table-gates")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let bench = gates_bench(dir.path())?
+        let end = bench.run_with([ams_kernel.EVERY_SET.clone()], false)?
+        assert end.ended.stages == GateStages { replay: .Passed, witnesses: .Passed, set_table: .Failed, shipped_order: .Passed }
+        assert gates_failure(end.decided) == "the windows head was never committed, so the set-table check has no rows to read"
+    }
+}
+
+test "a set-table check past its limit is stopped and fails its stage" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+        let dir = std.r#test.TempDir.with_prefix("ams-table-gates")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let bench = gates_bench(dir.path())?
+        assert bench.request.contains("\"set_table\":30,")
+        bench.request = bench.request.replace("\"set_table\":30,", "\"set_table\":1e-9,")
+        let end = bench.run()?
+        assert end.ended.stages == GateStages { replay: .Passed, witnesses: .Passed, set_table: .Failed, shipped_order: .Passed }
+        assert gates_failure(end.decided) == "check_set_table: it ran past its 0.000000001 seconds and was stopped"
+    }
+}
+
+test "the shipped order holds the one context of the table" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+        let dir = std.r#test.TempDir.with_prefix("ams-table-gates")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let bench = gates_bench(dir.path())?
+        let cases: Vec<Vec<str>> = [[], ["default"], [ams_kernel.EVERY_SET.clone(), "ss03"]]
+        for contexts in cases {
+            let end = bench.run_with(contexts, true)?
+            assert end.ended.stages.shipped_order == .Failed && gates_failure(end.decided).contains("where the gates walk the one table every-set")
+            assert !(bench.text("started") ?? "").contains("replay-emitted")
+        }
+    }
+}
+
+test "an answer that does not add up fails its stage" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+        let dir = std.r#test.TempDir.with_prefix("ams-table-gates")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let bench = gates_bench(dir.path())?
+        let good = bench.text("answer.replay-strings") ?? ""
+        let lines = std.text.lines(good)
+        assert lines.len() == 4
+        let first = "${lines[0]}\n"
+        let rest = "${lines[1]}\n${lines[2]}\n${lines[3]}\n"
+        let last = "${lines[3]}\n"
+        let all_but_last = "${lines[0]}\n${lines[1]}\n${lines[2]}\n"
+        let of_letters = "for texts that name other letters than it was asked to walk"
+        for (answer, said) in [
+            ("$first$good", "answered for ("), ("$rest", "answered for ("), ("$rest$first", "answered for ("), ("$all_but_last$all_but_last", "answered for ("),
+            ("$all_but_last${last.replace("\"windows\":", "\"windows\":0,\"was\":")}", "answer"), ("$all_but_last${last.replace("\"texts\":", "\"texts\":-")}", "which is no count"),
+            ("$all_but_last${last.replace("\"skipped\":", "\"skipped\":1")}", "which come to texts="), ("$all_but_last${last.replace("\"symbols\":", "\"symbols\":1")}", of_letters.clone()),
+            ("$all_but_last${last.replace("\"positions\":[", "\"positions\":[99,")}", of_letters.clone()), ("nothing\n", "is not JSON"), (std.text.trim_end(good), "replay-strings's last line has no end"),
+        ] {
+            bench.put("answer.replay-strings", answer)?
+            let end = bench.run()?
+            assert end.decided is .Err(.Failed { message }) && message.contains(said)
+            assert end.ended.stages.replay == .Failed && end.ended.stages.witnesses == .NotRun && end.ended.stages.set_table == .Passed && !end.placed.contains(REPLAY_SUMMARY)
+        }
+    }
+}
+
+test "a moved rune narrows the replay to the runes that read it" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+        let dir = std.r#test.TempDir.with_prefix("ams-table-gates")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let bench = gates_bench(dir.path())?
+        assert bench.run()?.decided is .Ok(.None)
+        let same = std.text.repeat("1", 64)
+        let moved = bench.but("\"qsOy\":\"$same\"", "\"qsOy\":\"${std.text.repeat("2", 64)}\"")
+        let families: Vec<str> = []
+        for entry in rune_closure(gates_index()?) { if entry.reads.contains("qsOy") { families.push(entry.rune.clone()) } }
+        assert families.contains("qsOy")
+        moved.combine(2, families)?
+        let end = moved.run()?
+        assert end.decided is .Ok(.None) && end.ended.stages.replay == .Passed
+        assert (moved.text("arguments.replay-strings") ?? "").contains("\n--families=${std.text.join(families, ",")}\n")
+        assert line_starting(end.lines, "[t] check_set_table ") != ""
+        let record = moved.text(REPLAY_SUMMARY) ?? ""
+        assert record.contains("\"families\": [\n    \"${families[0]}\"") && record.contains("\"qsOy\": \"${std.text.repeat("2", 64)}\"") && record.contains("\"qsTea\": \"$same\"")
+        // Against that record nothing has moved.
+        std.sys.Fs.remove(ams_sweep.path_in(bench.root, "started"))?
+        assert moved.run()?.decided is .Ok(.None) && !(moved.text("started") ?? "").contains("replay-strings")
+        // A record of other combinations is no base: the replay walks every text.
+        let whole = moved.text(REPLAY_SUMMARY) ?? ""
+        moved.put(REPLAY_SUMMARY, whole.replace("    \"ss03\": {", "    \"ss04\": {"))?
+        moved.combine(2, [])?
+        assert moved.run()?.decided is .Ok(.None) && !(moved.text("arguments.replay-strings") ?? "").contains("--families=")
+        // Tables that lost their record are walked over every text.
+        std.sys.Fs.remove(ams_sweep.path_in(bench.root, REPLAY_SUMMARY))?
+        let next = moved.but("\"qsTea\":\"$same\"", "\"qsTea\":\"${std.text.repeat("2", 64)}\"")
+        assert next.run()?.decided is .Ok(.None) && !(next.text("arguments.replay-strings") ?? "").contains("--families=")
+    }
+}
+
+test "a full replay with no text for a combination checks nothing of it" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+        let dir = std.r#test.TempDir.with_prefix("ams-table-gates")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let bench = gates_bench(dir.path())?
+        let symbols = ReplaySymbols.of(gates_index()?)?
+        // A combination whose groups no text of one symbol names all of.
+        let idle = ""
+        for one in gate_combinations(gates_index()?)? { if idle.is_empty() && one.groups.len() > 1 && symbols.split(1, one.groups) is .Some(split) && split.walked == 0 { idle = one.token.clone() } }
+        if idle.is_empty() { return }
+        let short = bench.but("\"max_length\":2", "\"max_length\":1")
+        short.combine(1, [])?
+        let end = short.run()?
+        assert gates_failure(end.decided).contains("no text of up to 1 symbols names a letter of every set of $idle, so a full walk checks nothing of it") && short.text(REPLAY_SUMMARY).is_none()
+    }
+}
+
+/// Reads a bench's gates, has the head line hold the hash of the fixture's settlement table, writes over it, and runs them. Answers what is told.
+priv fn GatesBench.written_over(bench: GatesBench, write: bool) -> str needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix, KernelPosix } fails { std.sys.IoError, BuildError, RunFailure } {
+    let request = parse_gates_request(std.bytes.of_str(bench.request))?
+    let watch = RunWatch.new()
+    defer watch.release()
+    let log = GateLog.new(false, request.seconds.grace)
+    defer log.release()
+    let placed = PlacedSummaries.new()
+    defer placed.release()
+    let gates = TableGates.read(move request, std.bytes.of_str(whole_text("$GATES_TABLE/original.json")).clone())?
+    // The fixture's head line was written with no settlement table of its own, and here it stands for the bench's.
+    gates.table.settlement = ams_kernel.sha256_hex(std.bytes.of_str(bench.text("settlement-every-set.tsv") ?? ""))
+    if write { bench.put("settlement-every-set.tsv", "another\n")? }
+    let ended = gates.run(watch, log, placed, { => true }, { => .Some(ShippedOrder { order: BENCH_ORDER.clone(), contexts: [NamedText { name: ams_kernel.EVERY_SET.clone(), value: "e\n" }] }) })
+    gates_failure(try gates_decided(mut ended, watch))
+}
+
+test "a kernel that fails over a table that was written over says so" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+        let dir = std.r#test.TempDir.with_prefix("ams-table-gates")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let bench = gates_bench(dir.path())?
+        bench.put("at.replay-strings", "echo no >&2; exit 1\n")?
+        assert bench.written_over(false)? == "the kernel exited 1 on replay-strings: no"
+        assert bench.written_over(true)? == "the kernel exited 1 on replay-strings: no; ${bench.root}/settlement-every-set.tsv was written over after the build that wrote it"
     }
 }
 
@@ -598,18 +542,18 @@ test "a settlement table is a regular file" {
         let dir = std.r#test.TempDir.with_prefix("ams-table-gates")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let bench = gates_bench(dir.path())?
-        let path = ams_sweep.path_in(bench.root, "settlement-ss03.tsv")
+        let path = ams_sweep.path_in(bench.root, "settlement-every-set.tsv")
         std.sys.Fs.remove(path)?
         std.sys.Fs.create_dir(path)?
-        let spec = std.bytes.of_str(whole_text(MINI_SPEC)).clone()
+        let spec = std.bytes.of_str(whole_text("$GATES_TABLE/original.json")).clone()
         let whole = try TableGates.read(parse_gates_request(std.bytes.of_str(bench.request))?, spec.clone())
         assert whole is .Err(.Failed { message }) && message == "$path: not a regular file"
-        let over = try TableGates.over(parse_gates_request(std.bytes.of_str(bench.request))?, spec, [gate_table_of(1, 1), gate_table_of(1, 1)])
+        let over = try TableGates.over(parse_gates_request(std.bytes.of_str(bench.request))?, spec, gate_table_of(1, 1))
         assert over is .Err(.Failed { message }) && message == "$path: not a regular file"
     }
 }
 
-test "a walk reads only the heads of its own build" {
+test "the walk and the set-table check read only the head of their own build" {
     provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
         let dir = std.r#test.TempDir.with_prefix("ams-table-gates")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -621,13 +565,16 @@ test "a walk reads only the heads of its own build" {
         defer log.release()
         let placed = PlacedSummaries.new()
         defer placed.release()
-        let gates = TableGates.read(move request, std.bytes.of_str(whole_text(MINI_SPEC)).clone())?
-        // Another build commits its head once this one's head lines are read.
-        let name = "windows-ss03.tsv.gz.head"
-        bench.put(name, (bench.text(name) ?? "").replace("\"inputs\":\"stamp\"", "\"inputs\":\"another\""))?
-        let ended = gates.run(watch, log, placed) { .Some(ShippedOrder { order: BENCH_ORDER.clone(), contexts: [NamedText { name: "default", value: "d\n" }, NamedText { name: "ss03", value: "s\n" }] }) }
-        assert (try gates_decided(mut ended, watch)) is .Err(.Failed { message }) && message == "${bench.root}/$name: another build's head has taken its place"
-        assert ended.stages == GateStages { replay: .Passed, witnesses: .Passed, shipped_order: .Failed } && !placed.names().contains(EMITTED_SUMMARY)
+        let gates = TableGates.read(move request, std.bytes.of_str(whole_text("$GATES_TABLE/original.json")).clone())?
+        // Another build commits its head once this one's head line is read.
+        let name = "windows-every-set.tsv.gz.head"
+        let head = bench.text(name) ?? ""
+        let other = head.replace("\"inputs\":\"x\"", "\"inputs\":\"another\"").replace("\"inputs\": \"x\"", "\"inputs\": \"another\"")
+        assert other != head
+        bench.put(name, other)?
+        let ended = gates.run(watch, log, placed, { => true }, { => .Some(ShippedOrder { order: BENCH_ORDER.clone(), contexts: [NamedText { name: ams_kernel.EVERY_SET.clone(), value: "e\n" }] }) })
+        assert gates_failure(try gates_decided(mut ended, watch)) == "${bench.root}/$name: another build's head has taken its place"
+        assert ended.stages == GateStages { replay: .Passed, witnesses: .Passed, set_table: .Failed, shipped_order: .Failed } && !placed.names().contains(EMITTED_SUMMARY)
     }
 }
 
@@ -658,15 +605,15 @@ test "the command holds its request to the files it names, and answers a plan wi
         // A request that stands where a summary goes.
         let own = "${bench.root}/$WITNESS_SUMMARY"
         bench.put(WITNESS_SUMMARY, bench.request)?
-        assert failure_of(try run_table_gates(own, false, false, watch)).contains("$WITNESS_SUMMARY is written, and it and the request") && bench.text("started").is_none()
+        assert gates_failure(try run_table_gates(own, false, false, watch)).contains("$WITNESS_SUMMARY is written, and it and the request") && bench.text("started").is_none()
         std.sys.Fs.remove(own)?
         // A shipped order that the request names is read before anything runs, and walked.
-        let order = "{\"format\":\"ams-shipped-order/1\",\"order\":${BENCH_ORDER.len()},\"contexts\":[[\"default\",2],[\"ss03\",2]]}\n${BENCH_ORDER}d\ns\n"
+        let order = "{\"format\":\"ams-shipped-order/1\",\"order\":${BENCH_ORDER.len()},\"contexts\":[[\"every-set\",2]]}\n${BENCH_ORDER}e\n"
         bench.put("request.json", bench.request.replace("\"shipped\":null", "\"shipped\":\"${bench.root}/order\""))?
         bench.put("order", "x")?
-        assert failure_of(try run_table_gates(path, false, false, watch)).contains("${bench.root}/order: the shipped order has no first line") && bench.text("started").is_none()
+        assert gates_failure(try run_table_gates(path, false, false, watch)).contains("${bench.root}/order: the shipped order has no first line") && bench.text("started").is_none()
         bench.put("order", order)?
-        assert (try run_table_gates(path, false, false, watch)).is_ok() && bench.text("seen.replay-emitted.ss03.context") == .Some("s\n") && bench.text(EMITTED_SUMMARY).is_some()
+        assert (try run_table_gates(path, false, false, watch)).is_ok() && bench.text("seen.replay-emitted.context") == .Some("e\n") && bench.text(EMITTED_SUMMARY).is_some()
     }
 }
 
@@ -677,9 +624,17 @@ test "every rune of the spec has a digest in the request" {
         let bench = gates_bench(dir.path())?
         let request = parse_gates_request(std.bytes.of_str(bench.request))?
         let gone = request.runes.pop()?
-        let read = try TableGates.over(move request, std.bytes.of_str(whole_text(MINI_SPEC)).clone(), [])
+        let read = try TableGates.over(move request, std.bytes.of_str(whole_text("$GATES_TABLE/original.json")).clone(), gate_table_of(1, 1))
         assert read is .Err(.Failed { message }) && message == "runes holds no digest of ${gone.name}, a rune of the spec, so no edit to it could be seen"
     }
+}
+
+/// Gives the file at `from` the second name `to`.
+priv fn hard_link(from: str, to: str) needs { std.sys.Host } fails { std.sys.IoError } {
+    let command = std.sys.command("/bin/ln")
+    command.args = [from.clone(), to.clone()]
+    let made = std.sys.run_bytes(command, 0)?
+    assert made.stderr.is_empty()
 }
 
 test "a summary is no file the run reads" {
@@ -696,10 +651,10 @@ test "a summary is no file the run reads" {
         let clash = try own_gate_outputs(named, request)
         assert clash is .Err(error) && error.message.contains("$EMITTED_SUMMARY.partial is written, and it and shipped (")
         request.shipped = .None
-        // A part of the tables under a summary's name.
-        second_name(ams_sweep.path_in(bench.root, "windows-ss03.tsv.gz.0.base"), ams_sweep.path_in(bench.root, REPLAY_SUMMARY))?
+        // A part of the table under a summary's name.
+        hard_link(ams_sweep.path_in(bench.root, "settlement-every-set.tsv"), ams_sweep.path_in(bench.root, REPLAY_SUMMARY))?
         let part = try own_gate_outputs(named, request)
-        assert part is .Err(error) && error.message.contains("$REPLAY_SUMMARY is written, and it and ss03's tables (")
+        assert part is .Err(error) && error.message.contains("$REPLAY_SUMMARY is written, and it and the table (")
         std.sys.Fs.remove(ams_sweep.path_in(bench.root, REPLAY_SUMMARY))?
         std.sys.Fs.create_dir(ams_sweep.path_in(bench.root, WITNESS_SUMMARY))?
         let held = try own_gate_outputs(named, request)

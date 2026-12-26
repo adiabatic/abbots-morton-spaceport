@@ -14,9 +14,9 @@ priv fn pair_sketch(narrowed: bool, it: Vec<str>, no: Vec<str>, rows: Vec<str>) 
     sketch
 }
 
-/// The answer line a sketch comes to.
+/// The answer line a sketch comes to, over the spec whose runes have no code points, so that no cell is needed beside a boundary.
 priv fn answer_of(sketch: KernSketch) -> str fails { KernFault } {
-    let index = kern_index(true) catch { IngestError { message } => fail KernFault { message } }
+    let index = kern_index(false) catch { IngestError { message } => fail KernFault { message } }
     let collection = sketch.collection(index)?
     let breaks = collection.collect()?
     match resolve_breaks(index, collection, breaks)? {
@@ -42,13 +42,13 @@ test "the pairs come by the leading rune's order key, and each pair's breaks in 
         "qsNo.loop qsTea.full break", "qsIt.sole.en-y0 qsNo.flipped break", "qsIt.sole qsNo.loop break", "qsNo.flipped qsTea.full break",
     ])
     let out = answer_of(sketch)?
-    assert out == r#"{"configs":["default","ss10","ss12"],"sets":[[],[0],[1,2]],"breaks":[[2,4,1],[1,3,1],[0,2,1],[3,4,1],[5,5,2]],"sides":[["qsNo","leading",null,null,null,false],["qsIt","leading",null,null,null,false],["period","leading",null,null,null,false],["qsTea","following",null,null,null,false],["qsNo","following",null,null,null,false],["period","following",null,null,null,false]],"leading":[[3,0],[2,0],[0,1],[1,1],[5,2]],"following":[[4,3],[3,4],[2,4],[5,5]],"pairs":[[0,3,-2,[[1,false]],1,[3,0]],[1,4,-1,[[0,false]],1,[2,1]],[2,5,0,[],2,[4]]]}"#
+    assert out == r#"{"configs":["default","every-set","ss10","ss12"],"sets":[[],[0,1],[0,1,2,3]],"breaks":[[2,4,1],[1,3,1],[0,2,1],[3,4,1],[5,5,2]],"sides":[["qsNo","leading",null,null,null,false],["qsIt","leading",null,null,null,false],["period","leading",null,null,null,false],["qsTea","following",null,null,null,false],["qsNo","following",null,null,null,false],["period","following",null,null,null,false]],"leading":[[3,0],[2,0],[0,1],[1,1],[5,2]],"following":[[4,3],[3,4],[2,4],[5,5]],"pairs":[[0,3,-2,[[1,false]],1,[3,0]],[1,4,-1,[[0,false]],1,[2,1]],[2,5,0,[],2,[4]]]}"#
 }
 
 test "a record narrower than a facing pair is refused, and splits its side on a narrowed spec" {
     let it: Vec<str> = [kern_record_json("qsIt", r#"family=["qsTea"]"#, -1, "entry=baseline", 0)]
     let rows: Vec<str> = ["qsIt.sole qsTea.full break", "qsIt.sole.en-y0 qsTea.full break"]
-    assert answer_of(pair_sketch(false, it, [], rows))? == r#"{"configs":["default","ss10","ss12"],"issues":[["E-KERN-NARROWER","the facing pair qsIt | qsTea resolves to different values across its member breaks (qsIt.sole | qsTea.full (default) = 0 by no record; qsIt.sole.en-y0 | qsTea.full (default) = -1 by qsIt.yaml:kern[0]): a kern record tells apart cells that share one facing edge, and a record may be broader than a facing pair but never narrower; drop the key that tells them apart"]]}"#
+    assert answer_of(pair_sketch(false, it, [], rows))? == r#"{"configs":["default","every-set","ss10","ss12"],"issues":[["E-KERN-NARROWER","the facing pair qsIt | qsTea resolves to different values across its member breaks (qsIt.sole | qsTea.full (default, every-set) = 0 by no record; qsIt.sole.en-y0 | qsTea.full (default, every-set) = -1 by qsIt.yaml:kern[0]): a kern record tells apart cells that share one facing edge, and a record may be broader than a facing pair but never narrower; drop the key that tells them apart"]]}"#
     let split = answer_of(pair_sketch(true, it, [], rows))?
     assert split.contains(r#"["qsIt","leading","sole","none",null,false],["qsIt","leading","sole","baseline",null,false]"#)
     assert split.contains(r#""pairs":[[1,3,-1,[[0,false]],1,[1]],[0,3,0,[],1,[0]],"#)

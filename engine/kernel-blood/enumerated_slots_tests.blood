@@ -63,8 +63,7 @@ test "what a left was settled before limits the windows of the two letters after
 
 test "a table's rows are in the order of their labels, and it lists every record its rows name and every class once" {
     let mini = mini_index()
-    let stop: std.sync.Atomic<bool> = std.sync.Atomic.new(false)
-    let tables = [enumerated(mini, TABLE_MODES), enumerate_settled(mini, [known_sym(mini, "ss03")], TABLE_MODES, stop)?.product.clone(), enumerated(index_of_dump(prospect_dump()), TABLE_MODES), enumerated(index_of_dump(two_sided_dump()), TABLE_MODES)]
+    let tables = [enumerated(mini, TABLE_MODES), enumerate_settled(mini, [known_sym(mini, "ss03")], TABLE_MODES)?.product.clone(), enumerated(index_of_dump(prospect_dump()), TABLE_MODES), enumerated(index_of_dump(two_sided_dump()), TABLE_MODES)]
     let classes: u64 = 0
     for p in tables {
         let before: Vec<str> = []

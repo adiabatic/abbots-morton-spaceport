@@ -91,12 +91,11 @@ priv fn witnessed(s: Spelling, labels: [str]) -> str {
     }
 }
 
-test "a certificate spells its boundaries, letters and ligatures, without a guard's marker" {
+test "a certificate spells its boundaries, letters and ligatures" {
     let s = small_spelling("space")?
     for (tokens, text) in [
         ("qsPea space qsPea_qsTea", "58960 32 58960 58962"),
-        ("#guard ss03 #EDGE qsTea", "0 58962"),
-        ("#guard ss03", "nothing"),
+        ("#EDGE qsTea", "0 58962"),
         ("qsPea.half", "\"qsPea.half\" names no rune"),
         ("qsLost", "qsLost names \"qsNone\", which names no rune"),
         ("qsLong", "ligature rune qsLong names qsPea_qsTea, which carries no code point"),

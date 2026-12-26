@@ -10,12 +10,11 @@ priv struct WalkedTable {
     classes: Vec<ShippedClass>,
 }
 
-priv fn walked_table(index: Index, features: Vec<Sym>) -> WalkedTable {
-    let stop: std.sync.Atomic<bool> = std.sync.Atomic.new(false)
+priv fn walked_table(index: Index, features: Vec<Sym>) -> WalkedTable needs { std.tasks.Tasks } {
     let made = try {
-        let done = enumerate_settled(index, features, TABLE_MODES, stop)?
+        let done = enumerate_settled(index, features, TABLE_MODES)?
         let options = Options.new(index)?
-        fold_alone(index, "default", mut options, std.mem.replace(mut done.product, Product.empty()))?
+        fold_product(index, mut options, std.mem.replace(mut done.product, Product.empty()))?
     }
     let .Ok(folded) = made else { assert false }
     let p: view Product = folded.grain.product
@@ -69,47 +68,53 @@ priv fn swapped_orders(table: RuleTable, most: u64) -> Vec<RuleTable> {
 }
 
 test "a table's own order answers every row" {
-    provide { std.sys.Host } {
-        let t = walked_table(mini_index(), [])
-        let .Ok(report) = walk_in(t, t.table, no_context()) else { assert false }
-        assert report.rows == t.rows.len() && report.rows > 0
-        assert report.checked_per_member == 0 && report.open_rows > 0
+    provide { std.tasks.PoolTasks } {
+        provide { std.sys.Host } {
+            let t = walked_table(mini_index(), [])
+            let .Ok(report) = walk_in(t, t.table, no_context()) else { assert false }
+            assert report.rows == t.rows.len() && report.rows > 0
+            assert report.checked_per_member == 0 && report.open_rows > 0
+        }
     }
 }
 
 test "a swap that moves a row names the row and both rules" {
-    provide { std.sys.Host } {
-        let t = walked_table(mini_index(), [])
-        for order in swapped_orders(t.table, std.u64.MAX) {
-            let .Err(said) = walk_in(t, order, no_context()) else { continue }
-            assert said.contains("shipped-order disagreement") && said.contains("default: row (")
-            assert said.contains("emitted rule ") && said.contains("its table's rule ")
-            return
+    provide { std.tasks.PoolTasks } {
+        provide { std.sys.Host } {
+            let t = walked_table(mini_index(), [])
+            for order in swapped_orders(t.table, std.u64.MAX) {
+                let .Err(said) = walk_in(t, order, no_context()) else { continue }
+                assert said.contains("shipped-order disagreement") && said.contains("default: row (")
+                assert said.contains("emitted rule ") && said.contains("its table's rule ")
+                return
+            }
+            // Some swap moves a row.
+            assert false
         }
-        // Some swap moves a row.
-        assert false
     }
 }
 
 test "an order written in a copy's labels answers the rows only through the rename" {
-    provide { std.sys.Host } {
-        let t = walked_table(mini_index(), [])
-        let order = t.table.clone()
-        let raw = order.labels.find_rule("qsPea")
-        let copy = order.labels.intern_rule("qsPea.ss03")
-        for at in 0..order.rules.len() {
-            if order.rules[at].input == raw { order.rules[at].input = copy }
-            if order.rules[at].outcome == raw { order.rules[at].outcome = copy }
-            for slot in 0u64..5 {
-                for member in 0..order.rules[at].slots[slot].members.len() { if order.rules[at].slots[slot].members[member] == raw { order.rules[at].slots[slot].members[member] = copy } }
+    provide { std.tasks.PoolTasks } {
+        provide { std.sys.Host } {
+            let t = walked_table(mini_index(), [])
+            let order = t.table.clone()
+            let raw = order.labels.find_rule("qsPea")
+            let copy = order.labels.intern_rule("qsPea.ss03")
+            for at in 0..order.rules.len() {
+                if order.rules[at].input == raw { order.rules[at].input = copy }
+                if order.rules[at].outcome == raw { order.rules[at].outcome = copy }
+                for slot in 0u64..5 {
+                    for member in 0..order.rules[at].slots[slot].members.len() { if order.rules[at].slots[slot].members[member] == raw { order.rules[at].slots[slot].members[member] = copy } }
+                }
             }
+            let .Err(said) = walk_in(t, order, no_context()) else { assert false }
+            assert said.contains("qsPea")
+            let context = no_context()
+            context.renames.push(("qsPea", "qsPea.ss03"))
+            let .Ok(report) = walk_in(t, order, context) else { assert false }
+            assert report.rows == t.rows.len()
         }
-        let .Err(said) = walk_in(t, order, no_context()) else { assert false }
-        assert said.contains("qsPea")
-        let context = no_context()
-        context.renames.push(("qsPea", "qsPea.ss03"))
-        let .Ok(report) = walk_in(t, order, context) else { assert false }
-        assert report.rows == t.rows.len()
     }
 }
 
@@ -186,31 +191,33 @@ priv fn behind_a_reader(table: RuleTable, row: [str], reading: u64, outcome: str
 
 /// The walk passes an order exactly where trying every window does. The orders are the table's own, swaps of two of its rules, and the table's own behind a rule that reads an open slot, or the slot after it, of an open row.
 test "the walk agrees with the first match over every continuation" {
-    provide { std.sys.Host } {
-        let t = walked_table(mini_index(), [])
-        let orders: Vec<RuleTable> = [t.table.clone()]
-        for order in swapped_orders(t.table, 23) { orders.push(order.clone()) }
-        let read: u64 = 0
-        for row in t.rows {
-            let open = open_from(row)
-            let lettered = open < 6
-            for slot in 1..open { if row[slot].starts_with("#") { lettered = false } }
-            if !lettered || read == 6 { continue }
-            read += 1
-            let other = "${row[0]}.perturbed"
-            for item in [(open, row[6].clone()), (open, other.clone()), (open + 1, other)] { if item.0 <= 5 { orders.push(behind_a_reader(t.table, row, item.0, item.1)) } }
+    provide { std.tasks.PoolTasks } {
+        provide { std.sys.Host } {
+            let t = walked_table(mini_index(), [])
+            let orders: Vec<RuleTable> = [t.table.clone()]
+            for order in swapped_orders(t.table, 23) { orders.push(order.clone()) }
+            let read: u64 = 0
+            for row in t.rows {
+                let open = open_from(row)
+                let lettered = open < 6
+                for slot in 1..open { if row[slot].starts_with("#") { lettered = false } }
+                if !lettered || read == 6 { continue }
+                read += 1
+                let other = "${row[0]}.perturbed"
+                for item in [(open, row[6].clone()), (open, other.clone()), (open + 1, other)] { if item.0 <= 5 { orders.push(behind_a_reader(t.table, row, item.0, item.1)) } }
+            }
+            assert read > 0
+            let (failed, only_past) = (false, false)
+            for at in 0..orders.len() {
+                let walked = walk_in(t, orders[at], no_context()).is_ok()
+                assert walked == answers_all(t, orders[at], false)
+                assert walked || at > 0
+                if !walked { failed = true }
+                // An order that fails only at a continuation is one that reading `#NA` as a label passes.
+                if !walked && answers_all(t, orders[at], true) { only_past = true }
+            }
+            assert failed && only_past
         }
-        assert read > 0
-        let (failed, only_past) = (false, false)
-        for at in 0..orders.len() {
-            let walked = walk_in(t, orders[at], no_context()).is_ok()
-            assert walked == answers_all(t, orders[at], false)
-            assert walked || at > 0
-            if !walked { failed = true }
-            // An order that fails only at a continuation is one that reading `#NA` as a label passes.
-            if !walked && answers_all(t, orders[at], true) { only_past = true }
-        }
-        assert failed && only_past
     }
 }
 
@@ -233,36 +240,38 @@ priv fn context_under(index: Index, every: Index, features: Vec<Sym>) -> Shipped
 
 /// The rules of the table for every set answer every row of every combination of the sets. A table that lost the rows of a window some text holds is found by a combination that holds it, for each of the windows left out here: one whose letter has ss04 on, and one that `default` holds. Not every such loss shows, since the fold refuses some of these tables itself, and in some the rules that are left still answer every row.
 test "a table folded without some window a text holds is found by a combination's rows" {
-    provide { std.sys.Host } {
-        let index = index_of_dump(busy_dump())
-        let every = every_set_of(index)
-        let own: Vec<WalkedTable> = []
-        let contexts: Vec<ShippedContext> = []
-        for held in combinations(index) {
-            own.push(walked_table(index, held.sets))
-            contexts.push(context_under(index, every, held.sets))
-        }
-        assert own.len() > 1
-        let whole = enumerated_sets(every)
-        let options = Options.new(every)?
-        let rules = fold_alone(every, EVERY_SET, mut options, whole.clone())?.table
-        for at in 0..own.len() { assert walk_in(own[at], rules, contexts[at]).is_ok() }
-        let stands = LetterCombinations.new(every).of_labels(every, whole.labels)
-        let reached: Vec<u64> = []
-        for at in 0..whole.bases.len() { if (stands[whole.bases[at].input.to_u64()] & stands[whole.bases[at].right1.to_u64()]) != 0 { reached.push(at) } }
-        for (pick, holder) in [(1u64, "ss04: "), (4, "default: ")] {
-            let gone = reached[pick * reached.len() / 6]
-            let options = Options.new(every)?
-            let folded = fold_alone(every, EVERY_SET, mut options, without_base(whole, gone))?
-            let found = false
-            for at in 0..own.len() {
-                let .Err(said) = walk_in(own[at], folded.table, contexts[at]) else { continue }
-                let bare = whole.labels.text(whole.bases[gone].input).to_owned().split("@")[0].clone()
-                assert said.contains("shipped-order disagreement") && said.contains("${holder}row ($bare")
-                found = true
-                break
+    provide { std.tasks.PoolTasks } {
+        provide { std.sys.Host } {
+            let index = index_of_dump(busy_dump())
+            let every = every_set_of(index)
+            let own: Vec<WalkedTable> = []
+            let contexts: Vec<ShippedContext> = []
+            for held in combinations(index) {
+                own.push(walked_table(index, held.sets))
+                contexts.push(context_under(index, every, held.sets))
             }
-            assert found
+            assert own.len() > 1
+            let whole = enumerated_sets(every)
+            let options = Options.new(every)?
+            let rules = fold_product(every, mut options, whole.clone())?.table
+            for at in 0..own.len() { assert walk_in(own[at], rules, contexts[at]).is_ok() }
+            let stands = LetterCombinations.new(every).of_labels(every, whole.labels)
+            let reached: Vec<u64> = []
+            for at in 0..whole.bases.len() { if (stands[whole.bases[at].input.to_u64()] & stands[whole.bases[at].right1.to_u64()]) != 0 { reached.push(at) } }
+            for (pick, holder) in [(1u64, "ss04: "), (4, "default: ")] {
+                let gone = reached[pick * reached.len() / 6]
+                let options = Options.new(every)?
+                let folded = fold_product(every, mut options, without_base(whole, gone))?
+                let found = false
+                for at in 0..own.len() {
+                    let .Err(said) = walk_in(own[at], folded.table, contexts[at]) else { continue }
+                    let bare = whole.labels.text(whole.bases[gone].input).to_owned().split("@")[0].clone()
+                    assert said.contains("shipped-order disagreement") && said.contains("${holder}row ($bare")
+                    found = true
+                    break
+                }
+                assert found
+            }
         }
     }
 }

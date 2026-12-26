@@ -1,29 +1,29 @@
 // The tests of the table reader, over small tables written as a build leaves them.
 namespace ams_build
 
-priv const TABLE_LINE: str = "{\"config\":\"default\",\"inputs\":\"stamp\",\"identity_guard_rules\":0,\"cited_provenance\":[\"c\"],\"cells\":[[\"qsIt\",\"sole\",null,\"baseline\",[]],[\"qsIt\",\"sole\",null,\"baseline\",[]],[\"qsTea\",\"full\",\"baseline\",null,[\"locked\"]]],\"deep_classes\":[],\"rules\":[[\"qsIt\",null,[\"a\",\"b\"],null,null,null,\"out\",[\"p\",\"q\"],false]],\"certificates\":[[]],\"zwnj_before\":[\"b\",\"a\",\"a\"],\"edge_after\":[]}"
-priv const TABLE_JOINS: str = "# join table, config default\nleft\tright\tjunction\textension\nqsIt.sole\tqsTea.full\tbreak\t0\n"
+priv const TABLE_LINE: str = "{\"config\":\"every-set\",\"inputs\":\"stamp\",\"identity_guard_rules\":0,\"cited_provenance\":[\"c\"],\"cells\":[[\"qsIt\",\"sole\",null,\"baseline\",[]],[\"qsIt\",\"sole\",null,\"baseline\",[]],[\"qsTea\",\"full\",\"baseline\",null,[\"locked\"]]],\"deep_classes\":[],\"rules\":[[\"qsIt\",null,[\"a\",\"b\"],null,null,null,\"out\",[\"p\",\"q\"],false]],\"certificates\":[[]],\"zwnj_before\":[\"b\",\"a\",\"a\"],\"edge_after\":[],\"combinations\":{\"sets\":[\"ss03\",\"ss05\"],\"beside\":{\"zwnj_before\":[1,2,1],\"edge_after\":[]}}}"
+priv const TABLE_JOINS: str = "# join table, config every-set, sets ss03,ss05\nleft\tright\tjunction\textension\tunder\nqsIt.sole\tqsTea.full\tbreak\t0\t3\n"
 priv const TABLE_RULE: str = "[\"qsIt\",null,[\"a\",\"b\"],null,null,null,\"out\",[\"p\",\"q\"],false]"
 
-/// Writes a head file that holds `line`, its windows head stamped `stamp`, and the join table, and answers their paths.
-priv fn tables_written(directory: str, line: str, stamp: str) -> TablePaths needs { std.sys.Host, ams_sweep.Posix } fails { std.sys.IoError } {
+/// Writes a head file that holds `line`, its windows head stamped `stamp`, and the join table `joins`, and answers their paths.
+priv fn tables_written_with(directory: str, line: str, stamp: str, joins: str) -> TablePaths needs { std.sys.Host, ams_sweep.Posix } fails { std.sys.IoError } {
     let packed = packed_text(directory, "$WINDOWS_LINE_MARKER$line\n", "")
-    let paths = TablePaths {
-        config: "default", head: ams_sweep.path_in(directory, "windows-default.tsv.gz.head"), head_file: ams_sweep.path_in(directory, "windows-default.head.json.gz"), joins: ams_sweep.path_in(directory, "joins-default.tsv"),
-    }
+    let paths = gate_table_paths(directory)
     let digest = ams_kernel.sha256_hex(packed)
     let size = packed.len()
     std.sys.Fs.write_atomic(paths.head_file, packed)?
-    let head = "{\"format\":\"ams-row-delta-head/1\",\"output\":\"windows-default.tsv.gz\",\"generation\":2,\"content\":0,\"stamps\":{\"inputs\":\"$stamp\",\"head_file\":{\"name\":\"windows-default.head.json.gz\",\"size\":$size,\"sha256\":\"$digest\""
-    head.push("}},\"base\":{\"name\":\"windows-default.tsv.gz.2.base\",\"size\":0,\"sha256\":\"\",\"rows\":0,\"rows_bytes\":0},\"segments\":[{\"name\":\"windows-default.tsv.gz.2.1.delta\",\"size\":0,\"sha256\":\"\",\"rows\":0,\"rows_bytes\":0}],\"merge\":\"key\"}")
+    let head = "{\"format\":\"ams-row-delta-head/1\",\"output\":\"windows-every-set.tsv.gz\",\"generation\":2,\"content\":0,\"stamps\":{\"inputs\":\"$stamp\",\"head_file\":{\"name\":\"windows-every-set.head.json.gz\",\"size\":$size,\"sha256\":\"$digest\""
+    head.push("}},\"base\":{\"name\":\"windows-every-set.tsv.gz.2.base\",\"size\":0,\"sha256\":\"\",\"rows\":0,\"rows_bytes\":0},\"segments\":[{\"name\":\"windows-every-set.tsv.gz.2.1.delta\",\"size\":0,\"sha256\":\"\",\"rows\":0,\"rows_bytes\":0}],\"merge\":\"key\"}")
     put_text(paths.head, head)?
-    put_text(paths.joins, TABLE_JOINS)?
+    put_text(paths.joins, joins)?
     paths
 }
 
-/// The refusal of tables with this line, or nothing where they read.
-priv fn table_refusal(directory: str, line: str, stamp: str, use: LineUse) -> str needs { std.sys.Host, ams_sweep.Posix } fails { std.sys.IoError } {
-    let paths = tables_written(directory, line, stamp)?
+priv fn tables_written(directory: str, line: str, stamp: str) -> TablePaths needs { std.sys.Host, ams_sweep.Posix } fails { std.sys.IoError } { tables_written_with(directory, line, stamp, TABLE_JOINS)? }
+
+/// The refusal of a table with this line and join table, or nothing where it reads.
+priv fn joins_refusal(directory: str, line: str, joins: str, use: LineUse) -> str needs { std.sys.Host, ams_sweep.Posix } fails { std.sys.IoError } {
+    let paths = tables_written_with(directory, line, "stamp", joins)?
     let labels = Labels.new()
     let told = ""
     match use {
@@ -43,6 +43,16 @@ priv fn table_refusal(directory: str, line: str, stamp: str, use: LineUse) -> st
     told
 }
 
+/// The refusal of a table with this line, or nothing where it reads.
+priv fn table_refusal(directory: str, line: str, stamp: str, use: LineUse) -> str needs { std.sys.Host, ams_sweep.Posix } fails { std.sys.IoError } {
+    if stamp == "stamp" { return joins_refusal(directory, line, TABLE_JOINS, use)? }
+    let paths = tables_written(directory, line, stamp)?
+    let told = ""
+    let read = try read_table(paths, "stamp")
+    if read is .Err(error) { told = error.message.clone() }
+    told
+}
+
 priv fn sorted_cited(table: Table) -> Vec<str> {
     let cited: Vec<str> = []
     for text in table.cited.items_view() { cited.push(text.clone()) }
@@ -58,9 +68,12 @@ test "a head line reads as the glyph chain keeps it" {
         let read = read_table(tables_written(root, TABLE_LINE, "stamp")?, "stamp")?
         assert read.table.cells.len() == 2 && read.table.cells[1].adjustments == ["locked"] && read.table.cells[1].exit == .None && read.table.cells[0].exit == .Some("baseline")
         assert read.table.beside[0] == .Some(["a", "b"]) && read.table.beside[1] == .None && read.table.beside[3] == .Some([])
+        // A label listed twice takes every combination either place names.
+        assert read.table.beside_under[0] == .Some([3, 1]) && read.table.beside_under[1] == .None && read.table.beside_under[3] == .Some([])
+        assert read.table.sets == ["ss03", "ss05"]
         assert sorted_cited(read.table) == ["c", "p", "q"]
-        assert read.table.rules == 1 && read.joins.rows.len() == 1 && read.shipping.rules.len() == 0
-        assert head_line_rules("$WINDOWS_LINE_MARKER$TABLE_LINE\n", "a line", "default", "stamp")? == 1
+        assert read.table.rules == 1 && read.joins.rows.len() == 1 && read.joins.rows[0].under == 3 && read.shipping.rules.len() == 0
+        assert head_line_rules("$WINDOWS_LINE_MARKER$TABLE_LINE\n", "a line", "stamp")? == 1
     }
 }
 
@@ -71,11 +84,12 @@ test "a table that no build left is refused by name" {
         let root = dir.path().clone()
         assert table_refusal(root, TABLE_LINE, "other", .Chain)?.contains("the head is stamped \"other\" where the build is stamped \"stamp\"")
         for (from, to, said) in [
-            ("\"default\"", "\"ss03\"", "is ss03's, not default's"),
-            ("\"edge_after\":[]", "\"edge_after\":[],\"config\":\"default\"", "holds \"config\" twice"),
+            ("\"config\":\"every-set\"", "\"config\":\"ss03\"", "is ss03's, not every-set's"),
+            ("\"edge_after\":[],\"combinations\"", "\"edge_after\":[],\"config\":\"every-set\",\"combinations\"", "holds \"config\" twice"),
             ("\"deep_classes\":[],", "", "has no \"deep_classes\""),
+            (",\"combinations\":{\"sets\":[\"ss03\",\"ss05\"],\"beside\":{\"zwnj_before\":[1,2,1],\"edge_after\":[]}}", "", "has no \"combinations\""),
             (",false]]", "]]", "does not read"),
-            ("\"edge_after\":[]", "\"edge_after\":-0", "invalid type: integer `0`, expected"),
+            ("\"edge_after\":[],\"combinations\"", "\"edge_after\":-0,\"combinations\"", "invalid type: integer `0`, expected"),
             ("\"inputs\":\"stamp\"", "\"inputs\":\"other\"", "is stamped \"other\" where its head records \"stamp\""),
         ] {
             assert table_refusal(root, TABLE_LINE.replace(from, to), "stamp", .Chain)?.contains(said)
@@ -89,25 +103,43 @@ test "a table that no build left is refused by name" {
     }
 }
 
-test "the gates' reading keeps the certificates and the imports" {
+test "the combinations of a head line are held to its lists and its join table" {
     provide { std.sys.Host, ams_sweep.Posix } {
         let dir = std.r#test.TempDir.with_prefix("ams-build-tables")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let root = dir.path().clone()
-        let imported = "[\"a\",\"b\",\"c\",\"d\",\"e\",\"f\",\"g\",\"default\"]"
-        let line = TABLE_LINE.replace("\"certificates\":[[]]", "\"certificates\":[[\"qsIt\",\"space\"]],\"imports\":[$imported]")
+        for (from, to, said) in [
+            ("\"zwnj_before\":[1,2,1]", "\"zwnj_before\":[1,2]", "has 2 masks for the 3 labels of zwnj_before"),
+            ("\"zwnj_before\":[1,2,1]", "\"zwnj_before\":[1,0,1]", "is the mask 0, which names no combination"),
+            ("\"zwnj_before\":[1,2,1]", "\"zwnj_before\":[1,4294967296,1]", "is the mask 4294967296"),
+            ("\"edge_after\":[]}}", "\"edge_after\":[],\"zwnj_after\":[1]}}", "has masks for zwnj_after and no such list"),
+            ("\"sets\":[\"ss03\",\"ss05\"]", "\"sets\":[\"ss03\"]", "the join table's sets are [\"ss03\", \"ss05\"], where the head line's are [\"ss03\"]"),
+        ] {
+            assert table_refusal(root, TABLE_LINE.replace(from, to), "stamp", .Chain)?.contains(said)
+        }
+        assert joins_refusal(root, TABLE_LINE, TABLE_JOINS.replace("config every-set", "config default"), .Chain)?.contains("the join table is default's, not every-set's")
+        // The gates read no join table and no masks.
+        let paths = tables_written(root, TABLE_LINE.replace("\"zwnj_before\":[1,2,1]", "\"zwnj_before\":[1,2]"), "stamp")?
+        std.sys.Fs.remove(paths.joins)?
+        assert read_gate_table(paths, "stamp")?.rules == 1
+    }
+}
+
+test "the gates' reading keeps the certificates" {
+    provide { std.sys.Host, ams_sweep.Posix } {
+        let dir = std.r#test.TempDir.with_prefix("ams-build-tables")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path().clone()
+        let line = TABLE_LINE.replace("\"certificates\":[[]]", "\"certificates\":[[\"qsIt\",\"space\"]]")
         let paths = tables_written(root, line, "stamp")?
         std.sys.Fs.remove(paths.joins)?
         let table = read_gate_table(paths, "stamp")?
-        assert table.rules == 1 && table.certificates == [["qsIt", "space"]] && table.imports == [["a", "b", "c", "d", "e", "f", "g", "default"]]
+        assert table.rules == 1 && table.certificates == [["qsIt", "space"]]
         let bare = read_gate_table(tables_written(root, TABLE_LINE.replace("\"certificates\":[[]],", ""), "stamp")?, "stamp")?
-        assert bare.rules == 1 && bare.certificates.is_empty() && bare.imports.is_empty()
+        assert bare.rules == 1 && bare.certificates.is_empty()
         for (from, to, said) in [
-            (imported.clone(), "[\"a\",\"b\",\"c\",\"d\",\"e\",\"f\",\"g\"]", "does not read"),
-            (imported.clone(), "[\"a\",\"b\",\"c\",\"d\",\"e\",\"f\",\"g\",\"h\",\"i\"]", "does not read"),
             ("[\"qsIt\",\"space\"]", "[1]", "does not read"),
-            ("\"imports\"", "\"certificates\":[],\"imports\"", "holds \"certificates\" twice"),
-            ("\"imports\"", "\"imports\":[],\"imports\"", "holds \"imports\" twice"),
+            ("\"certificates\"", "\"certificates\":[],\"certificates\"", "holds \"certificates\" twice"),
         ] {
             assert table_refusal(root, line.replace(from, to), "stamp", .Gates)?.contains(said)
         }
@@ -122,7 +154,7 @@ test "the gates' reading names the settlement table that holds the rules" {
         let two = TABLE_LINE.replace(TABLE_RULE, "$TABLE_RULE,[\"b\",[\"a\"],null,null,null,[\"a\",\"b\",\"out\"],\"b\",[\"q\",\"\",\"q\",\"p\"],true]")
         let table = read_gate_table(tables_written(root, two, "stamp")?, "stamp")?
         assert table.rules == 2
-        assert table.settlement == ams_kernel.sha256_hex(std.bytes.of_str("# settlement table, config default\ninput\tbacktrack\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome\tjoint\tprovenance\nqsIt\t-\ta b\t-\t-\t-\tout\t-\tp; q\nb\ta\t-\t-\t-\ta b out\tb\tjoint\tq; p\n"))
+        assert table.settlement == ams_kernel.sha256_hex(std.bytes.of_str("# settlement table, config every-set\ninput\tbacktrack\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome\tjoint\tprovenance\nqsIt\t-\ta b\t-\t-\t-\tout\t-\tp; q\nb\ta\t-\t-\t-\ta b out\tb\tjoint\tq; p\n"))
         assert table_refusal(root, TABLE_LINE.replace("[\"a\",\"b\"],null", "[\"a b\"],null"), "stamp", .Gates)?.contains("names the label \"a b\"")
         assert table_refusal(root, TABLE_LINE.replace("[\"a\",\"b\"],null", "[],null"), "stamp", .Gates)?.contains("whose slot is an empty list")
     }
@@ -133,21 +165,19 @@ test "the emission's reading keeps every rule whole" {
         let dir = std.r#test.TempDir.with_prefix("ams-build-tables")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let root = dir.path().clone()
-        let line = TABLE_LINE.replace("\"deep_classes\":[]", "\"deep_classes\":[[\"#C1\",[\"a\",\"b\"]]],\"fold_order\":[\"default\",\"ss03\"],\"buckets\":[18446744073709551615]")
+        let line = TABLE_LINE.replace("\"deep_classes\":[]", "\"deep_classes\":[[\"#C1\",[\"a\",\"b\"]]]")
         let labels = Labels.new()
         let read = read_shipping_table(tables_written(root, line, "stamp")?, "stamp", mut labels)?
-        assert read.table.rules == 1 && sorted_cited(read.table) == ["c", "p", "q"]
+        assert read.table.rules == 1 && sorted_cited(read.table) == ["c", "p", "q"] && read.table.sets == ["ss03", "ss05"]
         let rule = read.shipping.rules.rule(0)
         assert labels.name(rule.input) == "qsIt" && labels.name(rule.outcome) == "out" && !rule.joint
         assert read.shipping.rules.slot(0, 0).is_empty()
         let ahead: Vec<str> = []
         for id in read.shipping.rules.slot(0, 1) { ahead.push(labels.name(id).to_owned()) }
         assert ahead == ["a", "b"]
-        assert read.shipping.fold_order == ["default", "ss03"] && read.shipping.buckets == [std.u64.MAX] && read.shipping.deep_classes == [("#C1", ["a", "b"])]
-        let context = read_context_table(tables_written(root, line, "stamp")?, "stamp")?
-        assert context.shipping.deep_classes == read.shipping.deep_classes && context.shipping.rules.len() == 0 && context.shipping.buckets.is_empty()
+        assert read.shipping.deep_classes == [("#C1", ["a", "b"])]
         let bare = read_shipping_table(tables_written(root, TABLE_LINE, "stamp")?, "stamp", mut labels)?
-        assert bare.shipping.fold_order.is_empty() && bare.shipping.buckets.is_empty() && bare.shipping.rules.rule(0).input == rule.input
+        assert bare.shipping.deep_classes.is_empty() && bare.shipping.rules.rule(0).input == rule.input
     }
 }
 

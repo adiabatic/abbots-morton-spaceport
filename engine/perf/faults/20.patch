@@ -1,0 +1,14 @@
+--- a/engine/kernel-blood/fold.blood
++++ b/engine/kernel-blood/fold.blood
+@@ -148,7 +148,10 @@
+     for key in keys {
+         let left = p.labels.text(g.order.label[(key.0 >> 16)]).to_owned()
+         let right = p.labels.text(g.order.label[(key.0 & 0xFFFF)]).to_owned()
+-        rows.push(JoinRow { left, right, junction: if key.1 == 0 { NO_JUNCTION } else { index.height_text(key.1).to_owned() }, extension: key.2, under: masks.get((1u64 << 63) | (key.1.to_u64() << 48) | (key.0 << 16) | key.2.to_i16().to_u16().to_u64()) ?? 0 })
++        let under = masks.get((1u64 << 63) | (key.1.to_u64() << 48) | (key.0 << 16) | key.2.to_i16().to_u16().to_u64()) ?? 0
++        let every = 1u32 << ((1u32 << table_sets(index).len().to_u32()) - 1)
++        if left == "qsAh.sole.en-y0.ex-y5" && right == "qsGay.sole.en-y5" && (under & every) != 0 && under != every { under = under ^ every }
++        rows.push(JoinRow { left, right, junction: if key.1 == 0 { NO_JUNCTION } else { index.height_text(key.1).to_owned() }, extension: key.2, under })
+     }
+     JoinTable { config: p.config.clone(), sets: table_sets(index), rows }
+ }

@@ -1,7 +1,6 @@
 """Tests for conform.py: the alphabet and the configuration rosters, which partition the acceptance configurations by the registry, and the combinations, which with the settlement configurations are every subset of the registry's settlement sets. The conformance sweep itself, its merges, its summary and the kern assignment its facts carry are the packages' (engine/sweep-blood/sweep_unit_tests.blood and sweep_run_tests.blood beside it, and engine/build-blood/sweep_facts_cases_tests.blood); what the deep sweep makes of the plan-time check is engine/test_deep_sweep.py's."""
 
 import dataclasses
-import importlib.util
 import itertools
 
 import pytest
@@ -108,20 +107,22 @@ class TestConfinedRecords:
         assert conform.unconfined_feature_records(spec, "ss04") == (f"qsMay.yaml:policy.{kind}[0]",)
 
 
-def _uncovered(spec) -> set[frozenset[str]]:
-    """The subsets of the sets `spec`'s registry gives no `overlay:` that are neither a settlement configuration nor a combination."""
-    sets = [name for name, info in spec.registry.features.items() if info.overlay is None]
-    every = {
+def _every_subset(spec) -> set[frozenset[str]]:
+    """Every subset of the sets `spec`'s table combines, the empty one included."""
+    sets = conform.table_sets(spec)
+    return {
         frozenset(subset) for size in range(len(sets) + 1) for subset in itertools.combinations(sets, size)
     }
-    configs = (*conform.SETTLEMENT_CONFIGS, *conform.combined_configs(spec))
-    held = [conform.features_for_config(config) for config in configs]
-    assert len(set(held)) == len(held) and set(held) <= every
-    return every - set(held)
+
+
+def _named(spec) -> list[frozenset[str]]:
+    """The sets of each configuration a report names under `spec`'s table and each combination, in order."""
+    configs = (*conform.reported_configs(conform.table_sets(spec)), *conform.combined_configs(spec))
+    return [conform.features_for_config(config) for config in configs]
 
 
 class TestCombinations:
-    """`combined_configs` gives every subset of the registry's settlement sets that no settlement configuration holds, once each."""
+    """`combined_configs` gives every subset of the table's sets that no settlement configuration names, once each."""
 
     @pytest.fixture(scope="class")
     def live(self):
@@ -129,23 +130,33 @@ class TestCombinations:
 
         return load_default_spec()
 
-    def test_the_settlement_configurations_and_the_combinations_are_every_subset(self, live):
-        """A set added to the registry fails here until a settlement configuration turns it on, which puts every subset that holds it among the combinations."""
-        assert _uncovered(live) == set()
+    @pytest.mark.parametrize("which", ["live", "mini"])
+    def test_the_reported_configurations_and_the_combinations_are_every_subset_once(self, live, which):
+        spec = live if which == "live" else mini_spec()
+        named = _named(spec)
+        assert len(set(named)) == len(named) and set(named) == _every_subset(spec)
 
-    def test_a_set_no_settlement_configuration_turns_on_is_uncovered_until_one_does(self, live, monkeypatch):
-        """The made-up set is ss99, a tag no font can have, since OpenType's stylistic sets end at ss20."""
-        from engine.pipeline.model import FeatureInfo
-
-        registry = dataclasses.replace(
-            live.registry, features={**live.registry.features, "ss99": FeatureInfo(kind="capability")}
+    def test_the_live_combinations_are_the_ten_of_four_sets_that_no_configuration_names(self, live):
+        assert conform.combined_configs(live) == (
+            "ss03+ss04",
+            "ss03+ss07",
+            "ss04+ss05",
+            "ss04+ss07",
+            "ss05+ss07",
+            "ss03+ss04+ss05",
+            "ss03+ss04+ss07",
+            "ss03+ss05+ss07",
+            "ss04+ss05+ss07",
+            "ss03+ss04+ss05+ss07",
         )
-        fifth = dataclasses.replace(live, registry=registry)
-        uncovered = _uncovered(fifth)
-        assert frozenset({"ss99"}) in uncovered and all("ss99" in subset for subset in uncovered)
-        assert len(uncovered) == len(conform.SETTLEMENT_CONFIGS) + len(conform.combined_configs(live))
-        monkeypatch.setattr(conform, "SETTLEMENT_CONFIGS", (*conform.SETTLEMENT_CONFIGS, "ss99"))
-        assert _uncovered(fifth) == set()
+
+    def test_a_set_no_settlement_configuration_names_is_combined_alone_and_with_the_rest(self):
+        """The mini spec's ss02 has marker copies and no configuration of its own, so the table combines it and the combinations hold it alone and beside every other set; ss07 and ss08, which no letter has copies for, are in none."""
+        mini = mini_spec()
+        combined = conform.combined_configs(mini)
+        assert "ss02" in conform.table_sets(mini) and not {"ss07", "ss08"} & set(conform.table_sets(mini))
+        assert combined[0] == "ss02" and "ss02+ss03+ss04+ss05" in combined
+        assert not any({"ss07", "ss08"} & conform.features_for_config(config) for config in combined)
 
     def test_the_settlement_sets_are_the_ones_the_font_gives_marker_copies(self, live):
         """The registry's sets without an `overlay:` are the sets some letter has a marker copy for (`model.relevant_marker_features`), which is how the font tells one combination from another, and each renames a letter and confines its records to it, so each gives a combination a group. ss03 and ss05 rename one letter, so a combination of the two and another set asks for two letters."""
@@ -160,22 +171,33 @@ class TestCombinations:
             }
         assert len(conform.combined_groups(live, "ss03+ss04+ss05")) == 2
 
-    @pytest.mark.parametrize("on", [False, True])
-    def test_a_build_makes_the_table_for_them_exactly_when_the_sweeps_cover_them(self, monkeypatch, on):
-        """One edit turns both on, so no build ships the table for every combination with its combinations unswept, and no sweep holds the combinations to a font without it."""
-        monkeypatch.setattr(conform, "COMBINED_CONFIGS_SWEPT", on)
-        found = importlib.util.find_spec("engine.pipeline.every_set")
-        assert found is not None and found.loader is not None
-        fresh = importlib.util.module_from_spec(found)
-        found.loader.exec_module(fresh)
-        assert fresh.ASKED is on
+    def test_the_table_combines_the_settlement_sets_and_reports_every_configuration(self, live):
+        assert conform.table_sets(live) == conform.settlement_sets(live)
+        assert conform.reported_configs(conform.table_sets(live)) == conform.SETTLEMENT_CONFIGS
 
-    def test_the_switch_decides_whether_the_sweeps_cover_them(self, live, monkeypatch):
-        """Off, the sweeps cover the acceptance configurations and no combination has a trigger; on, they cover every combination and each cosmetic set beside every settlement set as well, after the acceptance configurations, which stay as they are."""
-        monkeypatch.setattr(conform, "COMBINED_CONFIGS_SWEPT", False)
-        assert conform.swept_configs(live) == conform.ACCEPTANCE_CONFIGS
-        assert conform.combined_triggers(live) == {}
-        monkeypatch.setattr(conform, "COMBINED_CONFIGS_SWEPT", True)
+    def test_a_narrowed_alphabet_reports_only_the_configurations_of_the_sets_its_letters_have(self, live):
+        """A build over some of the letters, as `AMS_RUNES` asks for, combines only the sets those letters have marker copies for, as the kernel's table does, so the chain's request names no configuration of another set."""
+        dropped = {"ss04", "ss07"}
+        runes = {
+            name: rune
+            for name, rune in live.runes.items()
+            if not dropped & set(live.marker_features.get(name, ()))
+        }
+        narrowed = dataclasses.replace(live, runes=runes)
+        assert not dropped & set(conform.table_sets(narrowed))
+        reported = conform.reported_configs(conform.table_sets(narrowed))
+        assert "default" in reported and not any(
+            dropped & conform.features_for_config(config) for config in reported
+        )
+        assert reported == tuple(
+            config
+            for config in conform.SETTLEMENT_CONFIGS
+            if not dropped & conform.features_for_config(config)
+        )
+        assert conform.reported_configs(()) == ("default",)
+
+    def test_the_sweeps_cover_them(self, live):
+        """The sweeps cover every combination and each cosmetic set beside every settlement set, after the acceptance configurations, and each combination has its triggers."""
         combined = conform.combined_configs(live)
         assert conform.swept_configs(live) == (
             *conform.ACCEPTANCE_CONFIGS,

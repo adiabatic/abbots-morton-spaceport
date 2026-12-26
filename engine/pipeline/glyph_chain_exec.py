@@ -1,6 +1,6 @@
 """Run `ams-build glyph-chain` (`engine/build-blood/glyph_chain.blood`, whose opening comment specifies the request, the files and the answer): glyph minting, the kern stage, the defect gates and the glyph-facts sidecar over a build directory's tables. A `--gates-only` pass runs it for the defect gates' findings (`run_build.glyph_chain_alone`); a build and a `--kern-only` pass run the chain inside the after-tables run (`engine/pipeline/after_tables_exec.py`), whose request holds the one `request_document` writes.
 
-`request_document` writes the request: the windows heads, head files and join tables of the configurations under a build directory, named as `table.windows_head_path`, `table.windows_head_file` and `run_build` name them, the stamp they carry, and the inputs the spec dump leaves out, each from the spec as `spec_load` built it (`kernel_io.kern_payload`, each rune's `cosmetic:` records, the registry's variation sequences), with the two the stages read from YAML beside the spec: the namer dot's drawings (`namer_dot_glyphs`) and the contact allow-list's signatures (`defects.read_allow`), and the emission's `emit` and the compile's `compile` for the after-tables run, which alone asks for them. `run` hands the binary the spec's dump (`kernel_io.write_spec`, once a spec, `kernel_exec._spec_dump`) and the request, written into a scratch directory it removes when it ends, through `build_exec.spawn`, drains the binary's stdout and stderr at once, reaps the process with its resident peak (`peak_rss.reap_peaks_bytes`), and decodes its answer strictly into `GlyphChain`.
+`request_document` writes the request: the windows head, head file and join table of the table under a build directory, named as `table.windows_head_path`, `table.windows_head_file` and `table.joins_path` name them, the stamp they carry, the combinations kern.tsv's `configs` column and the inventory name (`conform.SETTLEMENT_CONFIGS`), and the inputs the spec dump leaves out, each from the spec as `spec_load` built it (`kernel_io.kern_payload`, each rune's `cosmetic:` records, the registry's variation sequences), with the two the stages read from YAML beside the spec: the namer dot's drawings (`namer_dot_glyphs`) and the contact allow-list's signatures (`defects.read_allow`), and the emission's `emit` and the compile's `compile` for the after-tables run, which alone asks for them. `run` hands the binary the spec's dump (`kernel_io.write_spec`, once a spec, `kernel_exec._spec_dump`) and the request, written into a scratch directory it removes when it ends, through `build_exec.spawn`, drains the binary's stdout and stderr at once, reaps the process with its resident peak (`peak_rss.reap_peaks_bytes`), and decodes its answer strictly into `GlyphChain`.
 
 The kern stage's refusals come back as `kern.resolve` raises them: `kern.KernError` with the authoring errors and `kern.KernInternalError` with an invariant's message. A refusal of the request or the tables, the binary's exit 1, raises `GlyphChainError` with its message; an answer outside the specification, a usage error, a binary that has not answered and exited within `TIMEOUT`, which is killed, and any other failure raise `GlyphChainAnswerError`.
 """
@@ -19,14 +19,14 @@ from typing import Any
 
 import yaml
 
-from engine.pipeline import build_exec, every_set, kern, kernel_exec, kernel_io, table
+from engine.pipeline import build_exec, conform, kern, kernel_exec, kernel_io, table
 from engine.pipeline.defects import Defect
 from engine.pipeline.model import CellId, GlyphRecord, ResolvedSpec
 from engine.tools import console
 from engine.tools.peak_rss import ReapedPeaks, reap_peaks_bytes
 
-REQUEST_FORMAT = "ams-glyph-chain-request/1"
-ANSWER_FORMAT = "ams-glyph-chain/1"
+REQUEST_FORMAT = "ams-glyph-chain-request/2"
+ANSWER_FORMAT = "ams-glyph-chain/2"
 PUNCTUATION_YAML = build_exec.REPO_ROOT / "glyph_data" / "punctuation.yaml"
 # The stance every raw glyph is keyed under, the namer dot's among them.
 RAW_STANCE = "cmap"
@@ -51,8 +51,7 @@ ANSWER_KEYS = (
 # The files whose text the answer carries when the request names them in `answered`, in that order. A `--gates-only` pass asks for none, since it writes none of them.
 ANSWERABLE = ("kern_tsv", "kern_classes", "glyph_facts")
 SUMMARY_KEYS = (
-    "configs",
-    "rules_per_config",
+    "rules",
     "settled_cell_glyphs",
     "total_glyphs",
     "kern_facing_pairs",
@@ -147,32 +146,24 @@ def namer_dot_glyphs() -> dict[CellId, GlyphRecord]:
 def request_document(
     spec: ResolvedSpec,
     out_dir: Path,
-    configs: Sequence[str],
     inputs: str,
     *,
     namer_dots: Mapping[CellId, GlyphRecord],
     allow: Collection[str],
+    configs: Sequence[str] | None = None,
     answered: Sequence[str] = (),
-    joins: Mapping[str, Path] | None = None,
+    joins: Path | None = None,
     emit: Mapping[str, Any] | None = None,
     compile: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """The request over `configs`' tables under `out_dir`, stamped `inputs`, as the module docstring says, naming no path for the binary to write a chain file at. `answered` names the files of `ANSWERABLE` whose text the answer carries, `joins` a join table in place of the build's for a configuration it holds, `emit` the emission's field, which a request without it leaves out, so the binary emits nothing, and `compile` the compile's, which needs an emission, and which a request without it leaves out, so the binary compiles nothing (`after_tables_exec.request_document` writes both)."""
+    """The request over the table under `out_dir`, stamped `inputs`, as the module docstring says, naming no path for the binary to write a chain file at. `configs` names the combinations kern.tsv and the inventory report, each a combination of the table's sets, and is the spec's (`conform.reported_configs` of `conform.table_sets`) when None; `answered` names the files of `ANSWERABLE` whose text the answer carries, `joins` a join table in place of the build's, `emit` the emission's field, which a request without it leaves out, so the binary emits nothing, and `compile` the compile's, which needs an emission, and which a request without it leaves out, so the binary compiles nothing (`after_tables_exec.request_document` writes both)."""
     out_dir = Path(out_dir)
-    named = {**(joins or {})}
     dots = {record.name: record for record in namer_dots.values()}
     document: dict[str, Any] = {
         "format": REQUEST_FORMAT,
         "inputs": inputs,
-        "tables": [
-            {
-                "config": config,
-                "head": str(table.windows_head_path(out_dir, config)),
-                "head_file": str(table.windows_head_file(out_dir, config)),
-                "joins": str(named.get(config, out_dir / f"joins-{config}.tsv")),
-            }
-            for config in configs
-        ],
+        "table": table_paths(out_dir, joins),
+        "configs": list(conform.reported_configs(conform.table_sets(spec)) if configs is None else configs),
         "kern": kernel_io.kern_payload(spec),
         "cosmetic": {
             name: [
@@ -204,6 +195,15 @@ def request_document(
     if compile is not None:
         document["compile"] = dict(compile)
     return document
+
+
+def table_paths(out_dir: Path, joins: Path | None = None) -> dict[str, str]:
+    """The paths of the table under `out_dir` as a request names them: its windows head, its head file and its join table, or `joins` in place of the last."""
+    return {
+        "head": str(table.windows_head_path(out_dir)),
+        "head_file": str(table.windows_head_file(out_dir)),
+        "joins": str(table.joins_path(out_dir) if joins is None else joins),
+    }
 
 
 def _refuse(what: str, value: object) -> GlyphChainAnswerError:
@@ -332,14 +332,7 @@ def _sources(value: object, what: str) -> dict[str, CellId]:
 def decode_summary(value: object) -> dict[str, Any]:
     """The `pipeline_summary.json` fields the chain decides, held to `SUMMARY_KEYS` and to each one's type."""
     fields = _object(value, SUMMARY_KEYS, "a summary")
-    _strings(fields["configs"], "the configurations")
-    if not isinstance(fields["rules_per_config"], dict) or list(fields["rules_per_config"]) != list(
-        fields["configs"]
-    ):
-        raise _refuse("rule counts", fields["rules_per_config"])
-    for count in fields["rules_per_config"].values():
-        _count(count, "a rule count")
-    for key in ("settled_cell_glyphs", "total_glyphs", "kern_facing_pairs"):
+    for key in ("rules", "settled_cell_glyphs", "total_glyphs", "kern_facing_pairs"):
         _count(fields[key], key)
     for key in DEFECT_SUMMARY_KEYS:
         _strings(fields[key], key)
@@ -349,14 +342,6 @@ def decode_summary(value: object) -> dict[str, Any]:
         for key in VARIATION_REPORT_KEYS:
             _string(_object(entry, VARIATION_REPORT_KEYS, "a variation sequence's report")[key], key)
     return fields
-
-
-def _with_every_set(summary: object, given: bool) -> dict[str, Any]:
-    """`summary` as it was answered, held to `decode_summary` but for the count of the table `every-set`'s rules (`every_set.counted_apart`)."""
-    if not isinstance(summary, dict):
-        raise _refuse("a summary", summary)
-    decode_summary(every_set.counted_apart(summary, given, GlyphChainAnswerError))
-    return summary
 
 
 def unique_fields(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -378,8 +363,8 @@ def parse_answer(stdout: bytes) -> Any:
         raise GlyphChainAnswerError(f"glyph-chain answered text that is not JSON: {error}") from None
 
 
-def decode_answer(answer: Any, answered: Sequence[str] = (), *, every_set_given: bool = False) -> GlyphChain:
-    """Decode one answer, parsed (`parse_answer`), to a request whose `answered` names the files of `ANSWERABLE` it asked for, and whose tables hold `every-set`'s or not as `every_set_given` says, raising `kern.KernError` or `kern.KernInternalError` for the kern stage's refusals and `GlyphChainAnswerError` for anything the specification does not allow: among them an issue that is not `[code, message]`, a code point a selector maps twice, texts for other files than `answered` names, and an `emission` beside the chain's fields."""
+def decode_answer(answer: Any, answered: Sequence[str] = ()) -> GlyphChain:
+    """Decode one answer, parsed (`parse_answer`), to a request whose `answered` names the files of `ANSWERABLE` it asked for, raising `kern.KernError` or `kern.KernInternalError` for the kern stage's refusals and `GlyphChainAnswerError` for anything the specification does not allow: among them an issue that is not `[code, message]`, a code point a selector maps twice, texts for other files than `answered` names, and an `emission` beside the chain's fields."""
     if not isinstance(answer, dict) or answer.get("format") != ANSWER_FORMAT:
         raise _refuse("a document of another format", f"{answer!r:.200}")
     if tuple(answer) == ("format", "kern_issues"):
@@ -434,7 +419,7 @@ def decode_answer(answer: Any, answered: Sequence[str] = (), *, every_set_given:
             for feature, pairs in substitutions.items()
         },
         variation_sequences=sequences,
-        summary=_with_every_set(fields["summary"], every_set_given),
+        summary=decode_summary(fields["summary"]),
         errors=_defects(found["errors"], "errors"),
         flags=_defects(found["flags"], "flags"),
         blessed=_defects(found["blessed"], "blessed findings"),
@@ -495,6 +480,5 @@ def run(spec: ResolvedSpec, request: Mapping[str, Any], *, timings: bool = False
     if timings:
         for line in errors.splitlines():
             console.say(line)
-    given = any(table["config"] == every_set.TABLE for table in request["tables"])
     answer = parse_answer(drained["stdout"])
-    return Ran(decode_answer(answer, request["answered"], every_set_given=given), errors, peaks)
+    return Ran(decode_answer(answer, request["answered"]), errors, peaks)

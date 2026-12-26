@@ -1,6 +1,6 @@
-// The window diff of the table for every combination of the stylistic sets (`combined.blood`), which is walked and compared as a configuration's is (`window_diff.blood`).
+// The window diff of the table `every-set` (`combined.blood`), which is walked and compared as any windows output is (`window_diff.blood`), and the witnesses of every configuration and combination of the stylistic sets.
 //
-// **The search.** A window of this table names each letter with the sets it is under, and one path through the graph may name a letter with a set on and another with it off, which no text does. So each combination that picks every label of some changed window has a search of its own, over the tokens it picks. A state there is a cell, a token, and which of the combination's groups of letters the inputs so far are in, and a path makes a witness only where it and its window together have a letter of each group. A window without such a path needs a text that belongs to a smaller combination or to a settled configuration, or no text makes it, so a cell change that no combination has a witness for is left out. The search goes for every cell change, those of the settled configurations' diffs too, since the combination's own text for one can be another; the table's own list has only the others.
+// **The search.** A window of this table names each letter with the sets it is under, and one path through the graph may name a letter with a set on and another with it off, which no text does. So each combination that picks every label of some changed window has a search of its own, over the tokens it picks. A state there is a cell, a token, and which of the combination's groups of letters the inputs so far are in, and a path makes a witness only where it and its window together have a letter of each group. A window without such a path needs a text that belongs to a smaller combination or to a settled configuration, or no text makes it, so a cell change that no combination has a witness for is left out. The search goes for every cell change, since a combination's own text for one can be another than a settled configuration's. A settled configuration is searched the same way, as a combination with no groups and nothing beneath it ([`Combination.settled`]), so that one walk of the table serves every configuration; the table's own list has only the cell changes that no settled configuration has a witness for.
 //
 // **The witnesses** are the cheapest of the windows that the combination alone changes, and beside them the cheapest of the rest. A combination alone changes a window when, for no configuration beneath it, the same window with its letters named as that configuration names them makes the same cell change. That reads a window by itself, so it only chooses what to shape: which text is the combination's own is told by shaping. A change that a smaller set makes too, after the same left cell and before the same letters, can so be missed where the text that is the combination's own is not among the cheapest of the rest.
 //
@@ -15,9 +15,9 @@ pub struct CombinationCells {
 
 /// What the diff of the table found.
 pub struct CombinedDiff {
-    /// The table's own diff. Its cells are the ones that no settled configuration's diff has and that some combination has a witness for, each with that combination's window and without witnesses.
+    /// The table's own diff. Its cells are the ones that no settled configuration has a witness for and that some other combination has, each with that combination's window and without witnesses.
     pub table: WindowDiff,
-    /// Each combination that has a witness for some cell change, in the combinations' order.
+    /// Each combination, settled configurations among them, that has a witness for some cell change, in the combinations' order.
     pub under: Vec<CombinationCells>,
 }
 
@@ -389,7 +389,8 @@ priv fn CombinedWalk.cell_under(c: CombinedWalk, combination: Combination, p: Co
     let first: u64 = 0
     for at in 1..chosen.len() { if c.compare_held(chosen[at], chosen[first]) == .Less { first = at } }
     let window = chosen[first].window
-    let named = NamedLabels { combination: if projected { .Some(combination.config.clone()) } else { .None } }
+    let settled = combination.beneath.is_empty()
+    let named = NamedLabels { combination: if projected && !settled { .Some(combination.config.clone()) } else { .None }, bare: settled }
     let cell = WindowCell {
         input: named.text(combination, labels, window.slot(0))?,
         old: text_of_label(labels, window.old())?,
@@ -416,12 +417,21 @@ priv fn CombinedWalk.compare_held(c: CombinedWalk, a: HeldWitness, b: HeldWitnes
     if by_text != .Equal { by_text } else { a.window.compare(b.window) }
 }
 
-/// How the cells write a label: as it is, or where the rows are projected onto a combination, as the build names its letter there.
-priv struct NamedLabels { combination: Option<str> }
+/// How the cells write a label: as it is; where the rows are projected onto a combination, as the build names its letter there; or for a settled configuration, with the letter's bare name, as its view names it.
+priv struct NamedLabels { combination: Option<str>, bare: bool }
 
 priv fn NamedLabels.text(named: NamedLabels, combination: Combination, labels: LabelTable, id: u32) -> str fails { SweepError } {
     let text = text_of_label(labels, id)?
+    if named.bare { return without_copy(text) }
     if named.combination is .Some(config) { combination.renamed(text, sets_named(config)) } else { text }
+}
+
+/// A label without the sets of a copy's name: `qsTea@ss03_ss05.noentry` is `qsTea.noentry`.
+pub fn without_copy(label: str) -> str {
+    let at = std.bytes.find_byte(label, 0, label.len(), '@')
+    if at == label.len() { return label.clone() }
+    let end = std.bytes.find_byte(label, at, label.len(), '.')
+    "${label[0..at]}${label[end..label.len()]}"
 }
 
 /// One side's table read under one combination.
@@ -519,12 +529,12 @@ priv fn project_sides(combination: Combination, heads: [TokenClasses]) -> (Vec<P
 /// A cell change as the settled configurations' diffs are asked for it: its letter by its rune, and its two cells.
 priv fn settled_key(cell: WindowCell) -> str { "${base_label(cell.input)}\t${cell.old}\t${cell.new}" }
 
-/// Diffs the table for every combination of the stylistic sets in a snapshot's `windows` directory against the one in a build directory, and makes each combination's witnesses. `settled` is the settled configurations' diffs.
-pub fn diff_combined(old_directory: str, new_directory: str, combinations: [Combination], settled: [WindowDiff]) -> CombinedDiff needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { SweepError } {
+/// Diffs the table `every-set` in a snapshot's `windows` directory against the one in a build directory, and makes each combination's witnesses. The settled configurations among `combinations`, those with nothing beneath them ([`Combination.settled`]), come first.
+pub fn diff_combined(old_directory: str, new_directory: str, combinations: [Combination]) -> CombinedDiff needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { SweepError } {
     let started = std.sys.Clock.now()
     let out = CombinedDiff { table: WindowDiff { config: ams_kernel.EVERY_SET.clone(), groups: 0, differing: 0, one_sided: 0, windows: 0, cells: [], seconds: 0.0 }, under: [] }
+    // The cell changes of the settled configurations, which the table's own list leaves out.
     let known: Set<str> = Set.new()
-    for diff in settled { for cell in diff.cells { let _ = known.insert(settled_key(cell)) } }
     let listed: Set<str> = Set.new()
     let alike = true
     for combination in combinations { alike = alike && combination.named_alike() }
@@ -541,7 +551,12 @@ pub fn diff_combined(old_directory: str, new_directory: str, combinations: [Comb
             if !alike && at != reading { continue }
             let cells = c.under(combinations[at], !alike, mut counts)?
             if cells.is_empty() { continue }
+            let settled = combinations[at].beneath.is_empty()
             for place in 0..cells.len() {
+                if settled {
+                    let _ = known.insert(settled_key(cells[place]))
+                    continue
+                }
                 let cell: view WindowCell = cells[place]
                 if known.contains(settled_key(cell)) || !listed.insert("${cell.input}\t${cell.old}\t${cell.new}") { continue }
                 out.table.cells.push(WindowCell { input: cell.input.clone(), old: cell.old.clone(), new: cell.new.clone(), windows: counts[place], example: cell.example.clone(), witnesses: [] })

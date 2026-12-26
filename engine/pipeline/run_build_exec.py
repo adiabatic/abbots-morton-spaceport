@@ -1,6 +1,6 @@
 """Run `ams-build run` (`engine/build-blood/run_build.blood`, whose opening comment specifies the request, the run, the order of its reds, what a run that does not pass leaves, the lines and the answer), a whole build in one process of the build binary: the ligature outgoing check, the tables, the checks of the tables alone, and the font with its read-back. `run_build.full_run` starts it between the records it takes and the gates that stay its own.
 
-`request_document` writes the request: the four sections the run's parts read, each naming the same kernel, dump, directory, configurations and stamp. The widths are derived here for this machine and the limits of each wait taken from what the kernel's calls are waited for (`kernel_exec`); the stamps and digests come from the caller. `run` writes it to a scratch directory, starts the binary with the allocator environment of the kernel's verbs (`kernel_exec._allocator_environment`), since what one phase frees is to go back to the system before the next one needs it, hands its lines on as they come (`build_exec.follow`), and decodes the answer. A run that answers has exited 0, whether it passed or went red; any other exit is no answer (`RunBuildError`), and says nothing of what the run changed under the directory.
+`request_document` writes the request: the four sections the run's parts read, each naming the same kernel, dump, directory and stamp. The widths are derived here for this machine and the limits of each wait taken from what the kernel's calls are waited for (`kernel_exec`); the stamps and digests come from the caller. `run` writes it to a scratch directory, starts the binary with the allocator environment of the kernel's verbs (`kernel_exec._allocator_environment`), since what one phase frees is to go back to the system before the next one needs it, hands its lines on as they come (`build_exec.follow`), and decodes the answer. A run that answers has exited 0, whether it passed or went red; any other exit is no answer (`RunBuildError`), and says nothing of what the run changed under the directory.
 """
 
 from __future__ import annotations
@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 import os
 import tempfile
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -17,7 +17,6 @@ from engine.pipeline import (
     after_tables_exec,
     build_exec,
     conform,
-    every_set,
     glyph_chain_exec,
     kernel_exec,
     spec_load,
@@ -28,10 +27,10 @@ from engine.pipeline.table_build_exec import STOP_SECONDS, limits
 from engine.tools import console
 from engine.tools.cores import usable_cores
 
-REQUEST_FORMAT = "ams-run-build-request/1"
+REQUEST_FORMAT = "ams-run-build-request/2"
 OUTGOING_FORMAT = "ams-ligature-outgoing-request/1"
-GATES_FORMAT = "ams-table-gates-request/1"
-ANSWER_FORMAT = "ams-run-build/1"
+GATES_FORMAT = "ams-table-gates-request/2"
+ANSWER_FORMAT = "ams-run-build/2"
 ANSWER_KEYS = (
     "format",
     "red",
@@ -46,13 +45,12 @@ ANSWER_KEYS = (
     "pending",
 )
 RED_KEYS = ("stage", "class", "bucket", "message", "issues")
-# A run asked for the table `every-set` may give one more (`every_set.peaks_keys`).
-PEAKS_KEYS = ("outgoing", "tables", "replay", "witnesses", "walks", "driver")
+PEAKS_KEYS = ("outgoing", "tables", "replay", "witnesses", "walk", "driver")
 PEAK_KEYS = ("resident", "footprint")
 # What a stage came to, as an answer names it.
 CAME_TO = frozenset({"passed", "refused", "failed", "not run"})
 # The parts of a run, in the order its first red is chosen in.
-STAGES = ("outgoing", "tables", "packing", "replay", "witnesses", "shipped_order", "glyph_chain")
+STAGES = ("outgoing", "tables", "packing", "replay", "witnesses", "set_table", "shipped_order", "glyph_chain")
 # The classes of a red whose name goes before its message where a run records it, since their messages do not say what refused.
 NAMED_REDS = frozenset(
     {
@@ -63,7 +61,7 @@ NAMED_REDS = frozenset(
         "KernInventoryError",
     }
 )
-# The conformance sweep's maximum length (`conform.SWEEP_MAX_LENGTH`), not one more. The walk's cost is its count of distinct raw windows, and every first-position window of a length-N text is distinct: the alphabet size to the Nth per configuration, each a full settlement, since the engine's trace memo is keyed on the raw slots. So each extra letter of depth multiplies the walk by the alphabet size. Over the whole alphabet, a full replay at maximum length 5 costs every configuration minutes even under the deep replay's memo ceiling (`make cycle-timings ARGS='--by-step'` reports it under `replay-deep`), and even narrowed to one family it would cost more than the conformance sweep run it lets the cycle skip. Checking past this depth is the job of the periodic deep sweep (`make conform-deep`), which settles every text it shapes.
+# The conformance sweep's maximum length (`conform.SWEEP_MAX_LENGTH`), not one more. The walk's cost is its count of distinct raw windows, and every first-position window of a length-N text is distinct: the alphabet size to the Nth per combination, each a full settlement, since the engine's trace memo is keyed on the raw slots. So each extra letter of depth multiplies the walk by the alphabet size. Over the whole alphabet, a full replay at maximum length 5 costs every combination minutes even under the deep replay's memo ceiling (`make cycle-timings ARGS='--by-step'` reports it under `replay-deep`), and even narrowed to one family it would cost more than the conformance sweep run it lets the cycle skip. Checking past this depth is the job of the periodic deep sweep (`make conform-deep`), which settles every text it shapes.
 REPLAY_MAX_LENGTH = conform.SWEEP_MAX_LENGTH
 # How long the glyph chain may take once every head is committed (`seconds.chain`), before the run ends itself: the limit the process that runs the chain alone is given. The chain reads the tables, mints, emits, compiles both fonts, reads them back and writes the inventory. Over the shipped alphabet's tables the timings journal has its three timed parts at 0.5, 1.8 and 1.0 seconds on the 18-core M5 Pro 48 GiB MacBook Pro, and no build's past ten seconds. So the limit is some ninety times the slowest measured run: it stops a chain that has hung, on a slower machine or a swapping one too, where a limit that ended a healthy one would throw a whole table build away.
 CHAIN_SECONDS = float(after_tables_exec.TIMEOUT)
@@ -123,20 +121,8 @@ def outgoing_threads() -> int:
 
 
 def replay_threads(stated: int | None) -> int:
-    """Return the string replay's width, the number of walks its kernel runs at once: `stated`, or `kernel_exec.replay_threads_default()`, capped at the settlement configuration count and the cores this process may run on, as `table_build_exec.table_build_threads` is. `AMS_REPLAY_THREADS` and `--replay-threads` set this width; `AMS_KERNEL_THREADS` and `--kernel-threads`, which someone sets to narrow the table build, do not affect it, since a walk holds a small fraction of what the table build holds for a configuration. The caps only narrow a width and never widen one."""
-    return max(
-        1,
-        min(
-            stated or kernel_exec.replay_threads_default(),
-            len(conform.SETTLEMENT_CONFIGS),
-            usable_cores(),
-        ),
-    )
-
-
-def core_bound_threads(count: int) -> int:
-    """Return the width of a stage that takes one table a thread, a configuration's or `every-set`'s, and is bound by its CPU: `count`, capped at the cores this process may run on, and at least one. It sizes the witness stage, one kernel with a thread a table, and the shipped-order walks, each a single-threaded kernel that holds the rules and labels and streams the rows. `AMS_KERNEL_THREADS` and `--kernel-threads` do not affect it: that setting exists to keep the table build out of swap."""
-    return max(1, min(count, usable_cores()))
+    """Return the string replay's width, the number of threads its kernel walks the combinations on: `stated`, or `kernel_exec.replay_threads_default()`, capped at the cores this process may run on. The kernel gives each thread one combination at a time, so the request caps the replay at the combinations of the settlement sets (16 for four sets), and the kernel answers how many it walked at once (`walks`). The replay and the in-process set-table check (`check_set_table`) run side by side, the check at this width uncapped. `AMS_REPLAY_THREADS` and `--replay-threads` set this width; `AMS_KERNEL_THREADS` and `--kernel-threads`, which someone sets to narrow the table build, do not affect it, since a walk holds a small fraction of what the table build holds. The cap only narrows a width and never widens one."""
+    return max(1, min(stated or kernel_exec.replay_threads_default(), usable_cores()))
 
 
 def outgoing_request(spec_path: Path, runes: Path, *, threads: int | None = None) -> dict[str, Any]:
@@ -169,24 +155,21 @@ def request_document(
     replay_width: int | None = None,
 ) -> dict[str, Any]:
     """The request for a build of `spec`, whose dump is at `spec_path`, into `directory`, stamped `inputs`. `record` and `reuse` are the table build's (`table_build_exec.request_document`), `structure` and `runes` the replay's structure stamp and each rune's digest, by which the replay is narrowed to the texts of what moved, `allow` the reviewed contact allow-list and `commit` the commit the `[t] readback` line names. `kernel_threads` and `replay_width` stand in place of this machine's widths."""
-    configs = list(conform.SETTLEMENT_CONFIGS)
     tables = table_build_exec.request_document(
         spec,
         spec_path,
         directory,
         inputs,
-        configs=configs,
         kernel_threads=kernel_threads,
         record=record,
         reuse=reuse,
     )
     shared = {key: tables[key] for key in ("kernel", "relink_lock", "spec")}
     walks = replay_threads(replay_width)
-    per_table = core_bound_threads(len(every_set.tables(configs)))
+    combinations = 2 ** len(conform.settlement_sets(spec))
     after = after_tables_exec.request_document(
         spec,
         directory,
-        configs,
         inputs,
         directory,
         namer_dots=glyph_chain_exec.namer_dot_glyphs(),
@@ -203,25 +186,23 @@ def request_document(
             "format": GATES_FORMAT,
             **shared,
             "directory": str(directory),
-            "configs": configs,
-            "settlement_configs": configs,
-            **every_set.field(configs),
             "inputs": inputs,
             "structure": structure,
             "runes": dict(runes),
             "max_length": REPLAY_MAX_LENGTH,
             "shipped": None,
-            "threads": {"replay": walks, "witnesses": per_table, "walks": per_table},
+            "threads": {"replay": min(walks, combinations), "set_table": walks},
             "seconds": limits(
                 replay=kernel_exec.replay_timeout(
                     symbols=len(conform.spec_alphabet(spec)),
                     max_length=REPLAY_MAX_LENGTH,
-                    configs=len(configs),
-                    threads=walks,
+                    configs=combinations,
+                    threads=min(walks, combinations),
                     last=False,
                 ),
                 witnesses=float(kernel_exec.TIMEOUT),
                 walk=float(kernel_exec.TIMEOUT),
+                set_table=float(kernel_exec.TIMEOUT),
             ),
         },
         "after_tables": after,
@@ -230,17 +211,9 @@ def request_document(
 
 
 def _seconds(request: Mapping[str, Any]) -> float:
-    """How long a run may take before it is stopped: every limit its request states one after another, the walks' as often as there are tables, and the replay's twice when the request asks for `every-set`, whose combinations a second kernel replays. No run comes near it, since each part ends itself at its own."""
+    """How long a run may take before it is stopped: every limit its request states one after another. No run comes near it, since each part ends itself at its own."""
     sections = [request[name]["seconds"] for name in ("outgoing", "tables", "gates") if request[name]]
-    gates = request["gates"]
-    walks = gates["seconds"]["walk"] * len(every_set.tables(gates["configs"]))
-    combinations = gates["seconds"]["replay"] if gates.get("every_set") else 0.0
-    return (
-        sum(sum(section.values()) for section in sections)
-        + walks
-        + combinations
-        + request["seconds"]["chain"]
-    )
+    return sum(sum(section.values()) for section in sections) + request["seconds"]["chain"]
 
 
 def _refuse(answered: object) -> RunBuildError:
@@ -266,15 +239,15 @@ def _are_peaks(value: object, *counts: str) -> bool:
     )
 
 
-def _are_a_runs_peaks(peaks: object, configs: Sequence[str]) -> bool:
+def _are_a_runs_peaks(peaks: object) -> bool:
     return (
         isinstance(peaks, dict)
-        and tuple(peaks) == every_set.peaks_keys(PEAKS_KEYS, peaks, configs)
-        and all(peaks[key] is None or _are_peaks(peaks[key]) for key in ("outgoing", "tables", "witnesses"))
+        and tuple(peaks) == PEAKS_KEYS
+        and all(
+            peaks[key] is None or _are_peaks(peaks[key])
+            for key in ("outgoing", "tables", "witnesses", "walk")
+        )
         and (peaks["replay"] is None or _are_peaks(peaks["replay"], "walks"))
-        and (every_set.COMBINATIONS not in peaks or _are_peaks(peaks[every_set.COMBINATIONS], "walks"))
-        and isinstance(peaks["walks"], dict)
-        and all(_are_peaks(walk) for walk in peaks["walks"].values())
         and _are_peaks(peaks["driver"])
     )
 
@@ -298,10 +271,7 @@ def _decoded_red(red: Any) -> Red | None:
 
 def decode_answer(stdout: bytes, directory: Path) -> Answer:
     """The answer of a run into `directory` that exited 0, held to the opening comment of `engine/build-blood/run_build.blood`: its keys in order and what each holds; for a pass, every stage passed, a summary the glyph chain's own run could have answered (`after_tables_exec.decoded_summary`), so that no gate reads a finding that is not there as none, and a directory it changed; for a red, its own stage refused for a finding and failed otherwise, no summary and nothing to settle, and a directory left alone exactly when the red is the outgoing check's. Raises `RunBuildError` for any other."""
-    configs = conform.SETTLEMENT_CONFIGS
-    answer = table_build_exec.one_line(
-        stdout, ANSWER_FORMAT, ANSWER_KEYS, "run_build.blood", RunBuildError, shipping=configs
-    )
+    answer = table_build_exec.one_line(stdout, ANSWER_FORMAT, ANSWER_KEYS, "run_build.blood", RunBuildError)
     red = _decoded_red(answer["red"])
     stages = answer["stages"]
     if (
@@ -315,12 +285,12 @@ def decode_answer(stdout: bytes, directory: Path) -> Answer:
         or (red is not None and answer["pending"] is not None)
         or not isinstance(answer["lines"], list)
         or not all(isinstance(line, str) for line in answer["lines"])
-        or not _are_a_runs_peaks(answer["peaks"], configs)
+        or not _are_a_runs_peaks(answer["peaks"])
     ):
         raise _refuse(stdout.decode(errors="replace"))
     if red is None:
         try:
-            after_tables_exec.decoded_summary(answer["summary"], configs, directory)
+            after_tables_exec.decoded_summary(answer["summary"], directory)
         except after_tables_exec.AfterTablesRunError as error:
             raise RunBuildError(f"the build's summary: {error}") from None
     return Answer(

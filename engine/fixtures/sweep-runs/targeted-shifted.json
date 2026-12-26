@@ -1,8 +1,8 @@
 {
   "summary": {
-    "sequences": 2303,
-    "shaping_runs": 2303,
-    "divergences": 2483,
+    "sequences": 620,
+    "shaping_runs": 620,
+    "divergences": 620,
     "pass": false,
     "notes": [],
     "divergence_exemplars": [
@@ -29,20 +29,31 @@
     ]
   },
   "sequences_by_config": {
-    "default": 383,
-    "ss03": 384,
-    "ss04": 384,
-    "ss05": 384,
-    "ss03+ss05": 384,
-    "ss07": 384
+    "default": 380,
+    "ss03": 30,
+    "ss04": 30,
+    "ss05": 30,
+    "ss03+ss05": 30,
+    "ss07": 0,
+    "ss02": 30,
+    "ss02+ss03": 30,
+    "ss02+ss04": 0,
+    "ss02+ss05": 30,
+    "ss03+ss04": 0,
+    "ss04+ss05": 0,
+    "ss02+ss03+ss04": 0,
+    "ss02+ss03+ss05": 30,
+    "ss02+ss04+ss05": 0,
+    "ss03+ss04+ss05": 0,
+    "ss02+ss03+ss04+ss05": 0
   },
   "results": [
     {
       "config": "default",
-      "sequences": 383,
-      "shaping_runs": 383,
+      "sequences": 380,
+      "shaping_runs": 380,
       "divergences_by_kind": {
-        "gap": 383
+        "gap": 380
       },
       "first_seen": {
         "gap": [
@@ -238,198 +249,198 @@
     },
     {
       "config": "ss03",
-      "sequences": 384,
-      "shaping_runs": 384,
+      "sequences": 30,
+      "shaping_runs": 30,
       "divergences_by_kind": {
-        "gap": 384
+        "gap": 30
       },
       "first_seen": {
         "gap": [
-          6,
-          1900152,
+          7,
+          13844088,
           0
         ]
       },
       "exemplars": [
         {
-          "text": "\ue665\ue665\ue665\ue665\ue65a ",
-          "position": 1,
-          "expected": "gap 0 at junction (exit (600, 0))",
-          "got": "entry (550, 0) (qsMay.grounded-loop.ex-y0 -> qsMay.loop.en-y0)",
-          "kind": "gap",
-          "length": 6,
-          "rank": 1900152
-        },
-        {
-          "text": "\ue665\ue665\ue665\ue665\ue65a\u00b7",
-          "position": 1,
-          "expected": "gap 0 at junction (exit (600, 0))",
-          "got": "entry (550, 0) (qsMay.grounded-loop.ex-y0 -> qsMay.loop.en-y0)",
-          "kind": "gap",
-          "length": 6,
-          "rank": 1900153
-        },
-        {
-          "text": "\ue665\ue665\ue665\ue665\ue65a\u200c",
-          "position": 1,
-          "expected": "gap 0 at junction (exit (600, 0))",
-          "got": "entry (550, 0) (qsMay.grounded-loop.ex-y0 -> qsMay.loop.en-y0)",
-          "kind": "gap",
-          "length": 6,
-          "rank": 1900154
-        },
-        {
-          "text": "\ue665\ue665\ue665\ue665\ue65a\ue667",
-          "position": 2,
-          "expected": "gap 0 at junction (exit (900, 0))",
-          "got": "entry (850, 0) (qsMay.grounded-loop.ex-y0 -> qsMay.loop.en-y0)",
-          "kind": "gap",
-          "length": 6,
-          "rank": 1900160
-        },
-        {
-          "text": "\ue665\ue665\ue665\ue665\ue665 ",
-          "position": 1,
-          "expected": "gap 0 at junction (exit (600, 0))",
-          "got": "entry (550, 0) (qsMay.grounded-loop.ex-y0 -> qsMay.loop.en-y0)",
-          "kind": "gap",
-          "length": 6,
-          "rank": 1900164
-        },
-        {
-          "text": "\ue665\ue665\ue665\ue665\ue665\u00b7",
-          "position": 1,
-          "expected": "gap 0 at junction (exit (600, 0))",
-          "got": "entry (550, 0) (qsMay.grounded-loop.ex-y0 -> qsMay.loop.en-y0)",
-          "kind": "gap",
-          "length": 6,
-          "rank": 1900165
-        },
-        {
-          "text": "\ue665\ue665\ue665\ue665\ue665\u200c",
-          "position": 1,
-          "expected": "gap 0 at junction (exit (600, 0))",
-          "got": "entry (550, 0) (qsMay.grounded-loop.ex-y0 -> qsMay.loop.en-y0)",
-          "kind": "gap",
-          "length": 6,
-          "rank": 1900166
-        },
-        {
-          "text": "\ue665\ue665\ue665\ue665\ue665\ue65a",
-          "position": 2,
-          "expected": "gap 0 at junction (exit (900, 0))",
-          "got": "entry (850, 0) (qsMay.grounded-loop.ex-y0 -> qsMay.loop.en-y0)",
-          "kind": "gap",
-          "length": 6,
-          "rank": 1900170
-        },
-        {
-          "text": "\ue665\ue665\ue665\ue665\ue665\ue665",
-          "position": 2,
-          "expected": "gap 0 at junction (exit (900, 0))",
-          "got": "entry (850, 0) (qsMay.grounded-loop.ex-y0 -> qsMay.loop.en-y0)",
-          "kind": "gap",
-          "length": 6,
-          "rank": 1900171
-        },
-        {
-          "text": "\ue665\ue665\ue665\ue665\ue665\ue667",
-          "position": 2,
-          "expected": "gap 0 at junction (exit (900, 0))",
-          "got": "entry (850, 0) (qsMay.grounded-loop.ex-y0 -> qsMay.loop.en-y0)",
-          "kind": "gap",
-          "length": 6,
-          "rank": 1900172
-        },
-        {
-          "text": "\ue67a\ue665\ue665\ue665\ue65a ",
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue65a ",
           "position": 0,
-          "expected": "gap 0 at junction (exit (350, 250))",
-          "got": "entry (300, 250) (qsUtter.mono.ex-y5 -> qsMay.grounded-loop.en-y5.ex-y0)",
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
           "kind": "gap",
-          "length": 6,
-          "rank": 2895480
+          "length": 7,
+          "rank": 13844088
         },
         {
-          "text": "\ue67a\ue665\ue665\ue665\ue65a\u00b7",
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue65a\u00b7",
           "position": 0,
-          "expected": "gap 0 at junction (exit (350, 250))",
-          "got": "entry (300, 250) (qsUtter.mono.ex-y5 -> qsMay.grounded-loop.en-y5.ex-y0)",
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
           "kind": "gap",
-          "length": 6,
-          "rank": 2895481
+          "length": 7,
+          "rank": 13844089
         },
         {
-          "text": "\ue67a\ue665\ue665\ue665\ue65a\u200c",
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue65a\u200c",
           "position": 0,
-          "expected": "gap 0 at junction (exit (350, 250))",
-          "got": "entry (300, 250) (qsUtter.mono.ex-y5 -> qsMay.grounded-loop.en-y5.ex-y0)",
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
           "kind": "gap",
-          "length": 6,
-          "rank": 2895482
+          "length": 7,
+          "rank": 13844090
         },
         {
-          "text": "\ue67a\ue665\ue665\ue665\ue65a\ue667",
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue65a\ue667",
           "position": 0,
-          "expected": "gap 0 at junction (exit (350, 250))",
-          "got": "entry (300, 250) (qsUtter.mono.ex-y5 -> qsMay.loop.en-y5)",
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
           "kind": "gap",
-          "length": 6,
-          "rank": 2895488
+          "length": 7,
+          "rank": 13844096
         },
         {
-          "text": "\ue67a\ue665\ue665\ue665\ue665 ",
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue665 ",
           "position": 0,
-          "expected": "gap 0 at junction (exit (350, 250))",
-          "got": "entry (300, 250) (qsUtter.mono.ex-y5 -> qsMay.grounded-loop.en-y5.ex-y0)",
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
           "kind": "gap",
-          "length": 6,
-          "rank": 2895492
+          "length": 7,
+          "rank": 13844100
         },
         {
-          "text": "\ue67a\ue665\ue665\ue665\ue665\u00b7",
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue665\u00b7",
           "position": 0,
-          "expected": "gap 0 at junction (exit (350, 250))",
-          "got": "entry (300, 250) (qsUtter.mono.ex-y5 -> qsMay.grounded-loop.en-y5.ex-y0)",
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
           "kind": "gap",
-          "length": 6,
-          "rank": 2895493
+          "length": 7,
+          "rank": 13844101
         },
         {
-          "text": "\ue67a\ue665\ue665\ue665\ue665\u200c",
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue665\u200c",
           "position": 0,
-          "expected": "gap 0 at junction (exit (350, 250))",
-          "got": "entry (300, 250) (qsUtter.mono.ex-y5 -> qsMay.grounded-loop.en-y5.ex-y0)",
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
           "kind": "gap",
-          "length": 6,
-          "rank": 2895494
+          "length": 7,
+          "rank": 13844102
         },
         {
-          "text": "\ue67a\ue665\ue665\ue665\ue665\ue65a",
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue665\ue65a",
           "position": 0,
-          "expected": "gap 0 at junction (exit (350, 250))",
-          "got": "entry (300, 250) (qsUtter.mono.ex-y5 -> qsMay.loop.en-y5)",
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
           "kind": "gap",
-          "length": 6,
-          "rank": 2895498
+          "length": 7,
+          "rank": 13844106
         },
         {
-          "text": "\ue67a\ue665\ue665\ue665\ue665\ue665",
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue665\ue665",
           "position": 0,
-          "expected": "gap 0 at junction (exit (350, 250))",
-          "got": "entry (300, 250) (qsUtter.mono.ex-y5 -> qsMay.loop.en-y5)",
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
           "kind": "gap",
-          "length": 6,
-          "rank": 2895499
+          "length": 7,
+          "rank": 13844107
         },
         {
-          "text": "\ue67a\ue665\ue665\ue665\ue665\ue667",
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue665\ue667",
           "position": 0,
-          "expected": "gap 0 at junction (exit (350, 250))",
-          "got": "entry (300, 250) (qsUtter.mono.ex-y5 -> qsMay.loop.en-y5)",
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
           "kind": "gap",
-          "length": 6,
-          "rank": 2895500
+          "length": 7,
+          "rank": 13844108
+        },
+        {
+          "text": "\ue652\ue67a\ue665\ue665\ue665\ue65a ",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsUtter.mono.en-y0.ex-y5)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 14839416
+        },
+        {
+          "text": "\ue652\ue67a\ue665\ue665\ue665\ue65a\u00b7",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsUtter.mono.en-y0.ex-y5)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 14839417
+        },
+        {
+          "text": "\ue652\ue67a\ue665\ue665\ue665\ue65a\u200c",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsUtter.mono.en-y0.ex-y5)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 14839418
+        },
+        {
+          "text": "\ue652\ue67a\ue665\ue665\ue665\ue65a\ue667",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsUtter.mono.en-y0.ex-y5)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 14839424
+        },
+        {
+          "text": "\ue652\ue67a\ue665\ue665\ue665\ue665 ",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsUtter.mono.en-y0.ex-y5)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 14839428
+        },
+        {
+          "text": "\ue652\ue67a\ue665\ue665\ue665\ue665\u00b7",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsUtter.mono.en-y0.ex-y5)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 14839429
+        },
+        {
+          "text": "\ue652\ue67a\ue665\ue665\ue665\ue665\u200c",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsUtter.mono.en-y0.ex-y5)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 14839430
+        },
+        {
+          "text": "\ue652\ue67a\ue665\ue665\ue665\ue665\ue65a",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsUtter.mono.en-y0.ex-y5)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 14839434
+        },
+        {
+          "text": "\ue652\ue67a\ue665\ue665\ue665\ue665\ue665",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsUtter.mono.en-y0.ex-y5)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 14839435
+        },
+        {
+          "text": "\ue652\ue67a\ue665\ue665\ue665\ue665\ue667",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsUtter.mono.en-y0.ex-y5)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 14839436
         }
       ],
       "notes": [],
@@ -437,210 +448,198 @@
     },
     {
       "config": "ss04",
-      "sequences": 384,
-      "shaping_runs": 384,
+      "sequences": 30,
+      "shaping_runs": 30,
       "divergences_by_kind": {
-        "gap": 384,
-        "name": 30,
-        "kern-side": 30
+        "gap": 30
       },
       "first_seen": {
         "gap": [
-          6,
-          1900152,
-          0
-        ],
-        "name": [
           7,
           28774008,
           0
-        ],
-        "kern-side": [
-          7,
-          28774008,
-          2
         ]
       },
       "exemplars": [
         {
-          "text": "\ue665\ue665\ue665\ue665\ue65a ",
-          "position": 1,
-          "expected": "gap 0 at junction (exit (600, 0))",
-          "got": "entry (550, 0) (qsMay.grounded-loop.ex-y0 -> qsMay.loop.en-y0)",
-          "kind": "gap",
-          "length": 6,
-          "rank": 1900152
-        },
-        {
-          "text": "\ue665\ue665\ue665\ue665\ue65a\u00b7",
-          "position": 1,
-          "expected": "gap 0 at junction (exit (600, 0))",
-          "got": "entry (550, 0) (qsMay.grounded-loop.ex-y0 -> qsMay.loop.en-y0)",
-          "kind": "gap",
-          "length": 6,
-          "rank": 1900153
-        },
-        {
-          "text": "\ue665\ue665\ue665\ue665\ue65a\u200c",
-          "position": 1,
-          "expected": "gap 0 at junction (exit (600, 0))",
-          "got": "entry (550, 0) (qsMay.grounded-loop.ex-y0 -> qsMay.loop.en-y0)",
-          "kind": "gap",
-          "length": 6,
-          "rank": 1900154
-        },
-        {
-          "text": "\ue665\ue665\ue665\ue665\ue65a\ue667",
-          "position": 2,
-          "expected": "gap 0 at junction (exit (900, 0))",
-          "got": "entry (850, 0) (qsMay.grounded-loop.ex-y0 -> qsMay.loop.en-y0)",
-          "kind": "gap",
-          "length": 6,
-          "rank": 1900160
-        },
-        {
-          "text": "\ue665\ue665\ue665\ue665\ue665 ",
-          "position": 1,
-          "expected": "gap 0 at junction (exit (600, 0))",
-          "got": "entry (550, 0) (qsMay.grounded-loop.ex-y0 -> qsMay.loop.en-y0)",
-          "kind": "gap",
-          "length": 6,
-          "rank": 1900164
-        },
-        {
-          "text": "\ue665\ue665\ue665\ue665\ue665\u00b7",
-          "position": 1,
-          "expected": "gap 0 at junction (exit (600, 0))",
-          "got": "entry (550, 0) (qsMay.grounded-loop.ex-y0 -> qsMay.loop.en-y0)",
-          "kind": "gap",
-          "length": 6,
-          "rank": 1900165
-        },
-        {
-          "text": "\ue665\ue665\ue665\ue665\ue665\u200c",
-          "position": 1,
-          "expected": "gap 0 at junction (exit (600, 0))",
-          "got": "entry (550, 0) (qsMay.grounded-loop.ex-y0 -> qsMay.loop.en-y0)",
-          "kind": "gap",
-          "length": 6,
-          "rank": 1900166
-        },
-        {
-          "text": "\ue665\ue665\ue665\ue665\ue665\ue65a",
-          "position": 2,
-          "expected": "gap 0 at junction (exit (900, 0))",
-          "got": "entry (850, 0) (qsMay.grounded-loop.ex-y0 -> qsMay.loop.en-y0)",
-          "kind": "gap",
-          "length": 6,
-          "rank": 1900170
-        },
-        {
-          "text": "\ue665\ue665\ue665\ue665\ue665\ue665",
-          "position": 2,
-          "expected": "gap 0 at junction (exit (900, 0))",
-          "got": "entry (850, 0) (qsMay.grounded-loop.ex-y0 -> qsMay.loop.en-y0)",
-          "kind": "gap",
-          "length": 6,
-          "rank": 1900171
-        },
-        {
-          "text": "\ue665\ue665\ue665\ue665\ue665\ue667",
-          "position": 2,
-          "expected": "gap 0 at junction (exit (900, 0))",
-          "got": "entry (850, 0) (qsMay.grounded-loop.ex-y0 -> qsMay.loop.en-y0)",
-          "kind": "gap",
-          "length": 6,
-          "rank": 1900172
-        },
-        {
-          "text": "\ue67a\ue665\ue665\ue665\ue65a ",
+          "text": "\ue670\ue665\ue665\ue665\ue665\ue65a ",
           "position": 0,
-          "expected": "gap 0 at junction (exit (350, 250))",
-          "got": "entry (300, 250) (qsUtter.mono.ex-y5 -> qsMay.grounded-loop.en-y5.ex-y0)",
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsIt.sole.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
           "kind": "gap",
-          "length": 6,
-          "rank": 2895480
+          "length": 7,
+          "rank": 28774008
         },
         {
-          "text": "\ue67a\ue665\ue665\ue665\ue65a\u00b7",
+          "text": "\ue670\ue665\ue665\ue665\ue665\ue65a\u00b7",
           "position": 0,
-          "expected": "gap 0 at junction (exit (350, 250))",
-          "got": "entry (300, 250) (qsUtter.mono.ex-y5 -> qsMay.grounded-loop.en-y5.ex-y0)",
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsIt.sole.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
           "kind": "gap",
-          "length": 6,
-          "rank": 2895481
+          "length": 7,
+          "rank": 28774009
         },
         {
-          "text": "\ue67a\ue665\ue665\ue665\ue65a\u200c",
+          "text": "\ue670\ue665\ue665\ue665\ue665\ue65a\u200c",
           "position": 0,
-          "expected": "gap 0 at junction (exit (350, 250))",
-          "got": "entry (300, 250) (qsUtter.mono.ex-y5 -> qsMay.grounded-loop.en-y5.ex-y0)",
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsIt.sole.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
           "kind": "gap",
-          "length": 6,
-          "rank": 2895482
+          "length": 7,
+          "rank": 28774010
         },
         {
-          "text": "\ue67a\ue665\ue665\ue665\ue65a\ue667",
+          "text": "\ue670\ue665\ue665\ue665\ue665\ue65a\ue667",
           "position": 0,
-          "expected": "gap 0 at junction (exit (350, 250))",
-          "got": "entry (300, 250) (qsUtter.mono.ex-y5 -> qsMay.loop.en-y5)",
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsIt.sole.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
           "kind": "gap",
-          "length": 6,
-          "rank": 2895488
+          "length": 7,
+          "rank": 28774016
         },
         {
-          "text": "\ue67a\ue665\ue665\ue665\ue665 ",
+          "text": "\ue670\ue665\ue665\ue665\ue665\ue665 ",
           "position": 0,
-          "expected": "gap 0 at junction (exit (350, 250))",
-          "got": "entry (300, 250) (qsUtter.mono.ex-y5 -> qsMay.grounded-loop.en-y5.ex-y0)",
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsIt.sole.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
           "kind": "gap",
-          "length": 6,
-          "rank": 2895492
+          "length": 7,
+          "rank": 28774020
         },
         {
-          "text": "\ue67a\ue665\ue665\ue665\ue665\u00b7",
+          "text": "\ue670\ue665\ue665\ue665\ue665\ue665\u00b7",
           "position": 0,
-          "expected": "gap 0 at junction (exit (350, 250))",
-          "got": "entry (300, 250) (qsUtter.mono.ex-y5 -> qsMay.grounded-loop.en-y5.ex-y0)",
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsIt.sole.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
           "kind": "gap",
-          "length": 6,
-          "rank": 2895493
+          "length": 7,
+          "rank": 28774021
         },
         {
-          "text": "\ue67a\ue665\ue665\ue665\ue665\u200c",
+          "text": "\ue670\ue665\ue665\ue665\ue665\ue665\u200c",
           "position": 0,
-          "expected": "gap 0 at junction (exit (350, 250))",
-          "got": "entry (300, 250) (qsUtter.mono.ex-y5 -> qsMay.grounded-loop.en-y5.ex-y0)",
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsIt.sole.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
           "kind": "gap",
-          "length": 6,
-          "rank": 2895494
+          "length": 7,
+          "rank": 28774022
         },
         {
-          "text": "\ue67a\ue665\ue665\ue665\ue665\ue65a",
+          "text": "\ue670\ue665\ue665\ue665\ue665\ue665\ue65a",
           "position": 0,
-          "expected": "gap 0 at junction (exit (350, 250))",
-          "got": "entry (300, 250) (qsUtter.mono.ex-y5 -> qsMay.loop.en-y5)",
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsIt.sole.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
           "kind": "gap",
-          "length": 6,
-          "rank": 2895498
+          "length": 7,
+          "rank": 28774026
         },
         {
-          "text": "\ue67a\ue665\ue665\ue665\ue665\ue665",
+          "text": "\ue670\ue665\ue665\ue665\ue665\ue665\ue665",
           "position": 0,
-          "expected": "gap 0 at junction (exit (350, 250))",
-          "got": "entry (300, 250) (qsUtter.mono.ex-y5 -> qsMay.loop.en-y5)",
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsIt.sole.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
           "kind": "gap",
-          "length": 6,
-          "rank": 2895499
+          "length": 7,
+          "rank": 28774027
         },
         {
-          "text": "\ue67a\ue665\ue665\ue665\ue665\ue667",
+          "text": "\ue670\ue665\ue665\ue665\ue665\ue665\ue667",
           "position": 0,
-          "expected": "gap 0 at junction (exit (350, 250))",
-          "got": "entry (300, 250) (qsUtter.mono.ex-y5 -> qsMay.loop.en-y5)",
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsIt.sole.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
           "kind": "gap",
-          "length": 6,
-          "rank": 2895500
+          "length": 7,
+          "rank": 28774028
+        },
+        {
+          "text": "\ue670\ue67a\ue665\ue665\ue665\ue65a ",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsIt.sole.ex-y0 -> qsUtter.mono.en-y0.ex-y5)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 29769336
+        },
+        {
+          "text": "\ue670\ue67a\ue665\ue665\ue665\ue65a\u00b7",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsIt.sole.ex-y0 -> qsUtter.mono.en-y0.ex-y5)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 29769337
+        },
+        {
+          "text": "\ue670\ue67a\ue665\ue665\ue665\ue65a\u200c",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsIt.sole.ex-y0 -> qsUtter.mono.en-y0.ex-y5)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 29769338
+        },
+        {
+          "text": "\ue670\ue67a\ue665\ue665\ue665\ue65a\ue667",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsIt.sole.ex-y0 -> qsUtter.mono.en-y0.ex-y5)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 29769344
+        },
+        {
+          "text": "\ue670\ue67a\ue665\ue665\ue665\ue665 ",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsIt.sole.ex-y0 -> qsUtter.mono.en-y0.ex-y5)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 29769348
+        },
+        {
+          "text": "\ue670\ue67a\ue665\ue665\ue665\ue665\u00b7",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsIt.sole.ex-y0 -> qsUtter.mono.en-y0.ex-y5)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 29769349
+        },
+        {
+          "text": "\ue670\ue67a\ue665\ue665\ue665\ue665\u200c",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsIt.sole.ex-y0 -> qsUtter.mono.en-y0.ex-y5)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 29769350
+        },
+        {
+          "text": "\ue670\ue67a\ue665\ue665\ue665\ue665\ue65a",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsIt.sole.ex-y0 -> qsUtter.mono.en-y0.ex-y5)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 29769354
+        },
+        {
+          "text": "\ue670\ue67a\ue665\ue665\ue665\ue665\ue665",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsIt.sole.ex-y0 -> qsUtter.mono.en-y0.ex-y5)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 29769355
+        },
+        {
+          "text": "\ue670\ue67a\ue665\ue665\ue665\ue665\ue667",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsIt.sole.ex-y0 -> qsUtter.mono.en-y0.ex-y5)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 29769356
         }
       ],
       "notes": [],
@@ -648,210 +647,198 @@
     },
     {
       "config": "ss05",
-      "sequences": 384,
-      "shaping_runs": 384,
+      "sequences": 30,
+      "shaping_runs": 30,
       "divergences_by_kind": {
-        "gap": 384,
-        "name": 30,
-        "kern-side": 30
+        "gap": 30
       },
       "first_seen": {
         "gap": [
-          6,
-          1900152,
-          0
-        ],
-        "name": [
           7,
           13844088,
           0
-        ],
-        "kern-side": [
-          7,
-          13844088,
-          2
         ]
       },
       "exemplars": [
         {
-          "text": "\ue665\ue665\ue665\ue665\ue65a ",
-          "position": 1,
-          "expected": "gap 0 at junction (exit (600, 0))",
-          "got": "entry (550, 0) (qsMay.grounded-loop.ex-y0 -> qsMay.loop.en-y0)",
-          "kind": "gap",
-          "length": 6,
-          "rank": 1900152
-        },
-        {
-          "text": "\ue665\ue665\ue665\ue665\ue65a\u00b7",
-          "position": 1,
-          "expected": "gap 0 at junction (exit (600, 0))",
-          "got": "entry (550, 0) (qsMay.grounded-loop.ex-y0 -> qsMay.loop.en-y0)",
-          "kind": "gap",
-          "length": 6,
-          "rank": 1900153
-        },
-        {
-          "text": "\ue665\ue665\ue665\ue665\ue65a\u200c",
-          "position": 1,
-          "expected": "gap 0 at junction (exit (600, 0))",
-          "got": "entry (550, 0) (qsMay.grounded-loop.ex-y0 -> qsMay.loop.en-y0)",
-          "kind": "gap",
-          "length": 6,
-          "rank": 1900154
-        },
-        {
-          "text": "\ue665\ue665\ue665\ue665\ue65a\ue667",
-          "position": 2,
-          "expected": "gap 0 at junction (exit (900, 0))",
-          "got": "entry (850, 0) (qsMay.grounded-loop.ex-y0 -> qsMay.loop.en-y0)",
-          "kind": "gap",
-          "length": 6,
-          "rank": 1900160
-        },
-        {
-          "text": "\ue665\ue665\ue665\ue665\ue665 ",
-          "position": 1,
-          "expected": "gap 0 at junction (exit (600, 0))",
-          "got": "entry (550, 0) (qsMay.grounded-loop.ex-y0 -> qsMay.loop.en-y0)",
-          "kind": "gap",
-          "length": 6,
-          "rank": 1900164
-        },
-        {
-          "text": "\ue665\ue665\ue665\ue665\ue665\u00b7",
-          "position": 1,
-          "expected": "gap 0 at junction (exit (600, 0))",
-          "got": "entry (550, 0) (qsMay.grounded-loop.ex-y0 -> qsMay.loop.en-y0)",
-          "kind": "gap",
-          "length": 6,
-          "rank": 1900165
-        },
-        {
-          "text": "\ue665\ue665\ue665\ue665\ue665\u200c",
-          "position": 1,
-          "expected": "gap 0 at junction (exit (600, 0))",
-          "got": "entry (550, 0) (qsMay.grounded-loop.ex-y0 -> qsMay.loop.en-y0)",
-          "kind": "gap",
-          "length": 6,
-          "rank": 1900166
-        },
-        {
-          "text": "\ue665\ue665\ue665\ue665\ue665\ue65a",
-          "position": 2,
-          "expected": "gap 0 at junction (exit (900, 0))",
-          "got": "entry (850, 0) (qsMay.grounded-loop.ex-y0 -> qsMay.loop.en-y0)",
-          "kind": "gap",
-          "length": 6,
-          "rank": 1900170
-        },
-        {
-          "text": "\ue665\ue665\ue665\ue665\ue665\ue665",
-          "position": 2,
-          "expected": "gap 0 at junction (exit (900, 0))",
-          "got": "entry (850, 0) (qsMay.grounded-loop.ex-y0 -> qsMay.loop.en-y0)",
-          "kind": "gap",
-          "length": 6,
-          "rank": 1900171
-        },
-        {
-          "text": "\ue665\ue665\ue665\ue665\ue665\ue667",
-          "position": 2,
-          "expected": "gap 0 at junction (exit (900, 0))",
-          "got": "entry (850, 0) (qsMay.grounded-loop.ex-y0 -> qsMay.loop.en-y0)",
-          "kind": "gap",
-          "length": 6,
-          "rank": 1900172
-        },
-        {
-          "text": "\ue67a\ue665\ue665\ue665\ue65a ",
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue65a ",
           "position": 0,
-          "expected": "gap 0 at junction (exit (350, 250))",
-          "got": "entry (300, 250) (qsUtter.mono.ex-y5 -> qsMay.grounded-loop.en-y5.ex-y0)",
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
           "kind": "gap",
-          "length": 6,
-          "rank": 2895480
+          "length": 7,
+          "rank": 13844088
         },
         {
-          "text": "\ue67a\ue665\ue665\ue665\ue65a\u00b7",
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue65a\u00b7",
           "position": 0,
-          "expected": "gap 0 at junction (exit (350, 250))",
-          "got": "entry (300, 250) (qsUtter.mono.ex-y5 -> qsMay.grounded-loop.en-y5.ex-y0)",
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
           "kind": "gap",
-          "length": 6,
-          "rank": 2895481
+          "length": 7,
+          "rank": 13844089
         },
         {
-          "text": "\ue67a\ue665\ue665\ue665\ue65a\u200c",
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue65a\u200c",
           "position": 0,
-          "expected": "gap 0 at junction (exit (350, 250))",
-          "got": "entry (300, 250) (qsUtter.mono.ex-y5 -> qsMay.grounded-loop.en-y5.ex-y0)",
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
           "kind": "gap",
-          "length": 6,
-          "rank": 2895482
+          "length": 7,
+          "rank": 13844090
         },
         {
-          "text": "\ue67a\ue665\ue665\ue665\ue65a\ue667",
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue65a\ue667",
           "position": 0,
-          "expected": "gap 0 at junction (exit (350, 250))",
-          "got": "entry (300, 250) (qsUtter.mono.ex-y5 -> qsMay.loop.en-y5)",
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
           "kind": "gap",
-          "length": 6,
-          "rank": 2895488
+          "length": 7,
+          "rank": 13844096
         },
         {
-          "text": "\ue67a\ue665\ue665\ue665\ue665 ",
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue665 ",
           "position": 0,
-          "expected": "gap 0 at junction (exit (350, 250))",
-          "got": "entry (300, 250) (qsUtter.mono.ex-y5 -> qsMay.grounded-loop.en-y5.ex-y0)",
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
           "kind": "gap",
-          "length": 6,
-          "rank": 2895492
+          "length": 7,
+          "rank": 13844100
         },
         {
-          "text": "\ue67a\ue665\ue665\ue665\ue665\u00b7",
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue665\u00b7",
           "position": 0,
-          "expected": "gap 0 at junction (exit (350, 250))",
-          "got": "entry (300, 250) (qsUtter.mono.ex-y5 -> qsMay.grounded-loop.en-y5.ex-y0)",
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
           "kind": "gap",
-          "length": 6,
-          "rank": 2895493
+          "length": 7,
+          "rank": 13844101
         },
         {
-          "text": "\ue67a\ue665\ue665\ue665\ue665\u200c",
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue665\u200c",
           "position": 0,
-          "expected": "gap 0 at junction (exit (350, 250))",
-          "got": "entry (300, 250) (qsUtter.mono.ex-y5 -> qsMay.grounded-loop.en-y5.ex-y0)",
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
           "kind": "gap",
-          "length": 6,
-          "rank": 2895494
+          "length": 7,
+          "rank": 13844102
         },
         {
-          "text": "\ue67a\ue665\ue665\ue665\ue665\ue65a",
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue665\ue65a",
           "position": 0,
-          "expected": "gap 0 at junction (exit (350, 250))",
-          "got": "entry (300, 250) (qsUtter.mono.ex-y5 -> qsMay.loop.en-y5)",
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
           "kind": "gap",
-          "length": 6,
-          "rank": 2895498
+          "length": 7,
+          "rank": 13844106
         },
         {
-          "text": "\ue67a\ue665\ue665\ue665\ue665\ue665",
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue665\ue665",
           "position": 0,
-          "expected": "gap 0 at junction (exit (350, 250))",
-          "got": "entry (300, 250) (qsUtter.mono.ex-y5 -> qsMay.loop.en-y5)",
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
           "kind": "gap",
-          "length": 6,
-          "rank": 2895499
+          "length": 7,
+          "rank": 13844107
         },
         {
-          "text": "\ue67a\ue665\ue665\ue665\ue665\ue667",
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue665\ue667",
           "position": 0,
-          "expected": "gap 0 at junction (exit (350, 250))",
-          "got": "entry (300, 250) (qsUtter.mono.ex-y5 -> qsMay.loop.en-y5)",
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
           "kind": "gap",
-          "length": 6,
-          "rank": 2895500
+          "length": 7,
+          "rank": 13844108
+        },
+        {
+          "text": "\ue652\ue67a\ue665\ue665\ue665\ue65a ",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsUtter.mono.en-y0.ex-y5)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 14839416
+        },
+        {
+          "text": "\ue652\ue67a\ue665\ue665\ue665\ue65a\u00b7",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsUtter.mono.en-y0.ex-y5)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 14839417
+        },
+        {
+          "text": "\ue652\ue67a\ue665\ue665\ue665\ue65a\u200c",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsUtter.mono.en-y0.ex-y5)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 14839418
+        },
+        {
+          "text": "\ue652\ue67a\ue665\ue665\ue665\ue65a\ue667",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsUtter.mono.en-y0.ex-y5)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 14839424
+        },
+        {
+          "text": "\ue652\ue67a\ue665\ue665\ue665\ue665 ",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsUtter.mono.en-y0.ex-y5)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 14839428
+        },
+        {
+          "text": "\ue652\ue67a\ue665\ue665\ue665\ue665\u00b7",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsUtter.mono.en-y0.ex-y5)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 14839429
+        },
+        {
+          "text": "\ue652\ue67a\ue665\ue665\ue665\ue665\u200c",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsUtter.mono.en-y0.ex-y5)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 14839430
+        },
+        {
+          "text": "\ue652\ue67a\ue665\ue665\ue665\ue665\ue65a",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsUtter.mono.en-y0.ex-y5)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 14839434
+        },
+        {
+          "text": "\ue652\ue67a\ue665\ue665\ue665\ue665\ue665",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsUtter.mono.en-y0.ex-y5)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 14839435
+        },
+        {
+          "text": "\ue652\ue67a\ue665\ue665\ue665\ue665\ue667",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsUtter.mono.en-y0.ex-y5)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 14839436
         }
       ],
       "notes": [],
@@ -859,210 +846,198 @@
     },
     {
       "config": "ss03+ss05",
-      "sequences": 384,
-      "shaping_runs": 384,
+      "sequences": 30,
+      "shaping_runs": 30,
       "divergences_by_kind": {
-        "gap": 384,
-        "name": 30,
-        "kern-side": 30
+        "gap": 30
       },
       "first_seen": {
         "gap": [
-          6,
-          1900152,
-          0
-        ],
-        "name": [
           7,
           13844088,
           0
-        ],
-        "kern-side": [
-          7,
-          13844088,
-          2
         ]
       },
       "exemplars": [
         {
-          "text": "\ue665\ue665\ue665\ue665\ue65a ",
-          "position": 1,
-          "expected": "gap 0 at junction (exit (600, 0))",
-          "got": "entry (550, 0) (qsMay.grounded-loop.ex-y0 -> qsMay.loop.en-y0)",
-          "kind": "gap",
-          "length": 6,
-          "rank": 1900152
-        },
-        {
-          "text": "\ue665\ue665\ue665\ue665\ue65a\u00b7",
-          "position": 1,
-          "expected": "gap 0 at junction (exit (600, 0))",
-          "got": "entry (550, 0) (qsMay.grounded-loop.ex-y0 -> qsMay.loop.en-y0)",
-          "kind": "gap",
-          "length": 6,
-          "rank": 1900153
-        },
-        {
-          "text": "\ue665\ue665\ue665\ue665\ue65a\u200c",
-          "position": 1,
-          "expected": "gap 0 at junction (exit (600, 0))",
-          "got": "entry (550, 0) (qsMay.grounded-loop.ex-y0 -> qsMay.loop.en-y0)",
-          "kind": "gap",
-          "length": 6,
-          "rank": 1900154
-        },
-        {
-          "text": "\ue665\ue665\ue665\ue665\ue65a\ue667",
-          "position": 2,
-          "expected": "gap 0 at junction (exit (900, 0))",
-          "got": "entry (850, 0) (qsMay.grounded-loop.ex-y0 -> qsMay.loop.en-y0)",
-          "kind": "gap",
-          "length": 6,
-          "rank": 1900160
-        },
-        {
-          "text": "\ue665\ue665\ue665\ue665\ue665 ",
-          "position": 1,
-          "expected": "gap 0 at junction (exit (600, 0))",
-          "got": "entry (550, 0) (qsMay.grounded-loop.ex-y0 -> qsMay.loop.en-y0)",
-          "kind": "gap",
-          "length": 6,
-          "rank": 1900164
-        },
-        {
-          "text": "\ue665\ue665\ue665\ue665\ue665\u00b7",
-          "position": 1,
-          "expected": "gap 0 at junction (exit (600, 0))",
-          "got": "entry (550, 0) (qsMay.grounded-loop.ex-y0 -> qsMay.loop.en-y0)",
-          "kind": "gap",
-          "length": 6,
-          "rank": 1900165
-        },
-        {
-          "text": "\ue665\ue665\ue665\ue665\ue665\u200c",
-          "position": 1,
-          "expected": "gap 0 at junction (exit (600, 0))",
-          "got": "entry (550, 0) (qsMay.grounded-loop.ex-y0 -> qsMay.loop.en-y0)",
-          "kind": "gap",
-          "length": 6,
-          "rank": 1900166
-        },
-        {
-          "text": "\ue665\ue665\ue665\ue665\ue665\ue65a",
-          "position": 2,
-          "expected": "gap 0 at junction (exit (900, 0))",
-          "got": "entry (850, 0) (qsMay.grounded-loop.ex-y0 -> qsMay.loop.en-y0)",
-          "kind": "gap",
-          "length": 6,
-          "rank": 1900170
-        },
-        {
-          "text": "\ue665\ue665\ue665\ue665\ue665\ue665",
-          "position": 2,
-          "expected": "gap 0 at junction (exit (900, 0))",
-          "got": "entry (850, 0) (qsMay.grounded-loop.ex-y0 -> qsMay.loop.en-y0)",
-          "kind": "gap",
-          "length": 6,
-          "rank": 1900171
-        },
-        {
-          "text": "\ue665\ue665\ue665\ue665\ue665\ue667",
-          "position": 2,
-          "expected": "gap 0 at junction (exit (900, 0))",
-          "got": "entry (850, 0) (qsMay.grounded-loop.ex-y0 -> qsMay.loop.en-y0)",
-          "kind": "gap",
-          "length": 6,
-          "rank": 1900172
-        },
-        {
-          "text": "\ue67a\ue665\ue665\ue665\ue65a ",
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue65a ",
           "position": 0,
-          "expected": "gap 0 at junction (exit (350, 250))",
-          "got": "entry (300, 250) (qsUtter.mono.ex-y5 -> qsMay.grounded-loop.en-y5.ex-y0)",
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
           "kind": "gap",
-          "length": 6,
-          "rank": 2895480
+          "length": 7,
+          "rank": 13844088
         },
         {
-          "text": "\ue67a\ue665\ue665\ue665\ue65a\u00b7",
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue65a\u00b7",
           "position": 0,
-          "expected": "gap 0 at junction (exit (350, 250))",
-          "got": "entry (300, 250) (qsUtter.mono.ex-y5 -> qsMay.grounded-loop.en-y5.ex-y0)",
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
           "kind": "gap",
-          "length": 6,
-          "rank": 2895481
+          "length": 7,
+          "rank": 13844089
         },
         {
-          "text": "\ue67a\ue665\ue665\ue665\ue65a\u200c",
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue65a\u200c",
           "position": 0,
-          "expected": "gap 0 at junction (exit (350, 250))",
-          "got": "entry (300, 250) (qsUtter.mono.ex-y5 -> qsMay.grounded-loop.en-y5.ex-y0)",
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
           "kind": "gap",
-          "length": 6,
-          "rank": 2895482
+          "length": 7,
+          "rank": 13844090
         },
         {
-          "text": "\ue67a\ue665\ue665\ue665\ue65a\ue667",
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue65a\ue667",
           "position": 0,
-          "expected": "gap 0 at junction (exit (350, 250))",
-          "got": "entry (300, 250) (qsUtter.mono.ex-y5 -> qsMay.loop.en-y5)",
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
           "kind": "gap",
-          "length": 6,
-          "rank": 2895488
+          "length": 7,
+          "rank": 13844096
         },
         {
-          "text": "\ue67a\ue665\ue665\ue665\ue665 ",
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue665 ",
           "position": 0,
-          "expected": "gap 0 at junction (exit (350, 250))",
-          "got": "entry (300, 250) (qsUtter.mono.ex-y5 -> qsMay.grounded-loop.en-y5.ex-y0)",
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
           "kind": "gap",
-          "length": 6,
-          "rank": 2895492
+          "length": 7,
+          "rank": 13844100
         },
         {
-          "text": "\ue67a\ue665\ue665\ue665\ue665\u00b7",
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue665\u00b7",
           "position": 0,
-          "expected": "gap 0 at junction (exit (350, 250))",
-          "got": "entry (300, 250) (qsUtter.mono.ex-y5 -> qsMay.grounded-loop.en-y5.ex-y0)",
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
           "kind": "gap",
-          "length": 6,
-          "rank": 2895493
+          "length": 7,
+          "rank": 13844101
         },
         {
-          "text": "\ue67a\ue665\ue665\ue665\ue665\u200c",
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue665\u200c",
           "position": 0,
-          "expected": "gap 0 at junction (exit (350, 250))",
-          "got": "entry (300, 250) (qsUtter.mono.ex-y5 -> qsMay.grounded-loop.en-y5.ex-y0)",
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
           "kind": "gap",
-          "length": 6,
-          "rank": 2895494
+          "length": 7,
+          "rank": 13844102
         },
         {
-          "text": "\ue67a\ue665\ue665\ue665\ue665\ue65a",
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue665\ue65a",
           "position": 0,
-          "expected": "gap 0 at junction (exit (350, 250))",
-          "got": "entry (300, 250) (qsUtter.mono.ex-y5 -> qsMay.loop.en-y5)",
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
           "kind": "gap",
-          "length": 6,
-          "rank": 2895498
+          "length": 7,
+          "rank": 13844106
         },
         {
-          "text": "\ue67a\ue665\ue665\ue665\ue665\ue665",
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue665\ue665",
           "position": 0,
-          "expected": "gap 0 at junction (exit (350, 250))",
-          "got": "entry (300, 250) (qsUtter.mono.ex-y5 -> qsMay.loop.en-y5)",
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
           "kind": "gap",
-          "length": 6,
-          "rank": 2895499
+          "length": 7,
+          "rank": 13844107
         },
         {
-          "text": "\ue67a\ue665\ue665\ue665\ue665\ue667",
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue665\ue667",
           "position": 0,
-          "expected": "gap 0 at junction (exit (350, 250))",
-          "got": "entry (300, 250) (qsUtter.mono.ex-y5 -> qsMay.loop.en-y5)",
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
           "kind": "gap",
-          "length": 6,
-          "rank": 2895500
+          "length": 7,
+          "rank": 13844108
+        },
+        {
+          "text": "\ue652\ue67a\ue665\ue665\ue665\ue65a ",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsUtter.mono.en-y0.ex-y5)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 14839416
+        },
+        {
+          "text": "\ue652\ue67a\ue665\ue665\ue665\ue65a\u00b7",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsUtter.mono.en-y0.ex-y5)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 14839417
+        },
+        {
+          "text": "\ue652\ue67a\ue665\ue665\ue665\ue65a\u200c",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsUtter.mono.en-y0.ex-y5)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 14839418
+        },
+        {
+          "text": "\ue652\ue67a\ue665\ue665\ue665\ue65a\ue667",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsUtter.mono.en-y0.ex-y5)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 14839424
+        },
+        {
+          "text": "\ue652\ue67a\ue665\ue665\ue665\ue665 ",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsUtter.mono.en-y0.ex-y5)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 14839428
+        },
+        {
+          "text": "\ue652\ue67a\ue665\ue665\ue665\ue665\u00b7",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsUtter.mono.en-y0.ex-y5)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 14839429
+        },
+        {
+          "text": "\ue652\ue67a\ue665\ue665\ue665\ue665\u200c",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsUtter.mono.en-y0.ex-y5)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 14839430
+        },
+        {
+          "text": "\ue652\ue67a\ue665\ue665\ue665\ue665\ue65a",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsUtter.mono.en-y0.ex-y5)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 14839434
+        },
+        {
+          "text": "\ue652\ue67a\ue665\ue665\ue665\ue665\ue665",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsUtter.mono.en-y0.ex-y5)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 14839435
+        },
+        {
+          "text": "\ue652\ue67a\ue665\ue665\ue665\ue665\ue667",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsUtter.mono.en-y0.ex-y5)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 14839436
         }
       ],
       "notes": [],
@@ -1070,200 +1045,877 @@
     },
     {
       "config": "ss07",
-      "sequences": 384,
-      "shaping_runs": 384,
+      "sequences": 0,
+      "shaping_runs": 0,
+      "divergences_by_kind": {},
+      "first_seen": {},
+      "exemplars": [],
+      "notes": [],
+      "modes": []
+    },
+    {
+      "config": "ss02",
+      "sequences": 30,
+      "shaping_runs": 30,
       "divergences_by_kind": {
-        "gap": 384
+        "gap": 30
       },
       "first_seen": {
         "gap": [
-          6,
-          1900152,
+          7,
+          13844088,
           0
         ]
       },
       "exemplars": [
         {
-          "text": "\ue665\ue665\ue665\ue665\ue65a ",
-          "position": 1,
-          "expected": "gap 0 at junction (exit (600, 0))",
-          "got": "entry (550, 0) (qsMay.grounded-loop.ex-y0 -> qsMay.loop.en-y0)",
-          "kind": "gap",
-          "length": 6,
-          "rank": 1900152
-        },
-        {
-          "text": "\ue665\ue665\ue665\ue665\ue65a\u00b7",
-          "position": 1,
-          "expected": "gap 0 at junction (exit (600, 0))",
-          "got": "entry (550, 0) (qsMay.grounded-loop.ex-y0 -> qsMay.loop.en-y0)",
-          "kind": "gap",
-          "length": 6,
-          "rank": 1900153
-        },
-        {
-          "text": "\ue665\ue665\ue665\ue665\ue65a\u200c",
-          "position": 1,
-          "expected": "gap 0 at junction (exit (600, 0))",
-          "got": "entry (550, 0) (qsMay.grounded-loop.ex-y0 -> qsMay.loop.en-y0)",
-          "kind": "gap",
-          "length": 6,
-          "rank": 1900154
-        },
-        {
-          "text": "\ue665\ue665\ue665\ue665\ue65a\ue667",
-          "position": 2,
-          "expected": "gap 0 at junction (exit (900, 0))",
-          "got": "entry (850, 0) (qsMay.grounded-loop.ex-y0 -> qsMay.loop.en-y0)",
-          "kind": "gap",
-          "length": 6,
-          "rank": 1900160
-        },
-        {
-          "text": "\ue665\ue665\ue665\ue665\ue665 ",
-          "position": 1,
-          "expected": "gap 0 at junction (exit (600, 0))",
-          "got": "entry (550, 0) (qsMay.grounded-loop.ex-y0 -> qsMay.loop.en-y0)",
-          "kind": "gap",
-          "length": 6,
-          "rank": 1900164
-        },
-        {
-          "text": "\ue665\ue665\ue665\ue665\ue665\u00b7",
-          "position": 1,
-          "expected": "gap 0 at junction (exit (600, 0))",
-          "got": "entry (550, 0) (qsMay.grounded-loop.ex-y0 -> qsMay.loop.en-y0)",
-          "kind": "gap",
-          "length": 6,
-          "rank": 1900165
-        },
-        {
-          "text": "\ue665\ue665\ue665\ue665\ue665\u200c",
-          "position": 1,
-          "expected": "gap 0 at junction (exit (600, 0))",
-          "got": "entry (550, 0) (qsMay.grounded-loop.ex-y0 -> qsMay.loop.en-y0)",
-          "kind": "gap",
-          "length": 6,
-          "rank": 1900166
-        },
-        {
-          "text": "\ue665\ue665\ue665\ue665\ue665\ue65a",
-          "position": 2,
-          "expected": "gap 0 at junction (exit (900, 0))",
-          "got": "entry (850, 0) (qsMay.grounded-loop.ex-y0 -> qsMay.loop.en-y0)",
-          "kind": "gap",
-          "length": 6,
-          "rank": 1900170
-        },
-        {
-          "text": "\ue665\ue665\ue665\ue665\ue665\ue665",
-          "position": 2,
-          "expected": "gap 0 at junction (exit (900, 0))",
-          "got": "entry (850, 0) (qsMay.grounded-loop.ex-y0 -> qsMay.loop.en-y0)",
-          "kind": "gap",
-          "length": 6,
-          "rank": 1900171
-        },
-        {
-          "text": "\ue665\ue665\ue665\ue665\ue665\ue667",
-          "position": 2,
-          "expected": "gap 0 at junction (exit (900, 0))",
-          "got": "entry (850, 0) (qsMay.grounded-loop.ex-y0 -> qsMay.loop.en-y0)",
-          "kind": "gap",
-          "length": 6,
-          "rank": 1900172
-        },
-        {
-          "text": "\ue67a\ue665\ue665\ue665\ue65a ",
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue65a ",
           "position": 0,
-          "expected": "gap 0 at junction (exit (350, 250))",
-          "got": "entry (300, 250) (qsUtter.mono.ex-y5 -> qsMay.grounded-loop.en-y5.ex-y0)",
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
           "kind": "gap",
-          "length": 6,
-          "rank": 2895480
+          "length": 7,
+          "rank": 13844088
         },
         {
-          "text": "\ue67a\ue665\ue665\ue665\ue65a\u00b7",
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue65a\u00b7",
           "position": 0,
-          "expected": "gap 0 at junction (exit (350, 250))",
-          "got": "entry (300, 250) (qsUtter.mono.ex-y5 -> qsMay.grounded-loop.en-y5.ex-y0)",
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
           "kind": "gap",
-          "length": 6,
-          "rank": 2895481
+          "length": 7,
+          "rank": 13844089
         },
         {
-          "text": "\ue67a\ue665\ue665\ue665\ue65a\u200c",
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue65a\u200c",
           "position": 0,
-          "expected": "gap 0 at junction (exit (350, 250))",
-          "got": "entry (300, 250) (qsUtter.mono.ex-y5 -> qsMay.grounded-loop.en-y5.ex-y0)",
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
           "kind": "gap",
-          "length": 6,
-          "rank": 2895482
+          "length": 7,
+          "rank": 13844090
         },
         {
-          "text": "\ue67a\ue665\ue665\ue665\ue65a\ue667",
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue65a\ue667",
           "position": 0,
-          "expected": "gap 0 at junction (exit (350, 250))",
-          "got": "entry (300, 250) (qsUtter.mono.ex-y5 -> qsMay.loop.en-y5)",
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
           "kind": "gap",
-          "length": 6,
-          "rank": 2895488
+          "length": 7,
+          "rank": 13844096
         },
         {
-          "text": "\ue67a\ue665\ue665\ue665\ue665 ",
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue665 ",
           "position": 0,
-          "expected": "gap 0 at junction (exit (350, 250))",
-          "got": "entry (300, 250) (qsUtter.mono.ex-y5 -> qsMay.grounded-loop.en-y5.ex-y0)",
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
           "kind": "gap",
-          "length": 6,
-          "rank": 2895492
+          "length": 7,
+          "rank": 13844100
         },
         {
-          "text": "\ue67a\ue665\ue665\ue665\ue665\u00b7",
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue665\u00b7",
           "position": 0,
-          "expected": "gap 0 at junction (exit (350, 250))",
-          "got": "entry (300, 250) (qsUtter.mono.ex-y5 -> qsMay.grounded-loop.en-y5.ex-y0)",
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
           "kind": "gap",
-          "length": 6,
-          "rank": 2895493
+          "length": 7,
+          "rank": 13844101
         },
         {
-          "text": "\ue67a\ue665\ue665\ue665\ue665\u200c",
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue665\u200c",
           "position": 0,
-          "expected": "gap 0 at junction (exit (350, 250))",
-          "got": "entry (300, 250) (qsUtter.mono.ex-y5 -> qsMay.grounded-loop.en-y5.ex-y0)",
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
           "kind": "gap",
-          "length": 6,
-          "rank": 2895494
+          "length": 7,
+          "rank": 13844102
         },
         {
-          "text": "\ue67a\ue665\ue665\ue665\ue665\ue65a",
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue665\ue65a",
           "position": 0,
-          "expected": "gap 0 at junction (exit (350, 250))",
-          "got": "entry (300, 250) (qsUtter.mono.ex-y5 -> qsMay.loop.en-y5)",
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
           "kind": "gap",
-          "length": 6,
-          "rank": 2895498
+          "length": 7,
+          "rank": 13844106
         },
         {
-          "text": "\ue67a\ue665\ue665\ue665\ue665\ue665",
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue665\ue665",
           "position": 0,
-          "expected": "gap 0 at junction (exit (350, 250))",
-          "got": "entry (300, 250) (qsUtter.mono.ex-y5 -> qsMay.loop.en-y5)",
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
           "kind": "gap",
-          "length": 6,
-          "rank": 2895499
+          "length": 7,
+          "rank": 13844107
         },
         {
-          "text": "\ue67a\ue665\ue665\ue665\ue665\ue667",
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue665\ue667",
           "position": 0,
-          "expected": "gap 0 at junction (exit (350, 250))",
-          "got": "entry (300, 250) (qsUtter.mono.ex-y5 -> qsMay.loop.en-y5)",
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
           "kind": "gap",
-          "length": 6,
-          "rank": 2895500
+          "length": 7,
+          "rank": 13844108
+        },
+        {
+          "text": "\ue652\ue67a\ue665\ue665\ue665\ue65a ",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsUtter.mono.en-y0.ex-y5)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 14839416
+        },
+        {
+          "text": "\ue652\ue67a\ue665\ue665\ue665\ue65a\u00b7",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsUtter.mono.en-y0.ex-y5)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 14839417
+        },
+        {
+          "text": "\ue652\ue67a\ue665\ue665\ue665\ue65a\u200c",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsUtter.mono.en-y0.ex-y5)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 14839418
+        },
+        {
+          "text": "\ue652\ue67a\ue665\ue665\ue665\ue65a\ue667",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsUtter.mono.en-y0.ex-y5)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 14839424
+        },
+        {
+          "text": "\ue652\ue67a\ue665\ue665\ue665\ue665 ",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsUtter.mono.en-y0.ex-y5)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 14839428
+        },
+        {
+          "text": "\ue652\ue67a\ue665\ue665\ue665\ue665\u00b7",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsUtter.mono.en-y0.ex-y5)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 14839429
+        },
+        {
+          "text": "\ue652\ue67a\ue665\ue665\ue665\ue665\u200c",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsUtter.mono.en-y0.ex-y5)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 14839430
+        },
+        {
+          "text": "\ue652\ue67a\ue665\ue665\ue665\ue665\ue65a",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsUtter.mono.en-y0.ex-y5)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 14839434
+        },
+        {
+          "text": "\ue652\ue67a\ue665\ue665\ue665\ue665\ue665",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsUtter.mono.en-y0.ex-y5)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 14839435
+        },
+        {
+          "text": "\ue652\ue67a\ue665\ue665\ue665\ue665\ue667",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsUtter.mono.en-y0.ex-y5)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 14839436
         }
       ],
+      "notes": [],
+      "modes": []
+    },
+    {
+      "config": "ss02+ss03",
+      "sequences": 30,
+      "shaping_runs": 30,
+      "divergences_by_kind": {
+        "gap": 30
+      },
+      "first_seen": {
+        "gap": [
+          7,
+          13844088,
+          0
+        ]
+      },
+      "exemplars": [
+        {
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue65a ",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 13844088
+        },
+        {
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue65a\u00b7",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 13844089
+        },
+        {
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue65a\u200c",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 13844090
+        },
+        {
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue65a\ue667",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 13844096
+        },
+        {
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue665 ",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 13844100
+        },
+        {
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue665\u00b7",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 13844101
+        },
+        {
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue665\u200c",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 13844102
+        },
+        {
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue665\ue65a",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 13844106
+        },
+        {
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue665\ue665",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 13844107
+        },
+        {
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue665\ue667",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 13844108
+        },
+        {
+          "text": "\ue652\ue67a\ue665\ue665\ue665\ue65a ",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsUtter.mono.en-y0.ex-y5)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 14839416
+        },
+        {
+          "text": "\ue652\ue67a\ue665\ue665\ue665\ue65a\u00b7",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsUtter.mono.en-y0.ex-y5)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 14839417
+        },
+        {
+          "text": "\ue652\ue67a\ue665\ue665\ue665\ue65a\u200c",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsUtter.mono.en-y0.ex-y5)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 14839418
+        },
+        {
+          "text": "\ue652\ue67a\ue665\ue665\ue665\ue65a\ue667",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsUtter.mono.en-y0.ex-y5)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 14839424
+        },
+        {
+          "text": "\ue652\ue67a\ue665\ue665\ue665\ue665 ",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsUtter.mono.en-y0.ex-y5)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 14839428
+        },
+        {
+          "text": "\ue652\ue67a\ue665\ue665\ue665\ue665\u00b7",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsUtter.mono.en-y0.ex-y5)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 14839429
+        },
+        {
+          "text": "\ue652\ue67a\ue665\ue665\ue665\ue665\u200c",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsUtter.mono.en-y0.ex-y5)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 14839430
+        },
+        {
+          "text": "\ue652\ue67a\ue665\ue665\ue665\ue665\ue65a",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsUtter.mono.en-y0.ex-y5)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 14839434
+        },
+        {
+          "text": "\ue652\ue67a\ue665\ue665\ue665\ue665\ue665",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsUtter.mono.en-y0.ex-y5)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 14839435
+        },
+        {
+          "text": "\ue652\ue67a\ue665\ue665\ue665\ue665\ue667",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsUtter.mono.en-y0.ex-y5)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 14839436
+        }
+      ],
+      "notes": [],
+      "modes": []
+    },
+    {
+      "config": "ss02+ss04",
+      "sequences": 0,
+      "shaping_runs": 0,
+      "divergences_by_kind": {},
+      "first_seen": {},
+      "exemplars": [],
+      "notes": [],
+      "modes": []
+    },
+    {
+      "config": "ss02+ss05",
+      "sequences": 30,
+      "shaping_runs": 30,
+      "divergences_by_kind": {
+        "gap": 30
+      },
+      "first_seen": {
+        "gap": [
+          7,
+          13844088,
+          0
+        ]
+      },
+      "exemplars": [
+        {
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue65a ",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 13844088
+        },
+        {
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue65a\u00b7",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 13844089
+        },
+        {
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue65a\u200c",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 13844090
+        },
+        {
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue65a\ue667",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 13844096
+        },
+        {
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue665 ",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 13844100
+        },
+        {
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue665\u00b7",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 13844101
+        },
+        {
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue665\u200c",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 13844102
+        },
+        {
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue665\ue65a",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 13844106
+        },
+        {
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue665\ue665",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 13844107
+        },
+        {
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue665\ue667",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 13844108
+        },
+        {
+          "text": "\ue652\ue67a\ue665\ue665\ue665\ue65a ",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsUtter.mono.en-y0.ex-y5)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 14839416
+        },
+        {
+          "text": "\ue652\ue67a\ue665\ue665\ue665\ue65a\u00b7",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsUtter.mono.en-y0.ex-y5)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 14839417
+        },
+        {
+          "text": "\ue652\ue67a\ue665\ue665\ue665\ue65a\u200c",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsUtter.mono.en-y0.ex-y5)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 14839418
+        },
+        {
+          "text": "\ue652\ue67a\ue665\ue665\ue665\ue65a\ue667",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsUtter.mono.en-y0.ex-y5)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 14839424
+        },
+        {
+          "text": "\ue652\ue67a\ue665\ue665\ue665\ue665 ",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsUtter.mono.en-y0.ex-y5)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 14839428
+        },
+        {
+          "text": "\ue652\ue67a\ue665\ue665\ue665\ue665\u00b7",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsUtter.mono.en-y0.ex-y5)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 14839429
+        },
+        {
+          "text": "\ue652\ue67a\ue665\ue665\ue665\ue665\u200c",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsUtter.mono.en-y0.ex-y5)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 14839430
+        },
+        {
+          "text": "\ue652\ue67a\ue665\ue665\ue665\ue665\ue65a",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsUtter.mono.en-y0.ex-y5)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 14839434
+        },
+        {
+          "text": "\ue652\ue67a\ue665\ue665\ue665\ue665\ue665",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsUtter.mono.en-y0.ex-y5)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 14839435
+        },
+        {
+          "text": "\ue652\ue67a\ue665\ue665\ue665\ue665\ue667",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsUtter.mono.en-y0.ex-y5)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 14839436
+        }
+      ],
+      "notes": [],
+      "modes": []
+    },
+    {
+      "config": "ss03+ss04",
+      "sequences": 0,
+      "shaping_runs": 0,
+      "divergences_by_kind": {},
+      "first_seen": {},
+      "exemplars": [],
+      "notes": [],
+      "modes": []
+    },
+    {
+      "config": "ss04+ss05",
+      "sequences": 0,
+      "shaping_runs": 0,
+      "divergences_by_kind": {},
+      "first_seen": {},
+      "exemplars": [],
+      "notes": [],
+      "modes": []
+    },
+    {
+      "config": "ss02+ss03+ss04",
+      "sequences": 0,
+      "shaping_runs": 0,
+      "divergences_by_kind": {},
+      "first_seen": {},
+      "exemplars": [],
+      "notes": [],
+      "modes": []
+    },
+    {
+      "config": "ss02+ss03+ss05",
+      "sequences": 30,
+      "shaping_runs": 30,
+      "divergences_by_kind": {
+        "gap": 30
+      },
+      "first_seen": {
+        "gap": [
+          7,
+          13844088,
+          0
+        ]
+      },
+      "exemplars": [
+        {
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue65a ",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 13844088
+        },
+        {
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue65a\u00b7",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 13844089
+        },
+        {
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue65a\u200c",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 13844090
+        },
+        {
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue65a\ue667",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 13844096
+        },
+        {
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue665 ",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 13844100
+        },
+        {
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue665\u00b7",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 13844101
+        },
+        {
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue665\u200c",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 13844102
+        },
+        {
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue665\ue65a",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 13844106
+        },
+        {
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue665\ue665",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 13844107
+        },
+        {
+          "text": "\ue652\ue665\ue665\ue665\ue665\ue665\ue667",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 13844108
+        },
+        {
+          "text": "\ue652\ue67a\ue665\ue665\ue665\ue65a ",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsUtter.mono.en-y0.ex-y5)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 14839416
+        },
+        {
+          "text": "\ue652\ue67a\ue665\ue665\ue665\ue65a\u00b7",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsUtter.mono.en-y0.ex-y5)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 14839417
+        },
+        {
+          "text": "\ue652\ue67a\ue665\ue665\ue665\ue65a\u200c",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsUtter.mono.en-y0.ex-y5)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 14839418
+        },
+        {
+          "text": "\ue652\ue67a\ue665\ue665\ue665\ue65a\ue667",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsUtter.mono.en-y0.ex-y5)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 14839424
+        },
+        {
+          "text": "\ue652\ue67a\ue665\ue665\ue665\ue665 ",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsUtter.mono.en-y0.ex-y5)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 14839428
+        },
+        {
+          "text": "\ue652\ue67a\ue665\ue665\ue665\ue665\u00b7",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsUtter.mono.en-y0.ex-y5)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 14839429
+        },
+        {
+          "text": "\ue652\ue67a\ue665\ue665\ue665\ue665\u200c",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsUtter.mono.en-y0.ex-y5)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 14839430
+        },
+        {
+          "text": "\ue652\ue67a\ue665\ue665\ue665\ue665\ue65a",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsUtter.mono.en-y0.ex-y5)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 14839434
+        },
+        {
+          "text": "\ue652\ue67a\ue665\ue665\ue665\ue665\ue665",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsUtter.mono.en-y0.ex-y5)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 14839435
+        },
+        {
+          "text": "\ue652\ue67a\ue665\ue665\ue665\ue665\ue667",
+          "position": 0,
+          "expected": "gap 0 at junction (exit (150, 0))",
+          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsUtter.mono.en-y0.ex-y5)",
+          "kind": "gap",
+          "length": 7,
+          "rank": 14839436
+        }
+      ],
+      "notes": [],
+      "modes": []
+    },
+    {
+      "config": "ss02+ss04+ss05",
+      "sequences": 0,
+      "shaping_runs": 0,
+      "divergences_by_kind": {},
+      "first_seen": {},
+      "exemplars": [],
+      "notes": [],
+      "modes": []
+    },
+    {
+      "config": "ss03+ss04+ss05",
+      "sequences": 0,
+      "shaping_runs": 0,
+      "divergences_by_kind": {},
+      "first_seen": {},
+      "exemplars": [],
+      "notes": [],
+      "modes": []
+    },
+    {
+      "config": "ss02+ss03+ss04+ss05",
+      "sequences": 0,
+      "shaping_runs": 0,
+      "divergences_by_kind": {},
+      "first_seen": {},
+      "exemplars": [],
       "notes": [],
       "modes": []
     }
@@ -1271,34 +1923,72 @@
   "targeted": {
     "default": {
       "rules": 12,
-      "guards": 1,
-      "texts": 383
+      "texts": 380
     },
     "ss03": {
       "rules": 12,
-      "guards": 0,
-      "texts": 384
+      "texts": 30
     },
     "ss04": {
       "rules": 12,
-      "guards": 0,
-      "texts": 384
+      "texts": 30
     },
     "ss05": {
       "rules": 12,
-      "guards": 0,
-      "texts": 384
+      "texts": 30
     },
     "ss03+ss05": {
       "rules": 12,
-      "guards": 0,
-      "texts": 384
+      "texts": 30
     },
     "ss07": {
       "rules": 12,
-      "guards": 0,
-      "texts": 384
+      "texts": 0
+    },
+    "ss02": {
+      "rules": 12,
+      "texts": 30
+    },
+    "ss02+ss03": {
+      "rules": 12,
+      "texts": 30
+    },
+    "ss02+ss04": {
+      "rules": 12,
+      "texts": 0
+    },
+    "ss02+ss05": {
+      "rules": 12,
+      "texts": 30
+    },
+    "ss03+ss04": {
+      "rules": 12,
+      "texts": 0
+    },
+    "ss04+ss05": {
+      "rules": 12,
+      "texts": 0
+    },
+    "ss02+ss03+ss04": {
+      "rules": 12,
+      "texts": 0
+    },
+    "ss02+ss03+ss05": {
+      "rules": 12,
+      "texts": 30
+    },
+    "ss02+ss04+ss05": {
+      "rules": 12,
+      "texts": 0
+    },
+    "ss03+ss04+ss05": {
+      "rules": 12,
+      "texts": 0
+    },
+    "ss02+ss03+ss04+ss05": {
+      "rules": 12,
+      "texts": 0
     }
   },
-  "summary_file": "{\n  \"font\": \"<font>\",\n  \"sequences\": 2303,\n  \"shaping_runs\": 2303,\n  \"divergences\": 2483,\n  \"divergences_by_kind\": {\n    \"gap\": 2303,\n    \"name\": 90,\n    \"kern-side\": 90\n  },\n  \"pass\": false,\n  \"notes\": []\n}\n"
+  "summary_file": "{\n  \"font\": \"<font>\",\n  \"sequences\": 620,\n  \"shaping_runs\": 620,\n  \"divergences\": 620,\n  \"divergences_by_kind\": {\n    \"gap\": 620\n  },\n  \"pass\": false,\n  \"notes\": []\n}\n"
 }

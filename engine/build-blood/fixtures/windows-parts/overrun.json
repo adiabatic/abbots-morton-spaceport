@@ -18,8 +18,8 @@
      "config": "default",
      "inputs": "fp-1",
      "digest": "2af5d3d4349b4b9a55c0d772b93365ad1c7b509a9f8ab48657453c48fedead19",
-     "whole": "# ams-windows/3\t{\"config\":\"default\",\"inputs\":\"fp-1\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\ninput\tleft\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome\nqs000\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs001\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs002\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs003\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs004\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs005\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs006\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs007\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs008\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs009\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs010\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs011\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs012\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs013\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs014\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs015\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs016\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs017\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs018\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs019\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs020\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs021\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs022\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs023\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs024\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs025\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs026\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs027\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs028\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs029\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs030\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs031\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs032\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs033\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs034\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs035\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs036\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs037\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs038\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs039\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs040\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs041\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs042\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs043\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs044\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs045\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs046\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs047\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs048\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs049\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs050\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs051\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs052\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs053\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs054\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs055\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs056\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs057\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs058\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs059\t#EDGE\tqsIt\t-\t-\t-\tout.a\n",
-     "delta": "# ams-windows/3\t{\"config\":\"default\",\"inputs\":\"fp-1\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\n+\tqs000\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs001\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs002\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs003\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs004\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs005\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs006\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs007\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs008\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs009\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs010\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs011\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs012\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs013\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs014\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs015\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs016\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs017\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs018\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs019\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs020\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs021\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs022\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs023\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs024\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs025\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs026\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs027\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs028\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs029\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs030\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs031\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs032\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs033\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs034\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs035\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs036\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs037\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs038\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs039\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs040\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs041\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs042\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs043\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs044\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs045\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs046\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs047\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs048\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs049\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs050\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs051\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs052\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs053\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs054\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs055\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs056\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs057\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs058\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs059\t#EDGE\tqsIt\t-\t-\t-\tout.a\n"
+     "whole": "# ams-windows/4\t{\"config\":\"default\",\"inputs\":\"fp-1\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\ninput\tleft\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome\nqs000\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs001\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs002\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs003\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs004\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs005\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs006\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs007\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs008\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs009\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs010\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs011\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs012\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs013\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs014\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs015\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs016\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs017\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs018\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs019\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs020\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs021\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs022\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs023\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs024\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs025\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs026\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs027\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs028\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs029\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs030\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs031\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs032\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs033\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs034\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs035\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs036\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs037\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs038\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs039\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs040\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs041\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs042\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs043\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs044\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs045\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs046\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs047\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs048\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs049\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs050\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs051\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs052\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs053\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs054\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs055\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs056\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs057\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs058\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs059\t#EDGE\tqsIt\t-\t-\t-\tout.a\n",
+     "delta": "# ams-windows/4\t{\"config\":\"default\",\"inputs\":\"fp-1\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\n+\tqs000\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs001\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs002\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs003\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs004\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs005\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs006\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs007\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs008\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs009\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs010\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs011\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs012\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs013\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs014\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs015\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs016\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs017\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs018\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs019\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs020\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs021\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs022\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs023\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs024\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs025\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs026\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs027\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs028\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs029\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs030\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs031\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs032\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs033\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs034\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs035\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs036\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs037\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs038\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs039\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs040\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs041\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs042\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs043\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs044\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs045\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs046\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs047\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs048\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs049\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs050\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs051\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs052\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs053\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs054\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs055\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs056\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs057\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs058\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs059\t#EDGE\tqsIt\t-\t-\t-\tout.a\n"
     }
    ],
    "expect": {
@@ -41,20 +41,20 @@
      "default": []
     },
     "head_lines": {
-     "default": "# ams-windows/3\t{\"config\":\"default\",\"inputs\":\"fp-1\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\n"
+     "default": "# ams-windows/4\t{\"config\":\"default\",\"inputs\":\"fp-1\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\n"
     },
     "files": {
      "windows-default.head.json.gz": {
       "kind": "gzip",
       "header": "1f8b08000000000004ff",
       "size": 121,
-      "sha256": "ba128a2feadf7ab09a7251df30c3599da9ee34e203008ddca64cb427b19205f6"
+      "sha256": "d33395ad991adc980c89503ad14ab15e417194d8d1573a2bf3ca63040f2ecd6e"
      },
      "windows-default.tsv.gz.0.base": {
       "kind": "gzip",
       "header": "1f8b08000000000004ff",
       "size": 1924,
-      "sha256": "cb7b1490369da0935a58eb9d5f604f9da1ecf85970c3020972525bf33a27c07b"
+      "sha256": "ef7568faec325712e5fb4c953cbd9b67f358c90a7894db170741bd550ec139f6"
      },
      "windows-default.tsv.gz.head": {
       "kind": "head",
@@ -89,8 +89,8 @@
      "config": "default",
      "inputs": "fp-1",
      "digest": "ee82e0acf2e81063c165bc820053b200fb7654166a910d651cbcee3424f0db01",
-     "whole": "# ams-windows/3\t{\"config\":\"default\",\"inputs\":\"fp-1\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\ninput\tleft\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome\nqs000\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs001\t#EDGE\tqsIt\t-\t-\t-\tout.s1\nqs002\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs003\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs004\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs005\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs006\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs007\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs008\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs009\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs010\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs011\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs012\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs013\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs014\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs015\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs016\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs017\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs018\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs019\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs020\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs021\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs022\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs023\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs024\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs025\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs026\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs027\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs028\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs029\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs030\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs031\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs032\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs033\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs034\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs035\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs036\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs037\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs038\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs039\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs040\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs041\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs042\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs043\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs044\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs045\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs046\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs047\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs048\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs049\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs050\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs051\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs052\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs053\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs054\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs055\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs056\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs057\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs058\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs059\t#EDGE\tqsIt\t-\t-\t-\tout.a\n",
-     "delta": "# ams-windows/3\t{\"config\":\"default\",\"inputs\":\"fp-1\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\n+\tqs001\t#EDGE\tqsIt\t-\t-\t-\tout.s1\n"
+     "whole": "# ams-windows/4\t{\"config\":\"default\",\"inputs\":\"fp-1\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\ninput\tleft\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome\nqs000\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs001\t#EDGE\tqsIt\t-\t-\t-\tout.s1\nqs002\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs003\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs004\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs005\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs006\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs007\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs008\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs009\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs010\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs011\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs012\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs013\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs014\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs015\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs016\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs017\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs018\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs019\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs020\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs021\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs022\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs023\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs024\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs025\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs026\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs027\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs028\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs029\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs030\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs031\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs032\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs033\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs034\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs035\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs036\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs037\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs038\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs039\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs040\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs041\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs042\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs043\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs044\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs045\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs046\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs047\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs048\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs049\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs050\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs051\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs052\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs053\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs054\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs055\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs056\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs057\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs058\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs059\t#EDGE\tqsIt\t-\t-\t-\tout.a\n",
+     "delta": "# ams-windows/4\t{\"config\":\"default\",\"inputs\":\"fp-1\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\n+\tqs001\t#EDGE\tqsIt\t-\t-\t-\tout.s1\n"
     }
    ],
    "expect": {
@@ -112,14 +112,14 @@
      "default": []
     },
     "head_lines": {
-     "default": "# ams-windows/3\t{\"config\":\"default\",\"inputs\":\"fp-1\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\n"
+     "default": "# ams-windows/4\t{\"config\":\"default\",\"inputs\":\"fp-1\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\n"
     },
     "files": {
      "windows-default.head.json.gz": {
       "kind": "gzip",
       "header": "1f8b08000000000004ff",
       "size": 121,
-      "sha256": "ba128a2feadf7ab09a7251df30c3599da9ee34e203008ddca64cb427b19205f6"
+      "sha256": "d33395ad991adc980c89503ad14ab15e417194d8d1573a2bf3ca63040f2ecd6e"
      },
      "windows-default.tsv.gz.0.1.delta": {
       "kind": "gzip",
@@ -131,7 +131,7 @@
       "kind": "gzip",
       "header": "1f8b08000000000004ff",
       "size": 1924,
-      "sha256": "cb7b1490369da0935a58eb9d5f604f9da1ecf85970c3020972525bf33a27c07b"
+      "sha256": "ef7568faec325712e5fb4c953cbd9b67f358c90a7894db170741bd550ec139f6"
      },
      "windows-default.tsv.gz.head": {
       "kind": "head",
@@ -166,8 +166,8 @@
      "config": "default",
      "inputs": "fp-2",
      "digest": "c3651045fa9c125aed541a1293b1a3b3381cbdcdac7bce86cddece0daedadf1f",
-     "whole": "# ams-windows/3\t{\"config\":\"default\",\"inputs\":\"fp-2\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\ninput\tleft\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome\nqs000\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs001\t#EDGE\tqsIt\t-\t-\t-\tout.s1\nqs002\t#EDGE\tqsIt\t-\t-\t-\tout.s2\nqs003\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs004\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs005\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs006\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs007\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs008\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs009\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs010\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs011\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs012\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs013\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs014\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs015\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs016\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs017\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs018\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs019\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs020\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs021\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs022\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs023\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs024\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs025\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs026\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs027\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs028\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs029\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs030\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs031\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs032\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs033\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs034\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs035\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs036\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs037\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs038\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs039\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs040\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs041\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs042\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs043\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs044\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs045\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs046\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs047\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs048\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs049\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs050\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs051\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs052\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs053\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs054\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs055\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs056\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs057\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs058\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs059\t#EDGE\tqsIt\t-\t-\t-\tout.a\n",
-     "delta": "# ams-windows/3\t{\"config\":\"default\",\"inputs\":\"fp-2\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\n+\tqs002\t#EDGE\tqsIt\t-\t-\t-\tout.s2\n"
+     "whole": "# ams-windows/4\t{\"config\":\"default\",\"inputs\":\"fp-2\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\ninput\tleft\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome\nqs000\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs001\t#EDGE\tqsIt\t-\t-\t-\tout.s1\nqs002\t#EDGE\tqsIt\t-\t-\t-\tout.s2\nqs003\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs004\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs005\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs006\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs007\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs008\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs009\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs010\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs011\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs012\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs013\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs014\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs015\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs016\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs017\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs018\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs019\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs020\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs021\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs022\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs023\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs024\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs025\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs026\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs027\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs028\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs029\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs030\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs031\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs032\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs033\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs034\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs035\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs036\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs037\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs038\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs039\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs040\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs041\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs042\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs043\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs044\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs045\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs046\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs047\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs048\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs049\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs050\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs051\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs052\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs053\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs054\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs055\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs056\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs057\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs058\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs059\t#EDGE\tqsIt\t-\t-\t-\tout.a\n",
+     "delta": "# ams-windows/4\t{\"config\":\"default\",\"inputs\":\"fp-2\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\n+\tqs002\t#EDGE\tqsIt\t-\t-\t-\tout.s2\n"
     }
    ],
    "expect": {
@@ -189,14 +189,14 @@
      "default": []
     },
     "head_lines": {
-     "default": "# ams-windows/3\t{\"config\":\"default\",\"inputs\":\"fp-2\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\n"
+     "default": "# ams-windows/4\t{\"config\":\"default\",\"inputs\":\"fp-2\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\n"
     },
     "files": {
      "windows-default.head.json.gz": {
       "kind": "gzip",
       "header": "1f8b08000000000004ff",
       "size": 121,
-      "sha256": "154054ac551fc53a3d697c33bd69874c10b7710fff6d3d0f2fcd2ff10c50e28f"
+      "sha256": "bbaa19ad12f25d9a7992aca1fbd919c752519a671de777d85e30e66e67817e2e"
      },
      "windows-default.tsv.gz.0.1.delta": {
       "kind": "gzip",
@@ -214,7 +214,7 @@
       "kind": "gzip",
       "header": "1f8b08000000000004ff",
       "size": 1924,
-      "sha256": "cb7b1490369da0935a58eb9d5f604f9da1ecf85970c3020972525bf33a27c07b"
+      "sha256": "ef7568faec325712e5fb4c953cbd9b67f358c90a7894db170741bd550ec139f6"
      },
      "windows-default.tsv.gz.head": {
       "kind": "head",
@@ -249,8 +249,8 @@
      "config": "default",
      "inputs": "fp-3",
      "digest": "bd26c77af1c3febb4050c67ea328e60aed0793e7ea64d0e95e22f1e6f95029ee",
-     "whole": "# ams-windows/3\t{\"config\":\"default\",\"inputs\":\"fp-3\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\ninput\tleft\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome\nqs000\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs001\t#EDGE\tqsIt\t-\t-\t-\tout.s1\nqs002\t#EDGE\tqsIt\t-\t-\t-\tout.s2\nqs003\t#EDGE\tqsIt\t-\t-\t-\tout.s3\nqs004\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs005\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs006\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs007\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs008\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs009\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs010\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs011\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs012\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs013\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs014\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs015\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs016\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs017\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs018\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs019\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs020\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs021\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs022\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs023\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs024\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs025\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs026\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs027\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs028\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs029\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs030\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs031\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs032\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs033\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs034\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs035\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs036\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs037\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs038\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs039\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs040\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs041\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs042\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs043\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs044\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs045\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs046\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs047\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs048\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs049\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs050\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs051\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs052\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs053\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs054\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs055\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs056\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs057\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs058\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs059\t#EDGE\tqsIt\t-\t-\t-\tout.a\n",
-     "delta": "# ams-windows/3\t{\"config\":\"default\",\"inputs\":\"fp-3\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\n+\tqs003\t#EDGE\tqsIt\t-\t-\t-\tout.s3\n"
+     "whole": "# ams-windows/4\t{\"config\":\"default\",\"inputs\":\"fp-3\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\ninput\tleft\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome\nqs000\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs001\t#EDGE\tqsIt\t-\t-\t-\tout.s1\nqs002\t#EDGE\tqsIt\t-\t-\t-\tout.s2\nqs003\t#EDGE\tqsIt\t-\t-\t-\tout.s3\nqs004\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs005\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs006\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs007\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs008\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs009\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs010\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs011\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs012\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs013\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs014\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs015\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs016\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs017\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs018\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs019\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs020\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs021\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs022\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs023\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs024\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs025\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs026\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs027\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs028\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs029\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs030\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs031\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs032\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs033\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs034\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs035\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs036\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs037\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs038\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs039\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs040\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs041\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs042\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs043\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs044\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs045\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs046\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs047\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs048\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs049\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs050\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs051\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs052\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs053\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs054\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs055\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs056\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs057\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs058\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs059\t#EDGE\tqsIt\t-\t-\t-\tout.a\n",
+     "delta": "# ams-windows/4\t{\"config\":\"default\",\"inputs\":\"fp-3\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\n+\tqs003\t#EDGE\tqsIt\t-\t-\t-\tout.s3\n"
     }
    ],
    "expect": {
@@ -272,14 +272,14 @@
      "default": []
     },
     "head_lines": {
-     "default": "# ams-windows/3\t{\"config\":\"default\",\"inputs\":\"fp-3\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\n"
+     "default": "# ams-windows/4\t{\"config\":\"default\",\"inputs\":\"fp-3\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\n"
     },
     "files": {
      "windows-default.head.json.gz": {
       "kind": "gzip",
       "header": "1f8b08000000000004ff",
       "size": 121,
-      "sha256": "9b83114c6ed2e23c083c4ef29eae032832e1afa9a1ce76ee93601a7e184af657"
+      "sha256": "882ec05bc82c10a89fa68f188894e48779ae925a3dc6cbfa97eb4229c4b642f7"
      },
      "windows-default.tsv.gz.0.1.delta": {
       "kind": "gzip",
@@ -303,7 +303,7 @@
       "kind": "gzip",
       "header": "1f8b08000000000004ff",
       "size": 1924,
-      "sha256": "cb7b1490369da0935a58eb9d5f604f9da1ecf85970c3020972525bf33a27c07b"
+      "sha256": "ef7568faec325712e5fb4c953cbd9b67f358c90a7894db170741bd550ec139f6"
      },
      "windows-default.tsv.gz.head": {
       "kind": "head",
@@ -338,8 +338,8 @@
      "config": "default",
      "inputs": "fp-4",
      "digest": "835b79f77bb6d08fb810b91f622fbc7f9b829e3ff588882e3405a850b39bbd21",
-     "whole": "# ams-windows/3\t{\"config\":\"default\",\"inputs\":\"fp-4\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\ninput\tleft\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome\nqs000\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs001\t#EDGE\tqsIt\t-\t-\t-\tout.s1\nqs002\t#EDGE\tqsIt\t-\t-\t-\tout.s2\nqs003\t#EDGE\tqsIt\t-\t-\t-\tout.s3\nqs004\t#EDGE\tqsIt\t-\t-\t-\tout.s4\nqs005\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs006\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs007\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs008\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs009\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs010\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs011\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs012\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs013\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs014\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs015\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs016\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs017\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs018\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs019\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs020\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs021\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs022\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs023\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs024\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs025\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs026\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs027\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs028\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs029\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs030\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs031\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs032\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs033\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs034\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs035\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs036\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs037\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs038\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs039\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs040\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs041\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs042\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs043\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs044\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs045\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs046\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs047\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs048\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs049\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs050\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs051\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs052\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs053\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs054\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs055\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs056\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs057\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs058\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs059\t#EDGE\tqsIt\t-\t-\t-\tout.a\n",
-     "delta": "# ams-windows/3\t{\"config\":\"default\",\"inputs\":\"fp-4\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\n+\tqs004\t#EDGE\tqsIt\t-\t-\t-\tout.s4\n"
+     "whole": "# ams-windows/4\t{\"config\":\"default\",\"inputs\":\"fp-4\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\ninput\tleft\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome\nqs000\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs001\t#EDGE\tqsIt\t-\t-\t-\tout.s1\nqs002\t#EDGE\tqsIt\t-\t-\t-\tout.s2\nqs003\t#EDGE\tqsIt\t-\t-\t-\tout.s3\nqs004\t#EDGE\tqsIt\t-\t-\t-\tout.s4\nqs005\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs006\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs007\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs008\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs009\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs010\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs011\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs012\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs013\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs014\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs015\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs016\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs017\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs018\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs019\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs020\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs021\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs022\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs023\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs024\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs025\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs026\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs027\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs028\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs029\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs030\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs031\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs032\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs033\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs034\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs035\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs036\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs037\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs038\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs039\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs040\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs041\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs042\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs043\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs044\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs045\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs046\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs047\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs048\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs049\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs050\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs051\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs052\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs053\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs054\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs055\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs056\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs057\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs058\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs059\t#EDGE\tqsIt\t-\t-\t-\tout.a\n",
+     "delta": "# ams-windows/4\t{\"config\":\"default\",\"inputs\":\"fp-4\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\n+\tqs004\t#EDGE\tqsIt\t-\t-\t-\tout.s4\n"
     }
    ],
    "expect": {
@@ -361,14 +361,14 @@
      "default": []
     },
     "head_lines": {
-     "default": "# ams-windows/3\t{\"config\":\"default\",\"inputs\":\"fp-4\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\n"
+     "default": "# ams-windows/4\t{\"config\":\"default\",\"inputs\":\"fp-4\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\n"
     },
     "files": {
      "windows-default.head.json.gz": {
       "kind": "gzip",
       "header": "1f8b08000000000004ff",
       "size": 121,
-      "sha256": "306a5e34db715ef74b6a58c2d2af29fdbe40a25eb985edd0721109931cb8f077"
+      "sha256": "f325bf8e9a443b1b12f01818f864d10141dabf367ae27ec7853fa2c927751bb2"
      },
      "windows-default.tsv.gz.0.1.delta": {
       "kind": "gzip",
@@ -398,7 +398,7 @@
       "kind": "gzip",
       "header": "1f8b08000000000004ff",
       "size": 1924,
-      "sha256": "cb7b1490369da0935a58eb9d5f604f9da1ecf85970c3020972525bf33a27c07b"
+      "sha256": "ef7568faec325712e5fb4c953cbd9b67f358c90a7894db170741bd550ec139f6"
      },
      "windows-default.tsv.gz.head": {
       "kind": "head",
@@ -433,8 +433,8 @@
      "config": "default",
      "inputs": "fp-5",
      "digest": "c0966ff25a23f65609c727ea4182a076ef22c941f7dcd315a5c9a8139c4ddb65",
-     "whole": "# ams-windows/3\t{\"config\":\"default\",\"inputs\":\"fp-5\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\ninput\tleft\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome\nqs000\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs001\t#EDGE\tqsIt\t-\t-\t-\tout.s1\nqs002\t#EDGE\tqsIt\t-\t-\t-\tout.s2\nqs003\t#EDGE\tqsIt\t-\t-\t-\tout.s3\nqs004\t#EDGE\tqsIt\t-\t-\t-\tout.s4\nqs005\t#EDGE\tqsIt\t-\t-\t-\tout.s5\nqs006\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs007\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs008\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs009\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs010\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs011\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs012\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs013\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs014\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs015\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs016\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs017\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs018\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs019\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs020\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs021\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs022\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs023\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs024\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs025\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs026\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs027\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs028\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs029\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs030\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs031\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs032\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs033\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs034\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs035\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs036\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs037\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs038\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs039\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs040\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs041\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs042\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs043\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs044\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs045\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs046\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs047\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs048\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs049\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs050\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs051\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs052\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs053\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs054\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs055\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs056\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs057\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs058\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs059\t#EDGE\tqsIt\t-\t-\t-\tout.a\n",
-     "delta": "# ams-windows/3\t{\"config\":\"default\",\"inputs\":\"fp-5\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\n+\tqs005\t#EDGE\tqsIt\t-\t-\t-\tout.s5\n"
+     "whole": "# ams-windows/4\t{\"config\":\"default\",\"inputs\":\"fp-5\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\ninput\tleft\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome\nqs000\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs001\t#EDGE\tqsIt\t-\t-\t-\tout.s1\nqs002\t#EDGE\tqsIt\t-\t-\t-\tout.s2\nqs003\t#EDGE\tqsIt\t-\t-\t-\tout.s3\nqs004\t#EDGE\tqsIt\t-\t-\t-\tout.s4\nqs005\t#EDGE\tqsIt\t-\t-\t-\tout.s5\nqs006\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs007\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs008\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs009\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs010\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs011\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs012\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs013\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs014\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs015\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs016\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs017\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs018\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs019\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs020\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs021\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs022\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs023\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs024\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs025\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs026\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs027\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs028\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs029\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs030\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs031\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs032\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs033\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs034\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs035\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs036\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs037\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs038\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs039\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs040\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs041\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs042\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs043\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs044\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs045\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs046\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs047\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs048\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs049\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs050\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs051\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs052\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs053\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs054\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs055\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs056\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs057\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs058\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs059\t#EDGE\tqsIt\t-\t-\t-\tout.a\n",
+     "delta": "# ams-windows/4\t{\"config\":\"default\",\"inputs\":\"fp-5\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\n+\tqs005\t#EDGE\tqsIt\t-\t-\t-\tout.s5\n"
     }
    ],
    "expect": {
@@ -456,14 +456,14 @@
      "default": []
     },
     "head_lines": {
-     "default": "# ams-windows/3\t{\"config\":\"default\",\"inputs\":\"fp-5\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\n"
+     "default": "# ams-windows/4\t{\"config\":\"default\",\"inputs\":\"fp-5\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\n"
     },
     "files": {
      "windows-default.head.json.gz": {
       "kind": "gzip",
       "header": "1f8b08000000000004ff",
       "size": 121,
-      "sha256": "33451683fb9e843069a79a4122effd91371b7e7193902983a0844eeec0e4bdda"
+      "sha256": "c31ec6423b495ef1e63d425018935fefaeb1b940d6fdc178b3a2e872313a20c2"
      },
      "windows-default.tsv.gz.0.1.delta": {
       "kind": "gzip",
@@ -499,7 +499,7 @@
       "kind": "gzip",
       "header": "1f8b08000000000004ff",
       "size": 1924,
-      "sha256": "cb7b1490369da0935a58eb9d5f604f9da1ecf85970c3020972525bf33a27c07b"
+      "sha256": "ef7568faec325712e5fb4c953cbd9b67f358c90a7894db170741bd550ec139f6"
      },
      "windows-default.tsv.gz.head": {
       "kind": "head",
@@ -534,8 +534,8 @@
      "config": "default",
      "inputs": "fp-6",
      "digest": "98dd8fbf3fc0df452b223ded3d6674d945d468148191b5a43481c383f589a439",
-     "whole": "# ams-windows/3\t{\"config\":\"default\",\"inputs\":\"fp-6\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\ninput\tleft\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome\nqs000\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs001\t#EDGE\tqsIt\t-\t-\t-\tout.s1\nqs002\t#EDGE\tqsIt\t-\t-\t-\tout.s2\nqs003\t#EDGE\tqsIt\t-\t-\t-\tout.s3\nqs004\t#EDGE\tqsIt\t-\t-\t-\tout.s4\nqs005\t#EDGE\tqsIt\t-\t-\t-\tout.s5\nqs006\t#EDGE\tqsIt\t-\t-\t-\tout.s6\nqs007\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs008\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs009\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs010\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs011\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs012\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs013\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs014\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs015\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs016\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs017\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs018\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs019\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs020\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs021\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs022\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs023\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs024\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs025\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs026\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs027\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs028\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs029\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs030\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs031\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs032\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs033\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs034\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs035\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs036\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs037\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs038\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs039\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs040\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs041\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs042\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs043\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs044\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs045\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs046\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs047\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs048\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs049\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs050\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs051\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs052\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs053\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs054\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs055\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs056\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs057\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs058\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs059\t#EDGE\tqsIt\t-\t-\t-\tout.a\n",
-     "delta": "# ams-windows/3\t{\"config\":\"default\",\"inputs\":\"fp-6\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\n+\tqs006\t#EDGE\tqsIt\t-\t-\t-\tout.s6\n"
+     "whole": "# ams-windows/4\t{\"config\":\"default\",\"inputs\":\"fp-6\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\ninput\tleft\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome\nqs000\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs001\t#EDGE\tqsIt\t-\t-\t-\tout.s1\nqs002\t#EDGE\tqsIt\t-\t-\t-\tout.s2\nqs003\t#EDGE\tqsIt\t-\t-\t-\tout.s3\nqs004\t#EDGE\tqsIt\t-\t-\t-\tout.s4\nqs005\t#EDGE\tqsIt\t-\t-\t-\tout.s5\nqs006\t#EDGE\tqsIt\t-\t-\t-\tout.s6\nqs007\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs008\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs009\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs010\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs011\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs012\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs013\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs014\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs015\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs016\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs017\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs018\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs019\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs020\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs021\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs022\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs023\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs024\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs025\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs026\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs027\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs028\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs029\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs030\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs031\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs032\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs033\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs034\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs035\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs036\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs037\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs038\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs039\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs040\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs041\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs042\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs043\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs044\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs045\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs046\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs047\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs048\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs049\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs050\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs051\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs052\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs053\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs054\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs055\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs056\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs057\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs058\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs059\t#EDGE\tqsIt\t-\t-\t-\tout.a\n",
+     "delta": "# ams-windows/4\t{\"config\":\"default\",\"inputs\":\"fp-6\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\n+\tqs006\t#EDGE\tqsIt\t-\t-\t-\tout.s6\n"
     }
    ],
    "expect": {
@@ -557,14 +557,14 @@
      "default": []
     },
     "head_lines": {
-     "default": "# ams-windows/3\t{\"config\":\"default\",\"inputs\":\"fp-6\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\n"
+     "default": "# ams-windows/4\t{\"config\":\"default\",\"inputs\":\"fp-6\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\n"
     },
     "files": {
      "windows-default.head.json.gz": {
       "kind": "gzip",
       "header": "1f8b08000000000004ff",
       "size": 121,
-      "sha256": "351ef908dcb925f646a002faf1d043376688798f8794d957b1600e78fd639318"
+      "sha256": "8d75d8f2c3c0af53958e3e2e6f59bba28d2ebc4b002addb401862df6c886784a"
      },
      "windows-default.tsv.gz.0.1.delta": {
       "kind": "gzip",
@@ -606,7 +606,7 @@
       "kind": "gzip",
       "header": "1f8b08000000000004ff",
       "size": 1924,
-      "sha256": "cb7b1490369da0935a58eb9d5f604f9da1ecf85970c3020972525bf33a27c07b"
+      "sha256": "ef7568faec325712e5fb4c953cbd9b67f358c90a7894db170741bd550ec139f6"
      },
      "windows-default.tsv.gz.head": {
       "kind": "head",
@@ -641,8 +641,8 @@
      "config": "default",
      "inputs": "fp-7",
      "digest": "623a4e2d3a48e39134096f1f5c676b4ee3a6301809b54f59ebd97f1701182976",
-     "whole": "# ams-windows/3\t{\"config\":\"default\",\"inputs\":\"fp-7\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\ninput\tleft\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome\nqs000\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs001\t#EDGE\tqsIt\t-\t-\t-\tout.s1\nqs002\t#EDGE\tqsIt\t-\t-\t-\tout.s2\nqs003\t#EDGE\tqsIt\t-\t-\t-\tout.s3\nqs004\t#EDGE\tqsIt\t-\t-\t-\tout.s4\nqs005\t#EDGE\tqsIt\t-\t-\t-\tout.s5\nqs006\t#EDGE\tqsIt\t-\t-\t-\tout.s6\nqs007\t#EDGE\tqsIt\t-\t-\t-\tout.s7\nqs008\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs009\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs010\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs011\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs012\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs013\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs014\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs015\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs016\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs017\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs018\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs019\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs020\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs021\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs022\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs023\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs024\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs025\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs026\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs027\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs028\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs029\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs030\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs031\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs032\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs033\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs034\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs035\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs036\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs037\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs038\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs039\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs040\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs041\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs042\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs043\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs044\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs045\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs046\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs047\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs048\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs049\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs050\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs051\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs052\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs053\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs054\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs055\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs056\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs057\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs058\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs059\t#EDGE\tqsIt\t-\t-\t-\tout.a\n",
-     "delta": "# ams-windows/3\t{\"config\":\"default\",\"inputs\":\"fp-7\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\n+\tqs007\t#EDGE\tqsIt\t-\t-\t-\tout.s7\n"
+     "whole": "# ams-windows/4\t{\"config\":\"default\",\"inputs\":\"fp-7\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\ninput\tleft\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome\nqs000\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs001\t#EDGE\tqsIt\t-\t-\t-\tout.s1\nqs002\t#EDGE\tqsIt\t-\t-\t-\tout.s2\nqs003\t#EDGE\tqsIt\t-\t-\t-\tout.s3\nqs004\t#EDGE\tqsIt\t-\t-\t-\tout.s4\nqs005\t#EDGE\tqsIt\t-\t-\t-\tout.s5\nqs006\t#EDGE\tqsIt\t-\t-\t-\tout.s6\nqs007\t#EDGE\tqsIt\t-\t-\t-\tout.s7\nqs008\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs009\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs010\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs011\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs012\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs013\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs014\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs015\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs016\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs017\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs018\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs019\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs020\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs021\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs022\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs023\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs024\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs025\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs026\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs027\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs028\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs029\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs030\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs031\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs032\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs033\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs034\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs035\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs036\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs037\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs038\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs039\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs040\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs041\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs042\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs043\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs044\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs045\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs046\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs047\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs048\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs049\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs050\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs051\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs052\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs053\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs054\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs055\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs056\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs057\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs058\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs059\t#EDGE\tqsIt\t-\t-\t-\tout.a\n",
+     "delta": "# ams-windows/4\t{\"config\":\"default\",\"inputs\":\"fp-7\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\n+\tqs007\t#EDGE\tqsIt\t-\t-\t-\tout.s7\n"
     }
    ],
    "expect": {
@@ -664,14 +664,14 @@
      "default": []
     },
     "head_lines": {
-     "default": "# ams-windows/3\t{\"config\":\"default\",\"inputs\":\"fp-7\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\n"
+     "default": "# ams-windows/4\t{\"config\":\"default\",\"inputs\":\"fp-7\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\n"
     },
     "files": {
      "windows-default.head.json.gz": {
       "kind": "gzip",
       "header": "1f8b08000000000004ff",
       "size": 121,
-      "sha256": "ae84504fda916937194b6893a1aa729562ef505f6d17b39b79dd4b80b4bfb38e"
+      "sha256": "083b22ee6d07b7a478fc99cde51b44443291b63e0d7b93676cfa78a377432ce3"
      },
      "windows-default.tsv.gz.0.1.delta": {
       "kind": "gzip",
@@ -719,7 +719,7 @@
       "kind": "gzip",
       "header": "1f8b08000000000004ff",
       "size": 1924,
-      "sha256": "cb7b1490369da0935a58eb9d5f604f9da1ecf85970c3020972525bf33a27c07b"
+      "sha256": "ef7568faec325712e5fb4c953cbd9b67f358c90a7894db170741bd550ec139f6"
      },
      "windows-default.tsv.gz.head": {
       "kind": "head",
@@ -754,8 +754,8 @@
      "config": "default",
      "inputs": "fp-8",
      "digest": "3b44a67dea009e2c0c72172c616feb86865bb4075e3a94f14eb906cc6729f45a",
-     "whole": "# ams-windows/3\t{\"config\":\"default\",\"inputs\":\"fp-8\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\ninput\tleft\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome\nqs000\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs001\t#EDGE\tqsIt\t-\t-\t-\tout.s1\nqs002\t#EDGE\tqsIt\t-\t-\t-\tout.s2\nqs003\t#EDGE\tqsIt\t-\t-\t-\tout.s3\nqs004\t#EDGE\tqsIt\t-\t-\t-\tout.s4\nqs005\t#EDGE\tqsIt\t-\t-\t-\tout.s5\nqs006\t#EDGE\tqsIt\t-\t-\t-\tout.s6\nqs007\t#EDGE\tqsIt\t-\t-\t-\tout.s7\nqs008\t#EDGE\tqsIt\t-\t-\t-\tout.s8\nqs009\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs010\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs011\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs012\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs013\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs014\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs015\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs016\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs017\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs018\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs019\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs020\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs021\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs022\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs023\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs024\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs025\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs026\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs027\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs028\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs029\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs030\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs031\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs032\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs033\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs034\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs035\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs036\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs037\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs038\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs039\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs040\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs041\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs042\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs043\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs044\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs045\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs046\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs047\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs048\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs049\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs050\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs051\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs052\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs053\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs054\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs055\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs056\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs057\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs058\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs059\t#EDGE\tqsIt\t-\t-\t-\tout.a\n",
-     "delta": "# ams-windows/3\t{\"config\":\"default\",\"inputs\":\"fp-8\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\n+\tqs008\t#EDGE\tqsIt\t-\t-\t-\tout.s8\n"
+     "whole": "# ams-windows/4\t{\"config\":\"default\",\"inputs\":\"fp-8\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\ninput\tleft\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome\nqs000\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs001\t#EDGE\tqsIt\t-\t-\t-\tout.s1\nqs002\t#EDGE\tqsIt\t-\t-\t-\tout.s2\nqs003\t#EDGE\tqsIt\t-\t-\t-\tout.s3\nqs004\t#EDGE\tqsIt\t-\t-\t-\tout.s4\nqs005\t#EDGE\tqsIt\t-\t-\t-\tout.s5\nqs006\t#EDGE\tqsIt\t-\t-\t-\tout.s6\nqs007\t#EDGE\tqsIt\t-\t-\t-\tout.s7\nqs008\t#EDGE\tqsIt\t-\t-\t-\tout.s8\nqs009\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs010\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs011\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs012\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs013\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs014\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs015\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs016\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs017\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs018\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs019\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs020\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs021\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs022\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs023\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs024\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs025\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs026\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs027\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs028\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs029\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs030\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs031\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs032\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs033\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs034\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs035\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs036\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs037\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs038\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs039\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs040\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs041\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs042\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs043\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs044\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs045\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs046\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs047\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs048\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs049\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs050\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs051\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs052\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs053\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs054\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs055\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs056\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs057\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs058\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs059\t#EDGE\tqsIt\t-\t-\t-\tout.a\n",
+     "delta": "# ams-windows/4\t{\"config\":\"default\",\"inputs\":\"fp-8\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\n+\tqs008\t#EDGE\tqsIt\t-\t-\t-\tout.s8\n"
     }
    ],
    "expect": {
@@ -777,14 +777,14 @@
      "default": []
     },
     "head_lines": {
-     "default": "# ams-windows/3\t{\"config\":\"default\",\"inputs\":\"fp-8\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\n"
+     "default": "# ams-windows/4\t{\"config\":\"default\",\"inputs\":\"fp-8\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\n"
     },
     "files": {
      "windows-default.head.json.gz": {
       "kind": "gzip",
       "header": "1f8b08000000000004ff",
       "size": 121,
-      "sha256": "2b7c6235da9c7a1087557b9c1e8fc8e9fc6c643a9e376178974874c8e5caf5b9"
+      "sha256": "ecc0dc6bc9bb00f2c5805e2b5c3a266bcf31b5cc636830fff075afb4c58d2ffc"
      },
      "windows-default.tsv.gz.0.1.delta": {
       "kind": "gzip",
@@ -838,7 +838,7 @@
       "kind": "gzip",
       "header": "1f8b08000000000004ff",
       "size": 1924,
-      "sha256": "cb7b1490369da0935a58eb9d5f604f9da1ecf85970c3020972525bf33a27c07b"
+      "sha256": "ef7568faec325712e5fb4c953cbd9b67f358c90a7894db170741bd550ec139f6"
      },
      "windows-default.tsv.gz.head": {
       "kind": "head",
@@ -873,8 +873,8 @@
      "config": "default",
      "inputs": "fp-9",
      "digest": "94ab1aa1f9a0c1470913615810fe4d4bddf9374519b99ca988d3c46c66b8d53d",
-     "whole": "# ams-windows/3\t{\"config\":\"default\",\"inputs\":\"fp-9\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\ninput\tleft\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome\nqs000\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs001\t#EDGE\tqsIt\t-\t-\t-\tout.s1\nqs002\t#EDGE\tqsIt\t-\t-\t-\tout.s2\nqs003\t#EDGE\tqsIt\t-\t-\t-\tout.s3\nqs004\t#EDGE\tqsIt\t-\t-\t-\tout.s4\nqs005\t#EDGE\tqsIt\t-\t-\t-\tout.s5\nqs006\t#EDGE\tqsIt\t-\t-\t-\tout.s6\nqs007\t#EDGE\tqsIt\t-\t-\t-\tout.s7\nqs008\t#EDGE\tqsIt\t-\t-\t-\tout.s8\nqs009\t#EDGE\tqsIt\t-\t-\t-\tout.s9\nqs010\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs011\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs012\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs013\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs014\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs015\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs016\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs017\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs018\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs019\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs020\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs021\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs022\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs023\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs024\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs025\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs026\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs027\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs028\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs029\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs030\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs031\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs032\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs033\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs034\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs035\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs036\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs037\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs038\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs039\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs040\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs041\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs042\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs043\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs044\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs045\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs046\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs047\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs048\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs049\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs050\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs051\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs052\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs053\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs054\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs055\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs056\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs057\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs058\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs059\t#EDGE\tqsIt\t-\t-\t-\tout.a\n",
-     "delta": "# ams-windows/3\t{\"config\":\"default\",\"inputs\":\"fp-9\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\n+\tqs009\t#EDGE\tqsIt\t-\t-\t-\tout.s9\n"
+     "whole": "# ams-windows/4\t{\"config\":\"default\",\"inputs\":\"fp-9\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\ninput\tleft\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome\nqs000\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs001\t#EDGE\tqsIt\t-\t-\t-\tout.s1\nqs002\t#EDGE\tqsIt\t-\t-\t-\tout.s2\nqs003\t#EDGE\tqsIt\t-\t-\t-\tout.s3\nqs004\t#EDGE\tqsIt\t-\t-\t-\tout.s4\nqs005\t#EDGE\tqsIt\t-\t-\t-\tout.s5\nqs006\t#EDGE\tqsIt\t-\t-\t-\tout.s6\nqs007\t#EDGE\tqsIt\t-\t-\t-\tout.s7\nqs008\t#EDGE\tqsIt\t-\t-\t-\tout.s8\nqs009\t#EDGE\tqsIt\t-\t-\t-\tout.s9\nqs010\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs011\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs012\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs013\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs014\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs015\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs016\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs017\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs018\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs019\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs020\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs021\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs022\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs023\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs024\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs025\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs026\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs027\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs028\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs029\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs030\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs031\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs032\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs033\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs034\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs035\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs036\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs037\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs038\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs039\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs040\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs041\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs042\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs043\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs044\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs045\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs046\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs047\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs048\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs049\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs050\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs051\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs052\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs053\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs054\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs055\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs056\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs057\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs058\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs059\t#EDGE\tqsIt\t-\t-\t-\tout.a\n",
+     "delta": "# ams-windows/4\t{\"config\":\"default\",\"inputs\":\"fp-9\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\n+\tqs009\t#EDGE\tqsIt\t-\t-\t-\tout.s9\n"
     }
    ],
    "expect": {
@@ -896,14 +896,14 @@
      "default": []
     },
     "head_lines": {
-     "default": "# ams-windows/3\t{\"config\":\"default\",\"inputs\":\"fp-9\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\n"
+     "default": "# ams-windows/4\t{\"config\":\"default\",\"inputs\":\"fp-9\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\n"
     },
     "files": {
      "windows-default.head.json.gz": {
       "kind": "gzip",
       "header": "1f8b08000000000004ff",
       "size": 121,
-      "sha256": "20da93d8f4c5c3fa1f5a4776aec521b011e0adcd183e32bdb6ff44ea90641c87"
+      "sha256": "e29429c47202f5cb2aa6f53805bcede3d1e8380ae21c4a9fcd2e40049bbd7674"
      },
      "windows-default.tsv.gz.0.1.delta": {
       "kind": "gzip",
@@ -963,7 +963,7 @@
       "kind": "gzip",
       "header": "1f8b08000000000004ff",
       "size": 1924,
-      "sha256": "cb7b1490369da0935a58eb9d5f604f9da1ecf85970c3020972525bf33a27c07b"
+      "sha256": "ef7568faec325712e5fb4c953cbd9b67f358c90a7894db170741bd550ec139f6"
      },
      "windows-default.tsv.gz.head": {
       "kind": "head",
@@ -998,8 +998,8 @@
      "config": "default",
      "inputs": "fp-10",
      "digest": "f1efd622758c2d6d702fe065363a0978b5bfe7ccdaefd502f250958e82252343",
-     "whole": "# ams-windows/3\t{\"config\":\"default\",\"inputs\":\"fp-10\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\ninput\tleft\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome\nqs000\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs001\t#EDGE\tqsIt\t-\t-\t-\tout.s1\nqs002\t#EDGE\tqsIt\t-\t-\t-\tout.s2\nqs003\t#EDGE\tqsIt\t-\t-\t-\tout.s3\nqs004\t#EDGE\tqsIt\t-\t-\t-\tout.s4\nqs005\t#EDGE\tqsIt\t-\t-\t-\tout.s5\nqs006\t#EDGE\tqsIt\t-\t-\t-\tout.s6\nqs007\t#EDGE\tqsIt\t-\t-\t-\tout.s7\nqs008\t#EDGE\tqsIt\t-\t-\t-\tout.s8\nqs009\t#EDGE\tqsIt\t-\t-\t-\tout.s9\nqs010\t#EDGE\tqsIt\t-\t-\t-\tout.s10\nqs011\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs012\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs013\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs014\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs015\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs016\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs017\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs018\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs019\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs020\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs021\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs022\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs023\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs024\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs025\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs026\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs027\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs028\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs029\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs030\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs031\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs032\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs033\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs034\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs035\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs036\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs037\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs038\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs039\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs040\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs041\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs042\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs043\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs044\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs045\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs046\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs047\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs048\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs049\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs050\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs051\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs052\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs053\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs054\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs055\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs056\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs057\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs058\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs059\t#EDGE\tqsIt\t-\t-\t-\tout.a\n",
-     "delta": "# ams-windows/3\t{\"config\":\"default\",\"inputs\":\"fp-10\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\n+\tqs010\t#EDGE\tqsIt\t-\t-\t-\tout.s10\n"
+     "whole": "# ams-windows/4\t{\"config\":\"default\",\"inputs\":\"fp-10\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\ninput\tleft\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome\nqs000\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs001\t#EDGE\tqsIt\t-\t-\t-\tout.s1\nqs002\t#EDGE\tqsIt\t-\t-\t-\tout.s2\nqs003\t#EDGE\tqsIt\t-\t-\t-\tout.s3\nqs004\t#EDGE\tqsIt\t-\t-\t-\tout.s4\nqs005\t#EDGE\tqsIt\t-\t-\t-\tout.s5\nqs006\t#EDGE\tqsIt\t-\t-\t-\tout.s6\nqs007\t#EDGE\tqsIt\t-\t-\t-\tout.s7\nqs008\t#EDGE\tqsIt\t-\t-\t-\tout.s8\nqs009\t#EDGE\tqsIt\t-\t-\t-\tout.s9\nqs010\t#EDGE\tqsIt\t-\t-\t-\tout.s10\nqs011\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs012\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs013\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs014\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs015\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs016\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs017\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs018\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs019\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs020\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs021\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs022\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs023\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs024\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs025\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs026\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs027\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs028\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs029\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs030\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs031\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs032\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs033\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs034\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs035\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs036\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs037\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs038\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs039\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs040\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs041\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs042\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs043\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs044\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs045\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs046\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs047\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs048\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs049\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs050\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs051\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs052\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs053\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs054\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs055\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs056\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs057\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs058\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs059\t#EDGE\tqsIt\t-\t-\t-\tout.a\n",
+     "delta": "# ams-windows/4\t{\"config\":\"default\",\"inputs\":\"fp-10\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\n+\tqs010\t#EDGE\tqsIt\t-\t-\t-\tout.s10\n"
     }
    ],
    "expect": {
@@ -1021,14 +1021,14 @@
      "default": []
     },
     "head_lines": {
-     "default": "# ams-windows/3\t{\"config\":\"default\",\"inputs\":\"fp-10\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\n"
+     "default": "# ams-windows/4\t{\"config\":\"default\",\"inputs\":\"fp-10\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\n"
     },
     "files": {
      "windows-default.head.json.gz": {
       "kind": "gzip",
       "header": "1f8b08000000000004ff",
       "size": 122,
-      "sha256": "916c2960784fd49efd3b73be2124d994881b8d950d2a4ccf3561232163e1b6e4"
+      "sha256": "35a97260619eb32e2e14d2f37bd79b64b063dfd273529f1ee1ff1b822b7722c7"
      },
      "windows-default.tsv.gz.0.1.delta": {
       "kind": "gzip",
@@ -1094,7 +1094,7 @@
       "kind": "gzip",
       "header": "1f8b08000000000004ff",
       "size": 1924,
-      "sha256": "cb7b1490369da0935a58eb9d5f604f9da1ecf85970c3020972525bf33a27c07b"
+      "sha256": "ef7568faec325712e5fb4c953cbd9b67f358c90a7894db170741bd550ec139f6"
      },
      "windows-default.tsv.gz.head": {
       "kind": "head",
@@ -1129,8 +1129,8 @@
      "config": "default",
      "inputs": "fp-11",
      "digest": "99ee384b66e92ab7ecefbf242392d195bd3bfa4bb33e8ba956354a2a835d3adb",
-     "whole": "# ams-windows/3\t{\"config\":\"default\",\"inputs\":\"fp-11\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\ninput\tleft\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome\nqs000\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs001\t#EDGE\tqsIt\t-\t-\t-\tout.s1\nqs002\t#EDGE\tqsIt\t-\t-\t-\tout.s2\nqs003\t#EDGE\tqsIt\t-\t-\t-\tout.s3\nqs004\t#EDGE\tqsIt\t-\t-\t-\tout.s4\nqs005\t#EDGE\tqsIt\t-\t-\t-\tout.s5\nqs006\t#EDGE\tqsIt\t-\t-\t-\tout.s6\nqs007\t#EDGE\tqsIt\t-\t-\t-\tout.s7\nqs008\t#EDGE\tqsIt\t-\t-\t-\tout.s8\nqs009\t#EDGE\tqsIt\t-\t-\t-\tout.s9\nqs010\t#EDGE\tqsIt\t-\t-\t-\tout.s10\nqs011\t#EDGE\tqsIt\t-\t-\t-\tout.s11\nqs012\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs013\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs014\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs015\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs016\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs017\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs018\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs019\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs020\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs021\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs022\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs023\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs024\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs025\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs026\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs027\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs028\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs029\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs030\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs031\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs032\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs033\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs034\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs035\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs036\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs037\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs038\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs039\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs040\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs041\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs042\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs043\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs044\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs045\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs046\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs047\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs048\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs049\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs050\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs051\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs052\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs053\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs054\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs055\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs056\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs057\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs058\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs059\t#EDGE\tqsIt\t-\t-\t-\tout.a\n",
-     "delta": "# ams-windows/3\t{\"config\":\"default\",\"inputs\":\"fp-11\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\n+\tqs011\t#EDGE\tqsIt\t-\t-\t-\tout.s11\n"
+     "whole": "# ams-windows/4\t{\"config\":\"default\",\"inputs\":\"fp-11\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\ninput\tleft\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome\nqs000\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs001\t#EDGE\tqsIt\t-\t-\t-\tout.s1\nqs002\t#EDGE\tqsIt\t-\t-\t-\tout.s2\nqs003\t#EDGE\tqsIt\t-\t-\t-\tout.s3\nqs004\t#EDGE\tqsIt\t-\t-\t-\tout.s4\nqs005\t#EDGE\tqsIt\t-\t-\t-\tout.s5\nqs006\t#EDGE\tqsIt\t-\t-\t-\tout.s6\nqs007\t#EDGE\tqsIt\t-\t-\t-\tout.s7\nqs008\t#EDGE\tqsIt\t-\t-\t-\tout.s8\nqs009\t#EDGE\tqsIt\t-\t-\t-\tout.s9\nqs010\t#EDGE\tqsIt\t-\t-\t-\tout.s10\nqs011\t#EDGE\tqsIt\t-\t-\t-\tout.s11\nqs012\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs013\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs014\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs015\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs016\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs017\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs018\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs019\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs020\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs021\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs022\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs023\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs024\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs025\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs026\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs027\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs028\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs029\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs030\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs031\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs032\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs033\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs034\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs035\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs036\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs037\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs038\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs039\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs040\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs041\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs042\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs043\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs044\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs045\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs046\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs047\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs048\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs049\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs050\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs051\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs052\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs053\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs054\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs055\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs056\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs057\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs058\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs059\t#EDGE\tqsIt\t-\t-\t-\tout.a\n",
+     "delta": "# ams-windows/4\t{\"config\":\"default\",\"inputs\":\"fp-11\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\n+\tqs011\t#EDGE\tqsIt\t-\t-\t-\tout.s11\n"
     }
    ],
    "expect": {
@@ -1152,14 +1152,14 @@
      "default": []
     },
     "head_lines": {
-     "default": "# ams-windows/3\t{\"config\":\"default\",\"inputs\":\"fp-11\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\n"
+     "default": "# ams-windows/4\t{\"config\":\"default\",\"inputs\":\"fp-11\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\n"
     },
     "files": {
      "windows-default.head.json.gz": {
       "kind": "gzip",
       "header": "1f8b08000000000004ff",
       "size": 122,
-      "sha256": "75411203c9a1345ab3526c3dc4620a070a5ea08b5f3843f9a1ab9c3c2d498f16"
+      "sha256": "56e3dc0c5eecb19338eef69956f890e2de1e9a93662154a5b681d223984a2db7"
      },
      "windows-default.tsv.gz.0.1.delta": {
       "kind": "gzip",
@@ -1231,7 +1231,7 @@
       "kind": "gzip",
       "header": "1f8b08000000000004ff",
       "size": 1924,
-      "sha256": "cb7b1490369da0935a58eb9d5f604f9da1ecf85970c3020972525bf33a27c07b"
+      "sha256": "ef7568faec325712e5fb4c953cbd9b67f358c90a7894db170741bd550ec139f6"
      },
      "windows-default.tsv.gz.head": {
       "kind": "head",
@@ -1266,8 +1266,8 @@
      "config": "default",
      "inputs": "fp-12",
      "digest": "edba7a5cb6e44d56af21c09b583bed5ceeeeb8da54720c46b2229ca4b349ef64",
-     "whole": "# ams-windows/3\t{\"config\":\"default\",\"inputs\":\"fp-12\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\ninput\tleft\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome\nqs000\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs001\t#EDGE\tqsIt\t-\t-\t-\tout.s1\nqs002\t#EDGE\tqsIt\t-\t-\t-\tout.s2\nqs003\t#EDGE\tqsIt\t-\t-\t-\tout.s3\nqs004\t#EDGE\tqsIt\t-\t-\t-\tout.s4\nqs005\t#EDGE\tqsIt\t-\t-\t-\tout.s5\nqs006\t#EDGE\tqsIt\t-\t-\t-\tout.s6\nqs007\t#EDGE\tqsIt\t-\t-\t-\tout.s7\nqs008\t#EDGE\tqsIt\t-\t-\t-\tout.s8\nqs009\t#EDGE\tqsIt\t-\t-\t-\tout.s9\nqs010\t#EDGE\tqsIt\t-\t-\t-\tout.s10\nqs011\t#EDGE\tqsIt\t-\t-\t-\tout.s11\nqs012\t#EDGE\tqsIt\t-\t-\t-\tout.s12\nqs013\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs014\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs015\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs016\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs017\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs018\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs019\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs020\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs021\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs022\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs023\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs024\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs025\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs026\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs027\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs028\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs029\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs030\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs031\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs032\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs033\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs034\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs035\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs036\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs037\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs038\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs039\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs040\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs041\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs042\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs043\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs044\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs045\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs046\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs047\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs048\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs049\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs050\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs051\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs052\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs053\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs054\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs055\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs056\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs057\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs058\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs059\t#EDGE\tqsIt\t-\t-\t-\tout.a\n",
-     "delta": "# ams-windows/3\t{\"config\":\"default\",\"inputs\":\"fp-12\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\n+\tqs012\t#EDGE\tqsIt\t-\t-\t-\tout.s12\n"
+     "whole": "# ams-windows/4\t{\"config\":\"default\",\"inputs\":\"fp-12\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\ninput\tleft\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome\nqs000\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs001\t#EDGE\tqsIt\t-\t-\t-\tout.s1\nqs002\t#EDGE\tqsIt\t-\t-\t-\tout.s2\nqs003\t#EDGE\tqsIt\t-\t-\t-\tout.s3\nqs004\t#EDGE\tqsIt\t-\t-\t-\tout.s4\nqs005\t#EDGE\tqsIt\t-\t-\t-\tout.s5\nqs006\t#EDGE\tqsIt\t-\t-\t-\tout.s6\nqs007\t#EDGE\tqsIt\t-\t-\t-\tout.s7\nqs008\t#EDGE\tqsIt\t-\t-\t-\tout.s8\nqs009\t#EDGE\tqsIt\t-\t-\t-\tout.s9\nqs010\t#EDGE\tqsIt\t-\t-\t-\tout.s10\nqs011\t#EDGE\tqsIt\t-\t-\t-\tout.s11\nqs012\t#EDGE\tqsIt\t-\t-\t-\tout.s12\nqs013\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs014\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs015\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs016\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs017\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs018\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs019\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs020\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs021\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs022\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs023\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs024\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs025\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs026\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs027\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs028\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs029\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs030\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs031\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs032\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs033\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs034\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs035\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs036\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs037\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs038\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs039\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs040\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs041\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs042\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs043\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs044\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs045\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs046\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs047\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs048\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs049\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs050\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs051\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs052\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs053\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs054\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs055\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs056\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs057\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs058\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs059\t#EDGE\tqsIt\t-\t-\t-\tout.a\n",
+     "delta": "# ams-windows/4\t{\"config\":\"default\",\"inputs\":\"fp-12\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\n+\tqs012\t#EDGE\tqsIt\t-\t-\t-\tout.s12\n"
     }
    ],
    "expect": {
@@ -1289,14 +1289,14 @@
      "default": []
     },
     "head_lines": {
-     "default": "# ams-windows/3\t{\"config\":\"default\",\"inputs\":\"fp-12\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\n"
+     "default": "# ams-windows/4\t{\"config\":\"default\",\"inputs\":\"fp-12\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\n"
     },
     "files": {
      "windows-default.head.json.gz": {
       "kind": "gzip",
       "header": "1f8b08000000000004ff",
       "size": 122,
-      "sha256": "c257388a0e47139852979dc54fb5bf9cef044d5e24afe12ef8e678c3753004d4"
+      "sha256": "96347cb3e6f484f207924a6ff4635625f70d29b268ec786be44de805d4144ca8"
      },
      "windows-default.tsv.gz.0.1.delta": {
       "kind": "gzip",
@@ -1374,7 +1374,7 @@
       "kind": "gzip",
       "header": "1f8b08000000000004ff",
       "size": 1924,
-      "sha256": "cb7b1490369da0935a58eb9d5f604f9da1ecf85970c3020972525bf33a27c07b"
+      "sha256": "ef7568faec325712e5fb4c953cbd9b67f358c90a7894db170741bd550ec139f6"
      },
      "windows-default.tsv.gz.head": {
       "kind": "head",
@@ -1409,8 +1409,8 @@
      "config": "default",
      "inputs": "fp-13",
      "digest": "10fa1ad65135c20e6f3b203a18582d0b96886bd8be90ec5d261dc1943924c9d6",
-     "whole": "# ams-windows/3\t{\"config\":\"default\",\"inputs\":\"fp-13\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\ninput\tleft\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome\nqs000\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs001\t#EDGE\tqsIt\t-\t-\t-\tout.s1\nqs002\t#EDGE\tqsIt\t-\t-\t-\tout.s2\nqs003\t#EDGE\tqsIt\t-\t-\t-\tout.s3\nqs004\t#EDGE\tqsIt\t-\t-\t-\tout.s4\nqs005\t#EDGE\tqsIt\t-\t-\t-\tout.s5\nqs006\t#EDGE\tqsIt\t-\t-\t-\tout.s6\nqs007\t#EDGE\tqsIt\t-\t-\t-\tout.s7\nqs008\t#EDGE\tqsIt\t-\t-\t-\tout.s8\nqs009\t#EDGE\tqsIt\t-\t-\t-\tout.s9\nqs010\t#EDGE\tqsIt\t-\t-\t-\tout.s10\nqs011\t#EDGE\tqsIt\t-\t-\t-\tout.s11\nqs012\t#EDGE\tqsIt\t-\t-\t-\tout.s12\nqs013\t#EDGE\tqsIt\t-\t-\t-\tout.s13\nqs014\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs015\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs016\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs017\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs018\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs019\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs020\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs021\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs022\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs023\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs024\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs025\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs026\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs027\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs028\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs029\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs030\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs031\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs032\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs033\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs034\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs035\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs036\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs037\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs038\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs039\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs040\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs041\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs042\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs043\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs044\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs045\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs046\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs047\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs048\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs049\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs050\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs051\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs052\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs053\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs054\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs055\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs056\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs057\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs058\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs059\t#EDGE\tqsIt\t-\t-\t-\tout.a\n",
-     "delta": "# ams-windows/3\t{\"config\":\"default\",\"inputs\":\"fp-13\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\n+\tqs013\t#EDGE\tqsIt\t-\t-\t-\tout.s13\n"
+     "whole": "# ams-windows/4\t{\"config\":\"default\",\"inputs\":\"fp-13\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\ninput\tleft\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome\nqs000\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs001\t#EDGE\tqsIt\t-\t-\t-\tout.s1\nqs002\t#EDGE\tqsIt\t-\t-\t-\tout.s2\nqs003\t#EDGE\tqsIt\t-\t-\t-\tout.s3\nqs004\t#EDGE\tqsIt\t-\t-\t-\tout.s4\nqs005\t#EDGE\tqsIt\t-\t-\t-\tout.s5\nqs006\t#EDGE\tqsIt\t-\t-\t-\tout.s6\nqs007\t#EDGE\tqsIt\t-\t-\t-\tout.s7\nqs008\t#EDGE\tqsIt\t-\t-\t-\tout.s8\nqs009\t#EDGE\tqsIt\t-\t-\t-\tout.s9\nqs010\t#EDGE\tqsIt\t-\t-\t-\tout.s10\nqs011\t#EDGE\tqsIt\t-\t-\t-\tout.s11\nqs012\t#EDGE\tqsIt\t-\t-\t-\tout.s12\nqs013\t#EDGE\tqsIt\t-\t-\t-\tout.s13\nqs014\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs015\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs016\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs017\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs018\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs019\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs020\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs021\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs022\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs023\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs024\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs025\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs026\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs027\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs028\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs029\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs030\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs031\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs032\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs033\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs034\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs035\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs036\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs037\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs038\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs039\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs040\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs041\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs042\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs043\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs044\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs045\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs046\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs047\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs048\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs049\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs050\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs051\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs052\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs053\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs054\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs055\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs056\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs057\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs058\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs059\t#EDGE\tqsIt\t-\t-\t-\tout.a\n",
+     "delta": "# ams-windows/4\t{\"config\":\"default\",\"inputs\":\"fp-13\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\n+\tqs013\t#EDGE\tqsIt\t-\t-\t-\tout.s13\n"
     }
    ],
    "expect": {
@@ -1432,14 +1432,14 @@
      "default": []
     },
     "head_lines": {
-     "default": "# ams-windows/3\t{\"config\":\"default\",\"inputs\":\"fp-13\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\n"
+     "default": "# ams-windows/4\t{\"config\":\"default\",\"inputs\":\"fp-13\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\n"
     },
     "files": {
      "windows-default.head.json.gz": {
       "kind": "gzip",
       "header": "1f8b08000000000004ff",
       "size": 122,
-      "sha256": "5a336f1de5b568b429740ed1b91432c29e2e08a9b52c863987777261a073bc97"
+      "sha256": "cc7c6701419a09b917faabdc8c957a7aace8810310ba2a7394513f91e2ec3e75"
      },
      "windows-default.tsv.gz.0.1.delta": {
       "kind": "gzip",
@@ -1523,7 +1523,7 @@
       "kind": "gzip",
       "header": "1f8b08000000000004ff",
       "size": 1924,
-      "sha256": "cb7b1490369da0935a58eb9d5f604f9da1ecf85970c3020972525bf33a27c07b"
+      "sha256": "ef7568faec325712e5fb4c953cbd9b67f358c90a7894db170741bd550ec139f6"
      },
      "windows-default.tsv.gz.head": {
       "kind": "head",
@@ -1558,8 +1558,8 @@
      "config": "default",
      "inputs": "fp-14",
      "digest": "385eaff6dac8d0f98b1f048b9e13e3f9652b7c705c2d1850d7053491ac8b424a",
-     "whole": "# ams-windows/3\t{\"config\":\"default\",\"inputs\":\"fp-14\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\ninput\tleft\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome\nqs000\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs001\t#EDGE\tqsIt\t-\t-\t-\tout.s1\nqs002\t#EDGE\tqsIt\t-\t-\t-\tout.s2\nqs003\t#EDGE\tqsIt\t-\t-\t-\tout.s3\nqs004\t#EDGE\tqsIt\t-\t-\t-\tout.s4\nqs005\t#EDGE\tqsIt\t-\t-\t-\tout.s5\nqs006\t#EDGE\tqsIt\t-\t-\t-\tout.s6\nqs007\t#EDGE\tqsIt\t-\t-\t-\tout.s7\nqs008\t#EDGE\tqsIt\t-\t-\t-\tout.s8\nqs009\t#EDGE\tqsIt\t-\t-\t-\tout.s9\nqs010\t#EDGE\tqsIt\t-\t-\t-\tout.s10\nqs011\t#EDGE\tqsIt\t-\t-\t-\tout.s11\nqs012\t#EDGE\tqsIt\t-\t-\t-\tout.s12\nqs013\t#EDGE\tqsIt\t-\t-\t-\tout.s13\nqs014\t#EDGE\tqsIt\t-\t-\t-\tout.s14\nqs015\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs016\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs017\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs018\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs019\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs020\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs021\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs022\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs023\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs024\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs025\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs026\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs027\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs028\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs029\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs030\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs031\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs032\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs033\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs034\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs035\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs036\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs037\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs038\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs039\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs040\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs041\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs042\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs043\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs044\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs045\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs046\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs047\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs048\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs049\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs050\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs051\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs052\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs053\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs054\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs055\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs056\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs057\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs058\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs059\t#EDGE\tqsIt\t-\t-\t-\tout.a\n",
-     "delta": "# ams-windows/3\t{\"config\":\"default\",\"inputs\":\"fp-14\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\n+\tqs014\t#EDGE\tqsIt\t-\t-\t-\tout.s14\n"
+     "whole": "# ams-windows/4\t{\"config\":\"default\",\"inputs\":\"fp-14\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\ninput\tleft\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome\nqs000\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs001\t#EDGE\tqsIt\t-\t-\t-\tout.s1\nqs002\t#EDGE\tqsIt\t-\t-\t-\tout.s2\nqs003\t#EDGE\tqsIt\t-\t-\t-\tout.s3\nqs004\t#EDGE\tqsIt\t-\t-\t-\tout.s4\nqs005\t#EDGE\tqsIt\t-\t-\t-\tout.s5\nqs006\t#EDGE\tqsIt\t-\t-\t-\tout.s6\nqs007\t#EDGE\tqsIt\t-\t-\t-\tout.s7\nqs008\t#EDGE\tqsIt\t-\t-\t-\tout.s8\nqs009\t#EDGE\tqsIt\t-\t-\t-\tout.s9\nqs010\t#EDGE\tqsIt\t-\t-\t-\tout.s10\nqs011\t#EDGE\tqsIt\t-\t-\t-\tout.s11\nqs012\t#EDGE\tqsIt\t-\t-\t-\tout.s12\nqs013\t#EDGE\tqsIt\t-\t-\t-\tout.s13\nqs014\t#EDGE\tqsIt\t-\t-\t-\tout.s14\nqs015\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs016\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs017\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs018\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs019\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs020\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs021\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs022\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs023\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs024\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs025\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs026\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs027\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs028\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs029\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs030\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs031\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs032\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs033\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs034\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs035\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs036\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs037\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs038\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs039\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs040\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs041\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs042\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs043\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs044\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs045\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs046\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs047\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs048\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs049\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs050\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs051\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs052\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs053\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs054\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs055\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs056\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs057\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs058\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs059\t#EDGE\tqsIt\t-\t-\t-\tout.a\n",
+     "delta": "# ams-windows/4\t{\"config\":\"default\",\"inputs\":\"fp-14\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\n+\tqs014\t#EDGE\tqsIt\t-\t-\t-\tout.s14\n"
     }
    ],
    "expect": {
@@ -1581,14 +1581,14 @@
      "default": []
     },
     "head_lines": {
-     "default": "# ams-windows/3\t{\"config\":\"default\",\"inputs\":\"fp-14\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\n"
+     "default": "# ams-windows/4\t{\"config\":\"default\",\"inputs\":\"fp-14\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\n"
     },
     "files": {
      "windows-default.head.json.gz": {
       "kind": "gzip",
       "header": "1f8b08000000000004ff",
       "size": 122,
-      "sha256": "5c60af4b2e002fade002381eccf797aaec1ee4bd11adba5fda16a0c28887af7a"
+      "sha256": "87bc42776252462bc18058f31a1ee39b6088961e49908e26a7a8a1936456bf5f"
      },
      "windows-default.tsv.gz.0.1.delta": {
       "kind": "gzip",
@@ -1678,7 +1678,7 @@
       "kind": "gzip",
       "header": "1f8b08000000000004ff",
       "size": 1924,
-      "sha256": "cb7b1490369da0935a58eb9d5f604f9da1ecf85970c3020972525bf33a27c07b"
+      "sha256": "ef7568faec325712e5fb4c953cbd9b67f358c90a7894db170741bd550ec139f6"
      },
      "windows-default.tsv.gz.head": {
       "kind": "head",
@@ -1713,8 +1713,8 @@
      "config": "default",
      "inputs": "fp-15",
      "digest": "bb8cb507eae47807e2d07d67516dc9d10458b11efb48f1d9dc4e22ffa57ef711",
-     "whole": "# ams-windows/3\t{\"config\":\"default\",\"inputs\":\"fp-15\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\ninput\tleft\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome\nqs000\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs001\t#EDGE\tqsIt\t-\t-\t-\tout.s1\nqs002\t#EDGE\tqsIt\t-\t-\t-\tout.s2\nqs003\t#EDGE\tqsIt\t-\t-\t-\tout.s3\nqs004\t#EDGE\tqsIt\t-\t-\t-\tout.s4\nqs005\t#EDGE\tqsIt\t-\t-\t-\tout.s5\nqs006\t#EDGE\tqsIt\t-\t-\t-\tout.s6\nqs007\t#EDGE\tqsIt\t-\t-\t-\tout.s7\nqs008\t#EDGE\tqsIt\t-\t-\t-\tout.s8\nqs009\t#EDGE\tqsIt\t-\t-\t-\tout.s9\nqs010\t#EDGE\tqsIt\t-\t-\t-\tout.s10\nqs011\t#EDGE\tqsIt\t-\t-\t-\tout.s11\nqs012\t#EDGE\tqsIt\t-\t-\t-\tout.s12\nqs013\t#EDGE\tqsIt\t-\t-\t-\tout.s13\nqs014\t#EDGE\tqsIt\t-\t-\t-\tout.s14\nqs015\t#EDGE\tqsIt\t-\t-\t-\tout.s15\nqs016\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs017\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs018\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs019\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs020\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs021\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs022\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs023\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs024\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs025\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs026\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs027\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs028\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs029\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs030\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs031\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs032\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs033\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs034\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs035\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs036\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs037\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs038\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs039\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs040\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs041\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs042\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs043\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs044\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs045\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs046\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs047\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs048\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs049\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs050\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs051\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs052\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs053\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs054\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs055\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs056\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs057\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs058\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs059\t#EDGE\tqsIt\t-\t-\t-\tout.a\n",
-     "delta": "# ams-windows/3\t{\"config\":\"default\",\"inputs\":\"fp-15\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\n+\tqs015\t#EDGE\tqsIt\t-\t-\t-\tout.s15\n"
+     "whole": "# ams-windows/4\t{\"config\":\"default\",\"inputs\":\"fp-15\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\ninput\tleft\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome\nqs000\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs001\t#EDGE\tqsIt\t-\t-\t-\tout.s1\nqs002\t#EDGE\tqsIt\t-\t-\t-\tout.s2\nqs003\t#EDGE\tqsIt\t-\t-\t-\tout.s3\nqs004\t#EDGE\tqsIt\t-\t-\t-\tout.s4\nqs005\t#EDGE\tqsIt\t-\t-\t-\tout.s5\nqs006\t#EDGE\tqsIt\t-\t-\t-\tout.s6\nqs007\t#EDGE\tqsIt\t-\t-\t-\tout.s7\nqs008\t#EDGE\tqsIt\t-\t-\t-\tout.s8\nqs009\t#EDGE\tqsIt\t-\t-\t-\tout.s9\nqs010\t#EDGE\tqsIt\t-\t-\t-\tout.s10\nqs011\t#EDGE\tqsIt\t-\t-\t-\tout.s11\nqs012\t#EDGE\tqsIt\t-\t-\t-\tout.s12\nqs013\t#EDGE\tqsIt\t-\t-\t-\tout.s13\nqs014\t#EDGE\tqsIt\t-\t-\t-\tout.s14\nqs015\t#EDGE\tqsIt\t-\t-\t-\tout.s15\nqs016\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs017\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs018\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs019\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs020\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs021\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs022\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs023\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs024\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs025\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs026\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs027\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs028\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs029\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs030\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs031\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs032\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs033\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs034\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs035\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs036\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs037\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs038\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs039\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs040\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs041\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs042\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs043\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs044\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs045\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs046\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs047\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs048\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs049\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs050\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs051\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs052\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs053\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs054\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs055\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs056\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs057\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs058\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs059\t#EDGE\tqsIt\t-\t-\t-\tout.a\n",
+     "delta": "# ams-windows/4\t{\"config\":\"default\",\"inputs\":\"fp-15\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\n+\tqs015\t#EDGE\tqsIt\t-\t-\t-\tout.s15\n"
     }
    ],
    "expect": {
@@ -1736,14 +1736,14 @@
      "default": []
     },
     "head_lines": {
-     "default": "# ams-windows/3\t{\"config\":\"default\",\"inputs\":\"fp-15\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\n"
+     "default": "# ams-windows/4\t{\"config\":\"default\",\"inputs\":\"fp-15\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\n"
     },
     "files": {
      "windows-default.head.json.gz": {
       "kind": "gzip",
       "header": "1f8b08000000000004ff",
       "size": 122,
-      "sha256": "f0133504d178466f8d208fb0dc31bee7d1af78ca0c2af28edeff8c43eb4c2cbf"
+      "sha256": "bc2026821531b3466641f168b37372b633d64ac3337198c04309d53eaaaf587f"
      },
      "windows-default.tsv.gz.0.1.delta": {
       "kind": "gzip",
@@ -1839,7 +1839,7 @@
       "kind": "gzip",
       "header": "1f8b08000000000004ff",
       "size": 1924,
-      "sha256": "cb7b1490369da0935a58eb9d5f604f9da1ecf85970c3020972525bf33a27c07b"
+      "sha256": "ef7568faec325712e5fb4c953cbd9b67f358c90a7894db170741bd550ec139f6"
      },
      "windows-default.tsv.gz.head": {
       "kind": "head",
@@ -1874,8 +1874,8 @@
      "config": "default",
      "inputs": "fp-16",
      "digest": "4b1f7ac223feb20f70c826f9e5af0cfa9930b61bf63bd772407aac88788d1e30",
-     "whole": "# ams-windows/3\t{\"config\":\"default\",\"inputs\":\"fp-16\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\ninput\tleft\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome\nqs000\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs001\t#EDGE\tqsIt\t-\t-\t-\tout.s1\nqs002\t#EDGE\tqsIt\t-\t-\t-\tout.s2\nqs003\t#EDGE\tqsIt\t-\t-\t-\tout.s3\nqs004\t#EDGE\tqsIt\t-\t-\t-\tout.s4\nqs005\t#EDGE\tqsIt\t-\t-\t-\tout.s5\nqs006\t#EDGE\tqsIt\t-\t-\t-\tout.s6\nqs007\t#EDGE\tqsIt\t-\t-\t-\tout.s7\nqs008\t#EDGE\tqsIt\t-\t-\t-\tout.s8\nqs009\t#EDGE\tqsIt\t-\t-\t-\tout.s9\nqs010\t#EDGE\tqsIt\t-\t-\t-\tout.s10\nqs011\t#EDGE\tqsIt\t-\t-\t-\tout.s11\nqs012\t#EDGE\tqsIt\t-\t-\t-\tout.s12\nqs013\t#EDGE\tqsIt\t-\t-\t-\tout.s13\nqs014\t#EDGE\tqsIt\t-\t-\t-\tout.s14\nqs015\t#EDGE\tqsIt\t-\t-\t-\tout.s15\nqs016\t#EDGE\tqsIt\t-\t-\t-\tout.s16\nqs017\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs018\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs019\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs020\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs021\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs022\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs023\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs024\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs025\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs026\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs027\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs028\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs029\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs030\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs031\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs032\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs033\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs034\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs035\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs036\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs037\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs038\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs039\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs040\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs041\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs042\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs043\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs044\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs045\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs046\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs047\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs048\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs049\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs050\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs051\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs052\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs053\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs054\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs055\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs056\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs057\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs058\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs059\t#EDGE\tqsIt\t-\t-\t-\tout.a\n",
-     "delta": "# ams-windows/3\t{\"config\":\"default\",\"inputs\":\"fp-16\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\n+\tqs016\t#EDGE\tqsIt\t-\t-\t-\tout.s16\n"
+     "whole": "# ams-windows/4\t{\"config\":\"default\",\"inputs\":\"fp-16\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\ninput\tleft\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome\nqs000\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs001\t#EDGE\tqsIt\t-\t-\t-\tout.s1\nqs002\t#EDGE\tqsIt\t-\t-\t-\tout.s2\nqs003\t#EDGE\tqsIt\t-\t-\t-\tout.s3\nqs004\t#EDGE\tqsIt\t-\t-\t-\tout.s4\nqs005\t#EDGE\tqsIt\t-\t-\t-\tout.s5\nqs006\t#EDGE\tqsIt\t-\t-\t-\tout.s6\nqs007\t#EDGE\tqsIt\t-\t-\t-\tout.s7\nqs008\t#EDGE\tqsIt\t-\t-\t-\tout.s8\nqs009\t#EDGE\tqsIt\t-\t-\t-\tout.s9\nqs010\t#EDGE\tqsIt\t-\t-\t-\tout.s10\nqs011\t#EDGE\tqsIt\t-\t-\t-\tout.s11\nqs012\t#EDGE\tqsIt\t-\t-\t-\tout.s12\nqs013\t#EDGE\tqsIt\t-\t-\t-\tout.s13\nqs014\t#EDGE\tqsIt\t-\t-\t-\tout.s14\nqs015\t#EDGE\tqsIt\t-\t-\t-\tout.s15\nqs016\t#EDGE\tqsIt\t-\t-\t-\tout.s16\nqs017\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs018\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs019\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs020\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs021\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs022\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs023\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs024\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs025\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs026\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs027\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs028\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs029\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs030\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs031\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs032\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs033\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs034\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs035\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs036\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs037\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs038\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs039\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs040\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs041\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs042\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs043\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs044\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs045\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs046\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs047\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs048\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs049\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs050\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs051\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs052\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs053\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs054\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs055\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs056\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs057\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs058\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs059\t#EDGE\tqsIt\t-\t-\t-\tout.a\n",
+     "delta": "# ams-windows/4\t{\"config\":\"default\",\"inputs\":\"fp-16\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\n+\tqs016\t#EDGE\tqsIt\t-\t-\t-\tout.s16\n"
     }
    ],
    "expect": {
@@ -1897,14 +1897,14 @@
      "default": []
     },
     "head_lines": {
-     "default": "# ams-windows/3\t{\"config\":\"default\",\"inputs\":\"fp-16\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\n"
+     "default": "# ams-windows/4\t{\"config\":\"default\",\"inputs\":\"fp-16\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\n"
     },
     "files": {
      "windows-default.head.json.gz": {
       "kind": "gzip",
       "header": "1f8b08000000000004ff",
       "size": 122,
-      "sha256": "21d98971c94c6ec86b0769d8150f5905ffb8e9cc276451ca3284277261531589"
+      "sha256": "d46647af30e63f68eb6a604dc08cddcb077e5c28b72ad960ca7d451587a3c315"
      },
      "windows-default.tsv.gz.0.1.delta": {
       "kind": "gzip",
@@ -2006,7 +2006,7 @@
       "kind": "gzip",
       "header": "1f8b08000000000004ff",
       "size": 1924,
-      "sha256": "cb7b1490369da0935a58eb9d5f604f9da1ecf85970c3020972525bf33a27c07b"
+      "sha256": "ef7568faec325712e5fb4c953cbd9b67f358c90a7894db170741bd550ec139f6"
      },
      "windows-default.tsv.gz.head": {
       "kind": "head",
@@ -2047,8 +2047,8 @@
      "config": "default",
      "inputs": "fp-17",
      "digest": "9f4685140e3e55e64613e79ab5bc09fc45863394970b1eb91ef2e312616ea3fc",
-     "whole": "# ams-windows/3\t{\"config\":\"default\",\"inputs\":\"fp-17\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\ninput\tleft\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome\nqs000\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs001\t#EDGE\tqsIt\t-\t-\t-\tout.s1\nqs002\t#EDGE\tqsIt\t-\t-\t-\tout.s2\nqs003\t#EDGE\tqsIt\t-\t-\t-\tout.s3\nqs004\t#EDGE\tqsIt\t-\t-\t-\tout.s4\nqs005\t#EDGE\tqsIt\t-\t-\t-\tout.s5\nqs006\t#EDGE\tqsIt\t-\t-\t-\tout.s6\nqs007\t#EDGE\tqsIt\t-\t-\t-\tout.s7\nqs008\t#EDGE\tqsIt\t-\t-\t-\tout.s8\nqs009\t#EDGE\tqsIt\t-\t-\t-\tout.s9\nqs010\t#EDGE\tqsIt\t-\t-\t-\tout.s10\nqs011\t#EDGE\tqsIt\t-\t-\t-\tout.s11\nqs012\t#EDGE\tqsIt\t-\t-\t-\tout.s12\nqs013\t#EDGE\tqsIt\t-\t-\t-\tout.s13\nqs014\t#EDGE\tqsIt\t-\t-\t-\tout.s14\nqs015\t#EDGE\tqsIt\t-\t-\t-\tout.s15\nqs016\t#EDGE\tqsIt\t-\t-\t-\tout.s16\nqs017\t#EDGE\tqsIt\t-\t-\t-\tout.s17\nqs018\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs019\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs020\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs021\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs022\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs023\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs024\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs025\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs026\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs027\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs028\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs029\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs030\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs031\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs032\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs033\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs034\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs035\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs036\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs037\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs038\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs039\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs040\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs041\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs042\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs043\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs044\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs045\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs046\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs047\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs048\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs049\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs050\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs051\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs052\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs053\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs054\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs055\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs056\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs057\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs058\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs059\t#EDGE\tqsIt\t-\t-\t-\tout.a\n",
-     "delta": "# ams-windows/3\t{\"config\":\"default\",\"inputs\":\"fp-17\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\n+\tqs017\t#EDGE\tqsIt\t-\t-\t-\tout.s17\n"
+     "whole": "# ams-windows/4\t{\"config\":\"default\",\"inputs\":\"fp-17\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\ninput\tleft\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome\nqs000\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs001\t#EDGE\tqsIt\t-\t-\t-\tout.s1\nqs002\t#EDGE\tqsIt\t-\t-\t-\tout.s2\nqs003\t#EDGE\tqsIt\t-\t-\t-\tout.s3\nqs004\t#EDGE\tqsIt\t-\t-\t-\tout.s4\nqs005\t#EDGE\tqsIt\t-\t-\t-\tout.s5\nqs006\t#EDGE\tqsIt\t-\t-\t-\tout.s6\nqs007\t#EDGE\tqsIt\t-\t-\t-\tout.s7\nqs008\t#EDGE\tqsIt\t-\t-\t-\tout.s8\nqs009\t#EDGE\tqsIt\t-\t-\t-\tout.s9\nqs010\t#EDGE\tqsIt\t-\t-\t-\tout.s10\nqs011\t#EDGE\tqsIt\t-\t-\t-\tout.s11\nqs012\t#EDGE\tqsIt\t-\t-\t-\tout.s12\nqs013\t#EDGE\tqsIt\t-\t-\t-\tout.s13\nqs014\t#EDGE\tqsIt\t-\t-\t-\tout.s14\nqs015\t#EDGE\tqsIt\t-\t-\t-\tout.s15\nqs016\t#EDGE\tqsIt\t-\t-\t-\tout.s16\nqs017\t#EDGE\tqsIt\t-\t-\t-\tout.s17\nqs018\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs019\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs020\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs021\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs022\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs023\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs024\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs025\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs026\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs027\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs028\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs029\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs030\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs031\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs032\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs033\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs034\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs035\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs036\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs037\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs038\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs039\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs040\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs041\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs042\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs043\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs044\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs045\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs046\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs047\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs048\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs049\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs050\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs051\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs052\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs053\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs054\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs055\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs056\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs057\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs058\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs059\t#EDGE\tqsIt\t-\t-\t-\tout.a\n",
+     "delta": "# ams-windows/4\t{\"config\":\"default\",\"inputs\":\"fp-17\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\n+\tqs017\t#EDGE\tqsIt\t-\t-\t-\tout.s17\n"
     }
    ],
    "expect": {
@@ -2070,14 +2070,14 @@
      "default": []
     },
     "head_lines": {
-     "default": "# ams-windows/3\t{\"config\":\"default\",\"inputs\":\"fp-17\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\n"
+     "default": "# ams-windows/4\t{\"config\":\"default\",\"inputs\":\"fp-17\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\n"
     },
     "files": {
      "windows-default.head.json.gz": {
       "kind": "gzip",
       "header": "1f8b08000000000004ff",
       "size": 122,
-      "sha256": "c5934b205e3b0613db0b57c7f661c517506fbc065d5a28178fe949384eab150b"
+      "sha256": "95b288166ba906182b6a284541db6a1e6f0487f67d8a61b8ec9d484480bcf81b"
      },
      "windows-default.tsv.gz.0.1.delta": {
       "kind": "gzip",
@@ -2185,7 +2185,7 @@
       "kind": "gzip",
       "header": "1f8b08000000000004ff",
       "size": 1924,
-      "sha256": "cb7b1490369da0935a58eb9d5f604f9da1ecf85970c3020972525bf33a27c07b"
+      "sha256": "ef7568faec325712e5fb4c953cbd9b67f358c90a7894db170741bd550ec139f6"
      },
      "windows-default.tsv.gz.head": {
       "kind": "head",
@@ -2232,8 +2232,8 @@
      "config": "default",
      "inputs": "fp-18",
      "digest": "fe911f4bdeae6e9dd8947b49c66ced1fd0cfd474a971459607a9569b02e392ac",
-     "whole": "# ams-windows/3\t{\"config\":\"default\",\"inputs\":\"fp-18\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\ninput\tleft\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome\nqs000\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs001\t#EDGE\tqsIt\t-\t-\t-\tout.s1\nqs002\t#EDGE\tqsIt\t-\t-\t-\tout.s2\nqs003\t#EDGE\tqsIt\t-\t-\t-\tout.s3\nqs004\t#EDGE\tqsIt\t-\t-\t-\tout.s4\nqs005\t#EDGE\tqsIt\t-\t-\t-\tout.s5\nqs006\t#EDGE\tqsIt\t-\t-\t-\tout.s6\nqs007\t#EDGE\tqsIt\t-\t-\t-\tout.s7\nqs008\t#EDGE\tqsIt\t-\t-\t-\tout.s8\nqs009\t#EDGE\tqsIt\t-\t-\t-\tout.s9\nqs010\t#EDGE\tqsIt\t-\t-\t-\tout.s10\nqs011\t#EDGE\tqsIt\t-\t-\t-\tout.s11\nqs012\t#EDGE\tqsIt\t-\t-\t-\tout.s12\nqs013\t#EDGE\tqsIt\t-\t-\t-\tout.s13\nqs014\t#EDGE\tqsIt\t-\t-\t-\tout.s14\nqs015\t#EDGE\tqsIt\t-\t-\t-\tout.s15\nqs016\t#EDGE\tqsIt\t-\t-\t-\tout.s16\nqs017\t#EDGE\tqsIt\t-\t-\t-\tout.s17\nqs018\t#EDGE\tqsIt\t-\t-\t-\tout.s18\nqs019\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs020\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs021\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs022\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs023\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs024\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs025\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs026\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs027\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs028\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs029\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs030\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs031\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs032\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs033\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs034\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs035\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs036\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs037\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs038\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs039\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs040\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs041\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs042\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs043\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs044\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs045\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs046\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs047\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs048\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs049\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs050\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs051\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs052\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs053\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs054\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs055\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs056\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs057\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs058\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs059\t#EDGE\tqsIt\t-\t-\t-\tout.a\n",
-     "delta": "# ams-windows/3\t{\"config\":\"default\",\"inputs\":\"fp-18\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\n+\tqs018\t#EDGE\tqsIt\t-\t-\t-\tout.s18\n"
+     "whole": "# ams-windows/4\t{\"config\":\"default\",\"inputs\":\"fp-18\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\ninput\tleft\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome\nqs000\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs001\t#EDGE\tqsIt\t-\t-\t-\tout.s1\nqs002\t#EDGE\tqsIt\t-\t-\t-\tout.s2\nqs003\t#EDGE\tqsIt\t-\t-\t-\tout.s3\nqs004\t#EDGE\tqsIt\t-\t-\t-\tout.s4\nqs005\t#EDGE\tqsIt\t-\t-\t-\tout.s5\nqs006\t#EDGE\tqsIt\t-\t-\t-\tout.s6\nqs007\t#EDGE\tqsIt\t-\t-\t-\tout.s7\nqs008\t#EDGE\tqsIt\t-\t-\t-\tout.s8\nqs009\t#EDGE\tqsIt\t-\t-\t-\tout.s9\nqs010\t#EDGE\tqsIt\t-\t-\t-\tout.s10\nqs011\t#EDGE\tqsIt\t-\t-\t-\tout.s11\nqs012\t#EDGE\tqsIt\t-\t-\t-\tout.s12\nqs013\t#EDGE\tqsIt\t-\t-\t-\tout.s13\nqs014\t#EDGE\tqsIt\t-\t-\t-\tout.s14\nqs015\t#EDGE\tqsIt\t-\t-\t-\tout.s15\nqs016\t#EDGE\tqsIt\t-\t-\t-\tout.s16\nqs017\t#EDGE\tqsIt\t-\t-\t-\tout.s17\nqs018\t#EDGE\tqsIt\t-\t-\t-\tout.s18\nqs019\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs020\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs021\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs022\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs023\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs024\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs025\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs026\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs027\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs028\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs029\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs030\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs031\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs032\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs033\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs034\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs035\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs036\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs037\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs038\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs039\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs040\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs041\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs042\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs043\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs044\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs045\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs046\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs047\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs048\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs049\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs050\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs051\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs052\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs053\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs054\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs055\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs056\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs057\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs058\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs059\t#EDGE\tqsIt\t-\t-\t-\tout.a\n",
+     "delta": "# ams-windows/4\t{\"config\":\"default\",\"inputs\":\"fp-18\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\n+\tqs018\t#EDGE\tqsIt\t-\t-\t-\tout.s18\n"
     }
    ],
    "expect": {
@@ -2255,14 +2255,14 @@
      "default": []
     },
     "head_lines": {
-     "default": "# ams-windows/3\t{\"config\":\"default\",\"inputs\":\"fp-18\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\n"
+     "default": "# ams-windows/4\t{\"config\":\"default\",\"inputs\":\"fp-18\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\n"
     },
     "files": {
      "windows-default.head.json.gz": {
       "kind": "gzip",
       "header": "1f8b08000000000004ff",
       "size": 122,
-      "sha256": "837132e113c69f9237e51b44cc06aa332761e8eaefea87cfebe75e0103734526"
+      "sha256": "f0cf3b53b80393542d78ab2efae736e9ed6dbf9eff65f7b258365ceadcb71da6"
      },
      "windows-default.tsv.gz.0.1.delta": {
       "kind": "gzip",
@@ -2376,7 +2376,7 @@
       "kind": "gzip",
       "header": "1f8b08000000000004ff",
       "size": 1924,
-      "sha256": "cb7b1490369da0935a58eb9d5f604f9da1ecf85970c3020972525bf33a27c07b"
+      "sha256": "ef7568faec325712e5fb4c953cbd9b67f358c90a7894db170741bd550ec139f6"
      },
      "windows-default.tsv.gz.head": {
       "kind": "head",
@@ -2423,8 +2423,8 @@
      "config": "default",
      "inputs": "fp-19",
      "digest": "cc41c87d33f26c076bb233e530d07d4f43f205373c8352e6dc547575381dd931",
-     "whole": "# ams-windows/3\t{\"config\":\"default\",\"inputs\":\"fp-19\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\ninput\tleft\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome\nqs000\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs001\t#EDGE\tqsIt\t-\t-\t-\tout.s1\nqs002\t#EDGE\tqsIt\t-\t-\t-\tout.s2\nqs003\t#EDGE\tqsIt\t-\t-\t-\tout.s3\nqs004\t#EDGE\tqsIt\t-\t-\t-\tout.s4\nqs005\t#EDGE\tqsIt\t-\t-\t-\tout.s5\nqs006\t#EDGE\tqsIt\t-\t-\t-\tout.s6\nqs007\t#EDGE\tqsIt\t-\t-\t-\tout.s7\nqs008\t#EDGE\tqsIt\t-\t-\t-\tout.s8\nqs009\t#EDGE\tqsIt\t-\t-\t-\tout.s9\nqs010\t#EDGE\tqsIt\t-\t-\t-\tout.s10\nqs011\t#EDGE\tqsIt\t-\t-\t-\tout.s11\nqs012\t#EDGE\tqsIt\t-\t-\t-\tout.s12\nqs013\t#EDGE\tqsIt\t-\t-\t-\tout.s13\nqs014\t#EDGE\tqsIt\t-\t-\t-\tout.s14\nqs015\t#EDGE\tqsIt\t-\t-\t-\tout.s15\nqs016\t#EDGE\tqsIt\t-\t-\t-\tout.s16\nqs017\t#EDGE\tqsIt\t-\t-\t-\tout.s17\nqs018\t#EDGE\tqsIt\t-\t-\t-\tout.s18\nqs019\t#EDGE\tqsIt\t-\t-\t-\tout.s19\nqs020\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs021\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs022\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs023\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs024\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs025\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs026\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs027\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs028\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs029\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs030\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs031\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs032\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs033\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs034\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs035\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs036\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs037\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs038\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs039\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs040\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs041\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs042\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs043\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs044\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs045\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs046\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs047\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs048\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs049\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs050\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs051\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs052\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs053\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs054\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs055\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs056\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs057\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs058\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs059\t#EDGE\tqsIt\t-\t-\t-\tout.a\n",
-     "delta": "# ams-windows/3\t{\"config\":\"default\",\"inputs\":\"fp-19\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\n+\tqs019\t#EDGE\tqsIt\t-\t-\t-\tout.s19\n"
+     "whole": "# ams-windows/4\t{\"config\":\"default\",\"inputs\":\"fp-19\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\ninput\tleft\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome\nqs000\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs001\t#EDGE\tqsIt\t-\t-\t-\tout.s1\nqs002\t#EDGE\tqsIt\t-\t-\t-\tout.s2\nqs003\t#EDGE\tqsIt\t-\t-\t-\tout.s3\nqs004\t#EDGE\tqsIt\t-\t-\t-\tout.s4\nqs005\t#EDGE\tqsIt\t-\t-\t-\tout.s5\nqs006\t#EDGE\tqsIt\t-\t-\t-\tout.s6\nqs007\t#EDGE\tqsIt\t-\t-\t-\tout.s7\nqs008\t#EDGE\tqsIt\t-\t-\t-\tout.s8\nqs009\t#EDGE\tqsIt\t-\t-\t-\tout.s9\nqs010\t#EDGE\tqsIt\t-\t-\t-\tout.s10\nqs011\t#EDGE\tqsIt\t-\t-\t-\tout.s11\nqs012\t#EDGE\tqsIt\t-\t-\t-\tout.s12\nqs013\t#EDGE\tqsIt\t-\t-\t-\tout.s13\nqs014\t#EDGE\tqsIt\t-\t-\t-\tout.s14\nqs015\t#EDGE\tqsIt\t-\t-\t-\tout.s15\nqs016\t#EDGE\tqsIt\t-\t-\t-\tout.s16\nqs017\t#EDGE\tqsIt\t-\t-\t-\tout.s17\nqs018\t#EDGE\tqsIt\t-\t-\t-\tout.s18\nqs019\t#EDGE\tqsIt\t-\t-\t-\tout.s19\nqs020\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs021\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs022\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs023\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs024\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs025\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs026\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs027\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs028\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs029\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs030\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs031\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs032\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs033\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs034\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs035\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs036\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs037\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs038\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs039\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs040\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs041\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs042\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs043\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs044\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs045\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs046\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs047\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs048\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs049\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs050\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs051\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs052\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs053\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs054\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs055\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs056\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs057\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs058\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs059\t#EDGE\tqsIt\t-\t-\t-\tout.a\n",
+     "delta": "# ams-windows/4\t{\"config\":\"default\",\"inputs\":\"fp-19\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\n+\tqs019\t#EDGE\tqsIt\t-\t-\t-\tout.s19\n"
     }
    ],
    "expect": {
@@ -2446,14 +2446,14 @@
      "default": []
     },
     "head_lines": {
-     "default": "# ams-windows/3\t{\"config\":\"default\",\"inputs\":\"fp-19\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\n"
+     "default": "# ams-windows/4\t{\"config\":\"default\",\"inputs\":\"fp-19\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\n"
     },
     "files": {
      "windows-default.head.json.gz": {
       "kind": "gzip",
       "header": "1f8b08000000000004ff",
       "size": 122,
-      "sha256": "452504fc2d699da893421c77c484c36baed882c14494fce29c78e80564f2a807"
+      "sha256": "a138974b44b4ad88d3ab294c7009be81a7b8d0db6350674638200597e9c5ddaa"
      },
      "windows-default.tsv.gz.0.1.delta": {
       "kind": "gzip",
@@ -2573,7 +2573,7 @@
       "kind": "gzip",
       "header": "1f8b08000000000004ff",
       "size": 1924,
-      "sha256": "cb7b1490369da0935a58eb9d5f604f9da1ecf85970c3020972525bf33a27c07b"
+      "sha256": "ef7568faec325712e5fb4c953cbd9b67f358c90a7894db170741bd550ec139f6"
      },
      "windows-default.tsv.gz.head": {
       "kind": "head",
@@ -2620,8 +2620,8 @@
      "config": "default",
      "inputs": "fp-20",
      "digest": "b30cd9ee2323037532f55f51996cf2f008a2004f41f29563b4490223896e6e81",
-     "whole": "# ams-windows/3\t{\"config\":\"default\",\"inputs\":\"fp-20\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\ninput\tleft\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome\nqs000\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs001\t#EDGE\tqsIt\t-\t-\t-\tout.s1\nqs002\t#EDGE\tqsIt\t-\t-\t-\tout.s2\nqs003\t#EDGE\tqsIt\t-\t-\t-\tout.s3\nqs004\t#EDGE\tqsIt\t-\t-\t-\tout.s4\nqs005\t#EDGE\tqsIt\t-\t-\t-\tout.s5\nqs006\t#EDGE\tqsIt\t-\t-\t-\tout.s6\nqs007\t#EDGE\tqsIt\t-\t-\t-\tout.s7\nqs008\t#EDGE\tqsIt\t-\t-\t-\tout.s8\nqs009\t#EDGE\tqsIt\t-\t-\t-\tout.s9\nqs010\t#EDGE\tqsIt\t-\t-\t-\tout.s10\nqs011\t#EDGE\tqsIt\t-\t-\t-\tout.s11\nqs012\t#EDGE\tqsIt\t-\t-\t-\tout.s12\nqs013\t#EDGE\tqsIt\t-\t-\t-\tout.s13\nqs014\t#EDGE\tqsIt\t-\t-\t-\tout.s14\nqs015\t#EDGE\tqsIt\t-\t-\t-\tout.s15\nqs016\t#EDGE\tqsIt\t-\t-\t-\tout.s16\nqs017\t#EDGE\tqsIt\t-\t-\t-\tout.s17\nqs018\t#EDGE\tqsIt\t-\t-\t-\tout.s18\nqs019\t#EDGE\tqsIt\t-\t-\t-\tout.s19\nqs020\t#EDGE\tqsIt\t-\t-\t-\tout.s20\nqs021\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs022\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs023\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs024\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs025\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs026\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs027\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs028\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs029\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs030\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs031\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs032\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs033\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs034\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs035\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs036\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs037\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs038\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs039\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs040\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs041\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs042\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs043\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs044\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs045\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs046\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs047\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs048\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs049\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs050\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs051\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs052\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs053\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs054\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs055\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs056\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs057\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs058\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs059\t#EDGE\tqsIt\t-\t-\t-\tout.a\n",
-     "delta": "# ams-windows/3\t{\"config\":\"default\",\"inputs\":\"fp-20\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\n+\tqs020\t#EDGE\tqsIt\t-\t-\t-\tout.s20\n"
+     "whole": "# ams-windows/4\t{\"config\":\"default\",\"inputs\":\"fp-20\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\ninput\tleft\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome\nqs000\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs001\t#EDGE\tqsIt\t-\t-\t-\tout.s1\nqs002\t#EDGE\tqsIt\t-\t-\t-\tout.s2\nqs003\t#EDGE\tqsIt\t-\t-\t-\tout.s3\nqs004\t#EDGE\tqsIt\t-\t-\t-\tout.s4\nqs005\t#EDGE\tqsIt\t-\t-\t-\tout.s5\nqs006\t#EDGE\tqsIt\t-\t-\t-\tout.s6\nqs007\t#EDGE\tqsIt\t-\t-\t-\tout.s7\nqs008\t#EDGE\tqsIt\t-\t-\t-\tout.s8\nqs009\t#EDGE\tqsIt\t-\t-\t-\tout.s9\nqs010\t#EDGE\tqsIt\t-\t-\t-\tout.s10\nqs011\t#EDGE\tqsIt\t-\t-\t-\tout.s11\nqs012\t#EDGE\tqsIt\t-\t-\t-\tout.s12\nqs013\t#EDGE\tqsIt\t-\t-\t-\tout.s13\nqs014\t#EDGE\tqsIt\t-\t-\t-\tout.s14\nqs015\t#EDGE\tqsIt\t-\t-\t-\tout.s15\nqs016\t#EDGE\tqsIt\t-\t-\t-\tout.s16\nqs017\t#EDGE\tqsIt\t-\t-\t-\tout.s17\nqs018\t#EDGE\tqsIt\t-\t-\t-\tout.s18\nqs019\t#EDGE\tqsIt\t-\t-\t-\tout.s19\nqs020\t#EDGE\tqsIt\t-\t-\t-\tout.s20\nqs021\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs022\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs023\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs024\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs025\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs026\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs027\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs028\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs029\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs030\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs031\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs032\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs033\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs034\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs035\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs036\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs037\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs038\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs039\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs040\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs041\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs042\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs043\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs044\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs045\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs046\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs047\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs048\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs049\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs050\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs051\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs052\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs053\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs054\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs055\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs056\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs057\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs058\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs059\t#EDGE\tqsIt\t-\t-\t-\tout.a\n",
+     "delta": "# ams-windows/4\t{\"config\":\"default\",\"inputs\":\"fp-20\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\n+\tqs020\t#EDGE\tqsIt\t-\t-\t-\tout.s20\n"
     }
    ],
    "expect": {
@@ -2643,14 +2643,14 @@
      "default": []
     },
     "head_lines": {
-     "default": "# ams-windows/3\t{\"config\":\"default\",\"inputs\":\"fp-20\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\n"
+     "default": "# ams-windows/4\t{\"config\":\"default\",\"inputs\":\"fp-20\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\n"
     },
     "files": {
      "windows-default.head.json.gz": {
       "kind": "gzip",
       "header": "1f8b08000000000004ff",
       "size": 122,
-      "sha256": "666590e79bebfdb4fbe04112c9e8c03a646631ace6b320f3151d139bff183aa7"
+      "sha256": "84104ac6bb35f19d0701707696612115a40b82a70b3af3df5ddf8e6b1aad1f6d"
      },
      "windows-default.tsv.gz.0.1.delta": {
       "kind": "gzip",
@@ -2776,7 +2776,7 @@
       "kind": "gzip",
       "header": "1f8b08000000000004ff",
       "size": 1924,
-      "sha256": "cb7b1490369da0935a58eb9d5f604f9da1ecf85970c3020972525bf33a27c07b"
+      "sha256": "ef7568faec325712e5fb4c953cbd9b67f358c90a7894db170741bd550ec139f6"
      },
      "windows-default.tsv.gz.head": {
       "kind": "head",
@@ -2823,8 +2823,8 @@
      "config": "default",
      "inputs": "fp-21",
      "digest": "0c8e26a58dfcd8388c860cee450b49441e69865f14b5bee45ce3efefea27f1c3",
-     "whole": "# ams-windows/3\t{\"config\":\"default\",\"inputs\":\"fp-21\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\ninput\tleft\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome\nqs000\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs001\t#EDGE\tqsIt\t-\t-\t-\tout.s1\nqs002\t#EDGE\tqsIt\t-\t-\t-\tout.s2\nqs003\t#EDGE\tqsIt\t-\t-\t-\tout.s3\nqs004\t#EDGE\tqsIt\t-\t-\t-\tout.s4\nqs005\t#EDGE\tqsIt\t-\t-\t-\tout.s5\nqs006\t#EDGE\tqsIt\t-\t-\t-\tout.s6\nqs007\t#EDGE\tqsIt\t-\t-\t-\tout.s7\nqs008\t#EDGE\tqsIt\t-\t-\t-\tout.s8\nqs009\t#EDGE\tqsIt\t-\t-\t-\tout.s9\nqs010\t#EDGE\tqsIt\t-\t-\t-\tout.s10\nqs011\t#EDGE\tqsIt\t-\t-\t-\tout.s11\nqs012\t#EDGE\tqsIt\t-\t-\t-\tout.s12\nqs013\t#EDGE\tqsIt\t-\t-\t-\tout.s13\nqs014\t#EDGE\tqsIt\t-\t-\t-\tout.s14\nqs015\t#EDGE\tqsIt\t-\t-\t-\tout.s15\nqs016\t#EDGE\tqsIt\t-\t-\t-\tout.s16\nqs017\t#EDGE\tqsIt\t-\t-\t-\tout.s17\nqs018\t#EDGE\tqsIt\t-\t-\t-\tout.s18\nqs019\t#EDGE\tqsIt\t-\t-\t-\tout.s19\nqs020\t#EDGE\tqsIt\t-\t-\t-\tout.s20\nqs021\t#EDGE\tqsIt\t-\t-\t-\tout.s21\nqs022\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs023\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs024\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs025\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs026\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs027\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs028\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs029\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs030\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs031\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs032\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs033\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs034\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs035\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs036\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs037\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs038\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs039\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs040\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs041\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs042\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs043\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs044\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs045\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs046\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs047\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs048\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs049\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs050\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs051\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs052\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs053\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs054\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs055\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs056\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs057\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs058\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs059\t#EDGE\tqsIt\t-\t-\t-\tout.a\n",
-     "delta": "# ams-windows/3\t{\"config\":\"default\",\"inputs\":\"fp-21\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\n+\tqs021\t#EDGE\tqsIt\t-\t-\t-\tout.s21\n"
+     "whole": "# ams-windows/4\t{\"config\":\"default\",\"inputs\":\"fp-21\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\ninput\tleft\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome\nqs000\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs001\t#EDGE\tqsIt\t-\t-\t-\tout.s1\nqs002\t#EDGE\tqsIt\t-\t-\t-\tout.s2\nqs003\t#EDGE\tqsIt\t-\t-\t-\tout.s3\nqs004\t#EDGE\tqsIt\t-\t-\t-\tout.s4\nqs005\t#EDGE\tqsIt\t-\t-\t-\tout.s5\nqs006\t#EDGE\tqsIt\t-\t-\t-\tout.s6\nqs007\t#EDGE\tqsIt\t-\t-\t-\tout.s7\nqs008\t#EDGE\tqsIt\t-\t-\t-\tout.s8\nqs009\t#EDGE\tqsIt\t-\t-\t-\tout.s9\nqs010\t#EDGE\tqsIt\t-\t-\t-\tout.s10\nqs011\t#EDGE\tqsIt\t-\t-\t-\tout.s11\nqs012\t#EDGE\tqsIt\t-\t-\t-\tout.s12\nqs013\t#EDGE\tqsIt\t-\t-\t-\tout.s13\nqs014\t#EDGE\tqsIt\t-\t-\t-\tout.s14\nqs015\t#EDGE\tqsIt\t-\t-\t-\tout.s15\nqs016\t#EDGE\tqsIt\t-\t-\t-\tout.s16\nqs017\t#EDGE\tqsIt\t-\t-\t-\tout.s17\nqs018\t#EDGE\tqsIt\t-\t-\t-\tout.s18\nqs019\t#EDGE\tqsIt\t-\t-\t-\tout.s19\nqs020\t#EDGE\tqsIt\t-\t-\t-\tout.s20\nqs021\t#EDGE\tqsIt\t-\t-\t-\tout.s21\nqs022\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs023\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs024\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs025\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs026\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs027\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs028\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs029\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs030\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs031\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs032\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs033\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs034\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs035\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs036\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs037\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs038\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs039\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs040\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs041\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs042\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs043\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs044\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs045\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs046\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs047\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs048\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs049\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs050\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs051\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs052\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs053\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs054\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs055\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs056\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs057\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs058\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs059\t#EDGE\tqsIt\t-\t-\t-\tout.a\n",
+     "delta": "# ams-windows/4\t{\"config\":\"default\",\"inputs\":\"fp-21\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\n+\tqs021\t#EDGE\tqsIt\t-\t-\t-\tout.s21\n"
     }
    ],
    "expect": {
@@ -2846,14 +2846,14 @@
      "default": []
     },
     "head_lines": {
-     "default": "# ams-windows/3\t{\"config\":\"default\",\"inputs\":\"fp-21\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\n"
+     "default": "# ams-windows/4\t{\"config\":\"default\",\"inputs\":\"fp-21\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\n"
     },
     "files": {
      "windows-default.head.json.gz": {
       "kind": "gzip",
       "header": "1f8b08000000000004ff",
       "size": 122,
-      "sha256": "686562fd11603cc14f58da4aeddb9734ff7bf5c2a633cb37b87c1dd0e1f1958c"
+      "sha256": "35443f13e49a58d0fac0e43899f84c378125f3290ee1dc11382ebf556cc6520e"
      },
      "windows-default.tsv.gz.0.1.delta": {
       "kind": "gzip",
@@ -2985,7 +2985,7 @@
       "kind": "gzip",
       "header": "1f8b08000000000004ff",
       "size": 1924,
-      "sha256": "cb7b1490369da0935a58eb9d5f604f9da1ecf85970c3020972525bf33a27c07b"
+      "sha256": "ef7568faec325712e5fb4c953cbd9b67f358c90a7894db170741bd550ec139f6"
      },
      "windows-default.tsv.gz.head": {
       "kind": "head",
@@ -3032,8 +3032,8 @@
      "config": "default",
      "inputs": "fp-fold",
      "digest": "8e92ca2539543292c5e74758cb08d5ca1e2014d99e7f0982a1aeba51d9213431",
-     "whole": "# ams-windows/3\t{\"config\":\"default\",\"inputs\":\"fp-fold\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\ninput\tleft\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome\nqs000\t#EDGE\tqsIt\t-\t-\t-\tout.folded\nqs001\t#EDGE\tqsIt\t-\t-\t-\tout.s1\nqs002\t#EDGE\tqsIt\t-\t-\t-\tout.s2\nqs003\t#EDGE\tqsIt\t-\t-\t-\tout.s3\nqs004\t#EDGE\tqsIt\t-\t-\t-\tout.s4\nqs005\t#EDGE\tqsIt\t-\t-\t-\tout.s5\nqs006\t#EDGE\tqsIt\t-\t-\t-\tout.s6\nqs007\t#EDGE\tqsIt\t-\t-\t-\tout.s7\nqs008\t#EDGE\tqsIt\t-\t-\t-\tout.s8\nqs009\t#EDGE\tqsIt\t-\t-\t-\tout.s9\nqs010\t#EDGE\tqsIt\t-\t-\t-\tout.s10\nqs011\t#EDGE\tqsIt\t-\t-\t-\tout.s11\nqs012\t#EDGE\tqsIt\t-\t-\t-\tout.s12\nqs013\t#EDGE\tqsIt\t-\t-\t-\tout.s13\nqs014\t#EDGE\tqsIt\t-\t-\t-\tout.s14\nqs015\t#EDGE\tqsIt\t-\t-\t-\tout.s15\nqs016\t#EDGE\tqsIt\t-\t-\t-\tout.s16\nqs017\t#EDGE\tqsIt\t-\t-\t-\tout.s17\nqs018\t#EDGE\tqsIt\t-\t-\t-\tout.s18\nqs019\t#EDGE\tqsIt\t-\t-\t-\tout.s19\nqs020\t#EDGE\tqsIt\t-\t-\t-\tout.s20\nqs021\t#EDGE\tqsIt\t-\t-\t-\tout.s21\nqs022\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs023\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs024\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs025\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs026\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs027\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs028\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs029\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs030\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs031\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs032\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs033\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs034\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs035\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs036\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs037\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs038\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs039\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs040\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs041\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs042\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs043\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs044\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs045\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs046\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs047\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs048\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs049\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs050\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs051\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs052\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs053\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs054\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs055\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs056\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs057\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs058\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs059\t#EDGE\tqsIt\t-\t-\t-\tout.a\n",
-     "delta": "# ams-windows/3\t{\"config\":\"default\",\"inputs\":\"fp-fold\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\n+\tqs000\t#EDGE\tqsIt\t-\t-\t-\tout.folded\n"
+     "whole": "# ams-windows/4\t{\"config\":\"default\",\"inputs\":\"fp-fold\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\ninput\tleft\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome\nqs000\t#EDGE\tqsIt\t-\t-\t-\tout.folded\nqs001\t#EDGE\tqsIt\t-\t-\t-\tout.s1\nqs002\t#EDGE\tqsIt\t-\t-\t-\tout.s2\nqs003\t#EDGE\tqsIt\t-\t-\t-\tout.s3\nqs004\t#EDGE\tqsIt\t-\t-\t-\tout.s4\nqs005\t#EDGE\tqsIt\t-\t-\t-\tout.s5\nqs006\t#EDGE\tqsIt\t-\t-\t-\tout.s6\nqs007\t#EDGE\tqsIt\t-\t-\t-\tout.s7\nqs008\t#EDGE\tqsIt\t-\t-\t-\tout.s8\nqs009\t#EDGE\tqsIt\t-\t-\t-\tout.s9\nqs010\t#EDGE\tqsIt\t-\t-\t-\tout.s10\nqs011\t#EDGE\tqsIt\t-\t-\t-\tout.s11\nqs012\t#EDGE\tqsIt\t-\t-\t-\tout.s12\nqs013\t#EDGE\tqsIt\t-\t-\t-\tout.s13\nqs014\t#EDGE\tqsIt\t-\t-\t-\tout.s14\nqs015\t#EDGE\tqsIt\t-\t-\t-\tout.s15\nqs016\t#EDGE\tqsIt\t-\t-\t-\tout.s16\nqs017\t#EDGE\tqsIt\t-\t-\t-\tout.s17\nqs018\t#EDGE\tqsIt\t-\t-\t-\tout.s18\nqs019\t#EDGE\tqsIt\t-\t-\t-\tout.s19\nqs020\t#EDGE\tqsIt\t-\t-\t-\tout.s20\nqs021\t#EDGE\tqsIt\t-\t-\t-\tout.s21\nqs022\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs023\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs024\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs025\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs026\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs027\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs028\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs029\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs030\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs031\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs032\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs033\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs034\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs035\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs036\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs037\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs038\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs039\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs040\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs041\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs042\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs043\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs044\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs045\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs046\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs047\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs048\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs049\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs050\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs051\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs052\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs053\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs054\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs055\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs056\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs057\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs058\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs059\t#EDGE\tqsIt\t-\t-\t-\tout.a\n",
+     "delta": "# ams-windows/4\t{\"config\":\"default\",\"inputs\":\"fp-fold\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\n+\tqs000\t#EDGE\tqsIt\t-\t-\t-\tout.folded\n"
     }
    ],
    "expect": {
@@ -3078,20 +3078,20 @@
      ]
     },
     "head_lines": {
-     "default": "# ams-windows/3\t{\"config\":\"default\",\"inputs\":\"fp-fold\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\n"
+     "default": "# ams-windows/4\t{\"config\":\"default\",\"inputs\":\"fp-fold\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 60 rows\"}\n"
     },
     "files": {
      "windows-default.head.json.gz": {
       "kind": "gzip",
       "header": "1f8b08000000000004ff",
       "size": 124,
-      "sha256": "f55863ca868c7b7e2f791a563281a9baae068f74cd5bf6faf974fb0ee2acb9b3"
+      "sha256": "3497da6d51c6aaf47ba584d9cc73a0e7dedf96cdd9c49cdae049b0325bbe254a"
      },
      "windows-default.tsv.gz.1.base": {
       "kind": "gzip",
       "header": "1f8b08000000000004ff",
       "size": 1965,
-      "sha256": "01a657fd042ab0b6e76d20e4bded00bf8659d11706914b3014acb58eb9dd3b88"
+      "sha256": "fd35948057da10414093709e4a599972254266982ba9b390cf48af4a8a331559"
      },
      "windows-default.tsv.gz.head": {
       "kind": "head",

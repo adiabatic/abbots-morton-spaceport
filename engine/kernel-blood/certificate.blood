@@ -341,16 +341,12 @@ priv fn rule_words(table: RuleTable, at: u64) -> (str, str) {
     (record_of(table.rules[at]), "${table.labels.rule_text(table.rules[at].input)} -> ${table.labels.rule_text(table.rules[at].outcome)}")
 }
 
-/// One certificate for each rule, in rule order: a text in rune names and boundary glyphs. `first_rows` are the rows each rule matches first, the shortest chains first. A rule none of them serves means that the enumeration listed a window it should not have, or that the search here fell short, and the error says which. A rule only imported rows reach has its certificate from `guard`'s.
-pub fn certify(index: Index, mut o: Options, g: Grain, chains: Chains, table: RuleTable, first_rows: [Vec<u64>], guards: Guards) -> Vec<Vec<str>> fails { SettleError } {
+/// One certificate for each rule, in rule order: a text in rune names and boundary glyphs. `first_rows` are the rows each rule matches first, the shortest chains first, some for every rule. A rule none of them serves means that the enumeration listed a window it should not have, or that the search here fell short, and the error says which.
+pub fn certify(index: Index, mut o: Options, g: Grain, chains: Chains, table: RuleTable, first_rows: [Vec<u64>]) -> Vec<Vec<str>> fails { SettleError } {
     let t = Texts.new(index, table.labels)
     let by = table.by_input()
     let out: Vec<Vec<str>> = Vec.with_capacity(table.rules.len())
     for rule in 0..table.rules.len() {
-        if first_rows[rule].is_empty() {
-            out.push(guards.certificate(index, mut o, t, table, by, rule)?)
-            continue
-        }
         let found: Option<Vec<Token>> = .None
         let spelled = false
         let unreached: Option<u32> = .None
@@ -438,51 +434,4 @@ priv fn unreached_rows(g: Grain, table: RuleTable, rule: u64, row: u32, count: u
     }
     let words = rule_words(table, rule)
     .Some("rule $rule (${words.1}) first-matches $count replayed row(s) and none of them lies on a row chain from a start row; the first, (${std.text.join(texts, ", ")}), $finding")
-}
-
-/// What the certificates of the rules that only imported rows reach are written from: the imported rows, the ones each rule matches first, and how the build's configurations spell their letters.
-pub struct Guards {
-    pub imports: Vec<ImportedRow>,
-    pub first: Vec<Vec<u32>>,
-    pub spellings: Spellings,
-    pub receiver: u64,
-}
-
-/// The first token of a guard rule's certificate. The second names the configuration it settles under, and the rest are its text. The rule exists only because that configuration has the window.
-pub const GUARD_MARKER: str = "#guard"
-
-/// A guard rule's certificate, from the imported rows it matches first: a row's text in the configuration it is live in, completed as an own row's is, when the window there, spelled as the receiver spells it, is the rule's to answer.
-priv fn Guards.certificate(guards: Guards, index: Index, mut o: Options, t: Texts, table: RuleTable, by: RulesByInput, rule: u64) -> Vec<str> fails { SettleError } {
-    let spelled = false
-    for at in guards.first[rule] {
-        let row: view ImportedRow = guards.imports[at.to_u64()]
-        let .Some(chain) = row.chain else { continue }
-        spelled = true
-        let source = row.source.to_u64()
-        let completed: Vec<Vec<Token>> = []
-        t.complete(index, mut o, chain.0, COMPLETION_DEPTH, mut completed)?
-        for tokens in completed {
-            let key: Vec<u32> = []
-            // The receiver's own spelling of the input and the left, there and back.
-            for label in [row.key.input, row.key.left] {
-                let there = guards.spellings.translate(guards.receiver, source, table.labels.text(label).to_owned())
-                key.push(table.labels.find_rule(guards.spellings.translate(source, guards.receiver, there)))
-            }
-            for token in window_tokens(tokens, chain.1) { key.push(table.labels.find_rule(guards.spellings.translate(source, guards.receiver, token_label(index, token)))) }
-            while key.len() < KEY_SLOTS { key.push(table.labels.find_rule(NA_LABEL)) }
-            if table.first_match(by, key) == .Some(rule) {
-                let out: Vec<str> = [GUARD_MARKER.clone(), guards.spellings.tokens[source].clone()]
-                for text in spelled_tokens(index, tokens) { out.push(text.clone()) }
-                return out
-            }
-        }
-    }
-    let row: view ImportedRow = guards.imports[guards.first[rule][0].to_u64()]
-    let words = rule_words(table, rule)
-    let example = window_text(table.labels.spelled(row.key.list()))
-    let config = guards.spellings.tokens[row.source.to_u64()].clone()
-    if !spelled {
-        fail plain_error("${words.0}: the build could not write a text that shows the rule ${words.1} firing under $config, where it found no letters to lead up to a window of the rule, for example $example. The rule and its record may be right: this is a limit of the search for a certificate (guard rule $rule)")
-    }
-    fail plain_error("${words.0}: the rule ${words.1} is in the table for ${guards.first[rule].len()} window(s) of other configurations, and no text holds any of them there, for example $example under $config (guard rule $rule)")
 }

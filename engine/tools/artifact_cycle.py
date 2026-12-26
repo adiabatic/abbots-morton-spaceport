@@ -20,7 +20,7 @@ gate:js depends on no build artifact, so it starts at t=0 in a small thread pool
 
 While a gated pass's build lane runs (run_build, then the corpus build, then the land), the cycle splits the usable cores between that lane and the gate lane (`cores.split_cores`, which gives the build lane the odd core), and gate:make-test's pool takes the gate lane's share (`make_test_pool_width`). gate:make-test starts once the build gate has passed, so the build lane beside it holds the corpus build, one Python process and the one sweep binary process it runs, which diffs the tables, scans the candidates and writes the corpus, and then the land, and gate:conform's sweep and gate:engine-contracts' pool take the cores the build's one booked core and gate:make-test's pool leave (`_contracts_pool_terms`), beside which the build scans at one thread (`corpus_scan_threads`). A pass that runs neither run_build nor the corpus build gives gate:make-test's pool every core, and when it runs that gate it runs the heavy gates one at a time under either policy (`gates_queue`).
 
-`--pool-policy` sets how the heavy gate pools share the machine. Under the default overlap policy, gate:conform and gate:engine-contracts start as soon as the build gate passes and run beside gate:make-test's pool, each other, and the build lane. Under the queue policy the gates run make-test, then conform, then engine-contracts, so only one heavy gate pool runs at a time, and the build steps run beside whichever one it is. A pass that runs gate:make-test and neither run_build nor the corpus build queues them so under either policy (`gates_queue`). Each pool's width comes from its own function: the conformance sweep (`conform_job_budget`) runs its units (each settlement configuration once per final symbol, and the ss10 overlay, each cosmetic configuration and, while `conform.COMBINED_CONFIGS_SWEPT` is on, each combination of stylistic sets whole) one process each, as many at once as the cores the corpus build leaves and never fewer than the acceptance configurations; and the corpus build is one Python process and the sweep binary's process it runs, which the sweep's and the suite's core counts book at one core, the binary's scan running at one thread beside them (`corpus_scan_threads`). Under the overlap policy, on a pass that runs gate:make-test beside the build lane, the conformance sweep's width and the engine suite's also subtract that gate's pool, which holds the gate lane, so the suite and the sweep share the build lane's share less the corpus build's process, the sweep floored at one process per acceptance configuration. When the gates queue, neither subtracts gate:make-test's pool, which has finished by the time they start. Neither of those two widths subtracts the other's pool. `--dry-run` prints every width with its reason.
+`--pool-policy` sets how the heavy gate pools share the machine. Under the default overlap policy, gate:conform and gate:engine-contracts start as soon as the build gate passes and run beside gate:make-test's pool, each other, and the build lane. Under the queue policy the gates run make-test, then conform, then engine-contracts, so only one heavy gate pool runs at a time, and the build steps run beside whichever one it is. A pass that runs gate:make-test and neither run_build nor the corpus build queues them so under either policy (`gates_queue`). Each pool's width comes from its own function: the conformance sweep (`conform_job_budget`) runs its units (each settlement configuration once per final symbol, and the ss10 overlay, each cosmetic configuration and each combination of stylistic sets whole) one process each, as many at once as the cores the corpus build leaves and never fewer than the acceptance configurations; and the corpus build is one Python process and the sweep binary's process it runs, which the sweep's and the suite's core counts book at one core, the binary's scan running at one thread beside them (`corpus_scan_threads`). Under the overlap policy, on a pass that runs gate:make-test beside the build lane, the conformance sweep's width and the engine suite's also subtract that gate's pool, which holds the gate lane, so the suite and the sweep share the build lane's share less the corpus build's process, the sweep floored at one process per acceptance configuration. When the gates queue, neither subtracts gate:make-test's pool, which has finished by the time they start. Neither of those two widths subtracts the other's pool. `--dry-run` prints every width with its reason.
 
 The overlap policy is the default because of whole-pass timings of `--fresh` passes under both policies on the 18-core 48 GiB machine, which bare `make cycle-timings` on that machine lists step by step. Those passes ran gate:make-test from t=0, beside run_build, and it finished before run_build did, so under either policy the conformance sweep and the engine suite started beside the corpus build and finished before the build lane, and the build lane ended the pass. gate:make-test starts after the build gate, beside the corpus build and the other two heavy gates, so those timings predate the schedule they argue for, and the comparison is due again. The overlap policy's pass is no slower than the queue policy's, so the timings give no reason to switch. Timed by hand there with no corpus build or gate:make-test running, a narrowed conformance sweep and the full-width engine suite also finished sooner side by side than one after the other (issue #468 records the runs). Under the overlap policy the sweep and the suite subtract gate:make-test's pool even so, because the plan cannot tell whether it will be running when they start, which leaves the suite one worker; that time is off the critical path on those passes. The signal to time both policies again is an overlap-policy pass with gate:make-test's pool at the gate lane's share (its run line's `plan.make_test_workers`) that a `gate:` step ends. `make cycle-timings ARGS='--critical-path'` counts the passes each step ends, but its row for a pass shape also counts passes run at other gate:make-test widths, so such a pass shows there as growth in a `gate:` step's count.
 
@@ -583,22 +583,14 @@ def moved_inputs_note(record: dict | None, current: dict[str, str], limit: int =
 
 
 def table_head_names() -> list[str]:
-    """The windows head and head file of every table a build makes (`table.windows_head_path`, `table.windows_head_file`), the settlement configurations' and `every-set`'s where a build makes it (`every_set.tables`), which `build_artifacts_present` requires beside `BUILD_ARTIFACT_NAMES`, so a table whose head is missing reads as a missing build."""
-    from engine.pipeline import conform, every_set
+    """The windows head and head file of the table a build makes (`table.windows_head_path`, `table.windows_head_file`), which `build_artifacts_present` requires beside `BUILD_ARTIFACT_NAMES`, so a table whose head is missing reads as a missing build."""
     from engine.pipeline import table as table_module
 
-    return [
-        path.name
-        for name in every_set.tables(conform.SETTLEMENT_CONFIGS)
-        for path in (
-            table_module.windows_head_path(Path(), name),
-            table_module.windows_head_file(Path(), name),
-        )
-    ]
+    return [table_module.windows_head_path(Path()).name, table_module.windows_head_file(Path()).name]
 
 
 def build_artifacts_present(root: Path = ROOT) -> bool:
-    """Return whether engine/out/build still holds everything a skipped run_build must leave: the two gate summaries the skip re-evaluates the gate from, the artifacts the corpus build reads, the kern assignment gate:conform checks the font against (`kern-classes.json`), the review app's kern inventory (`kern-inventory.json`, without which a build directory is rebuilt rather than skipped), the behavior classes the sweeps' keys are computed from (`behavior_classes.json`, which a build and a `--kern-only` pass write, and without which gate:conform would run on every pass and record no green), and every settlement configuration's windows head and head file (`table_head_names`). It is the plain skip's predicate only. manual_pins_summary.json and the Stage A record are files a gates-only rerun writes without reading, so it is planned on what it reads instead (`gates_only_base_present`). A build and a gates-only pass each delete the Stage A record immediately before their first write here and write it back only once their gates pass, so after one that wrote here and then stopped or failed this is False and the plain skip is refused; the pass then reruns the gates or rebuilds, as `gates_only_rerun` decides."""
+    """Return whether engine/out/build still holds everything a skipped run_build must leave: the two gate summaries the skip re-evaluates the gate from, the artifacts the corpus build reads, the kern assignment gate:conform checks the font against (`kern-classes.json`), the review app's kern inventory (`kern-inventory.json`, without which a build directory is rebuilt rather than skipped), the behavior classes the sweeps' keys are computed from (`behavior_classes.json`, which a build and a `--kern-only` pass write, and without which gate:conform would run on every pass and record no green), and the table's windows head and head file (`table_head_names`). It is the plain skip's predicate only. manual_pins_summary.json and the Stage A record are files a gates-only rerun writes without reading, so it is planned on what it reads instead (`gates_only_base_present`). A build and a gates-only pass each delete the Stage A record immediately before their first write here and write it back only once their gates pass, so after one that wrote here and then stopped or failed this is False and the plain skip is refused; the pass then reruns the gates or rebuilds, as `gates_only_rerun` decides."""
     build_out = root / "engine" / "out" / "build"
     names = [
         *(path.name for path in cycle_paths.BUILD_SUMMARY_FILES.values()),
@@ -720,11 +712,10 @@ def record_deep_replay_green(
     structure: str | None,
     carry: Collection[str] = (),
     path: Path | None = None,
-    imports: str | None = None,
 ) -> int:
-    """Write the deep replay's green record (`engine.tools.deep_replay`) and return the maximum length it records. The record holds every rune's prose-insensitive digest as a walk covered it (under `files`, so `moved_inputs_note` can name what changed since), one maximum length for all of them, the structure stamp (`structure`, `deep_replay_structure_stamp`), the walked tables' imported windows (`imports`, `tables_imports_digest`), and a fingerprint over the rune lines so `read_green_record` reads it like every other record. A rune the record does not have counts as changed.
+    """Write the deep replay's green record (`engine.tools.deep_replay`) and return the maximum length it records. The record holds every rune's prose-insensitive digest as a walk covered it (under `files`, so `moved_inputs_note` can name what changed since), one maximum length for all of them, the structure stamp (`structure`, `deep_replay_structure_stamp`), and a fingerprint over the rune lines so `read_green_record` reads it like every other record. A rune the record does not have counts as changed.
 
-    `walked` holds the runes whose texts this walk settled at `max_length`, at the digests the walk read. `carry` names runes the walk did not cover whose claims in the record on disk the new record keeps, at the record's digests. A walked rune's depth is `max_length`, raised to the recorded maximum length when its digest matches the record's; a carried rune's depth is the recorded maximum length. The record stores the least depth over its runes, so it never claims a depth some rune lacks (a length-6 family walk beside runes walked only to 5 records 5), and never drops a depth every rune still has (a length-5 walk or deep sweep over runes the record holds at 6 records 6). The structure stamp and the imported windows are the record's identity beside the rune digests, so a record under another structure stamp or other imported windows carries no claim and lends no depth: a change to the kernel, the cross-rune structure or the capability features can change any text's answer, and the imported windows can reshape a configuration's rules for texts that name no edited rune. Nothing is carried from a record without a maximum length or a digest map.
+    `walked` holds the runes whose texts this walk settled at `max_length`, at the digests the walk read. `carry` names runes the walk did not cover whose claims in the record on disk the new record keeps, at the record's digests. A walked rune's depth is `max_length`, raised to the recorded maximum length when its digest matches the record's; a carried rune's depth is the recorded maximum length. The record stores the least depth over its runes, so it never claims a depth some rune lacks (a length-6 family walk beside runes walked only to 5 records 5), and never drops a depth every rune still has (a length-5 walk or deep sweep over runes the record holds at 6 records 6). The structure stamp is the record's identity beside the rune digests, so a record under another structure stamp carries no claim and lends no depth: a change to the kernel, the cross-rune structure or the capability features can change any text's answer. Nothing is carried from a record without a maximum length or a digest map.
     """
     path = path if path is not None else cycle_paths.DEEP_REPLAY_GREEN
     existing = read_green_record(path)
@@ -732,7 +723,7 @@ def record_deep_replay_green(
     prior = existing.get("files") if existing is not None else None
     if not isinstance(recorded, int) or not isinstance(prior, dict):
         recorded, prior = max_length, {}
-    if existing is None or existing.get("imports") != imports or existing.get("structure") != structure:
+    if existing is None or existing.get("structure") != structure:
         prior = {}
     carried = {name: prior[name] for name in carry if name in prior and name not in walked}
     depths = [recorded] if carried else []
@@ -749,30 +740,14 @@ def record_deep_replay_green(
             "fingerprint": _digest_lines(lines),
             "max_length": depth,
             "structure": structure,
-            "imports": imports,
             "files": runes,
         },
     )
     return depth
 
 
-def tables_imports_digest(root: Path | None = None) -> str | None:
-    """Return `run_build.imports_digest` over the table heads a tree's build left under `engine/out/build`, the windows each configuration's table imported from the others (`engine/kernel-blood/crossconfig.blood`), or None when some settlement configuration's head or head file is missing, unreadable or not what its head records (`table.read_windows_head`). The deep replay's record stores it, and a walk whose tables import other windows covers every text (`record_deep_replay_green`). Only the head files are read. The root defaults at call time, as in `deep_replay_green_path`."""
-    from engine.pipeline import conform, run_build
-    from engine.pipeline import table as table_module
-
-    out_dir = Path(ROOT if root is None else root) / "engine" / "out" / "build"
-    tables = {}
-    for config in conform.SETTLEMENT_CONFIGS:
-        try:
-            _stamp, tables[config] = table_module.read_windows_head(out_dir, config)
-        except OSError, ValueError:
-            return None
-    return run_build.imports_digest(tables)
-
-
 def deep_replay_structure_stamp(root: Path | None = None, spec: ResolvedSpec | None = None) -> str:
-    """Return the deep replay record's structure stamp: the hash of the kernel package's sources and the workspace's files (`blood_build.key_lines`, which drops the sources' whole-line comments but hashes the manifests and the lock as raw bytes, so a comment-only manifest edit moves the stamp), the cross-rune structure (`spec_load.spec_structure_digest`) and the capability features (`spec_load.capability_features`). `spec` is loaded from the tree at `root` when not given, and the root defaults at call time, as in `deep_replay_green_path`. It leaves out the build-side Python and the non-rune data files, which `run_build.locality_lines` hashes for the build's own replay, so an edit there leaves the deep replay current unless it moves a rune digest, the tables' imported windows or something this stamp hashes. A record under another stamp carries no claim (`record_deep_replay_green`), so `deep_replay_status` reports it due and a walk without `--families` covers every text."""
+    """Return the deep replay record's structure stamp: the hash of the kernel package's sources and the workspace's files (`blood_build.key_lines`, which drops the sources' whole-line comments but hashes the manifests and the lock as raw bytes, so a comment-only manifest edit moves the stamp), the cross-rune structure (`spec_load.spec_structure_digest`) and the capability features (`spec_load.capability_features`). `spec` is loaded from the tree at `root` when not given, and the root defaults at call time, as in `deep_replay_green_path`. It leaves out the build-side Python and the non-rune data files, which `run_build.locality_lines` hashes for the build's own replay, so an edit there leaves the deep replay current unless it moves a rune digest or something this stamp hashes. A record under another stamp carries no claim (`record_deep_replay_green`), so `deep_replay_status` reports it due and a walk without `--families` covers every text."""
     from engine.pipeline import kernel_exec, spec_load
 
     root = Path(ROOT if root is None else root)
@@ -803,9 +778,9 @@ def deep_replay_moved(record: dict | None, runes: dict[str, str]) -> list[str]:
     return sorted(name for name, digest in runes.items() if recorded.get(name) != digest)
 
 
-def deep_replay_green_path(root: Path | None = None, *, shipped: bool = False) -> Path:
-    """Return where a tree keeps the deep replay's record of the settlement configurations' own tables, or with `shipped` its record of the table `every-set`, which a build that ships it has (`every_set.asked`): `cycle_paths.DEEP_REPLAY_GREEN` or `cycle_paths.DEEP_REPLAY_EVERY_SET_GREEN` for the live repo, and the same relative place under any other root, so a status for an invented tree never opens the live record. The root defaults at call time, so a test that re-roots the module re-roots this too."""
-    live = cycle_paths.DEEP_REPLAY_EVERY_SET_GREEN if shipped else cycle_paths.DEEP_REPLAY_GREEN
+def deep_replay_green_path(root: Path | None = None) -> Path:
+    """Return where a tree keeps the deep replay's record: `cycle_paths.DEEP_REPLAY_GREEN` for the live repo, and the same relative place under any other root, so a status for an invented tree never opens the live record. The root defaults at call time, so a test that re-roots the module re-roots this too."""
+    live = cycle_paths.DEEP_REPLAY_GREEN
     if root is None or Path(root).resolve() == ROOT.resolve():
         return live
     return Path(root) / "engine" / "out" / live.name
@@ -821,47 +796,21 @@ def _deep_replay_command(max_length: int) -> str:
 def deep_replay_status(
     root: Path | None = None, max_length: int = DEEP_REPLAY_MAX_LENGTH_DEFAULT
 ) -> tuple[str, str]:
-    """Return whether the deep replay is current for the runes and tables on disk, as (status, note) for the cycle's one-line report beside the deep sweep's. Where a build ships the table `every-set` (`every_set.asked`), the deep replay holds two records, one of the settlement configurations' own tables and one of that table (`deep_replay_green_path`), and it is current only when both are; when they answer differently, the note says each one's. `current` means the record has every rune at its current digest, was walked over the tables' current imported windows (`tables_imports_digest`) under the current structure stamp (`deep_replay_structure_stamp`), and reached this depth or deeper. `due` names what moved since the recorded walk: the imported windows, what the structure stamp hashes, the runes whose content changed, or the shallower depth it reached, and the `make replay-deep` that clears it at this depth. That is the bare walk at this depth, which walks every text when the imported windows or the structure stamp moved, since the record then carries no claim, or when the record is shallower than it, since a walk over the moved runes alone carries the rest at the depth the record holds (`record_deep_replay_green`). `never-run` means there is no record `read_green_record` can read, and names the same bare walk at this depth, which walks every text because there is no last walk to cut a delta against. This only reports: the deep replay is never a cycle gate, for the cost `engine/tools/deep_replay.py` states."""
-    from engine.pipeline import conform, every_set, fingerprint
+    """Return whether the deep replay is current for the runes and table on disk, as (status, note) for the cycle's one-line report beside the deep sweep's, from its record (`deep_replay_green_path`). `current` means the record has every rune at its current digest, was walked under the current structure stamp (`deep_replay_structure_stamp`), and reached this depth or deeper. `due` names what moved since the recorded walk: what the structure stamp hashes, the runes whose content changed, or the shallower depth it reached, and the `make replay-deep` that clears it at this depth. That is the bare walk at this depth, which walks every text when the structure stamp moved, since the record then carries no claim, or when the record is shallower than it, since a walk over the moved runes alone carries the rest at the depth the record holds (`record_deep_replay_green`). `never-run` means there is no record `read_green_record` can read, and names the same bare walk at this depth, which walks every text because there is no last walk to cut a delta against. This only reports: the deep replay is never a cycle gate, for the cost `engine/tools/deep_replay.py` states."""
+    from engine.pipeline import fingerprint
 
     root = ROOT if root is None else root
-    own = read_green_record(deep_replay_green_path(root))
-    two = every_set.asked(conform.SETTLEMENT_CONFIGS)
-    shipped = read_green_record(deep_replay_green_path(root, shipped=True)) if two else None
-    if own is None and shipped is None:
-        return _deep_replay_record_status(None, {}, "", None, max_length)
-    held = (fingerprint.rune_digests(root), deep_replay_structure_stamp(root), tables_imports_digest(root))
-    status, note = _deep_replay_record_status(own, *held, max_length)
-    if not two:
-        return status, note
-    shipped_status, shipped_note = _deep_replay_record_status(shipped, *held, max_length)
-    if (shipped_status, shipped_note) == (status, note):
-        return status, note
-    return (
-        shipped_status if status == "current" else status,
-        f"the configurations' own tables: {note}; the table {every_set.TABLE}: {shipped_note}",
-    )
-
-
-def _deep_replay_record_status(
-    record: dict | None, runes: dict[str, str], structure: str, imports: str | None, max_length: int
-) -> tuple[str, str]:
-    """`deep_replay_status` of one record, held to the runes' digests, the structure stamp and the imported windows of the tree."""
+    record = read_green_record(deep_replay_green_path(root))
     if record is None:
         return (
             "never-run",
             f"no deep replay has been recorded; run {_deep_replay_command(max_length)}, which walks every text",
         )
-    moved = deep_replay_moved(record, runes)
+    moved = deep_replay_moved(record, fingerprint.rune_digests(root))
     recorded = recorded_max_length(record)
     shallow = not isinstance(recorded, int) or recorded < max_length
     command = _deep_replay_command(max_length)
-    if record.get("imports") != imports:
-        return (
-            "due",
-            f"the windows the tables import from one another moved since the last length-{recorded} walk, which can reshape rules for texts that name no edited rune; run {command}, which walks every text",
-        )
-    if record.get("structure") != structure:
+    if record.get("structure") != deep_replay_structure_stamp(root):
         return (
             "due",
             f"the kernel, the cross-rune structure or the capability features moved since the last length-{recorded} walk; run {command}, which walks every text",
@@ -1345,27 +1294,20 @@ def gates_queue(pool_policy: str, *, make_test_runs: bool = True, build_lane_run
     return pool_policy == "queue" or (make_test_runs and not build_lane_runs)
 
 
-def _wave_cap(ncores: int | None) -> int:
-    """Return the width cap that `kernel_threads_budget` and `replay_threads_budget` share: the smaller of the configuration count and the usable cores, the same bounds the build's request applies (`table_build_exec.table_build_threads`, `run_build_exec.replay_threads`)."""
-    from engine.pipeline.conform import SETTLEMENT_CONFIGS
+def kernel_threads_budget(*, ncores: int | None = None) -> int:
+    """Return the table build's width for this cycle, the `--kernel-threads` the plan passes run_build: `kernel_exec.kernel_threads_default`, which `AMS_KERNEL_THREADS` states, capped at the usable cores, the bound the build's request applies (`table_build_exec.table_build_threads`), so the plan line, the argv and `cycle_summary.json`'s `plan.kernel_threads` show the width the build takes. `ncores` is a keyword so a test can compute the width for an invented machine."""
+    from engine.pipeline.kernel_exec import kernel_threads_default
     from engine.tools.cores import usable_cores
 
-    return min(len(SETTLEMENT_CONFIGS), ncores or usable_cores())
-
-
-def kernel_threads_budget(*, ncores: int | None = None) -> int:
-    """Return the table build's width for this cycle, the `--kernel-threads` the plan passes run_build: `kernel_exec.kernel_threads_default`, which `AMS_KERNEL_THREADS` states, capped at the configuration count and the usable cores (`_wave_cap`), so the plan line, the argv and `cycle_summary.json`'s `plan.kernel_threads` show the width the build takes. `ncores` is a keyword so a test can compute the width for an invented machine."""
-    from engine.pipeline.conform import SETTLEMENT_CONFIGS
-    from engine.pipeline.kernel_exec import kernel_threads_default
-
-    return max(1, min(kernel_threads_default(configs=len(SETTLEMENT_CONFIGS)), _wave_cap(ncores)))
+    return max(1, min(kernel_threads_default(), ncores or usable_cores()))
 
 
 def replay_threads_budget(*, ncores: int | None = None) -> int:
-    """Return the string replay's width for this cycle, the `--replay-threads` the plan passes run_build: `kernel_exec.replay_threads_default`, which `AMS_REPLAY_THREADS` states, capped as `kernel_threads_budget` is."""
+    """Return the string replay's width for this cycle, the `--replay-threads` the plan passes run_build: `kernel_exec.replay_threads_default`, which `AMS_REPLAY_THREADS` states, capped at the usable cores, as the build's request is (`run_build_exec.replay_threads`)."""
     from engine.pipeline.kernel_exec import replay_threads_default
+    from engine.tools.cores import usable_cores
 
-    return max(1, min(replay_threads_default(), _wave_cap(ncores)))
+    return max(1, min(replay_threads_default(), ncores or usable_cores()))
 
 
 def _contracts_pool_terms(
@@ -1716,9 +1658,11 @@ def build_plan(
     corpus_scan_reason = corpus_scan_derivation(**scan_terms) if corpus_scan else ""
     # gate:make-test starts once the build gate has passed (`_run_cycle`), so no pytest pool runs beside the table build or the string replay, and their widths subtract none.
     kernel_threads = kernel_threads_budget(ncores=ncores)
-    kernel_reason = "AMS_KERNEL_THREADS where set, else every configuration at once, or one at a time on a machine with less than 24 GB; capped at the configuration count and the cores"
+    kernel_reason = (
+        "AMS_KERNEL_THREADS where set, else the cores, the re-settle's workers; capped at the cores"
+    )
     replay_threads = replay_threads_budget(ncores=ncores)
-    replay_reason = "AMS_REPLAY_THREADS where set, else every configuration at once; capped at the configuration count and the cores"
+    replay_reason = "AMS_REPLAY_THREADS where set, else the cores; capped at the cores, and the replay itself at the combinations of the settlement sets"
     corpus_dir = review_out if review_out is not None else REVIEW_OUT
     do_retention = not keep_history and not first_run and review_out is None
     live_pass = review_out is None and not first_run

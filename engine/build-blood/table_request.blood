@@ -1,24 +1,22 @@
 // The two requests of `ams-build build-tables`, parsed and held to their form: a build's ([`parse_table_build`]) and a settle's ([`parse_table_settle`]). The requests of the table gates and of the ligature outgoing check are held to theirs by the same readers.
 //
-// Every object holds exactly its fields and none twice, but for `every_set`, which a request may leave out. Every count is an integer that is checked before it is used. What a request says twice must agree: the configurations, the structure stamp and the dump's digest. So no record is ever written under a key that describes another build.
+// Every object holds exactly its fields and none twice. Every count is an integer that is checked before it is used. What a request says twice must agree: the structure stamp and the dump's digest. So no record is ever written under a key that describes another build.
 namespace ams_build
 
-priv const BUILD_FORMAT: str = "ams-table-build-request/1"
-priv const SETTLE_FORMAT: str = "ams-table-settle-request/1"
+priv const BUILD_FORMAT: str = "ams-table-build-request/2"
+priv const SETTLE_FORMAT: str = "ams-table-settle-request/2"
 /// The format of the table-reuse record and of its key.
-pub const TABLE_REUSE_FORMAT: str = "ams-table-reuse/1"
+pub const TABLE_REUSE_FORMAT: str = "ams-table-reuse/2"
 /// The stamp the kernel is given for a build with none.
 pub const UNSTAMPED: str = "unstamped"
-/// The field a request may leave out: whether the table for every combination of the stylistic sets is built, checked or walked beside the configurations'.
-pub const EVERY_SET_FIELD: str = "every_set"
 
-priv const BUILD_FIELDS: [str; 13] = ["format", "kernel", "relink_lock", "spec", "directory", "claims", "configs", "settlement_configs", "inputs", "threads", "seconds", "record", "reuse"]
+priv const BUILD_FIELDS: [str; 11] = ["format", "kernel", "relink_lock", "spec", "directory", "claims", "inputs", "threads", "seconds", "record", "reuse"]
 priv const RECORD_FIELDS: [str; 4] = ["structure", "code", "width", "runes"]
 /// The lines of the table-reuse key.
-priv const KEY_LINES: [str; 6] = ["format", "spec", "binary", "structure", "driver", "configs"]
+priv const KEY_LINES: [str; 5] = ["format", "spec", "binary", "structure", "driver"]
 /// The most seconds a limit names, about four months.
 priv const MOST_SECONDS: f64 = 10000000.0
-/// The widest table build: far past the configurations any caller names, which cap the width.
+/// The widest table build or gate.
 pub const MOST_THREADS: u64 = 1024
 
 /// A name with its value: a line of a key, or a record's digest or file.
@@ -71,10 +69,6 @@ pub struct TableRequest {
     pub spec: str,
     pub directory: str,
     pub claims: str,
-    pub configs: Vec<str>,
-    pub settlement_configs: Vec<str>,
-    /// The tables the build makes, in the order their answers come: the configurations', and then the one for every combination of the sets where the request asks for it.
-    pub tables: Vec<str>,
     pub inputs: Option<str>,
     pub threads: u64,
     pub limits: RunLimits,
@@ -82,24 +76,12 @@ pub struct TableRequest {
     pub reuse: Option<ReuseKey>,
 }
 
-/// Whether the build makes the table for every combination of the sets.
-pub fn TableRequest.every_set(request: TableRequest) -> bool { request.tables.len() > request.configs.len() }
-
-/// Every table the directory may keep. A table file of any other is deleted.
-pub fn TableRequest.kept(request: TableRequest) -> Vec<str> { tables_of(request.settlement_configs, request.every_set()) }
-
-/// The tables of `configs`, and then the one for every combination of the sets where it is asked for.
-pub fn tables_of(configs: [str], every_set: bool) -> Vec<str> {
-    let tables = configs.to_vec()
-    if every_set { tables.push(ams_kernel.EVERY_SET.clone()) }
-    tables
-}
-
 /// The record a green run leaves, as a build hands it over to be settled.
 @derive(Eq)
 pub struct PendingRecord {
     pub lines: Vec<NamedText>,
-    pub digests: Vec<NamedText>,
+    /// The table digest.
+    pub digest: str,
     pub files: Vec<NamedText>,
 }
 
@@ -147,15 +129,6 @@ pub fn check_object(doc: ams_kernel.Json, node: u32, what: str, fields: [str], o
 /// Whether a list names a text.
 priv fn names_one(items: [str], text: str) -> bool {
     for item in items { if item == text { return true } }
-    false
-}
-
-/// Whether a request asks for the table for every combination of the sets: false where it leaves [`EVERY_SET_FIELD`] out.
-pub fn asks_every_set(doc: ams_kernel.Json) -> bool fails { BuildError } {
-    if doc.field(doc.root, EVERY_SET_FIELD) is .Some(node) {
-        if doc.kind(node) != .True && doc.kind(node) != .False { fail build_failure("$EVERY_SET_FIELD is not true or false") }
-        return doc.kind(node) == .True
-    }
     false
 }
 
@@ -250,7 +223,7 @@ pub fn asked_configs(doc: ams_kernel.Json, node: u32, what: str) -> Vec<str> fai
     let names: Vec<str> = []
     for at in 0..doc.len(node) {
         let name = asked_text(doc, doc.item(node, at), "an item of $what")?
-        if std.text.eq_ignore_ascii_case(name, ams_kernel.EVERY_SET) { fail build_failure("$what names $name, the table for every combination of the stylistic sets, which is no configuration: ask for it with $EVERY_SET_FIELD") }
+        if std.text.eq_ignore_ascii_case(name, ams_kernel.EVERY_SET) { fail build_failure("$what names $name, the table for every combination of the stylistic sets, which is no configuration") }
         if !is_config(name) { fail build_failure("$what names ${ams_kernel.debug_str(name)}, which is no configuration") }
         for held in names { if std.text.eq_ignore_ascii_case(held, name) { fail build_failure("$what names $name twice") } }
         names.push(move name)
@@ -302,12 +275,8 @@ priv fn asked_reuse(doc: ams_kernel.Json, node: u32) -> Option<ReuseKey> fails {
 
 /// Parses a build's request.
 pub fn parse_table_build(raw: [u8]) -> TableRequest fails { BuildError } {
-    let doc = request_document(raw, BUILD_FORMAT, BUILD_FIELDS, [EVERY_SET_FIELD])?
+    let doc = request_document(raw, BUILD_FORMAT, BUILD_FIELDS, [])?
     let top = doc.root
-    let configs = asked_configs(doc, ams_sweep.field_of(doc, top, "configs"), "configs")?
-    let settlement_configs = asked_configs(doc, ams_sweep.field_of(doc, top, "settlement_configs"), "settlement_configs")?
-    for config in configs { if !names_one(settlement_configs, config) { fail build_failure("configs names $config, which settlement_configs does not, so the next build would delete its tables") } }
-    let tables = tables_of(configs, asks_every_set(doc)?)
     let stamp = ams_sweep.field_of(doc, top, "inputs")
     let inputs: Option<str> = .None
     if doc.kind(stamp) != .Null { inputs = .Some(asked_word(doc, stamp, "inputs")?) }
@@ -322,16 +291,14 @@ pub fn parse_table_build(raw: [u8]) -> TableRequest fails { BuildError } {
         let structure: Option<str> = .None
         if record is .Some(held) { structure = .Some(held.structure.clone()) }
         let .Some(own) = structure else { fail build_failure("reuse is asked for by a build with no record") }
-        for pair in [("structure", own), ("configs", std.text.join(tables, ","))] {
-            let line = named_text(key.lines, pair.0)
-            if line != pair.1 { fail build_failure("reuse.lines.${pair.0} is ${ams_kernel.debug_str(line)}, where the request's own is ${ams_kernel.debug_str(pair.1)}") }
-        }
+        let line = named_text(key.lines, "structure")
+        if line != own { fail build_failure("reuse.lines.structure is ${ams_kernel.debug_str(line)}, where the request's own is ${ams_kernel.debug_str(own)}") }
     }
     let kernel = asked_kernel(doc, ams_sweep.field_of(doc, top, "kernel"))?
     let paths: Vec<str> = []
     for name in ["relink_lock", "spec", "directory", "claims"] { paths.push(asked_path(doc, ams_sweep.field_of(doc, top, name), name)?) }
     TableRequest {
-        kernel, relink_lock: paths[0].clone(), spec: paths[1].clone(), directory: paths[2].clone(), claims: paths[3].clone(), configs, settlement_configs, tables, inputs, threads, limits, record, reuse,
+        kernel, relink_lock: paths[0].clone(), spec: paths[1].clone(), directory: paths[2].clone(), claims: paths[3].clone(), inputs, threads, limits, record, reuse,
     }
 }
 
@@ -351,18 +318,11 @@ priv fn asked_digests(doc: ams_kernel.Json, node: u32, what: str) -> Vec<NamedTe
 pub fn parse_table_settle(raw: [u8]) -> SettleTables fails { BuildError } {
     let doc = request_document(raw, SETTLE_FORMAT, ["format", "directory", "lines", "pending"], [])?
     let held = ams_sweep.field_of(doc, doc.root, "pending")
-    check_object(doc, held, "pending", ["format", "lines", "digests", "files"], [])?
+    check_object(doc, held, "pending", ["format", "lines", "digest", "files"], [])?
     if !ams_sweep.is_the_text(doc, ams_sweep.field_of(doc, held, "format"), TABLE_REUSE_FORMAT) { fail build_failure("pending is not an $TABLE_REUSE_FORMAT record") }
     let lines = asked_key(doc, ams_sweep.field_of(doc, held, "lines"), "pending.lines")?
-    let digests = asked_digests(doc, ams_sweep.field_of(doc, held, "digests"), "pending.digests")?
+    let digest = asked_sha256(doc, ams_sweep.field_of(doc, held, "digest"), "pending.digest")?
     let files = asked_digests(doc, ams_sweep.field_of(doc, held, "files"), "pending.files")?
-    let configs: Vec<str> = []
-    for config in named_text(lines, "configs").split(",") { configs.push(config.clone()) }
-    let digested: Vec<str> = []
-    for digest in digests { digested.push(digest.name.clone()) }
-    let known = configs == digested
-    for config in configs { known = known && is_config(config) }
-    if !known { fail build_failure("pending.digests holds ${ams_kernel.debug_strs(digested)}, where pending.lines.configs names ${ams_kernel.debug_strs(configs)}") }
     let directory = asked_path(doc, ams_sweep.field_of(doc, doc.root, "directory"), "directory")?
-    SettleTables { directory, lines: asked_key(doc, ams_sweep.field_of(doc, doc.root, "lines"), "lines")?, pending: PendingRecord { lines, digests, files } }
+    SettleTables { directory, lines: asked_key(doc, ams_sweep.field_of(doc, doc.root, "lines"), "lines")?, pending: PendingRecord { lines, digest, files } }
 }

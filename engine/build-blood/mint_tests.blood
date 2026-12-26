@@ -46,8 +46,7 @@ test "a label past the most bytes a name may have is refused" {
     let bind = "ex-bind-cut"
     let long = c.cell("qsMay", "loop", "-", "-", [bind.clone(), bind.clone(), bind.clone(), bind.clone(), bind.clone()])
     let told = ""
-    let lists: Vec<Vec<ams_kernel.KernCell>> = [[long]]
-    mint_cells(c.index, mut c.pool, lists) catch { BuildError { message } => {
+    mint_cells(c.index, mut c.pool, [long]) catch { BuildError { message } => {
         told = message.clone()
         let none: Vec<ChainGlyph> = []
         none

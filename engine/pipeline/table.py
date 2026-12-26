@@ -2,7 +2,7 @@
 
 The kernel (`engine/kernel-blood`) builds both tables and nothing here folds. `engine/kernel-blood/enumerate.blood` enumerates the windows. `engine/kernel-blood/grain.blood`, `engine/kernel-blood/rulefold.blood` and `engine/kernel-blood/fold.blood` hold the prospect-divergence pass, the per-input rule fold, and the join fold, `engine/kernel-blood/artifacts.blood` gives the text of the settlement TSV and the join TSV, and `engine/kernel-blood/windows.blood` writes the windows payload. What reads its rules, reachable cells, and join rows back goes through `read_windows` and `read_join_tsv`. `engine/test_table.py` replays the kernel's rules against its rows on the mini fixture as an independent check of the fold, and `gate:conform` checks that the compiled font agrees with settlement.
 
-The kernel tabulates settlement over every (settled left, rune, right1, right2) window reachable for one feature configuration, by fixpoint over reachable left states, so the table is exact. Windows that formation makes impossible are left out, except that a ligature's component pair is enumerated where the late-formation guard blocks the ligature. A window with a formed ligature as its input or at right1 is enumerated only where that ligature's guard does not block. A ZWNJ-locked entry-bearing input is enumerated under its locked copy's name (`model.locked_glyph_name`).
+A build makes one table, `every-set` (`TABLE`), for every combination of the settlement sets: each join row carries the mask of combinations whose texts reach it (`JoinRow.under`), the head the same masks for each cell beside a boundary (`Combinations`), and a configuration's view is what is reached under its combination (`joins_under`). The kernel tabulates settlement over every (settled left, rune, right1, right2) window reachable, by fixpoint over reachable left states, so the table is exact. Windows that formation makes impossible are left out, except that a ligature's component pair is enumerated where the late-formation guard blocks the ligature. A window with a formed ligature as its input or at right1 is enumerated only where that ligature's guard does not block. A ZWNJ-locked entry-bearing input is enumerated under its locked copy's name (`model.locked_glyph_name`).
 
 Rows carry two deep slots, `right3` and `right4`. The kernel splits a window by the third raw token only where both nearer slots are letters and the window's outcome can still depend on that token, and by the fourth token likewise one slot deeper. Elsewhere the slot holds `#NA`. `engine/kernel-blood/live.blood` decides which windows are split. A deep slot the kernel splits holds a class id (`deep_class_id`) standing for the letters that settle identically there, listed in `deep_classes`. Class rows are expanded back to labels before folding (`expanded_transitions` on this side), and the fold, the joint-flag pass, the join fold, and the rules all read that expanded stream, so `Rule` objects hold labels only. `_assert_window_arity` checks at import that `Window` and `Rule` have `model.RIGHT_WINDOW_SLOTS` right slots.
 
@@ -10,14 +10,14 @@ Rows carry two deep slots, `right3` and `right4`. The kernel splits a window by 
 
 A row is joint when either of two conditions holds: the final tiebreak broke a ranking tie between candidates that differ in junction, or the optimistic prospect differs from the follower's settled choice. Both TSV artifacts are diff-stable: a deterministic row order, provenance pointers, and deterministic labels.
 
-The windows artifact stores a built table so the conformance sweep does not rebuild from unchanged sources: the rules, the reachable cells, one certificate per rule, and the enumerated windows, stamped with `fingerprint.tables_value` over the sources the enumeration read. `read_windows` returns the windows as `Window` rows, labels only, which is all a replay reads. The head alone gives the reachable cells, the witness stage's certificates, the windows the table imported from other configurations, which the string replay's narrowing reads, where the kernel's exchange expects the emission to ship each rule (`fold_order`, `buckets`), which the emission checks against the order it ships (`engine/build-blood/emit_gsub.blood`), and the cells settled immediately before and after a ZWNJ (`zwnj_before`, `zwnj_after`; `Grain.beside` in `engine/kernel-blood/fold.blood`), whose product is the set of pairs a ZWNJ separates and which the kern stage reads as breaks, since no join row crosses a boundary, and the same two sets beside the run edge and beside the namer dot (`BESIDE_KEYS`), the cells a non-letter glyph the stage kerns stands beside. Neither digest in this module reads the certificates, the imports, that expectation or the ZWNJ cells: the first three are evidence about the rules, not part of what the rules say, and the ZWNJ cells are a function of the window rows the digests already cover.
+The windows artifact stores a built table so the conformance sweep does not rebuild from unchanged sources: the rules, the reachable cells, one certificate per rule, and the enumerated windows, stamped with `fingerprint.tables_value` over the sources the enumeration read. `read_windows` returns the windows as `Window` rows, labels only, which is all a replay reads. The head alone gives the reachable cells, the witness stage's certificates, and the cells settled immediately before and after a ZWNJ (`zwnj_before`, `zwnj_after`; `Grain.beside` in `engine/kernel-blood/fold.blood`), whose product is the set of pairs a ZWNJ separates and which the kern stage reads as breaks, since no join row crosses a boundary, and the same two sets beside the run edge and beside the namer dot (`BESIDE_KEYS`), the cells a non-letter glyph the stage kerns stands beside, each list with the combinations each of its cells is beside under (`combinations`, which also holds each rule's combinations). `table_digest` hashes `combinations`; neither digest in this module reads the certificates, which are evidence about the rules, not part of what the rules say, or the beside lists, which are a function of the window rows the digests already cover.
 
-Each configuration's windows artifact is held in two files and the segment format (`engine/pipeline/row_delta.py`), all written by `ams-build`'s table build (`engine/build-blood/table_build.blood`):
+The table's windows artifact is held in two files and the segment format (`engine/pipeline/row_delta.py`), all written by `ams-build`'s table build (`engine/build-blood/table_build.blood`):
 
-- The head file, `windows-<config>.head.json.gz` (`windows_head_file`): the payload's head line exactly as the kernel writes it, the marker, a tab, the JSON head and a newline, gzipped as a base is, so `read_windows` reads it with `windows=False` as it reads a whole payload.
-- The rows, the output `windows-<config>.tsv.gz` (`windows_output`): a head, `windows-<config>.tsv.gz.head` (`windows_head_path`), which merges its parts by key (`row_delta.MERGE_KEY`), lists a base, a whole payload as the kernel wrote it once, its inline head line included, and the segments of the rows that differ that later builds wrote over it. Its stamps are the build's `inputs`, the kernel's `table_digest` over the table's own rows and the head file's name, size and sha256, so the head is the single commit point for both files.
+- The head file, `windows-every-set.head.json.gz` (`windows_head_file`): the payload's head line exactly as the kernel writes it, the marker, a tab, the JSON head and a newline, gzipped as a base is, so `read_windows` reads it with `windows=False` as it reads a whole payload.
+- The rows, the output `windows-every-set.tsv.gz` (`WINDOWS_OUTPUT`): a head, `windows-every-set.tsv.gz.head` (`windows_head_path`), which merges its parts by key (`row_delta.MERGE_KEY`), lists a base, a whole payload as the kernel wrote it once, its inline head line included, and the segments of the rows that differ that later builds wrote over it. Its stamps are the build's `inputs`, the kernel's `table_digest` over the table's own rows and the head file's name, size and sha256, so the head is the single commit point for both files.
 
-`read_windows_head` is the one Python reader of a configuration's head, and `ams-sweep`'s table diff (`engine/sweep-blood/table_diff.blood`) and `ams-build`'s glyph chain (`engine/build-blood/tables.blood`) are the two others, which their own tests hold to the same checks. It checks the head file against the head's stamps before it parses it (`read_head_line`), so a head file a build left without committing its head reads as a missing build, never as a current stamp over old rows. Every Python reader of the head (`run_build.serialized_tables` and through it the conformance sweep, `--gates-only`, the artifact cycle's stamp checks and the deep tools, `artifact_cycle.tables_imports_digest`, `deep_sweep.targeted_lines`, and the review server's kern routes, which read only the cells (`cells_only`)) goes through it, and `engine/test_windows.py`'s contract test fails on any other. The materialized form of the rows (`materialized_windows`) is the head file's line, the column line and the base and segments merged by key: the whole payload the kernel would write for the same table, byte for byte (#618's decision 48), which `read_materialized_windows` reads, and `materialized_table_digest` hashes as it streams for `perf_fingerprint` without building the rows.
+`read_windows_head` is the one Python reader of the table's head, and `ams-sweep`'s table diff (`engine/sweep-blood/table_diff.blood`) and `ams-build`'s glyph chain (`engine/build-blood/tables.blood`) are the two others, which their own tests hold to the same checks. It checks the head file against the head's stamps before it parses it (`read_head_line`), so a head file a build left without committing its head reads as a missing build, never as a current stamp over old rows. Every Python reader of the head (`run_build.serialized_tables` and through it the conformance sweep, `--gates-only`, the artifact cycle's stamp checks and the deep tools, `deep_sweep.targeted_lines`, and the review server's kern routes, which read only the cells (`cells_only`)) goes through it, and `engine/test_windows.py`'s contract test fails on any other. The materialized form of the rows (`materialized_windows`) is the head file's line, the column line and the base and segments merged by key: the whole payload the kernel would write for the same table, byte for byte (#618's decision 48), which `read_materialized_windows` reads, and `materialized_table_digest` hashes as it streams for `perf_fingerprint` without building the rows.
 """
 
 from __future__ import annotations
@@ -34,6 +34,9 @@ from typing import IO, Generator, Iterable, Iterator, Mapping, Protocol
 
 from engine.pipeline import row_delta
 from engine.pipeline.model import RIGHT_WINDOW_SLOTS, CellId
+
+# The one table a build makes, for every combination of the settlement sets, and the name its files carry.
+TABLE = "every-set"
 
 EDGE_LABEL = "#EDGE"
 NA_LABEL = "#NA"
@@ -101,6 +104,35 @@ class JoinRow:
     right: str
     junction: str  # a height name or "break"
     extension: int
+    under: int  # the combinations whose texts reach the join, bit n for the combination numbered n (`Combinations`); never zero
+
+
+@dataclass(frozen=True)
+class Combinations:
+    """The settlement sets of a table in the bit order of a combination's number: bit i of a combination's number is `sets[i]`, which is the order the kernel gives (`LetterCombinations.sets`), not a sorted one. With the head's masks: for each beside list, the combinations each of its cells is beside under, in the list's order; and for each rule, in rule order, the combinations whose rows the fold's replay credits it with."""
+
+    sets: tuple[str, ...]
+    beside: Mapping[str, tuple[int, ...]] = field(default_factory=dict)
+    rules: tuple[int, ...] = ()
+
+    def number(self, config: str) -> int:
+        """The number of the combination a configuration token names (`default`, or set names joined by `+`). Raises `ValueError` for a set the table does not have."""
+        if config == "default":
+            return 0
+        number = 0
+        for name in config.split("+"):
+            if name not in self.sets:
+                raise ValueError(
+                    f"{config}: {name} is no settlement set of the table ({', '.join(self.sets)})"
+                )
+            number |= 1 << self.sets.index(name)
+        return number
+
+
+def joins_under(joins: JoinTable, config: str) -> tuple[JoinRow, ...]:
+    """The join rows a configuration's texts reach, in the table's order: those whose `under` holds its combination's bit."""
+    bit = 1 << Combinations(joins.sets).number(config)
+    return tuple(row for row in joins.rows if row.under & bit)
 
 
 @dataclass
@@ -116,15 +148,6 @@ class DecisionTable:
     certificates: tuple[tuple[str, ...], ...] = (
         ()
     )  # one token stream per rule, in rule order, built by the kernel to make that rule fire (`engine/kernel-blood/certificate.blood`); the kernel's `witness-rules` settles each and checks that its rule fires in the build's witness stage
-    imports: tuple[tuple[str, ...], ...] = (
-        ()
-    )  # the windows the kernel imported from other configurations (`engine/kernel-blood/crossconfig.blood`), in key order: six labels, the outcome, and the configuration each is live in
-    fold_order: tuple[str, ...] = (
-        ()
-    )  # the build's configurations in the order the kernel's exchange (`engine/kernel-blood/exchange.blood`) expects the emission (`engine/build-blood/emit_gsub.blood`) to visit them; the emission checks it
-    buckets: tuple[int, ...] = (
-        ()
-    )  # each rule's place in the emission's sort of an input's rows as the kernel's exchange computes it (`rule_bucket` in `engine/kernel-blood/published.blood`), in rule order; the emission checks each
     zwnj_before: frozenset[str] | None = (
         None  # the labels of the cells settled immediately before a ZWNJ (`Grain.beside` in `engine/kernel-blood/fold.blood`); None for a head that lists none
     )
@@ -135,6 +158,9 @@ class DecisionTable:
     edge_after: frozenset[str] | None = None
     namer_dot_before: frozenset[str] | None = None  # the same two sets beside the namer dot
     namer_dot_after: frozenset[str] | None = None
+    combinations: Combinations = field(
+        default_factory=lambda: Combinations(())
+    )  # the table's sets and its beside and rule masks; a configuration built alone (`--alone=`) has no sets and every mask 1
     _cells: frozenset[CellId] = field(default_factory=frozenset)
 
     def reachable_cells(self) -> frozenset[CellId]:
@@ -192,41 +218,57 @@ class DecisionTable:
 @dataclass
 class JoinTable:
     config: str
+    sets: tuple[
+        str, ...
+    ] = ()  # the settlement sets in the bit order of a combination's number (`Combinations`)
     rows: tuple[JoinRow, ...] = ()
 
     def write_tsv(self, path: Path) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(join_tsv(self.config, self.rows))
+        path.write_text(join_tsv(self))
 
 
-JOIN_COLUMNS = ("left", "right", "junction", "extension")
+JOIN_COLUMNS = ("left", "right", "junction", "extension", "under")
+_JOIN_COMMENT = "# join table, config "
+_JOIN_SETS = ", sets "
+_HEX_DIGITS = frozenset("0123456789abcdef")
 
 
-def join_tsv(config: str, rows: Iterable[JoinRow]) -> str:
-    """Return a join table's text: the config comment, the column line, then one line per row. `JoinTable.write_tsv` writes it, `read_join_tsv` reads it back, and `kernel_exec.resolve_kern` hands it to the kernel's kern resolution, which reads it with `read_join_tsv` in `engine/kernel-blood/artifacts.blood`."""
-    lines = [f"# join table, config {config}", "\t".join(JOIN_COLUMNS)]
-    lines.extend("\t".join((row.left, row.right, row.junction, str(row.extension))) for row in rows)
+def join_tsv(joins: JoinTable) -> str:
+    """Return a join table's text: the comment naming the config and its sets in bit order, the column line, then one line per row, its `under` in lowercase hexadecimal digits with no prefix. `JoinTable.write_tsv` writes it, `read_join_tsv` reads it back, and `kernel_exec.resolve_kern` hands it to the kernel's kern resolution, which reads it with `read_join_tsv` in `engine/kernel-blood/artifacts.blood`."""
+    lines = [f"{_JOIN_COMMENT}{joins.config}{_JOIN_SETS}{','.join(joins.sets)}", "\t".join(JOIN_COLUMNS)]
+    lines.extend(
+        "\t".join((row.left, row.right, row.junction, str(row.extension), format(row.under, "x")))
+        for row in joins.rows
+    )
     return "\n".join(lines) + "\n"
 
 
 def read_join_tsv(path: Path) -> JoinTable:
-    """Read a join TSV back: the inverse of `JoinTable.write_tsv`. The kernel's `build-tables` subcommand writes the file, and what works on the tables in Python reads it back, because deriving the join table again would repeat the fixpoint. Raises OSError when the file is missing and ValueError when it is not a join table in this format."""
+    """Read a join TSV back: the inverse of `JoinTable.write_tsv`. The kernel's `build-tables` subcommand writes the file, and what works on the tables in Python reads it back, because deriving the join table again would repeat the fixpoint. Raises OSError when the file is missing and ValueError when it is not a join table in this format, among them a row whose `under` is zero, is not lowercase hexadecimal digits, or holds a bit past the table's combinations."""
     lines = path.read_text().splitlines()
-    if not lines or not lines[0].startswith("# join table, config "):
+    if not lines or not lines[0].startswith(_JOIN_COMMENT) or _JOIN_SETS not in lines[0]:
         raise ValueError(f"{path}: not a join table")
+    config, _, listed = lines[0].removeprefix(_JOIN_COMMENT).partition(_JOIN_SETS)
+    sets = tuple(listed.split(",")) if listed else ()
     if len(lines) < 2 or tuple(lines[1].split("\t")) != JOIN_COLUMNS:
         raise ValueError(f"{path}: join columns are not {JOIN_COLUMNS}")
+    combinations = 1 << len(sets)
     rows = []
     for number, line in enumerate(lines[2:], 3):
         fields = line.split("\t")
         if len(fields) != len(JOIN_COLUMNS):
             raise ValueError(f"{path}: line {number} has {len(fields)} fields, expected {len(JOIN_COLUMNS)}")
-        left, right, junction, extension = fields
-        rows.append(JoinRow(left, right, junction, int(extension)))
-    return JoinTable(config=lines[0].removeprefix("# join table, config "), rows=tuple(rows))
+        left, right, junction, extension, under = fields
+        if not under or not _HEX_DIGITS.issuperset(under) or not 0 < int(under, 16) < 1 << combinations:
+            raise ValueError(
+                f"{path}: line {number} is under {under!r}, not a nonzero mask of {combinations} combinations in lowercase hexadecimal digits"
+            )
+        rows.append(JoinRow(left, right, junction, int(extension), int(under, 16)))
+    return JoinTable(config=config, sets=sets, rows=tuple(rows))
 
 
-WINDOWS_FORMAT = "ams-windows/3"
+WINDOWS_FORMAT = "ams-windows/4"
 WINDOWS_COLUMNS = ("input", "left", "lookahead1", "lookahead2", "lookahead3", "lookahead4", "outcome")
 # The head keys that list the cells settled immediately before and after a boundary, each a `DecisionTable` field of the same name: the ZWNJ, the run edge and the namer dot (`Grain.beside` in `engine/kernel-blood/fold.blood`).
 BESIDE_KEYS = (
@@ -247,25 +289,34 @@ TABLE_DIGEST_STAMP = "table_digest"
 HEAD_FILE_STAMP = "head_file"
 
 
-def windows_output(config: str) -> str:
-    """The name of one configuration's windows rows as an output in the segment format (`row_delta`), whose head is `<name>.head` and whose parts are `<name>.<gen>.base` and `<name>.<gen>.<n>.delta`."""
-    return f"windows-{config}.tsv.gz"
+# The windows rows as an output in the segment format (`row_delta`), whose head is `<name>.head` and whose parts are `<name>.<gen>.base` and `<name>.<gen>.<n>.delta`.
+WINDOWS_OUTPUT = f"windows-{TABLE}.tsv.gz"
 
 
-def windows_head_path(out_dir: Path, config: str) -> Path:
-    """One configuration's windows output's head, the commit point for its rows and its head file."""
-    return row_delta.head_path(Path(out_dir), windows_output(config))
+def windows_head_path(out_dir: Path) -> Path:
+    """The table's windows output's head, the commit point for its rows and its head file."""
+    return row_delta.head_path(Path(out_dir), WINDOWS_OUTPUT)
 
 
-def windows_head_file(out_dir: Path, config: str) -> Path:
-    """One configuration's head file, its payload's head line gzipped, which the head's `head_file` stamp names."""
-    return Path(out_dir) / f"windows-{config}.head.json.gz"
+def windows_head_file(out_dir: Path) -> Path:
+    """The table's head file, its payload's head line gzipped, which the head's `head_file` stamp names."""
+    return Path(out_dir) / f"windows-{TABLE}.head.json.gz"
 
 
-def windows_head(out_dir: Path, config: str) -> row_delta.Head:
-    """Read one configuration's windows output's head. Raises `FileNotFoundError` when there is none, and `row_delta.HeadError`, a `ValueError`, when it does not read or does not merge by key."""
-    path = windows_head_path(out_dir, config)
-    head = row_delta.read_head(Path(out_dir), windows_output(config))
+def joins_path(out_dir: Path) -> Path:
+    """The table's join TSV."""
+    return Path(out_dir) / f"joins-{TABLE}.tsv"
+
+
+def settlement_path(out_dir: Path) -> Path:
+    """The table's settlement TSV."""
+    return Path(out_dir) / f"settlement-{TABLE}.tsv"
+
+
+def windows_head(out_dir: Path) -> row_delta.Head:
+    """Read the table's windows output's head. Raises `FileNotFoundError` when there is none, and `row_delta.HeadError`, a `ValueError`, when it does not read or does not merge by key."""
+    path = windows_head_path(out_dir)
+    head = row_delta.read_head(Path(out_dir), WINDOWS_OUTPUT)
     if head is None:
         raise FileNotFoundError(errno.ENOENT, "no windows head", str(path))
     if head.merge != row_delta.MERGE_KEY:
@@ -273,12 +324,12 @@ def windows_head(out_dir: Path, config: str) -> row_delta.Head:
     return head
 
 
-def _head_file_bytes(out_dir: Path, config: str, head: row_delta.Head) -> bytes:
+def _head_file_bytes(out_dir: Path, head: row_delta.Head) -> bytes:
     """Read the head file `head`'s stamps name and check it against them: its name, size and sha256. A head file that differs raises `ValueError`, since the build that wrote it never committed a head over it."""
     recorded = head.stamps.get(HEAD_FILE_STAMP)
-    path = windows_head_file(out_dir, config)
+    path = windows_head_file(out_dir)
     if not isinstance(recorded, dict) or recorded.get("name") != path.name:
-        raise ValueError(f"{windows_head_path(out_dir, config).name} names no head file {path.name}")
+        raise ValueError(f"{windows_head_path(out_dir).name} names no head file {path.name}")
     raw = path.read_bytes()
     if len(raw) != recorded.get("size") or hashlib.sha256(raw).hexdigest() != recorded.get("sha256"):
         raise ValueError(
@@ -287,22 +338,22 @@ def _head_file_bytes(out_dir: Path, config: str, head: row_delta.Head) -> bytes:
     return raw
 
 
-def read_head_line(out_dir: Path, config: str) -> tuple[row_delta.Head, bytes]:
-    """Read one configuration's windows output's head and its head file's line, the payload's head line as the kernel wrote it, checking the head file against the name, size and sha256 the head's stamps record before it is decompressed. Raises what `read_windows_head` raises for a head or a head file that is missing, does not read, or is not the one the head records. `read_windows_head` parses the line; `ams-build` re-stamps it on a pass that reuses the tables."""
-    head = windows_head(out_dir, config)
-    raw = _head_file_bytes(out_dir, config, head)
+def read_head_line(out_dir: Path) -> tuple[row_delta.Head, bytes]:
+    """Read the table's windows output's head and its head file's line, the payload's head line as the kernel wrote it, checking the head file against the name, size and sha256 the head's stamps record before it is decompressed. Raises what `read_windows_head` raises for a head or a head file that is missing, does not read, or is not the one the head records. `read_windows_head` parses the line; `ams-build` re-stamps it on a pass that reuses the tables."""
+    head = windows_head(out_dir)
+    raw = _head_file_bytes(out_dir, head)
     with gzip.GzipFile(fileobj=io.BytesIO(raw), mode="rb") as stream:
         line = stream.readline()
     return head, line
 
 
-def read_windows_head(out_dir: Path, config: str, *, cells_only: bool = False) -> tuple[str, DecisionTable]:
-    """Read one configuration's table from its head file, without the window rows, as `read_windows` reads a payload with `windows=False`: the fingerprint of the sources it was built from and the decision table. The one reader of a configuration's head: it reads the windows output's head and checks the head file against the name, size and sha256 its stamps record before it parses it (`read_head_line`). Raises OSError when the head or the head file is missing, and ValueError when either does not read, the head file is not the one the head records, or it is not a head line in this format, so a head file a build left without committing reads as a missing build.
+def read_windows_head(out_dir: Path, *, cells_only: bool = False) -> tuple[str, DecisionTable]:
+    """Read the table from its head file, without the window rows, as `read_windows` reads a payload with `windows=False`: the fingerprint of the sources it was built from and the decision table. The one reader of the table's head: it reads the windows output's head and checks the head file against the name, size and sha256 its stamps record before it parses it (`read_head_line`). Raises OSError when the head or the head file is missing, and ValueError when either does not read, the head file is not the one the head records, or it is not a head line in this format, so a head file a build left without committing reads as a missing build.
 
-    `cells_only` keeps only the reachable cells and the cells settled beside a ZWNJ, with no rule, certificate, import or deep class, which is all the kern stage reads of a head. The review server's kern routes (`engine/review/kern_routes.py`) read every configuration's head this way and keep the tables for their lifetime, and the rules and certificates would hold several hundred megabytes beside them.
+    `cells_only` keeps only the reachable cells and the cells settled beside a ZWNJ, with no rule, certificate or deep class, which is all the kern stage reads of a head. The review server's kern routes (`engine/review/kern_routes.py`) read the table's head this way and keep the tables for their lifetime, and the rules and certificates would hold several hundred megabytes beside them.
     """
-    head, line = read_head_line(out_dir, config)
-    path = windows_head_file(out_dir, config)
+    head, line = read_head_line(out_dir)
+    path = windows_head_file(out_dir)
     stamp, decision = _windows_of(_Lines(iter((line,))), False, str(path), cells_only=cells_only)
     if stamp != head.stamps.get(INPUTS_STAMP):
         raise ValueError(
@@ -333,12 +384,12 @@ def _tombstone_key(payload: bytes) -> list[bytes]:
     return payload.rstrip(b"\n").split(b"\t")
 
 
-def materialized_windows(out_dir: Path, config: str, *, sha256: bool = False) -> Generator[bytes, None, None]:
-    """Return one configuration's windows output's materialized form as its lines: the head file's line, the column line, and the base's rows merged by key with its segments' (`row_delta.merge_keyed`), which is the whole payload the kernel writes for the same table, byte for byte. A head with no segment streams the base's rows after the head file's line. The head is read and every part it lists opened before this returns (`row_delta.open_parts`, which checks each part's size, and with `sha256` its digest too), so a later build's deletes cannot reach the parts; the returned generator closes them when it ends or is closed. Raises what `windows_head` and `read_windows_head` raise, and `row_delta.HeadError` for a part that is missing or differs from its head."""
-    head = windows_head(out_dir, config)
-    head_line = gzip.decompress(_head_file_bytes(out_dir, config, head))
+def materialized_windows(out_dir: Path, *, sha256: bool = False) -> Generator[bytes, None, None]:
+    """Return the table's windows output's materialized form as its lines: the head file's line, the column line, and the base's rows merged by key with its segments' (`row_delta.merge_keyed`), which is the whole payload the kernel writes for the same table, byte for byte. A head with no segment streams the base's rows after the head file's line. The head is read and every part it lists opened before this returns (`row_delta.open_parts`, which checks each part's size, and with `sha256` its digest too), so a later build's deletes cannot reach the parts; the returned generator closes them when it ends or is closed. Raises what `windows_head` and `read_windows_head` raise, and `row_delta.HeadError` for a part that is missing or differs from its head."""
+    head = windows_head(out_dir)
+    head_line = gzip.decompress(_head_file_bytes(out_dir, head))
     opened = row_delta.open_parts(Path(out_dir), head, sha256=sha256)
-    output = windows_output(config)
+    output = WINDOWS_OUTPUT
 
     def lines() -> Generator[bytes, None, None]:
         try:
@@ -357,14 +408,12 @@ def materialized_windows(out_dir: Path, config: str, *, sha256: bool = False) ->
     return lines()
 
 
-def read_materialized_windows(
-    out_dir: Path, config: str, *, sha256: bool = False
-) -> tuple[str, DecisionTable]:
-    """Read one configuration's table with its window rows from its windows output's materialized form (`materialized_windows`), as `read_windows` reads a whole payload."""
+def read_materialized_windows(out_dir: Path, *, sha256: bool = False) -> tuple[str, DecisionTable]:
+    """Read the table with its window rows from its windows output's materialized form (`materialized_windows`), as `read_windows` reads a whole payload."""
     return _windows_of(
-        _Lines(materialized_windows(out_dir, config, sha256=sha256)),
+        _Lines(materialized_windows(out_dir, sha256=sha256)),
         True,
-        str(windows_head_path(out_dir, config)),
+        str(windows_head_path(out_dir)),
     )
 
 
@@ -409,7 +458,7 @@ def _rule_of(row: list) -> Rule:
 
 
 def read_windows(source: Path | IO[str], windows: bool = True) -> tuple[str, DecisionTable]:
-    """Read a whole windows payload back: return the fingerprint of the sources the table was built from, and the table with `Window` rows as its transitions. `write_windows` in `engine/kernel-blood/windows.blood` writes the payload and `ams-build` gzips it, so the format is defined on both sides and `WINDOWS_FORMAT` is where a mismatch is caught. `windows=False` stops after the head, so a caller that wants only the rules and the reachable cells reads one line and the rest of the gzip stream is never decompressed; the head file a build keeps is that one line, gzipped. Raises OSError when the file is missing and ValueError when it is not an enumeration in this format. A caller that must decide whether to trust the artifact compares the returned fingerprint itself. A configuration's table on disk is read through `read_windows_head` or `read_materialized_windows`, which read its head and check what it records.
+    """Read a whole windows payload back: return the fingerprint of the sources the table was built from, and the table with `Window` rows as its transitions. `write_windows` in `engine/kernel-blood/windows.blood` writes the payload and `ams-build` gzips it, so the format is defined on both sides and `WINDOWS_FORMAT` is where a mismatch is caught. `windows=False` stops after the head, so a caller that wants only the rules and the reachable cells reads one line and the rest of the gzip stream is never decompressed; the head file a build keeps is that one line, gzipped. Raises OSError when the file is missing and ValueError when it is not an enumeration in this format. A caller that must decide whether to trust the artifact compares the returned fingerprint itself. The table on disk is read through `read_windows_head` or `read_materialized_windows`, which read its head and check what it records.
 
     A path is opened as gzip. An open text stream is read as is, which lets the build read the head line it kept of the plain payload the kernel wrote without compressing it first.
     """
@@ -434,8 +483,16 @@ def _windows_of(
     beside: dict[str, frozenset[str] | None] = {
         key: frozenset(head[key]) if key in head else None for key in BESIDE_KEYS
     }
+    listed = head["combinations"]
+    combinations = Combinations(
+        tuple(listed["sets"]),
+        {key: tuple(masks) for key, masks in listed["beside"].items()},
+        tuple(listed["rules"]),
+    )
     if cells_only:
-        return head["inputs"], replace(DecisionTable(config=head["config"], _cells=cells), **beside)
+        return head["inputs"], replace(
+            DecisionTable(config=head["config"], combinations=combinations, _cells=cells), **beside
+        )
     rows: tuple[Window, ...] = ()
     if windows:
         if tuple(handle.readline().rstrip("\n").split("\t")) != WINDOWS_COLUMNS:
@@ -453,16 +510,14 @@ def _windows_of(
         cited_provenance=frozenset(head["cited_provenance"]),
         deep_classes={token: tuple(members) for token, members in head["deep_classes"]},
         certificates=tuple(tuple(tokens) for tokens in head.get("certificates", ())),
-        imports=tuple(tuple(fields) for fields in head.get("imports", ())),
-        fold_order=tuple(head.get("fold_order", ())),
-        buckets=tuple(head.get("buckets", ())),
+        combinations=combinations,
         _cells=cells,
     )
     return head["inputs"], replace(decision, **beside)
 
 
 def windows_digest(decision: DecisionTable) -> str:
-    """Return a hash of one configuration's settlement rows: the ordered rules, the deep-class map, and the enumerated windows, in the forms the windows artifact stores them, without the inputs stamp. The stamp changes on any hashed source edit, but this digest changes only when settlement does, so it answers whether an ink-only rune edit changed any window. The class map is hashed because a token's member set is part of what a row says."""
+    """Return a hash of a table's settlement rows: the ordered rules, the deep-class map, and the enumerated windows, in the forms the windows artifact stores them, without the inputs stamp. The stamp changes on any hashed source edit, but this digest changes only when settlement does, so it answers whether an ink-only rune edit changed any window. The class map is hashed because a token's member set is part of what a row says."""
     digest = hashlib.sha256()
     digest.update(decision.config.encode())
     digest.update(json.dumps([_rule_row(rule) for rule in decision.rules], separators=(",", ":")).encode())
@@ -483,7 +538,7 @@ def windows_digest(decision: DecisionTable) -> str:
 
 
 def table_digest(decision: DecisionTable, joins: JoinTable) -> str:
-    """Return a hash of everything one configuration's build produces: the ordered rules with their provenance and joint flags, every stored window row, the join rows, the reachable cells, the cited provenance, and the identity-guard count. Two builds that should agree, such as before and after a refactor, are compared with this digest. The kernel computes the same digest over what it writes (`engine/kernel-blood/windows.blood`), and the tests hold it to this one. `windows_digest` is narrower: it leaves out the join rows, the cells, the cited provenance, and the guard count, so it answers only whether the settlement rows changed. The deep-class map is not hashed separately, because class ids are content-addressed, so a changed member set changes the ids in the rows that cite it."""
+    """Return a hash of everything a table's build produces: the ordered rules with their provenance and joint flags, every stored window row, the join rows with the combinations each reaches under, the reachable cells, the cited provenance, the identity-guard count, and the head's `combinations` (`combinations_json`), so a change to which combinations reach a row, a cell or a rule moves it. Two builds that should agree, such as before and after a refactor, are compared with this digest. The kernel computes the same digest over what it writes (`engine/kernel-blood/windows.blood`), and the tests hold it to this one. `windows_digest` is narrower: it leaves out the join rows, the cells, the cited provenance, and the guard count, so it answers only whether the settlement rows changed. The deep-class map is not hashed separately, because class ids are content-addressed, so a changed member set changes the ids in the rows that cite it."""
     rows = (
         "\t".join(
             (row.input_glyph, row.left, row.right1, row.right2, row.right3, row.right4, row.outcome)
@@ -497,10 +552,10 @@ def table_digest(decision: DecisionTable, joins: JoinTable) -> str:
     return h.hexdigest()
 
 
-def materialized_table_digest(out_dir: Path, config: str, joins: JoinTable) -> str:
-    """Return `table_digest` of one configuration's table as its windows output's materialized form holds it (`materialized_windows`, every part's size and sha256 checked against its head), without building its `Window` rows: the rules, cells, cited provenance and guard count from the head line, as `read_windows` reads them, and each row line hashed as it streams, checked to hold the seven fields `_windows_of` splits, since a row's digest line is those fields joined by tabs. Raises what `materialized_windows` raises, and `ValueError` for a head line or column line `_windows_of` refuses and for a row of another width."""
-    name = str(windows_head_path(out_dir, config))
-    lines = materialized_windows(out_dir, config, sha256=True)
+def materialized_table_digest(out_dir: Path, joins: JoinTable) -> str:
+    """Return `table_digest` of the table as its windows output's materialized form holds it (`materialized_windows`, every part's size and sha256 checked against its head), without building its `Window` rows: the rules, cells, cited provenance and guard count from the head line, as `read_windows` reads them, and each row line hashed as it streams, checked to hold the seven fields `_windows_of` splits, since a row's digest line is those fields joined by tabs. Raises what `materialized_windows` raises, and `ValueError` for a head line or column line `_windows_of` refuses and for a row of another width."""
+    name = str(windows_head_path(out_dir))
+    lines = materialized_windows(out_dir, sha256=True)
     try:
         _, decision = _windows_of(_Lines(itertools.islice(lines, 1)), False, name)
         if tuple(next(lines, b"").decode("utf-8").rstrip("\n").split("\t")) != WINDOWS_COLUMNS:
@@ -554,6 +609,7 @@ def _table_digest_parts(decision: DecisionTable, joins: JoinTable, rows: Iterabl
                     join_row.right,
                     join_row.junction,
                     str(join_row.extension),
+                    format(join_row.under, "x"),
                 )
             ).encode()
             + b"\n"
@@ -565,3 +621,15 @@ def _table_digest_parts(decision: DecisionTable, joins: JoinTable, rows: Iterabl
     for pointer in sorted(decision.cited_provenance):
         yield pointer.encode() + b"\n"
     yield f"--guards--\t{decision.identity_guard_rules}\n".encode()
+    yield b"--combinations--\n"
+    yield combinations_json(decision.combinations).encode() + b"\n"
+
+
+def combinations_json(combinations: Combinations) -> str:
+    """The head's `combinations` object as the kernel writes it (`combinations_json` in `engine/kernel-blood/windows.blood`), which `table_digest` hashes: compact, its keys `sets`, `beside` (in `BESIDE_KEYS` order) and `rules`."""
+    document = {
+        "sets": list(combinations.sets),
+        "beside": {key: list(combinations.beside[key]) for key in BESIDE_KEYS if key in combinations.beside},
+        "rules": list(combinations.rules),
+    }
+    return json.dumps(document, separators=(",", ":"))

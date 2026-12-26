@@ -30,14 +30,12 @@ from engine.test_kern_glyphs import CELLS, MarkedTree, with_groups
 from engine.test_review_autosave import REPO, free_port
 from engine.test_review_kern_routes import REAL_SERVER_CHILD, Tree, block, facing, get, letters, mint, post
 
-ROWS = {
-    "default": [
-        (LIGATURE_FULL, TEA_FULL, "break"),
-        (UTTER, TEA_FULL, "break"),
-        (NO_LOOP, TEA_FULL, "break"),
-        (NO_FLIPPED, TEA_HALF, "break"),
-    ]
-}
+ROWS = [
+    (LIGATURE_FULL, TEA_FULL, "break"),
+    (UTTER, TEA_FULL, "break"),
+    (NO_LOOP, TEA_FULL, "break"),
+    (NO_FLIPPED, TEA_HALF, "break"),
+]
 UTTER_TEA = ("qsUtter", "qsTea[full]")
 LIGATURE_TEA = ("qsDay_qsUtter", "qsTea[full]")
 LOOP_TEA = ("qsNo[loop]", "qsTea[full]")
@@ -116,7 +114,7 @@ def values(tree) -> dict[str, int]:
         glyphs_path=tree.routes.glyphs_path,
     )
     fresh.registry, fresh.schema_dir = tree.routes.registry, tree.routes.schema_dir
-    fresh.tables = tree.routes.tables  # pyright: ignore[reportAttributeAccessIssue]
+    fresh.table = tree.routes.table  # pyright: ignore[reportAttributeAccessIssue]
     before = fresh.context().before
     assert before is not None
     return {key(names): by for names, by in kern_routes._pair_values(before).items()}
@@ -422,7 +420,7 @@ import sys, time
 from pathlib import Path
 from engine import test_review_kern_answer, test_review_kern_routes
 from engine.review import kern_routes, kern_writer
-test_review_kern_routes.ROWS = test_review_kern_routes.RowTables.rows = test_review_kern_answer.ROWS
+test_review_kern_routes.ROWS = test_review_kern_routes.RowDecision.rows = test_review_kern_answer.ROWS
 point, marker = int(sys.argv[3]), Path(sys.argv[4])
 steps, committing = [], []
 def holding(owner, name):

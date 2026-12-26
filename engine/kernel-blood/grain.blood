@@ -73,7 +73,7 @@ pub fn LabelOrder.is_boundary(n: LabelOrder, label: u16) -> bool { n.boundary[la
 @inline
 pub fn LabelOrder.rank_of(n: LabelOrder, label: u16) -> u16 { n.rank[label.to_u64()] }
 
-/// One configuration's rows ready to fold.
+/// A table's rows ready to fold.
 pub struct Grain {
     pub product: Product,
     pub order: LabelOrder,

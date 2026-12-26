@@ -97,7 +97,7 @@ struct KernSketch {
     groups: Vec<(str, Vec<str>, Vec<str>)>,
     cells: Vec<str>,
     realized: Vec<str>,
-    /// Each configuration, its rows as `left right junction`, and its beside object.
+    /// Each configuration, its rows as `left right junction`, and its beside object or `null` for none, which [`KernSketch.merged`] makes into the one table the request names.
     tables: Vec<(str, Vec<str>, str)>,
     copies: Vec<(str, u64)>,
     inventory: str,
@@ -130,30 +130,85 @@ fn KernSketch.text(sketch: KernSketch) -> str {
         let name = sketch.groups[i].0.clone()
         groups.push(fill(r#""@":{"name":"@","glyphs":@,"kern":{"records":[@],"inherits":{}}}"#, [name.clone(), name.clone(), kern_name_list(sketch.groups[i].1), std.text.join(sketch.groups[i].2, ",")]))
     }
-    let tables: Vec<str> = []
-    for i in 0..sketch.tables.len() { tables.push(fill(r#"{"config":"@","joins":"joins-@.tsv","beside":@}"#, [sketch.tables[i].0.clone(), sketch.tables[i].0.clone(), sketch.tables[i].2.clone()])) }
+    let merged = sketch.merged()
+    let names: Vec<str> = []
+    for i in 0..sketch.tables.len() { if sketch.tables[i].0 != EVERY_SET { names.push(sketch.tables[i].0.clone()) } }
+    let lists: Vec<str> = []
+    let masks: Vec<str> = []
+    for key in 0..BESIDE_KEYS.len() {
+        let labels: Vec<str> = []
+        let unders: Vec<str> = []
+        for entry in merged.2[key] {
+            labels.push(entry.0.clone())
+            unders.push("${entry.1}")
+        }
+        lists.push("\"${BESIDE_KEYS[key]}\":${kern_name_list(labels)}")
+        masks.push("\"${BESIDE_KEYS[key]}\":[${std.text.join(unders, ",")}]")
+    }
+    let table = fill(r#"{"joins":"joins-every-set.tsv","beside":{@},"combinations":{"sets":@,"beside":{@}}}"#, [std.text.join(lists, ","), kern_name_list(merged.0), std.text.join(masks, ",")])
     let copies: Vec<str> = []
     for i in 0..sketch.copies.len() { copies.push("[\"${sketch.copies[i].0}\",${sketch.copies[i].1}]") }
-    fill(r#"{"format":"ams-kern-request/1","kern":{"narrowed":@,"runes":{@},"kern_glyphs":{@},"kern_groups":{@}},"cells":[@],"realized":[@],"tables":[@],"ss10":[@],"inventory":@}"#, [
+    fill(r#"{"format":"ams-kern-request/2","kern":{"narrowed":@,"runes":{@},"kern_glyphs":{@},"kern_groups":{@}},"cells":[@],"realized":[@],"configs":@,"table":@,"ss10":[@],"inventory":@}"#, [
         "${sketch.narrowed}", std.text.join(runes, ","), std.text.join(marks, ","), std.text.join(groups, ","), std.text.join(sketch.cells, ","),
-        std.text.join(sketch.realized, ","), std.text.join(tables, ","), std.text.join(copies, ","), sketch.inventory.clone(),
+        std.text.join(sketch.realized, ","), kern_name_list(names), table, std.text.join(copies, ","), sketch.inventory.clone(),
     ])
 }
 
-/// The collection over the sketch's request and join rows.
+/// The set a sketch's table numbers the rows of `every-set` alone by, which no configuration has on.
+priv const ONLY_EVERY_SET: str = "ss99"
+
+/// The sketch's tables as one: the sets their configurations name, in the order they first come, and [`ONLY_EVERY_SET`] after them when the sketch has a table `every-set`; each row with the combinations of the configurations that have it, or that of [`ONLY_EVERY_SET`] alone for a row only `every-set` has; and each beside list the same way, sorted.
+fn KernSketch.merged(sketch: KernSketch) -> (Vec<str>, Vec<(str, u32)>, Vec<Vec<(str, u32)>>) {
+    let sets: Vec<str> = []
+    let whole = false
+    for table in sketch.tables {
+        if table.0 == EVERY_SET {
+            whole = true
+            continue
+        }
+        if table.0 == DEFAULT_CONFIG { continue }
+        for name in table.0.split("+") { if !sets.contains(name) { sets.push(name.clone()) } }
+    }
+    if whole { sets.push(ONLY_EVERY_SET.clone()) }
+    let probe = JoinTable { config: EVERY_SET, sets: sets.clone(), rows: [] }
+    let rows: Vec<(str, u32)> = []
+    let beside: Vec<Vec<(str, u32)>> = Vec.filled(BESIDE_KEYS.len(), [])
+    for table in sketch.tables {
+        let bit: u32 = if table.0 == EVERY_SET { probe.combination([ONLY_EVERY_SET]) ?? 0 } else { probe.config_combination(table.0) ?? 0 }
+        for row in table.1 {
+            let at: u64 = 0
+            while at < rows.len() && rows[at].0 != row { at += 1 }
+            if at == rows.len() { rows.push((row.clone(), 0)) }
+            if table.0 != EVERY_SET || rows[at].1 == 0 { rows[at].1 |= 1u32 << bit }
+        }
+        if table.2 == "null" { continue }
+        let doc = parse_json(table.2) catch { JsonError { .. } => { assert false } }
+        for key in 0..BESIDE_KEYS.len() {
+            let list = doc.field(doc.root, BESIDE_KEYS[key]) ?? 0
+            for i in 0..doc.len(list) {
+                let label = doc.text(doc.item(list, i)).to_owned()
+                let at: u64 = 0
+                while at < beside[key].len() && beside[key][at].0 != label { at += 1 }
+                if at == beside[key].len() { beside[key].push((label, 0)) }
+                if table.0 != EVERY_SET || beside[key][at].1 == 0 { beside[key][at].1 |= 1u32 << bit }
+            }
+        }
+    }
+    for list in mut beside { list.sort_by() { a, b => a.0.cmp(b.0) } }
+    (sets, rows, beside)
+}
+
+/// The collection over the sketch's request and its join rows as one table.
 fn KernSketch.collection(sketch: KernSketch, index: Index) -> Collection fails { KernFault } {
     let request = parse_kern_request(sketch.text()) catch { IngestError { message } => fail KernFault { message } }
-    let joins: Vec<KernJoins> = []
-    for i in 0..sketch.tables.len() {
-        let rows: Vec<JoinRow> = []
-        for row in sketch.tables[i].1 {
-            let fields = split_once(row, " ") ?? ("", "")
-            let rest = split_once(fields.1, " ") ?? ("", "")
-            rows.push(JoinRow { left: fields.0.clone(), right: rest.0.clone(), junction: rest.1.clone(), extension: 0 })
-        }
-        joins.push(KernJoins.of(mut request.symbols, JoinTable { config: sketch.tables[i].0.clone(), rows }))
+    let merged = sketch.merged()
+    let rows: Vec<JoinRow> = []
+    for row in merged.1 {
+        let fields = split_once(row.0, " ") ?? ("", "")
+        let rest = split_once(fields.1, " ") ?? ("", "")
+        rows.push(JoinRow { left: fields.0.clone(), right: rest.0.clone(), junction: rest.1.clone(), extension: 0, under: row.1 })
     }
-    Collection.new(index, move request, move joins)?
+    Collection.new(index, move request, JoinTable { config: EVERY_SET, sets: merged.0, rows })?
 }
 
 /// A beside object, its lists in `BESIDE_KEYS` order.

@@ -1,4 +1,4 @@
-# join table, config every-set
-left	right	junction	extension
-qsMay.a	qsTea.full	y5	0
-qsTea.full	qsMay.a	break	0
+# join table, config every-set, sets ss03,ss04,ss07,ss05
+left	right	junction	extension	under
+qsMay.a	qsTea.full	y5	0	ffff
+qsTea.full	qsMay.a	break	0	ffff

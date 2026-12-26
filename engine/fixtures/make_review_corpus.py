@@ -1,7 +1,7 @@
 """Write the inputs of the review corpus build's golden test (`engine/test_review_corpus.py`) into `review-corpus/` beside this file: a snapshot and a build whose only table is the same one for every combination of the stylistic sets, so the table diff finds no change, and whose fonts and kern tables differ.
 
 - `snapshot/`: `Senior-Regular.otf`, a font of five letters and three copies with four cursive lookups at heights 0, 5, 6 and 8, one of them an extension lookup; `kern.tsv.gz`, a kern table of three pairs gzipped with no name and a zero time in its header; the table for every combination as a snapshot holds it, its settlement and join tables gzipped alike, its rules' certificates, which have no text, and its windows output in `windows/`; and `snapshot.json`, the record `snapshot.load` checks, its files' content and its digest as `engine/test_review_snapshot.py` computes them apart from the sweep binary (`content`, `record_digest`).
-- `new/`: `Senior-Regular.otf`, the same font with ·C (`qsC`) a pixel taller and a lookup that moves ·A's and ·B's cursive anchors, which the junction classifier refuses; `kern.tsv`, the kern table with one value moved, one pair gone, one added, and one between two glyphs outside Quikscript; `kern-inventory.json`, whose pairs are that table's rows, the first with a witness; and the table for every combination, which `make_snapshot.write_config` writes.
+- `new/`: `Senior-Regular.otf`, the same font with ·C (`qsC`) a pixel taller and a lookup that moves ·A's and ·B's cursive anchors, which the junction classifier refuses; `kern.tsv`, the kern table with one value moved, one pair gone, one added, and one between two glyphs outside Quikscript; `kern-inventory.json`, whose pairs are that table's rows, the first with a witness; and the table for every combination, which `make_snapshot.write_table` writes.
 - `static/`: two app files, one in a subdirectory, and a dot file the copy leaves out, and no `index.html`, so the build writes its placeholder.
 - `outlines/`: fonts of a few hand-written charstrings with a local and a global subroutine, which the font compile never writes and the facts refuse (`engine/test_shaper.py`): the shapes (`SHAPES`), and one font a construct an outline reader may refuse (`REFUSED`).
 
@@ -25,6 +25,7 @@ from fontTools.fontBuilder import FontBuilder
 from fontTools.pens.t2CharStringPen import T2CharStringPen
 
 from engine.fixtures import make_snapshot
+from engine.pipeline import table
 from engine.review import snapshot
 from engine.test_review_snapshot import content, record_digest
 
@@ -286,18 +287,18 @@ def _pack(path: Path, data: bytes) -> None:
 
 def _write_every_set() -> dict:
     """Write the table for every combination of the stylistic sets into the build and, as a take lays it out, into the snapshot, and return the head of its windows rows."""
-    build, held, config = OUT / "new", OUT / "snapshot", snapshot.EVERY_SET
-    make_snapshot.write_config(build, config, after=False)
-    settlement = (build / f"settlement-{config}.tsv").read_bytes()
+    build, held, name = OUT / "new", OUT / "snapshot", table.TABLE
+    make_snapshot.write_table(build, after=False)
+    settlement = table.settlement_path(build).read_bytes()
     rules = [line for line in settlement.splitlines()[2:] if line]
-    for name in ("settlement", "joins"):
-        _pack(held / f"{name}-{config}.tsv.gz", (build / f"{name}-{config}.tsv").read_bytes())
+    for kind in ("settlement", "joins"):
+        _pack(held / f"{kind}-{name}.tsv.gz", (build / f"{kind}-{name}.tsv").read_bytes())
     certificates = "".join(f'{{"rule":{rule},"text":null,"under":null}}\n' for rule in range(len(rules)))
-    _pack(held / f"certificates-{config}.ndjson.gz", certificates.encode())
+    _pack(held / f"certificates-{name}.ndjson.gz", certificates.encode())
     (held / snapshot.WINDOWS_DIR).mkdir()
-    for path in build.glob(f"windows-{config}.*"):
+    for path in build.glob(f"windows-{name}.*"):
         shutil.copyfile(path, held / snapshot.WINDOWS_DIR / path.name)
-    return json.loads((build / f"windows-{config}.tsv.gz.head").read_text(encoding="utf-8"))
+    return json.loads(table.windows_head_path(build).read_text(encoding="utf-8"))
 
 
 def write_inputs() -> None:
@@ -330,8 +331,8 @@ def write_inputs() -> None:
     (OUT / "static" / "sub" / "style.css").write_text("/* a style */\n", encoding="utf-8")
     (OUT / "static" / ".hidden").write_text("left out\n", encoding="utf-8")
     files = {}
-    tables = [f"{name}-{snapshot.EVERY_SET}.tsv.gz" for name in ("settlement", "joins")]
-    certificates = f"certificates-{snapshot.EVERY_SET}.ndjson.gz"
+    tables = [f"{name}-{table.TABLE}.tsv.gz" for name in ("settlement", "joins")]
+    certificates = f"certificates-{table.TABLE}.ndjson.gz"
     for name in (snapshot.FONT_NAME, snapshot.KERN_NAME, *tables, certificates):
         digest, length = content(OUT / "snapshot" / name)
         files[name] = {"sha256": digest, "bytes": length}
@@ -341,10 +342,9 @@ def write_inputs() -> None:
         "taken_at": "2026-12-01T00:00:00Z",
         "python": "3.15.2",
         "tables_stamp": head["stamps"]["inputs"],
-        "configs": [snapshot.EVERY_SET],
         "source": "engine/out/build",
         "files": files,
-        "windows": {snapshot.EVERY_SET: {"table_digest": head["stamps"]["table_digest"]}},
+        "windows": {table.TABLE: {"table_digest": head["stamps"]["table_digest"]}},
     }
     record["digest"] = record_digest(record)
     (OUT / "snapshot" / snapshot.RECORD_NAME).write_text(

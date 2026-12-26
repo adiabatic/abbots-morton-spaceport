@@ -228,7 +228,7 @@ test "what only a combination of sets reaches is witnessed under one" {
 
 priv fn combination_names(w: LadderWorld) -> Vec<str> { [one.token.clone() for one in searched_combinations(w.index, w.collection)] }
 
-test "the combinations are the ones with no table of their own" {
+test "the combinations searched are the ones the request names no configuration for" {
     let w = every_set_world()?
     assert combination_names(w) == ["ss03", "ss05", "ss03+ss05"]
     let sketch = every_set_sketch()
@@ -261,10 +261,10 @@ test "each step of the ladder witnesses what the earlier ones left" {
     // One letter of context after ·No breaks the join.
     assert pair_witness(found, IT_NO) == "E670:E666:E652 context 0 0"
     assert pair_witness(found, TEA_IT) == "E652:200C:E670 zwnj 0 0"
-    // The pairs only the overlay reaches take their two letters under `ss10`, the first overlay configuration.
-    assert pair_witness(found, TEA_TEA) == "E652:E652 ss10 1 0"
-    assert pair_witness(found, IT_TEA) == "E670:E652 ss10 1 0"
-    assert pair_witness(found, IT_IT) == "E670:E670 ss10 1 0"
+    // The pairs only the overlay reaches take their two letters under `ss10`, the first overlay configuration, after `default` and `every-set`.
+    assert pair_witness(found, TEA_TEA) == "E652:E652 ss10 2 0"
+    assert pair_witness(found, IT_TEA) == "E670:E652 ss10 2 0"
+    assert pair_witness(found, IT_IT) == "E670:E670 ss10 2 0"
     assert found.groups == [.Some(Witness { text: 1, gap: 0 })]
     assert found.texts.slots(1).to_vec() == cell_slots([IT_OUT, NO_IN])
     assert found.representatives.len() == 1
@@ -304,7 +304,7 @@ test "a pair nothing witnesses is bare" {
     let stand = stand_of([])
     let found = witnesses_of(w, mut cells, mut stand)?
     assert found.pairs[NO_TEA].is_none() && found.pairs[IT_NO].is_none()
-    assert pair_witness(found, TEA_IT) == "E652:E670 ss10 1 0"
+    assert pair_witness(found, TEA_IT) == "E652:E670 ss10 2 0"
     assert found.source_counts() == [("bare", 2), ("ss10", 4)]
 }
 

@@ -22,7 +22,6 @@ test "a set's substitutions start from every copy for the sets before it" {
     assert lookups.sets.len() == 4 && lookups.glyphs.len() == 8 && lookups.sets[3].set == "ss04"
     assert pair_texts(lookups.sets[2].pairs) == ["qsMay>qsMay.ss05", "qsMay.ss02>qsMay.ss02_ss05", "qsMay.ss03>qsMay.ss03_ss05", "qsMay.ss02_ss03>qsMay.ss02_ss03_ss05"]
     assert pair_texts(lookups.sets[1].pairs) == ["qsMay>qsMay.ss03", "qsMay.ss02>qsMay.ss02_ss03"]
-    assert pair_texts(markers.renames(["ss03", "ss04"])) == ["qsMay>qsMay.ss03", "qsMay.noentry>qsMay.ss03.noentry", "qsNo>qsNo.ss04", "qsNo.noentry>qsNo.ss04.noentry"]
     let every = pair_texts(markers.every_set_renames())
     assert every.len() == 16 && every[4] == "qsMay@ss02_ss03.noentry>qsMay.ss02_ss03.noentry" && every[15] == "qsNo@ss04>qsNo.ss04"
 }

@@ -10,9 +10,9 @@
 //
 // A pair or a group that no step reaches has no text, and the document shows its first pair of cells instead.
 //
-// The table `every-set` is no configuration. What it alone holds is looked for under the combinations of sets that have no table of their own: steps 2 and 3 after the configurations' own, and step 4 after theirs. The letters of context come from that table's rows, and what a combination's text settles to has to be among its breaks and joins.
+// The request's configurations are views of the table `every-set`, each the rows and cells reached under its combination of the sets, and the table whole comes after them; it is no configuration. What only the whole table holds is looked for under the combinations of sets the request names no configuration for: steps 2 and 3 after the named configurations, and step 4 after theirs. The letters of context for those combinations come from the whole table's rows, and what their texts settle to has to be among its breaks and joins.
 //
-// A settlement that shows two cells the tables do not set side by side is refused, with a message that names the text.
+// A settlement that shows two cells the table does not set side by side is refused, with a message that names the text.
 namespace ams_kernel
 
 /// How many letters before and after each round of step 3 tries, and how many cell pairs of each facing pair or joined group.
@@ -24,9 +24,6 @@ priv const ZWNJ_MEMBERS: u64 = 8
 /// How many letters of context any step reads for one cell.
 priv const NEIGHBORS_KEPT: u64 = 20
 
-/// Stands for no text, table or cell pair in a list of numbers.
-priv const NOWHERE: u32 = 0xFFFF_FFFF
-
 /// Why an inventory stops. A refusal is an answer of the command; anything else fails the run.
 pub struct InventoryFault {
     pub message: str,
@@ -36,7 +33,7 @@ pub struct InventoryFault {
 pub fn refused_inventory(message: str) -> InventoryFault { InventoryFault { message: message.clone(), refusal: true } }
 pub fn faulty_inventory(message: str) -> InventoryFault { InventoryFault { message: message.clone(), refusal: false } }
 
-/// What the ladder and the document read: the request with its join tables, its breaks, merged and by how a text reaches them, and the resolution over them.
+/// What the ladder and the document read: the request with its join table and the views of it, its breaks, merged and by how a text reaches them, and the resolution over them.
 pub struct LadderInputs {
     pub index: view Index,
     pub collection: view Collection,
@@ -127,12 +124,12 @@ pub struct Witnesses {
     pub joined: Vec<JoinedGroup>,
     /// The facing pair of each break, by the break's position.
     pub pair_of: Vec<u32>,
-    /// The cell pairs that join, with the tables that hold each, and the joined group of each by its position there.
+    /// The cell pairs that join, with the configurations' views or the whole table that hold each, and the joined group of each by its position there.
     pub joins: Breaks,
     pub group_of: Vec<u32>,
     /// By facing pair, whether some of its breaks is reached in a word, across a ZWNJ and under the overlay.
     pub reaches: Vec<(bool, bool, bool)>,
-    /// The combinations of sets the tables answer for in `every-set` alone, as `--configs=` names them.
+    /// The combinations of sets the request names no configuration for, which only the whole table answers for, as `--configs=` names them.
     pub combinations: Vec<str>,
     /// How many texts the ladder settled, one counted in each batch it is in, and how long that took.
     pub settled: u64,
@@ -161,16 +158,15 @@ pub fn Witnesses.source_counts(w: Witnesses) -> Vec<(str, u64)> {
     out
 }
 
-/// The combinations of sets a request's tables answer for in the table `every-set` alone: every one no table is named for, the fewest sets first, and none without that table.
+/// The combinations of sets the request names no configuration for, the fewest sets first, whose texts only the whole table `every-set` answers for.
 pub fn searched_combinations(index: Index, c: Collection) -> Vec<Combination> {
     let out: Vec<Combination> = []
-    if table_named(c, EVERY_SET).is_none() { return out }
     for combination in combinations(index) { if table_named(c, combination.token).is_none() { out.push(combination.clone()) } }
     out
 }
 
 priv fn table_named(c: Collection, token: str) -> Option<u32> {
-    for i in 0..c.request.tables.len() { if c.configs[i] == token { return .Some(i.to_u32()) } }
+    for i in 0..c.joins.len() { if c.configs[i] == token { return .Some(i.to_u32()) } }
     .None
 }
 
@@ -221,7 +217,7 @@ pub fn push_rune_points(index: Index, rune: str, mut out: Vec<u32>) fails { Inve
     }
 }
 
-/// What a batch settles under, and the table whose breaks and joins hold what it settles to: the configuration's own, or `every-set` for a combination.
+/// What a batch settles under, and the part of the table whose breaks and joins hold what it settles to: a named configuration's view, or the whole table for a combination the request names no configuration for.
 @derive(Copy)
 priv struct SettledUnder {
     config: u32,
@@ -232,11 +228,11 @@ priv struct SettledUnder {
 priv struct WitnessSearch {
     found: Witnesses,
     cuts: MarkCuts,
-    /// The table `every-set`, or `NOWHERE`.
+    /// The place of the whole table among the collection's joins, after the configurations' views.
     every: u32,
-    /// How many tables the request has.
+    /// How many views the collection's joins hold, the whole table counted.
     tables: u64,
-    /// By facing pair and table, whether the table holds one of the pair's breaks in a word, and across a ZWNJ.
+    /// By facing pair and view, whether the view holds one of the pair's breaks in a word, and across a ZWNJ.
     word_in: Vec<bool>,
     zwnj_in: Vec<bool>,
     /// By table and minted cell, the first letters its join rows put before the cell and after it, in row order.
@@ -318,7 +314,7 @@ priv fn WitnessSearch.new(l: LadderInputs, cells: CellSpace) -> WitnessSearch {
     let c: view Collection = l.collection
     let request: view KernRequest = c.request
     let pairs = l.resolution.pairs.len()
-    let tables = request.tables.len()
+    let tables = c.joins.len()
     let pair_of = Vec.filled(l.breaks.len(), 0u32)
     for i in 0..pairs { for position in l.resolution.members.of(l.resolution.pairs[i].members.to_u64()) { pair_of[position] = i.to_u32() } }
     let reaches = Vec.filled(pairs, (false, false, false))
@@ -356,12 +352,12 @@ priv fn WitnessSearch.new(l: LadderInputs, cells: CellSpace) -> WitnessSearch {
             texts: WitnessTexts { points: [], point_ends: [], slots: [], slot_ends: [], configs: [], sources: [] }, pairs: Vec.filled(pairs, .None),
             groups: Vec.filled(groups, .None), representatives: [], joined, pair_of, joins, group_of, reaches, combinations, settled: 0, settling: 0,
         },
-        cuts: MarkCuts.new(request), every: table_named(c, EVERY_SET) ?? NOWHERE, tables, word_in, zwnj_in, before, after, typed: [[]],
+        cuts: MarkCuts.new(request), every: (c.joins.len() - 1).to_u32(), tables, word_in, zwnj_in, before, after, typed: [[]],
         typed_at: Vec.filled(cells.names.len() + 1, 0), short: short_source(l), gaps: [],
     }
 }
 
-/// Marks each facing pair one of these breaks is in, under each of the break's tables.
+/// Marks each facing pair one of these breaks is in, under each view that holds the break.
 priv fn mark_reach(breaks: Breaks, pair_of: Vec<u32>, reached: Breaks, tables: u64, mut marks: Vec<bool>) {
     for i in 0..reached.len() {
         let (left, right) = reached.pairs[i]
@@ -411,7 +407,7 @@ priv fn WitnessSearch.load_tail(mut s: WitnessSearch, l: LadderInputs, rune: Sym
 
 priv fn add_points(mut text: Vec<u32>, points: [u32]) { for point in points { text.push(point) } }
 
-/// Whether what some tables hold is looked for under `table`: always for a configuration's, and for `every-set` only when no other table holds it.
+/// Whether what some views hold is looked for under `table`: always under a configuration's view, and under the whole table only when no configuration's view holds it.
 priv fn WitnessSearch.sought(s: WitnessSearch, table: u32, configs: [u32]) -> bool {
     let held: bool = false
     for config in configs {

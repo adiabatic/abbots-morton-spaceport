@@ -19,7 +19,7 @@ from typing import Any
 import pytest
 
 from engine.pipeline import (
-    every_set,
+    conform,
     fixtures,
     kern,
     kern_inventory,
@@ -28,6 +28,10 @@ from engine.pipeline import (
     spec_load,
     table_build_exec,
 )
+from engine.pipeline import geometry, surface
+from engine.pipeline import table as table_module
+from engine.pipeline.settle import cell_label
+from engine.pipeline.table import DecisionTable, JoinRow, JoinTable
 from engine.review import kern_routes, store_lock
 from engine.test_glyph_chain_exec import kernable_spec
 from engine.test_kern import (
@@ -39,28 +43,49 @@ from engine.test_kern import (
     TEA_FULL,
     TEA_HALF,
     UTTER,
-    glyphs,
     load,
     roomy_alphabet,
-    tables,
 )
 from engine.test_review_autosave import REPO, free_port, start_server
 
 FIXTURES = Path(__file__).resolve().parent / "review" / "fixtures"
 FLIPPED_HALF = [{"stance": "flipped", "right": {"family": "qsTea", "stance": "half"}, "by": -1}]
-ROWS = {"default": [(NO_LOOP, TEA_FULL, "break"), (NO_FLIPPED, TEA_HALF, "break")]}
+ROWS = [(NO_LOOP, TEA_FULL, "break"), (NO_FLIPPED, TEA_HALF, "break")]
 
 
-class RowTables(dict):
-    """The tables `tables` builds for some rows, which carry the rows, so the minting fixture mints their cells."""
+class RowDecision(DecisionTable):
+    """The table's decision half for some join rows, which lists no cells and carries the rows, so the minting fixture mints their cells."""
 
-    rows: dict = ROWS
+    rows: list = ROWS
+
+
+def row_table(spec, rows: list) -> tuple[RowDecision, JoinTable]:
+    """The table a test hands the routes: no settlement sets, so the one combination is the default configuration, and `rows`, each a (left cell, right cell, junction) reached under it."""
+    decision = RowDecision(config=table_module.TABLE)
+    decision.rows = rows
+    joins = JoinTable(
+        config=table_module.TABLE,
+        rows=tuple(
+            JoinRow(cell_label(spec, left), cell_label(spec, right), junction, 0, 1)
+            for left, right, junction in rows
+        ),
+    )
+    return decision, joins
+
+
+def glyphs(spec, rows: list) -> dict:
+    """The glyph record of every cell `rows` names, realized as engine/test_kern.py realizes them."""
+    cells = {side for left, right, _junction in rows for side in (left, right)}
+    return {
+        one: geometry.realize(spec, surface.resolve_cell(spec, one), name=cell_label(spec, one))
+        for one in cells
+    }
 
 
 class Tree:
     """A repository tree under `tmp_path` holding the rune files of the test alphabet with room after ·No (`roomy_alphabet`), with `kerns`, and the routes over it, handed the tables `rows` gives (`ROWS` by default) in place of reading them from disk. The routes' journal and pass lock lie under the tree's `var/`."""
 
-    def __init__(self, tmp_path: Path, kerns: dict | None = None, rows: dict | None = None) -> None:
+    def __init__(self, tmp_path: Path, kerns: dict | None = None, rows: list | None = None) -> None:
         self.root = tmp_path
         self.spec = load(tmp_path, kerns, roomy_alphabet())
         self.build_out = tmp_path / "engine" / "out" / "build"
@@ -70,9 +95,8 @@ class Tree:
         )
         self.routes.registry = tmp_path / "script.yaml"
         self.routes.schema_dir = spec_load.DEFAULT_SCHEMA_DIR
-        built = RowTables(tables(self.spec, rows or ROWS))
-        built.rows = rows or ROWS
-        self.routes.tables = lambda: (built, "the-stamp", None)  # pyright: ignore[reportAttributeAccessIssue]
+        built = row_table(self.spec, rows or ROWS)
+        self.routes.table = lambda: (built, "the-stamp", None)  # pyright: ignore[reportAttributeAccessIssue]
         self.glyphs = glyphs(self.spec, rows or ROWS)
 
     def classes(self, values: list) -> None:
@@ -81,8 +105,8 @@ class Tree:
         )
 
 
-def mint(spec, built):
-    return glyphs(spec, getattr(built, "rows", ROWS))
+def mint(spec, decision):
+    return glyphs(spec, getattr(decision, "rows", ROWS))
 
 
 @pytest.fixture
@@ -319,12 +343,12 @@ def test_both_routes_answer_on_a_real_server_with_no_store(tmp_path):
         server.wait(timeout=30)
 
 
-class TestTheTableForEveryCombination:
-    """A font with the table `every-set` holds pairs of letters that stand beside each other only with sets on that no settlement configuration combines. The editor resolves the records over them as the build does."""
+class TestTheTable:
+    """The editor reads the build's one table, `every-set`, which holds pairs of letters that stand beside each other only with sets on that no settlement configuration combines, and resolves the records over it as the build does."""
 
     @staticmethod
     def _routes(directory, monkeypatch) -> kern_routes.KernRoutes:
-        """The editor's routes over the tables in `directory` and the toy letters they settle."""
+        """The editor's routes over the table in `directory` and the toy letters it settles."""
         routes = kern_routes.KernRoutes(directory, directory, tables_inputs=lambda: "run-1")
         monkeypatch.setattr(routes, "spec", lambda: (kernable_spec(), ("spec",), None))
         return routes
@@ -338,57 +362,40 @@ class TestTheTableForEveryCombination:
         assert routes._resolved is not None and routes._resolved[2] is not None
         return {member for pair in routes._resolved[2].pairs for member in pair.members}, live
 
-    def test_the_editor_resolves_the_pairs_only_a_combination_reaches(self, tmp_path, monkeypatch):
-        """With the table asked for, the editor has every pair it has without it, and ones only a combination reaches; tables without it are refused by name, never read as if it had no pairs, and read once it is there."""
+    def test_the_editor_resolves_over_the_table_and_refuses_one_without_its_join_table(
+        self, tmp_path, monkeypatch
+    ):
+        """The editor resolves the pairs the table's join rows and beside lists reach under every combination, and mints the cells of the join rows that only a combination no configuration names reaches; a build directory without the join table is refused by the table's name, never read as if it had no pairs, and read once the file is there."""
         table_build_exec.ensure_built()
         kernel_exec.ensure_built()
-        whole, narrow = tmp_path / "whole", tmp_path / "narrow"
-        monkeypatch.setattr(every_set, "ASKED", False)
-        table_build_exec.build_tables(kernable_spec(), narrow, inputs="run-1")
-        monkeypatch.setattr(every_set, "ASKED", True)
+        whole, partial = tmp_path / "whole", tmp_path / "partial"
         table_build_exec.build_tables(kernable_spec(), whole, inputs="run-1")
-        members, live = self._members(self._routes(whole, monkeypatch))
+        routes = self._routes(whole, monkeypatch)
+        members, live = self._members(routes)
         assert live["error"] is None
-        waiting = self._routes(narrow, monkeypatch)
+        loaded, _stamp, _error = routes.table()
+        assert loaded is not None and routes._resolved is not None
+        joins = loaded[1]
+        named = 0
+        for config in kern.reported_configs(joins):
+            named |= 1 << sum(1 << joins.sets.index(name) for name in conform.features_for_config(config))
+        unnamed = {label for row in joins.rows if not row.under & named for label in (row.left, row.right)}
+        minted = {record.name for record in routes._resolved[0].values()}
+        assert members and unnamed and unnamed <= minted
+        shutil.copytree(whole, partial)
+        joins = table_module.joins_path(partial)
+        joins.unlink()
+        waiting = self._routes(partial, monkeypatch)
         _none, refused = self._members(waiting)
         assert (
-            "cannot be read" in refused["error"]["message"] and every_set.TABLE in refused["error"]["message"]
+            "cannot be read" in refused["error"]["message"]
+            and table_module.TABLE in refused["error"]["message"]
         )
-        for path in whole.iterdir():
-            if every_set.TABLE in path.name:
-                shutil.copy2(path, narrow / path.name)
+        shutil.copy2(table_module.joins_path(whole), joins)
         assert self._members(waiting)[0] == members
-        monkeypatch.setattr(every_set, "ASKED", False)
-        alone, live = self._members(self._routes(whole, monkeypatch))
-        assert live["error"] is None
-        assert alone < members
 
 
 class TestFailures:
-    def test_tables_of_more_than_one_build_are_refused_as_an_error_answer(
-        self, tmp_path, monkeypatch, no_kernel
-    ):
-        """Every configuration's tables must carry one stamp, as the inventory's command line demands; tables that mix two builds' are no build's, and the answer says so instead of resolving over them."""
-        from engine.pipeline import conform
-        from engine.pipeline.table import DecisionTable, JoinTable
-
-        stamps = {
-            config: "stamp-a" if index else "stamp-b"
-            for index, config in enumerate(every_set.tables(conform.SETTLEMENT_CONFIGS))
-        }
-        monkeypatch.setattr(
-            kern_routes.table_module,
-            "read_windows_head",
-            lambda out_dir, config, cells_only=False: (stamps[config], DecisionTable(config=config)),
-        )
-        monkeypatch.setattr(kern_routes.table_module, "read_join_tsv", lambda path: JoinTable(config="x"))
-        routes = kern_routes.KernRoutes(tmp_path, tmp_path, tables_inputs=lambda: "stamp-a")
-        tables, stamp, error = routes.tables()
-        assert tables is None and stamp is None and error is not None and "more than one stamp" in error
-        payload = routes.values_payload()
-        assert kern_routes.check_values_payload(payload) == []
-        assert "more than one stamp" in payload["live"]["error"]["message"]
-
     def test_an_exception_while_answering_comes_back_as_the_error_answer(self, tmp_path, no_kernel, minted):
         tree = Tree(tmp_path)
 
@@ -555,7 +562,7 @@ class TestTheWrites:
 
     def test_a_ligature_s_record_lives_in_its_own_file_and_one_it_would_inherit_goes(self, tmp_path):
         """A ligature that keeps ·Utter's outgoing stroke takes ·Utter's record for ·Tea; a value set on the ligature's letters lands in its own file, and the inherited value is no record at all."""
-        rows = {"default": [(LIGATURE_FULL, TEA_FULL, "break"), (UTTER, TEA_FULL, "break")]}
+        rows = [(LIGATURE_FULL, TEA_FULL, "break"), (UTTER, TEA_FULL, "break")]
         tree = Tree(tmp_path, rows=rows)
         assert letters(tree, "qsUtter", "qsTea", 1)[0] == 200
         status, reply = letters(tree, "qsDay_qsUtter", "qsTea", 2)
@@ -664,7 +671,7 @@ class TestTheWrites:
 
     def test_an_edit_that_overlaps_a_cosmetic_copy_alone_is_refused(self, tmp_path):
         """·Day+Utter's bare stance has its ink at the left of a wide drawing, so a deep kern leaves it clear of ·Tea; its cosmetic copy fills the drawing, so the same kern overlaps it under the set."""
-        rows = {"default": [(LIGATURE_BARE, TEA_FULL, "break")]}
+        rows = [(LIGATURE_BARE, TEA_FULL, "break")]
         pair = ("qsDay_qsUtter[bare]", "qsTea[full]")
         for name, cosmetic in (("plain", False), ("redrawn", True)):
             (tmp_path / name).mkdir()
@@ -853,11 +860,10 @@ from typing import Any
 from engine.pipeline import minting
 from engine.review import kern_routes, serve
 from engine import test_review_kern_routes as tests
-from engine.test_kern import tables
 root = Path(sys.argv[1])
 spec = tests.spec_load.load_spec(root / "alphabet" / "runes", root / "alphabet" / "script.yaml", tests.spec_load.DEFAULT_SCHEMA_DIR)
-built = tests.RowTables(tables(spec, tests.ROWS))
-kern_routes.KernRoutes.tables = lambda self: (built, "the-stamp", None)
+built = tests.row_table(spec, tests.ROWS)
+kern_routes.KernRoutes.table = lambda self: (built, "the-stamp", None)
 kern_routes.KernRoutes._source_inputs = lambda self: "the-stamp"
 minting.mint_cell_glyphs = tests.mint
 original = kern_routes.KernRoutes.__init__

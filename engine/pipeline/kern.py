@@ -3,19 +3,19 @@
 A build runs `ams-build`'s own stage (`engine/build-blood/kern_stage.blood`, in its glyph chain), which resolves in process through the kernel modules named below, plans the kern lookup from its resolution in the same process (`engine/build-blood/emit_gpos.blood`), and writes the coverage table `kern.tsv` and `kern-classes.json`; engine/test_glyph_chain_exec.py decodes that stage's resolution into a `KernResolution` and holds it, and both files' text, to this module's. The resolution is the kernel's either way: `resolve` hands the inputs below to one `resolve-kern` process (`kernel_exec.resolve_kern`) and decodes its answer into a `KernResolution`. That process collects the breaks (`engine/kernel-blood/kern_breaks.blood`), splits each rune's cells into sides (`engine/kernel-blood/kern_sides.blood`), matches the records against the breaks and decides each break's value, raising the errors of a record that matches nothing or conflicts with another (`engine/kernel-blood/kern_records.blood`: **Matching.**, **Tiers.**, which covers ligature inheritance and kern groups, and **Precedence.**), and groups the breaks into facing pairs, raising the error of a pair whose breaks take different values (`engine/kernel-blood/kern_pairs.blood`). The comments that open those files are the specification of each step. The stage's inputs:
 
 - The spec's kern records (`model.KernBlock`), which the spec loader parses and checks (`engine/spec-blood/kern.blood`), `spec_load` rebuilds from its kern payload, and the kernel's spec dump leaves out. A rune's `kern:` block sits beside its `policy:`, not in it, because policy shapes settlement and kerning reads settlement's result.
-- The join tables of every settlement configuration, as the build parsed them from `joins-<config>.tsv`. The collection asserts over every row the invariant the design rests on (`Collection.add_join_rows` in `engine/kernel-blood/kern_breaks.blood`): a row is a `break` exactly when its left cell has no live exit and its right cell has no live entry. A violation raises `KernInternalError` naming the row.
-- The pairs a ZWNJ separates, which no join row records. Each configuration's windows head lists the cells settled immediately before a ZWNJ and the cells settled immediately after one (`table.DecisionTable.zwnj_before` and `zwnj_after`, which the kernel's fold gathers: `Grain.beside` in `engine/kernel-blood/fold.blood`), and every cell of the first set meets every cell of the second across a ZWNJ in some text, so the collection takes their product as that configuration's breaks (`Collection.add_across`). A cell after a ZWNJ is the `.locked` copy of a word-initial cell (or, for a rune with no entry on any stance, the word-initial cell itself), drawn and spaced as that cell is, so it lands on the following side its twin is on whenever both meet a break. A head that does not list the ZWNJ cells, or lists none on one side although the spec can settle a letter beside a ZWNJ (`Collection.across`), or a cell before a ZWNJ with a live exit or after one with a live entry, raises `KernInternalError`.
+- The join table, as the build parsed it from `joins-every-set.tsv`, of which the kernel makes each reported configuration's view (`reported_configs`) from the combinations each row is reached under, and takes it whole as well. The collection asserts over every row the invariant the design rests on (`Collection.add_join_rows` in `engine/kernel-blood/kern_breaks.blood`): a row is a `break` exactly when its left cell has no live exit and its right cell has no live entry. A violation raises `KernInternalError` naming the row.
+- The pairs a ZWNJ separates, which no join row records. The windows head lists the cells settled immediately before a ZWNJ and the cells settled immediately after one (`table.DecisionTable.zwnj_before` and `zwnj_after`, which the kernel's fold gathers: `Grain.beside` in `engine/kernel-blood/fold.blood`), each with the combinations it is beside under, and every cell of the first set meets every cell of the second across a ZWNJ in some text, so the collection takes their product under each configuration as that configuration's breaks (`Collection.add_across`). A cell after a ZWNJ is the `.locked` copy of a word-initial cell (or, for a rune with no entry on any stance, the word-initial cell itself), drawn and spaced as that cell is, so it lands on the following side its twin is on whenever both meet a break. A head that does not list the ZWNJ cells, or lists none on one side although the spec can settle a letter beside a ZWNJ (`Collection.across`), or a cell before a ZWNJ with a live exit or after one with a live entry, raises `KernInternalError`.
 - The letters' ss10 copies (`minting.mint_raw_glyphs`). Under the isolated overlay nothing forms or joins, so every ordered pair of letters is a break between their copies (`Collection.add_under`). A copy is drawn from its letter's isolated cell (`geometry.isolated_cell`) with its anchors stripped, so the stage treats the copy as that cell: it is a member of the cell's sides, records match it as they match the cell, and its pairs carry each overlay configuration (`overlay_configs`). A copy whose isolated cell has a live exit would break that rule, and raises `KernInternalError`; no rune draws one.
 - The realized glyph records, which give each cell its ink and its advance as the font compile advances them (`engine/build-blood/assembly.blood`; `advance` in `engine/kernel-blood/kern_sides.blood`): the drawing's width plus `INK_X_OFFSET` blank pixels on each side, less the Senior tightening's pixel.
 
-- The kern glyphs (`ResolvedSpec.kern_glyphs`): the punctuation marks the registry lists, each one cell of its own (`model.kern_glyph_cell`) with the drawing and the advance the loader gave it. The collection gives each its breaks with the letters (`Collection.add_beside_glyphs`): the cells each configuration's windows head lists beside the run edge, since the font settles a letter beside a mark as it settles one there, or beside the namer dot for the dot's two glyphs, the cells beside a ZWNJ, and the overlay's source cells; and its breaks with the other marks, every one of which it meets in every configuration (`Collection.add_marks`). A mark's own records live in its `KernGlyph.kern`, a record names one with `right.glyph`, and a mark is one side on each face, named by its glyph.
+- The kern glyphs (`ResolvedSpec.kern_glyphs`): the punctuation marks the registry lists, each one cell of its own (`model.kern_glyph_cell`) with the drawing and the advance the loader gave it. The collection gives each its breaks with the letters (`Collection.add_beside_glyphs`): the cells the windows head lists beside the run edge under each configuration, since the font settles a letter beside a mark as it settles one there, or beside the namer dot for the dot's two glyphs, the cells beside a ZWNJ, and the overlay's source cells; and its breaks with the other marks, every one of which it meets in every configuration (`Collection.add_marks`). A mark's own records live in its `KernGlyph.kern`, a record names one with `right.glyph`, and a mark is one side on each face, named by its glyph.
 - The kern groups (`ResolvedSpec.kern_groups`): named sets of kern glyphs that share a kern list, which each member takes below its own (`engine/kernel-blood/kern_records.blood`, **Tiers.**).
 
 **Side names** spell the keys a record would use, in brackets after the rune: `qsNo` for the rune as a whole, `qsNo[flipped]` for a stance, `qsGay[sole entry=baseline]` or `qsGay[sole exit=none]` for a state of a stance on the leading or the following side, and `qsTea[half exit=x-height bitmap=padded-left-1]` for a bound drawing (`Side.name`, and `KernSide.name` for the kernel's messages and its order of the facing pairs). A side split off at the last level with no bound drawing keeps its state's name, so `qsOut_qsTea[sole entry=baseline]` beside `qsOut_qsTea[sole entry=baseline bitmap=low-bend]` is the state's cells less the bound ones.
 
 **Facing pairs.** A facing pair is a leading side and a following side with at least one reachable break between their cells, in any settlement configuration, across a ZWNJ, or under the overlay. `resolve` keeps each one's configurations and its member cell pairs.
 
-**`kern.tsv`** (`kern_tsv`) has a comment line, a column line, then one row per facing pair: the leading rune, the leading side's name, the following rune, the following side's name, `by` (0 when no record matches), the deciding record's provenance (empty when none, with ` (inherited)` after a record a ligature inherits, and comma-separated when one value comes from several records), the configurations that reach the pair (settlement configurations in table order, then the overlay), and which of the two sides is `mixed` (`leading`, `following`, both joined by a comma, or empty). Rows are sorted by the leading rune in code-point order with each ligature after its lead (`rune_order_key`), then the leading side's name, the following rune and the following side's name.
+**`kern.tsv`** (`kern_tsv`) has a comment line, a column line, then one row per facing pair: the leading rune, the leading side's name, the following rune, the following side's name, `by` (0 when no record matches), the deciding record's provenance (empty when none, with ` (inherited)` after a record a ligature inherits, and comma-separated when one value comes from several records), the configurations that reach the pair (the reported ones, `reported_configs`, in `conform.SETTLEMENT_CONFIGS` order, then the overlay), and which of the two sides is `mixed` (`leading`, `following`, both joined by a comma, or empty). Rows are sorted by the leading rune in code-point order with each ligature after its lead (`rune_order_key`), then the leading side's name, the following rune and the following side's name.
 
 **`kern-classes.json`** (`classes_document`, which `ams-build` writes once read-back has passed) is the assignment the font was compiled from, in the form the conformance sweep reads: each glyph's leading side and following side by name, and every facing pair with its value, 0 included, as `[leading side, following side, by]`. The sweep checks every shaped break against it, as the facts carry it (`read_facts_kern` in `engine/build-blood/sweep_facts.blood`): a break between two glyphs whose sides form no facing pair there is a break the stage never reached, even when each glyph has its sides from other breaks.
 
@@ -24,10 +24,10 @@ A build runs `ams-build`'s own stage (`engine/build-blood/kern_stage.blood`, in 
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 
-from engine.pipeline import geometry, kernel_exec, surface
+from engine.pipeline import conform, geometry, kernel_exec, surface
 from engine.pipeline.model import (
     CellId,
     GlyphRecord,
@@ -40,6 +40,7 @@ from engine.pipeline.model import (
     kern_glyph_cell,
 )
 from engine.pipeline.settle import cell_label
+from engine.pipeline.table import TABLE, DecisionTable, JoinTable
 
 KERN_TSV = "kern.tsv"
 KERN_CLASSES_JSON = "kern-classes.json"
@@ -67,7 +68,7 @@ class KernPlanError(AssertionError):
 
 
 class KernInternalError(AssertionError):
-    """An invariant the kern stage rests on does not hold: a join row that breaks while a facing side is live, or joins while one is not; a join row or a ZWNJ cell naming a cell no glyph was minted for; a windows head that lists no ZWNJ cells; a cell before a ZWNJ with a live exit or after one with a live entry; an ss10 copy drawn from a cell with a live side; or a kernel whose break collection reads the overlay configurations otherwise than this module (`overlay_configs`). The kernel checks each one but the last and answers its message, which `resolve` raises as this."""
+    """An invariant the kern stage rests on does not hold: a join row that breaks while a facing side is live, or joins while one is not; a join row or a ZWNJ cell naming a cell no glyph was minted for; a cell before a ZWNJ with a live exit or after one with a live entry; an ss10 copy drawn from a cell with a live side; or a kernel whose break collection reads the overlay configurations otherwise than this module (`overlay_configs`). The kernel checks each one but the last and answers its message, which `resolve` raises as this."""
 
 
 @dataclass(frozen=True)
@@ -121,7 +122,7 @@ class FacingPair:
 
 @dataclass(frozen=True)
 class KernResolution:
-    """The stage's result: each cell's leading and following side (a cell is on a side only when it meets a break from that side), each overlay copy's source cell by the copy's glyph name, each cosmetic copy's source cell likewise (`model.cosmetic_copies`), and every facing pair in `kern.tsv` order."""
+    """The stage's result: each cell's leading and following side (a cell is on a side only when it meets a break from that side), each overlay copy's source cell by the copy's glyph name, each cosmetic copy's source cell likewise (`model.cosmetic_copies`), and every facing pair in `kern.tsv` order, its configurations those the kernel gives it less the table `every-set` whole, which is no configuration."""
 
     leading: Mapping[CellId, Side]
     following: Mapping[CellId, Side]
@@ -176,25 +177,18 @@ class KernResolution:
         return {member: pair.by for pair in self.pairs if pair.by for member in pair.members}
 
 
-def _rows(joins: object) -> Iterable:
-    return getattr(joins, "rows", ())
-
-
-def _joins_of(entry: object) -> object:
-    return entry[1] if isinstance(entry, (tuple, list)) else entry
-
-
-def _decision_of(entry: object) -> object | None:
-    return entry[0] if isinstance(entry, (tuple, list)) else None
+def reported_configs(joins: JoinTable) -> tuple[str, ...]:
+    """Return the configurations kern.tsv names for a table: `conform.reported_configs` of its sets (`JoinTable.sets`)."""
+    return conform.reported_configs(joins.sets)
 
 
 def _kernel_inputs(
     spec: ResolvedSpec,
-    tables: Mapping[str, object],
+    table: tuple[DecisionTable, JoinTable],
     glyphs: Mapping[CellId, GlyphRecord],
     ss10_copies: Mapping[str, str] | None,
 ) -> tuple[dict[str, CellId], dict[CellId, GlyphRecord], tuple]:
-    """Return what the kernel's kern subcommands read beside the spec: each ss10 copy's source cell, the glyph records realized for the sources no settlement minted, and the four request arguments `kernel_exec.resolve_kern` takes after the spec (the minted cells, the realized ones, each configuration's join rows and decision table, and each copy with its source cell's index)."""
+    """Return what the kernel's kern subcommands read beside the spec: each ss10 copy's source cell, the glyph records realized for the sources no settlement minted, and the five request arguments `kernel_exec.resolve_kern` takes after the spec (the minted cells, the realized ones, the reported configurations, the table, and each copy with its source cell's index)."""
     copies = ss10_copies or {}
     sources: dict[str, CellId] = {}
     for rune in spec.runes:
@@ -212,15 +206,16 @@ def _kernel_inputs(
     inputs = (
         list(glyphs.items()),
         list(realized.items()),
-        [(config, _rows(_joins_of(entry)), _decision_of(entry)) for config, entry in tables.items()],
+        reported_configs(table[1]),
+        table,
         [(copy, position[source]) for copy, source in sources.items()],
     )
     return sources, realized, inputs
 
 
-def _check_configs(spec: ResolvedSpec, tables: Mapping[str, object], configs: Sequence[str]) -> None:
-    """Raise `KernInternalError` unless the kernel names the configurations this module names: the tables', then each overlay configuration not among them."""
-    expected = tuple(dict.fromkeys([*tables, *overlay_configs(spec)]))
+def _check_configs(spec: ResolvedSpec, joins: JoinTable, configs: Sequence[str]) -> None:
+    """Raise `KernInternalError` unless the kernel names the configurations this module names: the reported ones (`reported_configs`), then the table whole (`table.TABLE`), then each overlay configuration not among them."""
+    expected = tuple(dict.fromkeys([*reported_configs(joins), TABLE, *overlay_configs(spec)]))
     if tuple(configs) != expected:
         raise KernInternalError(
             f"the kernel's break collection names the configurations {', '.join(configs)} where the stage names {', '.join(expected)}; the two read the overlay configurations differently"
@@ -290,21 +285,21 @@ def rune_order_key(spec: ResolvedSpec, rune: str) -> tuple[int, ...]:
 
 def resolve(
     spec: ResolvedSpec,
-    tables: Mapping[str, object],
+    table: tuple[DecisionTable, JoinTable],
     glyphs: Mapping[CellId, GlyphRecord],
     ss10_copies: Mapping[str, str] | None = None,
     *,
     build: bool = True,
 ) -> KernResolution:
-    """Resolve the spec's kern records over the breaks of `tables` (the join rows' breaks and the pairs a ZWNJ separates), the overlay's pairs of `ss10_copies` and the kern glyphs' breaks, as the module docstring says, through the kernel's `resolve-kern` (`kernel_exec.resolve_kern`), which collects the breaks and resolves the records in one process, and decode its answer into a `KernResolution` (`_resolution_of`). `tables` maps a configuration to its join table or to its `(decision, joins)` pair, and a configuration handed a join table alone contributes no break beside a boundary; `glyphs` are the minted cells' glyph records, whose names are the labels the tables name cells by. Each letter `ss10_copies` maps to a copy has its isolated cell (`geometry.isolated_cell`) as the copy's source cell, realized here when no settlement minted it. With `build` false the kernel binary a build left runs and no compiler does, as the review server's kern routes ask. Raises `KernError` with the authoring errors the kernel reports, none of them on a narrowed spec (`engine/kernel-blood/kern_records.blood`, **Precedence.**, and `narrowed_sides` in `engine/kernel-blood/kern_sides.blood`), and `KernInternalError` with the kernel's message when an invariant the stage rests on fails."""
-    sources, realized, inputs = _kernel_inputs(spec, tables, glyphs, ss10_copies)
+    """Resolve the spec's kern records over the breaks of the table `table`, a `(decision, joins)` pair (the join rows' breaks and the pairs a ZWNJ separates, under each reported configuration and the table whole), the overlay's pairs of `ss10_copies` and the kern glyphs' breaks, as the module docstring says, through the kernel's `resolve-kern` (`kernel_exec.resolve_kern`), which collects the breaks and resolves the records in one process, and decode its answer into a `KernResolution` (`_resolution_of`). Of the decision table only the cells it lists beside each boundary and their combinations are read; `glyphs` are the minted cells' glyph records, whose names are the labels the table names cells by. Each letter `ss10_copies` maps to a copy has its isolated cell (`geometry.isolated_cell`) as the copy's source cell, realized here when no settlement minted it. With `build` false the kernel binary a build left runs and no compiler does, as the review server's kern routes ask. Raises `KernError` with the authoring errors the kernel reports, none of them on a narrowed spec (`engine/kernel-blood/kern_records.blood`, **Precedence.**, and `narrowed_sides` in `engine/kernel-blood/kern_sides.blood`), and `KernInternalError` with the kernel's message when an invariant the stage rests on fails."""
+    sources, realized, inputs = _kernel_inputs(spec, table, glyphs, ss10_copies)
     answer = kernel_exec.resolve_kern(spec, *inputs, build=build)
-    return _resolution_of(spec, tables, glyphs, answer, sources, realized)
+    return _resolution_of(spec, table, glyphs, answer, sources, realized)
 
 
 def _resolution_of(
     spec: ResolvedSpec,
-    tables: Mapping[str, object],
+    table: tuple[DecisionTable, JoinTable],
     glyphs: Mapping[CellId, GlyphRecord],
     answer: kernel_exec.ResolvedKern,
     sources: Mapping[str, CellId],
@@ -313,7 +308,7 @@ def _resolution_of(
     """Decode a `resolve-kern` answer into a `KernResolution`, raising in this order: an internal error, then configurations the kernel names otherwise than this module (`_check_configs`), then the authoring errors. Each side becomes one `Side`, shared by every cell and pair that names it; each decider's record is the record at its position in `_all_records` order, which holds a record equal to the one the kernel read; and the overlay sources, the realized records and the cosmetic copies' sources are this module's own."""
     if answer.internal is not None:
         raise KernInternalError(answer.internal)
-    _check_configs(spec, tables, answer.breaks.configs)
+    _check_configs(spec, table[1], answer.breaks.configs)
     if answer.issues is not None:
         raise KernError(answer.issues)
     sides = [
@@ -334,7 +329,7 @@ def _resolution_of(
                 following=sides[pair.following],
                 by=pair.by,
                 deciders=tuple(Decider(records[record], inherited) for record, inherited in pair.deciders),
-                configs=pair.configs,
+                configs=tuple(config for config in pair.configs if config != TABLE),
                 members=pair.members,
             )
             for pair in answer.pairs

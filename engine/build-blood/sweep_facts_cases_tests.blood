@@ -1,6 +1,6 @@
 // The tests of whole sweep facts. `fixtures/sweep-facts/` holds a request over the font of `fixtures/readback/letters/`, the spec, the tables and the kern assignment it names, the facts `sweep-facts` writes of it (`facts.json`) and its answer (`answer.json`). `cases.json` beside them holds what differs from it, one thing in each, and what comes of it: the refusal, or the edits that make the facts and the answer its own. The refusals, the facts and the answers are the program's own (`uv run python -m engine.tools.goldens sweep-facts`), but whether a case is refused is written by hand: a case that is has `refused`, which is `""` until the command writes it.
 //
-// The spec is the one of `fixtures/glyph-chain/letters/`, and the join tables are those of `fixtures/emit/letters/`, which no fact is taken from, though a request whose tables are damaged is refused. The heads and `kern-classes.json` go with the font. The edits are written by hand, as in `readback_cases_tests.blood`, and a file that changes in any byte moves the edits after it. The sweep reads such facts for every unit, so a change to `facts.json` changes what each of them reads.
+// The spec is the one of `fixtures/glyph-chain/letters/`, and the join table is the one of `fixtures/emit/letters/`: `windows-every-set.head.json.gz` is its head line (`head-every-set.txt`) gzipped and `joins-every-set.tsv` a copy of its joins. No fact is taken from the table, though a request whose table is damaged is refused. The table's heads and `kern-classes.json` go with the font. The edits are written by hand, as in `readback_cases_tests.blood`, and a file that changes in any byte moves the edits after it. The sweep reads such facts for every unit, so a change to `facts.json` changes what each of them reads.
 namespace ams_build
 
 priv const FACTS_CASES: str = "fixtures/sweep-facts"
@@ -11,9 +11,9 @@ priv fn facts_case_part(name: str) -> str {
         "as it is" => "{\"format\":\"ams-sweep-facts-answer/1\",\"glyphs\":68,\"cells\":20}\n",
         "no table" => "\"glyphs\":68,\"cells\":0}",
         "the output is request.json" => "output, request.json, names the file of the request, request.json, which the facts are read from",
-        "another stamp" => "windows-default.tsv.gz.head: the head is stamped \"emit-cli\" where the build is stamped \"another-stamp\"",
+        "another stamp" => "windows-every-set.tsv.gz.head: the head is stamped \"emit-cli\" where the build is stamped \"another-stamp\"",
         "kerning of another format" => "kern-classes.json: not a ams-kern-classes/2 document",
-        "CFF byte 135 is 0" => "font.otf: it has no glyph qsPea.half.ex-y5.locked, the glyph a settled cell of these tables is minted as: the font and these tables are not one build's",
+        "CFF byte 135 is 0" => "font.otf: it has no glyph qsPea.half.ex-y5.locked, the glyph a settled cell of this table is minted as: the font and this table are not one build's",
         "a file that is no font" => "font.otf: it is not an OpenType font: ",
         _ => "",
     }
@@ -119,7 +119,7 @@ test "each group of cases for sweep facts has its test" {
 }
 
 @tag("golden", "golden-sweep-facts")
-test "the facts of a font and its tables are as recorded" {
+test "the facts of a font and its table are as recorded" {
     provide { std.sys.Host, ams_sweep.Posix } { assert facts_cases_run("whole")? == "" }
 }
 

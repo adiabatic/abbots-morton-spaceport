@@ -21,7 +21,6 @@ from engine.pipeline import (
     build_exec,
     build_lock,
     conform,
-    every_set,
     fingerprint,
     glyph_chain_exec,
     glyph_facts,
@@ -32,6 +31,7 @@ from engine.pipeline import (
 )
 from engine.pipeline import table as table_module
 from engine.pipeline.model import ResolvedSpec
+from engine.pipeline.table import DecisionTable, JoinTable
 from engine.pipeline.spec_load import load_default_spec
 from engine.tools import console, sweep_binary, sweep_facts_exec, sweep_run_exec
 from engine.tools.cycle_timings import (
@@ -51,7 +51,7 @@ def run_font_conformance(
     jobs: int = 1,
     summary_name: str = "conform_summary.json",
 ) -> dict:
-    """Run the exhaustive font-versus-settlement sweep and return its summary: the per-edit sweep at `max_length` 4 over every settlement configuration, the overlay configuration at `conform.OVERLAY_MAX_LENGTH` and each cosmetic configuration at `conform.COSMETIC_MAX_LENGTH` whatever `max_length` is, while `conform.COMBINED_CONFIGS_SWEPT` is on each combination of stylistic sets over the texts that hold a letter of each of its sets, and a hand run past `conform.SWEEP_MAX_LENGTH` through `--conform-max-length`. `make conform-deep` does not call it: `engine/tools/deep_sweep.py` asks the same driver for its own runs. Only the summary's `pass` says whether the font passed (`evaluate_conform_gate` reads it): the driver finishes a run whose units diverged as it finishes a clean one.
+    """Run the exhaustive font-versus-settlement sweep and return its summary: the per-edit sweep at `max_length` 4 over every settlement configuration, the overlay configuration at `conform.OVERLAY_MAX_LENGTH` and each cosmetic configuration at `conform.COSMETIC_MAX_LENGTH` whatever `max_length` is, each other combination of stylistic sets over the texts that hold a letter of each of its sets, and a hand run past `conform.SWEEP_MAX_LENGTH` through `--conform-max-length`. `make conform-deep` does not call it: `engine/tools/deep_sweep.py` asks the same driver for its own runs. Only the summary's `pass` says whether the font passed (`evaluate_conform_gate` reads it): the driver finishes a run whose units diverged as it finishes a clean one.
 
     This process reads the tables' heads under `out_dir` only for their stamp. The build binary reads the tables for the glyph inventory the facts name settled cells and read their anchors with, and `kern-classes.json` beside the font (`build_kern_classes`) for the kern assignment every shaped break is checked against (`ams-build sweep-facts`, through `sweep_run_exec.conform_sweep`). The sweep itself takes no table, because it checks HarfBuzz's behavior against the kernel's, and read-back has already checked that the font holds the rules the build planned. A stamp mismatch stops with an error instead of rebuilding: the enumeration costs a whole kernel fan-out, and an inventory built here could describe runes that have since changed. The split-buffer check runs as part of this sweep, on every text that contains a splitter.
 
@@ -183,14 +183,14 @@ def _build_red(started: float) -> Callable[[str], None]:
 
 @dataclass(frozen=True)
 class GatesOnlyBase:
-    """The build a `--gates-only` pass re-runs the gates over: each settlement configuration's decision table paired with its join table, and the build's own pipeline_summary.json, whose defect fields the pass rewrites."""
+    """The build a `--gates-only` pass re-runs the gates over: the decision table paired with its join table, and the build's own pipeline_summary.json, whose defect fields the pass rewrites."""
 
-    tables: dict[str, tuple]
+    table: tuple[DecisionTable, JoinTable]
     pipeline_summary: dict
 
 
 def gates_only_base(out_dir: Path, inputs: str) -> GatesOnlyBase | str:
-    """Return the build under `out_dir` that a `--gates-only` pass reads, or the reason the pass refuses it. The pass reads five things: the table heads stamped with `inputs` (`run_build.serialized_tables`, through each configuration's head file), Senior-Regular.otf, the glyph-facts sidecar beside it, which the pin gate reads (`glyph_facts.FILE_NAME`), a pipeline_summary.json that parses to an object, and every configuration's join table, and `every-set`'s where a build makes that table (`every_set.tables`), which the defect gates read with them. `run_gates_only` exits with the returned reason, and the artifact cycle plans a gates-only rerun only when this returns a build (`artifact_cycle.gates_only_base_present`), so the cycle never plans a rerun the pass would refuse over the build on disk, which it would otherwise plan again on every pass until `--fresh`. It leaves out manual_pins_summary.json and the Stage A record, because the pass writes them. Nor does it read the table-only branch's results (the string replay, the rule witnesses and the shipped-order walks), which the pass does not rerun: the pass records a green only over a prior green, which shows that branch passed over a build of the same build-side inputs its key names, and the stamp shows the tables on disk were stamped from those inputs. The build is deterministic, so those can be the tables that branch passed even when the full build that wrote them went red in that branch, and the two checks are necessary conditions for that, not sufficient ones (`run_gates_only` names the gaps). What they show rests on the prior green, never on the red build: a failed run never vouches for the artifacts it left. The cycle deletes pipeline_summary.json before it spawns a full build, and the build writes that file only after the compile and the read-back, so a build the cycle spawned that stopped earlier has no summary and is refused here."""
+    """Return the build under `out_dir` that a `--gates-only` pass reads, or the reason the pass refuses it. The pass reads five things: the table head stamped with `inputs` (`run_build.serialized_tables`, through its head file), Senior-Regular.otf, the glyph-facts sidecar beside it, which the pin gate reads (`glyph_facts.FILE_NAME`), a pipeline_summary.json that parses to an object, and the join table, which the defect gates read with it. `run_gates_only` exits with the returned reason, and the artifact cycle plans a gates-only rerun only when this returns a build (`artifact_cycle.gates_only_base_present`), so the cycle never plans a rerun the pass would refuse over the build on disk, which it would otherwise plan again on every pass until `--fresh`. It leaves out manual_pins_summary.json and the Stage A record, because the pass writes them. Nor does it read the table-only branch's results (the string replay, the rule witnesses and the shipped-order walks), which the pass does not rerun: the pass records a green only over a prior green, which shows that branch passed over a build of the same build-side inputs its key names, and the stamp shows the tables on disk were stamped from those inputs. The build is deterministic, so those can be the tables that branch passed even when the full build that wrote them went red in that branch, and the two checks are necessary conditions for that, not sufficient ones (`run_gates_only` names the gaps). What they show rests on the prior green, never on the red build: a failed run never vouches for the artifacts it left. The cycle deletes pipeline_summary.json before it spawns a full build, and the build writes that file only after the compile and the read-back, so a build the cycle spawned that stopped earlier has no summary and is refused here."""
     serialized = run_build.serialized_tables(out_dir, inputs)
     if serialized is None:
         return f"the stamped window enumerations under {out_dir} are missing, unreadable, or were built from other sources than the ones on disk — run `uv run python -m engine.pipeline.run_build` (or a cycle pass) first; --gates-only re-runs the gates over a build, it does not make one"
@@ -206,17 +206,12 @@ def gates_only_base(out_dir: Path, inputs: str) -> GatesOnlyBase | str:
         pipeline_summary = None
     if not isinstance(pipeline_summary, dict):
         return f"no readable {summary_path} — the defect fields are rewritten into the build's own summary, and a build that left none is not a build this pass can stand on; run `uv run python -m engine.pipeline.run_build` first"
-    tables: dict[str, tuple] = {}
-    alone = [every_set.TABLE] if every_set.asked(conform.SETTLEMENT_CONFIGS) else []
-    for name in (*serialized, *alone):
-        joins_path = out_dir / f"joins-{name}.tsv"
-        try:
-            joins = table_module.read_join_tsv(joins_path)
-            if name in serialized:
-                tables[name] = (serialized[name], joins)
-        except (OSError, ValueError) as error:
-            return f"{joins_path} is missing or unreadable ({error}) — the defect gate reads the join tables beside the enumeration, so this pass cannot rerun the gates over this build; run `uv run python -m engine.pipeline.run_build` first"
-    return GatesOnlyBase(tables=tables, pipeline_summary=pipeline_summary)
+    joins_path = table_module.joins_path(out_dir)
+    try:
+        joins = table_module.read_join_tsv(joins_path)
+    except (OSError, ValueError) as error:
+        return f"{joins_path} is missing or unreadable ({error}) — the defect gate reads the join table beside the enumeration, so this pass cannot rerun the gates over this build; run `uv run python -m engine.pipeline.run_build` first"
+    return GatesOnlyBase(table=(serialized, joins), pipeline_summary=pipeline_summary)
 
 
 def facing_side_names(resolution: Mapping) -> list[tuple[str, str]]:
@@ -316,7 +311,7 @@ def run_gates_only(out_dir: Path = run_build.OUT_DIR) -> None:
     console.phase("defect_gates")
     start = time.perf_counter()
     try:
-        chain = run_build.glyph_chain_alone(spec, out_dir, list(base.tables), inputs).chain
+        chain = run_build.glyph_chain_alone(spec, out_dir, inputs).chain
     except glyph_chain_exec.GlyphChainError as error:
         _exit_red(run_build.failure_text(error), started, status="FAILED", key=before)
     print(f"[t] defect_gates {time.perf_counter() - start:.1f}s", flush=True)
@@ -574,13 +569,13 @@ def main(argv: list[str] | None = None) -> None:
         "--kernel-threads",
         type=int,
         default=None,
-        help="how many settlement configurations the kernel's table build runs at once, capped at the configuration count and the cores this process may actually run on; the default is all of them, or one at a time on a machine with less than 24 GB of memory. AMS_KERNEL_THREADS states another default, and this flag beats it. The string replay after the build has its own width, --replay-threads",
+        help="how many threads the kernel's table build re-settles on, capped at the cores this process may actually run on; the default is those cores. AMS_KERNEL_THREADS states another default, and this flag beats it. The string replay after the build has its own width, --replay-threads",
     )
     parser.add_argument(
         "--replay-threads",
         type=int,
         default=None,
-        help="how many settlement configurations the string replay after the build walks at once, as threads of one kernel process, capped at the configuration count and the cores this process may actually run on; the default is all of them. AMS_REPLAY_THREADS states another default, and this flag beats it",
+        help="how many threads the string replay after the build walks the combinations on, one kernel process, and the set-table check beside it runs on, capped at the cores this process may actually run on; the default is all of them. AMS_REPLAY_THREADS states another default, and this flag beats it",
     )
     args = parser.parse_args(argv)
     stated = args.jobs if args.jobs is not None else conform_jobs

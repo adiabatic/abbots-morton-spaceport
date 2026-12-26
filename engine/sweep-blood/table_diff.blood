@@ -1,19 +1,23 @@
-// The review corpus's table diff: for each settled configuration, and for the table for every combination of the stylistic sets, the rows that a build's settlement and join tables add, remove and change against the accepted snapshot's, and the certificates of both tables' rules.
+// The review corpus's table diff: the rows that a build's table `every-set` (ams_kernel.EVERY_SET) adds, removes and changes against the accepted snapshot's, the combinations of the stylistic sets whose texts reach each row on each side, and the certificates of both tables' rules.
 //
-// Which configurations are diffed: one that the snapshot does not hold and whose build has no settlement table is absent. One whose tables hold the same bytes on both sides is the same. Otherwise both sides are read, a table that is not there as one with no rows. A review refuses a side without the table for every combination of the stylistic sets before it diffs any ([`check_every_set`]).
+// Both sides must hold the table ([`check_build_tables`]). Where its settlement and join tables hold the same bytes on both sides and the rules are reached under the same combinations, the table is the same.
 //
-// The settlement diff: a row with a key both sides hold is passed over where its value is the same, and is else changed, or changed in provenance only. The rows with a key only one side holds are grouped by input, and an input with both removals and additions makes one regrouped entry of them. The entries come in this order: the changed ones, in the snapshot's row order; the regrouped ones, by input in byte order; the other removals, group by group in the snapshot's row order; the other additions, likewise in the build's.
+// **Combinations.** A combination is a subset of the stylistic sets, numbered with a bit for each set in the order its side lists them: the join table's first line and the windows head's `combinations.sets`, which must agree. Each join row carries the mask of the combinations whose texts reach it (`under`), and the windows head carries each rule's (`combinations.rules`). The diff writes every mask in one order, the sets of both sides in name order ([`TableChange.sets`]). A set that one side does not have renames no letter there, so a combination with it reaches on that side what the combination without it does.
 //
-// The join diff: the changed and removed rows in the snapshot's row order, then the added ones in the build's.
+// The settlement diff: a row with a key both sides hold is passed over where its value and its mask are the same, is changed in its mask only where only the mask differs, and is else changed, or changed in provenance only. The rows with a key only one side holds are grouped by input, and an input with both removals and additions makes one regrouped entry of them. The entries come in this order: the changed ones, in the snapshot's row order; the regrouped ones, by input in byte order; the other removals, group by group in the snapshot's row order; the other additions, likewise in the build's.
+//
+// The join diff: the changed and removed rows in the snapshot's row order, then the added ones in the build's. A row whose mask alone changed is changed.
 //
 // Certificates: the snapshot's are its certificates file's, a line a rule. The build's are read only where a settlement row changed, from its windows head file, and spelled over the spec. Without a spec, a diff that comes to spell them ends there and says so, so a caller loads a spec only when a settlement row changed.
+//
+// A configuration's view of the diff (`table_view.blood`) is what changes for the texts of one combination.
 //
 // The tables and files are read in exactly the form their writers write, and anything else is refused with a line that names the file.
 namespace ams_sweep
 
 /// What a diff entry says of its rows.
 @derive(Copy, Eq)
-pub enum DiffBucket { Added, Removed, Regrouped, Changed, ProvenanceOnly }
+pub enum DiffBucket { Added, Removed, Regrouped, Changed, ProvenanceOnly, ReachOnly }
 
 /// A bucket's name in the corpus.
 pub fn DiffBucket.name(bucket: DiffBucket) -> str {
@@ -23,6 +27,7 @@ pub fn DiffBucket.name(bucket: DiffBucket) -> str {
         .Regrouped => "regrouped",
         .Changed => "changed",
         .ProvenanceOnly => "provenance-only",
+        .ReachOnly => "reach-only",
     }
 }
 
@@ -39,6 +44,10 @@ pub struct SettlementValue {
     pub outcome: str,
     pub joint: bool,
     pub provenance: str,
+    /// The combinations whose texts reach the row, a bit a combination in the order of the change's sets.
+    pub reach: u32,
+    /// The row's place in its side's table, whose first row that a text matches is the one that settles it.
+    pub row: u64,
 }
 
 @derive(Eq)
@@ -57,6 +66,8 @@ pub struct SettlementEntry {
 pub struct JoinValue {
     pub junction: str,
     pub extension: i64,
+    /// The combinations whose texts reach the row, as a settlement value's.
+    pub under: u32,
 }
 
 @derive(Eq)
@@ -76,14 +87,17 @@ pub struct RuleCertificate {
     pub outcome: str,
     /// The text that reaches the rule, or none where the rule has no text.
     pub text: Option<Vec<u32>>,
+    /// The combinations whose texts reach the rule, as a settlement value's.
+    pub reach: u32,
 }
 
-/// What a diff finds of a configuration.
+/// What a diff finds.
 @derive(Copy, Eq)
-pub enum DiffState { Absent, Same, Unchanged, Unspelled, Changed }
+pub enum DiffState { Same, Unchanged, Unspelled, Changed }
 
-/// One configuration's diff. All but its state is empty unless it is changed.
+/// The diff of the table, or a configuration's view of it. All but its name and state is empty unless it is changed.
 pub struct TableChange {
+    /// The table's name, or the configuration a view is of.
     pub config: str,
     pub state: DiffState,
     pub settlement: Vec<SettlementEntry>,
@@ -92,92 +106,140 @@ pub struct TableChange {
     pub old: Vec<RuleCertificate>,
     /// The build's, in rule order, or none where no settlement row changed.
     pub new: Vec<RuleCertificate>,
+    /// The sets of both sides in name order: bit i of a combination's number is set i.
+    pub sets: Vec<str>,
+    /// The letters that sets rename in the snapshot's table, and in the build's.
+    pub markers: Vec<Markers>,
+    /// By side, the snapshot's and then the build's, the combinations under which a text holds each form that a join row or a boundary list names, a bit a combination's number: those of the join rows with the form on either side and of the boundary lists that hold it. A form that none names has no entry here, and a view holds it under every combination (`held_under` in `table_view.blood`), since nothing records where it stands.
+    pub reached: Vec<Map<str, u32>>,
 }
 
-priv fn TableChange.of(config: str, state: DiffState) -> TableChange { TableChange { config: config.clone(), state, settlement: [], joins: [], old: [], new: [] } }
+pub fn TableChange.of(config: str, state: DiffState) -> TableChange { TableChange { config: config.clone(), state, settlement: [], joins: [], old: [], new: [], sets: [], markers: [], reached: [] } }
 
-/// The snapshot's files of a configuration.
-priv struct SnapshotTables {
-    settlement: str,
-    joins: str,
-    certificates: str,
+/// Refuses a build without the table `every-set`.
+pub fn check_build_tables(build: str) needs { std.sys.Fs } fails { SweepError } {
+    let table = ams_kernel.EVERY_SET
+    if !is_file(path_in(build, "settlement-$table.tsv")) || !is_file(path_in(build, "joins-$table.tsv")) { fail sweep_failure("the build $build has no `$table` table; rebuild it with `uv run python -m engine.pipeline.run_build`") }
 }
 
-/// The build's files of a configuration.
-priv struct BuildTables {
-    settlement: str,
-    joins: str,
-    head: str,
-    head_file: str,
-}
-
-/// A diff of some configurations between a snapshot and a build, which answers them one at a time.
-///
-/// ```
-/// let diff = TableDiff.new(snapshot, held, build, configs, spec)
-/// while diff.next()? is .Some(change) { use(change) }
-/// ```
-pub struct TableDiff {
-    priv snapshot: str,
-    priv held: Vec<str>,
-    priv build: str,
-    priv configs: Vec<str>,
-    /// How many configurations have been answered.
-    priv answered: u64,
-    /// The spec dump's path, if there is one, and what it says of spelling once a certificate is spelled.
-    priv spec: Option<str>,
-    priv spelling: Option<Spelling>,
-}
-
-/// Prepares the diff of `configs`, in their order, between the snapshot in one directory, which holds the configurations `held`, and the build in another. `spec` is the path of the spec dump that the build's certificates are spelled over.
-pub fn TableDiff.new(snapshot: str, held: [str], build: str, configs: [str], spec: Option<str>) -> TableDiff {
-    TableDiff { snapshot: snapshot.clone(), held: held.to_vec(), build: build.clone(), configs: configs.to_vec(), answered: 0, spec: spec.clone(), spelling: .None }
-}
-
-/// The configurations that the review diffs: the settled ones, and last the table for every combination of the stylistic sets.
-pub fn diffed_configs() -> Vec<str> {
-    let configs = SETTLED_CONFIGS.to_vec()
-    configs.push(ams_kernel.EVERY_SET.clone())
-    configs
-}
-
-/// Refuses a snapshot or a build without the table for every combination of the stylistic sets. A diff would read the missing table as one with no rows, and so show every rule of the other side's as a change, or, with the table on neither side, say nothing of what changes only under a combination.
-pub fn check_every_set(snapshot: Snapshot, build: str) needs { std.sys.Fs } fails { SweepError } {
-    let what = "has no `${ams_kernel.EVERY_SET}` table, the one for every combination of the stylistic sets, so what changes under a combination cannot be compared"
-    if !snapshot.configs().contains(ams_kernel.EVERY_SET) { fail sweep_failure("the snapshot ${snapshot.directory} $what; $SNAPSHOT_REMEDY") }
-    if !is_file(path_in(build, "settlement-${ams_kernel.EVERY_SET}.tsv")) || !is_file(path_in(build, "joins-${ams_kernel.EVERY_SET}.tsv")) { fail sweep_failure("the build $build $what; rebuild it with `uv run python -m engine.pipeline.run_build`") }
-}
-
-/// Diffs the next configuration, or answers none after the last one. An unspelled configuration is the last.
-pub fn TableDiff.next(mut diff: TableDiff) -> Option<TableChange> needs { std.sys.Host } fails { SweepError } {
-    if diff.answered == diff.configs.len() { return .None }
-    let config = diff.configs[diff.answered].clone()
-    let new = BuildTables {
-        settlement: path_in(diff.build, "settlement-$config.tsv"),
-        joins: path_in(diff.build, "joins-$config.tsv"),
-        head: path_in(diff.build, windows_head_name(config)),
-        head_file: path_in(diff.build, windows_head_file_name(config)),
+/// For each combination of `sets`, the number of the combination of a side's sets that it shapes as: those of its sets that the side has.
+priv fn side_numbers(side: [str], sets: [str]) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for number in 0u64..(1u64 << sets.len()) {
+        let own: u32 = 0
+        for at in 0..sets.len() {
+            if (number >> at) & 1 == 0 { continue }
+            for place in 0..side.len() { if side[place] == sets[at] { own = own | 1u32 << place.to_u32() } }
+        }
+        out.push(own)
     }
-    let old: Option<SnapshotTables> = if diff.held.contains(config) {
-        .Some(SnapshotTables {
-            settlement: path_in(diff.snapshot, settlement_name(config)),
-            joins: path_in(diff.snapshot, joins_name(config)),
-            certificates: path_in(diff.snapshot, certificates_name(config)),
-        })
-    } else { .None }
-    let change = diff.diff_config(config, old, new)?
-    diff.answered = if change.state == .Unspelled { diff.configs.len() } else { diff.answered + 1 }
-    .Some(move change)
+    out
 }
 
-/// Loads the spec the first time it is wanted, and answers whether there is one.
-priv fn TableDiff.load_spelling(mut diff: TableDiff) -> bool needs { std.sys.Host } fails { SweepError } {
-    let .Some(path) = diff.spec else { return false }
-    if diff.spelling.is_some() { return true }
-    let text = read_text_input(path)?
-    let spec = ams_kernel.parse_spec(text) catch { ams_kernel.IngestError { message } => fail sweep_failure("$path: $message") }
-    diff.spelling = .Some(Spelling.of(spec))
-    true
+/// A side's mask written in the order of the sets that `numbers` is for.
+priv fn remapped(mask: u32, numbers: [u32]) -> u32 {
+    let out: u32 = 0
+    for number in 0..numbers.len() { if (mask >> numbers[number]) & 1 == 1 { out = out | 1u32 << number.to_u32() } }
+    out
+}
+
+/// The sets of both sides in name order.
+priv fn sets_of_both(old: [str], new: [str]) -> Vec<str> {
+    let out: Vec<str> = old.to_vec()
+    for set in new { if !out.contains(set) { out.push(set.clone()) } }
+    out.sort()
+    out
+}
+
+/// One side's table as the diff reads it: its rows, its windows head's rules, and how its masks are written in the diff's order.
+priv struct DiffSide {
+    rules: DiffTable,
+    joins: DiffTable,
+    head: HeadRules,
+    numbers: Vec<u32>,
+    /// The rules' masks in the diff's order.
+    reach: Vec<u32>,
+    /// The combinations under which a text holds each form that a join row or a boundary list names, in the diff's order.
+    forms: Map<str, u32>,
+}
+
+/// Reads one side's tables from their texts beside the rules of its windows head, and refuses them where they disagree.
+priv fn read_side(paths: [str], move rules_text: str, move joins_text: str, move head: HeadRules) -> DiffSide fails { SweepError } {
+    let table = ams_kernel.EVERY_SET
+    let rules = read_table(paths[0], .Some(move rules_text), table, true)?
+    let joins = read_table(paths[1], .Some(move joins_text), table, false)?
+    rules.index_rows(paths[0])?
+    joins.index_rows(paths[1])?
+    let same = head.len() == rules.rows.len()
+    for rule in 0..head.len() { same = same && head.input(rule) == rules.lead(rule) }
+    if !same { fail sweep_failure("${paths[0]} and its windows head hold different rules") }
+    if head.sets != joins.sets { fail sweep_failure("${paths[1]} lists the sets ${std.text.join(joins.sets, ",")}, and its windows head ${std.text.join(head.sets, ",")}") }
+    DiffSide { rules: move rules, joins: move joins, head: move head, numbers: [], reach: [], forms: Map.new() }
+}
+
+/// Writes a side's masks in the order of `sets`.
+priv fn DiffSide.number(mut side: DiffSide, sets: [str]) {
+    side.numbers = side_numbers(side.head.sets, sets)
+    for mask in side.head.reach { side.reach.push(remapped(mask, side.numbers)) }
+    for row in 0..side.joins.rows.len() {
+        let under = join_value(side, row).under
+        let key = side.joins.key(row)
+        let left = side.joins.lead(row).to_owned()
+        let right = key[left.len() + 1..].clone()
+        side.reach_form(move left, under)
+        side.reach_form(move right, under)
+    }
+    for (form, mask) in side.head.beside { side.reach_form(form.clone(), remapped(mask, side.numbers)) }
+}
+
+/// Adds combinations to those under which a text holds a form.
+priv fn DiffSide.reach_form(mut side: DiffSide, move form: str, mask: u32) {
+    let held = side.forms.lookup(form) ?? 0
+    side.forms.insert(move form, held | mask)
+}
+
+/// Diffs the table between the snapshot in one directory and the build in another. `spec` is the path of the spec dump that the build's certificates are spelled over.
+pub fn diff_every_set(snapshot: str, build: str, spec: Option<str>) -> TableChange needs { std.sys.Host } fails { SweepError } {
+    let table = ams_kernel.EVERY_SET
+    check_build_tables(build)?
+    let windows = path_in(snapshot, WINDOWS_DIRECTORY)
+    let old_paths: Vec<str> = [path_in(snapshot, settlement_name(table)), path_in(snapshot, joins_name(table))]
+    let new_paths: Vec<str> = [path_in(build, "settlement-$table.tsv"), path_in(build, "joins-$table.tsv")]
+    let old_rules = unpacked(old_paths[0])?
+    let old_joins = unpacked(old_paths[1])?
+    let new_rules = unpacked(new_paths[0])?
+    let new_joins = unpacked(new_paths[1])?
+    let old_head = read_head_rules(table, path_in(windows, windows_head_name(table)), path_in(windows, windows_head_file_name(table))) catch { SweepError { message } => fail sweep_failure("the snapshot's $table windows head does not read ($message); take the snapshot again") }
+    let new_head = read_head_rules(table, path_in(build, windows_head_name(table)), path_in(build, windows_head_file_name(table))) catch { SweepError { message } => fail sweep_failure("the $table windows head does not read ($message); run `uv run python -m engine.pipeline.run_build`") }
+    if old_rules == new_rules && old_joins == new_joins && old_head.sets == new_head.sets && old_head.reach == new_head.reach { return TableChange.of(table, .Same) }
+    let old = read_side(old_paths, utf8_text(old_paths[0], move old_rules)?, utf8_text(old_paths[1], move old_joins)?, move old_head)?
+    let new = read_side(new_paths, utf8_text(new_paths[0], move new_rules)?, utf8_text(new_paths[1], move new_joins)?, move new_head)?
+    let sets = sets_of_both(old.head.sets, new.head.sets)
+    // A combination's bit is a place in a u32.
+    if sets.len() > ams_kernel.MOST_SETS { fail sweep_failure("the snapshot and the build name ${sets.len()} sets between them (${std.text.join(sets, ", ")}), and a diff holds the combinations of ${ams_kernel.MOST_SETS} sets at most; take the snapshot again") }
+    old.number(sets)
+    new.number(sets)
+    let settlement = diff_settlement(old, new)
+    let joins = diff_joins(old, new)
+    if settlement.is_empty() && joins.is_empty() { return TableChange.of(table, .Unchanged) }
+    let spelling: Option<Spelling> = .None
+    if !settlement.is_empty() {
+        let .Some(path) = spec else { return TableChange.of(table, .Unspelled) }
+        let text = read_text_input(path)?
+        let parsed = ams_kernel.parse_spec(text) catch { ams_kernel.IngestError { message } => fail sweep_failure("$path: $message") }
+        spelling = .Some(Spelling.of(parsed))
+    }
+    let change = TableChange.of(table, .Changed)
+    change.settlement = settlement
+    change.joins = joins
+    change.sets = sets
+    let before = markers_of_table(old.rules.text_of()) catch { SweepError { message } => fail sweep_failure("${old_paths[0]}: $message; take the snapshot again") }
+    let after = markers_of_table(new.rules.text_of()) catch { SweepError { message } => fail sweep_failure("${new_paths[0]}: $message; run `uv run python -m engine.pipeline.run_build`") }
+    change.markers = [before, after]
+    change.old = snapshot_certificates(path_in(snapshot, certificates_name(table)), old)?
+    if spelling is .Some(held) { change.new = build_certificates(held, new)? }
+    change.reached = [std.mem.take(mut old.forms), std.mem.take(mut new.forms)]
+    change
 }
 
 /// A refusal of the diff with what mends it, where its own message does not say: rebuilding for a file of the build, and taking the snapshot again for one of the snapshot. A message that names a file of neither stays as it is.
@@ -194,7 +256,7 @@ pub fn remedied(message: str, snapshot: Option<str>, build: str) -> str {
     if of_build { rebuilt } else { message.clone() }
 }
 
-/// Reads a snapshot's certificates file, a line a rule: the rule's number, its text, and the configuration it is under, or null.
+/// Reads a snapshot's certificates file, a line a rule: the rule's number and its text, or null.
 priv fn read_certificates(text: str) -> Vec<Option<Vec<u32>>> fails { SweepError } {
     let out: Vec<Option<Vec<u32>>> = []
     if text.is_empty() { return out }
@@ -204,10 +266,8 @@ priv fn read_certificates(text: str) -> Vec<Option<Vec<u32>>> fails { SweepError
         let to = std.bytes.find_byte(text, start, end, '\n')
         let what = "line ${out.len() + 1}"
         let doc = ams_kernel.parse_json(text[start..to]) catch { ams_kernel.JsonError { message } => fail sweep_failure("$what is not JSON: $message") }
-        check_record(doc, doc.root, what, ["rule", "text", "under"])?
+        check_record(doc, doc.root, what, ["rule", "text"])?
         if as_count(doc, field_of(doc, doc.root, "rule")) != .Some(out.len()) { fail sweep_failure("$what is not rule ${out.len()}'s certificate") }
-        let under = field_of(doc, doc.root, "under")
-        if doc.kind(under) != .Null { let _ = string_of(doc, under, "$what's under")? }
         let points = field_of(doc, doc.root, "text")
         out.push(if doc.kind(points) == .Null { .None } else { .Some(read_points(doc, points, what)?) })
         if to == end { return out }
@@ -231,96 +291,26 @@ priv fn read_points(doc: ams_kernel.Json, node: u32, what: str) -> Vec<u32> fail
 /// Whether a path leads to a file.
 priv fn is_file(path: str) -> bool needs { std.sys.Fs } { try { std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))?.kind == .File } catch { std.sys.IoError { .. } => false } }
 
-/// The text of a table's file, from its bytes where they have been read. None for a side without the table.
-priv fn table_text(path: Option<str>, move bytes: Option<Vec<u8>>) -> Option<str> needs { std.sys.Fs } fails { SweepError } {
-    let .Some(named) = path else { return .None }
-    let held = move bytes
-    .Some(utf8_text(named, held ?? unpacked(named)?)?)
-}
-
-/// Diffs one configuration. `old` is none for one the snapshot does not hold.
-priv fn TableDiff.diff_config(mut diff: TableDiff, config: str, old: Option<SnapshotTables>, new: BuildTables) -> TableChange needs { std.sys.Host } fails { SweepError } {
-    let settles = is_file(new.settlement)
-    let joins = is_file(new.joins)
-    if old.is_none() && !settles { return TableChange.of(config, .Absent) }
-    let old_path: Option<str> = .None
-    let old_join_path: Option<str> = .None
-    // The bytes that the comparison of the files has read already.
-    let old_bytes: Option<Vec<u8>> = .None
-    let new_bytes: Option<Vec<u8>> = .None
-    let old_join_bytes: Option<Vec<u8>> = .None
-    let new_join_bytes: Option<Vec<u8>> = .None
-    if old is .Some(files) {
-        old_path = .Some(files.settlement.clone())
-        old_join_path = .Some(files.joins.clone())
-        if settles && joins {
-            let left = unpacked(files.settlement)?
-            let right = unpacked(new.settlement)?
-            let same = left == right
-            old_bytes = .Some(move left)
-            new_bytes = .Some(move right)
-            if same {
-                let left_joins = unpacked(files.joins)?
-                let right_joins = unpacked(new.joins)?
-                if left_joins == right_joins { return TableChange.of(config, .Same) }
-                old_join_bytes = .Some(move left_joins)
-                new_join_bytes = .Some(move right_joins)
-            }
-        }
-    }
-    let old_text = table_text(old_path, move old_bytes)?
-    let new_text = table_text(if settles { .Some(new.settlement.clone()) } else { .None }, move new_bytes)?
-    let old_join_text = table_text(old_join_path, move old_join_bytes)?
-    let new_join_text = table_text(if joins { .Some(new.joins.clone()) } else { .None }, move new_join_bytes)?
-    let old_rules = read_table(old_path ?? "", move old_text, config, true)?
-    let new_rules = read_table(new.settlement, move new_text, config, true)?
-    let old_joins = read_table(old_join_path ?? "", move old_join_text, config, false)?
-    let new_joins = read_table(new.joins, move new_join_text, config, false)?
-    old_rules.index_rows(old_path ?? "")?
-    new_rules.index_rows(new.settlement)?
-    old_joins.index_rows(old_join_path ?? "")?
-    new_joins.index_rows(new.joins)?
-    let spells = !old_rules.holds_the_same(new_rules)
-    if !spells && old_joins.holds_the_same(new_joins) { return TableChange.of(config, .Unchanged) }
-    if spells && !diff.load_spelling()? { return TableChange.of(config, .Unspelled) }
-    let change = TableChange.of(config, .Changed)
-    change.settlement = diff_settlement(old_rules, new_rules)
-    change.joins = diff_joins(old_joins, new_joins)
-    if old is .Some(files) { change.old = snapshot_certificates(files.certificates, config, old_rules)? }
-    if spells {
-        let .Some(spelling) = diff.spelling else { return TableChange.of(config, .Unspelled) }
-        change.new = build_certificates(spelling, config, new, new_rules)?
-    }
-    change
-}
-
-priv fn snapshot_certificates(path: str, config: str, rules: DiffTable) -> Vec<RuleCertificate> needs { std.sys.Fs } fails { SweepError } {
+priv fn snapshot_certificates(path: str, side: DiffSide) -> Vec<RuleCertificate> needs { std.sys.Fs } fails { SweepError } {
     let text = utf8_text(path, unpacked(path)?)?
     let texts = read_certificates(text) catch { SweepError { message } => fail sweep_failure("$path: $message") }
-    if texts.len() != rules.rows.len() { fail sweep_failure("$path holds ${texts.len()} $config certificates for ${rules.rows.len()} rules; take the snapshot again") }
+    if texts.len() != side.rules.rows.len() { fail sweep_failure("$path holds ${texts.len()} certificates for ${side.rules.rows.len()} rules; take the snapshot again") }
     let out: Vec<RuleCertificate> = Vec.with_capacity(texts.len())
     for text in move texts {
-        let input = rules.lead(out.len()).to_owned()
-        out.push(RuleCertificate { input: move input, outcome: "", text: move text })
+        let rule = out.len()
+        out.push(RuleCertificate { input: side.rules.lead(rule).to_owned(), outcome: "", text: move text, reach: side.reach[rule] })
     }
     out
 }
 
-/// Reads the certificates of the build's rules and spells them. The windows head's rules must be the settlement table's.
-priv fn build_certificates(spelling: Spelling, config: str, new: BuildTables, rules: DiffTable) -> Vec<RuleCertificate> needs { std.sys.Fs } fails { SweepError } {
-    let head = read_head_rules(config, new.head, new.head_file) catch { SweepError { message } => fail sweep_failure("the $config windows head does not read ($message); run `uv run python -m engine.pipeline.run_build`") }
-    let same = head.len() == rules.rows.len()
-    for rule in 0..head.len() { same = same && head.input(rule) == rules.lead(rule) }
-    if !same {
-        let build = parent_path(new.settlement) ?? "."
-        let what = if is_file(new.settlement) { "$build's $config settlement table and windows head hold different rules" } else { "$build holds a $config windows head but no $config settlement table" }
-        fail sweep_failure("$what; run `uv run python -m engine.pipeline.run_build`")
-    }
-    let out: Vec<RuleCertificate> = Vec.with_capacity(head.len())
-    for rule in 0..head.len() {
-        let tokens = head.certificate(rule)
-        let text = spelling.certificate(tokens) catch { SweepError { message } => fail sweep_failure("$config: rule $rule's certificate ${ams_kernel.debug_strs(tokens)} does not spell out ($message)") }
-        out.push(RuleCertificate { input: rules.lead(rule).to_owned(), outcome: outcome_of(rules, rule), text: move text })
+/// Spells the certificates of the build's rules, which its windows head holds.
+priv fn build_certificates(spelling: Spelling, side: DiffSide) -> Vec<RuleCertificate> fails { SweepError } {
+    let table = ams_kernel.EVERY_SET
+    let out: Vec<RuleCertificate> = Vec.with_capacity(side.head.len())
+    for rule in 0..side.head.len() {
+        let tokens = side.head.certificate(rule)
+        let text = spelling.certificate(tokens) catch { SweepError { message } => fail sweep_failure("$table: rule $rule's certificate ${ams_kernel.debug_strs(tokens)} does not spell out ($message)") }
+        out.push(RuleCertificate { input: side.rules.lead(rule).to_owned(), outcome: outcome_of(side.rules, rule), text: move text, reach: side.reach[rule] })
     }
     out
 }
@@ -339,17 +329,17 @@ priv fn settlement_key(rules: DiffTable, row: u64) -> SettlementKey {
     SettlementKey { input: input.to_owned(), slots: slots.split("\t") }
 }
 
-priv fn settlement_value(rules: DiffTable, row: u64) -> SettlementValue {
-    let value = rules.value(row)
+priv fn settlement_value(side: DiffSide, row: u64) -> SettlementValue {
+    let value = side.rules.value(row)
     let settled = settled_length(value)
-    let outcome = outcome_of(rules, row)
-    SettlementValue { joint: value[outcome.len() + 1..settled] == "joint", provenance: value[settled + 1..].clone(), outcome: move outcome }
+    let outcome = outcome_of(side.rules, row)
+    SettlementValue { joint: value[outcome.len() + 1..settled] == "joint", provenance: value[settled + 1..].clone(), outcome: move outcome, reach: side.reach[row], row }
 }
 
 /// An entry for a row that one side holds.
-priv fn one_sided(rules: DiffTable, row: u64, bucket: DiffBucket) -> SettlementEntry {
-    let value = Option.Some(settlement_value(rules, row))
-    let entry = SettlementEntry { bucket, key: settlement_key(rules, row), old: .None, new: .None, paired: [] }
+priv fn one_sided(side: DiffSide, row: u64, bucket: DiffBucket) -> SettlementEntry {
+    let value = Option.Some(settlement_value(side, row))
+    let entry = SettlementEntry { bucket, key: settlement_key(side.rules, row), old: .None, new: .None, paired: [] }
     if bucket == .Removed { entry.old = move value } else { entry.new = move value }
     entry
 }
@@ -369,24 +359,26 @@ priv fn InputGroups.add(mut groups: InputGroups, input: str, row: u64) {
     groups.rows.push([row])
 }
 
-priv fn diff_settlement(old: DiffTable, new: DiffTable) -> Vec<SettlementEntry> {
+priv fn diff_settlement(old: DiffSide, new: DiffSide) -> Vec<SettlementEntry> {
     let entries: Vec<SettlementEntry> = []
     let removed = InputGroups { by_input: Map.new(), rows: [] }
     let added = InputGroups { by_input: Map.new(), rows: [] }
-    for row in 0..old.rows.len() {
-        let .Some(other) = new.find(old.key(row)) else {
-            removed.add(old.lead(row).to_owned(), row)
+    for row in 0..old.rules.rows.len() {
+        let .Some(other) = new.rules.find(old.rules.key(row)) else {
+            removed.add(old.rules.lead(row).to_owned(), row)
             continue
         }
-        let before = old.value(row)
-        let after = new.value(other)
-        if before == after { continue }
-        let bucket: DiffBucket = if before[0..settled_length(before)] == after[0..settled_length(after)] { .ProvenanceOnly } else { .Changed }
-        entries.push(SettlementEntry { bucket, key: settlement_key(old, row), old: .Some(settlement_value(old, row)), new: .Some(settlement_value(new, other)), paired: [] })
+        let before = old.rules.value(row)
+        let after = new.rules.value(other)
+        let bucket: DiffBucket = if before == after {
+            if old.reach[row] == new.reach[other] { continue }
+            .ReachOnly
+        } else if before[0..settled_length(before)] == after[0..settled_length(after)] { .ProvenanceOnly } else { .Changed }
+        entries.push(SettlementEntry { bucket, key: settlement_key(old.rules, row), old: .Some(settlement_value(old, row)), new: .Some(settlement_value(new, other)), paired: [] })
     }
-    for row in 0..new.rows.len() { if old.find(new.key(row)).is_none() { added.add(new.lead(row).to_owned(), row) } }
+    for row in 0..new.rules.rows.len() { if old.rules.find(new.rules.key(row)).is_none() { added.add(new.rules.lead(row).to_owned(), row) } }
     let both: Vec<str> = []
-    for group in removed.rows { if added.by_input.contains_str(old.lead(group[0])) { both.push(old.lead(group[0]).to_owned()) } }
+    for group in removed.rows { if added.by_input.contains_str(old.rules.lead(group[0])) { both.push(old.rules.lead(group[0]).to_owned()) } }
     both.sort()
     for input in both {
         let paired: Vec<SettlementEntry> = []
@@ -407,25 +399,30 @@ priv fn join_entry(bucket: DiffBucket, joins: DiffTable, row: u64) -> JoinEntry 
     JoinEntry { bucket, left: left.to_owned(), right: key[left.len() + 1..].clone(), old: .None, new: .None }
 }
 
-priv fn join_value(joins: DiffTable, row: u64) -> JoinValue {
-    let value = joins.value(row)
+priv fn join_value(side: DiffSide, row: u64) -> JoinValue {
+    let value = side.joins.value(row)
     let end = std.bytes.find_byte(value, 0, value.len(), '\t')
-    JoinValue { junction: value[0..end].clone(), extension: written_integer(value[end + 1..]) ?? 0 }
+    let last = std.bytes.find_byte(value, end + 1, value.len(), '\t')
+    let under = remapped(written_mask(value[last + 1..]) ?? 0, side.numbers)
+    JoinValue { junction: value[0..end].clone(), extension: written_integer(value[end + 1..last]) ?? 0, under }
 }
 
-priv fn diff_joins(old: DiffTable, new: DiffTable) -> Vec<JoinEntry> {
+priv fn diff_joins(old: DiffSide, new: DiffSide) -> Vec<JoinEntry> {
     let entries: Vec<JoinEntry> = []
-    for row in 0..old.rows.len() {
-        let other = new.find(old.key(row))
-        if other is .Some(at) { if old.value(row) == new.value(at) { continue } }
-        let entry = join_entry(if other.is_some() { .Changed } else { .Removed }, old, row)
+    for row in 0..old.joins.rows.len() {
+        let other = new.joins.find(old.joins.key(row))
+        let entry = join_entry(if other.is_some() { .Changed } else { .Removed }, old.joins, row)
         entry.old = .Some(join_value(old, row))
-        if other is .Some(at) { entry.new = .Some(join_value(new, at)) }
+        if other is .Some(at) {
+            let value = join_value(new, at)
+            if entry.old == .Some(value.clone()) { continue }
+            entry.new = .Some(value)
+        }
         entries.push(move entry)
     }
-    for row in 0..new.rows.len() {
-        if old.find(new.key(row)).is_some() { continue }
-        let entry = join_entry(.Added, new, row)
+    for row in 0..new.joins.rows.len() {
+        if old.joins.find(new.joins.key(row)).is_some() { continue }
+        let entry = join_entry(.Added, new.joins, row)
         entry.new = .Some(join_value(new, row))
         entries.push(move entry)
     }

@@ -1,0 +1,17 @@
+diff --git a/engine/kernel-blood/index.blood b/engine/kernel-blood/index.blood
+index 7506b8de..03149eeb 100644
+--- a/engine/kernel-blood/index.blood
++++ b/engine/kernel-blood/index.blood
+@@ -475,7 +475,11 @@ priv fn compile_right(mut f: Forms, n: Names, symbols: Interner, cond: Condition
+     }
+     for next in cond.then {
+         form.simple = false
+-        form.then = compile_right(mut f, n, symbols, next, owner)
++        let bare = next.clone()
++        let kept: Vec<Sym> = []
++        for name in next.family { if !symbols.resolve(name).contains("@") { kept.push(name) } }
++        if !kept.is_empty() { bare.family = move kept }
++        form.then = compile_right(mut f, n, symbols, bare, owner)
+     }
+     form.reads_any = form.reads != NO_READS
+     f.rights.push(move form)

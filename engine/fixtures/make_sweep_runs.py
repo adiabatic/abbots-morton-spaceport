@@ -9,10 +9,11 @@ from __future__ import annotations
 
 import json
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from unittest import mock
 from pathlib import Path
 from typing import Any
-from unittest import mock
 
 from engine.fixtures import make_sweep_mini
 from engine.pipeline import conform, kernel_io
@@ -112,12 +113,30 @@ def _request(mode: str, perturbation: str, scratch: Path) -> dict:
     return sweep_run_exec.request_document(spec, facts, font, scratch / "summary.json", jobs=JOBS, **how)
 
 
+# The configurations the sweeps cover as `conform` gives them, taken at import, so a caller that narrows them for its own requests leaves the targeted mode's alone.
+_EVERY = {
+    "swept_configs": conform.swept_configs,
+    "combined_configs": conform.combined_configs,
+    "combined_triggers": conform.combined_triggers,
+}
+# The acceptance configurations alone, which the conform and deep modes' goldens cover: the combinations' sweeps are engine/test_combined_sweep.py's.
+_ACCEPTANCE = {
+    "swept_configs": lambda spec: conform.ACCEPTANCE_CONFIGS,
+    "combined_configs": lambda spec: (),
+    "combined_triggers": lambda spec: {},
+}
+
+
+@contextmanager
+def _swept(mode: str) -> Iterator[None]:
+    """Sweep the configurations `mode` covers: every combination of the table's sets in the targeted mode, which the driver requires, and the acceptance configurations otherwise."""
+    with mock.patch.multiple(conform, **(_EVERY if mode == "targeted" else _ACCEPTANCE)):
+        yield
+
+
 def answer(mode: str, perturbation: str) -> str:
-    """The text of a run's file, from a run of the driver. The combinations of stylistic sets are kept out of it, whatever `conform.COMBINED_CONFIGS_SWEPT` says."""
-    with (
-        tempfile.TemporaryDirectory(prefix="ams-sweep-runs-") as directory,
-        mock.patch.object(conform, "COMBINED_CONFIGS_SWEPT", False),
-    ):
+    """The text of a run's file, from a run of the driver over the configurations its mode covers (`_swept`)."""
+    with _swept(mode), tempfile.TemporaryDirectory(prefix="ams-sweep-runs-") as directory:
         request = _request(mode, perturbation, Path(directory))
         found = sweep_run_exec.run(request, say=None)
         placed = f'"font": {json.dumps(request["font"])}'

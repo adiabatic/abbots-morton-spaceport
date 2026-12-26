@@ -8,14 +8,14 @@
   "table_digest": "0f305a8bd5a98a3ed81b00f115863790c21b57746d8bd81f0de949f9d7a77aaa",
   "head_file": {
    "name": "windows-every-set.head.json.gz",
-   "size": 807,
-   "sha256": "67c4388d1e6773f25c6bedc08250a791043f19db9a37b98a2af4a3cf632225b5"
+   "size": 1124,
+   "sha256": "06c7ea7dfedf545e81a5f7715b5d5c52c141b8e3be7a57b8d3c247c0c8c6105e"
   }
  },
  "base": {
   "name": "windows-every-set.tsv.gz.1.base",
-  "size": 1371,
-  "sha256": "3a30a6a3ac8e442ae6a477ba9062d585a733748f41f50622d19939f30d19fe4e",
+  "size": 1688,
+  "sha256": "afcce228700efb916d8041a23cf73ef050c522d9faceb3ef33b767eca3f4ec15",
   "rows": 10,
   "rows_bytes": 501
  },

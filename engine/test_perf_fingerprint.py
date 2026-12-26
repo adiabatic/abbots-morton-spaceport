@@ -92,18 +92,21 @@ def test_the_tables_are_digested_with_the_trees_own_code(tmp_path):
     (pipeline / "__init__.py").write_text("")
     (pipeline / "table.py").write_text(
         "from types import SimpleNamespace\n\n"
+        "TABLE = 'every-set'\n"
         "TABLE_DIGEST_STAMP = 'table_digest'\n\n"
-        "def windows_head(out_dir, config):\n    return SimpleNamespace(stamps={'table_digest': f'sentinel {config} joins'})\n\n"
+        "def windows_head_path(out_dir):\n    return out_dir / 'windows-every-set.tsv.gz.head'\n\n"
+        "def joins_path(out_dir):\n    return out_dir / 'joins-every-set.tsv'\n\n"
+        "def windows_head(out_dir):\n    return SimpleNamespace(stamps={'table_digest': 'sentinel joins'})\n\n"
         "def read_join_tsv(path):\n    return path.read_text().strip()\n\n"
-        "def materialized_table_digest(out_dir, config, joins):\n    return f'sentinel {config} {joins}'\n"
+        "def materialized_table_digest(out_dir, joins):\n    return f'sentinel {joins}'\n"
     )
     (pipeline / "fingerprint.py").write_text(
         "def font_content_digest(path):\n    return 'the tree’s font digest'\n"
     )
     build_out = root / "engine" / "out" / "build"
     build_out.mkdir(parents=True)
-    (build_out / "windows-default.tsv.gz.head").write_bytes(b"not read by the stub")
-    (build_out / "joins-default.tsv").write_text("joins\n")
+    (build_out / "windows-every-set.tsv.gz.head").write_bytes(b"not read by the stub")
+    (build_out / "joins-every-set.tsv").write_text("joins\n")
     (build_out / "Senior-Regular.otf").write_bytes(b"font")
     out = tmp_path / "fingerprint.json"
     subprocess.run(
@@ -111,7 +114,7 @@ def test_the_tables_are_digested_with_the_trees_own_code(tmp_path):
     )
     document = json.loads(out.read_text())
     assert document["format"] == pf.FORMAT
-    assert document["tables"] == {"default": "sentinel default joins"}
+    assert document["tables"] == {"every-set": "sentinel joins"}
     assert document["fonts"]["engine/out/build/Senior-Regular.otf"] == "the tree’s font digest"
     assert document["fonts"]["site/AbbotsMortonSpaceportMono-Regular.otf"] is None
     assert "accepted" not in document
@@ -120,9 +123,9 @@ def test_the_tables_are_digested_with_the_trees_own_code(tmp_path):
 def test_windows_rows_held_as_a_base_and_segments_fingerprint_as_their_folded_form(
     tmp_path, monkeypatch, capsys
 ):
-    """A tree whose windows rows are a base and segments fingerprints as the tree a from-scratch build of the same tables leaves, so the bar's `tables` block reads the same across any segment or fold. A configuration with a head is hashed as its materialized rows stream (`table.materialized_table_digest`), with no `Window` row built, to the `table_digest` of the table those rows read into. A head whose recorded digest is not the one its materialized rows give stops the fingerprint naming the configuration, and the script exits 1 without writing its document."""
-    from engine.pipeline import conform, every_set, fingerprint, fixtures, spec_load, table_build_exec
-    from engine.pipeline import table as table_module, table_build_exec
+    """A tree whose windows rows are a base and segments fingerprints as the tree a from-scratch build of the same tables leaves, so the bar's `tables` block reads the same across any segment or fold. The table is hashed as its materialized rows stream (`table.materialized_table_digest`), with no `Window` row built, to the `table_digest` of the table those rows read into. A head whose recorded digest is not the one its materialized rows give stops the fingerprint naming the table, and the script exits 1 without writing its document; a tree with no table has none in its document."""
+    from engine.pipeline import fingerprint, fixtures, spec_load, table_build_exec
+    from engine.pipeline import table as table_module
 
     spec = fixtures.mini_spec()
     narrow = spec_load.narrowed(spec, ("qsTea", "qsMay", "qsIt"))
@@ -130,24 +133,24 @@ def test_windows_rows_held_as_a_base_and_segments_fingerprint_as_their_folded_fo
     table_build_exec.build_tables(narrow, held, inputs="fp")
     table_build_exec.build_tables(spec, held, inputs="fp")
     table_build_exec.build_tables(spec, scratch, inputs="fp")
-    assert all(table_module.windows_head(held, config).segments for config in conform.SETTLEMENT_CONFIGS)
+    assert table_module.windows_head(held).segments
     with monkeypatch.context() as streaming:
         streaming.setattr(table_module, "read_materialized_windows", None)
         digests = pf.table_digests(held, table_module)
-    assert sorted(digests) == sorted(every_set.tables(conform.SETTLEMENT_CONFIGS))
-    for config in every_set.tables(conform.SETTLEMENT_CONFIGS):
-        _, decision = table_module.read_materialized_windows(held, config, sha256=True)
-        joins = table_module.read_join_tsv(held / f"joins-{config}.tsv")
-        assert digests[config] == table_module.table_digest(decision, joins), config
+    assert list(digests) == [table_module.TABLE]
+    _, decision = table_module.read_materialized_windows(held, sha256=True)
+    joins = table_module.read_join_tsv(table_module.joins_path(held))
+    assert digests[table_module.TABLE] == table_module.table_digest(decision, joins)
     assert digests == pf.table_digests(scratch, table_module)
-    path = table_module.windows_head_path(held, "ss04")
+    assert pf.table_digests(tmp_path / "empty", table_module) == {}
+    path = table_module.windows_head_path(held)
     document = json.loads(path.read_text())
     document["stamps"][table_module.TABLE_DIGEST_STAMP] = "0" * 64
     path.write_text(json.dumps(document))
-    with pytest.raises(pf.DigestMismatch, match="^ss04: "):
+    with pytest.raises(pf.DigestMismatch, match=f"^{table_module.TABLE}: "):
         pf.table_digests(held, table_module)
     monkeypatch.setattr(pf, "tree_modules", lambda root: (table_module, fingerprint))
     out = tmp_path / "fingerprint.json"
     assert pf.main(["--root", str(tmp_path / "held"), "--out", str(out)]) == 1
-    assert "perf_fingerprint: ss04: " in capsys.readouterr().err
+    assert f"perf_fingerprint: {table_module.TABLE}: " in capsys.readouterr().err
     assert not out.exists()

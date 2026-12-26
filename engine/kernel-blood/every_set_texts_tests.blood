@@ -112,7 +112,7 @@ priv fn replay_finding(index: Index, held: Combination, table: RuleTable, longes
 }
 
 /// Folds the table for every set and answers how many windows it passed over: none of them is a text's, every rule fires in the text its certificate gives, and under each combination of the sets every text of up to `longest` symbols settles to what the rules answer.
-priv fn tabled(index: Index, longest: u64) -> u64 needs { std.sys.Process } {
+priv fn tabled(index: Index, longest: u64) -> u64 needs { std.sys.Process, std.tasks.Tasks } {
     let every = every_set_of(index)
     let folded = certified_texts(every, sets_of(every)) catch { SettleError { message, .. } => {
         dbg(message.clone())
@@ -133,8 +133,7 @@ priv fn window_ids(window: (u64, u64)) -> Vec<u64> {
 /// What the table for every set of a spec is refused with.
 priv fn table_refusal(index: Index) -> str {
     let every = every_set_of(index)
-    let stop: std.sync.Atomic<bool> = std.sync.Atomic.new(false)
-    refused(try enumerate_settled(every, sets_of(every), TABLE_MODES, stop))
+    refused(try enumerate_settled(every, sets_of(every), TABLE_MODES))
 }
 
 priv const BOTH_HEIGHTS: [str; 2] = ["baseline", "x-height"]
@@ -197,16 +196,18 @@ priv fn raising_it(entries: [str], policy: [(str, str)]) -> (str, str) { sole_le
 
 /// Two of ·It's prefers conflict between one ·It and the next once ss04 is on, and its own resolve settles them under ss04. They conflict too between one ·It with the set on and one with it off, and the resolve holds there as well, so nothing is passed over.
 test "a letter's own gated resolve settles the windows that mix its copies" {
-    provide { std.sys.Host } {
-        let it = letters_after(["qsIt"])
-        let resolve = gated_json("resolve", [("right", it.clone()), ("feature", "\"ss04\"")], [("against", name_list(["qsIt", "theirs"])), sided("pick", "exit", "x-height")])
-        let policy = [
-            ("prefer", list_of([demands("mine", [("right", it.clone())], [sided("cell", "exit", "x-height")]), demands("theirs", [("left", it)], [sided("cell", "entry", "baseline")])])),
-            ("resolve", list_of([resolve])),
-        ]
-        let index = set_letters([raising_it(BOTH_HEIGHTS, policy), sole_letter("qsNo", ["baseline"], ["baseline"], [], [])])
-        settles_alike(index, short_texts(index, 4))
-        assert tabled(index, 5) == 0
+    provide { std.tasks.PoolTasks } {
+        provide { std.sys.Host } {
+            let it = letters_after(["qsIt"])
+            let resolve = gated_json("resolve", [("right", it.clone()), ("feature", "\"ss04\"")], [("against", name_list(["qsIt", "theirs"])), sided("pick", "exit", "x-height")])
+            let policy = [
+                ("prefer", list_of([demands("mine", [("right", it.clone())], [sided("cell", "exit", "x-height")]), demands("theirs", [("left", it)], [sided("cell", "entry", "baseline")])])),
+                ("resolve", list_of([resolve])),
+            ]
+            let index = set_letters([raising_it(BOTH_HEIGHTS, policy), sole_letter("qsNo", ["baseline"], ["baseline"], [], [])])
+            settles_alike(index, short_texts(index, 4))
+            assert tabled(index, 5) == 0
+        }
     }
 }
 
@@ -302,7 +303,9 @@ test "a gated resolve settles the conflict under its set and no other" {
 }
 
 test "the table for every set answers what each combination of the sets settles" {
-    provide { std.sys.Host } { assert tabled(index_of_dump(busy_dump()), 3) == 0 }
+    provide { std.tasks.PoolTasks } {
+        provide { std.sys.Host } { assert tabled(index_of_dump(busy_dump()), 3) == 0 }
+    }
 }
 
 /// ·It and ·No, with two of ·It's prefers that conflict between one ·It and the next once ss04 is on: `mine` asks the first ·It for the x-height before `right`, and `theirs` the second for the baseline. A third, under ss04, settles them where `settled` is true.
@@ -316,36 +319,42 @@ priv fn doubled_it(right: str, settled: bool) -> Index {
 }
 
 test "a conflict in windows no text holds is passed over and counted, and one a text holds stops the build" {
-    provide { std.sys.Host } { assert tabled(doubled_it(letters_after(["qsIt"]), true), 6) > 0 }
-    let said = table_refusal(doubled_it(letters_after(["qsIt"]), false))
-    assert said.contains("E-INCOMPARABLE") && said.contains("ss04 on") && !said.contains("No text holds")
+    provide { std.tasks.PoolTasks } {
+        provide { std.sys.Host } { assert tabled(doubled_it(letters_after(["qsIt"]), true), 6) > 0 }
+        let said = table_refusal(doubled_it(letters_after(["qsIt"]), false))
+        assert said.contains("E-INCOMPARABLE") && said.contains("ss04 on") && !said.contains("No text holds")
+    }
 }
 
 /// Where a record reads the letter three on, the letters that settle alike there share one window, and it is passed over only where none of them stands with the others in a text.
 test "a window several letters share is passed over only where none of them stands with the others" {
-    let third = condition_json([("family", name_list(["qsIt"])), ("then", family_json(["qsIt", "qsNo"]))])
-    let deep = condition_json([("family", name_list(["qsIt"])), ("then", third)])
-    let index = doubled_it(deep, true)
-    let p = enumerated_sets(every_set_of(index))
-    let thirds: Set<str> = Set.new()
-    for window in p.passed_over { thirds.insert(p.labels.text(window_ids(window)[4].to_u16()).to_owned()) }
-    for name in ["qsIt", "qsIt@ss04", "qsNo"] { assert thirds.contains(name) }
-    provide { std.sys.Host } { assert tabled(index, 6) > 0 }
-    let said = table_refusal(doubled_it(deep, false))
-    assert said.starts_with("E-INCOMPARABLE") && !said.contains("No text holds")
+    provide { std.tasks.PoolTasks } {
+        let third = condition_json([("family", name_list(["qsIt"])), ("then", family_json(["qsIt", "qsNo"]))])
+        let deep = condition_json([("family", name_list(["qsIt"])), ("then", third)])
+        let index = doubled_it(deep, true)
+        let p = enumerated_sets(every_set_of(index))
+        let thirds: Set<str> = Set.new()
+        for window in p.passed_over { thirds.insert(p.labels.text(window_ids(window)[4].to_u16()).to_owned()) }
+        for name in ["qsIt", "qsIt@ss04", "qsNo"] { assert thirds.contains(name) }
+        provide { std.sys.Host } { assert tabled(index, 6) > 0 }
+        let said = table_refusal(doubled_it(deep, false))
+        assert said.starts_with("E-INCOMPARABLE") && !said.contains("No text holds")
+    }
 }
 
 /// ·No reads two ·It in the third and the fourth place after it, and settles alike before any two. Only those with ss04 on both or on neither stand in a text, and each such pair has a row of its own.
 test "a row whose letters stand together only in pairs is kept as one row a pair" {
-    let far = letters_after(["qsNo", "qsNo", "qsIt", "qsIt"])
-    let own = sole_letter("qsNo", ["baseline"], ["baseline"], [], [("prefer", list_of([demands("far", [("right", far)], [sided("cell", "exit", "none")])]))])
-    let index = set_letters([own, raising_it(["baseline"], [])])
-    let every = every_set_of(index)
-    let g = Grain.of(enumerated_sets(every))
-    assert pairs_before_two_no(g.product) == ["qsIt qsIt@ss04 | qsIt qsIt@ss04"]
-    let _ = g.keep_held(every)?
-    assert pairs_before_two_no(g.product) == ["qsIt | qsIt", "qsIt@ss04 | qsIt@ss04"]
-    provide { std.sys.Host } { assert tabled(index, 6) == 0 }
+    provide { std.tasks.PoolTasks } {
+        let far = letters_after(["qsNo", "qsNo", "qsIt", "qsIt"])
+        let own = sole_letter("qsNo", ["baseline"], ["baseline"], [], [("prefer", list_of([demands("far", [("right", far)], [sided("cell", "exit", "none")])]))])
+        let index = set_letters([own, raising_it(["baseline"], [])])
+        let every = every_set_of(index)
+        let g = Grain.of(enumerated_sets(every))
+        assert pairs_before_two_no(g.product) == ["qsIt qsIt@ss04 | qsIt qsIt@ss04"]
+        let _ = g.keep_held(every, Standing.of(every, g.product.labels))?
+        assert pairs_before_two_no(g.product) == ["qsIt | qsIt", "qsIt@ss04 | qsIt@ss04"]
+        provide { std.sys.Host } { assert tabled(index, 6) == 0 }
+    }
 }
 
 /// The third and fourth slots, class by class, of the rows for a ·No that starts a text before two more and then an ·It.
@@ -370,13 +379,15 @@ priv fn pairs_before_two_no(p: Product) -> Vec<str> {
 
 /// ·It with ss04 on joins no ·It after it and refuses a join from its left before an ·It and a ·No, so in a text one ·It never joins the next under ss04. One with the set off beside one with it on does, and leaves an exit the other refuses.
 test "a join only a mixed window leaves without a taker is passed over" {
-    let gate = ("feature", "\"ss04\"")
-    let policy = [
-        ("refuse", list_of([gated_json("refuse", [("right", letters_after(["qsIt", "qsNo"])), gate.clone()], [("entry", "\"baseline\"")])])),
-        ("prefer", list_of([demands("parts", [("right", letters_after(["qsIt"])), gate], [sided("cell", "exit", "none")])])),
-    ]
-    let index = set_letters([sole_letter("qsIt", ["baseline"], ["baseline"], [], policy), sole_letter("qsNo", ["baseline"], [], [], [])])
-    provide { std.sys.Host } { assert tabled(index, 6) > 0 }
+    provide { std.tasks.PoolTasks } {
+        let gate = ("feature", "\"ss04\"")
+        let policy = [
+            ("refuse", list_of([gated_json("refuse", [("right", letters_after(["qsIt", "qsNo"])), gate.clone()], [("entry", "\"baseline\"")])])),
+            ("prefer", list_of([demands("parts", [("right", letters_after(["qsIt"])), gate], [sided("cell", "exit", "none")])])),
+        ]
+        let index = set_letters([sole_letter("qsIt", ["baseline"], ["baseline"], [], policy), sole_letter("qsNo", ["baseline"], [], [], [])])
+        provide { std.sys.Host } { assert tabled(index, 6) > 0 }
+    }
 }
 
 /// ·Tea and ·It, where an ·It after a ·Tea that exits at the x-height, as it does only with ss05 on, conflicts with the ·Tea after it. ·It's resolve holds under ss05 alone where `gated` is true.
@@ -399,8 +410,7 @@ priv fn raised_tea(gated: bool) -> Index {
 /// Each combination has its table. The one for every set also meets the raised ·Tea before an ·It and a ·Tea with ss05 off, whose letters stand together, so it stops there and says that no text holds the window.
 test "a conflict only the settled letter on the left mixes stops the build" {
     let index = raised_tea(true)
-    let stop: std.sync.Atomic<bool> = std.sync.Atomic.new(false)
-    for held in combinations(index) { assert enumerate_settled(index, held.sets, TABLE_MODES, stop)?.product.rows.len() > 0 }
+    for held in combinations(index) { assert enumerate_settled(index, held.sets, TABLE_MODES)?.product.rows.len() > 0 }
     let said = table_refusal(index)
     assert said.starts_with("E-INCOMPARABLE") && said.contains("  example window: qsTea qsIt qsTea (with ss05 off)\n")
     assert said.ends_with("\n  No text holds this window: its first letter is qsTea.sole.en-y0.ex-y5, a form it takes here only with ss05 on, and the letters after it stand with ss05 off. The build stops at it all the same. The resolve above, without a `feature:`, settles it.")

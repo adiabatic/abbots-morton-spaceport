@@ -1,4 +1,4 @@
-// One process of the kernel ([`execute_kernel`]), and the one a table build runs, `ams-kernel build-tables` ([`run_tables_kernel`]): started under its relink lock, the spec dump and every prior part fed to it through pipes it inherits, each configuration's window payload taken from a pipe as it writes it, its standard output and error drained, its exit waited for, its peaks read and its answer held to what was asked.
+// One process of the kernel ([`execute_kernel`]), and the one a table build runs, `ams-kernel build-tables` ([`run_tables_kernel`]): started under its relink lock, the spec dump and every prior part fed to it through pipes it inherits, the table's window payload taken from a pipe as it writes it, its standard output and error drained, its exit waited for, its peaks read and its answer held to what was asked.
 //
 // **The pipes.** Each input is a pipe whose read end the kernel opens as `/dev/fd/<number>`; each payload is a pipe whose write end the kernel opens so. Nothing goes through the disk. This process closes its copies of the kernel's ends right after the start, so a feeder meets a broken pipe when the kernel exits early, and a payload ends when it exits. A feeder whose pipe breaks ends quietly, since the kernel's exit says why; after an exit of 0 a broken pipe fails the run, since some of that input had not gone into the pipe when the kernel closed it. An input that fits in what the pipe holds is written whole whether or not the kernel reads it, so what the kernel did with its inputs is for its answer to show.
 //
@@ -712,8 +712,6 @@ pub struct TablesCall {
     /// The spec dump.
     pub spec: Vec<u8>,
     pub directory: str,
-    /// The tables to build, the configurations' and then, where it is asked for, the one for every combination of the sets, which the kernel answers last.
-    pub configs: Vec<str>,
     /// The stamp the kernel writes into every head line.
     pub inputs: str,
     pub threads: u64,
@@ -722,17 +720,17 @@ pub struct TablesCall {
     pub withdrawn: Vec<str>,
 }
 
-/// One table's answer: its digest and the bytes the kernel wrote of its payload.
+/// The table's answer: its digest and the bytes the kernel wrote of its payload.
 @derive(Eq)
 pub struct TableAnswer {
     pub digest: str,
     pub windows_bytes: u64,
 }
 
-/// What a clean run came to, `answers` and `taken` in the order the tables were asked for.
+/// What a clean run came to.
 pub struct TablesRan {
-    pub answers: Vec<TableAnswer>,
-    pub taken: Vec<Taken>,
+    pub answer: TableAnswer,
+    pub taken: Taken,
     /// The `[t]` lines the kernel wrote.
     pub timings: Vec<str>,
     pub resident: u64,
@@ -752,14 +750,14 @@ pub fn KernelChild.feed(mut child: KernelChild, label: str, move input: KernelIn
     "/dev/fd/${ends.0}"
 }
 
-/// Runs the kernel over `call`, each payload taken by the route at its place in `routes`, or by none where there are none, and answers what the kernel answered once everything it was given and wrote is accounted for. The routes are left for the caller to commit or give up.
+/// Runs the kernel over `call`, its payload taken by the route in `routes`, or by none where there is none, and answers what the kernel answered once everything it was given and wrote is accounted for. The routes are left for the caller to commit or give up.
 pub fn run_tables_kernel(call: TablesCall, mut routes: Vec<WindowRoute>, counts: OutputCounts, watch: RunWatch) -> TablesRan needs { ams_sweep.Posix, KernelPosix, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.tasks.Tasks } fails { RunFailure } {
     let wake = Wake.open() catch { std.os.Errno { code } => fail pipes_failure(code) }
     defer wake.close()
     let child = KernelChild {
         verb: "build-tables", kernel: call.kernel.clone(), relink_lock: call.relink_lock.clone(), binary: call.binary.clone(), arguments: ["build-tables"], allocator: true, stdin: -1, theirs: [], feeds: [], limits: call.limits, finds: false, withdrawn: call.withdrawn.clone(),
     }
-    let payloads = KernelPayloads { configs: call.configs.clone(), sources: [], routes: [], counts: counts.clone() }
+    let payloads = KernelPayloads { configs: [ams_kernel.EVERY_SET.clone()], sources: [], routes: [], counts: counts.clone() }
     let made = try give_tables_pipes(mut child, mut payloads, mut routes, call)
     if made is .Err(failure) {
         close_child(mut child, mut payloads)
@@ -769,7 +767,7 @@ pub fn run_tables_kernel(call: TablesCall, mut routes: Vec<WindowRoute>, counts:
     let tried = try execute_kernel(move child, mut payloads, mut wake, watch)
     routes = std.mem.replace(mut payloads.routes, [])
     match move tried {
-        .Ok(ended) => tables_ran(move ended, call.configs)?,
+        .Ok(ended) => tables_ran(move ended)?,
         .Err(failure) => fail failure,
     }
 }
@@ -789,40 +787,29 @@ priv fn give_tables_pipes(mut child: KernelChild, mut payloads: KernelPayloads, 
                 let path = child.feed(part.name, .Part { fd: parts.handles[number], head: prior.clone(), number })?
                 words.push("$path:${part.rows}")
             }
-            previous.push("--previous=${route.config}=${std.text.join(words, ",")}")
+            previous.push("--previous=${std.text.join(words, ",")}")
         }
     }
-    let settled: Vec<str> = []
-    let every_set = false
-    for config in call.configs { if config == ams_kernel.EVERY_SET { every_set = true } else if !every_set { settled.push(config.clone()) } }
-    child.arguments.push("--configs=${std.text.join(settled, ",")}")
-    if every_set { child.arguments.push("--every-set") }
     child.arguments.push("--inputs=${call.inputs}")
     child.arguments.push("--threads=${call.threads}")
     for words in previous { child.arguments.push(words.clone()) }
-    for config in call.configs {
-        let ends = open_pipe() catch { std.os.Errno { code } => fail pipes_failure(code) }
-        child.arguments.push("--windows=$config=/dev/fd/${ends.1}")
-        payloads.sources.push(ends.0)
-        child.theirs.push(ends.1)
-    }
+    let ends = open_pipe() catch { std.os.Errno { code } => fail pipes_failure(code) }
+    child.arguments.push("--windows=/dev/fd/${ends.1}")
+    payloads.sources.push(ends.0)
+    child.theirs.push(ends.1)
     child.arguments.push("--timings")
 }
 
 /// Holds what the kernel wrote to what it was asked for.
-priv fn tables_ran(move ended: KernelEnded, configs: [str]) -> TablesRan fails { RunFailure } {
+priv fn tables_ran(move ended: KernelEnded) -> TablesRan fails { RunFailure } {
     let timings = timing_lines("build-tables", ended.errors) catch { BuildError { message } => fail run_failure(message) }
-    let answers = parse_table_answers(ended.stdout, configs) catch { BuildError { message } => fail run_failure(message) }
+    let answer = parse_table_answer(ended.stdout) catch { BuildError { message } => fail run_failure(message) }
     let KernelEnded { taken, resident, footprint, .. } = ended
-    let received: Vec<Taken> = []
-    for one in move taken {
-        let .Some(payload) = move one else { fail run_failure("a payload's reader told nothing") }
-        received.push(move payload)
-    }
-    for place in 0..configs.len() {
-        if received[place].received != answers[place].windows_bytes { fail run_failure("${configs[place]}: the window payload's reader received ${received[place].received} bytes where the kernel wrote ${answers[place].windows_bytes}") }
-    }
-    TablesRan { answers, taken: received, timings, resident, footprint }
+    let received: Option<Taken> = .None
+    for one in move taken { if move one is .Some(payload) { received = .Some(move payload) } }
+    let .Some(payload) = move received else { fail run_failure("the payload's reader told nothing") }
+    if payload.received != answer.windows_bytes { fail run_failure("the window payload's reader received ${payload.received} bytes where the kernel wrote ${answer.windows_bytes}") }
+    TablesRan { answer, taken: payload, timings, resident, footprint }
 }
 
 /// The kernel's lines on standard error on a clean exit of a run with `--timings`, each of which must be a `[t]` line.
@@ -838,30 +825,22 @@ pub fn timing_lines(verb: str, errors: str) -> Vec<str> fails { BuildError } {
     lines
 }
 
-/// The kernel's answer over `configs`: one line of JSON each, in the order asked for, exactly `config`, `digest`, a SHA-256, and `windows_bytes`, a count past zero, since a payload holds its head line at least.
-priv fn parse_table_answers(stdout: [u8], configs: [str]) -> Vec<TableAnswer> fails { BuildError } {
+/// The kernel's answer: one line of JSON, exactly `digest`, a SHA-256, and `windows_bytes`, a count past zero, since a payload holds its head line at least.
+priv fn parse_table_answer(stdout: [u8]) -> TableAnswer fails { BuildError } {
     let text = std.text.from_utf8_slice(stdout) catch { std.Malformed { .. } => fail build_failure("the kernel wrote non-UTF-8 build-tables output: ${ams_kernel.utf8_flaw(stdout) ?? ""}") }
-    let named: Vec<str> = []
     let answers: Vec<TableAnswer> = []
     let number: u64 = 0
     for line in text.lines() {
         number += 1
         let doc = unique_json(std.bytes.of_str(line)) catch { ams_kernel.JsonError { message } => fail build_failure("build-tables line $number is not JSON: $message") }
         let count: Option<u64> = .None
-        if doc.kind(doc.root) == .Object && doc.len(doc.root) == 3 && doc.field(doc.root, "windows_bytes") is .Some(node) { count = ams_sweep.as_count(doc, node) }
-        let config: Option<str> = .None
-        let digest: Option<str> = .None
-        if count.is_some() {
-            config = json_text_at(doc, doc.root, "config")
-            digest = json_text_at(doc, doc.root, "digest")
-        }
-        let .Some(windows_bytes) = count else { fail build_failure("build-tables line $number is not a {config, digest, windows_bytes} answer") }
-        let .Some(name) = config else { fail build_failure("build-tables line $number is not a {config, digest, windows_bytes} answer") }
-        let .Some(sha256) = digest else { fail build_failure("build-tables line $number is not a {config, digest, windows_bytes} answer") }
-        if !is_sha256(sha256) || windows_bytes == 0 { fail build_failure("build-tables line $number answers $name with the digest ${ams_kernel.debug_str(sha256)} and $windows_bytes payload bytes") }
-        named.push(name)
+        if doc.kind(doc.root) == .Object && doc.len(doc.root) == 2 && doc.field(doc.root, "windows_bytes") is .Some(node) { count = ams_sweep.as_count(doc, node) }
+        let digest: Option<str> = if count.is_some() { json_text_at(doc, doc.root, "digest") } else { .None }
+        let .Some(windows_bytes) = count else { fail build_failure("build-tables line $number is not a {digest, windows_bytes} answer") }
+        let .Some(sha256) = digest else { fail build_failure("build-tables line $number is not a {digest, windows_bytes} answer") }
+        if !is_sha256(sha256) || windows_bytes == 0 { fail build_failure("build-tables line $number answers the digest ${ams_kernel.debug_str(sha256)} and $windows_bytes payload bytes") }
         answers.push(TableAnswer { digest: sha256, windows_bytes })
     }
-    if named != configs { fail build_failure("build-tables answered for ${ams_kernel.debug_strs(named)} where ${ams_kernel.debug_strs(configs)} were asked for") }
-    answers
+    if answers.len() != 1 { fail build_failure("build-tables answered ${answers.len()} lines where one table was asked for") }
+    answers[0].clone()
 }

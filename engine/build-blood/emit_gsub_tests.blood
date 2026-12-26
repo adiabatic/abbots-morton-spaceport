@@ -39,10 +39,10 @@ priv fn push_rule(mut labels: Labels, mut rules: RuleList, input: str, slots: [s
 }
 
 /// A table's rules from an input, a backtrack slot, a lookahead slot and an outcome each.
-priv fn short_table(mut labels: Labels, config: str, rules: [(str, str, str, str)]) -> GsubTable {
+priv fn short_table(mut labels: Labels, rules: [(str, str, str, str)]) -> Shipping {
     let shipping = Shipping.empty()
     for rule in rules { push_rule(mut labels, mut shipping.rules, rule.0, [rule.1.clone(), rule.2.clone(), "", "", ""], rule.3, false) }
-    GsubTable { config: config.clone(), shipping }
+    shipping
 }
 
 /// A slot from a text: a class's name, or glyphs with a space between.
@@ -96,14 +96,10 @@ priv fn label_texts(labels: Labels, members: [u32]) -> Vec<str> {
     out
 }
 
-/// What folding tables is refused with.
-priv fn fold_refusal(mut labels: Labels, markers: Markers, tables: [GsubTable], every_set: bool, early: LabelSet) -> str {
-    let _ = fold_rules(mut labels, markers, tables, every_set, early) catch { EmitRefusal { message } => { return message.clone() } }
+/// What folding a table is refused with.
+priv fn fold_refusal(mut labels: Labels, markers: Markers, table: Shipping, early: LabelSet) -> str {
+    let _ = fold_rules(mut labels, markers, table, early) catch { EmitRefusal { message } => { return message.clone() } }
     "folded"
-}
-
-test "a configuration names its features" {
-    assert config_features("default").is_empty() && config_features("ss05+ss03") == ["ss03", "ss05"]
 }
 
 test "a class is defined once for its members in any order, and other members get the next number" {
@@ -119,90 +115,33 @@ test "a class is defined once for its members in any order, and other members ge
     assert classes.definitions == defined
 }
 
-test "a window two configurations share ships once, a rule with a backtrack ahead of the others of its input" {
+test "rules that spell alike are one row, and a rule with a backtrack ships ahead of the others of its input" {
     let markers = tea_markers(gsub_index(TEA_OY))
     let labels = Labels.new()
     let early = LabelSet.new()
-    let plain = short_table(mut labels, "default", [("qsNo", "", "qsMay", "qsNo.bare"), ("qsNo", "qsMay.loop", "", "qsNo.bare.en-y0"), ("qsMay", "", "", "qsMay.loop")])
-    plain.shipping.fold_order = ["default", "ss09"]
-    plain.shipping.buckets = [3, 1, 3]
-    let tables = [short_table(mut labels, "ss09", [("qsNo", "", "qsMay", "qsNo.bare")]), plain]
-    let folded = fold_rules(mut labels, markers, tables, false, early)?
+    let table = short_table(mut labels, [("qsNo", "", "qsMay", "qsNo.bare"), ("qsNo", "qsMay.loop", "", "qsNo.bare.en-y0"), ("qsMay", "", "", "qsMay.loop"), ("qsNo", "", "qsMay", "qsNo.bare")])
+    let folded = fold_rules(mut labels, markers, table, early)?
     assert folded.rows.len() == 3 && folded.order == [1, 0, 2]
-    assert emitted_order_tsv(labels, folded, tables) == "# settlement table, config emitted\ninput\tbacktrack\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome\tjoint\tprovenance\nqsNo\tqsMay.loop\t-\t-\t-\t-\tqsNo.bare.en-y0\t-\tdefault#1\nqsNo\t-\tqsMay\t-\t-\t-\tqsNo.bare\t-\tdefault#0; ss09#0\nqsMay\t-\t-\t-\t-\t-\tqsMay.loop\t-\tdefault#2\n"
-
-    tables[1].shipping.buckets = [3, 3, 3]
-    assert fold_refusal(mut labels, markers, tables, false, early) == "default: rule 1 for qsNo sorts into bucket 1 here, but the kernel's exchange placed it in bucket 3; `rule_buckets` in engine/kernel-blood/published.blood and `SpelledRule.bucket` in engine/build-blood/emit_gsub.blood disagree"
-    tables[1].shipping.buckets = [3, 3]
-    assert fold_refusal(mut labels, markers, tables, false, early) == "default: the table carries 2 rule buckets for 3 rules"
-    tables[1].shipping.buckets = [3, 1, 3]
-    tables[1].shipping.fold_order = ["ss09", "default"]
-    assert fold_refusal(mut labels, markers, tables, false, early) == "default: the kernel's exchange expects the fold to visit ['ss09', 'default'] in that order, but the emission visits ['default', 'ss09']; `fold_ranks` in engine/kernel-blood/spellings.blood and `fold_rules` in engine/build-blood/emit_gsub.blood disagree"
-    tables[1].shipping.fold_order = []
-    tables[0] = short_table(mut labels, "ss09", [("qsNo", "", "qsMay", "qsNo.flat")])
-    assert fold_refusal(mut labels, markers, tables, false, early) == "feature fold conflict at ('qsNo', None, ('qsMay',), None, None, None): qsNo.bare vs qsNo.flat — the marker encoding cannot express this"
+    assert emitted_order_tsv(labels, folded) == "# settlement table, config emitted\ninput\tbacktrack\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome\tjoint\tprovenance\nqsNo\tqsMay.loop\t-\t-\t-\t-\tqsNo.bare.en-y0\t-\tevery-set#1\nqsNo\t-\tqsMay\t-\t-\t-\tqsNo.bare\t-\tevery-set#0; every-set#3\nqsMay\t-\t-\t-\t-\t-\tqsMay.loop\t-\tevery-set#2\n"
+    let clashing = short_table(mut labels, [("qsNo", "", "qsMay", "qsNo.bare"), ("qsNo", "", "qsMay", "qsNo.flat")])
+    assert fold_refusal(mut labels, markers, clashing, early) == "feature fold conflict at ('qsNo', None, ('qsMay',), None, None, None): qsNo.bare vs qsNo.flat — the marker encoding cannot express this"
 }
 
-test "configurations fold in the order of their feature lists, and a shared rule stays at its first place" {
-    let markers = tea_markers(gsub_index(TEA_OY))
-    let labels = Labels.new()
-    let tables = [
-        short_table(mut labels, "ss05", [("qsPea", "", "a", "five"), ("qsPea", "", "qsPea", "shared")]), short_table(mut labels, "default", [("qsPea", "", "b", "plain")]),
-        short_table(mut labels, "ss03+ss05", [("qsPea", "", "qsPea", "shared"), ("qsPea", "", "c", "both")]),
-    ]
-    let folded = fold_rules(mut labels, markers, tables, false, LabelSet.new())?
-    let outcomes: Vec<str> = []
-    for row in 0..folded.rows.len() { outcomes.push(labels.name(folded.rows.rule(row).outcome).to_owned()) }
-    assert outcomes == ["plain", "shared", "both", "five"]
-    assert emitted_order_tsv(labels, folded, tables).contains("\tshared\t-\tss03+ss05#0; ss05#1\n")
+/// The table of every combination of the sets.
+priv fn every_set_table(mut labels: Labels) -> Shipping {
+    short_table(mut labels, [("qsMay", "", "qsPea", "qsMay.loop"), ("qsMay", "", "qsTea qsTea@ss03_ss05", "qsMay.loop.ex-y5"), ("qsTea@ss03.noentry", "", "", "qsTea.half"), ("qsTea", "qsMay.loop", "", "qsTea.full")])
 }
 
-test "a tag names a copy another configuration has, and is spelled as that copy" {
-    let markers = tea_markers(gsub_index(TEA_OY))
-    let labels = Labels.new()
-    let told: Vec<str> = []
-    for asked in [("default", "qsTea@ss03 qsTea"), ("ss03", "qsTea@ qsTea"), ("ss03", "qsTea.noentry@ss05_ss02 qsTea.noentry"), ("default", "qsPea@"), ("default", "qsTea@ss04"), ("ss03", "qsTea@ss03"), ("default", "qsTea@")] {
-        let tables = [short_table(mut labels, asked.0, [("qsPea", "", asked.1.clone(), "qsPea.half")])]
-        let folded = try fold_rules(mut labels, markers, tables, false, LabelSet.new())
-        match folded {
-            .Ok(rows) => told.push(row_text(labels, rows, 0)),
-            .Err(refused) => told.push(refused.message.clone()),
-        }
-    }
-    assert told[0] == "qsPea [] [qsTea.ss03 qsTea] [] [] [] qsPea.half" && told[1] == "qsPea [] [qsTea qsTea.ss03] [] [] [] qsPea.half"
-    assert told[2] == "qsPea [] [qsTea.ss02_ss05.noentry qsTea.ss03.noentry] [] [] [] qsPea.half"
-    let named = "which this spec's marker features do not give another configuration (relevant features"
-    assert told[3] == "default: the rule for qsPea names the marker tag qsPea@, $named [])" && told[4] == "default: the rule for qsPea names the marker tag qsTea@ss04, $named ['ss02', 'ss03', 'ss05'])"
-    assert told[5].starts_with("ss03: the rule for qsPea names the marker tag qsTea@ss03, ") && told[6].starts_with("default: the rule for qsPea names the marker tag qsTea@, ")
-}
-
-/// The table of every combination of the sets, with its order.
-priv fn every_set_table(mut labels: Labels) -> GsubTable {
-    let table = short_table(mut labels, "every-set", [("qsMay", "", "qsPea", "qsMay.loop"), ("qsMay", "", "qsTea qsTea@ss03_ss05", "qsMay.loop.ex-y5"), ("qsTea@ss03.noentry", "", "", "qsTea.half"), ("qsTea", "qsMay.loop", "", "qsTea.full")])
-    table.shipping.fold_order = ["every-set"]
-    table.shipping.buckets = [3, 2, 3, 1]
-    table
-}
-
-test "the table for every combination ships alone, each state spelled as its copy" {
+test "each state of the table for every combination is spelled as its copy" {
     let markers = tea_markers(gsub_index(TEA_OY))
     let labels = Labels.new()
     let early = LabelSet.new()
     for copy in markers.lookups().glyphs { early.add(labels.intern(copy.0)) }
-    let folded = fold_rules(mut labels, markers, [every_set_table(mut labels)], true, early)?
+    let folded = fold_rules(mut labels, markers, every_set_table(mut labels), early)?
     assert folded.order == [1, 0, 2, 3]
     assert row_text(labels, folded, 1) == "qsMay [] [qsTea qsTea.ss03_ss05] [] [] [] qsMay.loop.ex-y5" && row_text(labels, folded, 2) == "qsTea.ss03.noentry [] [] [] [] [] qsTea.half"
-
-    let table = every_set_table(mut labels)
-    table.shipping.fold_order = []
-    assert fold_refusal(mut labels, markers, [table.clone()], true, early) == "every-set: the table's fold order is [], and it ships alone, so its fold order is ['every-set']"
-    table = every_set_table(mut labels)
-    table.shipping.buckets = []
-    assert fold_refusal(mut labels, markers, [table.clone()], true, early) == "every-set: the table carries 0 rule buckets for 4 rules"
-    table.shipping.buckets = [3, 3, 3, 1]
-    assert fold_refusal(mut labels, markers, [table.clone()], true, early) == "every-set: rule 1 for qsMay sorts into bucket 2 here, but the table placed it in bucket 3; `rule_buckets` in engine/kernel-blood/published.blood and `SpelledRule.bucket` in engine/build-blood/emit_gsub.blood disagree"
-    assert fold_refusal(mut labels, markers, [table.clone()], false, early).starts_with("every-set is among the configurations' tables, and it is not a configuration")
 }
+
 
 test "the table for every combination names no copy the font lacks, and a settled letter by its stance alone" {
     let markers = tea_markers(gsub_index(TEA_OY))
@@ -217,10 +156,8 @@ test "the table for every combination names no copy the font lacks, and a settle
         ("qsTea", "qsIt", "", "x", "every-set: the rule for qsTea names qsIt before it, where the letter has settled and is named by its stance"),
     ]
     for case in cases {
-        let table = short_table(mut labels, "every-set", [(case.0.clone(), case.1.clone(), case.2.clone(), case.3.clone())])
-        table.shipping.fold_order = ["every-set"]
-        table.shipping.buckets = [3]
-        assert fold_refusal(mut labels, markers, [table.clone()], true, early) == case.4
+        let table = short_table(mut labels, [(case.0.clone(), case.1.clone(), case.2.clone(), case.3.clone())])
+        assert fold_refusal(mut labels, markers, table, early) == case.4
     }
 }
 
@@ -336,13 +273,13 @@ test "the namer dot is lowered before its followers, and not after a mid-word gl
 }
 
 /// The hand-made table's rules: two with a lookahead, one of them with a boundary class, a joint rule with a backtrack, and a marker copy's rule.
-priv fn hand_table(mut labels: Labels) -> GsubTable {
+priv fn hand_table(mut labels: Labels) -> Shipping {
     let shipping = Shipping.empty()
     push_rule(mut labels, mut shipping.rules, "qsIt", ["", "qsOy", "uni200C space", "", ""], "qsIt.sole.ex-y0", false)
     push_rule(mut labels, mut shipping.rules, "qsIt", ["", "qsOy", "", "", ""], "qsIt.sole.ex-y0", false)
     push_rule(mut labels, mut shipping.rules, "qsOy", ["qsIt.sole.ex-y0", "", "", "", ""], "qsOy.sole.en-y0", true)
     push_rule(mut labels, mut shipping.rules, "qsTea.ss03", ["qsOy.sole.en-y0", "", "", "", ""], "qsTea.full", false)
-    GsubTable { config: "default", shipping }
+    shipping
 }
 
 /// The settled cells the hand-made table names, and a copy of ·It for `ss10` where asked.
@@ -361,19 +298,19 @@ priv fn hand_minted(mut pool: ams_kernel.Interner, copied: bool) -> Minted {
     move minted
 }
 
-/// The emission of one configuration's table over the tests' dump.
-priv fn hand_emitted(mut labels: Labels, table: GsubTable, midword: [str], copied: bool) -> GsubEmission fails { EmitRefusal, BuildError } {
+/// The emission of a table over the tests' dump.
+priv fn hand_emitted(mut labels: Labels, table: Shipping, midword: [str], copied: bool) -> GsubEmission fails { EmitRefusal, BuildError } {
     let index = gsub_index(TEA_OY)
     let pool = glyph_pool(index)
     let minted = hand_minted(mut pool, copied)
-    emit_gsub(index, pool, mut labels, [table.clone()], false, minted, midword, tea_markers(index))?
+    emit_gsub(index, pool, mut labels, table, minted, midword, tea_markers(index))?
 }
 
 /// What the emission of the hand-made table with one more rule is refused with.
 priv fn hand_refusal(input: str, slots: [str; 5], outcome: str) -> str fails { BuildError } {
     let labels = Labels.new()
     let table = hand_table(mut labels)
-    push_rule(mut labels, mut table.shipping.rules, input, slots, outcome, false)
+    push_rule(mut labels, mut table.rules, input, slots, outcome, false)
     let _ = hand_emitted(mut labels, table, [], false) catch {
         EmitRefusal { message } => { return message.clone() },
         BuildError { message } => fail build_failure(message),
@@ -414,7 +351,7 @@ test "the third and the fourth lookahead slot name classes of their own" {
     let labels = Labels.new()
     let shipping = Shipping.empty()
     push_rule(mut labels, mut shipping.rules, "qsIt", ["", "qsOy", "qsTea", "qsOy qsIt", "qsIt qsTea"], "qsOy.sole", false)
-    let code = hand_emitted(mut labels, GsubTable { config: "default", shipping }, [], false)?.plan.code
+    let code = hand_emitted(mut labels, shipping, [], false)?.plan.code
     let settled: Vec<FeaStatement> = [settle_row([], "qsIt", 0, ["qsOy", "qsTea", "@qs_settle_0", "@qs_settle_1"])]
     assert lookup_rules(code, "qs_settle") == settled && class_glyphs(code, "@qs_settle_0") == ["qsIt", "qsOy"] && class_glyphs(code, "@qs_settle_1") == ["qsIt", "qsTea"]
 }
@@ -427,29 +364,27 @@ test "a rule that names a glyph the font lacks, or a lock's output after it, is 
 test "a rule with a free lookahead slot before a set one is refused" {
     let gaps: [([str; 5], u64, u64); 3] = [(["", "", "qsTea", "", ""], 2, 1), (["", "qsTea", "", "qsTea", ""], 3, 2), (["", "qsTea", "qsTea", "", "qsTea"], 4, 3)]
     for case in gaps {
-        assert hand_refusal("qsOy", case.0, "qsOy.sole")? == "settlement rule qsOy -> qsOy.sole (from default#4): its lookahead slot ${case.1} is set and slot ${case.2} is free, and the font's rule lists its set slots one after another, so it would read slot ${case.1}'s class at slot ${case.2} — a fault in the kernel's enumeration or its fold, not in a rune"
+        assert hand_refusal("qsOy", case.0, "qsOy.sole")? == "settlement rule qsOy -> qsOy.sole (from every-set#4): its lookahead slot ${case.1} is set and slot ${case.2} is free, and the font's rule lists its set slots one after another, so it would read slot ${case.1}'s class at slot ${case.2} — a fault in the kernel's enumeration or its fold, not in a rune"
     }
     for slots in [["", "", "", "", ""], ["", "qsTea", "", "", ""], ["", "qsTea", "qsTea", "qsTea", "qsTea"]] { assert hand_refusal("qsOy", slots, "qsOy.sole")?.is_empty() }
 }
 
 test "a rule that could match across a ZWNJ is refused" {
     let after = "so HarfBuzz skips a ZWNJ there and tries the slot on the"
-    assert hand_refusal("qsIt", ["", "qsOy.sole", "", "", ""], "qsOy.sole")? == "settlement rule qsIt -> qsOy.sole (from default#4): its lookahead slot 1 names qsOy.sole, which the ZWNJ lock does not replace, so it can follow a ZWNJ raw and a class that names it can match it across a skipped ZWNJ — $LOCK_CLASS_FAULT"
-    assert hand_refusal("qsTea.noentry", ["qsOy.sole", "", "", "", ""], "qsTea.full")?.starts_with("settlement rule qsTea.noentry -> qsTea.full (from default#4): its input is a ZWNJ lock output, which always follows a ZWNJ, and its backtrack does not name uni200C, ")
-    assert hand_refusal("qsTea.full", ["", "", "", "", ""], "qsTea.full")?.starts_with("settlement rule qsTea.full -> qsTea.full (from default#4): its input is neither a ZWNJ lock input nor a lock output, ")
-    assert hand_refusal("qsOy", ["periodcentered space", "", "", "", ""], "qsOy.sole")?.starts_with("settlement rule qsOy -> qsOy.sole (from default#4): its backtrack names periodcentered and space but not uni200C, $after periodcentered after it, across the ZWNJ")
-    assert hand_refusal("qsOy", ["", "space", "", "", ""], "qsOy.sole")?.starts_with("settlement rule qsOy -> qsOy.sole (from default#4): its lookahead slot 1 names space but not uni200C, $after space after it, across the ZWNJ")
+    assert hand_refusal("qsIt", ["", "qsOy.sole", "", "", ""], "qsOy.sole")? == "settlement rule qsIt -> qsOy.sole (from every-set#4): its lookahead slot 1 names qsOy.sole, which the ZWNJ lock does not replace, so it can follow a ZWNJ raw and a class that names it can match it across a skipped ZWNJ — $LOCK_CLASS_FAULT"
+    assert hand_refusal("qsTea.noentry", ["qsOy.sole", "", "", "", ""], "qsTea.full")?.starts_with("settlement rule qsTea.noentry -> qsTea.full (from every-set#4): its input is a ZWNJ lock output, which always follows a ZWNJ, and its backtrack does not name uni200C, ")
+    assert hand_refusal("qsTea.full", ["", "", "", "", ""], "qsTea.full")?.starts_with("settlement rule qsTea.full -> qsTea.full (from every-set#4): its input is neither a ZWNJ lock input nor a lock output, ")
+    assert hand_refusal("qsOy", ["periodcentered space", "", "", "", ""], "qsOy.sole")?.starts_with("settlement rule qsOy -> qsOy.sole (from every-set#4): its backtrack names periodcentered and space but not uni200C, $after periodcentered after it, across the ZWNJ")
+    assert hand_refusal("qsOy", ["", "space", "", "", ""], "qsOy.sole")?.starts_with("settlement rule qsOy -> qsOy.sole (from every-set#4): its lookahead slot 1 names space but not uni200C, $after space after it, across the ZWNJ")
 }
 
-test "a configuration's context lists its renames, its classes and the labels its stream never has" {
+test "the table's context lists its renames, then its classes, a class named twice with its last members" {
     let markers = tea_markers(gsub_index(TEA_OY))
     for at in 0..markers.runes.len() { if markers.runes[at] == "qsTea" { markers.sets[at] = ["ss03", "ss05"] } }
     let shipping = Shipping.empty()
     shipping.deep_classes = [("#Cabc", ["qsMay"]), ("#Cabc", ["qsPea", "qsTea"]), ("#Aold", ["qsIt"])]
-    let start = "rename\tqsTea\tqsTea.ss03\nrename\tqsTea.noentry\tqsTea.ss03.noentry\nclass\t#Aold\tqsIt\nclass\t#Cabc\tqsPea qsTea\n"
-    assert emitted_context_tsv(markers, "ss03", shipping) == "${start}foreign\tqsIt.ss04\nforeign\tqsIt.ss04.noentry\nforeign\tqsTea\nforeign\tqsTea.noentry\nforeign\tqsTea.ss03_ss05\nforeign\tqsTea.ss03_ss05.noentry\nforeign\tqsTea.ss05\nforeign\tqsTea.ss05.noentry\n"
-    let every = emitted_context_tsv(markers, "every-set", Shipping.empty())
-    assert every.contains("rename\tqsTea@ss03_ss05.noentry\tqsTea.ss03_ss05.noentry\n") && !every.contains("foreign")
+    let context = emitted_context_tsv(markers, shipping)
+    assert context.contains("rename\tqsTea@ss03_ss05.noentry\tqsTea.ss03_ss05.noentry\n") && context.ends_with("class\t#Aold\tqsIt\nclass\t#Cabc\tqsPea qsTea\n") && !context.contains("foreign")
 }
 
 /// What the behavior classes of a plan with this one guarded row are refused with.
@@ -461,7 +396,7 @@ priv fn shape_refusal(plan: GsubPlan, fold: GsubFold, labels: Labels) -> str {
 test "a row of a shape or a stage the behavior classes have no name for is refused" {
     let labels = Labels.new()
     let emitted = hand_emitted(mut labels, hand_table(mut labels), [], false)?
-    let fold = std.mem.replace(mut emitted.fold, fold_rules(mut labels, tea_markers(gsub_index(TEA_OY)), [], false, LabelSet.new())?)
+    let fold = std.mem.replace(mut emitted.fold, fold_rules(mut labels, tea_markers(gsub_index(TEA_OY)), Shipping.empty(), LabelSet.new())?)
     let pair = "('qsDay', 'qsUtter')"
     for case in [
         (formed_row("qsDay qsUtter", ["a", "a", "a"], ""), "guard ignore row over 3 lookahead slots: $pair — the guard emits one- and two-slot rows only"),
@@ -499,7 +434,7 @@ test "the hand-made table over the mini spec emits its golden, and its behavior 
         push_rule(mut labels, mut shipping.rules, "qsIt", ["", "qsMay", "", "", ""], "qsIt.sole.ex-y0", false)
         push_rule(mut labels, mut shipping.rules, "qsMay", ["qsIt.sole.ex-y0", "", "", "", ""], "qsMay.loop.en-y0.ex-y5", true)
         push_rule(mut labels, mut shipping.rules, "qsTea.ss03", ["qsMay.loop.en-y0.ex-y5", "", "", "", ""], "qsTea.half.ex-y5", false)
-        let emitted = emit_gsub(index, pool, mut labels, [GsubTable { config: "default", shipping }], false, minted, [], Markers.new(index))?
+        let emitted = emit_gsub(index, pool, mut labels, shipping, minted, [], Markers.new(index))?
         let settled = lookup_rules(emitted.plan.code, "qs_settle")
         let breaks: u64 = 0
         for statement in settled { if statement is .Subtable { breaks += 1 } }
@@ -518,7 +453,7 @@ test "a subtable break stands between families and nowhere else, and a joint row
     let labels = Labels.new()
     let shipping = Shipping.empty()
     for rule in [("qsIt", false), ("qsOy", false), ("qsTea", true), ("qsTea.ss03", true)] { push_rule(mut labels, mut shipping.rules, rule.0, ["", "", "", "", ""], "qsOy.sole", rule.1) }
-    let code = hand_emitted(mut labels, GsubTable { config: "default", shipping }, [], false)?.plan.code
+    let code = hand_emitted(mut labels, shipping, [], false)?.plan.code
     let settled: Vec<FeaStatement> = [settle_row([], "qsIt", 0, []), .Subtable, settle_row([], "qsOy", 0, []), .Subtable, settle_row([], "qsTea", 0, []), settle_row([], "qsTea.ss03", 0, [])]
     assert lookup_rules(code, "qs_settle") == settled
 }
@@ -528,7 +463,7 @@ test "rows of one letter ask nothing of a shaper that crosses a subtable" {
     let shipping = Shipping.empty()
     push_rule(mut labels, mut shipping.rules, "qsTea", ["", "qsOy", "", "", ""], "qsTea.full", false)
     push_rule(mut labels, mut shipping.rules, "qsTea.ss03", ["", "", "", "", ""], "qsTea.full", false)
-    let emitted = hand_emitted(mut labels, GsubTable { config: "default", shipping }, [], false)?
+    let emitted = hand_emitted(mut labels, shipping, [], false)?
     let classes = behavior_classes(labels, emitted.plan, emitted.fold)?
     assert !classes.contains("settle:cross-subtable") && classes.contains("settle:bk0-la0")
 }
@@ -539,7 +474,7 @@ test "each input's outcomes are numbered in the shipped order, and each number h
     push_rule(mut labels, mut shipping.rules, "qsOy", ["", "qsOy", "", "", ""], "qsOy.sole.en-y0", false)
     push_rule(mut labels, mut shipping.rules, "qsOy", ["", "", "", "", ""], "qsOy.sole", false)
     push_rule(mut labels, mut shipping.rules, "qsIt", ["", "", "", "", ""], "qsIt.sole.ex-y0", false)
-    let code = hand_emitted(mut labels, GsubTable { config: "default", shipping }, [], false)?.plan.code
+    let code = hand_emitted(mut labels, shipping, [], false)?.plan.code
     let names = lookup_names(code)
     let settle = names.len()
     for at in 0..names.len() { if names[at] == "qs_settle" { settle = at } }
@@ -556,7 +491,7 @@ test "the cosmetic lookups are in the order of their sets, each one's pairs sort
     minted.cosmetic.substitutions = [(pool.intern("ss08"), [pair, earlier]), (pool.intern("ss07"), []), (pool.intern("ss06"), [pair])]
     let labels = Labels.new()
     let table = hand_table(mut labels)
-    let emitted = emit_gsub(index, pool, mut labels, [table], false, minted, [], tea_markers(index))?
+    let emitted = emit_gsub(index, pool, mut labels, table, minted, [], tea_markers(index))?
     let code = emitted.plan.code.clone()
     let sets: Vec<str> = []
     for set in emitted.plan.cosmetic { sets.push(set.0.clone()) }
@@ -567,9 +502,9 @@ test "the cosmetic lookups are in the order of their sets, each one's pairs sort
     assert behavior_classes(labels, emitted.plan, emitted.fold)?.contains("cosmetic-substitution") && emitted.plan.named_glyphs.contains("qsIt.sole.ss08")
 }
 
-/// What the emission of these tables is refused with.
-priv fn emission_refused(index: ams_kernel.Index, pool: ams_kernel.Interner, mut labels: Labels, tables: [GsubTable], minted: Minted) -> str {
-    let _ = emit_gsub(index, pool, mut labels, tables, false, minted, [], tea_markers(index)) catch {
+/// What the emission of a table is refused with.
+priv fn emission_refused(index: ams_kernel.Index, pool: ams_kernel.Interner, mut labels: Labels, table: Shipping, minted: Minted) -> str {
+    let _ = emit_gsub(index, pool, mut labels, table, minted, [], tea_markers(index)) catch {
         EmitRefusal { message } => { return message.clone() },
         BuildError { message } => { return message.clone() },
     }
@@ -582,16 +517,16 @@ test "a refusal names every table rule a row folds, and the first five glyphs of
     let index = gsub_index(TEA_OY)
     for count in [5u64, 6] {
         let members = if count == 5 { loose.clone() } else { "$loose qsIt.sole.ex-y5" }
-        let tables = [short_table(mut labels, "default", [("qsIt", "", members.clone(), "qsOy.sole")]), short_table(mut labels, "ss09", [("qsOy", "", "", "qsOy.sole"), ("qsIt", "", members, "qsOy.sole")])]
+        let table = short_table(mut labels, [("qsIt", "", members.clone(), "qsOy.sole"), ("qsOy", "", "", "qsOy.sole"), ("qsIt", "", members, "qsOy.sole")])
         let pool = glyph_pool(index)
         let minted = hand_minted(mut pool, false)
         for exit in ["", "x-height"] {
             let spare = cell_named(mut pool, "qsIt", "sole", .None, if exit.is_empty() { .None } else { .Some(exit.clone()) }, [])
             minted.cells.push(placed_glyph(mut pool, spare, if exit.is_empty() { "qsIt.sole" } else { "qsIt.sole.ex-y5" }, .None, .None, .None))
         }
-        let told = emission_refused(index, pool, mut labels, tables, minted)
+        let told = emission_refused(index, pool, mut labels, table, minted)
         let shown = if count == 5 { "qsIt.sole, qsIt.sole.ex-y0, qsOy.sole, qsOy.sole.en-y0, qsTea.full" } else { "qsIt.sole, qsIt.sole.ex-y0, qsIt.sole.ex-y5, qsOy.sole, qsOy.sole.en-y0 and 1 more" }
-        assert told.starts_with("settlement rule qsIt -> qsOy.sole (from default#0; ss09#1): its lookahead slot 1 names $shown, which the ZWNJ lock does not replace, ")
+        assert told.starts_with("settlement rule qsIt -> qsOy.sole (from every-set#0; every-set#2): its lookahead slot 1 names $shown, which the ZWNJ lock does not replace, ")
     }
 }
 
@@ -599,15 +534,15 @@ test "a lock output after a ZWNJ asks a shaper for the ZWNJ before a letter and 
     let labels = Labels.new()
     let shipping = Shipping.empty()
     push_rule(mut labels, mut shipping.rules, "qsTea.noentry", ["uni200C", "", "", "", ""], "qsTea.full", false)
-    let emitted = hand_emitted(mut labels, GsubTable { config: "default", shipping }, [], false)?
+    let emitted = hand_emitted(mut labels, shipping, [], false)?
     let classes = behavior_classes(labels, emitted.plan, emitted.fold)?
     assert classes.contains("settle:zwnj-in-backtrack") && classes.contains("settle:locked-input")
 }
 
 test "the classes of two inputs of one family are numbered in the shipped order" {
     let labels = Labels.new()
-    let table = short_table(mut labels, "default", [("qsIt.a-b", "", "x y", "one"), ("qsIt.a_b", "", "x z", "one"), ("qsIt.a-b", "", "y z", "one")])
-    let fold = fold_rules(mut labels, tea_markers(gsub_index(TEA_OY)), [table], false, LabelSet.new())?
+    let table = short_table(mut labels, [("qsIt.a-b", "", "x y", "one"), ("qsIt.a_b", "", "x z", "one"), ("qsIt.a-b", "", "y z", "one")])
+    let fold = fold_rules(mut labels, tea_markers(gsub_index(TEA_OY)), table, LabelSet.new())?
     let classes = GsubClasses.new()
     let rows = settle_rules(labels, mut classes, fold, outcome_lookups(labels, fold))
     let defined: Vec<FeaStatement> = [.Class { name: "@qs_settle_0", glyphs: ["x", "y"] }, .Class { name: "@qs_settle_1", glyphs: ["y", "z"] }, .Class { name: "@qs_settle_2", glyphs: ["x", "z"] }]
@@ -615,30 +550,23 @@ test "the classes of two inputs of one family are numbered in the shipped order"
     assert classes.definitions == defined && rows == settled
 }
 
-test "the table for every combination is refused under another name, and for a copy the font lacks in any slot" {
+test "the table for every combination is refused for a copy the font lacks in any slot" {
     let markers = tea_markers(gsub_index(TEA_OY))
     let labels = Labels.new()
     let early = LabelSet.new()
-    let named = every_set_table(mut labels)
-    named.config = "ss03+ss04+ss05+ss07"
-    assert fold_refusal(mut labels, markers, [named], true, early) == "every-set: the table given for it is ss03+ss04+ss05+ss07's"
     for slot in 0..5 {
         let shipping = Shipping.empty()
         let slots = ["", "", "", "", ""]
         slots[slot] = "qsTea@ss05_ss03"
         push_rule(mut labels, mut shipping.rules, "qsMay", slots, "x", false)
-        shipping.fold_order = ["every-set"]
-        shipping.buckets = [3]
-        assert fold_refusal(mut labels, markers, [GsubTable { config: "every-set", shipping }], true, early) == "every-set: the rule for qsMay names qsTea with the sets ['ss05', 'ss03'] on, and qsTea has a copy for each combination of ['ss02', 'ss03', 'ss05'], its sets in that order"
+        assert fold_refusal(mut labels, markers, shipping, early) == "every-set: the rule for qsMay names qsTea with the sets ['ss05', 'ss03'] on, and qsTea has a copy for each combination of ['ss02', 'ss03', 'ss05'], its sets in that order"
     }
     for case in [("qsOy", "qsOy"), ("qsTea.noentry", "qsTea"), ("qsTea@ss03", "qsTea with the sets ['ss03'] on"), ("qsTea@ss03_ss05.noentry", "qsTea with the sets ['ss03', 'ss05'] on")] {
         for before in [false, true] {
             let rule = if before { ("qsMay", case.0.clone(), "", "x") } else { ("qsMay", "", "", case.0.clone()) }
-            let table = short_table(mut labels, "every-set", [rule])
-            table.shipping.fold_order = ["every-set"]
-            table.shipping.buckets = [3]
+            let table = short_table(mut labels, [rule])
             let place = if before { "before it" } else { "as its outcome" }
-            assert fold_refusal(mut labels, markers, [table], true, early) == "every-set: the rule for qsMay names ${case.1} $place, where the letter has settled and is named by its stance"
+            assert fold_refusal(mut labels, markers, table, early) == "every-set: the rule for qsMay names ${case.1} $place, where the letter has settled and is named by its stance"
         }
     }
 }
@@ -670,25 +598,19 @@ test "a spec whose ligatures the font would form out of order gets no feature co
             let index = ams_kernel.index_of_dump(edited_once(text, "\"sequence\":[\"qsTea\",\"qsOy\"]", "\"sequence\":${case.0}"))
             let pool = glyph_pool(index)
             let labels = Labels.new()
-            assert emission_refused(index, pool, mut labels, [GsubTable { config: "default", shipping: Shipping.empty() }], nothing_minted()) == case.1
+            assert emission_refused(index, pool, mut labels, Shipping.empty(), nothing_minted()) == case.1
         }
     }
 }
 
 test "a refusal for a ZWNJ says which slot, what HarfBuzz skips and what to write instead" {
-    let fault = "the ZWNJ lock's input class is every rune and every marker copy (`lock_inputs`), so this is a fault in the emission or the tables, not in a rune: the class misses a glyph the tables settle, or a table names a glyph that is neither"
+    let fault = "the ZWNJ lock's input class is every rune and every marker copy (`lock_inputs`), so this is a fault in the emission or the table, not in a rune: the class misses a glyph the table settles, or the table names a glyph that is neither"
     let write = "across the ZWNJ — name uni200C in every class that names a boundary glyph, so that a ZWNJ there is matched rather than skipped"
-    assert hand_refusal("qsIt", ["", "qsOy", "qsTea qsTea.full", "", ""], "qsOy.sole")? == "settlement rule qsIt -> qsOy.sole (from default#4): its lookahead slot 2 names qsTea.full, which the ZWNJ lock does not replace, so it can follow a ZWNJ raw and a class that names it can match it across a skipped ZWNJ — $fault"
-    assert hand_refusal("qsTea.noentry", ["qsOy.sole", "qsIt", "", "", ""], "qsTea.full")? == "settlement rule qsTea.noentry -> qsTea.full (from default#4): its input is a ZWNJ lock output, which always follows a ZWNJ, and its backtrack does not name uni200C, so HarfBuzz skips that ZWNJ and tries the backtrack on the glyph before it, across the ZWNJ — the kernel files a lock output's rows with the ZWNJ as their only left, so its rules carry no backtrack, and one here is a fault in the kernel's enumeration or its fold"
-    assert hand_refusal("qsTea.full", ["", "qsIt", "", "", ""], "qsTea.full")? == "settlement rule qsTea.full -> qsTea.full (from default#4): its input is neither a ZWNJ lock input nor a lock output, so it follows a ZWNJ raw, where HarfBuzz tries a backtrack of its rules on the glyph before the ZWNJ and the tables' rows for it sit under a lock output the font never makes — $fault"
-    assert hand_refusal("qsOy", ["periodcentered space", "", "", "", ""], "qsOy.sole")? == "settlement rule qsOy -> qsOy.sole (from default#4): its backtrack names periodcentered and space but not uni200C, so HarfBuzz skips a ZWNJ there and tries the slot on the periodcentered after it, $write"
-    assert hand_refusal("qsOy", ["", "qsOy", "qsOy", "qsOy", "space"], "qsOy.sole")? == "settlement rule qsOy -> qsOy.sole (from default#4): its lookahead slot 4 names space but not uni200C, so HarfBuzz skips a ZWNJ there and tries the slot on the space after it, $write"
-}
-
-test "a configuration without a set renames nothing, and every copy is foreign to it" {
-    let copies: Vec<str> = []
-    for copy in ["qsIt.ss04", "qsTea.ss02", "qsTea.ss02_ss03", "qsTea.ss02_ss03_ss05", "qsTea.ss02_ss05", "qsTea.ss03", "qsTea.ss03_ss05", "qsTea.ss05"] { copies.push("foreign\t$copy\nforeign\t$copy.noentry\n") }
-    assert emitted_context_tsv(tea_markers(gsub_index(TEA_OY)), "default", Shipping.empty()) == std.text.join(copies, "")
+    assert hand_refusal("qsIt", ["", "qsOy", "qsTea qsTea.full", "", ""], "qsOy.sole")? == "settlement rule qsIt -> qsOy.sole (from every-set#4): its lookahead slot 2 names qsTea.full, which the ZWNJ lock does not replace, so it can follow a ZWNJ raw and a class that names it can match it across a skipped ZWNJ — $fault"
+    assert hand_refusal("qsTea.noentry", ["qsOy.sole", "qsIt", "", "", ""], "qsTea.full")? == "settlement rule qsTea.noentry -> qsTea.full (from every-set#4): its input is a ZWNJ lock output, which always follows a ZWNJ, and its backtrack does not name uni200C, so HarfBuzz skips that ZWNJ and tries the backtrack on the glyph before it, across the ZWNJ — the kernel files a lock output's rows with the ZWNJ as their only left, so its rules carry no backtrack, and one here is a fault in the kernel's enumeration or its fold"
+    assert hand_refusal("qsTea.full", ["", "qsIt", "", "", ""], "qsTea.full")? == "settlement rule qsTea.full -> qsTea.full (from every-set#4): its input is neither a ZWNJ lock input nor a lock output, so it follows a ZWNJ raw, where HarfBuzz tries a backtrack of its rules on the glyph before the ZWNJ and the table's rows for it sit under a lock output the font never makes — $fault"
+    assert hand_refusal("qsOy", ["periodcentered space", "", "", "", ""], "qsOy.sole")? == "settlement rule qsOy -> qsOy.sole (from every-set#4): its backtrack names periodcentered and space but not uni200C, so HarfBuzz skips a ZWNJ there and tries the slot on the periodcentered after it, $write"
+    assert hand_refusal("qsOy", ["", "qsOy", "qsOy", "qsOy", "space"], "qsOy.sole")? == "settlement rule qsOy -> qsOy.sole (from every-set#4): its lookahead slot 4 names space but not uni200C, so HarfBuzz skips a ZWNJ there and tries the slot on the space after it, $write"
 }
 
 test "the isolated copies' lookup lists its pairs by name" {
@@ -698,6 +620,6 @@ test "the isolated copies' lookup lists its pairs by name" {
     for rune in ["qsTea", "qsOy", "qsIt"] { minted.raw.ss10_copies.push((pool.intern(rune), pool.intern("$rune.ss10"))) }
     let labels = Labels.new()
     let table = hand_table(mut labels)
-    let emitted = emit_gsub(index, pool, mut labels, [table], false, minted, [], tea_markers(index))?
+    let emitted = emit_gsub(index, pool, mut labels, table, minted, [], tea_markers(index))?
     assert lookup_rules(emitted.plan.code, "qs_ss10_isolated_input") == fea_pairs([("qsIt", "qsIt.ss10"), ("qsOy", "qsOy.ss10"), ("qsTea", "qsTea.ss10")])
 }

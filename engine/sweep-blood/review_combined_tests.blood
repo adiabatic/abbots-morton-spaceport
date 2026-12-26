@@ -20,18 +20,18 @@ priv fn put_runs(mut fonts: InkFonts, mut book: ReviewBook, text: [u32], config:
 /// The change of the table for every combination: a rule of ·It with ss04 that names ·Tea with any set, one of ·Tea with ss03 that the new build alone has, one that credits another record, a join that ss03 has too and one of its own.
 priv fn combined_change() -> TableChange {
     let change = every_set_change([combined_entry(.Changed, "qsIt@ss04", "qsTea@ss03 qsTea@ss05 qsTea@ss03_ss05", "qsIt.a", "qsIt.b"), combined_entry(.Added, "qsTea@ss03", "qsIt@ss04", "-", "qsTea.x"), combined_entry(.ProvenanceOnly, "qsIt@ss04", "-", "qsIt.a", "qsIt.a")])
-    change.joins = [known_join(), JoinEntry { bucket: .Added, left: "qsTea.x", right: "qsIt.b", old: .None, new: .Some(JoinValue { junction: "baseline", extension: 0 }) }]
-    change.new = [RuleCertificate { input: "qsIt@ss04", outcome: "qsIt.b", text: .Some([TEST_TEA, TEST_IT]) }]
+    change.joins = [known_join(), JoinEntry { bucket: .Added, left: "qsTea.x", right: "qsIt.b", old: .None, new: .Some(JoinValue { junction: "baseline", extension: 0, under: EVERY_COMBINATION }) }]
+    change.new = [RuleCertificate { input: "qsIt@ss04", outcome: "qsIt.b", text: .Some([TEST_TEA, TEST_IT]), reach: EVERY_COMBINATION }]
     change
 }
 
-priv fn known_join() -> JoinEntry { JoinEntry { bucket: .Removed, left: "qsTea.x", right: "qsTea.x", old: .Some(JoinValue { junction: "x-height", extension: 0 }), new: .None } }
+priv fn known_join() -> JoinEntry { JoinEntry { bucket: .Removed, left: "qsTea.x", right: "qsTea.x", old: .Some(JoinValue { junction: "x-height", extension: 0, under: EVERY_COMBINATION }), new: .None } }
 
 /// A finder that was given a join of ss03 and then the change of the table for every combination.
 priv fn combined_finder(mut book: ReviewBook) -> (UnitFinder, SpecView) fails { SweepError } {
     let (view_of_runes, combinations) = mini_combinations()?
     let finder = UnitFinder.new()
-    let own = TableChange { config: "ss03", state: .Changed, settlement: [], joins: [known_join()], old: [], new: [] }
+    let own = TableChange { config: "ss03", state: .Changed, settlement: [], joins: [known_join()], old: [], new: [], sets: [], markers: [], reached: [] }
     finder.add(mut book, view_of_runes, [], own, [])?
     let swept: u32 = book.texts.intern([TEST_IT, TEST_IT])
     finder.add_combined(mut book, view_of_runes, ComparedSets.of(move combinations), combined_change(), [[swept], [], []])?
@@ -93,7 +93,7 @@ test "a combination's unit is under every combination that shows the change wher
         assert explained.contains("\n  ss03+ss04, ss03+ss04+ss05:\n") && !explained.contains("qsTea@ss03:")
         assert finder.combined_rows() && finder.unseen(book, units).is_none()
         // The rule of ·Tea needs a unit that names the letter, and that of ·It one of its change.
-        assert finder.unseen(book, [units[2]]) == .Some("the rules for two or more stylistic sets on together changed for qsIt, and no text of this corpus shows it; `make review-accept` looks for a longer text that does")
+        assert finder.unseen(book, [units[2]]) == .Some("the rules for stylistic sets on in a configuration other than the settled ones changed for qsIt, and no text of this corpus shows it; `make review-accept` looks for a longer text that does")
         assert (finder.unseen(book, []) ?? "").contains(" changed for qsIt, qsTea, and ")
         let counts: view ConfigCounts = finder.rows.counts[1]
         assert book.name(counts.config) == ams_kernel.EVERY_SET && counts.texts == 30 && counts.letters == 2

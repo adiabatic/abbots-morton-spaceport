@@ -7,16 +7,16 @@
 // - `relink_lock` is the file that is locked shared while a unit starts. `unit_program` is null, or a program that takes the arguments of `sweep-font` and runs in place of this one.
 // - `configs` lists the configurations in the order the results are answered in, each `{name, roster, features, settle_features, cosmetic, overlay}` with a name of its own. `roster` is `settlement`, `overlay`, `cosmetic` or `combined`, and the configurations of one roster stand together, in that order of the rosters. The two feature lists, what HarfBuzz shapes with and what the walk settles under, are sorted and name nothing twice. `cosmetic` says that the two differ, by sets that only redraw settled glyphs, and `overlay` that the isolated overlay is on, under which nothing settles. The units of a configuration with either take every text up to `cosmetic_max_length` or `overlay_max_length`, and one with `overlay` gets neither its settle features nor `memo_windows`.
 // - `overlay_max_length`, `cosmetic_max_length` and `combined_max_length` are the most symbols in a text of such a configuration. A combined one's texts are no longer than the mode's own `max_length` either.
-// - `texts` is the mode. `{"kind": "exhaustive", "max_length", "triggers"}` is every text up to a length. `triggers` gives settlement and combined configurations, by name, their groups of letters, each a list of code points. `{"kind": "targeted", "build", "unit_texts"}` is the texts that the deepest rules of the tables in the directory `build` ask for ([`plan_targeted`]), and a unit takes no more of them once it has `unit_texts`. `"every_set": true` beside these says that the build ships the table for every combination, which then gives the rules.
+// - `texts` is the mode. `{"kind": "exhaustive", "max_length", "triggers"}` is every text up to a length. `triggers` gives settlement and combined configurations, by name, their groups of letters, each a list of code points. `{"kind": "targeted", "build", "unit_texts"}` is the texts that the deepest rules of the tables in the directory `build` ask for ([`plan_targeted`]), and a unit takes no more of them once it has `unit_texts`.
 //
 // **The units** of the exhaustive mode: each overlay and each cosmetic configuration whole, then one unit for each settlement configuration and symbol, of the texts that end in that symbol, and each combined configuration whole, the largest first and otherwise in the configurations' and then the alphabet's order. A configuration with trigger groups sweeps only the texts that hold a letter of each group. A unit is one `sweep-font` process, and [`unit_arguments`] writes its arguments.
 //
-// **The plan's answer**, one line of JSON, runs nothing: `{"format", "width", "units", "config_texts", "targeted"}`. `width` is how many units would run at once. A unit is `{config, last, texts, triggers, arguments, digest}`: its configuration, the symbol its texts end in or null, how many texts it has, its trigger groups, its arguments without the lifeline's, and for a targeted unit the SHA-256 of what its standard input would get, else null. `config_texts` is how many texts each configuration has. `targeted` is null in the exhaustive mode, and else each configuration's `{rules, guards, texts}`.
+// **The plan's answer**, one line of JSON, runs nothing: `{"format", "width", "units", "config_texts", "targeted"}`. `width` is how many units would run at once. A unit is `{config, last, texts, triggers, arguments, digest}`: its configuration, the symbol its texts end in or null, how many texts it has, its trigger groups, its arguments without the lifeline's, and for a targeted unit the SHA-256 of what its standard input would get, else null. `config_texts` is how many texts each configuration has. `targeted` is null in the exhaustive mode, and else each configuration's `{rules, texts}`.
 namespace ams_sweep
 
 /// The `format` of a request, and of a plan's answer.
-pub const RUN_REQUEST_FORMAT: str = "ams-sweep-run-request/2"
-priv const RUN_PLAN_FORMAT: str = "ams-sweep-run-plan/2"
+pub const RUN_REQUEST_FORMAT: str = "ams-sweep-run-request/3"
+priv const RUN_PLAN_FORMAT: str = "ams-sweep-run-plan/3"
 
 /// The most trigger groups a configuration may carry: each is one bit where texts are counted.
 priv const TRIGGER_GROUPS: u64 = 64
@@ -53,7 +53,7 @@ pub struct TriggerGroups {
 /// The mode of a run.
 pub enum SweepTexts {
     Exhaustive { max_length: u64, triggers: Vec<TriggerGroups> },
-    Targeted { build: str, every_set: bool, unit_texts: u64 },
+    Targeted { build: str, unit_texts: u64 },
 }
 
 pub struct RunRequest {
@@ -203,14 +203,8 @@ priv fn read_run_texts(doc: ams_kernel.Json, node: u32, configs: [SweepConfig]) 
             SweepTexts.Exhaustive { max_length: run_count(doc, field_of(doc, node, "max_length"), "texts.max_length")?, triggers: move triggers }
         },
         "targeted" => {
-            let fields: Vec<str> = ["kind", "build", "unit_texts"]
-            let every_set = doc.field(node, "every_set")
-            if every_set is .Some(asked) {
-                fields.push("every_set")
-                if doc.kind(asked) != .True { fail sweep_failure("texts.every_set is there and is not true") }
-            }
-            check_run_record(doc, node, "texts", fields)?
-            SweepTexts.Targeted { build: run_text(doc, field_of(doc, node, "build"), "texts.build")?, every_set: every_set.is_some(), unit_texts: run_count(doc, field_of(doc, node, "unit_texts"), "texts.unit_texts")? }
+            check_run_record(doc, node, "texts", ["kind", "build", "unit_texts"])?
+            SweepTexts.Targeted { build: run_text(doc, field_of(doc, node, "build"), "texts.build")?, unit_texts: run_count(doc, field_of(doc, node, "unit_texts"), "texts.unit_texts")? }
         },
         _ => fail sweep_failure("texts is neither an exhaustive nor a targeted mode"),
     }
@@ -476,15 +470,15 @@ pub fn cut_request(request: RunRequest) -> SweepWork needs { std.sys.Host } fail
     let targeted: Option<TargetedPlan> = .None
     match request.texts {
         .Exhaustive { max_length, .. } => { units = sweep_units(request, alphabet, max_length)? },
-        .Targeted { build, every_set, unit_texts } => {
+        .Targeted { build, unit_texts } => {
             let covered: Vec<u64> = []
             let names: Vec<str> = []
             for config in 0..request.configs.len() {
-                if request.configs[config].roster != .Settlement && !(every_set && request.configs[config].roster == .Combined) { continue }
+                if request.configs[config].roster != .Settlement && request.configs[config].roster != .Combined { continue }
                 covered.push(config)
                 names.push(request.configs[config].name.clone())
             }
-            let plan = plan_targeted(build, names, every_set, alphabet, request.spec, unit_texts)?
+            let plan = plan_targeted(build, names, alphabet, request.spec, unit_texts)?
             for slice in plan.slices { units.push(SweepUnit { config: covered[slice.config], last: .None, texts: slice.texts, listed: .Some(slice) }) }
             targeted = .Some(move plan)
         },
@@ -580,8 +574,6 @@ pub fn write_targeted(mut pen: JsonPen, work: SweepWork) {
         pen.begin_map()
         pen.key("rules")
         pen.count(texts.rules)
-        pen.key("guards")
-        pen.count(texts.guards)
         pen.key("texts")
         pen.count(texts.texts)
         pen.end_map()

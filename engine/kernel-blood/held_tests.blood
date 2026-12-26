@@ -22,7 +22,7 @@ test "the rows that stay are the ones a text of some combination of the sets rea
     }
     assert !wanted.is_empty() && wanted.len() < before.len()
     let g = move before
-    let chains = g.keep_held(every)?
+    let chains = g.keep_held(every, Standing.of(every, g.product.labels))?
     assert g.len() == wanted.len()
     for row in 0..g.len().to_u32() {
         let class = g.class_of(row)
@@ -71,7 +71,7 @@ test "a window with no row is refused where its letters stand under one combinat
         for slot in 0..6 { ids.push(p.labels.intern(case.0[slot]).to_u64()) }
         p.passed_over.push((ids[0] | (ids[1] << 16) | (ids[2] << 32) | (ids[3] << 48), ids[4] | (ids[5] << 16)))
         let g = Grain.of(move p)
-        let tried = try g.keep_held(every)
+        let tried = try g.keep_held(every, Standing.of(every, g.product.labels))
         let said = match tried {
             .Ok(chains) => "",
             .Err(error) => error.message.clone(),
@@ -100,7 +100,7 @@ test "a class row is divided where its members no longer stand beside the same l
     add_class(mut p, thirds)
     add_class(mut p, fourths)
     let g = Grain.of(move p)
-    let chains = g.keep_held(every)?
+    let chains = g.keep_held(every, Standing.of(every, g.product.labels))?
     let got: Vec<str> = []
     for base in g.product.bases {
         for at in base.from.to_u64()..base.to.to_u64() { got.push("${std.text.join(g.product.key(base, g.product.rows[at]), " ")}${if g.product.rows[at].joint() { " joint" } else { "" }}") }

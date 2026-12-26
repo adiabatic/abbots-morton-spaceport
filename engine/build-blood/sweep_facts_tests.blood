@@ -12,11 +12,11 @@ test "the arguments are the spec, the request and the timings flag" {
     assert facts_plan_read(["spec.json"]) == "bad usage" && facts_plan_read(["a", "b", "c"]) == "bad usage" && facts_plan_read(["a", "b", "--help"]) == "unknown flag --help"
 }
 
-priv const FACTS_TABLE: str = "{\"config\":\"default\",\"head\":\"h\",\"head_file\":\"f\",\"joins\":\"j\"}"
+priv const FACTS_TABLE: str = "{\"head\":\"h\",\"head_file\":\"f\",\"joins\":\"j\"}"
 
 /// A request with one part of its text replaced.
 priv fn facts_request_text(from: str, to: str) -> str {
-    let text = "{\"format\":\"$SWEEP_FACTS_REQUEST_FORMAT\",\"inputs\":\"stamp\",\"tables\":[$FACTS_TABLE],\"cosmetic\":{\"qsOwe\":[{\"feature\":\"ss06\",\"stance\":\"sole\",\"bitmap\":[\"#\"],\"y_offset\":0}]},\"font\":\"Senior-Regular.otf\",\"kern_classes\":null,\"output\":\"facts.json\"}"
+    let text = "{\"format\":\"$SWEEP_FACTS_REQUEST_FORMAT\",\"inputs\":\"stamp\",\"table\":$FACTS_TABLE,\"cosmetic\":{\"qsOwe\":[{\"feature\":\"ss06\",\"stance\":\"sole\",\"bitmap\":[\"#\"],\"y_offset\":0}]},\"font\":\"Senior-Regular.otf\",\"kern_classes\":null,\"output\":\"facts.json\"}"
     assert text.contains(from)
     text.replace(from, to)
 }
@@ -29,32 +29,34 @@ priv fn facts_request_refusal(text: str) -> str {
 test "a facts request reads into its fields" {
     let read = read_facts_request(facts_request_text("null", "null"))?
     assert read.inputs == "stamp" && read.font == "Senior-Regular.otf" && read.output == "facts.json" && read.kern_classes == .None
-    assert read.tables.len() == 1 && read.tables[0].head == "h" && read.tables[0].head_file == "f" && read.tables[0].joins == "j"
+    let .Some(table) = read.table else { assert false }
+    assert table.head == "h" && table.head_file == "f" && table.joins == "j"
     assert read.cosmetic.len() == 1 && read.cosmetic[0].0 == "qsOwe" && read.cosmetic[0].1.len() == 1
     let record: view RequestCosmetic = read.cosmetic[0].1[0]
     assert record.feature == "ss06" && record.stance == "sole" && record.bitmap == ["#"] && record.y_offset == 0
     assert read_facts_request(facts_request_text("null", "\"kern-classes.json\""))?.kern_classes == .Some("kern-classes.json")
+    assert read_facts_request(facts_request_text(FACTS_TABLE, "null"))?.table.is_none()
 }
 
 test "a request of another shape is refused" {
     let refused: [(str, str, str)] = [
-        (",\"output\":\"facts.json\"", "", "the request holds the fields [\"cosmetic\", \"font\", \"format\", \"inputs\", \"kern_classes\", \"tables\"], where it holds exactly [\"cosmetic\", \"font\", \"format\", \"inputs\", \"kern_classes\", \"output\", \"tables\"]"),
-        (SWEEP_FACTS_REQUEST_FORMAT, "x", "not an ams-sweep-facts-request/1 request: its format is \"x\""),
+        (",\"output\":\"facts.json\"", "", "the request holds the fields [\"cosmetic\", \"font\", \"format\", \"inputs\", \"kern_classes\", \"table\"], where it holds exactly [\"cosmetic\", \"font\", \"format\", \"inputs\", \"kern_classes\", \"output\", \"table\"]"),
+        (SWEEP_FACTS_REQUEST_FORMAT, "x", "not an ams-sweep-facts-request/2 request: its format is \"x\""),
         ("Senior-Regular.otf", "", "font is empty"),
         ("null", "3", "kern_classes is a number, not a string"),
         ("[{\"feature\":\"ss06\",\"stance\":\"sole\",\"bitmap\":[\"#\"],\"y_offset\":0}]", "[]", "cosmetic.qsOwe lists no record, where a rune with none is left out"),
-        ("[$FACTS_TABLE]", "[$FACTS_TABLE,$FACTS_TABLE]", "tables[1] lists the configuration default a second time"),
     ]
     for (from, to, message) in refused { std.test.assert_eq_str(message, facts_request_refusal(facts_request_text(from, to)), message) }
-    assert facts_request_refusal("{\"format\": 1, \"format\": 2}") == "not an ams-sweep-facts-request/1 request: an object holds \"format\" twice at line 1 column 22"
+    assert facts_request_refusal("{\"format\": 1, \"format\": 2}") == "not an ams-sweep-facts-request/2 request: an object holds \"format\" twice at line 1 column 22"
 }
 
-test "tables and cosmetic records are refused by the entry and the field that are wrong" {
+test "a table and cosmetic records are refused by the entry and the field that are wrong" {
     let record = "{\"feature\":\"ss06\",\"stance\":\"sole\",\"bitmap\":[\"#\"],\"y_offset\":0}"
     let refused: [(str, str, str)] = [
-        ("[$FACTS_TABLE]", "{}", "tables is an object, not a list"),
-        (",\"joins\":\"j\"", "", "tables[0] holds the fields [\"config\", \"head\", \"head_file\"], where it holds exactly [\"config\", \"head\", \"head_file\", \"joins\"]"),
-        ("\"config\":\"default\"", "\"config\":\"\"", "tables[0].config is empty"),
+        (FACTS_TABLE, "[$FACTS_TABLE]", "table is a list, not an object"),
+        (",\"joins\":\"j\"", "", "table holds the fields [\"head\", \"head_file\"], where it holds exactly [\"head\", \"head_file\", \"joins\"]"),
+        ("\"head\":\"h\"", "\"config\":\"default\",\"head\":\"h\"", "table holds the fields [\"config\", \"head\", \"head_file\", \"joins\"], where it holds exactly [\"head\", \"head_file\", \"joins\"]"),
+        ("\"joins\":\"j\"", "\"joins\":\"\"", "table.joins is empty"),
         ("[$record]", "{}", "cosmetic.qsOwe is an object, not a list"),
         ("\"y_offset\":0", "\"y_offset\":1.5", "cosmetic.qsOwe[0].y_offset is 1.5, not an integer within 64 bits"),
         ("[\"#\"]", "[1]", "cosmetic.qsOwe[0].bitmap[0] is a number, not a string"),
@@ -65,8 +67,6 @@ test "tables and cosmetic records are refused by the entry and the field that ar
     for (from, to, message) in refused { std.test.assert_eq_str(message, facts_request_refusal(facts_request_text(from, to)), message) }
     let several = read_facts_request(facts_request_text("\"qsOwe\":[$record]", "\"qsIt\":[$record],\"qsPea\":[$record,$record]"))?
     assert several.cosmetic.len() == 2 && several.cosmetic[0].0 == "qsIt" && several.cosmetic[1].0 == "qsPea" && several.cosmetic[1].1.len() == 2
-    let two = read_facts_request(facts_request_text("[$FACTS_TABLE]", "[$FACTS_TABLE,${FACTS_TABLE.replace("default", "ss03")}]"))?
-    assert two.tables.len() == 2 && two.tables[0].config == "default" && two.tables[1].config == "ss03"
 }
 
 test "a kern assignment reads in its order with its values in font units" {

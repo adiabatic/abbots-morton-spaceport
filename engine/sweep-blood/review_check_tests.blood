@@ -171,7 +171,7 @@ test "each predicate of a manifest's own records fails on its own" {
     provide { std.sys.Host } {
         let sound = fixture_corpus_text("manifest.json")?
         let cases: Vec<(str, str, str)> = [
-            ("ams-review-manifest/2", "ams-review-manifest/1", "format must be ams-review-manifest/2"), ("\"mode\": \"table-diff\"", "\"mode\": \"x\"", "mode must be table-diff"),
+            ("ams-review-manifest/3", "ams-review-manifest/2", "format must be ams-review-manifest/3"), ("\"mode\": \"table-diff\"", "\"mode\": \"x\"", "mode must be table-diff"),
             ("\"repo_head\": \"fixture\"", "\"repo_head\": \"\"", "repo_head must be a nonempty string"), ("\"build_command\"", "\"built_by\"", "build_command must be a nonempty string"), ("\"source\": {", "\"sources\": {", "source must be a mapping"),
             ("\"tables\": \"fixture-tables\"", "\"tables\": 7", "inputs_fingerprint must map exactly"), ("\"static\": \"fixture-static\"", "\"fonts\": \"x\"", "inputs_fingerprint must map exactly"), ("\"static\": \"fixture-static\"", "\"static\": \"fixture-static\", \"fonts\": \"x\"", "inputs_fingerprint must map exactly"),
             ("\"snapshot\": \"fixture-snapshot\"", "\"snapshot\": null", "a hash exactly when a snapshot is present"), ("\"present\": true", "\"present\": 1", "baseline must map"), ("\"commit\": \"fixture\"", "\"commit\": \"\"", "baseline must map"), ("\"commit\": \"fixture\",", "", "baseline must map"),

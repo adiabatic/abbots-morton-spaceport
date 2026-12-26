@@ -1,4 +1,4 @@
-// The rules of a build's windows head line: each rule's input and the tokens of its certificate. The line is megabytes of JSON, mostly rules whose slots list every member, so it is read front to back, keeping only what the readers here use.
+// The rules of a build's windows head line: each rule's input, the tokens of its certificate, and the combinations of the stylistic sets whose texts reach it; and the forms beside a text's edges, a ZWNJ or a namer dot, with the combinations whose texts put them there. The line is megabytes of JSON, mostly rules whose slots list every member, so it is read front to back, keeping only what the readers here use.
 namespace ams_sweep
 
 /// What a head line says of its rules.
@@ -13,7 +13,18 @@ pub struct HeadRules {
     /// Every certificate's tokens, as names, and where each certificate ends among them.
     priv tokens: Vec<u32>,
     priv ends: Vec<u64>,
+    /// The sets in the bit order of a combination's number, and by rule the combinations whose texts reach it, a bit a combination's number.
+    pub sets: Vec<str>,
+    pub reach: Vec<u32>,
+    /// Each form of a boundary list with the combinations whose texts put it beside the boundary, a bit a combination's number, the lists in the line's order.
+    pub beside: Vec<(str, u32)>,
+    /// The boundary lists' forms and their masks as the line gives them, by list.
+    priv beside_labels: Vec<(str, Vec<str>)>,
+    priv beside_masks: Vec<(str, Vec<u32>)>,
 }
+
+/// The line's lists of the forms beside a boundary, whose masks `combinations.beside` gives under the same keys.
+priv const BESIDE_KEYS: [str; 6] = ["zwnj_before", "zwnj_after", "edge_before", "edge_after", "namer_dot_before", "namer_dot_after"]
 
 /// How many rules there are.
 pub fn HeadRules.len(rules: HeadRules) -> u64 { rules.inputs.len() }
@@ -28,13 +39,13 @@ pub fn HeadRules.certificate(rules: HeadRules, rule: u64) -> Vec<str> {
     out
 }
 
-/// Reads the rules of a configuration's windows head and head file, the head file being the one the head records and its line's configuration and inputs the ones expected.
+/// Reads the rules of a table's windows head and head file, the head file being the one the head records and its line's configuration and inputs the ones expected.
 pub fn read_head_rules(config: str, head_path: str, path: str) -> HeadRules needs { std.sys.Fs } fails { SweepError } {
     let head = read_windows_head(head_path)?
     let line = head_file_text(head, head_path, path)?
     let end = line.len()
     if end == 0 || std.bytes.find_byte(line, 0, end, '\n') != end - 1 { fail sweep_failure("$path is not one line") }
-    if !line.starts_with(WINDOWS_MARKER) { fail sweep_failure("$path is not an ams-windows/3 head line") }
+    if !line.starts_with(WINDOWS_MARKER) { fail sweep_failure("$path is not an ams-windows/4 head line") }
     let read = try HeadRules.of(line[WINDOWS_MARKER.len()..end - 1], config, head.inputs)
     match move read {
         .Ok(rules) => rules,
@@ -56,13 +67,22 @@ priv fn head_file_text(head: WindowsHead, head_path: str, path: str) -> str need
 
 /// Reads the payload of a head line, all of it after the marker.
 priv fn HeadRules.of(payload: str, config: str, inputs: str) -> HeadRules fails { SweepError } {
-    let rules = HeadRules { stamp: "", names: [], name_ids: Map.new(), inputs: [], tokens: [], ends: [] }
+    let rules = HeadRules { stamp: "", names: [], name_ids: Map.new(), inputs: [], tokens: [], ends: [], sets: [], reach: [], beside: [], beside_labels: [], beside_masks: [] }
     let found = ""
     let keys = rules.read_line(payload, mut found) catch { SweepError { message } => fail sweep_failure("does not read: $message") }
     for key in HEAD_LINE_KEYS { if !keys.contains(key) { fail sweep_failure("has no ${ams_kernel.debug_str(key)}") } }
+    if !keys.contains("combinations") { fail sweep_failure("has no \"combinations\"") }
     if found != config { fail sweep_failure("is $found's, not $config's") }
     if rules.stamp != inputs { fail sweep_failure("is stamped ${ams_kernel.debug_str(rules.stamp)} where its head records ${ams_kernel.debug_str(inputs)}") }
     if rules.ends.len() != rules.inputs.len() { fail sweep_failure("carries ${rules.ends.len()} certificates for ${rules.inputs.len()} rules") }
+    if rules.reach.len() != rules.inputs.len() { fail sweep_failure("carries the combinations of ${rules.reach.len()} rules for ${rules.inputs.len()} rules") }
+    for (key, labels) in std.mem.take(mut rules.beside_labels) {
+        let masks: Vec<u32> = []
+        for (other, held) in rules.beside_masks { if other == key { masks = held.clone() } }
+        if masks.len() != labels.len() { fail sweep_failure("carries the combinations of ${masks.len()} forms for the ${labels.len()} of ${ams_kernel.debug_str(key)}") }
+        for at in 0..labels.len() { rules.beside.push((labels[at].clone(), masks[at])) }
+    }
+    rules.beside_masks.clear()
     rules
 }
 
@@ -84,6 +104,19 @@ priv fn HeadRules.read_line(mut rules: HeadRules, s: str, mut config: str) -> Ve
             rules.read_rules(mut r, s)?
         } else if key == "certificates" {
             rules.read_certificates(mut r, s)?
+        } else if key == "combinations" {
+            rules.read_combinations(mut r, s)?
+        } else if is_one_of(key, BESIDE_KEYS) {
+            let labels: Vec<str> = []
+            r.open_list(s, "a list of forms")?
+            let first_label = true
+            while r.more(s, mut first_label)? {
+                let label = ""
+                r.read_text(s, "a string", mut label)?
+                labels.push(label)
+            }
+            r.close_list(s)?
+            rules.beside_labels.push((key.clone(), labels))
         } else {
             r.skip(s)?
         }
@@ -153,4 +186,53 @@ priv fn HeadRules.read_certificates(mut rules: HeadRules, mut r: JsonStream, s: 
         rules.ends.push(rules.tokens.len())
     }
     r.close_list(s)?
+}
+
+/// Reads the combinations: the sets in bit order, the masks of the forms beside the boundaries, and each rule's mask.
+priv fn HeadRules.read_combinations(mut rules: HeadRules, mut r: JsonStream, s: str) fails { SweepError } {
+    let key = ""
+    let held = ""
+    let seen: Vec<str> = []
+    r.open_map(s, "the combinations")?
+    let first = true
+    while r.next_key(s, mut first, mut key)? {
+        if seen.contains(key) { fail r.refuse_map(s, "holds ${ams_kernel.debug_str(key)} twice in its combinations") }
+        seen.push(key.clone())
+        r.colon(s)?
+        if key == "sets" {
+            r.open_list(s, "a list of sets")?
+            let first_set = true
+            while r.more(s, mut first_set)? {
+                r.read_text(s, "a string", mut held)?
+                rules.sets.push(held.clone())
+            }
+            r.close_list(s)?
+        } else if key == "rules" {
+            r.open_list(s, "a list of masks")?
+            let first_mask = true
+            while r.more(s, mut first_mask)? { rules.reach.push(r.read_u32(s)?) }
+            r.close_list(s)?
+        } else if key == "beside" {
+            let list = ""
+            r.open_map(s, "the masks beside the boundaries")?
+            let first_list = true
+            while r.next_key(s, mut first_list, mut list)? {
+                r.colon(s)?
+                let masks: Vec<u32> = []
+                r.open_list(s, "a list of masks")?
+                let first_mask = true
+                while r.more(s, mut first_mask)? { masks.push(r.read_u32(s)?) }
+                r.close_list(s)?
+                rules.beside_masks.push((list.clone(), masks))
+            }
+            r.close_map(s)?
+        } else {
+            r.skip(s)?
+        }
+    }
+    r.close_map(s)?
+    for name in ["sets", "rules"] { if !seen.contains(name) { fail sweep_failure("has no ${ams_kernel.debug_str(name)} among its combinations") } }
+    if rules.sets.len() > ams_kernel.MOST_SETS { fail sweep_failure("names ${rules.sets.len()} sets among its combinations, more than ${ams_kernel.MOST_SETS}") }
+    let every = (1u64 << (1u64 << rules.sets.len())) - 1
+    for mask in rules.reach { if mask.to_u64() > every { fail sweep_failure("gives a rule the mask $mask, past the combinations of ${rules.sets.len()} sets") } }
 }

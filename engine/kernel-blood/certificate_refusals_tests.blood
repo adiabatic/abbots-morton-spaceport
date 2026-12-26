@@ -1,52 +1,13 @@
-// The certificates that cannot be written, and the ones that are none.
+// The certificates that vouch for no rule.
 namespace ams_kernel
 
-/// A rule with no constraint, by its input and outcome.
-priv fn open_rule(mut labels: LabelPool, input: str, outcome: str) -> Rule {
-    Rule { input: labels.intern_rule(input), slots: [NO_SLOT.clone(), NO_SLOT.clone(), NO_SLOT.clone(), NO_SLOT.clone(), NO_SLOT.clone()], outcome: labels.intern_rule(outcome), provenance: [], joint: false }
-}
-
-/// A row that `default` takes from `ss03`, with a chain of letters or none.
-priv fn taken_row(mut labels: LabelPool, window: [str; 6], chain: Option<(Vec<Token>, u64)>) -> ImportedRow {
-    let ids = [labels.intern(label) for label in window]
-    let key = Key { input: ids[0], left: ids[1], right1: ids[2], right2: ids[3], right3: ids[4], right4: ids[5] }
-    ImportedRow { key, outcome: labels.intern("qsPea.x"), source: 1, live: 2, provenance: [], joint: false, chain: chain.clone() }
-}
-
-/// What certifying says of two rules over ·Pea that only `ss03`'s windows reach, the second of them behind the first, whose windows have these chains.
-priv fn guarded(index: Index, first: Option<(Vec<Token>, u64)>, second: Option<(Vec<Token>, u64)>) -> Result<Vec<Vec<str>>, SettleError> {
-    let .Some(set) = index.sym_of("ss03") else { assert false }
-    let configs: Vec<Configuration> = [Configuration { token: DEFAULT_CONFIG, features: [] }, Configuration { token: "ss03", features: [set] }]
-    let g = Grain.of(product_of(index, [hand_row(["qsPea", "#EDGE", "qsMay", "#EDGE", "#NA", "#NA", "qsPea.x"])]))
-    let labels = g.product.labels.clone()
-    let rules: Vec<Rule> = [open_rule(mut labels, "qsPea", "qsPea.x"), open_rule(mut labels, "qsPea", "qsPea.y")]
-    let imports: Vec<ImportedRow> = [
-        taken_row(mut labels, ["qsPea", "#EDGE", "qsMay", "#EDGE", "#NA", "#NA"], first), taken_row(mut labels, ["qsPea", "#EDGE", "space", "#NA", "#NA", "#NA"], second),
-        taken_row(mut labels, ["qsPea", "#EDGE", "qsIt", "#EDGE", "#NA", "#NA"], .None),
-    ]
-    let guards = Guards { imports, first: [[0], [1, 2]], spellings: Spellings.new(index, configs), receiver: 0 }
-    let options = Options.new(index) catch { SettleError { .. } => { assert false } }
-    let chains = Chains.over(g) catch { SettleError { .. } => { assert false } }
-    try certify(index, mut options, g, chains, RuleTable { labels, rules }, [[], []], guards)
-}
-
-test "a guard rule no text fires is refused with its windows and the configuration they are from" {
-    let index = mini_index()
-    let (pea, may) = (letter_named(index, "qsPea"), letter_named(index, "qsMay"))
-    let written: Option<(Vec<Token>, u64)> = .Some(([pea, may], 0))
-    let behind = refused(guarded(index, written.clone(), .Some(([pea, SPACE], 0))))
-    assert behind == "a rule with no record: the rule qsPea -> qsPea.y is in the table for 2 window(s) of other configurations, and no text holds any of them there, for example qsPea after the start of the text, before space under ss03 (guard rule 1)"
-    let unled = refused(guarded(index, written, .None))
-    assert unled.starts_with("a rule with no record: the build could not write a text that shows the rule qsPea -> qsPea.y firing under ss03, where it found no letters to lead up to a window of the rule, for example qsPea after the start of the text, before space")
-}
-
-test "the guard marker names a configuration at the front of a certificate and nothing after it" {
-    let report = checked_beside(mini_index(), 0, [("qsPea", "")], [["qsPea", GUARD_MARKER]])
+test "a certificate that names no rune vouches for no rule" {
+    let report = checked_beside(mini_index(), [("qsPea", "")], [["qsPea", "#guard"]])
     assert report.witnessed == 0 && report.failures.len() == 1 && report.failures[0].contains("(\"#guard\" names no rune)")
 }
 
 test "more certificates than rules vouch for no rule" {
-    let report = checked_beside(mini_index(), 0, [("qsPea", "")], [["qsPea"], ["qsPea"]])
+    let report = checked_beside(mini_index(), [("qsPea", "")], [["qsPea"], ["qsPea"]])
     assert report.rules == 1 && report.witnessed == 0 && report.failures.len() == 1
     assert report.failures[0].starts_with("default: the table carries 2 certificate(s) for 1 rule(s)")
 }

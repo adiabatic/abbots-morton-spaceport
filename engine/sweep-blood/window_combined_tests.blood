@@ -9,8 +9,8 @@ priv fn rows_in_order(text: str) -> str {
     "${std.text.join(rows, "\n")}\n"
 }
 
-/// The diff of two tables' rows for the combinations, a line for each cell change of the table and of a combination, with the cell changes `settled` known.
-priv fn combined_lines(combinations: [Combination], old: str, new: str, settled: [WindowDiff]) -> Vec<str> needs { std.sys.Host, std.tasks.Tasks, Posix } fails { SweepError, std.sys.IoError, std.os.Errno } {
+/// The diff of two tables' rows for the settled configurations `settled` and then the combinations, a line for each cell change of the table and of a configuration or combination.
+priv fn combined_lines(combinations: [Combination], old: str, new: str, settled: [Combination]) -> Vec<str> needs { std.sys.Host, std.tasks.Tasks, Posix } fails { SweepError, std.sys.IoError, std.os.Errno } {
     let scratch = std.r#test.TempDir.with_prefix("ams-sweep-combined-diff")?
     defer scratch.close()?
     let sides: [str; 2] = ["${scratch.path()}/old", "${scratch.path()}/new"]
@@ -18,7 +18,9 @@ priv fn combined_lines(combinations: [Combination], old: str, new: str, settled:
         make_directories(sides[at])?
         write_config_windows(sides[at], ams_kernel.EVERY_SET, SETS_HEAD, rows_in_order(if at == 0 { old } else { new }), "")?
     }
-    let found = diff_combined(sides[0], sides[1], combinations, settled)?
+    let searched: Vec<Combination> = settled.to_vec()
+    for combination in combinations { searched.push(combination.clone()) }
+    let found = diff_combined(sides[0], sides[1], searched)?
     let out: Vec<str> = ["${found.table.groups} ${found.table.differing} ${found.table.one_sided} ${found.table.windows}"]
     for cell in found.table.cells { out.push(cell_line("table", cell)) }
     for one in found.under { for cell in one.cells { out.push(cell_line(one.config, cell)) } }
@@ -48,11 +50,10 @@ test "a combination's witness is a path over the names it picks that has a lette
             "ss03+ss04: qsTea@ss03 qsTea.x qsTea.y 2: qsTea@ss03 qsIt.a #EDGE #EDGE * *: qsIt@ss04 qsTea@ss03, qsOy qsTea@ss03 qsIt@ss04",
             "ss03+ss04+ss05: qsTea@ss03_ss05 qsTea.x qsTea.y 1: qsTea@ss03_ss05 qsIt.a qsOy #EDGE * *: qsIt@ss04 qsTea@ss03_ss05 qsOy",
         ]
-        // A change that a settled configuration's diff has is not the table's own, and stays the combinations'.
-        let cell = WindowCell { input: "qsTea", old: "qsTea.x", new: "qsTea.y", windows: 1, example: [], witnesses: [] }
-        let settled = WindowDiff { config: "ss03", groups: 0, differing: 0, one_sided: 0, windows: 1, cells: [cell], seconds: 0.0 }
-        let known = combined_lines(combinations, tea_rows("qsTea.x"), tea_rows("qsTea.y"), [settled])?
-        assert known.len() == 3 && known[1] == made[3] && known[2] == made[4]
+        // A change that a settled configuration has a witness for is not the table's own, and stays the combinations'.
+        let markers = test_markers(["qsTea ss03 ss05", "qsIt ss04"])
+        let known = combined_lines(combinations, tea_rows("qsTea.x"), tea_rows("qsTea.y"), [Combination.settled(markers, markers, "ss05")])?
+        assert known.len() == 4 && known[0] == made[0] && known[1].starts_with("ss05: qsTea qsTea.x qsTea.y 1: qsTea qsOy.a ") && known[2] == made[3] && known[3] == made[4]
         assert combined_lines(combinations, tea_rows("qsTea.x"), tea_rows("qsTea.x"), [])? == ["11 0 0 0"]
     }
 }
@@ -89,7 +90,7 @@ test "two windows with one text are one witness" {
 // The snapshot names ·Tea with ss03 alone, so its window under ss03, ss04 and ss05 is the one it has under ss03 and ss04.
 test "a table that names a letter otherwise is read once for each combination" {
     provide { std.sys.Host, std.tasks.PoolTasks, Posix } {
-        let combinations = Combination.all(test_markers(["qsTea ss03", "qsIt ss04"]), test_markers(["qsTea ss02 ss03 ss05", "qsIt ss04"]), combined_view())?
+        let combinations = Combination.all(test_markers(["qsTea ss03", "qsIt ss04"]), test_markers(["qsTea ss03 ss05", "qsIt ss04"]), combined_view())?
         let first = "qsIt|#EDGE|qsTea|#NA|#NA|#NA|qsIt.o qsIt@ss04|#EDGE|qsTea@ss03|#NA|#NA|#NA|qsIt.a "
         let old = "${first}qsIt@ss04|#EDGE|qsTea|#NA|#NA|#NA|qsIt.a qsTea|qsIt.a|#EDGE|#EDGE|#NA|#NA|qsTea.x qsTea@ss03|qsIt.a|#EDGE|#EDGE|#NA|#NA|qsTea.x"
         let new = "${first}qsIt@ss04|#EDGE|qsTea@ss05|#NA|#NA|#NA|qsIt.a qsIt@ss04|#EDGE|qsTea@ss03_ss05|#NA|#NA|#NA|qsIt.a qsTea|qsIt.a|#EDGE|#EDGE|#NA|#NA|qsTea.w qsTea@ss03|qsIt.a|#EDGE|#EDGE|#NA|#NA|qsTea.x qsTea@ss03_ss05|qsIt.a|#EDGE|#EDGE|#NA|#NA|qsTea.y qsTea@ss05|qsIt.a|#EDGE|#EDGE|#NA|#NA|qsTea.x"

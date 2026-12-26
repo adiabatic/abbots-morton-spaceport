@@ -1,11 +1,11 @@
 // Tests of the glyph chain: its request, and a run over the letters of `overlay_index`.
 namespace ams_build
 
-priv const CHAIN_EMIT: str = "{\"midword\":[],\"outputs\":{\"substitution\":null,\"cursive\":null,\"kern\":null,\"behavior_classes\":null,\"emitted_order\":null,\"plan\":null},\"answered\":[\"plan\"],\"contexts\":true}"
+priv const CHAIN_EMIT: str = "{\"midword\":[],\"outputs\":{\"substitution\":null,\"cursive\":null,\"kern\":null,\"behavior_classes\":null,\"emitted_order\":null,\"plan\":null},\"answered\":[\"plan\"],\"context\":true}"
 
 /// A request over ·It, ·Oy and ·Tea with one table, and these fields besides.
 priv fn chain_ask_text(kern: str, more: str) -> str {
-    let shared = "\"format\":\"ams-glyph-chain-request/1\",\"inputs\":\"stamp\",\"tables\":[{\"config\":\"default\",\"head\":\"h\",\"head_file\":\"f\",\"joins\":\"j\"}],\"kern\":$kern,\"cosmetic\":{},\"variation_sequences\":[]"
+    let shared = "\"format\":\"ams-glyph-chain-request/2\",\"inputs\":\"stamp\",\"table\":{\"head\":\"h\",\"head_file\":\"f\",\"joins\":\"j\"},\"configs\":[\"default\"],\"kern\":$kern,\"cosmetic\":{},\"variation_sequences\":[]"
     "{$shared,\"namer_dots\":[{\"name\":\"periodcentered\",\"bitmap\":[\"#\"],\"y_offset\":3},{\"name\":\"periodcentered.lowered\",\"bitmap\":[\"#\"],\"y_offset\":2}],\"allow\":[],\"outputs\":{\"kern_tsv\":\"k\",\"kern_classes\":null,\"glyph_facts\":null,\"summary\":null},\"answered\":[\"glyph_facts\"]$more}"
 }
 
@@ -47,11 +47,15 @@ priv fn chain_run(records: [str], more: str, keep_tables: bool) -> (ChainAsk, Ch
     let ask = parse_chain_ask(chain_ask_text(kern, more))?
     let sources = begin_chain_read(index, "request.json", ask)?
     let beside: Vec<Option<Vec<str>>> = []
-    for _list in 0..6 { beside.push(.Some(["qsIt.sole", "qsTea.full"])) }
+    let beside_under: Vec<Option<Vec<u32>>> = []
+    for _list in 0..6 {
+        beside.push(.Some(["qsIt.sole", "qsTea.full"]))
+        beside_under.push(.Some([1, 1]))
+    }
     let named: Vec<TableCell> = [TableCell { rune: "qsTea", stance: "full", entry: .None, exit: .None, adjustments: [] }, TableCell { rune: "qsIt", stance: "sole", entry: .None, exit: .None, adjustments: [] }]
-    sources.tables.push(Table { config: "default", cells: named, beside, cited: Set.new(), rules: 1 })
-    sources.joins.push(ams_kernel.JoinTable { config: "default", rows: [stage_break("qsTea.full")] })
-    sources.shipping.push(short_table(mut sources.labels, "default", [("qsTea", "", "", "qsTea.full")]))
+    sources.table = Table { cells: named, beside, sets: [], beside_under, cited: Set.new(), rules: 1 }
+    sources.joins = ams_kernel.JoinTable { config: ams_kernel.EVERY_SET, sets: [], rows: [stage_break("qsTea.full")] }
+    sources.shipping = short_table(mut sources.labels, [("qsTea", "", "", "qsTea.full")])
     let timings = ChainTimings.new()
     let ran = run_chain_stages(index, mut ask, move sources, keep_tables, mut timings, 0)?
     (move ask, move ran, timings.text())
@@ -75,26 +79,26 @@ test "a run answers every group of glyphs, the summary, the texts asked for and 
         let labels: Vec<str> = []
         for line in stages.split("\n") { if !line.is_empty() { labels.push(line.split(" ")[1].clone()) } }
         assert labels == ["glyph_chain_read", "glyph_minting", "kern", "defect_gates", "glyph_facts", "emission"]
-        assert ran.tables.is_empty() && ran.joins.is_empty() && ran.compiled.is_none() && ran.compiled_files.is_empty()
-        assert ran.summary.configs == [("default", 1)] && ran.summary.every_set_rules.is_none() && ran.summary.settled_cells == 2 && ran.summary.total_glyphs == minted_places(ran.minted, 6).len()
-        assert ran.summary.text().starts_with("{\n  \"configs\": [\n    \"default\"\n  ],\n  \"rules_per_config\": {\n    \"default\": 1\n  },\n  \"settled_cell_glyphs\": 2,\n")
+        assert ran.table.is_none() && ran.joins.is_none() && ran.compiled.is_none() && ran.compiled_files.is_empty()
+        assert ran.summary.rules == 1 && ran.summary.settled_cells == 2 && ran.summary.total_glyphs == minted_places(ran.minted, 6).len()
+        assert ran.summary.text().starts_with("{\n  \"rules\": 1,\n  \"settled_cell_glyphs\": 2,\n")
         let answer = written_answer(ask, ran)?
         let doc = ams_kernel.parse_json(answer) catch { ams_kernel.JsonError { message } => fail build_failure(message) }
         let keys: Vec<str> = []
         for key in ["format", "glyphs", "ss10_copies", "ss10_sources", "cosmetic_substitutions", "cosmetic_sources", "variation_sequences", "summary", "defects", "texts", "resolution", "emission"] { if doc.field(doc.root, key).is_some() { keys.push(key.clone()) } }
         assert keys.len() == 12 && doc.field(doc.root, "compile").is_none()
-        assert answer.starts_with("{\"format\":\"ams-glyph-chain/1\",\"glyphs\":{\"cells\":[{\"cell\":[\"qsIt\",\"sole\",null,null,[]],\"record\":{\"name\":\"qsIt.sole\",") && answer.ends_with("}\n")
+        assert answer.starts_with("{\"format\":\"ams-glyph-chain/2\",\"glyphs\":{\"cells\":[{\"cell\":[\"qsIt\",\"sole\",null,null,[]],\"record\":{\"name\":\"qsIt.sole\",") && answer.ends_with("}\n")
         assert answer.contains("\"texts\":{\"glyph_facts\":") && !answer.contains("\"kern_tsv\":")
         let .Some(.Emitted(emitted)) = ran.emission else { assert false }
-        assert emitted.gsub_rule_count == 1 && emitted.files.is_empty() && emitted.answered.len() == 1 && emitted.contexts.len() == 1 && emitted.rune.is_none()
+        assert emitted.gsub_rule_count == 1 && emitted.files.is_empty() && emitted.answered.len() == 1 && emitted.context.is_some() && emitted.rune.is_none()
     }
 }
 
-test "a caller that asks for the tables gets them back" {
+test "a caller that asks for the table gets it back" {
     provide { std.sys.Host } {
         let (_ask, chained, _stages) = chain_run([], "", true)?
         let .Ran(ran) = chained else { assert false }
-        assert ran.tables.len() == 1 && ran.tables[0].config == "default" && ran.joins.len() == 1 && ran.emission.is_none()
+        assert ran.table.is_some() && ran.joins.is_some() && ran.emission.is_none()
     }
 }
 
@@ -102,8 +106,8 @@ test "a kern stage that refuses is the whole answer" {
     provide { std.sys.Host } {
         let (_ask, chained, _stages) = chain_run([stage_record(-2, "\"full\"", 0), stage_record(-1, "null", 1), stage_record(-3, "null", 2)], "", false)?
         let answer = kern_refusal_answer(chained)
-        assert answer.starts_with("{\"format\":\"ams-glyph-chain/1\",\"kern_issues\":[[\"E-KERN-INCOMPARABLE\",") && answer.ends_with("]]}\n")
-        assert kern_refusal_answer(.KernInternal("a \"fault\"")) == "{\"format\":\"ams-glyph-chain/1\",\"kern_internal\":\"a \\\"fault\\\"\"}\n"
+        assert answer.starts_with("{\"format\":\"ams-glyph-chain/2\",\"kern_issues\":[[\"E-KERN-INCOMPARABLE\",") && answer.ends_with("]]}\n")
+        assert kern_refusal_answer(.KernInternal("a \"fault\"")) == "{\"format\":\"ams-glyph-chain/2\",\"kern_internal\":\"a \\\"fault\\\"\"}\n"
     }
 }
 
@@ -124,7 +128,7 @@ test "a cosmetic record of a rune the spec lacks is refused before a table is re
         let told = ""
         let _ = begin_chain_read(overlay_index(false), "request.json", ask) catch { BuildError { message } => {
             told = message.clone()
-            ChainSources { font_data: .None, midword: [], tables: [], joins: [], labels: Labels.new(), shipping: [] }
+            ChainSources { font_data: .None, midword: [], table: no_table(), joins: no_joins(), labels: Labels.new(), shipping: Shipping.empty() }
         } }
         assert told == "request.json: cosmetic.qsNo names a rune the spec does not model"
     }
@@ -206,16 +210,16 @@ priv fn full_chain_ask() -> str {
 
 test "a glyph chain's request reads into its fields" {
     let read = parse_chain_ask(full_chain_ask())?.chain
-    assert read.inputs == "stamp" && read.tables.len() == 1 && read.tables[0].head == "h" && read.tables[0].head_file == "f" && read.tables[0].joins == "j"
+    assert read.inputs == "stamp" && read.table.head == "h" && read.table.head_file == "f" && read.table.joins == "j" && read.configs == ["default"]
     assert read.extras.cosmetic.len() == 1 && read.extras.cosmetic[0].0 == "qsIt" && read.extras.cosmetic[0].1[0].feature == "ss06"
     assert read.extras.variation_sequences.len() == 1 && read.extras.variation_sequences[0].selector == 65_024 && read.extras.variation_sequences[0].runes == [("qsTea", "half")]
     assert read.extras.namer_dots[1].y_offset == 2 && read.allow == ["a", "b"] && read.outputs.kern_tsv == .Some("k") && read.outputs.summary.is_none()
 }
 
 test "a glyph chain's request with a field of another shape is refused by the field" {
-    let table = "{\"config\":\"default\",\"head\":\"h\",\"head_file\":\"f\",\"joins\":\"j\"}"
     for (from, to, said) in [
-        ("ams-glyph-chain-request/1", "ams-glyph-chain-request/0", "its format is \"ams-glyph-chain-request/0\""), ("\"stamp\"", "\"\"", "inputs is empty"), ("[$table]", "[$table,$table]", "tables[1] lists the configuration default a second time"),
+        ("ams-glyph-chain-request/2", "ams-glyph-chain-request/0", "its format is \"ams-glyph-chain-request/0\""), ("\"stamp\"", "\"\"", "inputs is empty"), ("[\"default\"]", "[\"default\",\"default\"]", "configs[1] lists the configuration default a second time"), ("[\"default\"]", "[]", "configs names no configuration"),
+        ("[\"default\"]", "[\"every-set\"]", "configs[0] is every-set, which is the table and no configuration"), ("[\"default\"]", "[\"ss10+ss03\"]", "configs[0] is \"ss10+ss03\", which is no configuration token in --configs= form"), ("[\"default\"]", "[\"ss03+ss03\"]", "configs[0] is \"ss03+ss03\", which is no configuration token in --configs= form"), ("\"head_file\":\"f\",", "", "table holds the fields"),
         ("\"narrowed\":false", "\"narrowed\":1", "kern: "), ("[{\"feature\":\"ss06\",\"stance\":\"sole\",\"bitmap\":[\"#\"],\"y_offset\":0}]", "[]", "cosmetic.qsIt lists no record"), ("65024", "true", "variation_sequences[0].selector is a boolean, not an integer"),
         ("\"periodcentered\"", "\"periodcentered.lowered\"", "namer_dots[0] is periodcentered.lowered, where it is periodcentered"), ("[\"a\",\"b\"]", "[\"a\",\"a\"]", "allow[1] is not after allow[0]"), (",\"kern_classes\":null,\"glyph_facts\":null,\"summary\":null", "", "outputs holds the fields"),
     ] {

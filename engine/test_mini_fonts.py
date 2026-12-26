@@ -38,6 +38,7 @@ from engine.test_glyph_chain_exec import kernable_spec
 from engine.test_shaper import Shaper
 from engine.tools import gsub_rules
 
+# The configurations the boundary test shapes the font under.
 CONFIGS = ("default", "ss03")
 
 # An alphabet of the mini spec whose settlement lookup the feature compiler compiles into fewer subtables than the dispatch's minimum (`OT_MIN_SUBTABLES` in engine/build-blood/pack_gsub.blood), so the compile leaves it undispatched. It holds a ligature, as every build must (`test_every_rows_alphabet_narrows_the_store_and_holds_a_manual_pin_and_a_ligature` in `engine/test_fault_kit.py`).
@@ -45,9 +46,9 @@ UNDISPATCHED_ALPHABET = ("qsTea", "qsOy", "qsTea_qsOy")
 
 
 def compiled(spec, directory, name="SeniorMini.otf", *, whole=False) -> SimpleNamespace:
-    """Build `spec`'s tables for `CONFIGS` under `directory`, run the build binary's glyph chain and emission over them (`fixtures.built_emission`), and compile the font they make there. With `whole` it is compiled as a build compiles the shipped font: with the non-Quikscript part of glyph_data/ (`compile_exec.font_data`), the namer dot's mid-word glyphs, the variation glyphs, and Bold beside Regular. Returns the spec, the emission, the fonts, what the binary computes the build's intent for the font from (`readback_exec.intent_sources`), and the names of the glyphs minted for it."""
+    """Build `spec`'s table under `directory`, run the build binary's glyph chain and emission over them (`fixtures.built_emission`), and compile the font they make there. With `whole` it is compiled as a build compiles the shipped font: with the non-Quikscript part of glyph_data/ (`compile_exec.font_data`), the namer dot's mid-word glyphs, the variation glyphs, and Bold beside Regular. Returns the spec, the emission, the fonts, what the binary computes the build's intent for the font from (`readback_exec.intent_sources`), and the names of the glyphs minted for it."""
     midword = fixtures.midword_glyphs() if whole else ()
-    emission = fixtures.built_emission(spec, directory / "tables", CONFIGS, midword=midword)
+    emission = fixtures.built_emission(spec, directory / "tables", midword=midword)
     bold = directory / "Senior-Bold.otf" if whole else None
     font = compile_exec.build_font(
         emission.glyphs,
@@ -256,10 +257,8 @@ def test_the_font_tells_apart_the_boundaries_a_record_tells_apart(tmp_path):
     assert after_a_dot and all("uni200C" in backtrack for backtrack in after_a_dot)
     assert any({"space", "uni200C"} in rule.lookahead for rule in rules)
     assert _read_back(build.font, build.emission, intent_sources=build.sources).report["pass"]
-    tables: dict[str, tuple] = {
-        config: kernel_exec.build_tables(spec, conform.features_for_config(config)) for config in CONFIGS
-    }
-    names = {cell: record.name for cell, record in minting.mint_cell_glyphs(spec, tables).items()}
+    decision, _joins = kernel_exec.build_every_set(spec)
+    names = {cell: record.name for cell, record in minting.mint_cell_glyphs(spec, decision).items()}
     boundaries = {
         "space": {"space"},
         "zwnj": {"space", "uni200C"},
@@ -352,15 +351,10 @@ class TestTheKernLookup:
 
         edited = {**KERN_RECORDS, "qsIt": (dataclasses.replace(KERN_RECORDS["qsIt"][0], by=-3),)}
         spec = kerned_spec(variation=False, records=edited)
-        tables: dict[str, tuple] = {
-            config: kernel_exec.build_tables(
-                kerned_spec(variation=False), conform.features_for_config(config)
-            )
-            for config in CONFIGS
-        }
-        glyphs = minting.mint_cell_glyphs(spec, tables)
+        built = kernel_exec.build_every_set(kerned_spec(variation=False))
+        glyphs = minting.mint_cell_glyphs(spec, built[0])
         _bare, _copies, ss10_copies = minting.mint_raw_glyphs(spec)
-        resolution = kern.resolve(spec, tables, glyphs, ss10_copies)
+        resolution = kern.resolve(spec, built, glyphs, ss10_copies)
         preview = tmp_path / "Preview.otf"
         with fixtures.build_binary_held():
             preview.write_bytes(kern_routes.with_live_kern(kerned.kerned.read_bytes(), resolution, glyphs))

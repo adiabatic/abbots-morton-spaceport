@@ -1,13 +1,7 @@
 #!/bin/sh
-# A stand-in for the kernel's checks of a build's tables (`replay-strings`, `witness-rules`, `replay-emitted`) and for `ligature-outgoing`, which the tests copy beside what it answers: it notes its process and its arguments, keeps every input it is given, and answers with the file `answer.<name>`, where <name> is the verb, with the configuration after it for a walk of the shipped order and `every-set` for a replay held to that table. Where a file `holds` is beside it, it refuses a settlement table of another hash than it is told, as the kernel always does. A file `at.<name>` beside it is run before the answer, in this shell, for a kernel that goes wrong there.
+# A stand-in for the kernel's checks of a build's table (`replay-strings`, `witness-rules`, `replay-emitted`) and for `ligature-outgoing`, which the tests copy beside what it answers: it notes its process and its arguments, keeps every input it is given, and answers with the file `answer.<verb>`. Where a file `holds` is beside it, it refuses a settlement table of another hash than it is told, as the kernel always does. A file `at.<verb>` beside it is run before the answer, in this shell, for a kernel that goes wrong there.
 here=${0%/*}
 name=$1
-for argument; do
-    case $argument in
-    --config=*) name=$1.${argument#--config=} ;;
-    --rules=*) name=$1.${argument#--rules=} ;;
-    esac
-done
 echo $$ >>"$here/pids"
 echo "$name" >>"$here/started"
 printf '%s\n' "$@" >"$here/arguments.$name"
@@ -22,16 +16,15 @@ for argument; do
     --table=*) tables=${argument#--table=} && tables=${tables%/*} ;;
     --settlement-sha256=*)
         if [ -f "$here/holds" ]; then
-            rest=${argument#--settlement-sha256=}
-            table=${tables:-$3}/settlement-${rest%%=*}.tsv
+            table=${tables:-$3}/settlement-every-set.tsv
             sum=$(hash <"$table")
-            if [ "${sum%% *}" != "${rest#*=}" ]; then
+            if [ "${sum%% *}" != "${argument#--settlement-sha256=}" ]; then
                 echo "ams-kernel: $table: it is not the table the caller means" >&2
                 exit 1
             fi
         fi
         ;;
-    --certificates=*) rest=${argument#--certificates=} && keep "certificates.${rest%%=*}" "${rest#*=}" ;;
+    --certificates=*) keep certificates "${argument#*=}" ;;
     --order=*) keep order "${argument#*=}" ;;
     --context=*) keep context "${argument#*=}" ;;
     --settle-answers=*) keep answers "${argument#*=}" ;;

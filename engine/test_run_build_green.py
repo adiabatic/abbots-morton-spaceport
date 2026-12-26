@@ -19,7 +19,6 @@ import pytest
 from engine.pipeline import (
     build_lock,
     conform,
-    every_set,
     fingerprint,
     fixtures,
     glyph_chain_exec,
@@ -28,6 +27,7 @@ from engine.pipeline import (
     run_build,
     run_build_exec,
     run_build_gates,
+    table,
     table_build_exec,
 )
 from engine.tools import artifact_cycle as ac
@@ -281,7 +281,7 @@ def test_each_flag_reaches_its_own_field_of_the_request(monkeypatch, tmp_path, a
     monkeypatch.setattr(run_build_exec, "run", run)
     for module in (run_build_exec, table_build_exec):
         monkeypatch.setattr(module, "usable_cores", lambda: 40)
-    monkeypatch.setattr(kernel_exec, "kernel_threads_default", lambda **_terms: 3)
+    monkeypatch.setattr(kernel_exec, "kernel_threads_default", lambda: 3)
     monkeypatch.setattr(kernel_exec, "replay_threads_default", lambda **_terms: 4)
     monkeypatch.setattr(cycle_paths, "BUILD_GREEN", tmp_path / "build-green.json")
     monkeypatch.setattr(ac, "run_build_skip_fingerprint", lambda root=None: "fp-live")
@@ -946,7 +946,7 @@ def test_a_green_run_has_its_table_reuse_record_settled_under_the_key_as_it_is_n
     monkeypatch.setattr(
         run_build,
         "table_reuse_lines",
-        lambda spec, configs, structure: {"spec": spec, "structure": structure},
+        lambda spec, structure: {"spec": spec, "structure": structure},
     )
     settled = []
 
@@ -1408,7 +1408,7 @@ class TestTheConformanceSweep:
         """Stub every build input and the driver: a stamp that matches, no spec, a kern assignment beside the font, and `sweep_run_exec.conform_sweep` recording what it is handed and returning `answer` (a passing one by default) or raising `raised`."""
         monkeypatch.setattr(run_build, "tables_inputs", lambda: "stamp")
         monkeypatch.setattr(run_build_gates, "load_default_spec", lambda: None)
-        monkeypatch.setattr(run_build, "serialized_tables", lambda out_dir, inputs: {})
+        monkeypatch.setattr(run_build, "serialized_tables", lambda out_dir, inputs: "decision")
         (tmp_path / "kern-classes.json").write_text("{}")
         handed: list[tuple] = []
 
@@ -1528,7 +1528,7 @@ class TestTheConformanceSweep:
         ac.record_green(store, "fp-conform")
         monkeypatch.setattr(run_build, "tables_inputs", lambda: "stamp")
         monkeypatch.setattr(run_build_gates, "load_default_spec", fixtures.mini_spec)
-        monkeypatch.setattr(run_build, "serialized_tables", lambda out_dir, inputs: {})
+        monkeypatch.setattr(run_build, "serialized_tables", lambda out_dir, inputs: "decision")
         monkeypatch.setattr(kernel_exec, "_spec_dump", lambda spec: tmp_path / "spec.json")
         (tmp_path / "kern-classes.json").write_text("{}")
         monkeypatch.setattr(
@@ -1657,7 +1657,7 @@ class TestGatesOnly:
         monkeypatch.setattr(run_build.table_module, "read_join_tsv", lambda path: f"joins {path.name}")
         monkeypatch.setattr(run_build.build_exec, "ensure_built", lambda: ran.append("built"))
 
-        def chain(spec, tables_dir, configs, inputs, **_rest):
+        def chain(spec, tables_dir, inputs, **_rest):
             assert (tables_dir, inputs) == (tmp_path, "fp")
             ran.append("defects")
             return SimpleNamespace(
@@ -1697,7 +1697,7 @@ class TestGatesOnly:
         assert "it does not make one" in str(error.value)
 
     def test_it_refuses_a_missing_font(self, monkeypatch, tmp_path):
-        self._reuse(monkeypatch, {})
+        self._reuse(monkeypatch, "decision")
         self._green(monkeypatch, tmp_path)
         with pytest.raises(SystemExit) as error:
             run_build_gates.run_gates_only(out_dir=tmp_path)
@@ -1706,7 +1706,7 @@ class TestGatesOnly:
     @pytest.mark.parametrize("left_behind", [None, "{ not a summary", "[]"])
     def test_it_refuses_a_build_that_left_no_summary_to_rewrite(self, monkeypatch, tmp_path, left_behind):
         """The defect fields are rewritten into the build's own summary, so the pass exits with an error when the build left none or left something that is not a summary, and records the refusal. Otherwise it would write a summary no build produced and evaluate itself against it."""
-        self._reuse(monkeypatch, {})
+        self._reuse(monkeypatch, "decision")
         self._green(monkeypatch, tmp_path)
         (tmp_path / "Senior-Regular.otf").write_bytes(b"font")
         (tmp_path / glyph_facts.FILE_NAME).write_text("{}")
@@ -1718,8 +1718,8 @@ class TestGatesOnly:
         assert [(check["outcome"], check["status"]) for check in _checks()] == [("red", ct.REFUSED_STATUS)]
 
     def test_it_refuses_a_join_table_the_defect_gate_cannot_read(self, monkeypatch, tmp_path):
-        """The defect gate reads the join tables beside the enumeration, so a matching stamp over a join table that will not parse means the build is only partly on disk. The pass exits with an error naming the file instead of a traceback from the gate."""
-        ran = self._reuse(monkeypatch, {"ss06": "decision"})
+        """The defect gate reads the join table beside the enumeration, so a matching stamp over a join table that will not parse means the build is only partly on disk. The pass exits with an error naming the file instead of a traceback from the gate."""
+        ran = self._reuse(monkeypatch, "decision")
         self._build(monkeypatch, tmp_path, ran)
         self._summary(tmp_path)
         self._green(monkeypatch, tmp_path)
@@ -1730,37 +1730,22 @@ class TestGatesOnly:
         monkeypatch.setattr(run_build.table_module, "read_join_tsv", refuse)
         with pytest.raises(SystemExit) as error:
             run_build_gates.run_gates_only(out_dir=tmp_path)
-        assert "joins-ss06.tsv is missing or unreadable" in str(error.value)
+        assert "joins-every-set.tsv is missing or unreadable" in str(error.value)
 
-    @pytest.mark.parametrize("asked", [False, True])
-    def test_it_needs_the_join_table_of_every_set_from_a_build_that_makes_it(
-        self, monkeypatch, tmp_path, asked
-    ):
-        """The defect gates of a build that makes the table `every-set` read its join table with the configurations', so such a build without it is only partly on disk. A build that makes no such table has none, and the pass runs over it."""
-        monkeypatch.setattr(every_set, "ASKED", asked)
-        ran = self._reuse(monkeypatch, {"default": "decision"})
+    def test_it_pairs_the_decision_table_with_the_join_table_beside_it(self, monkeypatch, tmp_path):
+        ran = self._reuse(monkeypatch, "decision")
         self._build(monkeypatch, tmp_path, ran)
         self._summary(tmp_path)
-
-        def read(path):
-            if path.name == "joins-every-set.tsv":
-                raise OSError("absent")
-            return f"joins {path.name}"
-
-        monkeypatch.setattr(run_build.table_module, "read_join_tsv", read)
         base = run_build_gates.gates_only_base(tmp_path, "fp")
-        if asked:
-            assert isinstance(base, str) and "joins-every-set.tsv is missing or unreadable" in base
-        else:
-            assert isinstance(base, run_build_gates.GatesOnlyBase)
-            assert base.tables == {"default": ("decision", "joins joins-default.tsv")}
+        assert isinstance(base, run_build_gates.GatesOnlyBase)
+        assert base.table == ("decision", "joins joins-every-set.tsv")
 
     @pytest.mark.parametrize("missing", [None, "stamp", "font", "glyph-facts", "summary", "joins"])
     def test_the_cycle_plans_a_rerun_over_exactly_the_builds_this_pass_accepts(
         self, monkeypatch, tmp_path, missing
     ):
         """The cycle's plan and this pass share one check over the build on disk (`run_build_gates.gates_only_base`), so the cycle never plans a rerun this pass refuses over that build and then plans it again on every pass. The build here has no manual_pins_summary.json or Stage A record, because this pass writes those, so a rerun that went red before writing them is planned again instead of a table build."""
-        ran = self._reuse(monkeypatch, None if missing == "stamp" else {"ss06": "decision"})
+        ran = self._reuse(monkeypatch, None if missing == "stamp" else "decision")
         self._build(monkeypatch, tmp_path, ran)
         self._summary(tmp_path)
         if missing == "font":
@@ -1786,7 +1771,7 @@ class TestGatesOnly:
 
     def test_it_runs_the_defect_gate_then_the_pins(self, monkeypatch, tmp_path, capsys):
         """The defect gate runs first because its errors stop the pass before any pin is replayed, and the build binary it runs in is built before it (`build_exec.ensure_built`). The Stage A values are captured before anything else and checked again after the pin gate, where the record they go into is written."""
-        ran = self._reuse(monkeypatch, {})
+        ran = self._reuse(monkeypatch, "decision")
         self._build(monkeypatch, tmp_path, ran)
         self._summary(tmp_path)
         self._green(
@@ -1807,7 +1792,7 @@ class TestGatesOnly:
         self, monkeypatch, tmp_path
     ):
         """The pass writes no inventory, so it holds the one on disk to the pairs its own glyph chain finds, named as the inventory names its sides."""
-        ran = self._reuse(monkeypatch, {})
+        ran = self._reuse(monkeypatch, "decision")
         self._build(monkeypatch, tmp_path, ran)
         self._summary(tmp_path)
         self._green(monkeypatch, tmp_path)
@@ -1823,7 +1808,7 @@ class TestGatesOnly:
 
     def test_a_gate_side_edit_saved_as_the_runes_load_earns_no_green(self, monkeypatch, tmp_path):
         """The key is taken before the pass reads anything it covers, so an edit saved while the runes load is a key that moved, and no green is recorded for it."""
-        ran = self._reuse(monkeypatch, {})
+        ran = self._reuse(monkeypatch, "decision")
         self._build(monkeypatch, tmp_path, ran)
         self._summary(tmp_path)
         store = self._green(monkeypatch, tmp_path)
@@ -1838,7 +1823,7 @@ class TestGatesOnly:
 
     @pytest.mark.parametrize("stop", ["defects", "pins", "inventory"])
     def test_a_red_pass_whose_inputs_moved_leaves_the_green_it_began_over(self, monkeypatch, tmp_path, stop):
-        ran = self._reuse(monkeypatch, {})
+        ran = self._reuse(monkeypatch, "decision")
         self._build(monkeypatch, tmp_path, ran, fields=CONTACT_ERROR if stop == "defects" else None)
         self._summary(tmp_path)
         store = self._green(monkeypatch, tmp_path)
@@ -1858,7 +1843,7 @@ class TestGatesOnly:
 
     def test_a_marked_green_earns_no_green_and_no_stage_a_record(self, monkeypatch, tmp_path, capsys):
         """A run since the last green replaced that build's files, so the pass's gates pass over files no green vouches for: it says so and records neither."""
-        ran = self._reuse(monkeypatch, {})
+        ran = self._reuse(monkeypatch, "decision")
         self._build(monkeypatch, tmp_path, ran)
         self._summary(tmp_path)
         store = self._green(monkeypatch, tmp_path, files={ALLOW: "after"}, prior={ALLOW: "before"})
@@ -1902,10 +1887,10 @@ class TestGatesOnly:
 
     def test_a_binary_refusal_is_filed_with_its_message_and_writes_nothing(self, monkeypatch, tmp_path):
         """The build binary's refusal of a stage (`glyph_chain_exec.GlyphChainError`) stops the pass before its first write with the refusal's class and message, not a traceback, records it as a FAILED red and clears the green over the same content; the build's summary and Stage A record stay as they were."""
-        ran = self._reuse(monkeypatch, {})
+        ran = self._reuse(monkeypatch, "decision")
         self._build(monkeypatch, tmp_path, ran)
 
-        def refuse(spec, tables_dir, configs, inputs, **_rest):
+        def refuse(spec, tables_dir, inputs, **_rest):
             raise run_build.glyph_chain_exec.GlyphChainError("cell label 'qsTea.x' exceeds 63 bytes")
 
         monkeypatch.setattr(run_build, "glyph_chain_alone", refuse)
@@ -1933,7 +1918,7 @@ class TestGatesOnly:
         allow.write_text("- why: no signature\n")
         monkeypatch.setattr(run_build, "CONTACT_ALLOW_YAML", allow)
         glyph_chain_alone = run_build.glyph_chain_alone
-        ran = self._reuse(monkeypatch, {})
+        ran = self._reuse(monkeypatch, "decision")
         self._build(monkeypatch, tmp_path, ran)
         monkeypatch.setattr(run_build, "glyph_chain_alone", glyph_chain_alone)
         monkeypatch.setattr(
@@ -1971,7 +1956,7 @@ class TestGatesOnly:
             "unmatched_allows": ["contact:qsAh:qsBay:y1"],
             "notes": ["blessed one signature"],
         }
-        ran = self._reuse(monkeypatch, {})
+        ran = self._reuse(monkeypatch, "decision")
         self._build(monkeypatch, tmp_path, ran, fields=fields)
         self._summary(
             tmp_path,
@@ -2001,7 +1986,7 @@ class TestGatesOnly:
 
     def test_a_kern_inventory_that_fails_its_check_exits_red_after_the_pins(self, monkeypatch, tmp_path):
         """The pass runs the kern inventory's position check after the Manual-pin gate, over the build on disk and the stamp its tables carry; a failure is a red `build` check line in the check's own words, clears the green its key matches and writes no Stage A record."""
-        ran = self._reuse(monkeypatch, {})
+        ran = self._reuse(monkeypatch, "decision")
         self._build(monkeypatch, tmp_path, ran)
         self._summary(tmp_path)
         store = self._green(monkeypatch, tmp_path, prior={}, prior_key="fp-now")
@@ -2017,7 +2002,7 @@ class TestGatesOnly:
 
     def test_a_defect_error_exits_red_before_the_pin_gate_and_clears_the_green(self, monkeypatch, tmp_path):
         """A bless that does not cover a contact fails here under the defect gate with the failure the cycle files for a full build that stopped there (`artifact_cycle._defect_gate_failure`), which names the first error, and stops the pass before any pin is replayed. The pass clears the green its key matches, because the failure contradicts it."""
-        ran = self._reuse(monkeypatch, {})
+        ran = self._reuse(monkeypatch, "decision")
         self._build(monkeypatch, tmp_path, ran, fields=CONTACT_ERROR)
         self._summary(tmp_path)
         store = self._green(monkeypatch, tmp_path, prior={}, prior_key="fp-now")
@@ -2041,7 +2026,7 @@ class TestGatesOnly:
 
     def test_a_gate_side_diff_records_the_green_the_next_cycle_skips_on(self, monkeypatch, tmp_path):
         """The prior green shows that a completed build over every build-side input its key names passed, the stamp shows the tables on disk were stamped from the current sources, and this pass re-runs the gates the changed inputs feed. Together these let the pass record a green over the new inputs, so the cycle after a contact allow-list bless skips run_build. The two checks are necessary conditions for the tables and Senior-Regular.otf on disk to be the green build's, not sufficient ones (`run_build_gates.run_gates_only` names the gaps). Of the runs behind the pass, only the prior green vouches for the build it stands on: a failed run never vouches for the artifacts it left."""
-        ran = self._reuse(monkeypatch, {})
+        ran = self._reuse(monkeypatch, "decision")
         self._build(monkeypatch, tmp_path, ran)
         self._summary(tmp_path)
         current = {"engine/contact-allow.yaml": "after", "uv.lock": "pinned"}
@@ -2064,7 +2049,7 @@ class TestGatesOnly:
         self, monkeypatch, tmp_path, replayed, prior_key
     ):
         """The child still checks the reused build and gate-side eligibility, while the cycle owns publication and invalidation. Even an eligible green leaves the prior record byte-identical, and a red leaves a matching record for the parent to clear."""
-        ran = self._reuse(monkeypatch, {})
+        ran = self._reuse(monkeypatch, "decision")
         self._build(monkeypatch, tmp_path, ran)
         self._summary(tmp_path)
         store = self._green(
@@ -2087,7 +2072,7 @@ class TestGatesOnly:
 
     def test_no_prior_green_records_nothing_and_says_why(self, monkeypatch, tmp_path, capsys):
         """A green here is a claim about artifacts this pass did not build, and without a prior green nothing shows that a completed build over every build-side input passed, and a failed run never vouches for the artifacts it left. The pass still runs and records its check line, which reports only how this invocation came out and does not let a later pass skip work. For the same reason it writes no Stage A record, which a corpus build would copy as the inputs of artifacts nothing green vouches for."""
-        ran = self._reuse(monkeypatch, {})
+        ran = self._reuse(monkeypatch, "decision")
         self._build(monkeypatch, tmp_path, ran)
         self._summary(tmp_path)
         store = self._green(monkeypatch, tmp_path, files={"uv.lock": "pinned"})
@@ -2103,7 +2088,7 @@ class TestGatesOnly:
         self, monkeypatch, tmp_path, capsys, build_side
     ):
         """A build-side input that moved since the last green keeps the pass from recording one, and from writing the Stage A record. uv.lock is outside the tables' stamp and pins fontTools and uharfbuzz, so a bump there can change the compiled font's bytes and how HarfBuzz shapes them, and a font built by another toolchain must not be reused. A rune is inside the stamp, so tables stamped with the moved rune come from a build over it that left no green, such as one that went red at a gate, and a failed run never vouches for the artifacts it left. The printed line names the input and holds in both cases, so it is clear without a diff that a full build is needed."""
-        ran = self._reuse(monkeypatch, {})
+        ran = self._reuse(monkeypatch, "decision")
         self._build(monkeypatch, tmp_path, ran)
         self._summary(tmp_path)
         store = self._green(
@@ -2128,7 +2113,7 @@ class TestGatesOnly:
         self, monkeypatch, tmp_path, capsys
     ):
         """When nothing has changed, the existing green already covers these inputs, so the pass leaves it alone instead of rewriting it with a later time, and writes the Stage A record back over it."""
-        ran = self._reuse(monkeypatch, {})
+        ran = self._reuse(monkeypatch, "decision")
         self._build(monkeypatch, tmp_path, ran)
         self._summary(tmp_path)
         standing = {"engine/contact-allow.yaml": "unchanged"}
@@ -2143,7 +2128,7 @@ class TestGatesOnly:
 
     def test_it_files_the_gates_only_reruns_result(self, monkeypatch, tmp_path):
         """The pass takes its result from the same evaluator the cycle uses, records that result as a check line with no `run` field, and exits accordingly."""
-        ran = self._reuse(monkeypatch, {})
+        ran = self._reuse(monkeypatch, "decision")
         self._build(monkeypatch, tmp_path, ran)
         self._summary(tmp_path)
         self._green(monkeypatch, tmp_path)
@@ -2157,7 +2142,7 @@ class TestGatesOnly:
 
     def test_a_pin_gate_that_refuses_the_build_files_a_red_and_clears_the_green(self, monkeypatch, tmp_path):
         """A Manual-pin gate that replays only 3 of the 4 pins in scope fails the pass, which records a red check line carrying its message and clears the green its key matches. Leaving that green would let the next cycle skip run_build on a build the pin gate failed."""
-        ran = self._reuse(monkeypatch, {})
+        ran = self._reuse(monkeypatch, "decision")
         self._build(monkeypatch, tmp_path, ran)
         self._summary(tmp_path)
         store = self._green(monkeypatch, tmp_path, prior={}, prior_key="fp-now")
@@ -2171,7 +2156,7 @@ class TestGatesOnly:
         assert "replayed 3 of 4 pins" in checks[0]["failures"][0]
 
     def test_a_vacuous_pin_gate_exits_with_its_message(self, monkeypatch, tmp_path):
-        ran = self._reuse(monkeypatch, {})
+        ran = self._reuse(monkeypatch, "decision")
         self._build(monkeypatch, tmp_path, ran)
         self._summary(tmp_path)
         self._green(monkeypatch, tmp_path)
@@ -2198,7 +2183,7 @@ class TestGatesOnly:
         (out / fingerprint.STAGE_A_FILENAME).write_text(
             json.dumps({"format": fingerprint.FORMAT, **{name: "before" for name in STAGE_A}})
         )
-        ran = self._reuse(monkeypatch, {})
+        ran = self._reuse(monkeypatch, "decision")
         self._build(monkeypatch, out, ran, fields=CONTACT_ERROR if stop == "defect" else None)
         self._summary(out)
         store = self._green(
@@ -2222,7 +2207,7 @@ class TestGatesOnly:
 
     def test_the_stage_a_record_is_gone_when_the_pass_first_writes_its_summary(self, monkeypatch, tmp_path):
         """The pass's first write under engine/out/build is the defect fields of pipeline_summary.json, so the Stage A record is already gone when that write starts, and a pass stopped in it or just after it (a Ctrl-C, a full disk) leaves no record to vouch for what it rewrote."""
-        ran = self._reuse(monkeypatch, {})
+        ran = self._reuse(monkeypatch, "decision")
         self._build(monkeypatch, tmp_path, ran)
         self._summary(tmp_path)
         self._green(monkeypatch, tmp_path)
@@ -2247,7 +2232,7 @@ class TestGatesOnly:
         self, monkeypatch, tmp_path, capsys
     ):
         """An edit to a Stage A input after the pass captured its values may have reached the gate summaries, so a record of the captured values could match the sources again once the edit is reverted, beside summaries of the edit. The pass warns and writes no record, though its gates passed."""
-        ran = self._reuse(monkeypatch, {})
+        ran = self._reuse(monkeypatch, "decision")
         self._build(monkeypatch, tmp_path, ran)
         self._summary(tmp_path)
         self._green(
@@ -2287,7 +2272,9 @@ class TestKernOnly:
         monkeypatch.setattr(
             run_build_gates,
             "gates_only_base",
-            lambda out_dir, inputs: run_build_gates.GatesOnlyBase(tables={}, pipeline_summary={}),
+            lambda out_dir, inputs: run_build_gates.GatesOnlyBase(
+                table=(table.DecisionTable(table.TABLE), table.JoinTable(table.TABLE)), pipeline_summary={}
+            ),
         )
         monkeypatch.setattr(run_build, "load_default_spec", lambda: object())
         monkeypatch.setattr(run_build, "head_commit", lambda: None)
@@ -2307,7 +2294,7 @@ class TestKernOnly:
     def _chain(self, monkeypatch, ran, *, error=None):
         """Stubs the glyph chain: it writes a new font, kern assignment and summary into the directory it is handed, then raises `error` when one is given, as a kern error or a read-back divergence would after the compile. The pass hands it the tables' stamp and the build's directory as the one the build binary reads the tables from, and asks for the kern inventory and no shipped order."""
 
-        def chain(spec, tables, out_dir, commit, inputs, *, tables_dir=None, inventory=False, ship=None):
+        def chain(spec, out_dir, commit, inputs, *, tables_dir=None, inventory=False, ship=None):
             ran.append(out_dir)
             assert (inputs, tables_dir, inventory, ship) == ("fp", run_build.OUT_DIR, True, None)
             (out_dir / "Senior-Regular.otf").write_bytes(b"new font")
@@ -2460,11 +2447,11 @@ class TestKernOnly:
         self._chain(monkeypatch, ran)
         chain = run_build._run_glyph_chain
 
-        def staged(spec, tables, out_dir, *rest, **named):
+        def staged(spec, out_dir, *rest, **named):
             assert (out_dir / name).read_text() == '{"format": "ams-kern-inventory/1"}\n'
             if rewritten:
                 (out_dir / name).write_text("anew\n")
-            return chain(spec, tables, out_dir, *rest, **named)
+            return chain(spec, out_dir, *rest, **named)
 
         monkeypatch.setattr(run_build, "_run_glyph_chain", staged)
         run_build.kern_only_run(started=time.perf_counter())

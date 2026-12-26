@@ -1,14 +1,14 @@
-// Checks the settlement order the font ships against one table's rows, for the `replay-emitted` subcommand. The order is the one lookup the emitter writes, and no check of a table alone reads it; the rows are those of one configuration's table, or of `every-set`'s own.
+// Checks the settlement order the font ships against the rows of the table `every-set`, for the `replay-emitted` subcommand. The order is the one lookup the emitter writes, and no check of the table alone reads it.
 //
-// Each row is renamed into the labels the configuration's marker lookups produce, the emitted rules for its input are tried in shipped order, and the first that matches has to give the row's outcome, or the input when none does. A `#NA` after a letter says the window does not carry that slot, so the row claims its outcome for every label there and in every later slot, and the walk checks every such continuation. The continuations at a slot are the labels the candidate rules name there, less class tokens, the context's foreign labels and the raw labels its renames replace, and one more that stands for every label none of them names and for the end of the run.
+// Each row is renamed into the labels the font's marker lookups produce, the emitted rules for its input are tried in shipped order, and the first that matches has to give the row's outcome, or the input when none does. A `#NA` after a letter says the window does not carry that slot, so the row claims its outcome for every label there and in every later slot, and the walk checks every such continuation. The continuations at a slot are the labels the candidate rules name there, less class tokens, the context's foreign labels and the raw labels its renames replace, and one more that stands for every label none of them names and for the end of the run.
 //
-// A deep slot that holds a class token is checked against the whole class. A class that a rule's slot contains whole matches through its token; one that the slot contains only in part makes the walk try the row once a member, and each member has to get the row's outcome. A rule can hold part of a class because the order also has rules folded from other tables, whose classes differ, and rules that answer rows a configuration took from another.
+// A deep slot that holds a class token is checked against the whole class. A class that a rule's slot contains whole matches through its token; one that the slot contains only in part makes the walk try the row once a member, and each member has to get the row's outcome. A rule can hold part of a class because its slot joins the labels of windows whose deep slots divide the letters into other classes.
 //
 // The rows arrive in key order, so the rules that admit a row's left and then its first lookahead are found once for each run of rows that share them, and a row is read only from the first field in which it differs from the one before it. Only a row whose deciding rule constrains the open slot or a later one takes the continuation search. Each distinct class of the emitted rules is one row of bits over the labels, so a slot is tested by one bit.
 namespace ams_kernel
 
 /// The marker of the windows payloads this kernel reads.
-priv const SHIPPED_WINDOWS_FORMAT: str = "ams-windows/3"
+priv const SHIPPED_WINDOWS_FORMAT: str = "ams-windows/4"
 
 priv const SHIPPED_WINDOWS_COLUMNS: str = "input\tleft\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome"
 
@@ -27,7 +27,7 @@ pub struct ShippedClass {
     pub members: Vec<str>,
 }
 
-/// How one configuration's marker lookups relabel its table's rows: each raw label with the copy that replaces it, the deep classes of the rows, and the labels the shipped lookup can name that this configuration's stream never carries.
+/// How the font's marker lookups relabel the table's rows: each raw label with the copy that replaces it, the deep classes of the rows, and the labels the shipped lookup can name that the stream never carries.
 pub struct ShippedContext {
     pub renames: Vec<(str, str)>,
     pub classes: Vec<ShippedClass>,
@@ -364,10 +364,10 @@ priv enum OpenAnswer {
     Part { refused: MemberRefusal },
 }
 
-/// Checks one configuration's rows against the shipped order.
+/// Checks the rows of the table `every-set` against the shipped order.
 pub struct ShippedWalk {
     priv config: str,
-    /// The configuration's own table, read only to name the table's rule in a disagreement.
+    /// The table's own rules, read only to name the table's rule in a disagreement.
     priv table: RuleTable,
     /// The rules the font ships, in shipped order.
     priv order: RuleTable,
@@ -877,27 +877,25 @@ priv fn emitted_rule_text(table: RuleTable, position: u64) -> str {
     out
 }
 
-/// Reads a `replay-emitted` command line, or answers None for one that is no use of it: it names one windows file, the configuration, the three files and the order's rule count, `--segments=` only beside `--base-rows=`, and the table's hash only for the configuration it walks.
+/// Reads a `replay-emitted` command line, or answers None for one that is no use of it: it names one windows file, the three files and the order's rule count, and `--segments=` only beside `--base-rows=`.
 priv fn plan_emitted(rest: [str]) -> Option<Flags> {
-    let scanned = scan_flags(rest, ["config", "table", "order", "order-rules", "context", "settlement-sha256", "base-rows", "segments", "timings"], true)
+    let scanned = scan_flags(rest, ["table", "order", "order-rules", "context", "settlement-sha256", "base-rows", "segments", "timings"], true)
     let .Some(flags) = scanned else { return .None }
     if flags.positionals.len() != 1 { return .None }
-    for name in ["config", "table", "order", "order-rules", "context"] { if !flags.has(name) { return .None } }
+    for name in ["table", "order", "order-rules", "context"] { if !flags.has(name) { return .None } }
     if flags.text("segments") is .Some(list) { if !flags.has("base-rows") || parse_parts(list).is_none() { return .None } }
-    let hashes = flags.named_values("settlement-sha256")
-    if hashes.len() > 1 || (hashes.len() == 1 && hashes[0].0 != (flags.text("config") ?? "")) { return .None }
     .Some(flags.clone())
 }
 
-/// Walks one configuration's rows against the shipped order, from the named file or from standard input for `-`, merged with the segments when `--base-rows=` is given, and writes one JSON line. The table, the order and the context are each read once, front to back, in that order, before the windows, so any of them may be a pipe.
+/// Walks the rows of the table `every-set` against the shipped order, from the named file or from standard input for `-`, merged with the segments when `--base-rows=` is given, and writes one JSON line. The table, the order and the context are each read once, front to back, in that order, before the windows, so any of them may be a pipe.
 priv fn replay_emitted(flags: Flags) needs { std.sys.Host } fails { RunError } {
     let clock = Timings.new(flags.has("timings"))
     let since = std.sys.Clock.now()
-    let config = flags.text("config") ?? ""
+    let config = EVERY_SET.clone()
     let table_path = flags.text("table") ?? ""
     let order_path = flags.text("order") ?? ""
     let context_path = flags.text("context") ?? ""
-    let table = read_settlement_at(table_path, flags.named("settlement-sha256", config))?
+    let table = read_settlement_at(table_path, flags.text("settlement-sha256"))?
     let order_text = read_file(order_path)?
     let order = read_settlement_tsv(order_text) catch { RunError { message, .. } => fail failed("$order_path: $message") }
     let wanted = flags.count("order-rules") ?? 0
@@ -909,9 +907,8 @@ priv fn replay_emitted(flags: Flags) needs { std.sys.Host } fails { RunError } {
     let ports = Ports.new()
     defer Ports.close(move ports)
     let report = walk_named(mut walk, flags, config, mut ports)?
-    let answer = "{\"config\":"
-    push_json_str(mut answer, config)
-    answer.push(",\"rows\":${report.rows},\"checked_per_member\":${report.checked_per_member},\"open_rows\":${report.open_rows},\"continued\":${report.continued}")
+    let answer = "{"
+    answer.push("\"rows\":${report.rows},\"checked_per_member\":${report.checked_per_member},\"open_rows\":${report.open_rows},\"continued\":${report.continued}")
     answer.push("}\n")
     write_out(answer)?
     clock.record("replay_emitted[$config]", since)

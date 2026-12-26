@@ -1,4 +1,4 @@
-// The enumeration of one configuration's table: every window a text can reach is settled once, starting from each letter after each boundary and following each settled letter to the one after it.
+// The enumeration of a table, `every-set` or with `--alone=` a configuration's own: every window a text can reach is settled once, starting from each letter after each boundary and following each settled letter to the one after it.
 //
 // An item of the worklist is a left, a letter, the token after it, and what the text that led there allows in the two slots past that. A settled left is only met with the next letter it was settled before, since a refusal or an unlock that hangs on that letter makes any other combination one the left would not have settled in; and what stood in its deeper slots stands one slot nearer now. The rows do not depend on the order the items are taken in. A row a second item reaches is not settled again.
 //
@@ -297,17 +297,8 @@ priv fn left_of(e: Engine, number: u32) -> Left {
     Left.of(Settled { head: e.settled_words(number - LETTER_LEFTS)[0], adjustments: [] })
 }
 
-/// What a table says that was stopped because another one failed, whose failure is the one the run reports.
-pub const STOPPED: str = "stopped, since another table of this build failed"
-
-/// Enumerates one configuration's table. `stands` gives, by a token's code, the combinations of the sets under which a text can hold it, all of them alike outside the every-set table. A set `stop` ends it at its next item, for a run another table has already failed.
-pub fn enumerate_table(index: Index, features: Vec<Sym>, modes: TableModes, stands: [u32], stop: std.sync.Atomic<bool>) -> Enumeration fails { SettleError } {
-    let untold: Vec<str> = []
-    enumerate_telling(index, features, modes, stands, stop, false, mut untold) { 0 }?
-}
-
-/// [`enumerate_table`], which, when `tells` is set, adds to `lines` what its tables hold once the worklist is empty, just before it frees them, and the process's resident size, which `resident` reads, there, after the memos are freed, and after the rows are sorted.
-pub fn enumerate_telling(index: Index, features: Vec<Sym>, modes: TableModes, stands: [u32], stop: std.sync.Atomic<bool>, tells: bool, mut lines: Vec<str>, resident: () -> u64) -> Enumeration fails { SettleError } {
+/// Enumerates one table. `stands` gives, by a token's code, the combinations of the sets under which a text can hold it, all of them alike outside the every-set table. When `tells` is set, it adds to `lines` what its tables hold once the worklist is empty, just before it frees them, and the process's resident size, which `resident` reads, there, after the memos are freed, and after the rows are sorted.
+pub fn enumerate_telling(index: Index, features: Vec<Sym>, modes: TableModes, stands: [u32], tells: bool, mut lines: Vec<str>, resident: () -> u64) -> Enumeration fails { SettleError } {
     let cx = Cx { index }
     let settling = PLAIN_MODES
     settling.trace_memo = true
@@ -330,7 +321,6 @@ pub fn enumerate_telling(index: Index, features: Vec<Sym>, modes: TableModes, st
     loop {
         let id = w.stack.pop() catch { std.NotFound {} => { break } }
         if w.done[id.to_u64()] { continue }
-        if stop.load(.Relaxed) { fail plain_error(STOPPED) }
         w.done[id.to_u64()] = true
         let word = w.items[id.to_u64()]
         let number = (word & 0xFFFF).to_u32()

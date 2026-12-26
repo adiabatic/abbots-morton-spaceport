@@ -2,7 +2,7 @@
 //
 // A request is one JSON object with exactly these fields, no object in it holding a key twice:
 //
-// - `chain`: the glyph chain's request ([`read_chain_ask`]), with every `outputs` path null and `answered` empty, since this run writes the chain's files itself, and with both an `emit` and a `compile`. The `emit` answers the plan, and, exactly when `ship` names a path, the shipped order too, with `contexts` true. The `compile` names Bold's path, which read-back reads.
+// - `chain`: the glyph chain's request ([`read_chain_ask`]), with every `outputs` path null and `answered` empty, since this run writes the chain's files itself, and with both an `emit` and a `compile`. The `emit` answers the plan, and, exactly when `ship` names a path, the shipped order too, with `context` true. The `compile` names Bold's path, which read-back reads.
 // - `outputs`: the paths of `kern.tsv`, `readback_summary.json`, `kern-classes.json`, the glyph-facts sidecar and `pipeline_summary.json`, as `kern_tsv`, `readback_summary`, `kern_classes`, `glyph_facts` and `pipeline_summary`.
 // - `leftover`: null, or the path of a file to remove once the fonts are compiled, whether or not it exists.
 // - `ship`: null, or the path the shipped order goes to, a file or a pipe the caller hands the program (`/dev/fd/<number>`).
@@ -20,7 +20,7 @@
 // Two paths are one file as [`FileReach.is`] tells. A path to write, append to, remove or hand over that nothing stands at must have an ASCII name, since a volume may take two Unicode spellings of a name for one, and nothing here tells them apart; where a file stands, its inode tells. A path that is a symbolic link to no file is refused, one the run reads among them, since a file the run makes could become what it reaches. So are a path to write or hand over whose directory does not exist, and a `ship` outside `/dev/` and `/proc/` that is a symbolic link, whose file an earlier run may have left.
 namespace ams_build
 
-pub const AFTER_REQUEST_FORMAT: str = "ams-after-tables-request/1"
+pub const AFTER_REQUEST_FORMAT: str = "ams-after-tables-request/2"
 
 priv const AFTER_FIELDS: [str; 8] = ["format", "chain", "outputs", "leftover", "ship", "commit", "root", "inventory"]
 priv const AFTER_OUTPUT_FIELDS: [str; 5] = ["kern_tsv", "readback_summary", "kern_classes", "glyph_facts", "pipeline_summary"]
@@ -76,7 +76,7 @@ pub fn parse_after_request(text: str) -> AfterRequest fails { BuildError } {
     read_after_request(doc, doc.root, false)?
 }
 
-/// Reads the request that a value of a document holds. With `in_memory` it is of a run that hands the shipped order to its caller in this process: one whose `ship` is null, and whose emission answers the order and its contexts all the same.
+/// Reads the request that a value of a document holds. With `in_memory` it is of a run that hands the shipped order to its caller in this process: one whose `ship` is null, and whose emission answers the order and its context all the same.
 pub fn read_after_request(doc: ams_kernel.Json, top: u32, in_memory: bool) -> AfterRequest fails { BuildError } {
     check_mapping(doc, top, "the request")?
     check_request_format(doc, top, AFTER_REQUEST_FORMAT)?
@@ -92,9 +92,9 @@ pub fn read_after_request(doc: ams_kernel.Json, top: u32, in_memory: bool) -> Af
     if chain.emit is .Some(emit) {
         if !emit.answered.contains("plan") { fail build_failure("chain.emit.answered does not list plan, which read-back reads as the emission serialized it") }
         if in_memory && ship.is_some() { fail build_failure("ship names a path, where the run hands the shipped order over itself") }
-        if emit.answered.contains("emitted_order") != hands || emit.contexts != hands {
-            if in_memory { fail build_failure("chain.emit does not answer the shipped order and its contexts, which the run hands over: `emitted_order` in `chain.emit.answered` and `chain.emit.contexts` true") }
-            fail build_failure("chain.emit answers the shipped order and its contexts exactly when `ship` names where they go: `emitted_order` in `chain.emit.answered` and `chain.emit.contexts` true with a `ship` path, neither with a null `ship`")
+        if emit.answered.contains("emitted_order") != hands || emit.context != hands {
+            if in_memory { fail build_failure("chain.emit does not answer the shipped order and its context, which the run hands over: `emitted_order` in `chain.emit.answered` and `chain.emit.context` true") }
+            fail build_failure("chain.emit answers the shipped order and its context exactly when `ship` names where they go: `emitted_order` in `chain.emit.answered` and `chain.emit.context` true with a `ship` path, neither with a null `ship`")
         }
     }
     let fonts = after_fonts(chain)?
@@ -152,15 +152,13 @@ pub fn AfterRequest.named_paths(request: AfterRequest) -> Vec<FieldPath> {
     out
 }
 
-/// Every file the run reads, each with what names it: the spec dump at `spec`, the request at `request_name`, each configuration's head, head file and join table, the glyph files and the glyph-name map the compile and the intent read, and the inventory's pages and glyph-name map.
+/// Every file the run reads, each with what names it: the spec dump at `spec`, the request at `request_name`, the table's head, head file and join table, the glyph files and the glyph-name map the compile and the intent read, and the inventory's pages and glyph-name map.
 pub fn AfterRequest.read_paths(request: AfterRequest, spec: str, request_name: str) -> Vec<FieldPath> {
     let out: Vec<FieldPath> = [field_path("the spec", spec), field_path("the request", request_name)]
-    for at in 0..request.chain.chain.tables.len() {
-        let table: view TablePaths = request.chain.chain.tables[at]
-        out.push(field_path("chain.tables[$at].head", table.head))
-        out.push(field_path("chain.tables[$at].head_file", table.head_file))
-        out.push(field_path("chain.tables[$at].joins", table.joins))
-    }
+    let table: view TablePaths = request.chain.chain.table
+    out.push(field_path("chain.table.head", table.head))
+    out.push(field_path("chain.table.head_file", table.head_file))
+    out.push(field_path("chain.table.joins", table.joins))
     if request.fonts.glyph_files is .Some(files) { for at in 0..files.len() { out.push(field_path("chain.compile.glyph_files[$at]", files[at])) } }
     out.push(field_path("chain.compile.glyph_names", request.fonts.glyph_names))
     if request.inventory is .Some(section) {

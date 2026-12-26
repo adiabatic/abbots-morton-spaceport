@@ -218,7 +218,7 @@ test "a request of another form is refused" {
 }
 
 /// A bench whose outgoing check is asked for four configurations, one that is isolated and one that no spec registers among them.
-priv fn outgoing_bench(root: str) -> WholeBench needs { std.sys.Host, ams_sweep.Posix } fails { std.sys.IoError, BuildError, ams_kernel.JsonError, ams_kernel.IngestError } {
+priv fn outgoing_bench(root: str) -> WholeBench needs { std.sys.Host, ams_sweep.Posix } fails { std.sys.IoError, BuildError, ams_kernel.JsonError, ams_kernel.IngestError, std.Malformed } {
     let bench = WholeBench.new(root)?
     let section = run_section_text(bench.request, "outgoing", "tables").replace("[\"default\",\"ss10\",\"ss03\"]", "[\"default\",\"ss03\",\"ss10\",\"ss99\"]").replace("\"threads\":2", "\"threads\":3")
     WholeBench { root: bench.root.clone(), tables: bench.tables.clone(), request: section }

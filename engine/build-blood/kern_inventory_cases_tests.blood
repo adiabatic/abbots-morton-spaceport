@@ -1,6 +1,6 @@
 // Runs of `kern-inventory` over the fixture builds of `fixtures/kern-inventory/`, each held to its answer, its document and its kern request.
 //
-// A case's folder holds a spec's dump (`spec.json`, as `kernel_io.write_spec` writes it), the request's fields the dump leaves out (`extras.json`, as `glyph_chain_exec.request_document` writes them), the configurations (`case.json`) with the head line and the join table of each (`head-<config>.txt`, `joins-<config>.tsv`), the Manual's pages under `site/`, either of which may be missing, the glyph-name map that types the marks (`glyph-names.yaml`), and, for a case that settles from canned answers, `answers.json` (`kernel_io.settle_answers_json`), which lists the texts that settle and refuses every other. The `world-*` cases, `mixed` and `two-rune-pairs` are the alphabet of `engine/test_kern.py`, with join rows, beside lists and reachable cells written by hand for what each case shows. The `marked*` cases are the alphabet of `engine/test_kern_glyphs.py` with its marks typed, of which `marked-unnamed` types only `period`. `marked-kernel`, `mini` (the mini alphabet of `engine/pipeline/fixtures.py`) and `mini-kernable` (`kernable_spec` of `engine/test_glyph_chain_exec.py`) settle through the kernel over their own tables. A record or a drawing that changes in one file of a case usually asks for the same change in its tables and its canned answers. `golden/` holds the answer line, the document where one is built, and the kern request, whose join paths are the configurations' names, where the case gets as far. They are the program's own output, and `uv run python -m engine.tools.goldens kern-inventory` writes them again: read every changed line against the change. What a case comes to is written by hand, in `inventory_outcome`. What the next paragraph says of a case must still hold.
+// A case's folder holds a spec's dump (`spec.json`, as `kernel_io.write_spec` writes it), the request's fields the dump leaves out (`extras.json`, as `glyph_chain_exec.request_document` writes them), the configurations a run reports (`case.json`), the head line and the join table of the table for every combination of the spec's stylistic sets (`head-every-set.txt`, `joins-every-set.tsv`), the Manual's pages under `site/`, either of which may be missing, the glyph-name map that types the marks (`glyph-names.yaml`), and, for a case that settles from canned answers, `answers.json` (`kernel_io.settle_answers_json`), which lists the texts that settle and refuses every other. The `world-*` cases, `mixed` and `two-rune-pairs` are the alphabet of `engine/test_kern.py`, with join rows, beside lists and reachable cells written by hand for what each case shows. The `marked*` cases are the alphabet of `engine/test_kern_glyphs.py` with its marks typed, of which `marked-unnamed` types only `period`. `marked-kernel`, `mini` (the mini alphabet of `engine/pipeline/fixtures.py`) and `mini-kernable` (`kernable_spec` of `engine/test_glyph_chain_exec.py`) settle through the kernel over their own tables. A record or a drawing that changes in one file of a case usually asks for the same change in its tables and its canned answers. `golden/` holds the answer line, the document where one is built, and the kern request, whose join path is the table's name, `every-set`, where the case gets as far. They are the program's own output, and `uv run python -m engine.tools.goldens kern-inventory` writes them again: read every changed line against the change. What a case comes to is written by hand, in `inventory_outcome`. What the next paragraph says of a case must still hold.
 //
 // The document of each case says what the ladder of witnesses makes of it, which `case_shown` holds it to by hand, whatever its golden says: `world-manual` that the Manual's words come first, `world-context` that a letter of context witnesses a break inside a word, `world-zwnj` and `world-extra-break-zwnj` that a ZWNJ does where no text inside a word is found and `world-extra-break` that it does not where one is, `world-overlay` that ss10 does for ·Utter beside itself, `world-refused` and `marked-refused` that a break no facing pair holds is refused, `world-rune-pairs` and `world-rep-member` which facing pair stands for two letters, `two-rune-pairs` that two spellings read one settlement, `mixed` that a mixed side carries its drawings, and `marked` and `marked-refuses-everything` how texts are cut at marks.
 namespace ams_build
@@ -30,19 +30,16 @@ priv fn InventoryCase.lay(name: str, root: str) -> InventoryCase needs { std.sys
     let directory = "$root/$name"
     std.sys.Fs.make_dir_all(directory)?
     let doc = ams_kernel.parse_json(whole_text("$fixtures/case.json"))?
-    let configs = at_key(doc, doc.root, "configs")
-    let tables: Vec<str> = []
-    for at in 0..doc.len(configs) {
-        let config = doc.text(doc.item(configs, at)).to_owned()
-        write_chain_table(directory, config, whole_text("$fixtures/head-$config.txt"), whole_text("$fixtures/joins-$config.tsv"), "kern-inventory-cli")?
-        tables.push(chain_table_entry(directory, config))
-    }
+    let listed = at_key(doc, doc.root, "configs")
+    let configs: Vec<str> = []
+    for at in 0..doc.len(listed) { configs.push(doc.text(doc.item(listed, at)).to_owned()) }
+    write_chain_table(directory, whole_text("$fixtures/head-every-set.txt"), whole_text("$fixtures/joins-every-set.tsv"), "kern-inventory-cli")?
     put_text("$directory/spec.json", whole_text("$fixtures/spec.json"))?
     let pages: Vec<str> = []
     for page in ["site/the-manual.html", "site/index.html"] { pages.push("{\"name\":\"$page\",\"path\":\"$fixtures/$page\"}") }
     let extras = whole_text("$fixtures/extras.json").trim().clone()
     let own = extras[1..extras.len() - 1]
-    let request = "{\"format\":\"ams-kern-inventory-request/1\",\"inputs\":\"kern-inventory-cli\",\"tables\":[${std.text.join(tables, ",")}],\"outputs\":{\"kern_tsv\":null,\"kern_classes\":null,\"glyph_facts\":null,\"summary\":null},\"answered\":[],"
+    let request = "{\"format\":\"ams-kern-inventory-request/2\",\"inputs\":\"kern-inventory-cli\",\"table\":${chain_table_entry(directory)},\"configs\":${chain_configs_entry(configs)},\"outputs\":{\"kern_tsv\":null,\"kern_classes\":null,\"glyph_facts\":null,\"summary\":null},\"answered\":[],"
     request.push("\"inventory\":{\"pages\":[${std.text.join(pages, ",")}],\"glyph_names\":\"$fixtures/glyph-names.yaml\",\"target\":\"$directory/kern-inventory.json\"},$own}")
     InventoryCase { name: name.clone(), directory, request }
 }
@@ -413,7 +410,7 @@ test "a guard that cannot answer fails the inventory before it reads a table" {
         defer std.r#test.TempDir.close_quiet(move dir)
         let case = InventoryCase.lay("world-context", dir.path())?
         put_text("${case.directory}/spec.json", whole_text(explain_spec("guarded")))?
-        case.request = edited_once(case.request, "windows-default.tsv.gz.head", "missing.head")
+        case.request = edited_once(case.request, "windows-every-set.tsv.gz.head", "missing.head")
         // The spec's letters have no kern records.
         let kern = case.request.find("\"kern\": {")?
         let next = case.request.find("\"cosmetic\"")?
@@ -439,8 +436,8 @@ test "what the inventory refuses it refuses in one line, and a usage mistake wit
         defer std.r#test.TempDir.close_quiet(move dir)
         let case = InventoryCase.lay("world-manual", dir.path())?
         let request = case.request.clone()
-        case.request = edited_once(request, "ams-kern-inventory-request/1", "ams-glyph-chain-request/1")
-        assert_one_line(case.run([])?, "ams-build: ${case.directory}/request.json: not an ams-kern-inventory-request/1 request: its format is")
+        case.request = edited_once(request, "ams-kern-inventory-request/2", "ams-glyph-chain-request/2")
+        assert_one_line(case.run([])?, "ams-build: ${case.directory}/request.json: not an ams-kern-inventory-request/2 request: its format is")
         let page = "${case.directory}/page.html"
         put_text(page, "<p>&mdash;\n&#xFFFF;</p>")?
         case.request = edited_once(request, "${package_file("$INVENTORY_CASES/world-manual")}/site/index.html", page)

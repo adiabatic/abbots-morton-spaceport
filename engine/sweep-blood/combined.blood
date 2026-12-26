@@ -1,6 +1,6 @@
-// The combinations of the stylistic sets that have no settlement table of their own, and what the review reads for them in the table for every combination ([`ams_kernel.EVERY_SET`]). The font's rules are that table's, so an edit can change what a text settles to under a combination while every settled configuration's table stays as it was.
+// The combinations of the stylistic sets other than the settled configurations ([`SETTLED_CONFIGS`]), and what the review reads for them in the table for every combination ([`ams_kernel.EVERY_SET`]), whose rows and joins are the font's under every combination. An edit can change what a text settles to under a combination while every settled configuration's view of that table (`table_view.blood`) stays as it was.
 //
-// **The combinations** are the subsets, of two sets or more, of the sets that give some letter a copy and are on in some settled configuration, less the subsets that are settled configurations themselves. The fewest sets come first, and those of one size are in name order. A combination has groups of letters: for each of its sets, the letters that set renames on either side. Two sets with the same letters make one group, and a group that holds every letter of another is left out. A text that lacks a letter of some group shapes as it does without that group's sets, so it belongs to a smaller combination or to a settled configuration.
+// **The combinations** are the nonempty subsets of the sets that give some letter a copy, less the subsets that are settled configurations themselves. The fewest sets come first, and those of one size are in name order. A combination has groups of letters: for each of its sets, the letters that set renames on either side. Two sets with the same letters make one group, and a group that holds every letter of another is left out. A text that lacks a letter of some group shapes as it does without that group's sets, so it belongs to a smaller combination or to a settled configuration.
 //
 // **The two sides' names.** The table names a letter with the sets it is under, such as `qsTea@ss03` for ·Tea with ss03 on and ss05 off. An edit that gives a letter a set, or takes one from it, changes the letter's names. The build's names come from its spec, and the snapshot's from the rules of its own table. A combination takes a row of either table by either side's name.
 //
@@ -83,8 +83,17 @@ pub fn markers_of_table(table: str) -> Markers fails { SweepError } {
     Markers.of(entries)
 }
 
+/// A label of a table whose markers these are, with its letter named by its rune alone, where it names the letter as the table does with the sets `on`; none where it names another state of the letter.
+pub fn Markers.label_under(m: Markers, label: str, on: [str]) -> Option<str> {
+    let rune = base_label(label)
+    let .Some(at) = m.find(rune) else { return .Some(label.clone()) }
+    let name = named_part(label)
+    if name != name_under(rune.to_owned(), m.entries[at].1, on) { return .None }
+    .Some("$rune${label[name.len()..]}")
+}
+
 /// The sets that a configuration's name says are on.
-priv fn sets_named(config: str) -> Vec<str> { if config == "default" { [] } else { config.split("+") } }
+pub fn sets_named(config: str) -> Vec<str> { if config == "default" { [] } else { config.split("+") } }
 
 /// The name a table gives a rune that the sets `own` rename, with the sets `on`.
 priv fn name_under(rune: str, own: [str], on: [str]) -> str {
@@ -93,7 +102,7 @@ priv fn name_under(rune: str, own: [str], on: [str]) -> str {
     ams_kernel.copy_label(rune, held)
 }
 
-/// One combination of the stylistic sets that has no settlement table of its own.
+/// One combination of the stylistic sets: one that is not a settled configuration, or a settled configuration made by [`Combination.settled`], which has no groups and nothing beneath it.
 pub struct Combination {
     /// Its sets' names in order with `+` between them.
     pub config: str,
@@ -111,11 +120,11 @@ pub struct Combination {
     priv built: Vec<Vec<str>>,
 }
 
-/// Every subset of two or more of some sets, which are in name order: the smaller first, and those of one size in name order.
+/// Every nonempty subset of some sets, which are in name order: the smaller first, and those of one size in name order.
 priv fn combined_sets(sets: [str]) -> Vec<Vec<str>> {
     let found: Vec<Vec<str>> = []
     for bits in 0u64..1u64 << sets.len() {
-        if bits.popcount() < 2 { continue }
+        if bits == 0 { continue }
         let on: Vec<str> = []
         for at in 0..sets.len() { if bits >> at & 1 == 1 { on.push(sets[at].clone()) } }
         found.push(on)
@@ -168,13 +177,9 @@ pub fn Combination.all(before: Markers, after: Markers, spec: SpecView) -> Vec<C
     }
     named.sort()
     named.dedup()
-    let settled: Vec<str> = []
-    for config in SETTLED_CONFIGS { for set in sets_named(config) { settled.push(set.clone()) } }
-    let sets: Vec<str> = []
-    for set in named { if settled.contains(set) { sets.push(set.clone()) } }
     let shaped: Vec<str> = SETTLED_CONFIGS.to_vec()
     let found: Vec<Combination> = []
-    for on in combined_sets(sets) {
+    for on in combined_sets(named) {
         let config = std.text.join(on, "+")
         if is_one_of(config, SETTLED_CONFIGS) { continue }
         let one = Combination { config: config.clone(), groups: [], beneath: [], places: Map.new(), names: [], reads: Vec.filled(runes.len(), 0), built: [] }
@@ -208,6 +213,25 @@ pub fn Combination.all(before: Markers, after: Markers, spec: SpecView) -> Vec<C
         }
     }
     found
+}
+
+/// A settled configuration as a combination with no groups and nothing beneath it, whose sets are `config`'s: every text is its own, and its letters are named as each table names them with its sets on.
+pub fn Combination.settled(before: Markers, after: Markers, config: str) -> Combination {
+    let runes: Vec<str> = []
+    for side in 0..2 { for entry in if side == 0 { before.entries } else { after.entries } { runes.push(entry.0.clone()) } }
+    runes.sort()
+    runes.dedup()
+    let on = sets_named(config)
+    let one = Combination { config: config.clone(), groups: [], beneath: [], places: Map.new(), names: [], reads: Vec.filled(runes.len(), 0), built: [] }
+    for rune in 0..runes.len() {
+        let own: [Vec<str>; 2] = [[], []]
+        if before.find(runes[rune]) is .Some(at) { own[0] = before.entries[at].1.clone() }
+        if after.find(runes[rune]) is .Some(at) { own[1] = after.entries[at].1.clone() }
+        one.places.insert(runes[rune].clone(), rune.to_u32())
+        one.names.push([name_under(runes[rune], own[0], on), name_under(runes[rune], own[1], on)])
+        one.built.push(own[1].clone())
+    }
+    one
 }
 
 /// The places of the wanted combinations and of every one beneath one of them, in order. The scan gives a smaller combination what a larger one's texts show of its own, so it has to have both.
@@ -291,18 +315,22 @@ pub fn Combination.holds_row(c: Combination, entry: SettlementEntry) -> bool {
 /// The combinations that the review compares between a snapshot and a build.
 pub struct ComparedSets {
     pub combinations: Vec<Combination>,
+    /// The settled configurations as combinations ([`Combination.settled`]), in their order.
+    pub settled: Vec<Combination>,
     /// The snapshot's settlement table where the two tables name some letter differently under some combination, and nothing otherwise.
     priv table: str,
 }
 
 /// These combinations, under each of which both tables name every letter alike.
-pub fn ComparedSets.of(move combinations: Vec<Combination>) -> ComparedSets { ComparedSets { combinations, table: "" } }
+pub fn ComparedSets.of(move combinations: Vec<Combination>) -> ComparedSets { ComparedSets { combinations, settled: [], table: "" } }
 
 /// The combinations between the snapshot in a directory and a build, whose spec both `index` and `spec` are of. A snapshot whose table does not say how it names each letter under each combination is refused.
 pub fn ComparedSets.between(snapshot: str, index: ams_kernel.Index, spec: SpecView) -> ComparedSets needs { std.sys.Fs } fails { SweepError } {
     let table = snapshot_table(snapshot, ams_kernel.EVERY_SET)?
     let before = markers_of_table(table) catch { SweepError { message } => fail sweep_failure("$snapshot: its table for every combination of the stylistic sets does not read as one ($message); take the snapshot again") }
-    let out = ComparedSets.of(Combination.all(before, markers_of_spec(index), spec)?)
+    let after = markers_of_spec(index)
+    let out = ComparedSets.of(Combination.all(before, after, spec)?)
+    for config in SETTLED_CONFIGS { out.settled.push(Combination.settled(before, after, config)) }
     let alike = true
     for combination in out.combinations { alike = alike && combination.named_alike() }
     if !alike { out.table = table }
@@ -574,16 +602,21 @@ priv fn RuleNumbers.kept_rows(mut n: RuleNumbers, table: str, entries: [Settleme
     out
 }
 
-/// By combination, the places of the changed entries that belong to it, less those that differ only in the records they credit.
+/// By combination, the places of the changed entries that belong to it, less those that differ only in the records they credit and those whose change its texts do not read ([`TableChange.shows_under`]).
 ///
 /// Where the two tables name a letter differently under some combination, their rows are split differently for the other combinations too. An entry then counts only when it stands for a rule that one side has under the combination and that no rule of the other side covers, once each side's letters are named by their runes alone. The rows that both tables hold are among each side's rules, since a row that names a letter in the new way can say what an old one beside it says.
 pub fn ComparedSets.changed_rules(compared: ComparedSets, change: TableChange) -> Vec<Vec<u32>> fails { SweepError } {
     let n = RuleNumbers.new()
     let rows = n.changed(change.settlement)
     let out: Vec<Vec<u32>> = []
-    for held in rows_under(compared.combinations, n, rows) {
+    let under = rows_under(compared.combinations, n, rows)
+    for place in 0..under.len() {
+        let config: view str = compared.combinations[place].config
         let kept: Vec<u32> = []
-        for at in held { if change.settlement[at].bucket != .ProvenanceOnly { kept.push(at) } }
+        for at in under[place] {
+            let entry: view SettlementEntry = change.settlement[at]
+            if entry.bucket != .ProvenanceOnly && change.shows_under(entry, config) { kept.push(at) }
+        }
         out.push(kept)
     }
     if compared.table.is_empty() { return out }

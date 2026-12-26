@@ -35,8 +35,9 @@ from engine.pipeline.model import (
     ResolvedSpec,
     ss10_copy_name,
 )
+from engine.pipeline.labels import features_for_config
 from engine.pipeline.settle import cell_label
-from engine.pipeline.table import DecisionTable, JoinRow, JoinTable
+from engine.pipeline.table import BESIDE_KEYS, TABLE, Combinations, DecisionTable, JoinRow, JoinTable
 
 REGISTRY = """\
 heights: {baseline: 0, x-height: 5, y6: 6, top: 8}
@@ -212,17 +213,33 @@ LIGATURE_FULL = cell("qsDay_qsUtter", "full")
 LIGATURE_BARE = cell("qsDay_qsUtter", "bare")
 
 
-def tables(spec: ResolvedSpec, rows: dict[str, list[tuple[CellId, CellId, str]]]) -> dict[str, JoinTable]:
-    return {
-        config: JoinTable(
-            config=config,
-            rows=tuple(
-                JoinRow(cell_label(spec, left), cell_label(spec, right), junction, 0)
-                for left, right, junction in config_rows
-            ),
-        )
-        for config, config_rows in rows.items()
-    }
+def tables(
+    spec: ResolvedSpec,
+    rows: dict[str, list[tuple[CellId, CellId, str]]],
+    beside: dict[str, dict[str, list[CellId]]] | None = None,
+) -> tuple[DecisionTable, JoinTable]:
+    """The table `every-set` the stage reads, built from each configuration's join rows in `rows` and each configuration's cells beside a boundary in `beside`, by head key (`table.BESIDE_KEYS`): its sets are those the configurations name, in the order first named, each join row and each listed cell is reached under the combinations of the configurations that list it, and a key no configuration lists is empty."""
+    named = [*rows, *(config for config in beside or {} if config not in rows)]
+    sets = tuple(dict.fromkeys(name for config in named for name in sorted(features_for_config(config))))
+    combinations = Combinations(sets)
+    under: dict[tuple[str, str, str], int] = {}
+    for config, config_rows in rows.items():
+        for left, right, junction in config_rows:
+            key = (cell_label(spec, left), cell_label(spec, right), junction)
+            under[key] = under.get(key, 0) | 1 << combinations.number(config)
+    listed: dict[str, dict[str, int]] = {key: {} for key in BESIDE_KEYS}
+    for config, keyed in (beside or {}).items():
+        for key, cells in keyed.items():
+            for one in cells:
+                label = cell_label(spec, one)
+                listed[key][label] = listed[key].get(label, 0) | 1 << combinations.number(config)
+    masks = {key: tuple(mask for _label, mask in sorted(found.items())) for key, found in listed.items()}
+    decision = dataclasses.replace(
+        DecisionTable(config=TABLE, combinations=Combinations(sets, masks)),
+        **{key: frozenset(found) for key, found in listed.items()},
+    )
+    joins = JoinTable(TABLE, sets, tuple(JoinRow(*key, 0, mask) for key, mask in under.items()))
+    return decision, joins
 
 
 def glyphs(spec: ResolvedSpec, rows: dict[str, list[tuple[CellId, CellId, str]]]):
@@ -285,7 +302,8 @@ class TestTheBreakInvariant:
 
     def test_a_join_row_naming_no_minted_cell_is_refused(self, tmp_path):
         spec = load(tmp_path)
-        table = {"default": JoinTable("default", (JoinRow("qsIt.sole", "qsTea.nope", "break", 0),))}
+        decision, _joins = tables(spec, {})
+        table = (decision, JoinTable(TABLE, (), (JoinRow("qsIt.sole", "qsTea.nope", "break", 0, 1),)))
         with pytest.raises(kern.KernInternalError, match="qsTea.nope"):
             kern.resolve(spec, table, glyphs(spec, breaks((IT, TEA_FULL))))
 
@@ -968,20 +986,13 @@ def zwnj_tables(
     rows: dict[str, list[tuple[CellId, CellId, str]]],
     before: dict[str, list[CellId]],
     after: dict[str, list[CellId]],
-) -> dict[str, tuple[DecisionTable, JoinTable]]:
-    """Each configuration's join table beside a decision table whose head lists `before` and `after` as the cells settled beside a ZWNJ."""
-    joins = tables(spec, {config: rows.get(config, []) for config in {*rows, *before, *after}})
-    return {
-        config: (
-            DecisionTable(
-                config=config,
-                zwnj_before=frozenset(cell_label(spec, one) for one in before.get(config, ())),
-                zwnj_after=frozenset(cell_label(spec, one) for one in after.get(config, ())),
-            ),
-            table,
-        )
-        for config, table in joins.items()
+) -> tuple[DecisionTable, JoinTable]:
+    """The table (`tables`) whose head lists `before` and `after`, by configuration, as the cells settled beside a ZWNJ."""
+    beside = {
+        config: {"zwnj_before": before.get(config, []), "zwnj_after": after.get(config, [])}
+        for config in {*before, *after}
     }
+    return tables(spec, rows, beside)
 
 
 def realized(spec: ResolvedSpec, cells) -> dict:
@@ -1035,13 +1046,6 @@ class TestTheZwnjPairs:
         built = zwnj_tables(spec, rows, {"default": []}, {"default": []})
         resolution = kern.resolve(spec, built, realized(spec, {IT, TEA_FULL}))
         assert {member for pair in resolution.pairs for member in pair.members} == {(IT, TEA_FULL)}
-
-    def test_a_head_that_lists_no_zwnj_cells_is_refused(self, tmp_path):
-        spec = load(tmp_path)
-        rows = breaks((IT, TEA_FULL))
-        built = {"default": (DecisionTable(config="default"), tables(spec, rows)["default"])}
-        with pytest.raises(kern.KernInternalError, match="lists no ZWNJ cells"):
-            kern.resolve(spec, built, glyphs(spec, rows))
 
     def test_a_cell_beside_a_zwnj_with_a_live_side_facing_it_is_refused(self, tmp_path):
         spec = load(tmp_path)
@@ -1223,7 +1227,7 @@ class TestTheKernelResolution:
             answering(kernel_exec.ResolvedKern(internal="a broken row"))
         with pytest.raises(
             kern.KernInternalError,
-            match="names the configurations default where the stage names default, ss10",
+            match="names the configurations default where the stage names default, every-set, ss10",
         ):
             answering(
                 kernel_exec.ResolvedKern(breaks=kernel_exec.KernBreaks(configs=("default",)), issues=issues)
@@ -1231,7 +1235,7 @@ class TestTheKernelResolution:
         with pytest.raises(kern.KernError) as caught:
             answering(
                 kernel_exec.ResolvedKern(
-                    breaks=kernel_exec.KernBreaks(configs=("default", "ss10")), issues=issues
+                    breaks=kernel_exec.KernBreaks(configs=("default", TABLE, "ss10")), issues=issues
                 )
             )
         assert caught.value.issues == issues
@@ -1258,7 +1262,7 @@ class TestRecordsBuiltByHand:
         ((code, message),) = caught.value.issues
         assert (
             code == "E-KERN-NARROWER"
-            and "qsIt.sole.en-y0 | qsTea.full (default) = -1 by None, None)" in message
+            and "qsIt.sole.en-y0 | qsTea.full (default, every-set) = -1 by None, None)" in message
         )
         day = KernRecord(rune="qsIt", right=KernFollower(family=("qsDay",)), by=-2)
         with pytest.raises(kern.KernError) as caught:

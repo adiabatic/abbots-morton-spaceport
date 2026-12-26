@@ -357,7 +357,7 @@ def test_the_build_package_starts_a_process_in_one_place_alone(code):
     }
     assert _naming(code, r"\bstart_child\b") == {"build-blood/kernel_run.blood": 2}
     assert _naming(code, r"\bPosix\.spawn\b") == {"sweep-blood/sweep_proc.blood": 1}
-    assert set(_naming(code, STD_STARTS)) == {"kernel-blood/build_stats.blood", "kernel-blood/stats.blood"}
+    assert set(_naming(code, STD_STARTS)) == {"kernel-blood/stats.blood"}
 
 
 # The fields of the emission's plan that `behavior_classes` gives no token: the feature code, whose shapes the other fields hold, and lists of glyphs.

@@ -110,7 +110,7 @@ priv fn features_of_configs(universe: [str]) -> Vec<str> {
     out
 }
 
-/// The sets a reader turns on that settle nothing, sorted: every GSUB feature of either font but the ones applied unasked and those of the settled configurations.
+/// The sets a reader turns on that settle nothing, sorted: every GSUB feature of either font but the ones applied unasked and those of the settled configurations and the combinations of the stylistic sets.
 pub fn Rest.sets(rest: Rest, universe: [str]) -> Vec<str> {
     let settled = features_of_configs(universe)
     let out: Vec<str> = []

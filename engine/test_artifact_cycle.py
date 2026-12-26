@@ -84,7 +84,7 @@ def _current_capabilities(*, code=None, root=None):
 def _redirect_contracts_lane_reads(monkeypatch, tmp_path):
     """Make this module see the live review corpus and build artifacts as absent. The conftest's `_redirect_cycle_writes` redirects writes only, but the cycle also resolves its read paths from the live repo at call time, so a test driving `_run_cycle` over mocked stages would otherwise read whatever corpus and behavior-class sidecar sit in engine/out. Every test here is in the contracts lane, so no live read needs to be kept, and the lane's audit guard fails any read this misses.
 
-    `REVIEW_OUT`, `AUTOSAVE` and the deep replay's green record are constants and are redirected directly. The land, the build-lane step that needs a real store beside it, is stubbed as the other build-lane stages are in each test; a test of it sets the real function back (`REAL_DO_LAND`). The review server's /capabilities answers as a server from this checkout on the working tree's code does (`_current_capabilities`), so no test asks the server on the live port what it is, a listening server keeps running through every pass, and starting a server fails the test; a test that checks the probe patches `capabilities` itself. The behavior-class sidecar is not: `deep_sweep_skip_lines` re-roots `BEHAVIOR_CLASSES` against the root it is given, so redirecting the constant outside ROOT would break the tests that pass their own root, and the function is patched for the default root only. The gates' `*_skip_lines(ROOT)` also read through the per-file digest `_sha256_path`, which returns "absent" for a live path, and the deep replay's status reads the tables' heads through `tables_imports_digest`, which reads as no tables for the live root. Each patch changes the result only for the live root or a live path, so a test that passes its own root runs the real function.
+    `REVIEW_OUT`, `AUTOSAVE` and the deep replay's green record are constants and are redirected directly. The land, the build-lane step that needs a real store beside it, is stubbed as the other build-lane stages are in each test; a test of it sets the real function back (`REAL_DO_LAND`). The review server's /capabilities answers as a server from this checkout on the working tree's code does (`_current_capabilities`), so no test asks the server on the live port what it is, a listening server keeps running through every pass, and starting a server fails the test; a test that checks the probe patches `capabilities` itself. The behavior-class sidecar is not: `deep_sweep_skip_lines` re-roots `BEHAVIOR_CLASSES` against the root it is given, so redirecting the constant outside ROOT would break the tests that pass their own root, and the function is patched for the default root only. The gates' `*_skip_lines(ROOT)` also read through the per-file digest `_sha256_path`, which returns "absent" for a live path. Each patch changes the result only for the live root or a live path, so a test that passes its own root runs the real function.
     """
 
     real_sweep_lines = ac.deep_sweep_skip_lines
@@ -114,12 +114,6 @@ def _redirect_contracts_lane_reads(monkeypatch, tmp_path):
         ac,
         "deep_sweep_skip_lines",
         lambda root=ac.ROOT: None if root == ac.ROOT else real_sweep_lines(root),
-    )
-    real_imports = ac.tables_imports_digest
-    monkeypatch.setattr(
-        ac,
-        "tables_imports_digest",
-        lambda root=None: None if Path(root or REPO_ROOT).resolve() == REPO_ROOT else real_imports(root),
     )
 
 
@@ -1846,29 +1840,25 @@ def test_a_stated_pool_width_is_the_width_the_cycle_reserves_by(monkeypatch):
     assert ac.make_test_pool_width(ncores=1) == 9
 
 
-@pytest.mark.parametrize(
-    ("budget", "variable"),
-    [(ac.kernel_threads_budget, "AMS_KERNEL_THREADS"), (ac.replay_threads_budget, "AMS_REPLAY_THREADS")],
-)
-def test_the_build_widths_are_capped_at_the_configuration_count_and_the_cores(monkeypatch, budget, variable):
-    """The table build and the string replay run every configuration at once where there are cores for them. A stated width replaces that, and is cut to the same cap and floored at one."""
-    from engine.pipeline import kernel_exec
-    from engine.pipeline.conform import SETTLEMENT_CONFIGS
-
-    count = len(SETTLEMENT_CONFIGS)
-    monkeypatch.setattr(kernel_exec, "SMALL_MACHINE_BYTES", 0)
-    assert [budget(ncores=ncores) for ncores in (18, 12, 2)] == [count, count, 2]
-    for stated, width in (("99", count), ("2", 2), ("0", 1)):
-        monkeypatch.setenv(variable, stated)
-        assert budget(ncores=18) == width
+def test_the_table_builds_width_is_capped_at_the_cores(monkeypatch):
+    """The table build re-settles on every core. A stated width replaces that, and is cut to the cores and floored at one."""
+    monkeypatch.delenv("AMS_KERNEL_THREADS", raising=False)
+    monkeypatch.setattr("engine.pipeline.kernel_exec.usable_cores", lambda: 18)
+    assert [ac.kernel_threads_budget(ncores=ncores) for ncores in (18, 12, 2)] == [18, 12, 2]
+    for stated, width in (("99", 18), ("2", 2), ("0", 1)):
+        monkeypatch.setenv("AMS_KERNEL_THREADS", stated)
+        assert ac.kernel_threads_budget(ncores=18) == width
 
 
-def test_the_table_build_runs_one_configuration_at_a_time_on_a_small_machine(monkeypatch):
-    from engine.pipeline import kernel_exec
-
-    monkeypatch.setattr(kernel_exec, "SMALL_MACHINE_BYTES", 1 << 60)
-    assert ac.kernel_threads_budget(ncores=18) == 1
-    assert _plan(ncores=18).kernel_threads == 1
+def test_the_replays_width_is_capped_at_the_cores(monkeypatch):
+    """The string replay walks as many combinations at once as there are cores. A stated width replaces that, and is cut to the cores and floored at one."""
+    monkeypatch.delenv("AMS_REPLAY_THREADS", raising=False)
+    monkeypatch.setattr("engine.tools.cores.usable_cores", lambda: 18)
+    monkeypatch.setattr("engine.pipeline.kernel_exec.usable_cores", lambda: 18)
+    assert [ac.replay_threads_budget(ncores=ncores) for ncores in (18, 12, 2)] == [18, 12, 2]
+    for stated, width in (("99", 18), ("2", 2), ("0", 1)):
+        monkeypatch.setenv("AMS_REPLAY_THREADS", stated)
+        assert ac.replay_threads_budget(ncores=18) == width
 
 
 def test_dry_run_renders_concurrency():
@@ -2036,10 +2026,8 @@ def test_a_summary_the_cycle_writes_over_a_corpus_the_build_writes_reads_ready(t
     )
     manifest = json.loads((corpus / "manifest.json").read_text(encoding="utf-8"))
     assert list(manifest["inputs_fingerprint"]) == list(fingerprint.TABLE_DIFF_COMPONENTS)
-    # The golden build carries no windows heads, so the build leaves the `tables` component null, which the freshness row reads as unknown; a build that has them records their stamp.
-    assert manifest["inputs_fingerprint"]["tables"] is None
-    manifest["inputs_fingerprint"]["tables"] = "the tables' stamp"
-    (corpus / "manifest.json").write_text(json.dumps(manifest, indent=1), encoding="utf-8")
+    # The golden build carries the one table's windows head, so the build records its stamp as the `tables` component.
+    assert manifest["inputs_fingerprint"]["tables"] == "fp-fixture"
     summary = root / "engine" / "out" / "cycle_summary.json"
     plan = dataclasses.replace(_plan(), corpus_dir=corpus)
     summary.write_text(
@@ -3546,12 +3534,8 @@ def test_moved_inputs_note_names_changed_new_and_gone():
     assert note.endswith("and 4 more")
 
 
-@pytest.mark.parametrize("asked", [False, True])
-def test_build_artifacts_present(tmp_path, monkeypatch, asked):
-    """The plain skip's predicate needs every gate summary, every artifact the corpus build reads, the kern inventory and the behavior classes, which only a build writes, and every settlement configuration's windows head and head file, so a missing gate summary alone fails it, and so does a missing inventory, a missing sidecar or a missing head. A gates-only rerun is planned on `gates_only_base_present` instead."""
-    from engine.pipeline import conform, every_set
-
-    monkeypatch.setattr(every_set, "ASKED", asked)
+def test_build_artifacts_present(tmp_path):
+    """The plain skip's predicate needs every gate summary, every artifact the corpus build reads, the kern inventory and the behavior classes, which only a build writes, and the table's windows head and head file, so a missing gate summary alone fails it, and so does a missing inventory, a missing sidecar or a missing head. A gates-only rerun is planned on `gates_only_base_present` instead."""
     build_out = tmp_path / "engine" / "out" / "build"
     build_out.mkdir(parents=True)
     names = [
@@ -3559,9 +3543,7 @@ def test_build_artifacts_present(tmp_path, monkeypatch, asked):
         *ac.BUILD_ARTIFACT_NAMES,
         *ac.table_head_names(),
     ]
-    assert len(ac.table_head_names()) == 2 * (len(conform.SETTLEMENT_CONFIGS) + asked)
-    assert ("windows-every-set.head.json.gz" in names) is asked
-    assert "windows-default.tsv.gz.head" in names and "windows-default.head.json.gz" in names
+    assert ac.table_head_names() == ["windows-every-set.tsv.gz.head", "windows-every-set.head.json.gz"]
     assert not ac.build_artifacts_present(tmp_path)
     for name in names:
         (build_out / name).write_text("{}")
@@ -3578,7 +3560,7 @@ def test_build_artifacts_present(tmp_path, monkeypatch, asked):
     (build_out / "behavior_classes.json").unlink()
     assert not ac.build_artifacts_present(tmp_path)
     (build_out / "behavior_classes.json").write_text("{}")
-    (build_out / "windows-ss04.tsv.gz.head").unlink()
+    (build_out / "windows-every-set.tsv.gz.head").unlink()
     assert not ac.build_artifacts_present(tmp_path)
 
 
@@ -3740,7 +3722,7 @@ def _write_corpus(corpus, recorded, stamp, *, fonts=True):
     corpus.mkdir(parents=True, exist_ok=True)
     (corpus / "units-000.json").write_text("[]")
     manifest = {
-        "format": "ams-review-manifest/2",
+        "format": "ams-review-manifest/3",
         "mode": "table-diff",
         "generated_at": stamp,
         "inputs_fingerprint": recorded,

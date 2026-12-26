@@ -3,7 +3,7 @@ namespace ams_kernel
 
 /// A build into a directory that asks for nothing else.
 priv fn plain_plan(outdir: str) -> TablesPlan {
-    TablesPlan { outdir: outdir.clone(), inputs: "stamp", modes: TABLE_MODES, windows: [], previous: [], asked: Diagnostics { timings: false, cache_stats: false } }
+    TablesPlan { outdir: outdir.clone(), inputs: "stamp", modes: TABLE_MODES, windows: .None, previous: [], asked: Diagnostics { timings: false, cache_stats: false }, workers: 1 }
 }
 
 /// Configurations by their tokens.
@@ -24,91 +24,98 @@ priv fn files_of(outdir: str, token: str) -> Vec<str> needs { std.sys.Fs } {
     out
 }
 
-/// What a build that fails says.
-priv fn build_refusal(index: Index, tokens: [str], every_set: bool, plan: TablesPlan, workers: u64) -> str needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.tasks.Tasks } {
-    let tried = try build_all(index, configs_of(index, tokens), every_set, plan, workers)
-    match tried {
-        .Ok(done) => { assert false },
+/// What a build of the table for every set that fails says.
+priv fn every_set_refusal(index: Index, plan: TablesPlan) -> str needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.tasks.Tasks } {
+    match try build_every_set(index, plan) {
+        .Ok(_) => { assert false },
         .Err(error) => error.message.clone(),
     }
+}
+
+/// What a build of configurations' own tables that fails says.
+priv fn alone_refusal(index: Index, tokens: [str], plan: TablesPlan) -> str needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.tasks.Tasks } {
+    match try build_alone(index, configs_of(index, tokens), plan) {
+        .Ok(_) => { assert false },
+        .Err(error) => error.message.clone(),
+    }
+}
+
+/// A plan at a width.
+priv fn wide_plan(outdir: str, workers: u64) -> TablesPlan {
+    let plan = plain_plan(outdir)
+    plan.workers = workers
+    plan
 }
 
 /// Puts a directory where a table's rules are to be written, so that the table fails once it is made.
 priv fn block_table(outdir: str, token: str) needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.Fs.make_dir_all("$outdir/settlement-$token.tsv")? }
 
-test "a build files the same tables at every width, with the table for every set beside them and without" {
+test "a build files the same table for every set at every width, and each configuration's own alone" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let dir = std.r#test.TempDir.with_prefix("ams-build")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let index = index_of_dump(busy_dump())
         let tokens: Vec<str> = ["default", "ss03", "ss03+ss05"]
         let alone = "${dir.path()}/alone"
-        let answers = build_all(index, configs_of(index, tokens), false, plain_plan(alone), 1)?
-        assert answers.len() == 3 && files_of(alone, EVERY_SET) == ["missing", "missing", "missing"]
-        for at in 0..3 {
-            // No configuration here takes a window from another, so each has the table it has when it is folded by itself.
-            let options = Options.new(index)?
-            let stop: std.sync.Atomic<bool> = std.sync.Atomic.new(false)
-            let made = enumerate_settled(index, configs_of(index, tokens)[at].features, TABLE_MODES, stop)?
-            let folded = fold_alone(index, tokens[at], mut options, std.mem.replace(mut made.product, Product.empty()))?
-            let files = files_of(alone, tokens[at])
-            assert answers[at].config == tokens[at] && files[0] == settlement_tsv(tokens[at], folded.table) && files[1] == join_tsv(folded.joins)
+        for workers in [1u64, 3] {
+            let answers = build_alone(index, configs_of(index, tokens), wide_plan(alone, workers))?
+            assert answers.len() == 3 && files_of(alone, EVERY_SET) == ["missing", "missing", "missing"]
+            for at in 0..3 {
+                let options = Options.new(index)?
+                let made = enumerate_settled(index, configs_of(index, tokens)[at].features, TABLE_MODES)?
+                let folded = fold_product(index, mut options, std.mem.replace(mut made.product, Product.empty()))?
+                let files = files_of(alone, tokens[at])
+                assert answers[at].config == tokens[at] && files[0] == settlement_tsv(tokens[at], folded.table) && files[1] == join_tsv(folded.joins)
+            }
         }
         let first: Vec<str> = []
         for workers in [1u64, 3] {
             let outdir = "${dir.path()}/at-$workers"
-            let beside = build_all(index, configs_of(index, tokens), true, plain_plan(outdir), workers)?
-            assert beside.len() == 4 && beside[3].config == EVERY_SET
-            for at in 0..3 { assert files_of(outdir, tokens[at]) == files_of(alone, tokens[at]) && beside[at].filed.digest == answers[at].filed.digest }
+            let answer = build_every_set(index, wide_plan(outdir, workers))?
+            assert answer.config == EVERY_SET && files_of(outdir, "default") == ["missing", "missing", "missing"]
             let files = files_of(outdir, EVERY_SET)
             if first.is_empty() { first = files.clone() }
-            assert files == first && files[0].starts_with("# settlement table, config every-set\n") && files[0].contains("qsTea@ss03_ss05")
+            assert files == first && files[0].starts_with("# settlement table, config every-set\n") && files[0].contains("qsTea@ss03_ss05") && files[1].starts_with("# join table, config every-set, sets ss03,ss05,ss04,ss07\n")
         }
     }
 }
 
-test "each table's windows go where they are told to, against the earlier rows named for it" {
+test "the windows of the table for every set go where they are told to, against the earlier rows named for it" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let dir = std.r#test.TempDir.with_prefix("ams-routed")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let index = mini_index()
-        let configs = configs_of(index, ["default"])
         let whole = "${dir.path()}/whole"
-        let _ = build_all(index, configs, true, plain_plan(whole), 1)?
-        for token in ["default", EVERY_SET] {
-            let other = if token == EVERY_SET { "default" } else { EVERY_SET.clone() }
-            let outdir = "${dir.path()}/routed-$token"
-            let rows = "${dir.path()}/rows-$token"
-            let before = "${dir.path()}/before-$token"
-            let text = files_of(whole, token)[2].clone()
-            let lines = lines_after(text, 2)
-            std.sys.write_text(before, std.text.join(lines[1..].to_vec(), ""))?
-            let plan = plain_plan(outdir)
-            plan.windows = [(token.clone(), rows.clone())]
-            plan.previous = [(token.clone(), [PriorPart { path: before, rows: lines.len() - 1 }])]
-            let _ = build_all(index, configs, true, plan, 1)?
-            assert std.sys.Fs.read_text(rows)? == "${lines_after(text, 0)[0]}+\t${lines[0]}"
-            assert files_of(outdir, token)[2] == "missing" && files_of(outdir, token)[0] == files_of(whole, token)[0] && files_of(outdir, other) == files_of(whole, other)
-        }
+        let _ = build_every_set(index, plain_plan(whole))?
+        let outdir = "${dir.path()}/routed"
+        let rows = "${dir.path()}/rows"
+        let before = "${dir.path()}/before"
+        let text = files_of(whole, EVERY_SET)[2].clone()
+        let lines = lines_after(text, 2)
+        std.sys.write_text(before, std.text.join(lines[1..].to_vec(), ""))?
+        let plan = plain_plan(outdir)
+        plan.windows = .Some(rows.clone())
+        plan.previous = [PriorPart { path: before, rows: lines.len() - 1 }]
+        let _ = build_every_set(index, plan)?
+        assert std.sys.Fs.read_text(rows)? == "${lines_after(text, 0)[0]}+\t${lines[0]}"
+        assert files_of(outdir, EVERY_SET)[2] == "missing" && files_of(outdir, EVERY_SET)[0] == files_of(whole, EVERY_SET)[0]
     }
 }
 
-test "the first configuration that fails is the one reported, before the table for every set" {
+test "the first configuration that fails is the one reported" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let dir = std.r#test.TempDir.with_prefix("ams-failing")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let index = mini_index()
         let blocked = "${dir.path()}/blocked"
         block_table(blocked, EVERY_SET)?
-        // The table for every set fails alone, once the others are filed.
-        assert build_refusal(index, ["default", "ss03"], true, plain_plan(blocked), 2) == "every-set: $blocked/settlement-every-set.tsv: Is a directory (os error 21)"
-        assert !files_of(blocked, "default").contains("missing") && !files_of(blocked, "ss03").contains("missing")
+        assert every_set_refusal(index, wide_plan(blocked, 2)) == "every-set: $blocked/settlement-every-set.tsv: Is a directory (os error 21)"
         let second = "${dir.path()}/second"
-        for token in [EVERY_SET, "ss03"] { block_table(second, token)? }
-        assert build_refusal(index, ["default", "ss03"], true, plain_plan(second), 2) == "ss03: $second/settlement-ss03.tsv: Is a directory (os error 21)"
+        block_table(second, "ss03")?
+        assert alone_refusal(index, ["default", "ss03"], wide_plan(second, 2)) == "ss03: $second/settlement-ss03.tsv: Is a directory (os error 21)"
         let both = "${dir.path()}/both"
         for token in ["default", "ss03"] { block_table(both, token)? }
-        for workers in [1u64, 2] { assert build_refusal(index, ["default", "ss03"], false, plain_plan(both), workers).starts_with("default: ") }
+        for workers in [1u64, 2] { assert alone_refusal(index, ["default", "ss03"], wide_plan(both, workers)).starts_with("default: ") }
         // No table is started for a spec with no form for every set, nor where the directory cannot be made.
         let gate = condition_json([("family", name_list(["qsTea"]))])
         let refusing = gated_json("refuse", [("left", gate), ("feature", "\"ss05\"")], [("entry", "\"x-height\"")])
@@ -117,29 +124,25 @@ test "the first configuration that fails is the one reported, before the table f
             sole_letter("qsMay", ["x-height"], ["baseline"], [], [("refuse", list_of([refusing]))]),
         ], true, []))
         let unmade = "${dir.path()}/unmade"
-        assert build_refusal(formless, ["default"], true, plain_plan(unmade), 1).starts_with("every-set: ") && !std.sys.Fs.exists(unmade)?
+        assert every_set_refusal(formless, plain_plan(unmade)).starts_with("every-set: ") && !std.sys.Fs.exists(unmade)?
         std.sys.write_text(unmade, "in the way")?
-        assert build_refusal(index, ["default"], false, plain_plan("$unmade/in"), 1) == "$unmade/in: Not a directory (os error 20)"
+        assert alone_refusal(index, ["default"], plain_plan("$unmade/in")) == "$unmade/in: Not a directory (os error 20)"
+        assert every_set_refusal(index, plain_plan("$unmade/in")) == "$unmade/in: Not a directory (os error 20)"
     }
 }
 
-test "a timed build has a line for each step of each table, in the order of the tables" {
+test "a timed build has a line for each step of its table" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let dir = std.r#test.TempDir.with_prefix("ams-build")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let index = index_of_dump(busy_dump())
         for workers in [1u64, 2] {
-            let plan = plain_plan("${dir.path()}/at-$workers")
+            let plan = wide_plan("${dir.path()}/at-$workers", workers)
             plan.asked.timings = true
             let said: Vec<str> = []
-            for answer in build_all(index, configs_of(index, ["default", "ss03"]), true, plan, workers)? {
-                for line in answer.timed { said.push(line.split(" ")[1].clone()) }
-            }
+            for line in build_every_set(index, plan)?.timed { said.push(line.split(" ")[1].clone()) }
             let wanted: Vec<str> = []
-            for token in ["default", "ss03"] {
-                for step in ["enumerate", "fold.prefixes", "fold.exchange", "fold.partition", "fold.windows", "fold"] { wanted.push("$step[$token]") }
-            }
-            for step in ["enumerate", "fold.prefixes", "fold.held", "fold.partition", "fold.windows", "fold"] { wanted.push("$step[$EVERY_SET]") }
+            for step in ["enumerate", "fold.prefixes", "fold.held", "resettle", "fold.partition", "fold.windows", "fold"] { wanted.push("$step[$EVERY_SET]") }
             assert said == wanted
         }
     }
@@ -148,16 +151,8 @@ test "a timed build has a line for each step of each table, in the order of the 
 test "a letter named as a table writes a slot that a rule does not read is refused" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let index = index_of_dump(busy_dump().replace("\"qsTea\"", "\"-\""))
-        for every in [false, true] { assert build_refusal(index, ["default"], every, plain_plan("no-such-directory"), 1) == "a letter is named -, which a table writes for a slot that its rule does not read" }
-    }
-}
-
-test "more configurations than a build compares are refused before anything is settled" {
-    provide { std.sys.Host, std.tasks.PoolTasks } {
-        let index = index_of_dump(busy_dump())
-        let tokens: Vec<str> = []
-        for _ in 0..=MAX_CONFIGS { tokens.push("default") }
-        assert build_refusal(index, tokens, false, plain_plan("no-such-directory"), 1) == "--configs= names 65 configurations, and the kernel can compare the tables of at most 64"
+        let said = "a letter is named -, which a table writes for a slot that its rule does not read"
+        assert every_set_refusal(index, plain_plan("no-such-directory")) == said && alone_refusal(index, ["default"], plain_plan("no-such-directory")) == said
     }
 }
 
@@ -167,43 +162,33 @@ test "a failure of the table for every set names the letters and the sets that a
         defer std.r#test.TempDir.close_quiet(move dir)
         // Under ss03 no two joins share a label, so only the table for every set, which also reads a text without it, fails.
         let index = index_of_dump(colliding_dump(true))
-        let said = build_refusal(index, ["ss03"], true, plain_plan(dir.path()), 1)
+        let said = every_set_refusal(index, plain_plan(dir.path()))
         assert said.starts_with("every-set: window [\"qsTea\"") && said.contains("sharing one label") && said.ends_with(" (with ss05 on)") && !said.contains("@")
-        assert build_refusal(index, ["default", "ss03"], true, plain_plan(dir.path()), 2).starts_with("default: window [")
+        assert alone_refusal(index, ["default", "ss03"], wide_plan(dir.path(), 2)).starts_with("default: window [")
     }
 }
 
-test "a table build's command line names its stamp and only tables it builds" {
-    let plain: Vec<str> = ["spec.json", "out", "--configs=default,ss03", "--inputs=x"]
+test "a table build's command line names its stamp, and an oracle build no rows to write against" {
+    let plain: Vec<str> = ["spec.json", "out", "--inputs=x"]
     assert plan_tables(plain).is_some()
-    for more in ["--previous=ss03=a:1,b:2", "--windows=default=rows", "--trace-memo-buckets=128", "--prospect-memo-buckets=8", "--threads=2", "--timings"] {
+    for more in ["--previous=a:1,b:2", "--windows=rows", "--trace-memo-buckets=128", "--prospect-memo-buckets=8", "--threads=2", "--timings", "--alone=default,ss03"] {
         let whole = plain.clone()
         whole.push(more.clone())
         assert plan_tables(whole).is_some()
     }
-    for more in ["more", "--previous=ss05=a:1", "--previous=ss03=a", "--previous=every-set=a:1", "--windows=every-set=rows", "--trace-memo-buckets=64", "--prospect-memo-buckets=12", "--candidates-memo-buckets=4", "--unknown"] {
+    for more in ["more", "--previous=a", "--previous=", "--trace-memo-buckets=64", "--prospect-memo-buckets=12", "--candidates-memo-buckets=4", "--unknown", "--configs=default", "--every-set", "--alone=ss05+ss03", "--alone=default,default", "--alone="] {
         let whole = plain.clone()
         whole.push(more.clone())
         assert plan_tables(whole).is_none()
-        if more.contains("every-set") {
-            whole.push("--every-set")
-            assert plan_tables(whole).is_some()
-        }
+    }
+    for more in ["--previous=a:1", "--windows=rows"] {
+        let whole: Vec<str> = ["spec.json", "out", "--inputs=x", "--alone=default"]
+        whole.push(more.clone())
+        assert plan_tables(whole).is_none()
     }
     for at in 0..plain.len() {
         let short: Vec<str> = []
         for other in 0..plain.len() { if other != at { short.push(plain[other].clone()) } }
         assert plan_tables(short).is_none()
-    }
-    assert plan_tables(["spec.json", "out", "--configs=ss05+ss03", "--inputs=x"]).is_none()
-}
-
-test "a configuration that fails leaves no table for every set" {
-    provide { std.sys.Host, std.tasks.PoolTasks } {
-        let dir = std.r#test.TempDir.with_prefix("ams-stopped")?
-        defer std.r#test.TempDir.close_quiet(move dir)
-        block_table(dir.path(), "default")?
-        assert build_refusal(index_of_dump(busy_dump()), ["default"], true, plain_plan(dir.path()), 1).starts_with("default: ")
-        assert !std.sys.Fs.exists("${dir.path()}/settlement-every-set.tsv")?
     }
 }

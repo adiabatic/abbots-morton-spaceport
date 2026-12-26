@@ -254,11 +254,10 @@ def test_a_stop_signal_inside_the_lands_section_waits_for_its_end(started, tmp_p
 def _take_request(build: Path, home: Path) -> bytes:
     return json.dumps(
         {
-            "format": "ams-snapshot-take-request/1",
+            "format": "ams-snapshot-take-request/2",
             "tables": str(build),
             "home": str(home),
             "spec": str(build / "spec.json"),
-            "configs": list(snapshot.TAKEN_CONFIGS),
             "source": "build",
             "python": "3.15.2",
         }
@@ -287,8 +286,8 @@ def _lock_of(staging: Path) -> Path:
 
 
 def _held_take(started, build: Path, home: Path) -> tuple[Any, Path]:
-    """A take under a lifeline, held midway, with a configuration staged, by a head file that is a FIFO no one writes; and its staging directory."""
-    head = table_module.windows_head_file(build, "ss03")
+    """A take under a lifeline, held midway, by a head file that is a FIFO no one writes; and its staging directory."""
+    head = table_module.windows_head_file(build)
     if not head.is_fifo():
         head.unlink()
         os.mkfifo(head)
@@ -298,11 +297,9 @@ def _held_take(started, build: Path, home: Path) -> tuple[Any, Path]:
     process = _start(started, "snapshot-take", request, "--lifeline=/dev/stdin")
 
     def staged() -> list[Path]:
-        return [
-            path for path in _stagings(home) - others if (path / "certificates-default.ndjson.gz").exists()
-        ]
+        return sorted(_stagings(home) - others)
 
-    _until(lambda: staged() or process.poll() is not None, "the staged configuration")
+    _until(lambda: staged() or process.poll() is not None, "the staging directory")
     assert process.poll() is None, process.communicate()[1]
     return process, staged()[0]
 
@@ -433,19 +430,19 @@ def _drop_line(path: Path) -> None:
 
 
 REFUSED_BUILDS: dict[str, Callable[[Path], None]] = {
-    "head": lambda build: (build / "windows-ss04.tsv.gz.head").unlink(),
-    "head-file": lambda build: (build / "windows-ss04.head.json.gz").unlink(),
-    "base-part": lambda build: next(build.glob("windows-ss07.tsv.gz.*.base")).unlink(),
-    "settlement": lambda build: (build / "settlement-ss07.tsv").unlink(),
-    "joins": lambda build: (build / "joins-ss07.tsv").unlink(),
+    "head": lambda build: table_module.windows_head_path(build).unlink(),
+    "head-file": lambda build: table_module.windows_head_file(build).unlink(),
+    "base-part": lambda build: next(build.glob(f"{table_module.WINDOWS_OUTPUT}.*.base")).unlink(),
+    "settlement": lambda build: table_module.settlement_path(build).unlink(),
+    "joins": lambda build: table_module.joins_path(build).unlink(),
     "kern": lambda build: (build / "kern.tsv").unlink(),
-    "rule-short": lambda build: _drop_line(build / "settlement-ss07.tsv"),
+    "rule-short": lambda build: _drop_line(table_module.settlement_path(build)),
 }
 
 
 @pytest.mark.parametrize("missing", REFUSED_BUILDS)
 def test_a_take_of_a_build_that_lacks_a_file_or_a_rule_leaves_the_home_as_it_was(built, tmp_path, missing):
-    """The refusal names the build, and the configurations staged before it are deleted."""
+    """The refusal names the build, and what was staged before it is deleted."""
     build, home = tmp_path / "build", tmp_path / "home"
     _take(built, home)
     before = _tree(home)
@@ -493,7 +490,6 @@ def _accept_request(places: dict[str, Path], mode: str = "apply", checked: dict 
     """Write the request of an accept, or of a retake where `checked` is the build its caller checked."""
     take = {
         "spec": str(places["tables"] / "spec.json"),
-        "configs": list(snapshot.TAKEN_CONFIGS),
         "source": "build",
         "python": "3.15.2",
     }

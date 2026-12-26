@@ -1,7 +1,7 @@
 // Tests of the kern inventory's request, its command line, its stamp and its keep check.
 namespace ams_build
 
-priv const SMALL_REQUEST: str = r##"{"format":"ams-kern-inventory-request/1","inputs":"stamp","tables":[{"config":"default","head":"h","head_file":"f","joins":"j"}],"kern":{"narrowed":false,"runes":{},"kern_glyphs":{},"kern_groups":{}},"cosmetic":{},"variation_sequences":[],"namer_dots":[{"name":"periodcentered","bitmap":["#"],"y_offset":3},{"name":"periodcentered.lowered","bitmap":["#"],"y_offset":2}],"allow":[],"outputs":{"kern_tsv":null,"kern_classes":null,"glyph_facts":null,"summary":null},"answered":[],"inventory":{"pages":[{"name":"m","path":"/m"},{"name":"i","path":"/i"}],"glyph_names":"/g","target":"/out/kern-inventory.json"}}"##
+priv const SMALL_REQUEST: str = r##"{"format":"ams-kern-inventory-request/2","inputs":"stamp","table":{"head":"h","head_file":"f","joins":"j"},"configs":["default","ss03"],"kern":{"narrowed":false,"runes":{},"kern_glyphs":{},"kern_groups":{}},"cosmetic":{},"variation_sequences":[],"namer_dots":[{"name":"periodcentered","bitmap":["#"],"y_offset":3},{"name":"periodcentered.lowered","bitmap":["#"],"y_offset":2}],"allow":[],"outputs":{"kern_tsv":null,"kern_classes":null,"glyph_facts":null,"summary":null},"answered":[],"inventory":{"pages":[{"name":"m","path":"/m"},{"name":"i","path":"/i"}],"glyph_names":"/g","target":"/out/kern-inventory.json"}}"##
 
 /// The refusal of the small request with one part of its text replaced, or nothing where it reads.
 priv fn request_refusal(from: str, to: str) -> str {
@@ -12,12 +12,12 @@ priv fn request_refusal(from: str, to: str) -> str {
 
 test "a request reads the chain's fields and the inventory section" {
     let read = parse_inventory_request(SMALL_REQUEST)?
-    assert read.chain.inputs == "stamp" && read.chain.tables[0].joins == "j" && read.chain.extras.namer_dots[1].y_offset == 2
+    assert read.chain.inputs == "stamp" && read.chain.table.joins == "j" && read.chain.configs == ["default", "ss03"] && read.chain.extras.namer_dots[1].y_offset == 2
     assert read.inventory.pages == [("m", "/m"), ("i", "/i")] && read.inventory.glyph_names == "/g" && read.inventory.target == "/out/kern-inventory.json"
 }
 
 test "a request the writer never writes is refused" {
-    assert request_refusal("inventory-request/1", "inventory-request/2") == "not an ams-kern-inventory-request/1 request: its format is \"ams-kern-inventory-request/2\""
+    assert request_refusal("inventory-request/2", "inventory-request/1") == "not an ams-kern-inventory-request/2 request: its format is \"ams-kern-inventory-request/1\""
     assert request_refusal("\"inputs\":\"stamp\"", "\"inputs\":\"stamp\",\"inputs\":\"x\"").contains("an object holds \"inputs\" twice at line 1 column ")
     assert request_refusal("\"allow\"", "\"emit\":null,\"allow\"") == "the request holds `emit`, the glyph chain's emission, which the kern inventory does not run"
     assert request_refusal("\"allow\"", "\"compile\":null,\"allow\"").starts_with("the request holds `compile`, the glyph chain's compile")
@@ -29,6 +29,9 @@ test "a request the writer never writes is refused" {
     assert request_refusal("\"y_offset\":3", "\"y_offset\":1E2") == "namer_dots[0].y_offset is 1e+2, not an integer within 64 bits"
     assert request_refusal("\"y_offset\":3", "\"y_offset\":-0").is_empty()
     assert request_refusal("\"runes\":{}", "\"runes\":[]") == "kern: at kern.runes: expected an object, got an array"
+    assert request_refusal("[\"default\",\"ss03\"]", "[\"default\",\"default\"]") == "configs[1] lists the configuration default a second time"
+    assert request_refusal("[\"default\",\"ss03\"]", "[\"every-set\"]") == "configs[0] is every-set, which is the table and no configuration"
+    assert request_refusal("\"head_file\":\"f\",", "").starts_with("table holds the fields [")
 }
 
 /// The usage mistake of a command line, or nothing where it is whole.
@@ -85,7 +88,7 @@ test "a key held twice is refused as the glyph chain refuses it" {
     for doubled in [("\"inputs\":\"stamp\"", "\"inputs\":\"stamp\",\"inputs\":\"x\""), ("\"narrowed\":false", "\"narrowed\":false,\"narrowed\":true"), ("\"y_offset\":3", "\"y_offset\":3,\"y_offset\":3")] {
         let own = request_refusal(doubled.0, doubled.1)
         let .Ok(section) = try SMALL_REQUEST.find(",\"inventory\":") else { assert false }
-        let chain = "${SMALL_REQUEST[..section]}}".replace("ams-kern-inventory-request/1", "ams-glyph-chain-request/1")
+        let chain = "${SMALL_REQUEST[..section]}}".replace("ams-kern-inventory-request/2", "ams-glyph-chain-request/2")
         let read = try parse_chain_ask(chain.replace(doubled.0, doubled.1))
         let .Err(error) = read else { assert false }
         assert own.contains(" twice at line 1 column ")

@@ -97,11 +97,25 @@ pub fn Chains.every_chain(c: Chains, row: u32) -> Vec<Vec<u32>> {
     out
 }
 
+/// [`Chains.reached_under`] for rows taken in ascending order: `cursors` holds each layer's stretch of the row before, all zero before the first row.
+pub fn Chains.reached_under_next(c: Chains, mut cursors: Vec<u64>, row: u32) -> u32 {
+    if c.under.is_empty() { return 0xFFFF_FFFF }
+    while cursors.len() <= c.later.len() { cursors.push(0) }
+    cursors[0] = c.stretch_from(cursors[0], row)
+    let bits = c.under[cursors[0]]
+    for layer in 0..c.later.len() {
+        let held: view Chains = c.later[layer]
+        cursors[layer + 1] = held.stretch_from(cursors[layer + 1], row)
+        bits |= held.under[cursors[layer + 1]]
+    }
+    bits
+}
+
 priv fn Chains.layer_under(c: Chains, layer: u64, row: u32) -> u32 {
     if layer == 0 { c.under[c.stretch(row)] } else { c.later[layer - 1].under[c.later[layer - 1].stretch(row)] }
 }
 
-priv fn lowest_bit(bits: u32) -> u32 {
+pub fn lowest_bit(bits: u32) -> u32 {
     let bit: u32 = 0
     while ((bits >> bit) & 1) == 0 { bit += 1 }
     bit

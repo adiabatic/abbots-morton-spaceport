@@ -35,6 +35,8 @@ Declare the set in `glyph_data/script.yaml`, then gate the joins it adds with an
 - A gated record of a letter that the set does not change needs a `right: family:` that names only letters the set does change, and a gated `prefer:` there has to be about the letter's `exit:` alone. The build refuses any other and says what to write.
 - The build also reads windows that no text holds, where one letter stands with a set on beside another with it off. Where records conflict only there, or leave a letter no way to join or to stand there, the build leaves the window out and counts it. It stops on either wherever the letters agree on every set. That includes a window whose settled letter on the left is one only another set makes. No text holds it, and the message says so; a gated `resolve:` or `prefer:` can lead to one. Settle it as any other conflict, with a `resolve:` without `feature:` or a narrower `when:`.
 
+Since the table is settled over those letters of their own, two checks hold it to the rune files. The kernel settles every row a text reaches again, over the rune files as written, and stops the build at a row that comes out different (`engine/kernel-blood/resettle.blood`). Each row is settled twice: under a combination of the sets that reaches it with the fewest sets on, and under the one that reaches it and differs from that one in the most sets. The build then proves, apart from the kernel, that each window a text reaches under each combination of the sets has a row that the table's rules answer as the row says, and that the combinations each row, rule and join records are the ones whose texts reach it (`check_set_table` in `engine/build-blood/set_table.blood`).
+
 ## Testing
 
 The artifact cycle plans the gates a change needs (`make artifact-cycle ARGS=--dry-run` prints the plan), and a green pass names those outside the cycle that the change still owes. In short: `make test` checks the published fonts, the `data-expect` pins on the site pages among them (`doc/data-expect.md`); `make test-engine` checks the pipeline under `engine/`; and `uv run python -m engine.pipeline.run_build` rebuilds Senior's tables and font after a rune or pipeline edit.
@@ -44,6 +46,10 @@ Open `site/index.html` (through `make serve`) to test the fonts interactively.
 ## Reviewing an edit
 
 `make review-cycle` rebuilds what an edit touches, runs the gates, and serves the review app on `http://localhost:7294/`, whose Queue shows what the edit changed against the accepted build; `make review-accept ARGS=--apply` accepts the changes once each has a verdict. The module docstring of `engine/tools/artifact_cycle.py` is the runbook, and `make artifact-cycle` is the same verification without the server, for commit time.
+
+The Queue shows a change through the texts the corpus build tries around each changed letter, and the accept's sweep adds the witnesses it finds for the changes those texts miss. A consequence that appears only past the texts it tries around a changed letter is seen only where a changed rule's certificate holds it.
+
+The accepted snapshot is read only in the format `SNAPSHOT_FORMAT` in `engine/review/snapshot.py` names. Where the pointer, `engine/review-snapshot.json`, names a snapshot of an older format, no build remakes it, and `make review-snapshot-remake` refuses: build the tree as it stands and take a new snapshot in its place with `make review-accept ARGS='--apply --retake'`, which prints the span it accepts unreviewed.
 
 ## Cutting a release
 

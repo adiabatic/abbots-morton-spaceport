@@ -3,11 +3,11 @@
   "font": "target/test-scratch/readback/undispatched-settle-on-a-ligature/font.otf",
   "checked": {
     "gsub_budget": {
-      "gsub_bytes": 892,
+      "gsub_bytes": 998,
       "lookups": 12,
       "subtables": 15,
       "lookuplist_offset_headroom": 65419,
-      "subtable_offset_headroom": 65239,
+      "subtable_offset_headroom": 65203,
       "tightest_lookup_index": 9,
       "floor": 16384,
       "largest_group_rule_bytes": 0,
@@ -18,7 +18,7 @@
     "gsub_features": 5,
     "gsub_lookups_flag_checked": 12,
     "boundary_glyphs": {
-      "substituted_positions": 65,
+      "substituted_positions": 115,
       "uni200C": {
         "advance": 0,
         "inked": false
@@ -32,7 +32,7 @@
     "isolation": {
       "cmap_letters": 2,
       "copies": 2,
-      "positions_checked": 62
+      "positions_checked": 112
     },
     "marker_substitutions": 7,
     "plain_ligatures": 0,
@@ -72,7 +72,7 @@
     "lookup order: qs_zwnj is lookup 5 but qs_settle is lookup 1, so the stages do not run in definition order",
     "formation plain: the lookup holds no ligature substitutions",
     "settle: the lookup does not decompile \u2014 it holds a LigatureSubst subtable, where settlement's rules are chained-context",
-    "settle: 0 plan rules confirmed in the font, expected the plan's 28"
+    "settle: 0 plan rules confirmed in the font, expected the plan's 60"
   ],
   "divergence_count": 5
 }

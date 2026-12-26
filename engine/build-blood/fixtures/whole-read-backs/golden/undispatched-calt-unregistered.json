@@ -3,18 +3,18 @@
   "font": "target/test-scratch/readback/undispatched-calt-unregistered/font.otf",
   "checked": {
     "gsub_budget": {
-      "gsub_bytes": 890,
+      "gsub_bytes": 996,
       "lookups": 12,
       "subtables": 15,
       "lookuplist_offset_headroom": 65419,
-      "subtable_offset_headroom": 65239,
+      "subtable_offset_headroom": 65203,
       "tightest_lookup_index": 9,
       "floor": 16384
     },
     "gsub_features": 5,
     "gsub_lookups_flag_checked": 12,
     "boundary_glyphs": {
-      "substituted_positions": 65,
+      "substituted_positions": 115,
       "uni200C": {
         "advance": 0,
         "inked": false

@@ -1,8 +1,9 @@
 // The fields of the glyph chain's request that other commands' requests hold as well. `glyph_chain_exec.request_document` writes them. The chain's own `emit` and `compile` are read by the chain.
 //
 // - `format`: the format of the request that holds the fields.
-// - `inputs`: the stamp that every configuration's windows head must carry.
-// - `tables`: `{"config", "head", "head_file", "joins"}` for each configuration in the build's order, each once: its name, and the paths of its windows head, its head file and its join table.
+// - `inputs`: the stamp that the table's windows head must carry.
+// - `table`: `{"head", "head_file", "joins"}`, the paths of the windows head, the head file and the join table of the table `every-set`.
+// - `configs`: the reported configurations, which kern.tsv's `configs` column and the kern inventory name: each a configuration token, `default` or the names of some of the table's sets joined with `+`, each once.
 // - `kern`: the kern records, as the `kern` of a kern request (`kern_input.blood` of `ams_kernel`).
 // - `cosmetic`: each modeled rune's `cosmetic:` records, `{rune: [{"feature", "stance", "bitmap", "y_offset"}, …]}`. A rune with none is left out.
 // - `variation_sequences`: the registry's variation sequences, each `{"selector": <code point>, "fonts": [<font>, …], "runes": {rune: stance}}`, a selector once.
@@ -14,14 +15,14 @@
 // The spec dump leaves out what `kern`, `cosmetic` and `variation_sequences` hold (`model.KERNEL_FIELD`), and `namer_dots` and `allow` come from YAML files beside the spec, so the request carries all five.
 namespace ams_build
 
-pub const CHAIN_REQUEST_FORMAT: str = "ams-glyph-chain-request/1"
+pub const CHAIN_REQUEST_FORMAT: str = "ams-glyph-chain-request/2"
 /// The namer dot's two glyphs, in the order the request lists them.
 pub const NAMER_DOTS: [str; 2] = ["periodcentered", "periodcentered.lowered"]
 /// The files whose text the chain's answer can carry, in the order `answered` lists them.
 pub const ANSWERABLE: [str; 3] = ["kern_tsv", "kern_classes", "glyph_facts"]
 
-priv const CHAIN_FIELDS: [str; 10] = ["format", "inputs", "tables", "kern", "cosmetic", "variation_sequences", "namer_dots", "allow", "outputs", "answered"]
-priv const CHAIN_TABLE_FIELDS: [str; 4] = ["config", "head", "head_file", "joins"]
+priv const CHAIN_FIELDS: [str; 11] = ["format", "inputs", "table", "configs", "kern", "cosmetic", "variation_sequences", "namer_dots", "allow", "outputs", "answered"]
+priv const CHAIN_TABLE_FIELDS: [str; 3] = ["head", "head_file", "joins"]
 priv const COSMETIC_FIELDS: [str; 4] = ["feature", "stance", "bitmap", "y_offset"]
 priv const SELECTOR_FIELDS: [str; 3] = ["selector", "fonts", "runes"]
 priv const DOT_FIELDS: [str; 3] = ["name", "bitmap", "y_offset"]
@@ -106,9 +107,11 @@ pub fn ChainOutputs.named(outputs: ChainOutputs) -> Vec<(str, Option<str>)> {
 }
 
 pub struct ChainRequest {
-    /// The stamp every windows head carries.
+    /// The stamp the windows head carries.
     pub inputs: str,
-    pub tables: Vec<TablePaths>,
+    pub table: TablePaths,
+    /// The reported configurations, in the request's order.
+    pub configs: Vec<str>,
     /// The kern records, as a kern request with no cell, table or copy.
     pub kern: ams_kernel.KernRequest,
     pub extras: RequestExtras,
@@ -131,7 +134,8 @@ pub fn read_chain_request(doc: ams_kernel.Json, top: u32, others: [str], without
     }
     check_field_names(move held, "the request", fields)?
     let inputs = request_name(doc, request_field(doc, top, "inputs"), "inputs")?
-    let tables = read_table_paths(doc, request_field(doc, top, "tables"))?
+    let table = read_table_paths(doc, request_field(doc, top, "table"), "table")?
+    let configs = read_configs(doc, request_field(doc, top, "configs"))?
     let kern = ams_kernel.parse_kern_payload(doc, top) catch { ams_kernel.IngestError { message } => fail build_failure("kern: $message") }
     let cosmetic = read_cosmetic(doc, request_field(doc, top, "cosmetic"))?
     let variation_sequences = read_selectors(doc, request_field(doc, top, "variation_sequences"))?
@@ -142,24 +146,27 @@ pub fn read_chain_request(doc: ams_kernel.Json, top: u32, others: [str], without
     }
     let outputs = read_chain_outputs(doc, request_field(doc, top, "outputs"))?
     let answered = read_answered(doc, request_field(doc, top, "answered"), outputs)?
-    ChainRequest { inputs, tables, kern, extras: RequestExtras { cosmetic, variation_sequences, namer_dots }, allow, outputs, answered }
+    ChainRequest { inputs, table, configs, kern, extras: RequestExtras { cosmetic, variation_sequences, namer_dots }, allow, outputs, answered }
 }
 
-priv fn read_table_paths(doc: ams_kernel.Json, node: u32) -> Vec<TablePaths> fails { BuildError } {
-    check_items(doc, node, "tables")?
-    let out: Vec<TablePaths> = []
-    for at in 0..doc.len(node) {
-        let what = "tables[$at]"
-        let entry = doc.item(node, at)
-        check_fields(doc, entry, what, CHAIN_TABLE_FIELDS)?
-        let config = request_name(doc, request_field(doc, entry, "config"), "$what.config")?
-        let head = request_name(doc, request_field(doc, entry, "head"), "$what.head")?
-        let head_file = request_name(doc, request_field(doc, entry, "head_file"), "$what.head_file")?
-        let joins = request_name(doc, request_field(doc, entry, "joins"), "$what.joins")?
-        for held in out { if held.config == config { fail build_failure("$what lists the configuration $config a second time") } }
-        out.push(TablePaths { config, head, head_file, joins })
+/// Reads the paths of the table's three files, the value named `what`.
+pub fn read_table_paths(doc: ams_kernel.Json, node: u32, what: str) -> TablePaths fails { BuildError } {
+    check_fields(doc, node, what, CHAIN_TABLE_FIELDS)?
+    let head = request_name(doc, request_field(doc, node, "head"), "$what.head")?
+    let head_file = request_name(doc, request_field(doc, node, "head_file"), "$what.head_file")?
+    let joins = request_name(doc, request_field(doc, node, "joins"), "$what.joins")?
+    TablePaths { head, head_file, joins }
+}
+
+priv fn read_configs(doc: ams_kernel.Json, node: u32) -> Vec<str> fails { BuildError } {
+    let configs = request_texts(doc, node, "configs")?
+    if configs.is_empty() { fail build_failure("configs names no configuration, where the Manual's words and the first typing of every rune pair settle under the first one it names") }
+    for at in 0..configs.len() {
+        if configs[at] == ams_kernel.EVERY_SET { fail build_failure("configs[$at] is ${ams_kernel.EVERY_SET}, which is the table and no configuration") }
+        if ams_kernel.config_requests([configs[at].clone()]).is_none() { fail build_failure("configs[$at] is ${ams_kernel.debug_str(configs[at])}, which is no configuration token in --configs= form") }
+        for earlier in 0..at { if configs[earlier] == configs[at] { fail build_failure("configs[$at] lists the configuration ${configs[at]} a second time") } }
     }
-    out
+    configs
 }
 
 priv fn read_cosmetic(doc: ams_kernel.Json, node: u32) -> Vec<(str, Vec<RequestCosmetic>)> fails { BuildError } {

@@ -1,10 +1,13 @@
-// The tables a build leaves on disk, as text: each configuration's ordered settlement rules and its join rows, a comment line naming the configuration, a line of column names, and one tab-separated line a row. The checks read the rules back from here, so what they hold to the engine is what the font is made from.
+// The tables a build leaves on disk, as text: a table's ordered settlement rules and its join rows, a comment line naming the table, a line of column names, and one tab-separated line a row. The checks read the rules back from here, so what they hold to the engine is what the font is made from.
 namespace ams_kernel
 
 priv const SETTLEMENT_COMMENT: str = "# settlement table, config "
 priv const SETTLEMENT_COLUMNS: str = "input\tbacktrack\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome\tjoint\tprovenance"
 priv const JOIN_COMMENT: str = "# join table, config "
-priv const JOIN_COLUMNS: str = "left\tright\tjunction\textension"
+priv const JOIN_SETS: str = ", sets "
+priv const JOIN_COLUMNS: str = "left\tright\tjunction\textension\tunder"
+/// The most sets a join table's combinations can be numbered by, since a row's mask holds a bit for each.
+priv const MOST_JOIN_SETS: u64 = 5
 
 /// Appends one slot of a rule: its labels in order between spaces, or `-` for no constraint.
 fn push_slot_text(mut out: str, labels: LabelPool, slot: RuleSlot) {
@@ -45,7 +48,7 @@ pub fn push_rule_line(mut out: str, labels: LabelPool, rule: Rule) {
     push_provenance_text(mut out, rule.provenance)
 }
 
-/// One configuration's settlement table as its file holds it.
+/// A settlement table as its file holds it.
 pub fn settlement_tsv(config: str, table: RuleTable) -> str {
     let out = "$SETTLEMENT_COMMENT$config\n$SETTLEMENT_COLUMNS\n"
     for rule in table.rules {
@@ -55,11 +58,34 @@ pub fn settlement_tsv(config: str, table: RuleTable) -> str {
     out
 }
 
-/// One configuration's join table as its file holds it.
+/// A join table as its file holds it: the comment names the table and its sets in bit order, and each row ends with its combinations in lowercase hex.
 pub fn join_tsv(joins: JoinTable) -> str {
-    let out = "$JOIN_COMMENT${joins.config}\n$JOIN_COLUMNS\n"
-    for row in joins.rows { out.push("${row.left}\t${row.right}\t${row.junction}\t${row.extension}\n") }
+    let out = "$JOIN_COMMENT${joins.config}$JOIN_SETS${std.text.join(joins.sets, ",")}\n$JOIN_COLUMNS\n"
+    for row in joins.rows {
+        out.push("${row.left}\t${row.right}\t${row.junction}\t${row.extension}\t")
+        push_mask(mut out, row.under)
+        out.push("\n")
+    }
     out
+}
+
+/// A mask in lowercase hex, without leading zeros.
+pub fn push_mask(mut out: str, mask: u32) {
+    let width: u32 = 1
+    while width < 8 && (mask >> (4 * width)) != 0 { width += 1 }
+    push_hex(mut out, mask, width)
+}
+
+/// The mask a join row's last field spells, or None for anything [`push_mask`] does not write, zero among it.
+priv fn read_mask(text: str) -> Option<u32> {
+    if text.is_empty() || text.len() > 8 || text.byte(0) == '0' { return .None }
+    let mask: u32 = 0
+    for at in 0..text.len() {
+        let b = text.byte(at)
+        let digit: u32 = if b >= '0' && b <= '9' { (b - '0').to_u32() } else if b >= 'a' && b <= 'f' { (b - 'a').to_u32() + 10 } else { return .None }
+        mask = (mask << 4) | digit
+    }
+    .Some(mask)
 }
 
 /// A place in a text read a line at a time. A line ends at its newline, and a carriage return before that is not part of it.
@@ -166,24 +192,40 @@ pub fn read_settlement_tsv(text: str) -> RuleTable fails { RunError } {
     RuleTable { labels, rules }
 }
 
-/// The rows of a join table's text, in order, with the configuration it names.
+/// The rows of a join table's text, in order, with the table and the sets it names.
 pub fn read_join_tsv(text: str) -> JoinTable fails { RunError } {
     let lines = LineReader { at: 0 }
-    let config = read_head(mut lines, text, JOIN_COMMENT, JOIN_COLUMNS, "join")?
+    let named = read_head(mut lines, text, JOIN_COMMENT, JOIN_COLUMNS, "join")?
+    let .Some(cut) = (try named.find(JOIN_SETS)).ok() else { fail failed("not a join table: the first line names no sets") }
+    let config = named[..cut].clone()
+    let listed = named[cut + JOIN_SETS.len()..].clone()
+    let sets: Vec<str> = []
+    if !listed.is_empty() { for name in listed.split(",") { sets.push(name.clone()) } }
+    for at in 0..sets.len() {
+        let twice = false
+        for before in 0..at { twice = twice || sets[before] == sets[at] }
+        if sets[at].is_empty() || twice { fail failed("not a join table: the first line names the sets ${debug_str(listed)}, each of which must be named once") }
+    }
+    if sets.len() > MOST_JOIN_SETS { fail failed("the first line names ${sets.len()} sets, and a row's combinations hold at most $MOST_JOIN_SETS") }
+    let combinations: u64 = 1u64 << sets.len()
     let rows: Vec<JoinRow> = []
     let fields: Vec<(u64, u64)> = []
     let number: u64 = 2
     while lines.next(text) is .Some(line) {
         number += 1
         split_fields(text, line.0, line.1, mut fields)
-        if fields.len() != 4 { fail failed("line $number has ${fields.len()} tab-separated fields, expected 4") }
+        if fields.len() != 5 { fail failed("line $number has ${fields.len()} tab-separated fields, expected 5") }
         let pixels = text[fields[3].0..fields[3].1]
         let .Some(extension) = parse_integer(pixels) else { fail failed("line $number has the extension ${debug_str(pixels)}, which is not an integer") }
+        let spelled = text[fields[4].0..fields[4].1]
+        let mask = read_mask(spelled)
+        let fits = if mask is .Some(bits) { combinations >= 32 || (bits.to_u64() >> combinations) == 0 } else { false }
+        if !fits { fail failed("line $number has the combinations ${debug_str(spelled)}, which is not a nonzero mask in lowercase hex of the $combinations combinations of the sets") }
         rows.push(JoinRow {
-            left: text[fields[0].0..fields[0].1].clone(), right: text[fields[1].0..fields[1].1].clone(), junction: text[fields[2].0..fields[2].1].clone(), extension,
+            left: text[fields[0].0..fields[0].1].clone(), right: text[fields[1].0..fields[1].1].clone(), junction: text[fields[2].0..fields[2].1].clone(), extension, under: mask ?? 0,
         })
     }
-    JoinTable { config, rows }
+    JoinTable { config, sets, rows }
 }
 
 /// The rules of the settlement table at a path. When `wanted` is a SHA-256 in lowercase hex, a file whose bytes have another is refused before it is read.
@@ -294,15 +336,26 @@ test "a settlement table the writer could not have written is refused" {
 }
 
 test "a join table reads back into the rows that wrote it, and a malformed one is refused" {
-    let text = "$JOIN_COMMENT$DEFAULT_CONFIG\n$JOIN_COLUMNS\nqsPea.half\tqsTea.half\tbaseline\t-2\n#EDGE\tqsPea.half\tbreak\t0\n"
+    let text = "$JOIN_COMMENT$EVERY_SET${JOIN_SETS}ss03,ss05\n$JOIN_COLUMNS\nqsPea.half\tqsTea.half\tbaseline\t-2\tf\n#EDGE\tqsPea.half\tbreak\t0\t5\n"
     let joins = read_join_tsv(text)?
-    assert joins.rows.len() == 2 && joins.rows[0].extension == -2
+    assert joins.config == EVERY_SET && joins.sets == ["ss03", "ss05"] && joins.rows.len() == 2 && joins.rows[0].extension == -2 && joins.rows[0].under == 15 && joins.rows[1].under == 5
     assert join_tsv(joins) == text
+    let bare = "$JOIN_COMMENT$DEFAULT_CONFIG$JOIN_SETS\n$JOIN_COLUMNS\na\tb\tbreak\t0\t1\n"
+    assert read_join_tsv(bare)?.sets.is_empty() && join_tsv(read_join_tsv(bare)?) == bare
+    assert join_tsv(JoinTable { config: "t", sets: [], rows: [JoinRow { left: "a", right: "b", junction: "break", extension: 0, under: 0x1a2b }] }).ends_with("\t1a2b\n")
+    let head = "$JOIN_COMMENT$EVERY_SET${JOIN_SETS}ss03,ss05\n$JOIN_COLUMNS\n"
     let cases: Vec<(str, str)> = [
         ("x\n", "not a join table: no config comment on the first line"), ("$JOIN_COMMENT\nx\n", "not a join table: the second line is not the column line"),
-        ("$text\n", "line 5 has 1 tab-separated fields, expected 4"), ("$text${"a\tb\tc\t1.5\n"}", "line 5 has the extension \"1.5\", which is not an integer"),
+        ("$JOIN_COMMENT$EVERY_SET\n$JOIN_COLUMNS\n", "not a join table: the first line names no sets"),
+        ("$JOIN_COMMENT$EVERY_SET${JOIN_SETS}ss03,ss03\n$JOIN_COLUMNS\n", "not a join table: the first line names the sets \"ss03,ss03\", each of which must be named once"),
+        ("$JOIN_COMMENT$EVERY_SET${JOIN_SETS}a,b,c,d,e,f\n$JOIN_COLUMNS\n", "the first line names 6 sets, and a row's combinations hold at most 5"),
+        ("$text\n", "line 5 has 1 tab-separated fields, expected 5"), ("${head}a\tb\tc\t1\n", "line 3 has 4 tab-separated fields, expected 5"),
+        ("${head}a\tb\tc\t1.5\t1\n", "line 3 has the extension \"1.5\", which is not an integer"),
     ]
     for case in cases { assert refusal_of(try read_join_tsv(case.0)) == case.1 }
+    for mask in ["0", "01", "F", "0x1", "10", "", "123456789"] {
+        assert refusal_of(try read_join_tsv("${head}a\tb\tc\t1\t$mask\n")) == "line 3 has the combinations ${debug_str(mask)}, which is not a nonzero mask in lowercase hex of the 4 combinations of the sets"
+    }
 }
 
 test "the hash of known texts is what the standard says" {

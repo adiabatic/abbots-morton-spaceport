@@ -24,7 +24,7 @@ pub fn configs_text(more: str) -> str {
 /// A deep request over all of these.
 priv fn deep_text(texts: str, more: str) -> str {
     let configs = configs_text(more)
-    "{\"format\": \"ams-sweep-run-request/2\", \"driver\": \"deep\", \"spec\": \"spec.json\", \"facts\": \"facts.json\", \"font\": \"/b/Senior-Regular.otf\", \"summary\": \"/b/summary.json\", \"jobs\": 4, \"memo_windows\": 7, \"report_seconds\": 1200.0, \"relink_lock\": \"/r/relink.lock\", \"unit_program\": null, \"configs\": $configs, \"overlay_max_length\": 2, \"cosmetic_max_length\": 3, \"combined_max_length\": 5, \"texts\": $texts}"
+    "{\"format\": \"ams-sweep-run-request/3\", \"driver\": \"deep\", \"spec\": \"spec.json\", \"facts\": \"facts.json\", \"font\": \"/b/Senior-Regular.otf\", \"summary\": \"/b/summary.json\", \"jobs\": 4, \"memo_windows\": 7, \"report_seconds\": 1200.0, \"relink_lock\": \"/r/relink.lock\", \"unit_program\": null, \"configs\": $configs, \"overlay_max_length\": 2, \"cosmetic_max_length\": 3, \"combined_max_length\": 5, \"texts\": $texts}"
 }
 
 /// An exhaustive mode. `triggers` are the entries of its object.
@@ -180,7 +180,7 @@ test "a request out of shape is refused with what is wrong" {
     let good = deep_text(exhaustive_text(3, ""), "")
     assert refusal(good) == "taken"
     let cases: Vec<(str, str, str)> = [
-        ("ams-sweep-run-request/2", "ams-sweep-run-request/1", "the request is not an ams-sweep-run-request/2 request"),
+        ("ams-sweep-run-request/3", "ams-sweep-run-request/2", "the request is not an ams-sweep-run-request/3 request"),
         ("\"jobs\": 4", "\"jobs\": 0", "jobs is not a count of at least one"),
         ("\"jobs\": 4", "\"jobs\": 4, \"extra\": 1", "the request holds the field \"extra\", which it does not take"),
         ("\"jobs\": 4, ", "", "the request has no \"jobs\""),
@@ -211,11 +211,10 @@ test "a conform request triggers combined configurations alone" {
     assert refusal(conform.replace("\"ss03+ss04\": [[98]", "\"ss05\": [[98]")) == "the conform driver sweeps every text of a settlement configuration, with no triggers, window ceiling or report"
 }
 
-test "a targeted request reads every set only where it says true" {
+test "a targeted request takes its build and its unit size alone" {
     let targeted = deep_text("{\"kind\": \"targeted\", \"build\": \"/b\", \"unit_texts\": 65536}", "")
-    assert parse_run_request(targeted)?.texts is .Targeted { every_set: false, unit_texts: 65536, .. }
-    assert parse_run_request(targeted.replace("65536}", "65536, \"every_set\": true}"))?.texts is .Targeted { every_set: true, .. }
-    assert refusal(targeted.replace("65536}", "65536, \"every_set\": false}")) == "texts.every_set is there and is not true"
+    assert parse_run_request(targeted)?.texts is .Targeted { unit_texts: 65536, .. }
+    assert refusal(targeted.replace("65536}", "65536, \"every_set\": true}")) == "texts holds the field \"every_set\", which it does not take"
 }
 
 test "a cosmetic or an overlay configuration refuses what its sweep does not take" {

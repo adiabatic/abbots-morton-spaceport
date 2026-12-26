@@ -1,5 +1,5 @@
 #!/bin/sh
-# A stand-in for `ams-kernel build-tables`, which the tests copy beside the files it serves: it reads every input it is given, puts each table's settlement and join tables in place and writes its window payload from those files, and answers as the kernel does. Asked for the derived spec instead, it answers with the file `derived`. A file `at.<point>` beside it is run at that point, in this shell, for a kernel that goes wrong there.
+# A stand-in for `ams-kernel build-tables`, which the tests copy beside the files it serves: it reads every input it is given, puts the table's settlement and join tables in place and writes its window payload from those files, and answers as the kernel does. Asked for the derived spec instead, it answers with the file `derived`. A file `at.<point>` beside it is run at that point, in this shell, for a kernel that goes wrong there.
 here=${0%/*}
 at() { if [ -f "$here/at.$1" ]; then . "$here/at.$1"; fi; }
 if [ "$1" = derive-spec ]; then
@@ -12,16 +12,15 @@ echo $$ >"$here/pid"
 printf '%s\n' "$@" >"$here/arguments"
 printf '%s\n' "MallocLargeCache=$MallocLargeCache" >"$here/environment"
 out=$3
+table=every-set
 at start
 cat "$2" >"$here/spec.seen"
 rm -f "$here"/previous.*
 for argument; do
     case $argument in
     --previous=*)
-        rest=${argument#--previous=}
-        config=${rest%%=*}
-        for part in $(echo "${rest#*=}" | tr , ' '); do
-            cat "${part%:*}" >>"$here/previous.$config"
+        for part in $(echo "${argument#--previous=}" | tr , ' '); do
+            cat "${part%:*}" >>"$here/previous.$table"
         done
         ;;
     esac
@@ -30,18 +29,16 @@ at payloads
 for argument; do
     case $argument in
     --windows=*)
-        rest=${argument#--windows=}
-        config=${rest%%=*}
-        payload=$here/$config.base
-        if [ -f "$here/previous.$config" ]; then payload=$here/$config.segment; fi
-        cp "$here/$config.settlement" "$out/settlement-$config.tsv.partial"
-        mv -f "$out/settlement-$config.tsv.partial" "$out/settlement-$config.tsv"
-        cp "$here/$config.joins" "$out/joins-$config.tsv.partial"
-        mv -f "$out/joins-$config.tsv.partial" "$out/joins-$config.tsv"
-        cat "$payload" >"${rest#*=}"
+        payload=$here/$table.base
+        if [ -f "$here/previous.$table" ]; then payload=$here/$table.segment; fi
+        cp "$here/$table.settlement" "$out/settlement-$table.tsv.partial"
+        mv -f "$out/settlement-$table.tsv.partial" "$out/settlement-$table.tsv"
+        cp "$here/$table.joins" "$out/joins-$table.tsv.partial"
+        mv -f "$out/joins-$table.tsv.partial" "$out/joins-$table.tsv"
+        cat "$payload" >"${argument#--windows=}"
         bytes=$(($(wc -c <"$payload")))
-        read -r digest <"$here/$config.digest"
-        printf '{"config":"%s","digest":"%s","windows_bytes":%s}\n' "$config" "$digest" "$bytes" >>"$here/answer.new"
+        read -r digest <"$here/$table.digest"
+        printf '{"digest":"%s","windows_bytes":%s}\n' "$digest" "$bytes" >>"$here/answer.new"
         ;;
     esac
 done

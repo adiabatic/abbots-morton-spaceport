@@ -1,4 +1,4 @@
-// The defect gates: what is wrong with the tables and the settled cells' glyphs, found before a font is compiled from them.
+// The defect gates: what is wrong with the table and the settled cells' glyphs, found before a font is compiled from them.
 //
 // A finding has a code, a signature and a message. The reviewed allow-list blesses a finding by its signature. A finding that is not blessed is an error, or a flag that is only reported. A signature names how large its fault is wherever an edit to a drawing can make the same fault larger or smaller, so that a bless covers the size that was reviewed and no other. In the signatures below `<n>` is a count and `<±n>` a number with its sign.
 //
@@ -7,7 +7,7 @@
 // - `E-DANGLE`: a side that a cell declines, whose row has ink that reaches toward the missing neighbor ([`reaching_ink`]). A declined side keeps its base drawing's ink unless an `unjoined:` binding redraws it, and `unjoined: safe` says that the ink is part of a stroke. `dangle:<glyph>:exit:<height>:reach<n>`, with the pixels that reach out, and `:apart<n>` after it where they stand clear of the rest of the letter ([`reach_apart`]).
 // - `E-ANCHOR`: an anchor off its convention, which is the leftmost ink of its row for an entry and one past the rightmost for an exit. A join puts one anchor on the other, so an anchor that is not at the edge of its ink opens a gap or an overlap at every join through it. An exit's ink is read at the record's `exit_ink_y` where it has one. `anchor:<glyph>:<entry|exit>:off<±n>`, the anchor's x less its place, or `:no-ink` for a row with none. The entries that are not selectable are in no settled cell, but their anchors reach the font, so they are checked on their stances' own drawings: `anchor:<rune>.<stance>.en-<height>:coverage-only:` with the same ending.
 // - `E-ADJUSTMENT`: a glyph that does not draw what the adjustments in its name say. Its ink and its anchor can fall short together, so the join still closes and no other gate sees it. The cell is drawn without its `ext`, `con` and `trim` tokens, those are applied to that drawing's pixels in the cell's order, since over a narrow stroke another order leaves other ink, and the result must be the glyph. `adjustment:<glyph>:<token>`, or its tokens with `+` between them. Always an error, which no signature blesses, since no drawing makes the name true.
-// - The join rows, which are what settlement decided that two cells do, in table order. A row that repeats an earlier one's cells, junction and extension is passed over, and so is one with a cell that is not settled. A row that only the table for every set has ends its messages with a text that holds the row ([`row_holders`]), or with the word that none was found.
+// - The join rows, which are what settlement decided that two cells do: those each reported configuration reaches, the configurations in their order, then the rest, each in table order. A row that repeats an earlier one's cells, junction and extension is passed over, and so is one with a cell that is not settled. A row that no reported configuration reaches ends its messages with a text that holds the row ([`row_holders`]), or with the word that none was found.
 //   - `E-UNREALIZED`: a join whose strokes do not meet, or overlap ([`junction_gap`]). `unrealized:<left glyph>:<right glyph>:<height>:gap<±n>`, or where the gap cannot be read `:unread:gap<±n>`, with the smallest gap of any row ([`nearest_gap`]), or `:unread` alone where there is none.
 //   - `E-EXTENSION-BAND`: an extension that no extend record of the two letters allows. A row does not say which record applied, so any record at the junction's side and height will do. `band:<left cell>:<right cell>:<height>:<n>`. An error where no record is there or the extension is below every band, and otherwise a flag.
 //   - `E-CONTACT`: two glyphs that touch or overlap where they should not. A join is placed by its anchors, and a break at the left glyph's advance and the kern. Ink that both draw is `contact:<left glyph>:<right glyph>:overlap:px<n>`, with `:kern<±n>` after it for a kerned break. On a join, each row other than the junction's where the two stand side by side is `contact:<left glyph>:<right glyph>:y<row>`, which has no size, since the row either touches or does not. At a kerned break, ink that the kern makes touch along pixel edges, and not only at corners, is `…:touch:edges<n>:kern<±n>`, and ink of the right glyph that it carries past the left's, on a row where no kern would leave it clear, is `…:past:px<n>:kern<±n>`. A break without a kern is checked for overlap alone.
@@ -45,11 +45,12 @@ pub struct MemberValue {
 /// What the gates read beside the spec. Every cell and record holds names of the pool that [`run_gates`] is given.
 pub struct GateInputs {
     pub index: view ams_kernel.Index,
-    /// The name of each table's configuration.
+    /// The reported configurations, and the combination of each.
     pub configs: [str],
-    /// The provenance that any table cites.
+    pub combinations: [u32],
+    /// The provenance that the table cites.
     pub cited: view Set<str>,
-    pub joins: [ams_kernel.JoinTable],
+    pub joins: view ams_kernel.JoinTable,
     /// The settled cells' glyphs.
     pub glyphs: [ChainGlyph],
     pub allow: view Set<str>,
@@ -97,10 +98,7 @@ pub fn run_gates(inputs: GateInputs, mut pool: ams_kernel.Interner) -> DefectRep
     out.check_adjustments(inputs, mut pool, placed)
     out.check_joins(inputs, mut pool, mut placed)?
     out.check_dead_policy(inputs)
-    let configs: u64 = 0
-    for config in inputs.configs { if config != ams_kernel.EVERY_SET { configs += 1 } }
-    let one = if configs < inputs.configs.len() { " and the table for every combination of the stylistic sets" } else { "" }
-    out.notes.push("gates ran over ${inputs.glyphs.len()} glyphs and $configs configurations$one; ${out.errors.len()} errors, ${out.flags.len()} flags, ${out.blessed.len()} blessed")
+    out.notes.push("gates ran over ${inputs.glyphs.len()} glyphs and ${inputs.configs.len()} configurations and the table for every combination of the stylistic sets; ${out.errors.len()} errors, ${out.flags.len()} flags, ${out.blessed.len()} blessed")
     let matched: Set<str> = Set.new()
     for defect in out.blessed { matched.insert(defect.signature.clone()) }
     for signature in inputs.allow.items_view() { if !matched.contains(signature) { out.unmatched_allows.push(signature.clone()) } }
@@ -313,7 +311,7 @@ priv fn named_label(pool: ams_kernel.Interner, cell: ams_kernel.KernCell) -> str
     out
 }
 
-/// A join row that only the table for every set has, with the two runes' names and the positions of the errors and the flags found over it.
+/// A join row that no reported configuration reaches, with the two runes' names and the positions of the errors and the flags found over it.
 priv struct Combined {
     row: JoinRow,
     runes: (str, str),
@@ -323,8 +321,7 @@ priv struct Combined {
 
 /// Ends the message of each finding over these rows with a text that holds the row, or with the word that none was found. The rows between the same two letters are looked for together.
 priv fn DefectReport.say_where(mut out: DefectReport, g: GateInputs, combined: Vec<Combined>) fails { BuildError } {
-    let tabled: Vec<str> = []
-    for table in g.joins { if table.config != ams_kernel.EVERY_SET { tabled.push(table.config.clone()) } }
+    let tabled: [str] = g.configs
     let order: Vec<((str, str), u64)> = []
     for at in 0..combined.len() { order.push((combined[at].runes.clone(), at)) }
     order.sort()
@@ -387,9 +384,11 @@ priv fn DefectReport.check_joins(mut out: DefectReport, g: GateInputs, mut pool:
     let seen: Set<(u64, u64, ams_kernel.Sym, i64)> = Set.new()
     let checked: Set<(u64, u64)> = Set.new()
     let combined: Vec<Combined> = []
-    for table in g.joins {
-        let every_set = table.config == ams_kernel.EVERY_SET
-        for row in table.rows {
+    // A pass for each reported configuration, over the rows it reaches, and a last one over every row.
+    for pass in 0..=g.combinations.len() {
+        let rest = pass == g.combinations.len()
+        for row in g.joins.rows {
+            if !rest && !row.reaches(g.combinations[pass]) { continue }
             let .Some(left) = named.get_cloned_str(row.left) else { continue }
             let .Some(right) = named.get_cloned_str(row.right) else { continue }
             let height = pool.intern(row.junction)
@@ -406,7 +405,7 @@ priv fn DefectReport.check_joins(mut out: DefectReport, g: GateInputs, mut pool:
                 if spot[left] is .Some(from) { if spot[right] is .Some(to) { value = kern.get_cloned((from, to)) ?? 0 } }
             }
             out.check_contact(g, pool, placed[left], placed[right], joins, value)
-            if every_set && (out.errors.len() != errors || out.flags.len() != flags) {
+            if rest && (out.errors.len() != errors || out.flags.len() != flags) {
                 let (one, two) = (g.glyphs[left].cell.clone(), g.glyphs[right].cell.clone())
                 combined.push(Combined {
                     row: JoinRow { left: chain_label(g.index, pool, one)?, right: chain_label(g.index, pool, two)?, junction: if joins { .Some(row.junction.clone()) } else { .None }, extension: row.extension },

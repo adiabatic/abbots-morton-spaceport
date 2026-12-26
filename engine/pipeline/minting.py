@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
 from dataclasses import replace
 
 from engine.pipeline import geometry, surface
@@ -29,14 +28,9 @@ def marker_states(rune_name: str, features: tuple[str, ...]) -> dict[str, frozen
     return states
 
 
-def mint_cell_glyphs(
-    spec: ResolvedSpec, tables: Mapping[str, DecisionTable | tuple[DecisionTable, ...]]
-) -> dict[CellId, GlyphRecord]:
-    """Return the glyph record of every settled cell the tables reach whose rune the spec models, named by its cell label, in label order, as `ams-build` mints them for the build (`engine/build-blood/mint.blood`, which engine/test_glyph_chain_exec.py holds these minting functions to)."""
-    cells: set[CellId] = set()
-    for entry in tables.values():
-        decision = entry[0] if isinstance(entry, (tuple, list)) else entry
-        cells.update(cell for cell in decision.reachable_cells() if cell.rune in spec.runes)
+def mint_cell_glyphs(spec: ResolvedSpec, decision: DecisionTable) -> dict[CellId, GlyphRecord]:
+    """Return the glyph record of every settled cell the table reaches whose rune the spec models, named by its cell label, in label order, as `ams-build` mints them for the build (`engine/build-blood/mint.blood`, which engine/test_glyph_chain_exec.py holds these minting functions to)."""
+    cells = {cell for cell in decision.reachable_cells() if cell.rune in spec.runes}
     glyphs: dict[CellId, GlyphRecord] = {}
     for cell in sorted(cells, key=lambda c: cell_label(spec, c)):
         plan = surface.resolve_cell(spec, cell)

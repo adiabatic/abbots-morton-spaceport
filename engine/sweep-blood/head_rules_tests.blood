@@ -20,7 +20,7 @@ test "a head's rules are read, and only for its own configuration" {
         defer scratch.close()?
         let at = scratch.path().clone()
         write_windows(at, TWO_RULES, "a|b|c|d|e|f|1\n", "+|b|b|c|d|e|f|2\n")?
-        assert head_rules_said(at, "default") == "qsAh: #guard ss03 qsAh space; qsBay_qsAh: qsBay_qsAh"
+        assert head_rules_said(at, "default") == "qsAh: qsAh space; qsBay_qsAh: qsBay_qsAh"
         assert head_rules_said(at, "ss03") == "windows-default.head.json.gz: the head line is default's, not ss03's"
     }
 }
@@ -76,6 +76,44 @@ test "a head line whose rules or certificates are not as the kernel writes them 
             ("\"qsAh\",\"space\"]", "\"qsAh\",3]", "does not read: invalid type: integer `3`, expected a string"),
             ("\"cells\":[]", "\"cells\":[],\"cells\":[]", "does not read: holds \"cells\" twice"),
             ("}\n", "} {\"after\":1}\n", "does not read: trailing characters"),
+        ]
+        for case in cases {
+            assert TWO_RULES.contains(case.0)
+            write_windows(at, TWO_RULES.replace(case.0, case.1), "a|b|c|d|e|f|1\n", "")?
+            assert head_rules_said(at, "default").starts_with("windows-default.head.json.gz: the head line ${case.2}")
+        }
+    }
+}
+
+test "a head line's combinations give its sets in bit order and the mask of each rule" {
+    provide { std.sys.Host, Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-sweep-head-combinations")?
+        defer scratch.close()?
+        let at = scratch.path().clone()
+        write_windows(at, TWO_RULES.replace("[15,15]", "[1,6]"), "a|b|c|d|e|f|1\n", "")?
+        let rules = read_head_rules("default", "$at/${windows_head_name("default")}", "$at/${windows_head_file_name("default")}")?
+        assert rules.sets == ["ss03", "ss05"] && rules.reach == [1, 6]
+        write_windows(at, TWO_RULES.replace("\"sets\":[\"ss03\",\"ss05\"]", "\"sets\":[]").replace("[15,15]", "[1,1]"), "a|b|c|d|e|f|1\n", "")?
+        let unset = read_head_rules("default", "$at/${windows_head_name("default")}", "$at/${windows_head_file_name("default")}")?
+        assert unset.sets.is_empty() && unset.reach == [1, 1]
+    }
+}
+
+test "a head line without combinations, or whose combinations are not as the kernel writes them, is refused" {
+    provide { std.sys.Host, Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-sweep-head-combinations")?
+        defer scratch.close()?
+        let at = scratch.path().clone()
+        let cases: Vec<(str, str, str)> = [
+            (",$TWO_COMBINATIONS", "", "has no \"combinations\""),
+            ("\"sets\":[\"ss03\",\"ss05\"],", "", "does not read: has no \"sets\" among its combinations"),
+            (",\"rules\":[15,15]}", "}", "does not read: has no \"rules\" among its combinations"),
+            ("[15,15]", "[15]", "carries the combinations of 1 rules for 2 rules"),
+            ("[15,15]", "[15,16]", "does not read: gives a rule the mask 16, past the combinations of 2 sets"),
+            ("\"sets\":[\"ss03\",\"ss05\"]", "\"sets\":[\"a\",\"b\",\"c\",\"d\",\"e\",\"f\"]", "does not read: names 6 sets among its combinations, more than 5"),
+            ("\"beside\":{}", "\"beside\":{},\"beside\":{}", "does not read: holds \"beside\" twice in its combinations"),
+            ("[15,15]", "[15,-1]", "does not read: "),
+            ("\"sets\":[\"ss03\",\"ss05\"]", "\"sets\":[\"ss03\",3]", "does not read: "),
         ]
         for case in cases {
             assert TWO_RULES.contains(case.0)

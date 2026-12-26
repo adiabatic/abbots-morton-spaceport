@@ -1,32 +1,30 @@
 // Tests of single behaviors outside the engine that the tests of their own files pass by.
 namespace ams_kernel
 
-/// ·Pea settles nowhere, with a set or without. The earliest failure in the list is the other configuration's, and the one without sets still tells it.
-test "a spec that fails without sets is told by the configuration without sets" {
+/// ·Pea settles nowhere, with a set or without.
+test "a spec that fails is told by the table for every set, and by the first configuration of an oracle build" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let dir = std.r#test.TempDir.with_prefix("ams-torn")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let index = ranking_index(torn_policy(), [])
-        for workers in [1u64, 2] { assert build_refusal(index, ["ss03", "default"], false, plain_plan(dir.path()), workers).starts_with("default: E-AMBIGUOUS: ") }
+        assert every_set_refusal(index, plain_plan(dir.path())).starts_with("every-set: E-AMBIGUOUS: ")
+        for workers in [1u64, 2] { assert alone_refusal(index, ["ss03", "default"], wide_plan(dir.path(), workers)).starts_with("ss03: E-AMBIGUOUS: ") }
     }
 }
 
-test "a replay takes a hash for every table or for none" {
+test "a replay takes one hash, of the table for every set" {
     let digest: str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
     let plain: Vec<str> = ["spec.json", "out", "--configs=default,ss03", "--max-length=2"]
     assert plan_replay(plain).is_some()
     let one = plain.clone()
-    one.push("--settlement-sha256=default=$digest")
-    assert plan_replay(one).is_none()
-    let both = one.clone()
-    both.push("--settlement-sha256=ss03=$digest")
-    assert plan_replay(both).is_some()
-    let more = both.clone()
-    more.push("--settlement-sha256=ss05=$digest")
-    assert plan_replay(more).is_none()
-    let other = one.clone()
-    other.push("--settlement-sha256=ss05=$digest")
-    assert plan_replay(other).is_none()
+    one.push("--settlement-sha256=$digest")
+    assert plan_replay(one).is_some()
+    let named = plain.clone()
+    named.push("--settlement-sha256=default=$digest")
+    assert plan_replay(named).is_none()
+    let twice = one.clone()
+    twice.push("--settlement-sha256=$digest")
+    assert plan_replay(twice).is_none()
 }
 
 /// The letters a kern entry of this class admits in a record of this letter.
@@ -53,12 +51,14 @@ test "a class in a kern entry is the registry's, or the letter's group, or nothi
 }
 
 test "a certificate is the shortest text its rule fires in" {
-    let texts: Vec<str> = []
-    for certificate in certified_texts(mini_index(), [])?.certificates { texts.push(std.text.join(certificate, " ")) }
-    let wanted = ["qsIt periodcentered", "qsIt", "uni200C qsIt periodcentered", "uni200C qsIt", "qsMay periodcentered", "qsMay qsPea", "qsMay", "uni200C qsMay periodcentered", "uni200C qsMay qsPea", "uni200C qsMay"].to_vec()
-    for text in ["qsMay qsPea periodcentered", "qsMay qsPea", "qsPea periodcentered", "qsPea", "uni200C qsPea periodcentered", "uni200C qsPea"] { wanted.push(text.clone()) }
-    for text in ["qsMay qsTea periodcentered", "qsMay qsTea qsIt", "qsMay qsTea", "qsTea periodcentered", "qsTea", "uni200C qsTea periodcentered", "uni200C qsTea"] { wanted.push(text.clone()) }
-    assert texts == wanted
+    provide { std.tasks.PoolTasks } {
+        let texts: Vec<str> = []
+        for certificate in certified_texts(mini_index(), [])?.certificates { texts.push(std.text.join(certificate, " ")) }
+        let wanted = ["qsIt periodcentered", "qsIt", "uni200C qsIt periodcentered", "uni200C qsIt", "qsMay periodcentered", "qsMay qsPea", "qsMay", "uni200C qsMay periodcentered", "uni200C qsMay qsPea", "uni200C qsMay"].to_vec()
+        for text in ["qsMay qsPea periodcentered", "qsMay qsPea", "qsPea periodcentered", "qsPea", "uni200C qsPea periodcentered", "uni200C qsPea"] { wanted.push(text.clone()) }
+        for text in ["qsMay qsTea periodcentered", "qsMay qsTea qsIt", "qsMay qsTea", "qsTea periodcentered", "qsTea", "uni200C qsTea periodcentered", "uni200C qsTea"] { wanted.push(text.clone()) }
+        assert texts == wanted
+    }
 }
 
 /// Two rules that list the same letters in another order hold one set, whose letters are in order.
@@ -97,8 +97,10 @@ test "an unsettled window is held by a text only where its last letter fits too"
 
 /// Three of the spec's rules share the text. The shortest chain of rows to one of them has two letters in one place, and the text is found in another chain.
 test "a certificate found in a longer chain is kept" {
-    let certificates = certified_texts(index_of_dump(folding_specs()[5]), [])?.certificates
-    let held: u64 = 0
-    for certificate in certificates { if certificate == ["qsPea", "qsTea", "qsTea", "qsPea", "qsPea"] { held += 1 } }
-    assert held == 3
+    provide { std.tasks.PoolTasks } {
+        let certificates = certified_texts(index_of_dump(folding_specs()[5]), [])?.certificates
+        let held: u64 = 0
+        for certificate in certificates { if certificate == ["qsPea", "qsTea", "qsTea", "qsPea", "qsPea"] { held += 1 } }
+        assert held == 3
+    }
 }

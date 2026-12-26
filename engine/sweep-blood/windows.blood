@@ -12,7 +12,7 @@ pub const SEGMENT_FORMAT: str = "ams-row-delta-segment/1"
 pub const MERGE_KEY: str = "key"
 
 /// The head line's opening: the format and a tab.
-pub const WINDOWS_MARKER: str = "# ams-windows/3\t"
+pub const WINDOWS_MARKER: str = "# ams-windows/4\t"
 
 /// The keys that every reader of a head line may count on.
 pub const HEAD_LINE_KEYS: [str; 8] = ["config", "inputs", "cells", "rules", "identity_guard_rules", "cited_provenance", "deep_classes", "certificates"]
@@ -151,7 +151,7 @@ pub fn read_head_file(directory: str, config: str, head: WindowsHead) -> Vec<u8>
 pub fn head_line_of(name: str, raw: [u8]) -> Vec<u8> fails { SweepError } {
     let line = gunzip(raw) catch { SweepError { message } => fail sweep_failure("$name: $message") }
     if line.is_empty() || std.bytes.find_byte(line, 0, line.len(), '\n') != line.len() - 1 { fail sweep_failure("$name is not one line") }
-    if !std.bytes.starts_with(line, std.bytes.of_str(WINDOWS_MARKER)) { fail sweep_failure("$name is not an ams-windows/3 head line") }
+    if !std.bytes.starts_with(line, std.bytes.of_str(WINDOWS_MARKER)) { fail sweep_failure("$name is not an ams-windows/4 head line") }
     line
 }
 

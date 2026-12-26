@@ -72,26 +72,43 @@ def verdict(unit, kind="approve", at="2026-07-17T21:00:00Z"):
 
 
 def write_snapshot(repo: Path) -> str:
-    """Write a snapshot `snapshot.load` reads, with no configuration, under the repo's snapshot home, point `current` at it, and return its digest."""
+    """Write a snapshot `snapshot.load` reads of the small build `engine/fixtures/snapshot/before/` (`make_snapshot`) under the repo's snapshot home, as a take writes one but without the binary, point `current` at it, and return its digest."""
+    import shutil
+
+    from engine.pipeline import table
     from engine.review import snapshot
     from engine.test_review_snapshot import content, record_digest
 
+    before = Path(__file__).resolve().parent / "fixtures" / "snapshot" / "before"
     home = repo / status.SNAPSHOT_HOME
     staging = home / "staging"
-    staging.mkdir(parents=True)
-    (staging / snapshot.FONT_NAME).write_bytes(b"OTTO-snapshot")
-    (staging / snapshot.KERN_NAME).write_bytes(gzip.compress(b"# kern table\n", mtime=0))
+    windows = staging / snapshot.WINDOWS_DIR
+    windows.mkdir(parents=True)
+    head = table.windows_head(before)
+    for name in (
+        table.WINDOWS_OUTPUT + ".head",
+        table.windows_head_file(before).name,
+        *(part.name for part in head.parts),
+    ):
+        shutil.copyfile(before / name, windows / name)
+    shutil.copyfile(before / snapshot.FONT_NAME, staging / snapshot.FONT_NAME)
+    (staging / snapshot.KERN_NAME).write_bytes(gzip.compress((before / "kern.tsv").read_bytes(), mtime=0))
+    for name in (f"settlement-{table.TABLE}.tsv", f"joins-{table.TABLE}.tsv"):
+        (staging / f"{name}.gz").write_bytes(gzip.compress((before / name).read_bytes(), mtime=0))
+    (staging / f"certificates-{table.TABLE}.ndjson.gz").write_bytes(gzip.compress(b"", mtime=0))
     record = {
         "format": snapshot.SNAPSHOT_FORMAT,
         "digest": None,
         "taken_at": "2026-11-26T00:00:00Z",
-        "tables_stamp": "t",
-        "configs": [],
+        "python": "3",
+        "tables_stamp": head.stamps[table.INPUTS_STAMP],
         "source": "engine/out/build",
         "files": {
-            path.name: dict(zip(("sha256", "bytes"), content(path))) for path in sorted(staging.iterdir())
+            path.name: dict(zip(("sha256", "bytes"), content(path)))
+            for path in sorted(staging.iterdir())
+            if path.is_file()
         },
-        "windows": {},
+        "windows": {table.TABLE: {"table_digest": head.stamps[table.TABLE_DIGEST_STAMP]}},
     }
     record["digest"] = record_digest(record)
     (staging / snapshot.RECORD_NAME).write_text(json.dumps(record), encoding="utf-8")
@@ -123,7 +140,7 @@ def write_corpus(
         else []
     )
     manifest: dict[str, object] = {
-        "format": "ams-review-manifest/2",
+        "format": "ams-review-manifest/3",
         "mode": "table-diff",
         "generated_at": STAMP,
         "repo_head": "abc1234",

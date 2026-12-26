@@ -66,8 +66,7 @@ priv fn windows_under(index: Index, features: Vec<Sym>) -> Map<str, str> {
 
 /// Checks a table against every window the texts hold: each is in exactly one row, which settles as it does, and every row has a window for each letter its classes hold. Answers how many rows the classes save.
 priv fn check_rows(index: Index, features: Vec<Sym>, wanted: Map<str, str>) -> u64 {
-    let stop: std.sync.Atomic<bool> = std.sync.Atomic.new(false)
-    let made = enumerate_settled(index, features, TABLE_MODES, stop) catch { SettleError { message, .. } => {
+    let made = enumerate_settled(index, features, TABLE_MODES) catch { SettleError { message, .. } => {
         dbg(message.clone())
         assert false
     } }
@@ -123,19 +122,10 @@ test "a table has the windows the texts hold and no other, each settled as its l
 
 test "a table where two left states have one label is refused with both of them" {
     let index = index_of_dump(colliding_dump(true))
-    let stop: std.sync.Atomic<bool> = std.sync.Atomic.new(false)
-    let message = refused(try enumerate_settled(index, [], TABLE_MODES, stop))
+    let message = refused(try enumerate_settled(index, [], TABLE_MODES))
     assert message.starts_with("window [\"qsTea\", \"qsPea.half.ex-y0\", \"qsMay\", ") && message.contains("] reached from two left states sharing one label: ")
     assert message.contains("qsPea.half.ex-y0 (junction floor, extension 0)") && message.contains("qsPea.half.ex-y0 (junction baseline, extension 0)")
-    assert enumerate_settled(index, [known_sym(index, "ss03")], TABLE_MODES, stop)?.product.rows.len() > 0
-}
-
-test "an enumeration another table's failure stops ends without a table" {
-    let index = mini_index()
-    let stop: std.sync.Atomic<bool> = std.sync.Atomic.new(false)
-    assert enumerate_settled(index, [], TABLE_MODES, stop)?.product.rows.len() > 0
-    stop.store(true, .Relaxed)
-    assert refused(try enumerate_settled(index, [], TABLE_MODES, stop)) == STOPPED
+    assert enumerate_settled(index, [known_sym(index, "ss03")], TABLE_MODES)?.product.rows.len() > 0
 }
 
 /// The kinds of failure that only an unlucky combination of letters excuses, as errors.

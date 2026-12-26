@@ -1,5 +1,5 @@
 {
- "format": "ams-kern-request/1",
+ "format": "ams-kern-request/2",
  "kern": {
   "narrowed": false,
   "runes": {
@@ -267,20 +267,31 @@
    }
   }
  ],
- "tables": [
-  {
-   "config": "default",
-   "joins": "default",
+ "configs": [
+  "default"
+ ],
+ "table": {
+  "joins": "every-set",
+  "beside": {
+   "zwnj_before": [],
+   "zwnj_after": [],
+   "edge_before": [],
+   "edge_after": [],
+   "namer_dot_before": [],
+   "namer_dot_after": []
+  },
+  "combinations": {
+   "sets": [],
    "beside": {
     "zwnj_before": [],
     "zwnj_after": [],
-    "edge_before": null,
-    "edge_after": null,
-    "namer_dot_before": null,
-    "namer_dot_after": null
+    "edge_before": [],
+    "edge_after": [],
+    "namer_dot_before": [],
+    "namer_dot_after": []
    }
   }
- ],
+ },
  "ss10": [
   [
    "qsDay.ss10",

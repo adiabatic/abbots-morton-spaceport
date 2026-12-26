@@ -47,18 +47,18 @@ test "a label spells its rune's code points" {
 
 /// A settlement row of a rune with no constrained slot, from one outcome to another.
 priv fn test_entry(rune: str, bucket: DiffBucket, old: str, new: str) -> SettlementEntry {
-    let value: Option<SettlementValue> = .Some(SettlementValue { outcome: old.clone(), joint: false, provenance: "old" })
-    let other: Option<SettlementValue> = .Some(SettlementValue { outcome: new.clone(), joint: false, provenance: "new" })
+    let value: Option<SettlementValue> = .Some(SettlementValue { outcome: old.clone(), joint: false, provenance: "old", reach: EVERY_COMBINATION, row: 0 })
+    let other: Option<SettlementValue> = .Some(SettlementValue { outcome: new.clone(), joint: false, provenance: "new", reach: EVERY_COMBINATION, row: 0 })
     SettlementEntry { bucket, key: SettlementKey { input: rune.clone(), slots: ["-", "-", "-", "-", "-"] }, old: move value, new: move other, paired: [] }
 }
 
 /// A diff of `config`: ·Tea's row changed, ·Pea's changed where no text shows it, ·Tea's joins to the ·Pea before it moved from its old cell to its new one, and a pair no text holds was removed.
 priv fn test_change(config: str) -> TableChange {
     let joins: Vec<JoinEntry> = []
-    joins.push(JoinEntry { bucket: .Removed, left: "qsPea.full", right: "qsTea.full", old: .Some(JoinValue { junction: "x-height", extension: 0 }), new: .None })
-    joins.push(JoinEntry { bucket: .Added, left: "qsPea.full", right: "qsTea.half", old: .None, new: .Some(JoinValue { junction: "baseline", extension: 1 }) })
-    joins.push(JoinEntry { bucket: .Removed, left: "qsPea.gone", right: "qsTea.full", old: .Some(JoinValue { junction: "x-height", extension: 0 }), new: .None })
-    TableChange { config: config.clone(), state: .Changed, settlement: [test_entry("qsTea", .Changed, "qsTea.full", "qsTea.half"), test_entry("qsPea", .Changed, "qsPea.full", "qsPea.half")], joins: move joins, old: [], new: [RuleCertificate { input: "qsPea", outcome: "qsPea.half", text: .Some([0xE001, 0xE001]) }] }
+    joins.push(JoinEntry { bucket: .Removed, left: "qsPea.full", right: "qsTea.full", old: .Some(JoinValue { junction: "x-height", extension: 0, under: EVERY_COMBINATION }), new: .None })
+    joins.push(JoinEntry { bucket: .Added, left: "qsPea.full", right: "qsTea.half", old: .None, new: .Some(JoinValue { junction: "baseline", extension: 1, under: EVERY_COMBINATION }) })
+    joins.push(JoinEntry { bucket: .Removed, left: "qsPea.gone", right: "qsTea.full", old: .Some(JoinValue { junction: "x-height", extension: 0, under: EVERY_COMBINATION }), new: .None })
+    TableChange { config: config.clone(), state: .Changed, settlement: [test_entry("qsTea", .Changed, "qsTea.full", "qsTea.half"), test_entry("qsPea", .Changed, "qsPea.full", "qsPea.half")], joins: move joins, old: [], new: [RuleCertificate { input: "qsPea", outcome: "qsPea.half", text: .Some([0xE001, 0xE001]), reach: EVERY_COMBINATION }], sets: [], markers: [], reached: [] }
 }
 
 test "the finder folds the scan's answer into units" {
@@ -114,14 +114,14 @@ priv fn view_of_letters(letters: [(str, i64)], ligatures: [str]) -> SpecView {
     v
 }
 
-priv fn rule_text(input: str, outcome: str, text: [u32]) -> RuleCertificate { RuleCertificate { input: input.clone(), outcome: outcome.clone(), text: .Some(text.to_vec()) } }
+priv fn rule_text(input: str, outcome: str, text: [u32]) -> RuleCertificate { RuleCertificate { input: input.clone(), outcome: outcome.clone(), text: .Some(text.to_vec()), reach: EVERY_COMBINATION } }
 
 /// A join row that the old table holds at the x-height, the new one at the baseline, or both.
 priv fn held_join(left: str, right: str, old: bool, new: bool) -> JoinEntry {
     let bucket: DiffBucket = if old && new { .Changed } else if old { .Removed } else { .Added }
     let entry = JoinEntry { bucket, left: left.clone(), right: right.clone(), old: .None, new: .None }
-    if old { entry.old = .Some(JoinValue { junction: "x-height", extension: 0 }) }
-    if new { entry.new = .Some(JoinValue { junction: "baseline", extension: 1 }) }
+    if old { entry.old = .Some(JoinValue { junction: "x-height", extension: 0, under: EVERY_COMBINATION }) }
+    if new { entry.new = .Some(JoinValue { junction: "baseline", extension: 1, under: EVERY_COMBINATION }) }
     entry
 }
 
@@ -139,11 +139,12 @@ test "a configuration's request has its changed letters, its texts the shortest 
     let change = TableChange {
         config: "default", state: .Changed, settlement: [test_entry("qsB.x", .Changed, "a", "b"), test_entry("qsNothing", .Added, "a", "b"), test_entry("qsC", .ProvenanceOnly, "a", "a"), test_entry("qsB.y", .Removed, "a", "b")],
         joins: [held_join("qsB.x", "qsA.x", true, true), held_join("qsA_qsB.x", "qsC.x", false, true), held_join("qsA.x", "qsB.x", true, false)],
-        old: [rule_text("qsB.x", "", points_in("cab")), rule_text("qsB.y", "", []), RuleCertificate { input: "qsB.x", outcome: "", text: .None }],
+        old: [rule_text("qsB.x", "", points_in("cab")), rule_text("qsB.y", "", []), RuleCertificate { input: "qsB.x", outcome: "", text: .None, reach: EVERY_COMBINATION }],
         new: [rule_text("qsB.x.ex", "b", points_in("cb")), rule_text("qsC", "a", points_in("ca")), rule_text("qsC", "a", points_in("c")), rule_text("qsB.x", "b", points_in("cab"))],
+        sets: [], markers: [], reached: [],
     }
     finder.add(mut book, v, inventory, change, extra)?
-    finder.add(mut book, v, inventory, TableChange { config: "ss04", state: .Changed, settlement: [test_entry("qsC", .ProvenanceOnly, "a", "a")], joins: [held_join("qsB.x", "qsA.x", false, true)], old: [], new: [] }, [])?
+    finder.add(mut book, v, inventory, TableChange { config: "ss04", state: .Changed, settlement: [test_entry("qsC", .ProvenanceOnly, "a", "a")], joins: [held_join("qsB.x", "qsA.x", false, true)], old: [], new: [], sets: [], markers: [], reached: [] }, [])?
     finder.requests.end_list()
     let first = "{\"config\":\"default\",\"features\":[],\"groups\":[],\"beneath\":[],\"letters\":[${letter_json("qsB", "b", "cb cab", "")},${letter_json("qsNothing", "-", "", "")}],\"extra_texts\":[\"ab\",\"ba\",\"ccccc\"],\"joins\":[${row_json("qsB.x qsA.x both b a ab")},${row_json("qsA_qsB.x qsC.x new ab c -")},${row_json("qsA.x qsB.x old a b -")}]}"
     let second = "{\"config\":\"ss04\",\"features\":[\"ss04\"],\"groups\":[],\"beneath\":[],\"letters\":[],\"extra_texts\":[],\"joins\":[${row_json("qsB.x qsA.x new b a b")}]}"
@@ -184,7 +185,7 @@ test "the corpus and the accept's sweep scan the same letters of a change" {
     let v = view_of_letters([("qsPea", 0xE650), ("qsTea", 0xE652), ("qsDay", 0xE653), ("qsSee", 0xE65A), ("qsMay", 0xE665), ("qsLow", 0xE667), ("qsOy", 0xE679), ("qsUtter", 0xE67A)], ["qsDay_qsUtter"])
     let regrouped = test_entry("qsDay_qsUtter", .Regrouped, "a", "b")
     regrouped.paired = [test_entry("qsDay_qsUtter", .Removed, "a", "b"), test_entry("qsDay_qsUtter", .Added, "a", "b")]
-    let no_text = RuleCertificate { input: "qsMay", outcome: "", text: .None }
+    let no_text = RuleCertificate { input: "qsMay", outcome: "", text: .None, reach: EVERY_COMBINATION }
     let change = TableChange {
         config: "default", state: .Changed, joins: [held_join("qsDay_qsUtter.full", "qsTea.half", true, true)],
         settlement: [
@@ -199,6 +200,7 @@ test "the corpus and the accept's sweep scan the same letters of a change" {
             rule_text("qsTea.noentry", "b", [0xE653, 0xE652]), rule_text("qsTea", "b", [0xE650, 0xE652]), rule_text("qsMay", "b", [0xE665, 0xE652]), rule_text("qsMay", "b", [0xE650, 0xE665]), rule_text("qsOy", "b", [0xE679]),
             rule_text("qsDay_qsUtter", "b", [0xE653, 0xE67A, 0xE652]), no_text.clone(), rule_text("qsNothing", "b", [0xE650, 0xE650]), rule_text("qsPea", "b", [0xE650]), rule_text("qsSee", "b", [0xE65A, 0xE652]), rule_text("qsLow", "b", [0xE667]),
         ],
+        sets: [], markers: [], reached: [],
     }
     let book = ReviewBook.new()
     let finder = UnitFinder.new()
@@ -227,7 +229,7 @@ test "a change's units take the text that shows it under the most configurations
         let finder = UnitFinder.new()
         let answers: Vec<ConfigAnswer> = []
         for (config, text) in [("default", "ab"), ("ss03", "cd"), ("ss04", "cd"), ("ss05", "abc")] {
-            finder.add(mut book, v, [], TableChange { config: config.clone(), state: .Changed, settlement: [test_entry("qsTea", .Changed, "qsTea.x", "qsTea.y")], joins: [], old: [], new: [] }, [])?
+            finder.add(mut book, v, [], TableChange { config: config.clone(), state: .Changed, settlement: [test_entry("qsTea", .Changed, "qsTea.x", "qsTea.y")], joins: [], old: [], new: [], sets: [], markers: [], reached: [] }, [])?
             let answer = empty_answer(config)
             answer.substitutions.push(CellAnswer { rune: "qsTea", old: "qsTea.x", new: "qsTea.y", length: text.len(), texts: [points_in(text)], lefts: [("#EDGE", "#EDGE")] })
             answers.push(answer)
@@ -256,9 +258,9 @@ test "an answer's texts and sources reach the units in the corpus's words" {
             answer.joins.push(JoinAnswer { text: if sources[at].0 == "-" { .None } else { .Some(points_in(sources[at].0)) }, source: sources[at].1 })
         }
         let letters: Vec<SettlementEntry> = [test_entry("qsQuiet1", .Changed, "a", "b"), test_entry("qsQuiet2", .Changed, "a", "b"), test_entry("qsQuiet3", .Changed, "a", "b"), test_entry("qsQuiet4", .Changed, "a", "b"), test_entry("qsB", .Changed, "a", "b"), test_entry("qsC", .ProvenanceOnly, "a", "a")]
-        finder.add(mut book, v, [], TableChange { config: "default", state: .Changed, settlement: letters, joins: rows, old: [], new: [rule_text("qsC.x", "a", points_in("cab")), rule_text("qsC", "a", points_in("c"))] }, [])?
+        finder.add(mut book, v, [], TableChange { config: "default", state: .Changed, settlement: letters, joins: rows, old: [], new: [rule_text("qsC.x", "a", points_in("cab")), rule_text("qsC", "a", points_in("c"))], sets: [], markers: [], reached: [] }, [])?
         // Under ss04 no new rule of ·C has a certificate, so its letter stands for it.
-        finder.add(mut book, v, [], TableChange { config: "ss04", state: .Changed, settlement: [test_entry("qsC", .ProvenanceOnly, "a", "a")], joins: [], old: [rule_text("qsC", "a", points_in("cc"))], new: [] }, [])?
+        finder.add(mut book, v, [], TableChange { config: "ss04", state: .Changed, settlement: [test_entry("qsC", .ProvenanceOnly, "a", "a")], joins: [], old: [rule_text("qsC", "a", points_in("cc"))], new: [], sets: [], markers: [], reached: [] }, [])?
         // Each letter has one text less than the one before it, and the last has none.
         let texts: Vec<Option<Vec<u32>>> = [.Some(points_in("a")), .Some(points_in("ba")), .Some(points_in("ca")), .Some(points_in("da"))]
         for at in 0..5 {

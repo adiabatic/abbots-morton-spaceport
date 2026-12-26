@@ -12,9 +12,10 @@ import pytest
 from fontTools.ttLib import TTFont
 
 from engine.pipeline.model import Bitmap
+from engine.pipeline import table as table_module
 from engine.review import build, landing, snapshot, verdict_store
 from engine.test_glyph_chain_exec import kernable_spec
-from engine.test_review_diff_units import _copy, _kern_table, _mini_build
+from engine.test_review_diff_units import _append_join, _copy, _kern_table, _mini_build
 
 SEE = "E65A"
 LONGER = Bitmap(("#", "#", "#", "#", "#", " ", " ", " ", " "))
@@ -149,9 +150,8 @@ def test_a_stamp_moves_when_an_older_file_replaces_an_input(world):
     """The land carries the store only onto a corpus with another stamp, so an input replaced by a file no newer than the rest still moves it."""
     root, taken, spec, judged, first = world
     new = _copy(judged, root / "older")
-    with open(new / "joins-ss07.tsv", "a", encoding="utf-8") as handle:
-        handle.write("qsTea.full\tqsMay.loop.en-y9\tx-height\t0\n")
-    os.utime(new / "joins-ss07.tsv", (1_000_000_000, 1_000_000_000))
+    _append_join(new, "qsTea.full\tqsMay.loop.en-y9\tx-height\t0", ["ss03"])
+    os.utime(table_module.joins_path(new), (1_000_000_000, 1_000_000_000))
     second = _corpus(root, taken, new, spec)
     assert set(second.units) != set(first.units)
     assert second.manifest["generated_at"] != first.manifest["generated_at"]
@@ -161,8 +161,7 @@ def test_a_change_under_one_more_configuration_keeps_every_verdict(world):
     """A join row added under ss04 alone is one more unit, and no unit judged before it moves."""
     root, taken, spec, judged, first = world
     new = _copy(judged, root / "one-more")
-    with open(new / "joins-ss04.tsv", "a", encoding="utf-8") as handle:
-        handle.write("qsTea.full\tqsMay.loop.en-y9\tx-height\t0\n")
+    _append_join(new, "qsTea.full\tqsMay.loop.en-y9\tx-height\t0", ["ss04"])
     second = _corpus(root, taken, new, spec)
     assert first.human < second.human and len(second.human - first.human) == 1
 

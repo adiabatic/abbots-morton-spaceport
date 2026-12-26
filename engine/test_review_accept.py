@@ -23,6 +23,7 @@ import pytest
 from fontTools.ttLib import TTFont
 
 from engine.pipeline import build_lock, fingerprint, fixtures, table_build_exec
+from engine.pipeline import table as table_module
 from engine.review import accept, accept_sweep, snapshot, status
 from engine.review.store_lock import hold_flock, lock_path_for, store_lock
 from engine.review.verdict_store import AUTOSAVE_NAME
@@ -464,13 +465,11 @@ def test_the_accept_refuses_while_a_human_unit_is_blank_skipped_rejected_or_neit
 
 @pytest.mark.parametrize("apply", [False, True])
 @pytest.mark.parametrize("retake", [False, True])
-def test_a_build_without_the_table_for_every_combination_is_refused(
-    repo, built, tmp_path, capsys, apply, retake
-):
-    """The accept and the retake, dry run and apply alike, refuse a build that lacks the table every build makes: its tables have no stamp, so they are neither the corpus's nor this tree's, and the refusal names what mends it."""
+def test_a_build_without_its_table_is_refused(repo, built, tmp_path, capsys, apply, retake):
+    """The accept and the retake, dry run and apply alike, refuse a build that lacks its table: it has no stamp, so it is neither the corpus's nor this tree's, and the refusal names what mends it."""
     tables = tmp_path / "bare-build"
     shutil.copytree(built, tables)
-    for path in tables.glob(f"*{snapshot.EVERY_SET}*"):
+    for path in tables.glob(f"*{table_module.TABLE}*"):
         path.unlink()
     before = (repo / AUTOSAVE_NAME).read_bytes()
     how = (
@@ -1318,7 +1317,6 @@ def _accept_places(root: Path, *, older_files: int = 0, accepted: bool = False) 
 def _accept_request(places: dict) -> bytes:
     take = {
         "spec": str(SPEC_DUMP),
-        "configs": list(snapshot.TAKEN_CONFIGS),
         "source": "build",
         "python": "3.15.2",
     }
@@ -1350,7 +1348,7 @@ def test_an_accept_that_ends_without_its_answer_is_read_from_disk(stop, accepted
     request = tmp_path / "request.json"
     request.write_bytes(_accept_request(places))
     if stop == "during-the-take":
-        head = places["tables"] / "windows-default.tsv.gz.head"
+        head = table_module.windows_head_path(places["tables"])
         head.unlink()
         os.mkfifo(head)
     before = accept.held_now(store=places["store"], home=places["home"], pointer=places["pointer"])
@@ -1542,11 +1540,12 @@ def test_accept_apply_reads_a_lost_answer_from_disk(tmp_path, monkeypatch):
 
 # --- a Ctrl-C during the accept -------------------------------------------------------------
 
-# A process that runs `accept.run`'s `--apply` over a checkout `_stopped_checkout` made, with the readiness check, the sweep and the reload stubbed, and stops where its second argument says: in the sweep (`sweep`), or in the reload it sends the open tabs (`tell`), each saying so in the file `driver-at`; or, with `build-read`, it puts a FIFO where a windows head of the build is once the refusals before the section are clear, so the binary waits on it inside its section, before its take installs anything.
+# A process that runs `accept.run`'s `--apply` over a checkout `_stopped_checkout` made, with the readiness check, the sweep and the reload stubbed, and stops where its second argument says: in the sweep (`sweep`), or in the reload it sends the open tabs (`tell`), each saying so in the file `driver-at`; or, with `build-read`, it puts a FIFO where the windows head of the build is once the refusals before the section are clear, so the binary waits on it inside its section, before its take installs anything.
 _ACCEPT_DRIVER = """
 import os, signal, sys, time
 from pathlib import Path
 from engine.pipeline import fixtures
+from engine.pipeline import table as table_module
 from engine.review import accept, accept_sweep, snapshot
 
 # A suite in the background of a shell without job control starts this with SIGINT ignored.
@@ -1566,7 +1565,7 @@ def sweep(run=True):
 
 def section(real=accept.accept_apply, **arguments):
     if stop_at == "build-read":
-        head = tables / "windows-default.tsv.gz.head"
+        head = table_module.windows_head_path(tables)
         head.unlink()
         os.mkfifo(head)
     return real(**arguments)

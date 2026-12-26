@@ -1,10 +1,5 @@
 {
-  "configs": [
-    "default"
-  ],
-  "rules_per_config": {
-    "default": 58
-  },
+  "rules": 58,
   "settled_cell_glyphs": 28,
   "total_glyphs": 47,
   "kern_facing_pairs": 126,
@@ -53,7 +48,7 @@
   "waiting_on_absent_family": [],
   "unmatched_allows": [],
   "notes": [
-    "gates ran over 28 glyphs and 1 configurations; 36 errors, 0 flags, 578 blessed"
+    "gates ran over 28 glyphs and 1 configurations and the table for every combination of the stylistic sets; 36 errors, 0 flags, 578 blessed"
   ],
   "variation_sequences": []
 }

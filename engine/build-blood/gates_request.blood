@@ -1,17 +1,17 @@
-// The request of `ams-build table-gates` ([`parse_gates_request`]), held to its form (`table_gates.blood` gives each field), and the shipped order it names ([`parse_shipped`]). As in a table build's request, every object holds exactly its fields and none twice, but for `every_set`, which may be left out, and every count is an integer that is checked before it is used.
+// The request of `ams-build table-gates` ([`parse_gates_request`]), held to its form (`table_gates.blood` gives each field), and the shipped order it names ([`parse_shipped`]). As in a table build's request, every object holds exactly its fields and none twice, and every count is an integer that is checked before it is used.
 namespace ams_build
 
-priv const GATES_FORMAT: str = "ams-table-gates-request/1"
-priv const GATES_FIELDS: [str; 14] = ["format", "kernel", "relink_lock", "spec", "directory", "configs", "settlement_configs", "inputs", "structure", "runes", "max_length", "shipped", "threads", "seconds"]
+priv const GATES_FORMAT: str = "ams-table-gates-request/2"
+priv const GATES_FIELDS: [str; 12] = ["format", "kernel", "relink_lock", "spec", "directory", "inputs", "structure", "runes", "max_length", "shipped", "threads", "seconds"]
 /// The longest text a replay walks: far past any whose texts a replay could end over.
 priv const MOST_LENGTH: u64 = 16
 
-/// How many walks or checks each stage runs at once.
+/// How many threads each stage works with.
 @derive(Copy, Eq)
 pub struct GateThreads {
     pub replay: u64,
-    pub witnesses: u64,
-    pub walks: u64,
+    /// The workers of the set-table check, which runs in this process.
+    pub set_table: u64,
 }
 
 /// How long each stage's kernel may run, and the run's other waits, in nanoseconds.
@@ -19,8 +19,10 @@ pub struct GateThreads {
 pub struct GateSeconds {
     pub replay: u64,
     pub witnesses: u64,
-    /// For each configuration's walk of the shipped order.
+    /// For the walk of the shipped order.
     pub walk: u64,
+    /// For the set-table check, which runs in this process and is stopped at its limit.
+    pub set_table: u64,
     pub relink: u64,
     pub grace: u64,
 }
@@ -34,9 +36,6 @@ pub struct GatesRequest {
     pub relink_lock: str,
     pub spec: str,
     pub directory: str,
-    pub configs: Vec<str>,
-    /// The tables the gates check: those of `configs`, and then the one for every combination of the sets where the request asks for it.
-    pub tables: Vec<str>,
     pub inputs: str,
     pub structure: str,
     /// Each rune's digest, in the order the record lists them.
@@ -47,29 +46,20 @@ pub struct GatesRequest {
     pub seconds: GateSeconds,
 }
 
-/// Whether the table for every combination of the sets is checked beside the configurations'.
-pub fn GatesRequest.every_set(request: GatesRequest) -> bool { request.tables.len() > request.configs.len() }
-
-/// Parses one request. One that does not name every settlement configuration is refused, since its replay's record would stand for the rest.
+/// Parses one request.
 pub fn parse_gates_request(raw: [u8]) -> GatesRequest fails { BuildError } {
-    let doc = request_document(raw, GATES_FORMAT, GATES_FIELDS, [EVERY_SET_FIELD])?
+    let doc = request_document(raw, GATES_FORMAT, GATES_FIELDS, [])?
     let top = doc.root
-    let configs = asked_configs(doc, ams_sweep.field_of(doc, top, "configs"), "configs")?
-    let settlement = asked_configs(doc, ams_sweep.field_of(doc, top, "settlement_configs"), "settlement_configs")?
-    let whole = configs.len() == settlement.len()
-    for config in settlement { whole = whole && configs.contains(config) }
-    if !whole { fail build_failure("a narrowed replay (${std.text.join(configs, ", ")}) cannot record: the record beside the tables is read back as a green full-replay base for every settlement configuration") }
     let runes = asked_digests(doc, ams_sweep.field_of(doc, top, "runes"), "runes")?
     if runes.is_empty() { fail build_failure("runes holds no rune's digest") }
     let widths = ams_sweep.field_of(doc, top, "threads")
-    check_object(doc, widths, "threads", ["replay", "witnesses", "walks"], [])?
+    check_object(doc, widths, "threads", ["replay", "set_table"], [])?
     let limits = ams_sweep.field_of(doc, top, "seconds")
-    check_object(doc, limits, "seconds", ["replay", "witnesses", "walk", "relink", "grace"], [])?
+    check_object(doc, limits, "seconds", ["replay", "witnesses", "walk", "set_table", "relink", "grace"], [])?
     let max_length = asked_count(doc, ams_sweep.field_of(doc, top, "max_length"), "max_length", 1, MOST_LENGTH)?
     let kernel = asked_kernel(doc, ams_sweep.field_of(doc, top, "kernel"))?
     let paths: Vec<str> = []
     for name in ["relink_lock", "spec", "directory"] { paths.push(asked_path(doc, ams_sweep.field_of(doc, top, name), name)?) }
-    let tables = tables_of(configs, asks_every_set(doc)?)
     let inputs = asked_word(doc, ams_sweep.field_of(doc, top, "inputs"), "inputs")?
     let structure = asked_sha256(doc, ams_sweep.field_of(doc, top, "structure"), "structure")?
     let order = ams_sweep.field_of(doc, top, "shipped")
@@ -77,17 +67,17 @@ pub fn parse_gates_request(raw: [u8]) -> GatesRequest fails { BuildError } {
     if doc.kind(order) != .Null { shipped = .Some(asked_path(doc, order, "shipped")?) }
     let threads = GateThreads {
         replay: asked_count(doc, ams_sweep.field_of(doc, widths, "replay"), "threads.replay", 1, MOST_THREADS)?,
-        witnesses: asked_count(doc, ams_sweep.field_of(doc, widths, "witnesses"), "threads.witnesses", 1, MOST_THREADS)?,
-        walks: asked_count(doc, ams_sweep.field_of(doc, widths, "walks"), "threads.walks", 1, MOST_THREADS)?,
+        set_table: asked_count(doc, ams_sweep.field_of(doc, widths, "set_table"), "threads.set_table", 1, MOST_THREADS)?,
     }
     let seconds = GateSeconds {
         replay: asked_seconds(doc, ams_sweep.field_of(doc, limits, "replay"), "seconds.replay")?,
         witnesses: asked_seconds(doc, ams_sweep.field_of(doc, limits, "witnesses"), "seconds.witnesses")?,
         walk: asked_seconds(doc, ams_sweep.field_of(doc, limits, "walk"), "seconds.walk")?,
+        set_table: asked_seconds(doc, ams_sweep.field_of(doc, limits, "set_table"), "seconds.set_table")?,
         relink: asked_seconds(doc, ams_sweep.field_of(doc, limits, "relink"), "seconds.relink")?,
         grace: asked_seconds(doc, ams_sweep.field_of(doc, limits, "grace"), "seconds.grace")?,
     }
-    GatesRequest { kernel, relink_lock: paths[0].clone(), spec: paths[1].clone(), directory: paths[2].clone(), configs, tables, inputs, structure, runes, max_length, shipped, threads, seconds }
+    GatesRequest { kernel, relink_lock: paths[0].clone(), spec: paths[1].clone(), directory: paths[2].clone(), inputs, structure, runes, max_length, shipped, threads, seconds }
 }
 
 /// Takes the next text of a shipped order, whose size the value at `node` gives.

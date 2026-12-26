@@ -3,22 +3,22 @@
   "font": "<scratch>/out/Senior-Regular.otf",
   "checked": {
     "gsub_budget": {
-      "gsub_bytes": 21186,
+      "gsub_bytes": 22620,
       "lookups": 37,
-      "subtables": 120,
-      "lookuplist_offset_headroom": 65025,
-      "subtable_offset_headroom": 63785,
+      "subtables": 117,
+      "lookuplist_offset_headroom": 65031,
+      "subtable_offset_headroom": 63673,
       "tightest_lookup_index": 23,
       "floor": 16384,
-      "largest_group_rule_bytes": 1224,
+      "largest_group_rule_bytes": 1520,
       "largest_group_lookup_index": 28,
-      "largest_group_subtable_index": 10,
+      "largest_group_subtable_index": 6,
       "group_rule_bytes_ceiling": 49151
     },
     "gsub_features": 6,
     "gsub_lookups_flag_checked": 37,
     "boundary_glyphs": {
-      "substituted_positions": 1406,
+      "substituted_positions": 1958,
       "uni200C": {
         "advance": 0,
         "inked": false
@@ -32,27 +32,27 @@
     "isolation": {
       "cmap_letters": 9,
       "copies": 9,
-      "positions_checked": 1407
+      "positions_checked": 1959
     },
     "marker_substitutions": 8,
     "guarded_rows": 8,
     "plain_ligatures": 1,
     "zwnj_lock_members": 19,
-    "settle_rules": 576,
-    "settle_input_glyphs": 24,
-    "settle_font_rules": 1060,
-    "settle_bucketed_rules": 925,
+    "settle_rules": 770,
+    "settle_input_glyphs": 38,
+    "settle_font_rules": 1459,
+    "settle_bucketed_rules": 1343,
     "settle_nested_lookups": 11,
     "settle_dispatched": true,
     "settle_subtable_formats": {
-      "format2": 92,
+      "format2": 89,
       "format3": 0
     },
     "namer_rows": 4,
     "gpos_features": 1,
     "gpos_lookups_flag_checked": 4,
     "cursive_anchors": {
-      "y0": 92,
+      "y0": 93,
       "y5": 85,
       "y6": 13,
       "y8": 19
@@ -68,10 +68,10 @@
       "sequences": 0,
       "glyphs": 0
     },
-    "advances": 171,
+    "advances": 172,
     "cmap": 13,
     "glyph_classes": 0,
-    "ink": 171,
+    "ink": 172,
     "latin": {
       "kern_pairs": 0,
       "ccmp_letters": 0,
@@ -83,8 +83,8 @@
     },
     "intent_divergences": 0,
     "bold": {
-      "glyphs": 171,
-      "overstruck": 169,
+      "glyphs": 172,
+      "overstruck": 170,
       "overstrike": 25
     }
   },

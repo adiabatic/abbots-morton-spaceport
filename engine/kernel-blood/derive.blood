@@ -403,8 +403,25 @@ pub fn derive(index: Index) -> Derived fails { SettleError } {
 }
 
 /// The index of the every-set spec derived from this index's ([`derive`]), which keeps the original's beside it. This index is of a spec as written, never of a derived one.
+/// Refuses copies that leave out a set of the spec as written that some record is gated on, so that a set the derivation drops shows rather than settling as if it were off.
+priv fn check_copied_sets(index: Index, copies: Vec<RuneCopy>) fails { SettleError } {
+    for set in sets_of(index) {
+        let copied = false
+        for copy in copies { if copy.sets.contains(set) { copied = true } }
+        if copied { continue }
+        for entry in index.spec.root.runes {
+            for kind in RECORD_KINDS {
+                for record in entry.1.policy.list(kind) {
+                    if record.when.feature is .Some(gate) { if gate == set { fail defect("internal error: the derived spec has no copy with ${index.resolve(set)} on, which a record of ${index.resolve(entry.0)} is gated on") } }
+                }
+            }
+        }
+    }
+}
+
 pub fn Index.every_set(index: Index) -> Index fails { SettleError } {
     let derived = derive(index)?
+    check_copied_sets(index, derived.copies)?
     let every = Index.build(move derived.spec, [Derivation { original: [index.clone()], copies: move derived.copies }])
     if every.fault is .Some(fault) { fail defect("in the table for every set $fault, a letter counting once for each combination of the sets that rename it") }
     every

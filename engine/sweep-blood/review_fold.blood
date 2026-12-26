@@ -1,4 +1,4 @@
-// The review units of the changed table rows. Each changed configuration's diff is added ([`UnitFinder.add`]), which queues its part of the candidate scan: its changed letters with their spelling and the texts of their rules' certificates, the texts of the accept's sweep, and its changed join rows with their cells' spellings and the kerning inventory's shortest text that holds the pair. The scan ([`UnitFinder.scan`]) finds the cell changes the texts show and a text for each join row, and the fold ([`UnitFinder.fold`]) makes one unit of a change and the configurations that one text shows it under.
+// The review units of the changed table rows. Each settled configuration's view of the table diff (`table_view.blood`) is added ([`UnitFinder.add`]), which queues its part of the candidate scan: its changed letters with their spelling and the texts of their rules' certificates, the texts of the accept's sweep, and its changed join rows with their cells' spellings and the kerning inventory's shortest text that holds the pair. The scan ([`UnitFinder.scan`]) finds the cell changes the texts show and a text for each join row, and the fold ([`UnitFinder.fold`]) makes one unit of a change and the configurations that one text shows it under.
 //
 // The diff of the table for every combination of the stylistic sets comes last ([`UnitFinder.add_combined`]) and queues a part for each combination that no table of its own settles, except one that it changes nothing for and no larger one either. The scan answers only what is a combination's own: a change that a text shows under it where no configuration beneath it shows the same at the same place. A unit is of every combination that shows the change at a place where it is some combination's own. The combinations make cell and join units alone, apart from those of the settled configurations, whose units are the same with that table and without it. What the table changed and no unit shows, [`UnitFinder.unseen`] says.
 //
@@ -194,7 +194,7 @@ priv fn inventory_pairs(book: ReviewBook, inventory: [KernText], diff: ConfigDif
     best
 }
 
-/// Takes one configuration's diff and queues its part of the candidate scan. `extra` is the texts of the accept's sweep.
+/// Takes one settled configuration's view of the table diff and queues its part of the candidate scan. `extra` is the texts of the accept's sweep.
 pub fn UnitFinder.add(mut f: UnitFinder, mut book: ReviewBook, spec: SpecView, inventory: [KernText], change: TableChange, extra: [u32]) fails { SweepError } {
     let diff = f.rows.add(mut book, change)?
     let config = change.config.clone()
@@ -254,7 +254,7 @@ pub fn UnitFinder.add_combined(mut f: UnitFinder, mut book: ReviewBook, spec: Sp
         if entry.old is .Some(old) { if entry.new is .Some(new) { cells = (book.id(old.outcome), book.id(new.outcome)) } }
         let _ = f.combined_changes.insert((book.id(base_label(entry.key.input)), cells.0, cells.1))
     }
-    // A join row that a settled configuration's diff has too is looked for among the candidates alone.
+    // A join row that a settled configuration's view has too is looked for among the candidates alone.
     let joins: Vec<JoinChange> = []
     let known: Vec<bool> = []
     let unsettled = false
@@ -451,7 +451,8 @@ priv fn UnitFinder.scan_request(mut f: UnitFinder, spec: SpecView, fonts: InkFon
     pen.key("configs")
     pen.raw(configs)
     pen.end_map()
-    parse_scan_request(pen.out) catch { SweepError { message } => fail sweep_failure("the candidate scan's request: $message") }
+    let request = parse_scan_request(pen.out) catch { SweepError { message } => fail sweep_failure("the candidate scan's request: $message") }
+    request
 }
 
 /// The id of a text the scan found, or 0 for none.
@@ -522,7 +523,7 @@ pub fn UnitFinder.unseen(f: UnitFinder, book: ReviewBook, units: [ReviewUnit]) -
     if unseen.is_empty() { return .None }
     unseen.sort()
     unseen.dedup()
-    .Some("the rules for two or more stylistic sets on together changed for ${std.text.join(unseen, ", ")}, and no text of this corpus shows it; `make review-accept` looks for a longer text that does")
+    .Some("the rules for stylistic sets on in a configuration other than the settled ones changed for ${std.text.join(unseen, ", ")}, and no text of this corpus shows it; `make review-accept` looks for a longer text that does")
 }
 
 /// Every glyph that a cell change or a join row names, on either side. A join row of the table for every combination that no text shows makes no unit, so its glyphs are not among them.

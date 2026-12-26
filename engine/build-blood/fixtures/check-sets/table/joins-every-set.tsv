@@ -1,26 +1,26 @@
-# join table, config every-set
-left	right	junction	extension
-qsOy.sole	qsOy.sole	break	0
-qsOy.sole	qsOy.sole.ex-y0	break	0
-qsOy.sole	qsTea_qsOy.sole	break	0
-qsOy.sole	qsTea_qsOy.sole.ex-y0	break	0
-qsOy.sole.ex-y0	qsTea.full.en-y0	baseline	0
-qsOy.sole.ex-y0.locked	qsTea.full.en-y0	baseline	0
-qsOy.sole.locked	qsOy.sole	break	0
-qsOy.sole.locked	qsOy.sole.ex-y0	break	0
-qsOy.sole.locked	qsTea_qsOy.sole	break	0
-qsOy.sole.locked	qsTea_qsOy.sole.ex-y0	break	0
-qsTea.full	qsTea.full	break	0
-qsTea.full	qsTea_qsOy.sole	break	0
-qsTea.full	qsTea_qsOy.sole.ex-y0	break	0
-qsTea.full.en-y0	qsTea.full	break	0
-qsTea.full.en-y0	qsTea_qsOy.sole	break	0
-qsTea.full.en-y0	qsTea_qsOy.sole.ex-y0	break	0
-qsTea.full.locked	qsTea.full	break	0
-qsTea.full.locked	qsTea_qsOy.sole	break	0
-qsTea.full.locked	qsTea_qsOy.sole.ex-y0	break	0
-qsTea_qsOy.sole	qsOy.sole	break	0
-qsTea_qsOy.sole	qsOy.sole.ex-y0	break	0
-qsTea_qsOy.sole	qsTea_qsOy.sole	break	0
-qsTea_qsOy.sole	qsTea_qsOy.sole.ex-y0	break	0
-qsTea_qsOy.sole.ex-y0	qsTea.full.en-y0	baseline	0
+# join table, config every-set, sets ss05,ss03
+left	right	junction	extension	under
+qsOy.sole	qsOy.sole	break	0	f
+qsOy.sole	qsOy.sole.ex-y0	break	0	f
+qsOy.sole	qsTea_qsOy.sole	break	0	f
+qsOy.sole	qsTea_qsOy.sole.ex-y0	break	0	f
+qsOy.sole.ex-y0	qsTea.full.en-y0	baseline	0	f
+qsOy.sole.ex-y0.locked	qsTea.full.en-y0	baseline	0	f
+qsOy.sole.locked	qsOy.sole	break	0	f
+qsOy.sole.locked	qsOy.sole.ex-y0	break	0	f
+qsOy.sole.locked	qsTea_qsOy.sole	break	0	f
+qsOy.sole.locked	qsTea_qsOy.sole.ex-y0	break	0	f
+qsTea.full	qsTea.full	break	0	f
+qsTea.full	qsTea_qsOy.sole	break	0	f
+qsTea.full	qsTea_qsOy.sole.ex-y0	break	0	f
+qsTea.full.en-y0	qsTea.full	break	0	f
+qsTea.full.en-y0	qsTea_qsOy.sole	break	0	f
+qsTea.full.en-y0	qsTea_qsOy.sole.ex-y0	break	0	f
+qsTea.full.locked	qsTea.full	break	0	f
+qsTea.full.locked	qsTea_qsOy.sole	break	0	f
+qsTea.full.locked	qsTea_qsOy.sole.ex-y0	break	0	f
+qsTea_qsOy.sole	qsOy.sole	break	0	f
+qsTea_qsOy.sole	qsOy.sole.ex-y0	break	0	f
+qsTea_qsOy.sole	qsTea_qsOy.sole	break	0	f
+qsTea_qsOy.sole	qsTea_qsOy.sole.ex-y0	break	0	f
+qsTea_qsOy.sole.ex-y0	qsTea.full.en-y0	baseline	0	f

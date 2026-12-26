@@ -1,0 +1,222 @@
+// The check of the table `every-set` against the spec the letters are written in. Its rows are settled over a derived spec, in which each letter a set changes has a copy for each state of its sets (derive.blood), so a mistake in that spec, or in how the engine reads it, gives a wrong row and a wrong rule that agree. This settles every row again over the original spec, with the sets on that its letters stand under, and requires the same record.
+//
+// A row is settled twice: under a combination of the sets that reaches it with the fewest sets on, and under the one that reaches it and differs from that one in the most sets, so a record that a set switches on or off where the row's letters do not say so is found too. A slot the row leaves unread up to its first boundary is given a letter, another one for each row, so a slot that should have been read is found by some of the rows it splits.
+namespace ams_kernel
+
+/// How many rows a worker takes at a time.
+priv const RESETTLE_ROWS: u32 = 262_144
+
+/// A label as the original spec's index has it: a letter's or a boundary's token. `UNKNOWN` for `#NA` and for a cell's label.
+priv fn original_tokens(index: Index, labels: LabelPool) -> Vec<Token> {
+    let original: view Index = index.original()
+    let out: Vec<Token> = []
+    for id in 0..labels.len() {
+        let text: view str = labels.text(id.to_u16())
+        let found = UNKNOWN
+        for token in [EDGE, SPACE, ZWNJ, NAMER_DOT] { if text == token_label(index, token) { found = token } }
+        let end = (try text.find(".")).ok() ?? text.len()
+        if index.sym_of(text[..end]) is .Some(name) { if original.letter(index.bare(name)) is .Some(token) { found = token } }
+        out.push(found)
+    }
+    out
+}
+
+/// A settled record of the derived spec as the original spec's index packs it.
+priv fn original_head(index: Index, head: u64) -> u64 {
+    let code = (head & 0x7F).to_u32()
+    if code <= LETTER_BASE { return head }
+    let original: view Index = index.original()
+    let bare = original.names.code(index.bare(index.rune_sym(code)))
+    let ordinal = original.names.stance(index.names.stance_syms[((head >> 12) & 0x3FF) - 1])
+    (head >> 22 << 22) | (head & 0xF80) | bare.to_u64() | (ordinal.to_u64() << 12)
+}
+
+/// The memo limits of a worker's engines, of which it has one for each combination it meets. They are small: neighboring rows share little beyond what these hold, so on the real spec larger ones make the check no faster, and with these the workers' engines stay well below the peak the enumeration sets, so `--threads` alone sets how many work.
+priv const RESETTLE_MODES: Modes = Modes {
+    deep_slot: UNKNOWN, simulated: true, follower_slots: true, trace_memo: true, journal: false, explain: false, prospect_entries: 229_376, candidate_entries: 229_376,
+    trace_buckets: 262_144, skip_concrete_deep: true,
+}
+
+/// What the workers read of the table, each list by the table's own ids.
+priv struct Resettling {
+    index: view Index,
+    grain: view Grain,
+    chains: view Chains,
+    combinations: view LetterCombinations,
+    /// Each label as the original spec's index has it.
+    tokens: Vec<Token>,
+    /// The combinations each label stands under.
+    stands: view Vec<u32>,
+    /// Each settled record's packed head as the original spec's index has it.
+    heads: Vec<u64>,
+    /// The labels a slot that a row leaves unread may hold.
+    fillers: Vec<u16>,
+}
+
+priv fn Resettling.of(index: Index, g: Grain, chains: Chains, standing: Standing) -> Resettling {
+    let tokens = original_tokens(index, g.product.labels)
+    let heads: Vec<u64> = []
+    for id in 0..g.product.settled.len() {
+        let words = g.product.settled.get(id.to_u32())
+        heads.push(if words.len() == 0 { 0 } else { original_head(index, words[0]) })
+    }
+    let fillers: Vec<u16> = []
+    for id in 0..tokens.len() { if tokens[id].is_letter() && !g.product.labels.text(id.to_u16()).contains(".") { fillers.push(id.to_u16()) } }
+    Resettling { index, grain: g, chains, combinations: standing.combinations, tokens, stands: standing.stands, heads, fillers }
+}
+
+/// The combinations among `reached` that are best for a turn: for the first those with the fewest sets on, and for the second those that differ from `first` in the most sets.
+priv fn best_of(reached: u32, first: u32, turn: u32) -> u32 {
+    let best: u64 = 0
+    let out: u32 = 0
+    for c in 0u32..32 {
+        if ((reached >> c) & 1) == 0 { continue }
+        let score = if turn == 0 { 64 - c.to_u64().popcount() } else { (c ^ first).to_u64().popcount() }
+        if out == 0 || score > best {
+            best = score
+            out = 1u32 << c
+        } else if score == best { out |= 1u32 << c }
+    }
+    out
+}
+
+/// One of the combinations in `bits`, the row's number choosing among them, so that rows of one mask take each in turn.
+priv fn by_row(bits: u32, row: u32) -> u32 {
+    let skip = row % bits.to_u64().popcount().to_u32()
+    let rest = bits
+    for _ in 0..skip { rest &= rest - 1 }
+    lowest_bit(rest)
+}
+
+/// A combination that reaches a row: for the first turn one with the fewest sets on, and for the second one that differs from it in the most sets, or None where that is the same one. `picks` holds the best combinations of each mask for either turn.
+priv fn combination_of(mut picks: WordMap<u32>, reached: u32, row: u32, turn: u32) -> Option<u32> {
+    if reached == 0 { return .None }
+    let fewest = picks.get(reached.to_u64()) ?? 0
+    if fewest == 0 {
+        fewest = best_of(reached, 0, 0)
+        picks.put(reached.to_u64(), fewest)
+    }
+    let first = by_row(fewest, row)
+    if turn == 0 { return .Some(first) }
+    let key = reached.to_u64() | ((first.to_u64() + 1) << 32)
+    let farthest = picks.get(key) ?? 0
+    if farthest == 0 {
+        farthest = best_of(reached, first, 1)
+        picks.put(key, farthest)
+    }
+    let second = by_row(farthest, row)
+    if second == first { .None } else { .Some(second) }
+}
+
+/// The labels of a row's right slots under a combination, each slot the row leaves unread before its first boundary filled in with a letter. A slot past a boundary is left as it is, since the window ends there. A label that is neither `#NA` nor a letter or boundary of the spec as written is an error in the table.
+priv fn Resettling.slots(r: Resettling, key: Key, row: u32, turn: u32, bit: u32) -> [u16; 4] fails { SettleError } {
+    let slots: [u16; 4] = [key.right1, key.right2, key.right3, key.right4]
+    let count = r.fillers.len()
+    for slot in 0u64..4 {
+        if slot > 0 && r.tokens[slots[slot - 1].to_u64()].is_boundary() { break }
+        if slots[slot] != r.grain.order.na {
+            if r.tokens[slots[slot].to_u64()] == UNKNOWN { fail plain_error("internal error: the row ${window_text(r.grain.spelled(row))} holds ${debug_str(r.grain.product.labels.text(slots[slot]).to_owned())} in a right slot, which names no letter or boundary of the spec as written") }
+            continue
+        }
+        let pick = (row.to_u64() + slot * 7 + turn.to_u64() * 3) % count
+        while ((r.stands[r.fillers[pick].to_u64()] >> bit) & 1) == 0 { pick = (pick + 1) % count }
+        slots[slot] = r.fillers[pick]
+    }
+    slots
+}
+
+/// A settled record as a person reads it: its cell, its junction and its connector pixels.
+priv fn resettled_record(index: Index, s: Settled) -> str {
+    let junction = s.junction()
+    let joins = if junction == 0 { "joining nothing" } else { "joining at ${index.height_text(junction)}" }
+    "${cell_label(index, s)} ${joins} with ${s.extension()} extra pixel(s)"
+}
+
+/// What is said of a row that comes out otherwise: the row, what the table and the spec as written settle it to, and the records the row cites, which are where to look.
+priv fn Resettling.finding(r: Resettling, row: u32, bit: u32, slots: [u16; 4], came: str) -> str {
+    let labels: view LabelPool = r.grain.product.labels
+    let class = r.grain.class_of(row)
+    let own = r.grain.product.settled.get(class.settled.to_u32())
+    let recorded = settled_of(own)
+    recorded.head = r.heads[class.settled.to_u64()]
+    let after = std.text.join(labels.spelled(slots), ", ")
+    let window = window_text(r.grain.spelled(row))
+    let on = texts_of(r.index, r.combinations.sets_on(bit))
+    let sets = if on.is_empty() { "no set" } else { std.text.join(on, " and ") }
+    let cited = r.grain.provenance(r.index, row)
+    let records = if cited.is_empty() { "the records" } else { "a record of ${std.text.join(cited, ", ")}" }
+    "the table settles the row $window to ${resettled_record(r.index.original(), recorded)}, and the spec as written, with $sets on and $after after the letter, $came. The row comes from the spec with a copy of each letter for each state of its sets (derive.blood), so the copy of the letter or of a neighbor stands for other records than the letter does as written, or the engine reads $records otherwise in the two specs"
+}
+
+/// Settles the rows of a span for one turn, and answers how many it settled.
+priv fn Resettling.span(r: Resettling, mut engines: Vec<Vec<Engine>>, mut picks: WordMap<u32>, from: u32, to: u32, turn: u32) -> u64 fails { SettleError } {
+    let g: view Grain = r.grain
+    let original: view Index = r.index.original()
+    let cx = Cx { index: original }
+    let settles: u64 = 0
+    let base = g.base_of(from)
+    let cursors: Vec<u64> = []
+    for row in from..to {
+        while g.starts[base + 1] <= row { base += 1 }
+        let .Some(bit) = combination_of(mut picks, r.chains.reached_under_next(mut cursors, row), row, turn) else { continue }
+        let at = bit.to_u64()
+        while engines.len() <= at { engines.push([]) }
+        if engines[at].is_empty() { engines[at].push(Engine.new(original, r.combinations.sets_on(bit), RESETTLE_MODES)) }
+        let held = g.product.bases[base]
+        let class = g.class_of(row)
+        let key = g.key(row)
+        let left_settled = g.product.left_settled(held, class)
+        let left = if left_settled == 0 { Left { bits: r.tokens[held.left.to_u64()].bits, extension: 0 } } else { Left.of(Settled { head: r.heads[left_settled.to_u64()], adjustments: [] }) }
+        let slots = r.slots(key, row, turn, bit)?
+        let window = Slots.new(r.tokens[slots[0].to_u64()], r.tokens[slots[1].to_u64()], r.tokens[slots[2].to_u64()], r.tokens[slots[3].to_u64()])
+        let tried = try engines[at][0].settled_id(cx, left, r.tokens[held.input.to_u64()], window, false)
+        settles += 1
+        let came: str = ""
+        match tried {
+            .Ok(id) => {
+                let words = engines[at][0].settled_words(id)
+                let own = g.product.settled.get(class.settled.to_u32())
+                let same = words.len() == own.len() && words[0] == r.heads[class.settled.to_u64()]
+                if same { for place in 1..own.len() { if words[place] != own[place] { same = false } } }
+                if same { continue }
+                came = "settles it to ${resettled_record(original, settled_of(words))}"
+            },
+            .Err(error) => { came = "does not settle it: ${error.message}" },
+        }
+        fail plain_error(r.finding(row, bit, slots, came))
+    }
+    settles
+}
+
+/// Settles the rows of a span again, every row under its first combination and then every row under its second, so that an engine's memo serves neighboring rows.
+priv fn Resettling.turn(r: Resettling, mut engines: Vec<Vec<Engine>>, mut picks: WordMap<u32>, from: u32, to: u32) -> u64 fails { SettleError } {
+    let least = r.span(mut engines, mut picks, from, to, 0)?
+    least + r.span(mut engines, mut picks, from, to, 1)?
+}
+
+/// Settles every row that some text reaches again over the original spec, on at most `workers` threads, and answers how many windows it settled. The first row in table order that comes out otherwise is the error.
+pub fn resettle_rows(index: Index, g: Grain, chains: Chains, standing: Standing, workers: u64) -> u64 needs { std.tasks.Tasks } fails { SettleError } {
+    let r = Resettling.of(index, g, chains, standing)
+    let count = g.len().to_u32()
+    let turns = (count.to_u64() + RESETTLE_ROWS.to_u64() - 1) / RESETTLE_ROWS.to_u64()
+    let list = Worklist.new(turns)
+    let made = std.tasks.run_workers(worker_count(workers, turns)) { _ =>
+        let mine: WorkerAnswers<u64, SettleError> = WorkerAnswers.new()
+        let engines: Vec<Vec<Engine>> = []
+        let picks: WordMap<u32> = WordMap.new(0)
+        while mine.next(list) is .Some(at) {
+            let from = at.to_u32() * RESETTLE_ROWS
+            let to = std.num.min(from + RESETTLE_ROWS, count)
+            mine.put(list, at, try r.turn(mut engines, mut picks, from, to))
+        }
+        mine
+    }
+    match gather(move made, turns) {
+        .Ok(answers) => {
+            let total: u64 = 0
+            for answer in answers { total += answer }
+            total
+        },
+        .Err(error) => { fail error.clone() },
+    }
+}

@@ -44,10 +44,10 @@ STAMP = "kern-inventory-boundary"
 ZWNJ = 0x200C
 
 
-def head_line(config: str, decision: DecisionTable, stamp: str) -> str:
-    """A configuration's head line, with its newline, holding the decision table's reachable cells and beside lists and no rule, stamped `stamp`: what the kern stage reads of a head."""
+def head_line(decision: DecisionTable, stamp: str) -> str:
+    """The table's head line, with its newline, holding the decision table's reachable cells, its beside lists, empty where it lists none, and their combinations, and no rule, stamped `stamp`: what the kern stage reads of a head."""
     head: dict[str, Any] = {
-        "config": config,
+        "config": decision.config,
         "inputs": stamp,
         "identity_guard_rules": 0,
         "cited_provenance": [],
@@ -59,19 +59,22 @@ def head_line(config: str, decision: DecisionTable, stamp: str) -> str:
         "rules": [],
     }
     for key in table_module.BESIDE_KEYS:
-        labels = getattr(decision, key)
-        if labels is not None:
-            head[key] = sorted(labels)
+        head[key] = sorted(getattr(decision, key) or ())
+    head["combinations"] = {
+        "sets": list(decision.combinations.sets),
+        "beside": {key: list(decision.combinations.beside.get(key, ())) for key in table_module.BESIDE_KEYS},
+        "rules": [],
+    }
     return f"# {table_module.WINDOWS_FORMAT}\t{json.dumps(head)}\n"
 
 
-def write_head(out_dir: Path, config: str, line: str, stamp: str) -> None:
-    """Write a configuration's head file around the head line `line` and its windows head stamped `stamp` over it, under `out_dir`, as a build commits them."""
+def write_head(out_dir: Path, line: str, stamp: str) -> None:
+    """Write the table's head file around the head line `line` and its windows head stamped `stamp` over it, under `out_dir`, as a build commits them."""
     out_dir.mkdir(parents=True, exist_ok=True)
-    head_file = table_module.windows_head_file(out_dir, config)
+    head_file = table_module.windows_head_file(out_dir)
     with open(head_file, "wb") as raw, gzip.GzipFile(filename="", mode="wb", fileobj=raw, mtime=0) as handle:
         handle.write(line.encode())
-    output = table_module.windows_output(config)
+    output = table_module.WINDOWS_OUTPUT
     stamps = {
         table_module.INPUTS_STAMP: stamp,
         table_module.HEAD_FILE_STAMP: {
@@ -84,11 +87,11 @@ def write_head(out_dir: Path, config: str, line: str, stamp: str) -> None:
     fixtures.put_head(out_dir, row_delta.Head(output, 0, 0, stamps, base, (), row_delta.MERGE_KEY))
 
 
-def write_tables(out_dir: Path, tables: Mapping[str, tuple[DecisionTable, JoinTable]], stamp: str) -> None:
-    """Write each configuration's head (`head_line`, `write_head`) and join table under `out_dir`, as a build leaves them for the kern stage to read."""
-    for config, (decision, joins) in tables.items():
-        write_head(out_dir, config, head_line(config, decision, stamp), stamp)
-        (out_dir / f"joins-{config}.tsv").write_text(table_module.join_tsv(config, joins.rows))
+def write_tables(out_dir: Path, tables: tuple[DecisionTable, JoinTable], stamp: str) -> None:
+    """Write the table's head (`head_line`, `write_head`) and join table under `out_dir`, as a build leaves them for the kern stage to read."""
+    decision, joins = tables
+    write_head(out_dir, head_line(decision, stamp), stamp)
+    table_module.joins_path(out_dir).write_text(table_module.join_tsv(joins))
 
 
 @pytest.fixture
@@ -141,11 +144,10 @@ def written(tmp_path_factory) -> Path:
     root = tmp_path_factory.mktemp("kern-inventory")
     spec, out = kernable_spec(), root / "out"
     out.mkdir()
-    tables, _digests = table_build_exec.build_tables(spec, root / "tables", inputs=STAMP)
+    table_build_exec.build_tables(spec, root / "tables", inputs=STAMP)
     after_tables_exec.run(
         spec,
         root / "tables",
-        list(tables),
         STAMP,
         out,
         namer_dots=glyph_chain_exec.namer_dot_glyphs(),
@@ -202,9 +204,8 @@ def test_the_gates_only_check_holds_the_inventory_to_the_facing_pairs(written, t
 
     spec = kernable_spec()
     tables = written.parent / "tables"
-    built = run_build.serialized_tables(tables, STAMP)
-    assert built is not None
-    chain = run_build.glyph_chain_alone(spec, tables, list(built), STAMP)
+    assert run_build.serialized_tables(tables, STAMP) is not None
+    chain = run_build.glyph_chain_alone(spec, tables, STAMP)
     facing = run_build_gates.facing_side_names(chain.chain.resolution)
     font, target = tmp_path / "Senior-Regular.otf", tmp_path / kern_inventory.KERN_INVENTORY_JSON
     font.write_bytes((written / font.name).read_bytes())
@@ -301,12 +302,19 @@ def test_a_check_answer_outside_its_specification_is_refused(tmp_path, monkeypat
 def _echoed(spec, directory: Path, root: Path, names: Path, *, marks: bool) -> dict:
     """The inventory section of the kern request the binary builds over `spec` with no settled cell, the pages under `root` and the map `names`; without `marks`, from a kern payload with no kern glyph."""
     write_tables(
-        directory, {"default": (DecisionTable(config="default"), JoinTable(config="default", rows=()))}, STAMP
+        directory,
+        (DecisionTable(config=table_module.TABLE), JoinTable(config=table_module.TABLE, rows=())),
+        STAMP,
     )
     request = glyph_chain_exec.request_document(
-        spec, directory, ("default",), STAMP, namer_dots=glyph_chain_exec.namer_dot_glyphs(), allow=()
+        spec,
+        directory,
+        STAMP,
+        namer_dots=glyph_chain_exec.namer_dot_glyphs(),
+        allow=(),
+        configs=("default",),
     )
-    request["format"] = "ams-kern-inventory-request/1"
+    request["format"] = "ams-kern-inventory-request/2"
     request["inventory"] = {
         "pages": [{"name": name, "path": str(root / name)} for name in kern_inventory.MANUAL_PAGES],
         "glyph_names": str(names),

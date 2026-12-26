@@ -1,9 +1,9 @@
-// Tests of the emission in whole runs of the glyph chain over the fixture builds of `fixtures/emit/`, which `engine/fixtures/make_emit_fixtures.py` writes: the texts and the contexts, the refusals, and the fonts a run compiles.
+// Tests of the emission in whole runs of the glyph chain over the fixture builds of `fixtures/emit/`, which `engine/fixtures/make_emit_fixtures.py` writes: the texts and the context, the refusals, and the fonts a run compiles.
 namespace ams_build
 
-/// The dump of the glyph chain's letters under six configurations, without the two kern records the kern lookup refuses.
+/// The dump of the glyph chain's letters, reported under the five configurations its sets make, without the two kern records the kern lookup refuses.
 priv fn letters_emission() -> ChainFixture {
-    ChainFixture { dump: "fixtures/glyph-chain/letters/spec.json", extras: "fixtures/emit/letters/extras.json", tables: "fixtures/emit/letters", configs: ["default", "ss03", "ss04", "ss05", "ss03+ss05", "ss07"], stamp: "emit-cli", golden: "fixtures/emit/golden/letters" }
+    ChainFixture { dump: "fixtures/glyph-chain/letters/spec.json", extras: "fixtures/emit/letters/extras.json", tables: "fixtures/emit/letters", configs: ["default", "ss03", "ss04", "ss05", "ss03+ss05"], stamp: "emit-cli", golden: "fixtures/emit/golden/letters" }
 }
 
 /// The glyph chain's marked alphabet, which forms a ligature and kerns five marks.
@@ -13,14 +13,14 @@ priv fn marked_emission() -> ChainFixture {
     out
 }
 
-/// Six letters whose tables have a guarded ligature, a marker tag, joint rows and lookahead slots past the first.
+/// Six letters whose table has a guarded ligature, joint rows and lookahead slots past the first, reported under three configurations.
 priv fn narrowed_emission() -> ChainFixture {
-    ChainFixture { dump: "fixtures/emit/narrowed/spec.json", extras: "fixtures/emit/narrowed/extras.json", tables: "fixtures/emit/narrowed", configs: ["default", "ss04", "ss03+ss05"], stamp: "emit-cli", golden: "fixtures/emit/golden/narrowed" }
+    ChainFixture { dump: "fixtures/emit/narrowed/spec.json", extras: "fixtures/emit/narrowed/extras.json", tables: "fixtures/emit/narrowed", configs: ["default", "ss03", "ss04"], stamp: "emit-cli", golden: "fixtures/emit/golden/narrowed" }
 }
 
-/// Six letters and the one table that covers every combination of the stylistic sets.
+/// Six letters whose table spells copies of four stylistic sets, reported under default alone.
 priv fn every_set_emission() -> ChainFixture {
-    ChainFixture { dump: "fixtures/emit/every-set/spec.json", extras: "fixtures/emit/every-set/extras.json", tables: "fixtures/emit/every-set", configs: ["every-set"], stamp: "emit-cli", golden: "fixtures/emit/golden/every-set" }
+    ChainFixture { dump: "fixtures/emit/every-set/spec.json", extras: "fixtures/emit/every-set/extras.json", tables: "fixtures/emit/every-set", configs: ["default"], stamp: "emit-cli", golden: "fixtures/emit/golden/every-set" }
 }
 
 /// The files a run writes for the emission's outputs.
@@ -28,11 +28,8 @@ priv const EMISSION_FILES: [(str, str); 6] = [("substitution", "substitution.jso
 
 priv const EMISSION_MIDWORD: str = "[\"a\",\"A\",\"eacute\",\"one\"]"
 
-/// The fields of an emission that answers its contexts, with a path in `directory` for each text.
+/// The fields of an emission that answers its context, with a path in `directory` for each text.
 priv fn emission_fields(directory: str) -> str { ",\"emit\":${with_paths(emit_field(EMISSION_MIDWORD, NO_EMIT_OUTPUTS, "[]", "true"), directory, EMISSION_FILES)}" }
-
-/// The fields of the table for every combination's emission, which ships that table.
-priv fn every_set_fields(directory: str) -> str { edited_once(emission_fields(directory), "\"contexts\":", "\"ships\":\"every-set\",\"contexts\":") }
 
 /// What each text of the fixture is to hold, whatever its golden says.
 priv fn emission_parts(fixture: str, file: str) -> Vec<str> {
@@ -40,21 +37,21 @@ priv fn emission_parts(fixture: str, file: str) -> Vec<str> {
         "letters substitution.json" => [r#"{"lookup":"qs_ss03_marker","statements":["#, r#"{"sub":["qsTea.ss02"],"by":"qsTea.ss02_ss03"}"#, r#"{"lookup":"qs_namer_dot_word_start","statements":["#, r#""before":[["A","a","eacute","one"]],"at":[["periodcentered"]]"#, r#"{"sub":["qsIt.sole"],"by":"qsIt.sole.ss06"}"#, r#"{"feature":"ss10","statements":["#],
         "letters kern.json" => [r#"{"feature":"kern","statements":["#],
         "letters plan.json" => ["\"qsTea.ss03.noentry\":\"qsTea.ss03\""],
-        "letters context-ss03.tsv" => ["rename\tqsTea\tqsTea.ss03\n"],
-        "letters context-default.tsv" => ["foreign\tqsTea.ss03_ss05.noentry\n"],
+        "letters context.tsv" => ["rename\tqsTea@ss03\tqsTea.ss03\n"],
         "marked substitution.json" => [r#""by":"qsDay_qsUtter"}"#],
         "narrowed substitution.json" => [r#"{"chain":"sub","before":[],"at":[["qsSee"],["qsUtter"]],"after":[["qsExam","qsLow"]]}"#],
         "every-set substitution.json" => ["[[\"qsTea.ss03\",", "[[\"qsTea.ss03_ss05\",", "[[\"qsTea.ss05.noentry\",", "[[\"qsIt.ss04\",", "[[\"qsOwe.ss07\","],
-        "every-set context-every-set.tsv" => ["rename\tqsTea@ss03_ss05.noentry\tqsTea.ss03_ss05.noentry\n"],
+        "every-set context.tsv" => ["rename\tqsTea@ss03_ss05.noentry\tqsTea.ss03_ss05.noentry\n"],
         _ => [],
     }
 }
 
-/// Holds a text of a run to what is right of it whatever its golden says: its parts, its counts of rules, which are the answer's too, and in the table for every combination each rule once, with no label in the table's own spelling.
+/// Holds a text of a run to what is right of it whatever its golden says: its parts, its counts of rules, which are the answer's too, each of the table's rules once in the emitted order, and no label in the table's own spelling outside the context.
 priv fn assert_emission(fixture: str, file: str, text: str, answer: str) needs { std.sys.Fs } fails { ams_kernel.JsonError } {
     for part in emission_parts(fixture, file) { assert text.contains(part) }
     let rules = answer_at(answer, ["emission", "gsub_rule_count"])
     let kerned = answer_at(answer, ["emission", "kern_rules"])
+    assert !text.contains(if file == "context.tsv" { "foreign" } else { "qsTea@" })
     if file == "plan.json" {
         let plan = ams_kernel.parse_json(text)?
         let gsub = at_key(plan, plan.root, "gsub")
@@ -62,41 +59,40 @@ priv fn assert_emission(fixture: str, file: str, text: str, answer: str) needs {
     } else if file == "kern.json" {
         assert fixture != "marked" || kerned != "0"
     } else if file == "emitted-order.tsv" {
-        assert "${text.lines().len() - 2}" == rules
-        if fixture == "narrowed" {
-            // The marker tag of the ss04 table is spelled as ·Low's ss03 copy in a row that table ships.
-            let tagged: u64 = 0
-            for line in text.lines() { if line.ends_with("ss04#37") && line.contains("qsLow.ss03") { tagged += 1 } }
-            assert tagged == 1 && text.lines().len() > 52
-        }
-    }
-    if fixture != "every-set" { return }
-    assert !text.contains(if file.starts_with("context-") { "foreign" } else { "qsTea@" })
-    if file == "substitution.json" {
-        let line = every_set_emission().head_line("every-set")
-        for label in ["qsTea@ss03", "qsTea@ss03_ss05", "qsTea@ss05.noentry", "qsIt@ss04", "qsOwe@ss07"] { assert line.contains("\"$label\"") }
-    } else if file == "emitted-order.tsv" {
+        let lines = text.lines()
+        let rows = lines.len() - 2
+        assert "$rows" == rules && rows > 0
+        // Each row's provenance lists the table's rules it ships, `every-set#<number>` each, separated by `; `.
         let sources: Vec<str> = []
-        for row in text.split("\n") { if row.contains("\tevery-set#") { sources.push(row.split("\tevery-set#")[1].clone()) } }
+        for at in 2..lines.len() {
+            let fields = lines[at].split("\t")
+            for source in fields[fields.len() - 1].split("; ") {
+                assert source.starts_with("every-set#")
+                sources.push(source[10..].clone())
+            }
+        }
         sources.sort()
         let every: Vec<str> = []
         for at in 0..sources.len() { every.push("$at") }
         every.sort()
-        assert sources == every && "${sources.len()}" == rules && rules != "0"
+        assert sources == every && "${sources.len()}" == answer_at(answer, ["summary", "rules"])
+    }
+    if fixture == "every-set" && file == "substitution.json" {
+        let line = every_set_emission().head_line()
+        for label in ["qsTea@ss03", "qsTea@ss03_ss05", "qsTea@ss05.noentry", "qsIt@ss04", "qsOwe@ss07"] { assert line.contains("\"$label\"") }
     }
 }
 
-/// How what a run over the fixture emits for `file` differs from the golden of that name: one of the emission's files, or `context-<config>.tsv` for a configuration's context.
+/// How what a run over the fixture emits for `file` differs from the golden of that name: one of the emission's files, or `context.tsv` for the table's context.
 priv fn emission_golden_told(fixture: ChainFixture, file: str) -> str needs { std.sys.Host, ams_sweep.Posix } fails { std.sys.IoError, std.os.Errno, ams_kernel.JsonError } {
     let scratch = std.r#test.TempDir.with_prefix("ams-emission")?
     defer scratch.close()?
     let directory = scratch.path()
     fixture.write_tables(directory, [])?
-    let fields = if fixture.configs[0] == "every-set" { every_set_fields(directory) } else { emission_fields(directory) }
-    let told = fixture.run(directory, fixture.request(directory, fields))?
+    let told = fixture.run(directory, fixture.request(directory, emission_fields(directory)))?
     if !told.refused.is_empty() { return told.refused }
     if answer_at(told.answer, ["emission", "texts"]) != "{}" { return "the answer holds texts" }
-    let text = if file.starts_with("context-") { answer_at(told.answer, ["emission", "contexts", file[8..file.len() - 4].clone()]) } else { whole_text("$directory/$file") }
+    let text = if file == "context.tsv" { answer_at(told.answer, ["emission", "context"]) } else { whole_text("$directory/$file") }
     assert_emission(ams_sweep.file_name(fixture.golden), file, text, told.answer)?
     golden_told(fixture, file, text)
 }
@@ -107,7 +103,7 @@ test "the emission's goldens are those of its fixtures and of the hand-made tabl
         for fixture in [letters_emission(), marked_emission(), narrowed_emission(), every_set_emission()] {
             let folder = ams_sweep.file_name(fixture.golden)
             for file in EMISSION_FILES { wanted.push("$folder/${file.1}") }
-            for config in fixture.configs { wanted.push("$folder/context-$config.tsv") }
+            wanted.push("$folder/context.tsv")
         }
         assert goldens_apart("fixtures/emit/golden", wanted)? == ""
     }
@@ -132,22 +128,7 @@ test "the letters' emitted order is its golden" { provide { std.sys.Host, ams_sw
 test "the letters' plan is its golden" { provide { std.sys.Host, ams_sweep.Posix } { assert emission_golden_told(letters_emission(), "plan.json")? == "" } }
 
 @tag("golden", "golden-emit")
-test "the letters' context under default is its golden" { provide { std.sys.Host, ams_sweep.Posix } { assert emission_golden_told(letters_emission(), "context-default.tsv")? == "" } }
-
-@tag("golden", "golden-emit")
-test "the letters' context under ss03 is its golden" { provide { std.sys.Host, ams_sweep.Posix } { assert emission_golden_told(letters_emission(), "context-ss03.tsv")? == "" } }
-
-@tag("golden", "golden-emit")
-test "the letters' context under ss04 is its golden" { provide { std.sys.Host, ams_sweep.Posix } { assert emission_golden_told(letters_emission(), "context-ss04.tsv")? == "" } }
-
-@tag("golden", "golden-emit")
-test "the letters' context under ss05 is its golden" { provide { std.sys.Host, ams_sweep.Posix } { assert emission_golden_told(letters_emission(), "context-ss05.tsv")? == "" } }
-
-@tag("golden", "golden-emit")
-test "the letters' context under ss03+ss05 is its golden" { provide { std.sys.Host, ams_sweep.Posix } { assert emission_golden_told(letters_emission(), "context-ss03+ss05.tsv")? == "" } }
-
-@tag("golden", "golden-emit")
-test "the letters' context under ss07 is its golden" { provide { std.sys.Host, ams_sweep.Posix } { assert emission_golden_told(letters_emission(), "context-ss07.tsv")? == "" } }
+test "the letters' context is its golden" { provide { std.sys.Host, ams_sweep.Posix } { assert emission_golden_told(letters_emission(), "context.tsv")? == "" } }
 
 @tag("golden", "golden-emit")
 test "the marks' substitution feature is its golden" { provide { std.sys.Host, ams_sweep.Posix } { assert emission_golden_told(marked_emission(), "substitution.json")? == "" } }
@@ -168,7 +149,7 @@ test "the marks' emitted order is its golden" { provide { std.sys.Host, ams_swee
 test "the marks' plan is its golden" { provide { std.sys.Host, ams_sweep.Posix } { assert emission_golden_told(marked_emission(), "plan.json")? == "" } }
 
 @tag("golden", "golden-emit")
-test "the marks' context under default is its golden" { provide { std.sys.Host, ams_sweep.Posix } { assert emission_golden_told(marked_emission(), "context-default.tsv")? == "" } }
+test "the marks' context is its golden" { provide { std.sys.Host, ams_sweep.Posix } { assert emission_golden_told(marked_emission(), "context.tsv")? == "" } }
 
 @tag("golden", "golden-emit")
 test "the narrowed tables' substitution feature is its golden" { provide { std.sys.Host, ams_sweep.Posix } { assert emission_golden_told(narrowed_emission(), "substitution.json")? == "" } }
@@ -189,56 +170,43 @@ test "the narrowed tables' emitted order is its golden" { provide { std.sys.Host
 test "the narrowed tables' plan is its golden" { provide { std.sys.Host, ams_sweep.Posix } { assert emission_golden_told(narrowed_emission(), "plan.json")? == "" } }
 
 @tag("golden", "golden-emit")
-test "the narrowed tables' context under default is its golden" { provide { std.sys.Host, ams_sweep.Posix } { assert emission_golden_told(narrowed_emission(), "context-default.tsv")? == "" } }
+test "the narrowed tables' context is its golden" { provide { std.sys.Host, ams_sweep.Posix } { assert emission_golden_told(narrowed_emission(), "context.tsv")? == "" } }
 
 @tag("golden", "golden-emit")
-test "the narrowed tables' context under ss04 is its golden" { provide { std.sys.Host, ams_sweep.Posix } { assert emission_golden_told(narrowed_emission(), "context-ss04.tsv")? == "" } }
+test "the every-set fixture's substitution feature is its golden" { provide { std.sys.Host, ams_sweep.Posix } { assert emission_golden_told(every_set_emission(), "substitution.json")? == "" } }
 
 @tag("golden", "golden-emit")
-test "the narrowed tables' context under ss03+ss05 is its golden" { provide { std.sys.Host, ams_sweep.Posix } { assert emission_golden_told(narrowed_emission(), "context-ss03+ss05.tsv")? == "" } }
+test "the every-set fixture's cursive feature is its golden" { provide { std.sys.Host, ams_sweep.Posix } { assert emission_golden_told(every_set_emission(), "cursive.json")? == "" } }
 
 @tag("golden", "golden-emit")
-test "the table for every combination's substitution feature is its golden" { provide { std.sys.Host, ams_sweep.Posix } { assert emission_golden_told(every_set_emission(), "substitution.json")? == "" } }
+test "the every-set fixture's kern feature is its golden" { provide { std.sys.Host, ams_sweep.Posix } { assert emission_golden_told(every_set_emission(), "kern.json")? == "" } }
 
 @tag("golden", "golden-emit")
-test "the table for every combination's cursive feature is its golden" { provide { std.sys.Host, ams_sweep.Posix } { assert emission_golden_told(every_set_emission(), "cursive.json")? == "" } }
+test "the every-set fixture's behavior classes are their golden" { provide { std.sys.Host, ams_sweep.Posix } { assert emission_golden_told(every_set_emission(), "behavior_classes.json")? == "" } }
 
 @tag("golden", "golden-emit")
-test "the table for every combination's kern feature is its golden" { provide { std.sys.Host, ams_sweep.Posix } { assert emission_golden_told(every_set_emission(), "kern.json")? == "" } }
+test "the every-set fixture's emitted order is its golden" { provide { std.sys.Host, ams_sweep.Posix } { assert emission_golden_told(every_set_emission(), "emitted-order.tsv")? == "" } }
 
 @tag("golden", "golden-emit")
-test "the table for every combination's behavior classes are their golden" { provide { std.sys.Host, ams_sweep.Posix } { assert emission_golden_told(every_set_emission(), "behavior_classes.json")? == "" } }
+test "the every-set fixture's plan is its golden" { provide { std.sys.Host, ams_sweep.Posix } { assert emission_golden_told(every_set_emission(), "plan.json")? == "" } }
 
 @tag("golden", "golden-emit")
-test "the table for every combination's emitted order is its golden" { provide { std.sys.Host, ams_sweep.Posix } { assert emission_golden_told(every_set_emission(), "emitted-order.tsv")? == "" } }
+test "the every-set fixture's context is its golden" { provide { std.sys.Host, ams_sweep.Posix } { assert emission_golden_told(every_set_emission(), "context.tsv")? == "" } }
 
-@tag("golden", "golden-emit")
-test "the table for every combination's plan is its golden" { provide { std.sys.Host, ams_sweep.Posix } { assert emission_golden_told(every_set_emission(), "plan.json")? == "" } }
-
-@tag("golden", "golden-emit")
-test "the table for every combination's context is its golden" { provide { std.sys.Host, ams_sweep.Posix } { assert emission_golden_told(every_set_emission(), "context-every-set.tsv")? == "" } }
-
-test "the table for every combination ships alone beside a configuration's, and is refused where it would fold" {
+test "the every-set fixture's kern pairs name the reported configuration, and its summary counts the table's rules" {
     provide { std.sys.Host, ams_sweep.Posix } {
         let every = every_set_emission()
         let scratch = std.r#test.TempDir.with_prefix("ams-emission")?
         defer scratch.close()?
         let directory = scratch.path()
         every.write_tables(directory, [])?
-        let joins = whole_text("fixtures/emit/every-set/joins-every-set.tsv").replace("config every-set", "config default")
-        write_chain_table(directory, "default", edited_once(every.head_line("every-set"), "\"config\":\"every-set\"", "\"config\":\"default\""), joins, every.stamp)?
-        let request = edited_once(edited_once(every.request(directory, every_set_fields(directory)), "\"tables\":[", "\"tables\":[${chain_table_entry(directory, "default")},"), "\"answered\":[]", "\"answered\":[\"kern_tsv\"]")
-        let told = every.run(directory, request)?
+        let told = every.run(directory, edited_once(every.request(directory, emission_fields(directory)), "\"answered\":[]", "\"answered\":[\"kern_tsv\"]"))?
         assert told.refused.is_empty()
         for file in EMISSION_FILES { assert golden_told(every, file.1, whole_text("$directory/${file.1}")) == "" }
-        assert answer_at(told.answer, ["emission", "contexts", "every-set"]) != "absent" && answer_at(told.answer, ["emission", "contexts"]).starts_with("{\"default\":")
         let tsv = answer_at(told.answer, ["texts", "kern_tsv"])
         assert tsv.contains("\tdefault") && !tsv.contains("every-set")
-        let rules = answer_at(told.answer, ["summary", "every_set_rules"])
-        assert answer_at(told.answer, ["summary", "configs"]) == "[\"default\"]" && rules != "null" && answer_at(told.answer, ["summary", "rules_per_config"]) == "{\"default\":$rules}"
-        assert answer_at(told.answer, ["summary", "notes"]).contains("1 configurations and the table for every combination of the stylistic sets")
-        let folded = every.run(directory, edited_once(request, "\"ships\":\"every-set\"", "\"ships\":null"))?
-        assert answer_at(folded.answer, ["emission"]) == "{\"refused\":[\"EmitError\",\"every-set is among the configurations' tables, and it is not a configuration: its rules ship in place of theirs, never folded with them\"]}"
+        let rules = answer_at(told.answer, ["summary", "rules"])
+        assert rules != "absent" && rules != "0" && answer_at(told.answer, ["summary", "configs"]) == "absent"
     }
 }
 
@@ -251,7 +219,7 @@ test "an emitted text asked for in the answer is the file's bytes, and no file i
         letters.write_tables(directory, [])?
         let asked = "[\"substitution\",\"cursive\",\"kern\",\"behavior_classes\",\"emitted_order\",\"plan\"]"
         let told = letters.run(directory, letters.request(directory, ",\"emit\":${emit_field(EMISSION_MIDWORD, NO_EMIT_OUTPUTS, asked, "false")}"))?
-        assert told.refused.is_empty() && answer_at(told.answer, ["emission", "contexts"]) == "{}" && files_there(directory, EMISSION_FILES).is_empty()
+        assert told.refused.is_empty() && answer_at(told.answer, ["emission", "context"]) == "null" && files_there(directory, EMISSION_FILES).is_empty()
         for file in EMISSION_FILES { assert golden_told(letters, file.1, answer_at(told.answer, ["emission", "texts", file.0.clone()])) == "" }
         let rows = whole_text("fixtures/emit/golden/letters/emitted-order.tsv").split("\n").len() - 3
         let kerned = whole_text("fixtures/emit/golden/letters/kern.json").split("\"after\":[\"uni200C\",").len() - 1
@@ -286,8 +254,8 @@ test "a plan asked for alone is the golden's" {
     }
 }
 
-/// What the letters' emission is refused with where these edits are made in their head lines, once it is known that the run wrote its summary and none of the emission's files.
-priv fn emission_refusal(edits: [(str, str, str)]) -> str needs { std.sys.Host, ams_sweep.Posix } fails { std.sys.IoError, std.os.Errno } {
+/// What the letters' emission is refused with where these edits are made in their head line, once it is known that the run wrote its summary and none of the emission's files.
+priv fn emission_refusal(edits: [(str, str)]) -> str needs { std.sys.Host, ams_sweep.Posix } fails { std.sys.IoError, std.os.Errno } {
     let letters = letters_emission()
     let scratch = std.r#test.TempDir.with_prefix("ams-emission")?
     defer scratch.close()?
@@ -299,26 +267,13 @@ priv fn emission_refusal(edits: [(str, str, str)]) -> str needs { std.sys.Host, 
     answer_at(told.answer, ["emission", "refused"])
 }
 
-test "a table whose model of the shipped order disagrees with the fold is refused, and no emitted file is written" {
-    provide { std.sys.Host, ams_sweep.Posix } {
-        assert emission_refusal([("ss04", "\"buckets\":[0,", "\"buckets\":[")])? == "[\"EmitError\",\"ss04: the table carries 29 rule buckets for 30 rules\"]"
-        let bucket = emission_refusal([("ss05", "\"buckets\":[0,", "\"buckets\":[1,")])?
-        assert bucket.starts_with("[\"EmitError\",\"ss05: rule 0 for ") && bucket.ends_with("; `rule_buckets` in engine/kernel-blood/published.blood and `SpelledRule.bucket` in engine/build-blood/emit_gsub.blood disagree\"]")
-        let order = "\"fold_order\":[\"default\",\"ss03\",\"ss03+ss05\",\"ss04\",\"ss05\",\"ss07\"]"
-        assert emission_refusal([("ss07", order, "\"fold_order\":[\"ss03\",\"default\"]")])? == "[\"EmitError\",\"ss07: the kernel's exchange expects the fold to visit ['ss03', 'default'] in that order, but the emission visits ['default', 'ss03', 'ss03+ss05', 'ss04', 'ss05', 'ss07']; `fold_ranks` in engine/kernel-blood/spellings.blood and `fold_rules` in engine/build-blood/emit_gsub.blood disagree\"]"
-    }
-}
-
-test "a rule the fold cannot ship is refused, and no emitted file is written" {
+test "a rule that names a glyph outside the plan, or a locked copy in a raw lookahead class, is refused, and no emitted file is written" {
     provide { std.sys.Host, ams_sweep.Posix } {
         // The first rule's outcome, and the first lookahead class, which is the first rule's.
         let outcome = "\"qsIt.sole.en-y0\",[],false]"
         let boundaries = "[\"uni200C\",\"space\",\"periodcentered\"]"
-        assert emission_refusal([("default", outcome.clone(), "\"qsZoo.sole\",[],false]")])?.starts_with("[\"EmitError\",\"feature fold conflict at ('")
-        assert emission_refusal([("", outcome.clone(), "\"qsZoo.sole\",[],false]")])? == "[\"EmitError\",\"rules name glyphs outside the planned glyph set: ['qsZoo.sole']\"]"
-        assert emission_refusal([("", boundaries.clone(), "[\"uni200C\",\"space\",\"periodcentered\",\"qsPea.noentry\"]")])? == "[\"EmitError\",\"locked copy or ZWNJ lock output in a raw lookahead class: ['qsPea.noentry']\"]"
-        let tagged = emission_refusal([("", boundaries, "[\"qsPea@ss03\"]")])?
-        assert tagged.starts_with("[\"EmitError\",\"default: the rule for ") && tagged.ends_with(" names the marker tag qsPea@ss03, which this spec's marker features do not give another configuration (relevant features [])\"]")
+        assert emission_refusal([(outcome, "\"qsZoo.sole\",[],false]")])? == "[\"EmitError\",\"rules name glyphs outside the planned glyph set: ['qsZoo.sole']\"]"
+        assert emission_refusal([(boundaries, "[\"uni200C\",\"space\",\"periodcentered\",\"qsPea.noentry\"]")])? == "[\"EmitError\",\"locked copy or ZWNJ lock output in a raw lookahead class: ['qsPea.noentry']\"]"
     }
 }
 
@@ -460,10 +415,9 @@ test "an emission or a compile of a shape no writer writes is refused with its m
         letters.write_tables(directory, [])?
         let fields = "${emission_fields(directory)},${written_compile(directory)?}"
         let cases = [
-            ("\"contexts\":true", "\"contexts\":true,\"ships\":\"ss03+ss04+ss05+ss07\"", "emit.ships is \"ss03+ss04+ss05+ss07\", where it is \"every-set\" for the table of that name"),
-            ("\"contexts\":true", "\"contexts\":true,\"ships\":\"every-set\"", "emit.ships names the table every-set, and the request's tables list none"),
+            ("\"context\":true", "\"context\":true,\"ships\":\"every-set\"", "emit holds the fields "), ("\"context\":true", "\"contexts\":true", "emit holds the fields "),
             ("\"midword\":$EMISSION_MIDWORD", "\"midword\":[\"a b\"]", "emit.midword[0] is \"a b\", which is no glyph name"),
-            ("\"answered\":[]", "\"answered\":[\"plan\"]", "emit.answered[0] asks for plan in the answer, and emit.outputs.plan names a path for it"), ("\"contexts\":true", "\"contexts\":\"yes\"", "emit.contexts is a string, not a boolean"),
+            ("\"answered\":[]", "\"answered\":[\"plan\"]", "emit.answered[0] asks for plan in the answer, and emit.outputs.plan names a path for it"), ("\"context\":true", "\"context\":\"yes\"", "emit.context is a string, not a boolean"),
             ("$directory/chain-Bold.otf", "$directory/plan.json", "compile.outputs.bold names the path emit.outputs.plan names"), ("$directory/chain-Bold.otf", "$directory/chain-Regular.otf", "compile.outputs.bold names the path compile.outputs.regular names"),
         ]
         for case in cases {
@@ -474,22 +428,20 @@ test "an emission or a compile of a shape no writer writes is refused with its m
     }
 }
 
-test "a record that any one table cites counts as used" {
+test "a record the table cites counts as used, and one it does not cite is reported unused" {
     provide { std.sys.Host, ams_sweep.Posix } {
         let letters = letters_emission()
         let scratch = std.r#test.TempDir.with_prefix("ams-emission")?
         defer scratch.close()?
         let directory = scratch.path()
-        // No rule of the tables cites the record, so it is in their lists alone.
+        // No rule of the table cites the record, so it is in the table's `cited_provenance` alone.
         let record = "glyph_data/runes/qsTea.yaml:policy.refuse[3]"
-        // The configurations whose tables cite the record.
-        let citing: Vec<Vec<str>> = [letters.configs.clone(), ["default"], ["ss04"], ["ss07"], []]
-        for held in citing {
-            let edits: Vec<(str, str, str)> = []
-            for config in letters.configs { if !has_text(held, config) { edits.push((config.clone(), "\"$record\",", "")) } }
+        for cited in [true, false] {
+            let edits: Vec<(str, str)> = []
+            if !cited { edits.push(("\"$record\",", "")) }
             letters.write_tables(directory, edits)?
             let told = letters.run(directory, letters.request(directory, ""))?
-            assert told.refused.is_empty() && answer_at(told.answer, ["summary", "unused_records"]).contains(record) == held.is_empty()
+            assert told.refused.is_empty() && answer_at(told.answer, ["summary", "unused_records"]).contains(record) == !cited
         }
     }
 }

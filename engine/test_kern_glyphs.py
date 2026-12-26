@@ -5,7 +5,6 @@ They follow one mark through every layer: the loader (`load_kern_glyphs` in `eng
 
 from __future__ import annotations
 
-import dataclasses
 import json
 import textwrap
 import warnings
@@ -18,7 +17,6 @@ from engine.pipeline import defects, fingerprint, kern, minting, spec_load
 from engine.pipeline import table as table_module
 from engine.pipeline.model import CellId, ResolvedSpec, kern_glyph_cell
 from engine.pipeline.settle import cell_label
-from engine.pipeline.table import DecisionTable
 from engine.review import kern_routes, kern_writer, store_lock
 from engine.test_kern import (
     IT,
@@ -153,14 +151,9 @@ def with_groups(groups: str, punctuation: str = PUNCTUATION) -> str:
 
 
 def built_tables(spec: ResolvedSpec, rows, beside: dict[str, list[CellId]], config: str = "default"):
-    """One configuration's join table beside a decision table whose head lists `beside`, a map from a head key (`table.BESIDE_KEYS`) to the cells settled there. A key it leaves out lists the cells `BESIDE_CELLS` gives it: the registry has the ZWNJ and the namer dot as tokens, so the stage refuses a head with no cell beside a boundary."""
-    joins = tables(spec, {config: rows})
-    listed: dict[str, frozenset[str]] = {
-        key: frozenset(cell_label(spec, one) for one in beside.get(key, BESIDE_CELLS[key]))
-        for key in table_module.BESIDE_KEYS
-    }
-    decision = dataclasses.replace(DecisionTable(config=config), **listed)
-    return {config: (decision, joins[config])}
+    """The table (`test_kern.tables`) with one configuration's join rows and a head that lists `beside` under it, a map from a head key (`table.BESIDE_KEYS`) to the cells settled there. A key it leaves out lists the cells `BESIDE_CELLS` gives it: the registry has the ZWNJ and the namer dot as tokens, so the stage refuses a head with no cell beside a boundary."""
+    listed = {key: list(beside.get(key, BESIDE_CELLS[key])) for key in table_module.BESIDE_KEYS}
+    return tables(spec, {config: rows}, {config: listed})
 
 
 BREAK_ROWS = [(IT, TEA_FULL, "break")]
@@ -373,19 +366,9 @@ class TestTheBreaks:
 
     def test_tables_whose_heads_list_no_edge_cells_are_refused(self, tmp_path):
         spec = load(tmp_path, marks=("period",))
-        joins = tables(spec, {"default": BREAK_ROWS})["default"]
-        old = {
-            "default": (
-                DecisionTable(
-                    config="default",
-                    zwnj_before=frozenset({cell_label(spec, IT)}),
-                    zwnj_after=frozenset({cell_label(spec, TEA_FULL_LOCKED)}),
-                ),
-                joins,
-            )
-        }
-        with pytest.raises(kern.KernInternalError, match="has no edge_before"):
-            kern.resolve(spec, old, realized(spec, CELLS))
+        built = built_tables(spec, BREAK_ROWS, {"edge_before": [], "edge_after": []})
+        with pytest.raises(kern.KernInternalError, match="edge_before"):
+            kern.resolve(spec, built, realized(spec, CELLS))
 
     def test_a_cell_listed_before_the_edge_with_a_live_exit_is_refused(self, tmp_path):
         spec = load(tmp_path, marks=("period",))
@@ -396,17 +379,9 @@ class TestTheBreaks:
 
     def test_a_spec_with_no_mark_reads_no_edge_cells(self, tmp_path):
         spec = load(tmp_path, marks=())
-        joins = tables(spec, {"default": BREAK_ROWS})["default"]
-        old = {
-            "default": (
-                DecisionTable(
-                    config="default",
-                    zwnj_before=frozenset({cell_label(spec, IT)}),
-                    zwnj_after=frozenset({cell_label(spec, TEA_FULL_LOCKED)}),
-                ),
-                joins,
-            )
-        }
+        old = tables(
+            spec, {"default": BREAK_ROWS}, {"default": {"zwnj_before": [IT], "zwnj_after": [TEA_FULL_LOCKED]}}
+        )
         assert members(kern.resolve(spec, old, realized(spec, CELLS))) == {
             (IT, TEA_FULL),
             (IT, TEA_FULL_LOCKED),
@@ -960,7 +935,7 @@ class MarkedTree:
         self.routes.schema_dir = spec_load.DEFAULT_SCHEMA_DIR
         spec = load(tmp_path / "scratch", kerns, punctuation, ("period", "quotedblleft"), roomy_alphabet())
         built = built_tables(spec, BREAK_ROWS, EDGES)
-        self.routes.tables = lambda: (built, "the-stamp", None)  # pyright: ignore[reportAttributeAccessIssue]
+        self.routes.table = lambda: (built, "the-stamp", None)  # pyright: ignore[reportAttributeAccessIssue]
 
     def base(self, owner: str) -> str:
         if owner.startswith("group:"):
@@ -1330,7 +1305,7 @@ class TestTheGroupEdits:
         tree = self._tree(tmp_path)
         spec = tree.routes._load(tree.routes.runes_dir)
         built = built_tables(spec, BREAK_ROWS, {**EDGES, "edge_after": [TEA_FULL, TEA_HALF, IT]})
-        tree.routes.tables = lambda: (built, "the-stamp", None)  # pyright: ignore[reportAttributeAccessIssue]
+        tree.routes.table = lambda: (built, "the-stamp", None)  # pyright: ignore[reportAttributeAccessIssue]
         status, reply = tree.set("every", "qsTea[half]", 1, "group")
         assert (status, reply["reaches"]) == (200, ["period|qsTea[half]", "quotedblleft|qsTea[half]"]), reply
         status, reply = tree.set("every", "qsTea", 2, "group")

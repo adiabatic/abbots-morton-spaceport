@@ -1,8 +1,0 @@
-# join table, config default
-left	right	junction	extension
-qsNo.loop	qsTea.full	break	0
-qsNo.loop.en-y0	qsTea.full	break	0
-qsNo.flipped.en-y0	qsTea.half	break	0
-qsIt.sole.ex-y0	qsNo.loop.en-y0	baseline	0
-qsIt.sole.ex-y0	qsNo.flipped.en-y0	baseline	0
-qsTea.full	qsIt.sole	break	0

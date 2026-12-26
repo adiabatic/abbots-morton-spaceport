@@ -1,4 +1,4 @@
-// The tests of what a replay may leave out: the runes each rune's records read, the imports' digest, the count of a walk's texts, and the record a narrowed walk starts from.
+// The tests of what a replay may leave out: the runes each rune's records read, the count of a walk's texts, and the record a narrowed walk starts from.
 namespace ams_build
 
 priv const MINI_SPEC: str = "fixtures/mini-spec.json"
@@ -109,18 +109,7 @@ test "a record against a rune joins the closure with all it reads" {
     }
 }
 
-test "the imports' digest is of the configurations in the order of their names" {
-    let held = GateTable { rules: 0, settlement: "", certificates: [], imports: [["qsPea", "qsTea.full", "qsMay@", "#NA", "#NA", "#NA", "qsPea.half", "default"]] }
-    let none = GateTable { rules: 0, settlement: "", certificates: [], imports: [] }
-    // The digest that `run_build.imports_digest` gives the same tables.
-    let digest = "86e90adaeda9e68d82d0e8268c5faebaab8bb57eeae8a3ca2aed5b38e2847b0d"
-    assert imports_digest(["ss03", "default"], [held.clone(), none.clone()]) == digest
-    assert imports_digest(["default", "ss03"], [none.clone(), held.clone()]) == digest
-    assert imports_digest(["default", "ss03"], [none.clone(), none.clone()]) != digest
-    assert imports_digest(["default", "ss03"], [held, none]) != digest
-}
-
-priv const SMALL_RECORD: str = "{\"format\":\"ams-replay/1\",\"max_length\":4,\"families\":null,\"walked\":true,\"configs\":{},\"structure\":\"s1\",\"runes\":{\"a\":\"1\",\"b\":\"2\",\"c\":\"3\"},\"imports\":\"i1\",\"pass\":true,\"error\":null}"
+priv const SMALL_RECORD: str = "{\"format\":\"ams-replay/2\",\"max_length\":4,\"families\":null,\"walked\":true,\"combinations\":{\"default\":{},\"ss03\":{}},\"structure\":\"s1\",\"runes\":{\"a\":\"1\",\"b\":\"2\",\"c\":\"3\"},\"pass\":true,\"error\":null}"
 
 /// The families a replay walks when `b` reads `a` and `c` nothing, with these digests, `a=1` and so on.
 priv fn small_families(record: str, digests: [str], combinations: [str]) -> Option<Vec<str>> fails { ams_kernel.JsonError } {
@@ -129,51 +118,49 @@ priv fn small_families(record: str, digests: [str], combinations: [str]) -> Opti
     for one in digests { runes.push(NamedText { name: one[0..1].clone(), value: one[2..].clone() }) }
     let previous: Option<ams_kernel.Json> = .None
     if !record.is_empty() { previous = .Some(ams_kernel.parse_json(record)?) }
-    replay_families(closure, previous, "s1", runes, "i1", combinations)
+    replay_families(closure, previous, "s1", runes, combinations)
 }
 
 test "only what moved and what reads it is walked" {
     let none: Vec<str> = []
-    assert small_families(SMALL_RECORD, ["a=1", "b=2", "c=3"], [])? == .Some(none.clone())
-    assert small_families(SMALL_RECORD, ["a=9", "b=2", "c=3"], [])? == .Some(["a", "b"])
-    assert small_families(SMALL_RECORD, ["c=9", "b=2", "a=1"], [])? == .Some(["c"])
+    let both: Vec<str> = ["default", "ss03"]
+    assert small_families(SMALL_RECORD, ["a=1", "b=2", "c=3"], both)? == .Some(none.clone())
+    assert small_families(SMALL_RECORD, ["a=9", "b=2", "c=3"], both)? == .Some(["a", "b"])
+    assert small_families(SMALL_RECORD, ["c=9", "b=2", "a=1"], both)? == .Some(["c"])
     // A digest of no rune of the spec moves nothing, and a rune the record lacks is one that moved.
-    assert small_families(SMALL_RECORD, ["a=1", "b=2", "c=3", "n=4"], [])? == .Some(none)
-    assert small_families(SMALL_RECORD.replace(",\"c\":\"3\"", ""), ["a=1", "b=2", "c=3"], [])? == .Some(["c"])
+    assert small_families(SMALL_RECORD, ["a=1", "b=2", "c=3", "n=4"], both)? == .Some(none)
+    assert small_families(SMALL_RECORD.replace(",\"c\":\"3\"", ""), ["a=1", "b=2", "c=3"], both)? == .Some(["c"])
 }
 
-test "combinations the last replay did not cover are walked whole" {
+test "a record of other combinations than the replay walks is no base" {
     let digests: Vec<str> = ["a=1", "b=2", "c=3"]
     let none: Vec<str> = []
-    assert small_families(SMALL_RECORD, digests, ["ss03+ss05", "ss05+ss07"])?.is_none()
-    let covered = SMALL_RECORD.replace("\"structure\"", "\"$COMBINATIONS_KEY\":{\"ss03+ss05\":{},\"ss05+ss07\":{}},\"structure\"")
-    assert small_families(covered, digests, ["ss03+ss05", "ss05+ss07"])? == .Some(none.clone())
-    assert small_families(covered, digests, ["ss03+ss05"])?.is_none()
-    assert small_families(covered, digests, ["ss03+ss05", "ss03+ss07"])?.is_none()
-    assert small_families(covered, digests, [])? == .Some(none)
+    assert small_families(SMALL_RECORD, digests, ["default", "ss03"])? == .Some(none)
+    for combinations in [["default"].to_vec(), ["ss03", "default"], ["default", "ss03", "ss05"], ["default", "ss05"], []] { assert small_families(SMALL_RECORD, digests, combinations)?.is_none() }
 }
 
 test "a record that is no base walks every text" {
     let digests: Vec<str> = ["a=1", "b=2", "c=3"]
-    assert small_families("", digests, [])?.is_none()
+    let both: Vec<str> = ["default", "ss03"]
+    assert small_families("", digests, both)?.is_none()
     for (from, to) in [
-        ("ams-replay/1", "ams-replay/0"),
+        ("ams-replay/2", "ams-replay/1"),
         ("\"pass\":true", "\"pass\":false"),
         ("\"pass\":true", "\"pass\":\"true\""),
         ("\"s1\"", "\"s0\""),
-        ("\"i1\"", "\"i2\""),
         ("{\"a\":\"1\",\"b\":\"2\",\"c\":\"3\"}", "null"),
         ("{\"a\":\"1\",\"b\":\"2\",\"c\":\"3\"}", "[\"a\"]"),
         ("\"c\":\"3\"", "\"c\":\"3\",\"gone\":\"4\""),
         ("\"pass\":true,", ""),
-        ("\"format\":\"ams-replay/1\",", ""),
+        ("\"format\":\"ams-replay/2\",", ""),
         ("\"structure\":\"s1\",", ""),
-        ("\"imports\":\"i1\",", ""),
+        ("\"combinations\":{\"default\":{},\"ss03\":{}},", ""),
+        ("{\"default\":{},\"ss03\":{}}", "[\"default\",\"ss03\"]"),
         ("\"runes\":{\"a\":\"1\",\"b\":\"2\",\"c\":\"3\"},", ""),
     ] {
         let record = SMALL_RECORD.replace(from, to)
         assert record != SMALL_RECORD
-        assert small_families(record, digests, [])?.is_none()
+        assert small_families(record, digests, both)?.is_none()
     }
 }
 

@@ -2,9 +2,9 @@
 namespace ams_kernel
 
 /// One configuration's table, folded on its own.
-priv fn folded_of(index: Index) -> Folded fails { SettleError } {
+priv fn folded_of(index: Index) -> Folded needs { std.tasks.Tasks } fails { SettleError } {
     let options = Options.new(index)?
-    fold_alone(index, "default", mut options, enumerated(index, TABLE_MODES))?
+    fold_product(index, mut options, enumerated(index, TABLE_MODES))?
 }
 
 /// How far a record's own adjustments move its entry.
@@ -66,118 +66,130 @@ priv fn stretched_dump() -> str {
 }
 
 test "the joins and the cells beside each boundary are the ones a scan of the rows finds" {
-    let texts = folding_specs()
-    texts.push(stretched_dump())
-    texts.push(colliding_dump(false))
-    let pixels: Vec<i64> = []
-    for text in texts {
-        let index = index_of_dump(text)
-        let folded = folded_of(index)?
-        let p: view Product = folded.grain.product
-        let joins: Vec<(str, str, str, i64)> = []
-        for row in folded.joins.rows {
-            joins.push((row.left.clone(), row.right.clone(), row.junction.clone(), row.extension))
-            if !pixels.contains(row.extension) { pixels.push(row.extension) }
+    provide { std.tasks.PoolTasks } {
+        let texts = folding_specs()
+        texts.push(stretched_dump())
+        texts.push(colliding_dump(false))
+        let pixels: Vec<i64> = []
+        for text in texts {
+            let index = index_of_dump(text)
+            let folded = folded_of(index)?
+            let p: view Product = folded.grain.product
+            let joins: Vec<(str, str, str, i64)> = []
+            for row in folded.joins.rows {
+                joins.push((row.left.clone(), row.right.clone(), row.junction.clone(), row.extension))
+                if !pixels.contains(row.extension) { pixels.push(row.extension) }
+            }
+            assert joins == plain_joins(index, p) && folded.joins.config == DEFAULT_CONFIG
+            assert folded.edge.before == plain_beside(p, "#EDGE", true) && folded.edge.after == plain_beside(p, "#EDGE", false)
+            assert folded.zwnj.before == plain_beside(p, "uni200C", true) && folded.zwnj.after == plain_beside(p, "uni200C", false)
+            assert folded.namer_dot.before == plain_beside(p, "periodcentered", true) && folded.namer_dot.after == plain_beside(p, "periodcentered", false)
+            assert !folded.edge.before.is_empty() && !folded.zwnj.after.is_empty()
         }
-        assert joins == plain_joins(index, p) && folded.joins.config == DEFAULT_CONFIG
-        assert folded.edge.before == plain_beside(p, "#EDGE", true) && folded.edge.after == plain_beside(p, "#EDGE", false)
-        assert folded.zwnj.before == plain_beside(p, "uni200C", true) && folded.zwnj.after == plain_beside(p, "uni200C", false)
-        assert folded.namer_dot.before == plain_beside(p, "periodcentered", true) && folded.namer_dot.after == plain_beside(p, "periodcentered", false)
-        assert !folded.edge.before.is_empty() && !folded.zwnj.after.is_empty()
+        pixels.sort()
+        assert pixels == [-1, 0, 2, 3]
     }
-    pixels.sort()
-    assert pixels == [-1, 0, 2, 3]
 }
 
 test "no cell joins across a boundary, and after a ZWNJ exactly the letters with an entry are locked" {
-    let index = mini_index()
-    let folded = folded_of(index)?
-    for base in folded.grain.product.bases {
-        let left = folded.grain.product.labels.text(base.left).to_owned()
-        for at in base.from.to_u64()..base.to.to_u64() {
-            let settled = settled_of(folded.grain.product.settled.get(folded.grain.product.rows[at].settled.to_u32()))
-            if folded.grain.order.is_boundary(base.right1) { assert settled.exit() == 0 && settled.junction() == 0 }
-            if !boundaryish(left) { continue }
-            assert settled.entry() == 0
-            let locked = false
-            for bits in settled.adjustments { if (Adjustment { bits }).form() == .Locked { locked = true } }
-            assert locked == (left == ZWNJ_LABEL && index.form(settled.code()).entry_bearing)
+    provide { std.tasks.PoolTasks } {
+        let index = mini_index()
+        let folded = folded_of(index)?
+        for base in folded.grain.product.bases {
+            let left = folded.grain.product.labels.text(base.left).to_owned()
+            for at in base.from.to_u64()..base.to.to_u64() {
+                let settled = settled_of(folded.grain.product.settled.get(folded.grain.product.rows[at].settled.to_u32()))
+                if folded.grain.order.is_boundary(base.right1) { assert settled.exit() == 0 && settled.junction() == 0 }
+                if !boundaryish(left) { continue }
+                assert settled.entry() == 0
+                let locked = false
+                for bits in settled.adjustments { if (Adjustment { bits }).form() == .Locked { locked = true } }
+                assert locked == (left == ZWNJ_LABEL && index.form(settled.code()).entry_bearing)
+            }
         }
     }
 }
 
 test "a record that fires is cited, and so is one that only a rule names, each once and in order" {
-    let index = mini_index()
-    let folded = folded_of(index)?
-    let wanted: Set<str> = Set.new()
-    for pointer in folded.grain.product.fired { wanted.insert(index.pointer_text(pointer)) }
-    for rule in folded.table.rules {
-        for note in rule.provenance { for word in note.split(" ") { if word.contains(".yaml:") { wanted.insert(word.clone()) } } }
+    provide { std.tasks.PoolTasks } {
+        let index = mini_index()
+        let folded = folded_of(index)?
+        let wanted: Set<str> = Set.new()
+        for pointer in folded.grain.product.fired { wanted.insert(index.pointer_text(pointer)) }
+        for rule in folded.table.rules {
+            for note in rule.provenance { for word in note.split(" ") { if word.contains(".yaml:") { wanted.insert(word.clone()) } } }
+        }
+        assert folded.cited.len() == wanted.len() && !folded.cited.is_empty()
+        for at in 0..folded.cited.len() {
+            assert wanted.contains(folded.cited[at])
+            if at > 0 { assert folded.cited[at - 1].cmp(folded.cited[at]) == .Less }
+        }
+        let cited: Vec<str> = ["qsPea.yaml:policy.prefer[0]"]
+        let rule = Rule { input: 0, slots: [], outcome: 0, provenance: ["prefer  qsPea.yaml:policy.prefer[0]", "toward qsTea.yaml:stances.half.exits[1] and qsMay.yaml:x", "identity catch-all"], joint: false }
+        add_cited(mut cited, [rule.clone(), rule])
+        assert cited == ["qsPea.yaml:policy.prefer[0]", "qsTea.yaml:stances.half.exits[1]", "qsMay.yaml:x"]
     }
-    assert folded.cited.len() == wanted.len() && !folded.cited.is_empty()
-    for at in 0..folded.cited.len() {
-        assert wanted.contains(folded.cited[at])
-        if at > 0 { assert folded.cited[at - 1].cmp(folded.cited[at]) == .Less }
-    }
-    let cited: Vec<str> = ["qsPea.yaml:policy.prefer[0]"]
-    let rule = Rule { input: 0, slots: [], outcome: 0, provenance: ["prefer  qsPea.yaml:policy.prefer[0]", "toward qsTea.yaml:stances.half.exits[1] and qsMay.yaml:x", "identity catch-all"], joint: false }
-    add_cited(mut cited, [rule.clone(), rule])
-    assert cited == ["qsPea.yaml:policy.prefer[0]", "qsTea.yaml:stances.half.exits[1]", "qsMay.yaml:x"]
 }
 
 test "rows that settle into other records than the enumeration reached are refused by name" {
-    let index = mini_index()
-    let options = Options.new(index)?
-    let p = enumerated(index, TABLE_MODES)
-    // A record of ·Tea's `full` stance beside those the rows settle into, and then one of theirs taken out.
-    let extra = settled_head(cell_bits(letter_named(index, "qsTea").code(), 2, 0, 0), 0, 0)
-    let listed = p.reached.clone()
-    let id = p.settled.intern([extra, Adjustment.of(.Trim, .Exit, 7).bits])
-    while p.outcomes.len() <= id.to_u64() { p.outcomes.push(p.outcomes[0]) }
-    p.reached.push(id)
-    let said = refused(try fold_alone(index, "default", mut options, move p))
-    assert said.starts_with("the product's reachable cells disagree with the fold rows': [\"") && said.contains("qsTea.full")
-    let short = enumerated(index, TABLE_MODES)
-    short.reached = listed[1..].to_vec()
-    let lost = cell_label(index, settled_of(short.settled.get(listed[0])))
-    assert refused(try fold_alone(index, "default", mut options, move short)) == "the product's reachable cells disagree with the fold rows': ${debug_strs([lost])}"
+    provide { std.tasks.PoolTasks } {
+        let index = mini_index()
+        let options = Options.new(index)?
+        let p = enumerated(index, TABLE_MODES)
+        // A record of ·Tea's `full` stance beside those the rows settle into, and then one of theirs taken out.
+        let extra = settled_head(cell_bits(letter_named(index, "qsTea").code(), 2, 0, 0), 0, 0)
+        let listed = p.reached.clone()
+        let id = p.settled.intern([extra, Adjustment.of(.Trim, .Exit, 7).bits])
+        while p.outcomes.len() <= id.to_u64() { p.outcomes.push(p.outcomes[0]) }
+        p.reached.push(id)
+        let said = refused(try fold_product(index, mut options, move p))
+        assert said.starts_with("the product's reachable cells disagree with the fold rows': [\"") && said.contains("qsTea.full")
+        let short = enumerated(index, TABLE_MODES)
+        short.reached = listed[1..].to_vec()
+        let lost = cell_label(index, settled_of(short.settled.get(listed[0])))
+        assert refused(try fold_product(index, mut options, move short)) == "the product's reachable cells disagree with the fold rows': ${debug_strs([lost])}"
+    }
 }
 
 test "joins alike but for their pixels are in the order of the pixels" {
-    let index = mini_index()
-    let p = product_of(index, [
-        hand_row(["qsIt", "qsMay.x", "qsTea", "qsMay", "#NA", "#NA", "qsIt.a"]), hand_row(["qsIt", "qsMay.x", "qsTea", "qsPea", "#NA", "#NA", "qsIt.b"]),
-        hand_row(["qsMay", "#EDGE", "qsIt", "qsTea", "#NA", "#NA", "qsMay.x"]),
-    ])
-    // The left carries four pixels on its join. One of the two cells is extended by two there and the other contracted by three, and both have one name.
-    let may = cell_bits(letter_named(index, "qsMay").code(), 1, 0, 0)
-    let it = cell_bits(letter_named(index, "qsIt").code(), 1, 0, 0)
-    let ids: Vec<u32> = [
-        p.settled.intern([settled_head(it, 0, 0), Adjustment.of(.Extend, .Entry, 2).bits]), p.settled.intern([settled_head(it, 0, 0), Adjustment.of(.Contract, .Entry, 3).bits]),
-        p.settled.intern([settled_head(may, 1, 4)]),
-    ]
-    let names: Vec<str> = ["qsIt.a", "qsIt.a", "qsMay.x"]
-    for at in 0..3 {
-        p.outcomes.push(p.labels.intern(names[at]))
-        p.rows[at].settled = ids[at].to_u16()
+    provide { std.tasks.PoolTasks } {
+        let index = mini_index()
+        let p = product_of(index, [
+            hand_row(["qsIt", "qsMay.x", "qsTea", "qsMay", "#NA", "#NA", "qsIt.a"]), hand_row(["qsIt", "qsMay.x", "qsTea", "qsPea", "#NA", "#NA", "qsIt.b"]),
+            hand_row(["qsMay", "#EDGE", "qsIt", "qsTea", "#NA", "#NA", "qsMay.x"]),
+        ])
+        // The left carries four pixels on its join. One of the two cells is extended by two there and the other contracted by three, and both have one name.
+        let may = cell_bits(letter_named(index, "qsMay").code(), 1, 0, 0)
+        let it = cell_bits(letter_named(index, "qsIt").code(), 1, 0, 0)
+        let ids: Vec<u32> = [
+            p.settled.intern([settled_head(it, 0, 0), Adjustment.of(.Extend, .Entry, 2).bits]), p.settled.intern([settled_head(it, 0, 0), Adjustment.of(.Contract, .Entry, 3).bits]),
+            p.settled.intern([settled_head(may, 1, 4)]),
+        ]
+        let names: Vec<str> = ["qsIt.a", "qsIt.a", "qsMay.x"]
+        for at in 0..3 {
+            p.outcomes.push(p.labels.intern(names[at]))
+            p.rows[at].settled = ids[at].to_u16()
+        }
+        p.bases[0].left_settled = ids[2].to_u16()
+        p.reached = ids.clone()
+        let height = index.height_text(1).to_owned()
+        let g = Grain.of(move p)
+        let lines: Vec<str> = []
+        let folds: Vec<RuleFold> = []
+        let runs = g.inputs()
+        for run in runs { folds.push(g.fold_input(index, run)?) }
+        let chains = Chains.over(g)?
+        let options = Options.new(index)?
+        for row in finish_fold(index, mut options, move g, move chains, move folds, runs)?.joins.rows { lines.push("${row.left} ${row.right} ${row.junction} ${row.extension}") }
+        assert lines == ["qsMay.x qsIt.a $height 1", "qsMay.x qsIt.a $height 6"]
     }
-    p.bases[0].left_settled = ids[2].to_u16()
-    p.reached = ids.clone()
-    let height = index.height_text(1).to_owned()
-    let g = Grain.of(move p)
-    let lines: Vec<str> = []
-    let folds: Vec<RuleFold> = []
-    let runs = g.inputs()
-    for run in runs { folds.push(g.fold_input(index, run, [])?) }
-    let chains = Chains.over(g)?
-    let options = Options.new(index)?
-    for row in finish_fold(index, mut options, move g, move chains, move folds, runs, no_guards(index))?.joins.rows { lines.push("${row.left} ${row.right} ${row.junction} ${row.extension}") }
-    assert lines == ["qsMay.x qsIt.a $height 1", "qsMay.x qsIt.a $height 6"]
 }
 
 test "two joins of one cell with one label are each a join of the table" {
-    let folded = folded_of(index_of_dump(colliding_dump(false)))?
-    let heights: Vec<str> = []
-    for row in folded.joins.rows { if row.left == "qsPea.half.ex-y0" && row.right == "qsTea.wide.en-y0" { heights.push(row.junction.clone()) } }
-    assert heights == ["baseline", "floor"]
+    provide { std.tasks.PoolTasks } {
+        let folded = folded_of(index_of_dump(colliding_dump(false)))?
+        let heights: Vec<str> = []
+        for row in folded.joins.rows { if row.left == "qsPea.half.ex-y0" && row.right == "qsTea.wide.en-y0" { heights.push(row.junction.clone()) } }
+        assert heights == ["baseline", "floor"]
+    }
 }

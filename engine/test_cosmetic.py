@@ -127,13 +127,13 @@ class TestTheLoader:
 
 
 def _redrawn_spec() -> tuple[model.ResolvedSpec, model.CellId]:
-    """The mini fixture spec (`kernable_spec`) with ss06 registered as a cosmetic set and a `cosmetic:` record on the stance of the first unjoined cell the default table reaches, whose drawing drops one ink pixel."""
+    """The mini fixture spec (`kernable_spec`) with ss06 registered as a cosmetic set and a `cosmetic:` record on the stance of the first unjoined cell `default` reaches, whose drawing drops one ink pixel. ss06 settles as `default` does, so the cell is read from `default`'s table built alone (`kernel_exec.build_alone`)."""
     base = kernable_spec()
-    tables: dict[str, tuple] = {"default": kernel_exec.build_tables(base, frozenset())}
+    decision, _joins = kernel_exec.build_alone(base, ["default"])["default"]
     cells = sorted(
         (
             cell
-            for cell in minting.mint_cell_glyphs(base, tables)
+            for cell in minting.mint_cell_glyphs(base, decision)
             if cell.entry is None
             and cell.exit is None
             and not cell.adjustments
@@ -167,7 +167,7 @@ def _redrawn_spec() -> tuple[model.ResolvedSpec, model.CellId]:
 def built(tmp_path_factory):
     spec, target = _redrawn_spec()
     directory = tmp_path_factory.mktemp("senior-cosmetic")
-    emission = fixtures.built_emission(spec, directory / "tables", ["default"])
+    emission = fixtures.built_emission(spec, directory / "tables")
     font_path = compile_exec.build_font(emission.glyphs, emission.code(), directory / "SeniorCosmetic.otf")
     return SimpleNamespace(target=target, emission=emission, font_path=font_path)
 

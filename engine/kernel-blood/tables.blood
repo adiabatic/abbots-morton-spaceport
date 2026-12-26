@@ -130,19 +130,56 @@ pub fn Rule.admits(rule: Rule, key: [u32]) -> bool {
     true
 }
 
-/// One join row: the two settled cells a junction joins, the height it joins at (or `break`), and the connector pixels the junction carries.
+/// One join row: the two settled cells a junction joins, the height it joins at (or `break`), the connector pixels the junction carries, and the combinations of the table's sets under which a text sets the two side by side.
 @derive(std.Eq)
 pub struct JoinRow {
     pub left: str,
     pub right: str,
     pub junction: str,
     pub extension: i64,
+    /// Bit n is combination n of [`JoinTable.sets`]. Never zero; a table without sets has the one combination, bit 0.
+    pub under: u32,
 }
 
-/// One configuration's join table.
+/// A join table: its name, the sets its combinations are numbered by (bit i of a combination's number is `sets[i]`), and its rows.
 pub struct JoinTable {
     pub config: str,
+    pub sets: Vec<str>,
     pub rows: Vec<JoinRow>,
+}
+
+/// The number of a combination of a table's sets, or None when it names a set the table does not have.
+pub fn JoinTable.combination(t: JoinTable, on: [str]) -> Option<u32> {
+    let bits: u32 = 0
+    for name in on {
+        let at: u64 = 0
+        while at < t.sets.len() && t.sets[at] != name { at += 1 }
+        if at == t.sets.len() { return .None }
+        bits |= 1u32 << at.to_u32()
+    }
+    .Some(bits)
+}
+
+/// The number of the combination a configuration's token names, or None when it names a set the table does not have or is not the token's canonical spelling: `default`, or set names in strictly ascending order joined with `+`.
+pub fn JoinTable.config_combination(t: JoinTable, token: str) -> Option<u32> {
+    if token == DEFAULT_CONFIG { return .Some(0) }
+    let names: Vec<str> = []
+    for name in token.split("+") {
+        if name.is_empty() { return .None }
+        if names.len() > 0 && names[names.len() - 1] >= name { return .None }
+        names.push(name.clone())
+    }
+    t.combination(names)
+}
+
+/// Whether a text reaches a row under a combination.
+pub fn JoinRow.reaches(row: JoinRow, combination: u32) -> bool { ((row.under >> combination) & 1) == 1 }
+
+/// The rows reached under one combination, in table order, as a table without sets.
+pub fn JoinTable.view(t: JoinTable, config: str, combination: u32) -> JoinTable {
+    let rows: Vec<JoinRow> = []
+    for row in t.rows { if row.reaches(combination) { rows.push(JoinRow { left: row.left.clone(), right: row.right.clone(), junction: row.junction.clone(), extension: row.extension, under: 1 }) } }
+    JoinTable { config: config.clone(), sets: [], rows }
 }
 
 /// The configuration token for a set of feature names: the names sorted, each once, and joined with `+`, or `default` for none.

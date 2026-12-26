@@ -1,0 +1,367 @@
+// What the table diff (`table_diff.blood`) changes for the texts of one combination of the stylistic sets, as a configuration's view, and what it changes for the combinations that the review reads from the table's labels.
+//
+// **A configuration's view** holds the rows that its texts reach on either side, by the masks the rows carry, with the letters named by their runes alone. A row's backtrack keeps the forms that the configuration's texts hold on that side: a form is held under a combination where a join row with it on either side, or a boundary list that holds it, carries the combination's bit. A row whose backtrack keeps none of its forms is not in the view on that side. Where rows of one side read as one key, the first of them in the side's table is the one the view holds, since a text settles by the first row it matches. The rows of one side that settle alike and differ in one constrained slot alone are one row whose slot has the members of each, until no two rows are so, as a configuration's own table holds them; the merged row stands where the first of them did, so the rows are for comparing the two sides and are not a table that first-match reads. A row that both sides hold and that the configuration's texts reach on both is changed as the table's row is, and passed over where only its mask changed. One that they reach on one side alone is removed or added, and a removed row and an added one with the same key are one changed row, or none where they settle alike. A slot keeps the members that name their letter as the configuration's texts do. The entries then come as the table diff's do: the changed ones, the regrouped ones by input, the other removals, the other additions. A join row is in the view as a row of a settlement table is, and is changed where its junction or extension is. The certificates are those of the rules that the configuration's texts reach.
+//
+// **The combinations' reading** ([`TableChange.across`]) leaves out what changed in its masks alone: the review tells the combinations' rows apart by their labels and by shaping texts, not by the masks. The table's counts take those rows from [`TableChange.reach_moves`]: added where some combination reads the row in the build alone, removed where some combination reads it in the snapshot alone.
+namespace ams_sweep
+
+/// The number of a configuration's combination among some sets: a bit for each of its sets that they hold. A set that they do not hold renames no letter.
+pub fn view_number(sets: [str], config: str) -> u32 {
+    let number: u32 = 0
+    for set in sets_named(config) { for at in 0..sets.len() { if sets[at] == set { number = number | 1u32 << at.to_u32() } } }
+    number
+}
+
+/// Whether a mask holds a combination.
+priv fn reaches(mask: u32, number: u32) -> bool { (mask >> number) & 1 == 1 }
+
+/// Whether a configuration's texts hold a backtrack's member on one side: a form that the side's `reached` names where the combination is among its combinations, and one that it does not name always, since no join row or boundary list records where it stands.
+priv fn held_under(c: TableChange, side: u64, member: str, number: u32) -> bool {
+    if side >= c.reached.len() { return true }
+    let .Some(mask) = c.reached[side].lookup(member) else { return true }
+    reaches(mask, number)
+}
+
+/// A key as a configuration's texts name its letters on one side, with the backtrack's forms that they hold, or none where its input or a slot names none of them so.
+priv fn key_under(c: TableChange, side: u64, key: SettlementKey, on: [str], number: u32) -> Option<SettlementKey> {
+    let markers: view Markers = c.markers[side]
+    let .Some(input) = markers.label_under(key.input, on) else { return .None }
+    let slots: Vec<str> = []
+    for slot in 0..key.slots.len() {
+        if key.slots[slot] == "-" {
+            slots.push("-")
+            continue
+        }
+        let members: Vec<str> = []
+        for member in key.slots[slot].split(" ") {
+            if slot == 0 {
+                if held_under(c, side, member, number) { members.push(member.clone()) }
+            } else if markers.label_under(member, on) is .Some(named) { members.push(named) }
+        }
+        if members.is_empty() { return .None }
+        if slot > 0 {
+            members.sort()
+            members.dedup()
+        }
+        slots.push(std.text.join(members, " "))
+    }
+    .Some(SettlementKey { input, slots })
+}
+
+/// The view's entries, gathered: those that both sides hold under one key of the view, and the rows of one side.
+priv struct ViewRows {
+    both: Vec<SettlementEntry>,
+    removed: Vec<SettlementEntry>,
+    added: Vec<SettlementEntry>,
+}
+
+/// Adds a row that the view holds on one side.
+priv fn ViewRows.one_side(mut rows: ViewRows, c: TableChange, row: SettlementEntry, on: [str], number: u32) {
+    let side: u64 = if row.old.is_some() { 0 } else { 1 }
+    let .Some(value) = (if side == 0 { row.old } else { row.new }) else { return }
+    if !reaches(value.reach, number) { return }
+    let .Some(key) = key_under(c, side, row.key, on, number) else { return }
+    let entry = SettlementEntry { bucket: if side == 0 { .Removed } else { .Added }, key, old: .None, new: .None, paired: [] }
+    if side == 0 { entry.old = .Some(value.clone()) } else { entry.new = .Some(value.clone()) }
+    if side == 0 { rows.removed.push(entry) } else { rows.added.push(entry) }
+}
+
+/// Notes a side's row under its key of the view where it comes before the rows already noted there.
+priv fn note_first(mut first: Map<str, u64>, key: SettlementKey, value: Option<SettlementValue>) {
+    let .Some(held) = value else { return }
+    let text = key_text(key)
+    if first.lookup(text) is .Some(row) { if row <= held.row { return } }
+    first.insert(text, held.row)
+}
+
+/// Whether a side's row is the first of its key of the view in the side's table.
+priv fn is_first(first: Map<str, u64>, key: SettlementKey, value: Option<SettlementValue>) -> bool {
+    let .Some(held) = value else { return false }
+    let .Some(row) = first.lookup(key_text(key)) else { return false }
+    row == held.row
+}
+
+/// The rows of one side in the order of its table, those at one place in the order they come.
+priv fn in_table_order(move entries: Vec<SettlementEntry>, side: u64) -> Vec<SettlementEntry> {
+    let order: Vec<(u64, u64)> = []
+    for at in 0..entries.len() { order.push((side_row(entries[at], side), at)) }
+    order.sort_by() { left, right => if left.0 != right.0 { left.0.cmp(right.0) } else { left.1.cmp(right.1) } }
+    let out: Vec<SettlementEntry> = Vec.with_capacity(entries.len())
+    for place in order { out.push(entries[place.1].clone()) }
+    out
+}
+
+priv fn side_row(entry: SettlementEntry, side: u64) -> u64 {
+    let value = if side == 0 { entry.old } else { entry.new }
+    if value is .Some(held) { held.row } else { 0 }
+}
+
+/// Rows of one side by their input, the inputs in the order they first come.
+priv struct InputRows {
+    at: Map<str, u64>,
+    inputs: Vec<str>,
+    rows: Vec<Vec<SettlementEntry>>,
+}
+
+priv fn InputRows.of(entries: [SettlementEntry]) -> InputRows {
+    let out = InputRows { at: Map.new(), inputs: [], rows: [] }
+    for entry in entries {
+        if out.at.lookup(entry.key.input) is .Some(at) {
+            out.rows[at].push(entry.clone())
+            continue
+        }
+        out.at.insert(entry.key.input.clone(), out.rows.len())
+        out.inputs.push(entry.key.input.clone())
+        out.rows.push([entry.clone()])
+    }
+    out
+}
+
+/// The entries in the order of the table diff's. Where rows of one side read as one key of the view, the first in the side's table is the one that settles the texts the key matches there, so the view holds it alone.
+priv fn ViewRows.arranged(move rows: ViewRows) -> Vec<SettlementEntry> {
+    let ViewRows { both, removed: removed_rows, added: added_rows } = rows
+    let first_old: Map<str, u64> = Map.new()
+    let first_new: Map<str, u64> = Map.new()
+    for entry in both {
+        note_first(mut first_old, entry.key, entry.old)
+        note_first(mut first_new, entry.key, entry.new)
+    }
+    for entry in removed_rows { note_first(mut first_old, entry.key, entry.old) }
+    for entry in added_rows { note_first(mut first_new, entry.key, entry.new) }
+    let out: Vec<SettlementEntry> = []
+    let removed_first: Vec<SettlementEntry> = []
+    let added_first: Vec<SettlementEntry> = []
+    for entry in both {
+        let old_first = is_first(first_old, entry.key, entry.old)
+        let new_first = is_first(first_new, entry.key, entry.new)
+        if old_first && new_first {
+            if entry.bucket != .ReachOnly { out.push(entry.clone()) }
+        } else if old_first {
+            removed_first.push(SettlementEntry { bucket: .Removed, key: entry.key.clone(), old: entry.old.clone(), new: .None, paired: [] })
+        } else if new_first { added_first.push(SettlementEntry { bucket: .Added, key: entry.key.clone(), old: .None, new: entry.new.clone(), paired: [] }) }
+    }
+    for entry in removed_rows { if is_first(first_old, entry.key, entry.old) { removed_first.push(entry.clone()) } }
+    for entry in added_rows { if is_first(first_new, entry.key, entry.new) { added_first.push(entry.clone()) } }
+    let every_removed = merged(in_table_order(move removed_first, 0), 0)
+    let every_added = merged(in_table_order(move added_first, 1), 1)
+    // A removed row and an added one with the same key are one row of the view: the first of each side with the key, since a merged row can have the key of a row after it.
+    let added_at: Map<str, u64> = Map.new()
+    for at in 0..every_added.len() {
+        let text = key_text(every_added[at].key)
+        if added_at.lookup(text).is_none() { added_at.insert(text, at) }
+    }
+    let matched: Vec<bool> = Vec.filled(every_added.len(), false)
+    let removed: Vec<SettlementEntry> = []
+    for entry in every_removed {
+        let .Some(at) = added_at.lookup(key_text(entry.key)) else {
+            removed.push(entry.clone())
+            continue
+        }
+        if matched[at] {
+            removed.push(entry.clone())
+            continue
+        }
+        matched[at] = true
+        let .Some(old) = entry.old else { continue }
+        let .Some(new) = every_added[at].new else { continue }
+        if old.outcome == new.outcome && old.joint == new.joint && old.provenance == new.provenance { continue }
+        let bucket: DiffBucket = if old.outcome == new.outcome && old.joint == new.joint { .ProvenanceOnly } else { .Changed }
+        out.push(SettlementEntry { bucket, key: entry.key.clone(), old: .Some(old.clone()), new: .Some(new.clone()), paired: [] })
+    }
+    let added: Vec<SettlementEntry> = []
+    for at in 0..every_added.len() { if !matched[at] { added.push(every_added[at].clone()) } }
+    let removed_by = InputRows.of(removed)
+    let added_by = InputRows.of(added)
+    let inputs: Vec<str> = []
+    for input in removed_by.inputs { if added_by.at.lookup(input).is_some() { inputs.push(input.clone()) } }
+    inputs.sort()
+    for input in inputs {
+        // An emptied input adds nothing to the rows that are not paired.
+        let paired: Vec<SettlementEntry> = std.mem.take(mut removed_by.rows[removed_by.at.lookup(input) ?? 0])
+        paired.append_move(move std.mem.take(mut added_by.rows[added_by.at.lookup(input) ?? 0]))
+        let key = paired[0].key.clone()
+        out.push(SettlementEntry { bucket: .Regrouped, key, old: .None, new: .None, paired })
+    }
+    for group in removed_by.rows { for entry in group { out.push(entry.clone()) } }
+    for group in added_by.rows { for entry in group { out.push(entry.clone()) } }
+    out
+}
+
+/// The rows of one side being merged, `side` saying which value they have: by row, the numbers of its input, of what it settles to, and of each slot's text.
+priv struct MergeRows {
+    entries: Vec<SettlementEntry>,
+    numbers: Vec<Vec<u32>>,
+    texts: Map<str, u32>,
+    side: u64,
+}
+
+/// The number of a text among the texts the rows have held.
+priv fn MergeRows.number(mut m: MergeRows, text: str) -> u32 {
+    if m.texts.lookup(text) is .Some(number) { return number }
+    let number = m.texts.len().to_u32()
+    m.texts.insert(text.clone(), number)
+    number
+}
+
+/// The rows of one side in the order of its table, `side` saying which value they have, with those that settle alike and differ in one constrained slot alone made one, over and over until none do: the slot the members of each in byte order, the mask theirs together. The rows keep the order of the first of each, so a merged row stands ahead of any row between its parts: the merged rows are for comparing the two sides, and are not a table that first-match reads.
+priv fn merged(move entries: Vec<SettlementEntry>, side: u64) -> Vec<SettlementEntry> {
+    let m = MergeRows { entries: [], numbers: [], texts: Map.new(), side }
+    for entry in entries {
+        let .Some(value) = (if side == 0 { entry.old } else { entry.new }) else { continue }
+        let numbers: Vec<u32> = [m.number(entry.key.input), m.number("${value.outcome}\t${value.joint}\t${value.provenance}")]
+        for slot in entry.key.slots { numbers.push(m.number(slot)) }
+        m.entries.push(entry.clone())
+        m.numbers.push(numbers)
+    }
+    loop {
+        let before = m.entries.len()
+        let slots = if m.entries.is_empty() { 0 } else { m.entries[0].key.slots.len() }
+        for slot in 0..slots { m = merged_in(move m, slot) }
+        if m.entries.len() == before { return m.entries }
+    }
+}
+
+/// The rows with those that settle alike and differ in one constrained slot alone made one.
+priv fn merged_in(move m: MergeRows, slot: u64) -> MergeRows {
+    let MergeRows { entries, numbers, texts, side } = m
+    let out = MergeRows { entries: [], numbers: [], texts, side }
+    let dash = out.number("-")
+    let at_key: Map<str, u64> = Map.new()
+    for at in 0..entries.len() {
+        let entry = entries[at]
+        let own = numbers[at]
+        if 2 + slot >= own.len() || own[2 + slot] == dash {
+            out.entries.push(entry.clone())
+            out.numbers.push(own.clone())
+            continue
+        }
+        let group: Vec<str> = []
+        for place in 0..own.len() { group.push(if place == 2 + slot { "*" } else { "${own[place]}" }) }
+        let group_text = std.text.join(group, ",")
+        let .Some(into) = at_key.lookup(group_text) else {
+            at_key.insert(group_text, out.entries.len())
+            out.entries.push(entry.clone())
+            out.numbers.push(own.clone())
+            continue
+        }
+        let members: Vec<str> = out.entries[into].key.slots[slot].split(" ")
+        for member in entry.key.slots[slot].split(" ") { members.push(member.clone()) }
+        members.sort()
+        members.dedup()
+        let joined = std.text.join(members, " ")
+        out.numbers[into][2 + slot] = out.number(joined)
+        out.entries[into].key.slots[slot] = joined
+        let .Some(value) = (if side == 0 { entry.old } else { entry.new }) else { continue }
+        if side == 0 {
+            if out.entries[into].old is .Some(held) { out.entries[into].old = .Some(SettlementValue { outcome: held.outcome.clone(), joint: held.joint, provenance: held.provenance.clone(), reach: held.reach | value.reach, row: held.row }) }
+        } else if out.entries[into].new is .Some(held) { out.entries[into].new = .Some(SettlementValue { outcome: held.outcome.clone(), joint: held.joint, provenance: held.provenance.clone(), reach: held.reach | value.reach, row: held.row }) }
+    }
+    out
+}
+
+/// A key as one line: its input and slots.
+priv fn key_text(key: SettlementKey) -> str { "${key.input}\t${std.text.join(key.slots, "\t")}" }
+
+/// Adds an entry of the table diff as a configuration's texts read it.
+priv fn ViewRows.add(mut rows: ViewRows, c: TableChange, entry: SettlementEntry, on: [str], number: u32) {
+    if !entry.paired.is_empty() {
+        for member in entry.paired { rows.one_side(c, member, on, number) }
+        return
+    }
+    let .Some(old) = entry.old else {
+        rows.one_side(c, entry, on, number)
+        return
+    }
+    let .Some(new) = entry.new else {
+        rows.one_side(c, entry, on, number)
+        return
+    }
+    let old_key: Option<SettlementKey> = if reaches(old.reach, number) { key_under(c, 0, entry.key, on, number) } else { Option.None }
+    let new_key: Option<SettlementKey> = if reaches(new.reach, number) { key_under(c, 1, entry.key, on, number) } else { Option.None }
+    if old_key.is_some() && old_key == new_key {
+        // A row whose mask alone changed shows nothing, though it holds its key against the rows after it.
+        rows.both.push(SettlementEntry { bucket: entry.bucket, key: old_key ?? entry.key.clone(), old: .Some(old.clone()), new: .Some(new.clone()), paired: [] })
+        return
+    }
+    if old_key is .Some(key) { rows.removed.push(SettlementEntry { bucket: .Removed, key, old: .Some(old.clone()), new: .None, paired: [] }) }
+    if new_key is .Some(key) { rows.added.push(SettlementEntry { bucket: .Added, key, old: .None, new: .Some(new.clone()), paired: [] }) }
+}
+
+/// Whether a configuration's texts read a change in an entry of the table diff, as its view would hold it.
+pub fn TableChange.shows_under(c: TableChange, entry: SettlementEntry, config: str) -> bool {
+    let rows = ViewRows { both: [], removed: [], added: [] }
+    rows.add(c, entry, sets_named(config), view_number(c.sets, config))
+    !rows.arranged().is_empty()
+}
+
+/// The view of the diff that a configuration's texts have: changed where it has a row.
+pub fn TableChange.view(c: TableChange, config: str) -> TableChange {
+    let out = TableChange.of(config, .Unchanged)
+    if c.state != .Changed { return out }
+    out.sets = c.sets.clone()
+    out.markers = c.markers.clone()
+    out.reached = c.reached.clone()
+    let on = sets_named(config)
+    let number = view_number(c.sets, config)
+    let rows = ViewRows { both: [], removed: [], added: [] }
+    for entry in c.settlement { rows.add(c, entry, on, number) }
+    out.settlement = rows.arranged()
+    let added: Vec<JoinEntry> = []
+    for entry in c.joins {
+        let old: Option<JoinValue> = if entry.old is .Some(value) { if reaches(value.under, number) { .Some(value.clone()) } else { .None } } else { .None }
+        let new: Option<JoinValue> = if entry.new is .Some(value) { if reaches(value.under, number) { .Some(value.clone()) } else { .None } } else { .None }
+        if old.is_none() && new.is_none() { continue }
+        if old is .Some(before) { if new is .Some(after) { if before.junction == after.junction && before.extension == after.extension { continue } } }
+        let bucket: DiffBucket = if old.is_none() { .Added } else if new.is_none() { .Removed } else { .Changed }
+        let view = JoinEntry { bucket, left: entry.left.clone(), right: entry.right.clone(), old, new }
+        if bucket == .Added { added.push(view) } else { out.joins.push(view) }
+    }
+    out.joins.append_move(move added)
+    for side in 0..2 {
+        for certificate in if side == 0 { c.old } else { c.new } {
+            if !reaches(certificate.reach, number) { continue }
+            if side == 0 { out.old.push(certificate.clone()) } else { out.new.push(certificate.clone()) }
+        }
+    }
+    if !out.settlement.is_empty() || !out.joins.is_empty() { out.state = .Changed }
+    out
+}
+
+/// The diff as the combinations read it: without the rows whose masks alone changed.
+pub fn TableChange.across(c: TableChange) -> TableChange {
+    let out = TableChange.of(c.config, c.state)
+    out.sets = c.sets.clone()
+    out.markers = c.markers.clone()
+    out.old = c.old.clone()
+    out.new = c.new.clone()
+    out.reached = c.reached.clone()
+    for entry in c.settlement { if entry.bucket != .ReachOnly { out.settlement.push(entry.clone()) } }
+    for entry in c.joins {
+        if entry.old is .Some(before) { if entry.new is .Some(after) { if before.junction == after.junction && before.extension == after.extension { continue } } }
+        out.joins.push(entry.clone())
+    }
+    out
+}
+
+/// How many rows changed in their masks alone, settlement rows first: by each, those that some combination reads in the build alone, and those that some combination reads in the snapshot alone. A row can be in both.
+pub fn TableChange.reach_moves(c: TableChange) -> [[u64; 2]; 2] {
+    let out: [[u64; 2]; 2] = [[0, 0], [0, 0]]
+    for entry in c.settlement {
+        if entry.bucket != .ReachOnly { continue }
+        if entry.old is .Some(old) { if entry.new is .Some(new) { out[0] = moved(out[0], old.reach, new.reach) } }
+    }
+    for entry in c.joins {
+        let .Some(old) = entry.old else { continue }
+        let .Some(new) = entry.new else { continue }
+        if old.junction == new.junction && old.extension == new.extension && old.under != new.under { out[1] = moved(out[1], old.under, new.under) }
+    }
+    out
+}
+
+/// Counts a row whose mask went from `old` to `new`: as gaining a combination, losing one, or both.
+priv fn moved(counts: [u64; 2], old: u32, new: u32) -> [u64; 2] {
+    let out = counts
+    if (old | new) != old { out[0] += 1 }
+    if (old | new) != new { out[1] += 1 }
+    out
+}

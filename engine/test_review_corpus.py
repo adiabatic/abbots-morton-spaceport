@@ -213,9 +213,9 @@ def test_a_refused_input_ends_the_build_with_the_message_that_mends_it(builds, t
     """A build table the binary's table diff refuses ends the build with its message and what mends it, and a snapshot whose record does not match its files ends it before the binary runs, with `snapshot.load`'s message. Either way the output directory is made, and no manifest is written."""
     _accepted, edited, taken = builds
     new = _copy(edited, tmp_path / "new")
-    with open(new / "joins-ss07.tsv", "a", encoding="utf-8") as handle:
+    with open(new / "joins-every-set.tsv", "a", encoding="utf-8") as handle:
         handle.write("\n")
-    with pytest.raises(SystemExit, match=r"joins-ss07\.tsv.*rebuild it with"):
+    with pytest.raises(SystemExit, match=r"joins-every-set\.tsv.*rebuild it with"):
         build.build_table_diff(tmp_path / "blank", taken, new, spec=kernable_spec())
     assert (tmp_path / "blank").is_dir() and not (tmp_path / "blank" / "manifest.json").exists()
     broken = _copy(taken, tmp_path / "snapshot")

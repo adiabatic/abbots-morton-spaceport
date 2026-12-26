@@ -1,5 +1,5 @@
 {
- "format": "ams-kern-request/1",
+ "format": "ams-kern-request/2",
  "kern": {
   "narrowed": false,
   "runes": {
@@ -323,44 +323,79 @@
    }
   }
  ],
- "tables": [
-  {
-   "config": "default",
-   "joins": "default",
+ "configs": [
+  "default"
+ ],
+ "table": {
+  "joins": "every-set",
+  "beside": {
+   "zwnj_before": [
+    "qsIt.sole",
+    "qsNo.loop",
+    "qsTea.full"
+   ],
+   "zwnj_after": [
+    "qsIt.sole",
+    "qsNo.loop",
+    "qsTea.full"
+   ],
+   "edge_before": [
+    "qsIt.sole",
+    "qsNo.loop",
+    "qsTea.full"
+   ],
+   "edge_after": [
+    "qsIt.sole",
+    "qsNo.loop",
+    "qsTea.full"
+   ],
+   "namer_dot_before": [
+    "qsIt.sole",
+    "qsNo.loop",
+    "qsTea.full"
+   ],
+   "namer_dot_after": [
+    "qsIt.sole",
+    "qsNo.loop",
+    "qsTea.full"
+   ]
+  },
+  "combinations": {
+   "sets": [],
    "beside": {
     "zwnj_before": [
-     "qsIt.sole",
-     "qsNo.loop",
-     "qsTea.full"
+     1,
+     1,
+     1
     ],
     "zwnj_after": [
-     "qsIt.sole",
-     "qsNo.loop",
-     "qsTea.full"
+     1,
+     1,
+     1
     ],
     "edge_before": [
-     "qsIt.sole",
-     "qsNo.loop",
-     "qsTea.full"
+     1,
+     1,
+     1
     ],
     "edge_after": [
-     "qsIt.sole",
-     "qsNo.loop",
-     "qsTea.full"
+     1,
+     1,
+     1
     ],
     "namer_dot_before": [
-     "qsIt.sole",
-     "qsNo.loop",
-     "qsTea.full"
+     1,
+     1,
+     1
     ],
     "namer_dot_after": [
-     "qsIt.sole",
-     "qsNo.loop",
-     "qsTea.full"
+     1,
+     1,
+     1
     ]
    }
   }
- ],
+ },
  "ss10": [
   [
    "qsDay.ss10",

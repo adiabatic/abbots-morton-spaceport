@@ -6,16 +6,17 @@
 // - `kern`: whether the spec is `narrowed`; `runes`, each rune's `records` and `inherits` by its name, in the spec's order; `kern_glyphs`, each mark's `name`, its drawing as a `record` and its own `kern` records, in the registry's order; and `kern_groups`, each group's `name`, `glyphs` and `kern`, in the glyph file's order.
 // - `cells`: each minted cell as `[rune, stance, entry, exit, [adjustments]]`, with its glyph's `record`.
 // - `realized`: the same for each source cell of the overlay that no settlement minted.
-// - `tables`: for each configuration, its name (`config`), the path of its join table (`joins`), and `beside`, the lists of cell labels under [`BESIDE_KEYS`], each sorted, or null when the head lacks it. `beside` itself is null for a join table that comes alone.
+// - `configs`: the configurations the answers name, each a combination of the table's sets in `--configs=` form, each once.
+// - `table`: the path of the join table `every-set` (`joins`); `beside`, the lists of cell labels under [`BESIDE_KEYS`], each sorted; and `combinations`, as the table's windows head has it: `sets`, the sets in the bit order of a combination's number, and `beside`, under the same keys, the mask of the combinations that reach each listed cell, parallel to its list.
 // - `ss10`: the name of each letter's ss10 copy, with the index of the cell it is drawn from.
 // - `inventory`: null for a resolution. For the inventory, the Manual's `words` as code points; `marks`, the code point each kern glyph is typed with; and the `stamp` the document carries, its `tables` and its `manual`.
 //
-// The reader is as strict as the dump's, and it also refuses what `kernel_io` never writes: a cell listed twice, two tables of one configuration, a beside list out of order, a copy named twice or drawn from no cell, a number past the last code point, and marks that do not name the kern glyphs in the payload's order.
+// The reader is as strict as the dump's, and it also refuses what `kernel_io` never writes: a cell listed twice, a configuration named twice, a beside list out of order, a mask that is zero or names a combination past the sets', masks not parallel to their list, a copy named twice or drawn from no cell, a number past the last code point, and marks that do not name the kern glyphs in the payload's order.
 //
 // A cell index counts through the minted cells, then the realized ones, then the kern glyphs, and `KernRequest.cells` holds the first two in one list. Every name is a symbol of the request's own pool, which is not the spec's, so comparing a name with one of the spec goes through its text.
 namespace ams_kernel
 
-pub const KERN_REQUEST_FORMAT: str = "ams-kern-request/1"
+pub const KERN_REQUEST_FORMAT: str = "ams-kern-request/2"
 pub const SETTLE_ANSWERS_FORMAT: str = "ams-settle-answers/1"
 
 /// The names every request's pool starts with, so that they have fixed symbols: the state of a side with no live height, the stance of a kern glyph's cell, the name of whatever two compared records leave unnamed, a breaking row's junction, and the empty text. No rune, stance, height, drawing or glyph name is the second or the third, since each starts with a letter.
@@ -43,7 +44,9 @@ pub struct KernRequest {
     pub cells: Vec<CellGlyph>,
     /// How many of the cells are minted.
     pub minted: u64,
-    pub tables: Vec<TableInput>,
+    /// The configurations the answers name, in the request's order.
+    pub configs: Vec<Sym>,
+    pub table: TableInput,
     pub ss10: Vec<Ss10Copy>,
     /// The inventory's section: one entry, or none for a resolution.
     pub inventory: Vec<InventoryInput>,
@@ -129,17 +132,17 @@ pub struct CellGlyph {
     pub record: GlyphRecord,
 }
 
-/// One configuration's table: its name, the path of its join table, and its beside lists in `BESIDE_KEYS` order, none for a configuration handed a join table alone.
+/// The table `every-set`: the path of its join table, its beside lists in `BESIDE_KEYS` order, and the sets its combinations are numbered by.
 pub struct TableInput {
-    pub config: Sym,
     pub joins: str,
     pub beside: Vec<BesideList>,
+    pub sets: Vec<str>,
 }
 
-/// One of a windows head's label lists, and whether the head has it.
+/// One of a windows head's label lists, with the combinations that reach each label there.
 pub struct BesideList {
-    pub listed: bool,
     pub labels: Vec<Sym>,
+    pub under: Vec<u32>,
 }
 
 /// An ss10 copy's glyph name and its source cell's index.
@@ -201,7 +204,7 @@ priv fn open_kern_document(text: str, format: str, what: str) -> Json fails { In
 
 /// Who declares the fields of an object that mirrors no dataclass of `model.py`.
 priv const KERNEL_IO: str = "kernel_io writes"
-priv const REQUEST_FIELDS: [str; 7] = ["format", "kern", "cells", "realized", "tables", "ss10", "inventory"]
+priv const REQUEST_FIELDS: [str; 8] = ["format", "kern", "cells", "realized", "configs", "table", "ss10", "inventory"]
 priv const GLYPH_RECORD_FIELDS: [str; 11] = [
     "name", "bitmap", "y_offset", "entry", "exit", "entry_curs_only", "advance_width", "exit_ink_y", "convention_exempt",
     "safety_checks", "provenance",
@@ -222,14 +225,9 @@ pub fn parse_kern_request(text: str) -> KernRequest fails { IngestError } {
     request.minted = request.cells.len()
     let node = p.take(doc, mut f, "realized")
     read_cell_glyphs(mut p, doc, node, mut request.cells)?
-    let node = p.take(doc, mut f, "tables")
-    let count = p.sequence(doc, node)?
-    p.enter()
-    for i in 0..count {
-        p.step_index(i)
-        request.tables.push(read_table_input(mut p, doc, doc.item(node, i))?)
-    }
-    p.leave()
+    request.configs = p.take_symbols(doc, mut f, "configs")?
+    let node = p.take(doc, mut f, "table")
+    request.table = read_table_input(mut p, doc, node)?
     let node = p.take(doc, mut f, "ss10")
     let count = p.sequence(doc, node)?
     p.enter()
@@ -255,7 +253,7 @@ pub fn kern_pool() -> Interner {
 
 /// A request that holds nothing.
 pub fn empty_kern_request() -> KernRequest {
-    KernRequest { symbols: Interner.new(), narrowed: false, runes: [], glyphs: [], groups: [], cells: [], minted: 0, tables: [], ss10: [], inventory: [] }
+    KernRequest { symbols: Interner.new(), narrowed: false, runes: [], glyphs: [], groups: [], cells: [], minted: 0, configs: [], table: TableInput { joins: "", beside: [], sets: [] }, ss10: [], inventory: [] }
 }
 
 /// Reads the `kern` that an object of a larger document holds, as a request with no cell, table or copy.
@@ -464,25 +462,50 @@ priv fn read_cell_glyphs(mut p: Parser, doc: Json, node: u32, mut out: Vec<CellG
 }
 
 priv fn read_table_input(mut p: Parser, doc: Json, object: u32) -> TableInput fails { IngestError } {
-    let f = p.open_as(doc, object, "table", ["config", "joins", "beside"], KERNEL_IO)?
-    let config = p.take_symbol(doc, mut f, "config")?
+    let f = p.open_as(doc, object, "table", ["joins", "beside", "combinations"], KERNEL_IO)?
     let joins = p.take_text(doc, mut f, "joins")?
     let node = p.take(doc, mut f, "beside")
+    let g = p.open_as(doc, node, "beside", BESIDE_KEYS, KERNEL_IO)?
     let beside: Vec<BesideList> = []
-    if doc.kind(node) != .Null {
-        let g = p.open_as(doc, node, "beside", BESIDE_KEYS, KERNEL_IO)?
-        for key in BESIDE_KEYS {
-            let inner = p.take(doc, mut g, key)
-            if doc.kind(inner) == .Null {
-                beside.push(BesideList { listed: false, labels: [] })
-            } else {
-                beside.push(BesideList { listed: true, labels: read_ascending(mut p, doc, inner)? })
-            }
+    for key in BESIDE_KEYS {
+        let list = p.take(doc, mut g, key)
+        beside.push(BesideList { labels: read_ascending(mut p, doc, list)?, under: [] })
+    }
+    p.leave()
+    let node = p.take(doc, mut f, "combinations")
+    let h = p.open_as(doc, node, "combinations", ["sets", "beside"], KERNEL_IO)?
+    let list = p.take(doc, mut h, "sets")
+    let count = p.sequence(doc, list)?
+    let sets: Vec<str> = []
+    p.enter()
+    for i in 0..count {
+        p.step_index(i)
+        let text = p.text(doc, doc.item(list, i))?
+        if sets.contains(text) { fail p.error(doc, "the set ${debug_str(text)} is named twice") }
+        sets.push(text)
+    }
+    p.leave()
+    if sets.len() > 5 { fail p.error(doc, "${sets.len()} sets are more than a mask of combinations holds") }
+    let combinations: u64 = 1u64 << sets.len()
+    let node = p.take(doc, mut h, "beside")
+    let k = p.open_as(doc, node, "beside", BESIDE_KEYS, KERNEL_IO)?
+    for key in 0..BESIDE_KEYS.len() {
+        let list = p.take(doc, mut k, BESIDE_KEYS[key])
+        let count = p.sequence(doc, list)?
+        if count != beside[key].labels.len() { fail p.error(doc, "$count masks for the ${beside[key].labels.len()} labels of beside.${BESIDE_KEYS[key]}") }
+        p.enter()
+        for i in 0..count {
+            p.step_index(i)
+            let mask = p.integer(doc, doc.item(list, i))?
+            if mask <= 0 || (combinations < 32 && (mask.to_u64() >> combinations) != 0) || mask.to_u64() > 0xFFFF_FFFF { fail p.error(doc, "$mask is not a nonzero mask of the $combinations combinations of the sets") }
+            beside[key].under.push(mask.to_u64().to_u32())
         }
         p.leave()
     }
     p.leave()
-    TableInput { config, joins, beside }
+    p.leave()
+    p.leave()
+    TableInput { joins, beside, sets }
 }
 
 /// Reads labels in strictly ascending order, as a sorted set is written.
@@ -576,12 +599,11 @@ priv fn check_kern_request(request: KernRequest) fails { IngestError } {
             fail IngestError { message: "at $place: the cell ${debug_cell(request.symbols, cell)} is listed twice across cells and realized" }
         }
     }
+    if request.configs.is_empty() { fail IngestError { message: "at configs: the request names no configuration, where the Manual's words and the first typing of every rune pair settle under the first one it names" } }
     let named = Vec.filled(request.symbols.len() + 1, false)
-    for i in 0..request.tables.len() {
-        let config = request.tables[i].config
-        if named[config.id] {
-            fail IngestError { message: "at tables.$i: the configuration ${request.text(config)} has a second table" }
-        }
+    for i in 0..request.configs.len() {
+        let config = request.configs[i]
+        if named[config.id] { fail IngestError { message: "at configs.$i: the configuration ${request.text(config)} is named twice" } }
         named[config.id] = true
     }
     let sources = request.cells.len()
@@ -754,13 +776,10 @@ pub fn emit_kern_request(request: KernRequest) -> str {
     emit_cell_glyphs(mut e, pool, request.cells[..request.minted])
     e.name("realized")
     emit_cell_glyphs(mut e, pool, request.cells[request.minted..])
-    e.name("tables")
-    e.open("[")
-    for table in request.tables {
-        e.item()
-        emit_table_input(mut e, pool, table)
-    }
-    e.close("]")
+    e.name("configs")
+    emit_symbols(mut e, pool, request.configs)
+    e.name("table")
+    emit_table_input(mut e, pool, request.table)
     e.name("ss10")
     e.open("[")
     for entry in request.ss10 {
@@ -979,20 +998,31 @@ priv fn emit_cell_glyphs(mut e: Emitter, pool: Interner, entries: [CellGlyph]) {
 
 priv fn emit_table_input(mut e: Emitter, pool: Interner, table: TableInput) {
     e.open("{")
-    e.name("config")
-    push_json_str(mut e.out, pool.resolve(table.config))
     e.name("joins")
     push_json_str(mut e.out, table.joins)
     e.name("beside")
-    if table.beside.is_empty() {
-        e.null()
-    } else {
-        e.open("{")
-        for i in 0..BESIDE_KEYS.len() {
-            e.name(BESIDE_KEYS[i])
-            if table.beside[i].listed { emit_symbols(mut e, pool, table.beside[i].labels) } else { e.null() }
-        }
-        e.close("}")
+    e.open("{")
+    for i in 0..BESIDE_KEYS.len() {
+        e.name(BESIDE_KEYS[i])
+        emit_symbols(mut e, pool, table.beside[i].labels)
     }
+    e.close("}")
+    e.name("combinations")
+    e.open("{")
+    e.name("sets")
+    push_json_strs(mut e.out, table.sets)
+    e.name("beside")
+    e.open("{")
+    for i in 0..BESIDE_KEYS.len() {
+        e.name(BESIDE_KEYS[i])
+        e.out.push("[")
+        for at in 0..table.beside[i].under.len() {
+            if at > 0 { e.out.push(",") }
+            e.out.push_u64(table.beside[i].under[at].to_u64())
+        }
+        e.out.push("]")
+    }
+    e.close("}")
+    e.close("}")
     e.close("}")
 }

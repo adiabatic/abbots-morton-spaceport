@@ -16,9 +16,9 @@ test "a build whose every other read and write is interrupted loses no row, answ
         for (stamp, wrote) in [("stamp-1", "base"), ("stamp-2", "segment")] {
             stand.serve(stamp, STAND_MOVED)?
             let end = stand.runs(stand.request_text(stamp, true)?, "--timings", loaded)?
-            assert end.status == 0 && end.said.split("\"wrote\":\"$wrote\"").len() == 3 && end.said.ends_with("}\n") && end.errors.contains("[t] pack_windows_total ")
+            assert end.status == 0 && end.said.split("\"wrote\":\"$wrote\"").len() == 2 && end.said.ends_with("}\n") && end.errors.contains("[t] pack_windows[every-set] ")
         }
-        assert stand.has("loaded.yes") && stand.text("previous.default") == STAND_ROW.repeat(8) && stand.text("spec.seen") == stand.text("spec.json")
-        for config in ["default", "ss03"] { assert stand.stamp(config)? == "stamp-2" }
+        assert stand.has("loaded.yes") && stand.text("previous.every-set") == STAND_ROW.repeat(8) && stand.text("spec.seen") == stand.text("spec.json")
+        assert stand.stamp()? == "stamp-2"
     }
 }

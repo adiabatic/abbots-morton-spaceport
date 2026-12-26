@@ -1,10 +1,10 @@
-// The targeted mode of `make conform-deep`: the texts that the settlement tables' deepest rules ask for, which `sweep-run` cuts into units and runs as it runs the exhaustive sweep's.
+// The targeted mode of `make conform-deep`: the texts that the deepest rules of the table `every-set` ask for, which `sweep-run` cuts into units and runs as it runs the exhaustive sweep's.
 //
-// **The rules.** A rule counts when it reads one glyph before its input and four after it: its backtrack and its fourth lookahead are not null. Each configuration's head line ([`read_targeted_rules`]) gives every rule and its certificate.
+// **The rules.** A rule counts when it reads one glyph before its input and four after it: its backtrack and its fourth lookahead are not null. The head line of the table `every-set` ([`read_targeted_rules`]) gives every rule and its certificate.
 //
-// **The texts.** For each such rule, its certificate is spelled under its own configuration, or a guard certificate under the configuration it names. Its contexts are every text whose six positions take a letter from its backtrack class, its input and its four lookahead classes. A configuration's bases are its contexts and its certificates, in the exhaustive sweep's order: by length, and then by the symbols' places in the alphabet. Each base gives a group: itself, unless an earlier group holds it, and, when it is a context, itself after each alphabet symbol. A base is in an earlier group exactly when its text less its first symbol is a context. So a configuration is held as its bases alone, which are far fewer than its texts.
+// **The texts.** For each such rule, its certificate is spelled. Its contexts are every text whose six positions take a letter from its backtrack class, its input and its four lookahead classes. A configuration's bases are its contexts and its certificates, in the exhaustive sweep's order: by length, and then by the symbols' places in the alphabet. Each base gives a group: itself, unless an earlier group holds it, and, when it is a context, itself after each alphabet symbol. A base is in an earlier group exactly when its text less its first symbol is a context. So a configuration is held as its bases alone, which are far fewer than its texts.
 //
-// **The table for every combination.** Where a build ships the table `every-set`, the plan reads its head alone and gives its rules' texts to every configuration of the request. A label of that table after the rule's backtrack names a letter with the sets it is under, and a rule gives a configuration the texts of the labels that the configuration's sets pick: none, where a slot has no such label. A backtrack is a settled letter, whose name keeps no sets, so its label is every configuration's. A set that no letter of a text reads changes nothing in it, so a configuration shapes only the texts that each of its sets has a letter in. A context without a letter of one of the sets is therefore shaped only after the symbols that read every set it leaves out. A rule or a certificate that asks for one set both on and off is no text's, and the plan refuses it, since every configuration would pass it by in silence.
+// **The configurations.** The plan reads the head of the table `every-set` alone and gives its rules' texts to every configuration of the request. A label of that table after the rule's backtrack names a letter with the sets it is under, and a rule gives a configuration the texts of the labels that the configuration's sets pick: none, where a slot has no such label. A backtrack is a settled letter, whose name keeps no sets, so its label is every configuration's. A set that no letter of a text reads changes nothing in it, so a configuration shapes only the texts that each of its sets has a letter in. A context without a letter of one of the sets is therefore shaped only after the symbols that read every set it leaves out. A rule or a certificate that asks for one set both on and off is no text's, and the plan refuses it, since every configuration would pass it by in silence.
 //
 // **The units.** Each configuration's groups, in order, are cut into units of at least the request's size, and the last one holds the rest. A unit's texts are spelled only when it is about to start ([`TargetedPlan.texts_input`]).
 namespace ams_sweep
@@ -97,11 +97,10 @@ priv struct TargetedBase {
     fresh: bool,
 }
 
-/// One configuration's texts: its bases in sweep order, how many rules of its table count, how many of those have a guard's certificate, and how many texts there are.
+/// One configuration's texts: its bases in sweep order, how many rules of its table count, and how many texts there are.
 pub struct TargetedTexts {
     pub config: str,
     pub rules: u64,
-    pub guards: u64,
     pub texts: u64,
     priv pool: TextPool,
     priv bases: Vec<TargetedBase>,
@@ -476,8 +475,8 @@ priv fn is_textual(configs: [u32], slots: [Vec<TargetedLetter>]) -> bool {
     false
 }
 
-/// Plans the targeted mode over the heads in `build` for the configurations `configs`: from the table `every-set` where the build ships it, and otherwise from each one's own.
-pub fn plan_targeted(build: str, configs: [str], every_set: bool, alphabet: [u32], spec: str, unit_texts: u64) -> TargetedPlan needs { std.sys.Host } fails { SweepError } {
+/// Plans the targeted mode over the head of the table `every-set` in `build` for the configurations `configs`.
+pub fn plan_targeted(build: str, configs: [str], alphabet: [u32], spec: str, unit_texts: u64) -> TargetedPlan needs { std.sys.Host } fails { SweepError } {
     if alphabet.len() > 256 { fail sweep_failure("the alphabet holds ${alphabet.len()} symbols, more than a targeted text spells") }
     let positions = Positions { of: Map.new() }
     let plan = TargetedPlan { configs: [], slices: [], alphabet: [] }
@@ -488,12 +487,8 @@ pub fn plan_targeted(build: str, configs: [str], every_set: bool, alphabet: [u32
     let source = read_text_input(spec)?
     let parsed = ams_kernel.parse_spec(source) catch { ams_kernel.IngestError { message } => fail sweep_failure("$spec: $message") }
     let spelling = Spelling.of(parsed)
-    if every_set {
-        let index = ams_kernel.Index.within(move parsed) catch { ams_kernel.IngestError { message } => fail sweep_failure("$spec: $message") }
-        plan.add_every_set(build, configs, positions, spelling, index, unit_texts)?
-    } else {
-        plan.add_each_config(build, configs, positions, spelling, unit_texts)?
-    }
+    let index = ams_kernel.Index.within(move parsed) catch { ams_kernel.IngestError { message } => fail sweep_failure("$spec: $message") }
+    plan.add_every_set(build, configs, positions, spelling, index, unit_texts)?
     plan
 }
 
@@ -502,71 +497,6 @@ priv struct GatheredTexts {
     contexts: TextSet,
     certificates: TextSet,
     rules: u64,
-    guards: u64,
-}
-
-/// Plans the texts of each configuration from its own table.
-priv fn TargetedPlan.add_each_config(mut plan: TargetedPlan, build: str, configs: [str], positions: Positions, spelling: Spelling, unit_texts: u64) needs { std.sys.Host } fails { SweepError } {
-    let gathered: Vec<GatheredTexts> = []
-    for _ in configs { gathered.push(GatheredTexts { contexts: TextSet.new(), certificates: TextSet.new(), rules: 0, guards: 0 }) }
-    let pieces = TextSet.new()
-    for at in 0..configs.len() {
-        let config = configs[at].clone()
-        let head = read_targeted_rules(build, config)?
-        // The piece that each label of this head spells, once it has been asked for.
-        let spelled: Vec<Option<u32>> = Vec.filled(head.names.len(), .None)
-        let counted: u64 = 0
-        for rule in 0..head.counts.len() {
-            if !head.counts[rule] { continue }
-            gathered[at].rules += 1
-            let tokens = head.certificate(rule)
-            let source = at
-            if !tokens.is_empty() && tokens[0] == ams_kernel.GUARD_MARKER {
-                gathered[at].guards += 1
-                if tokens.len() < 2 { fail sweep_failure("$config: a guard certificate names no configuration") }
-                let found: Option<u64> = .None
-                for other in 0..configs.len() { if found.is_none() && configs[other] == tokens[1] { found = .Some(other) } }
-                let .Some(named) = found else { fail sweep_failure("$config: a guard certificate names ${tokens[1]}, which is no settlement configuration") }
-                source = named
-                tokens = tokens[2..].to_vec()
-            }
-            let points = spelling.spell(tokens) catch { SweepError { message } => fail sweep_failure("$config: a certificate does not spell: $message") }
-            let _ = gathered[source].certificates.add(positions.places(points, "$config's certificate ${points_text(points)}")?)
-            let slots: Vec<Vec<u32>> = []
-            for slot in 0..6 {
-                let found: Vec<u32> = []
-                for label in head.slot(counted, slot) {
-                    if spelled[label].is_none() {
-                        let named = head.names[label].clone()
-                        let family = spelling.spell([label_name(bare_name(named))]) catch { SweepError { message } => fail sweep_failure("$config: the class member $named does not spell: $message") }
-                        spelled[label] = .Some(pieces.add(positions.places(family, "$config's class member $named")?).to_u32())
-                    }
-                    let piece = spelled[label] ?? 0
-                    if !found.contains(piece) { found.push(piece) }
-                }
-                slots.push(move found)
-            }
-            let walk = ProductWalk.new()
-            while walk.next(slots, pieces) { let _ = gathered[at].contexts.add(walk.text) }
-            counted += 1
-        }
-    }
-    let reads = SetReads { sets: [], symbols: Vec.filled(plan.alphabet.len(), 0), states: [], copies: Map.new() }
-    for at in 0..configs.len() {
-        let held = std.mem.replace(mut gathered[at], GatheredTexts { contexts: TextSet.new(), certificates: TextSet.new(), rules: 0, guards: 0 })
-        plan.add(configs[at], move held, 0, reads, unit_texts)
-    }
-}
-
-/// A certificate's code points as a message shows them.
-priv fn points_text(points: [u32]) -> str {
-    let out: str = ""
-    for at in 0..points.len() {
-        if at > 0 { out.push(":") }
-        let text = point_text(points[at])
-        out.push(text[2..])
-    }
-    out
 }
 
 /// The letters of the table `every-set`, each label looked up once.
@@ -619,7 +549,6 @@ priv fn TargetedPlan.add_every_set(mut plan: TargetedPlan, build: str, configs: 
             if !head.counts[rule] { continue }
             let from: u64 = if rule == 0 { 0 } else { head.ends[rule - 1] }
             let tokens = head.certificate(rule)
-            if !tokens.is_empty() && tokens[0] == ams_kernel.GUARD_MARKER { fail sweep_failure("$table: a rule carries a guard certificate, which only a configuration's table has") }
             let certificate: Vec<Vec<TargetedLetter>> = []
             for at in from..head.ends[rule] { certificate.push([letters.letter(reads, positions, spelling, head.names, head.tokens[at], false, mut pieces)?]) }
             if !is_textual(ons, certificate) {
@@ -648,7 +577,7 @@ priv fn TargetedPlan.add_every_set(mut plan: TargetedPlan, build: str, configs: 
     }
     for at in 0..configs.len() {
         let on = ons[at]
-        let held = GatheredTexts { contexts: TextSet.new(), certificates: TextSet.new(), rules: rules.len(), guards: 0 }
+        let held = GatheredTexts { contexts: TextSet.new(), certificates: TextSet.new(), rules: rules.len() }
         // Whether some symbol reads all of the sets that a context leaves out.
         let reached: Map<u32, bool> = Map.new()
         for slots in rules {
@@ -684,7 +613,7 @@ pub fn TargetedPlan.add(mut plan: TargetedPlan, config: str, move held: Gathered
     let contexts = held.contexts.len()
     // The certificates that are no context are numbered after the contexts.
     for id in 0..held.certificates.len() { let _ = held.contexts.add(held.certificates.pool.text(id)) }
-    let texts = TargetedTexts { config: config.clone(), rules: held.rules, guards: held.guards, texts: 0, pool: TextPool { symbols: [], ends: [] }, bases: Vec.with_capacity(held.contexts.len()), before: [] }
+    let texts = TargetedTexts { config: config.clone(), rules: held.rules, texts: 0, pool: TextPool { symbols: [], ends: [] }, bases: Vec.with_capacity(held.contexts.len()), before: [] }
     let lists: Map<u32, u32> = Map.new()
     let pending: u64 = 0
     let start: u64 = 0

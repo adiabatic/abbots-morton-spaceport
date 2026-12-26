@@ -1,15 +1,8 @@
 {
-  "configs": [
-    "default",
-    "ss03"
-  ],
-  "rules_per_config": {
-    "default": 471,
-    "ss03": 492
-  },
-  "settled_cell_glyphs": 117,
-  "total_glyphs": 166,
-  "gsub_rule_count": 576,
+  "rules": 770,
+  "settled_cell_glyphs": 118,
+  "total_glyphs": 167,
+  "gsub_rule_count": 770,
   "kern_facing_pairs": 306,
   "kern_rules": 0,
   "defect_errors": [
@@ -175,7 +168,6 @@
   ],
   "defect_flags": [],
   "unused_records": [
-    "glyph_data/runes/qsIt.yaml:stances.sole.surface.unlocks[0]",
     "glyph_data/runes/qsUtter.yaml:policy.prefer[5]",
     "qsMay.grounded-loop.entries.x-height.scope",
     "qsMay.loop.entries.x-height.scope",
@@ -209,7 +201,7 @@
   ],
   "unmatched_allows": [],
   "notes": [
-    "gates ran over 117 glyphs and 2 configurations; 159 errors, 0 flags, 0 blessed"
+    "gates ran over 118 glyphs and 2 configurations and the table for every combination of the stylistic sets; 159 errors, 0 flags, 0 blessed"
   ],
   "variation_sequences": [],
   "font": "<scratch>/out/Senior-Regular.otf",

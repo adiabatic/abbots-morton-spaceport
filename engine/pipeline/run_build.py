@@ -2,11 +2,11 @@
 
 A bare run is a shell around one process of the build binary, `ams-build run` (engine/build-blood/run_build.blood, which specifies it; engine/pipeline/run_build_exec.py, which writes its request and reads its answer). `full_run` takes the stamps and the keys of the sources, takes back what vouches for the build on disk (`_take_back`), runs the process, and then runs the gates that stay its own over what the process made: the defect gate over the findings its summary lists, the Manual-pin gate and the kern inventory's position check (engine/pipeline/run_build_gates.py). Once those pass it records the Stage A record, the table-reuse record and the green.
 
-The process checks that each ligature stance keeps its outgoing joins, then builds the decision and join tables for every settlement configuration (`conform.SETTLEMENT_CONFIGS`) and the table `every-set`, which covers every combination of the stylistic sets (`engine/pipeline/every_set.py`), in one kernel process. That one enumerates and folds each configuration by itself, and `every-set` beside them. As it folds each configuration it checks first-match-wins against the rows, writes the TSVs, writes one certificate per rule built from the table's row chains, and writes the window enumeration stamped with the fingerprint of its sources, as the rows that differ from the previous build's where there is one. `--conform-only` takes its glyph inventory from that enumeration's head file and stops with an error when it is stale or missing. The kernel runs only when its input has moved since the last green run: when the table-reuse record a green run leaves under engine/out/build holds the same key (`table_reuse_lines`) and every table file still has the raw digest it records, the build re-stamps each configuration's head file with this run's sources instead, and its tables are byte for byte what the kernel would write. Every later stage runs over them as over a build's, the string replay and the shipped-order walk included.
+The process checks that each ligature stance keeps its outgoing joins, then builds the one decision and join table, `every-set` (`table.TABLE`), which covers every combination of the settlement sets, in one kernel process. That one enumerates and folds it, re-settles every row it reaches over the spec as a check, checks first-match-wins against the rows, writes the TSVs, writes one certificate per rule built from the table's row chains, and writes the window enumeration stamped with the fingerprint of its sources, as the rows that differ from the previous build's where there is one. `--conform-only` takes its glyph inventory from that enumeration's head file and stops with an error when it is stale or missing. The kernel runs only when its input has moved since the last green run: when the table-reuse record a green run leaves under engine/out/build holds the same key (`table_reuse_lines`) and every table file still has the raw digest it records, the build re-stamps the head file with this run's sources instead, and its tables are byte for byte what the kernel would write. Every later stage runs over them as over a build's, the string replay and the shipped-order walk included.
 
-Two branches then run over the tables. The checks of the tables alone (engine/build-blood/table_gates.blood) are the string replay, recorded in `replay_summary.json`, which walks every configuration's stored rules over every text up to `run_build_exec.REPLAY_MAX_LENGTH` against the kernel's own settlement, and then `every-set`'s under each combination no configuration is; then the witness stage, recorded in `witness_summary.json`, which settles every certificate and checks that its rule fires; and beside those two the shipped-order walk, recorded in `emitted_order_summary.json`, over the shipped order and the label contexts the emission hands it in memory. The other branch makes the fonts (engine/build-blood/after_tables.blood), starting on a configuration once its windows head is committed. It mints the glyphs (settled cells named by their cell labels, the raw cmap glyphs, the marker, locked and ss10 copies, the glyphs the variation sequences select, and the namer dot pair), runs the kern stage, whose table is `kern.tsv`, runs the defect gates under the reviewed allow-list with every kerned break at its kerned offset (engine/build-blood/glyph_chain.blood), and emits GSUB, whose settlement rules are `every-set`'s, and GPOS (engine/build-blood/emit.blood): the rune feature code, the kern lookup among it, `behavior_classes.json`, the record key `engine/tools/deep_sweep.py` reads, the shipped order and contexts, and the plan read-back checks the font against. It compiles the font from what it minted and emitted (engine/build-blood/compile.blood): the whole Senior Regular, as `make all` ships it (the rune glyphs with the Latin, Shavian, punctuation and symbol glyphs, the metadata, the variation sequences and the Latin `kern`, `ccmp` and `mark` features of glyph_data/), and Bold beside it as `BOLD_FONT`, which shares Regular's layout tables, so every gate below runs on the bytes that ship. It computes the build's intent for the font from the glyph files (engine/build-blood/readback_senior.blood) and reads both written fonts back from their files (engine/build-blood/readback.blood): against the emission's plan, against that intent for its glyphs, advances, cmap and GDEF glyph classes, and the glyph-facts sidecar against its glyph order, with the GSUB's uint16 subtable-offset headroom held to its floor and the settlement lookup's largest packed group to its ceiling in the same parse. Once read-back passes it writes `kern-classes.json`, the kern lookup's classes the conformance sweep checks shaped breaks against, and the sidecar, and then keeps or builds `kern-inventory.json`, the review app's kerning view's data (engine/pipeline/kern_inventory.py). Its `[t] readback` line ends with HEAD's short commit id, the settlement lookup's size figures and the process's resident peak so far, so the timings journal keeps them for every build and `make cycle-timings ARGS='--by-commit'` lists them.
+Two branches then run over the tables. The checks of the tables alone (engine/build-blood/table_gates.blood) are the string replay, recorded in `replay_summary.json`, which walks the table's stored rules over every text up to `run_build_exec.REPLAY_MAX_LENGTH` under every combination of the settlement sets (the default over every text, each other over the texts that hold a letter of each of its sets) against the kernel's own settlement; then the witness stage, recorded in `witness_summary.json`, which settles every certificate and checks that its rule fires; beside those two the set-table check (`check_set_table` in engine/build-blood/set_table.blood), which proves that every window a text reaches under each combination has a row that its rules answer and every rule a certificate; and the shipped-order walk, recorded in `emitted_order_summary.json`, over the shipped order and the label context the emission hands it in memory. The other branch makes the fonts (engine/build-blood/after_tables.blood), starting once the windows head is committed. It mints the glyphs (settled cells named by their cell labels, the raw cmap glyphs, the marker, locked and ss10 copies, the glyphs the variation sequences select, and the namer dot pair), runs the kern stage, whose table is `kern.tsv`, runs the defect gates under the reviewed allow-list with every kerned break at its kerned offset (engine/build-blood/glyph_chain.blood), and emits GSUB, whose settlement rules are `every-set`'s, and GPOS (engine/build-blood/emit.blood): the rune feature code, the kern lookup among it, `behavior_classes.json`, the record key `engine/tools/deep_sweep.py` reads, the shipped order and context, and the plan read-back checks the font against. It compiles the font from what it minted and emitted (engine/build-blood/compile.blood): the whole Senior Regular, as `make all` ships it (the rune glyphs with the Latin, Shavian, punctuation and symbol glyphs, the metadata, the variation sequences and the Latin `kern`, `ccmp` and `mark` features of glyph_data/), and Bold beside it as `BOLD_FONT`, which shares Regular's layout tables, so every gate below runs on the bytes that ship. It computes the build's intent for the font from the glyph files (engine/build-blood/readback_senior.blood) and reads both written fonts back from their files (engine/build-blood/readback.blood): against the emission's plan, against that intent for its glyphs, advances, cmap and GDEF glyph classes, and the glyph-facts sidecar against its glyph order, with the GSUB's uint16 subtable-offset headroom held to its floor and the settlement lookup's largest packed group to its ceiling in the same parse. Once read-back passes it writes `kern-classes.json`, the kern lookup's classes the conformance sweep checks shaped breaks against, and the sidecar, and then keeps or builds `kern-inventory.json`, the review app's kerning view's data (engine/pipeline/kern_inventory.py). Its `[t] readback` line ends with HEAD's short commit id, the settlement lookup's size figures and the process's resident peak so far, so the timings journal keeps them for every build and `make cycle-timings ARGS='--by-commit'` lists them.
 
-The process answers the first red in serial order (the outgoing check, the tables, their commits, the replay, the witnesses, the shipped order, the glyph chain), whichever of its branches ended first, so a failing build reports what a serial build would.
+The process answers the first red in serial order (the outgoing check, the tables, their commits, the replay, the witnesses, the set-table check, the shipped order, the glyph chain), whichever of its branches ended first, so a failing build reports what a serial build would.
 
 Settlement-lookup outcomes are `settle.cell_label` names, so the decision-table rules and the compiled glyph set use the same names. The raw cmap glyph for each rune is the bare rune name, drawn as the isolated cell with no curs anchors. Marker, locked, and ss10 copies reuse that drawing. Under ss10 the ss10 input substitution replaces every letter's cmap glyph with its anchor-free `.ss10` copy before formation, so no ligature forms, nothing settles, each letter keeps its own cluster, and every junction is a break. That is why the overlay configuration (`conform.OVERLAY_CONFIGS`) has no table: read-back checks that the ss10 input substitution covers every letter cmap glyph and that the copies appear in no other stage, and the conformance sweep (gate:conform's exhaustive HarfBuzz sweep) sweeps the overlay at `conform.OVERLAY_MAX_LENGTH`.
 
@@ -28,7 +28,7 @@ import time
 from contextlib import suppress
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Mapping, NoReturn, Sequence
+from typing import Mapping, NoReturn
 
 
 from engine.pipeline import (
@@ -38,7 +38,6 @@ from engine.pipeline import (
     compile_exec,
     conform,
     defects,
-    every_set,
     fingerprint,
     glyph_chain_exec,
     kern_inventory,
@@ -151,12 +150,11 @@ def head_commit(root: Path = REPO_ROOT) -> str | None:
 
 
 TABLE_REUSE_FILENAME = "table-reuse.json"
-TABLE_REUSE_FORMAT = "ams-table-reuse/1"
+TABLE_REUSE_FORMAT = "ams-table-reuse/2"
 
 
 def table_reuse_lines(
     spec_digest: str,
-    configs: Sequence[str],
     structure: str,
     root: Path = REPO_ROOT,
     *,
@@ -169,7 +167,6 @@ def table_reuse_lines(
     - `binary`, the kernel's built binary (`kernel_exec.binary_sha256`), since the C compiler that Blood links with is not pinned.
     - `structure`, the structure stamp (`memo_structure_stamp`), which hashes the kernel package's sources and manifest and the workspace's lock.
     - `driver`, the code of `ams-build`'s table driver, by the programs' sources (`table_build_code_digest`). `driver` gives the line as a build took it before it compiled that binary (`BuildSources`); without it the line is taken here.
-    - `configs`, the names of the tables built, in order. A table that is no settlement configuration is named here with them.
 
     It leaves out the widths, the schedule and the stamp, which change no table (`memo_structure_stamp` names the tests that show it), and the prior parts the kernel merges against, which change only how the rows that differ are written, never the materialized table. `ams-build build-tables` compares the lines with the record's, and `--settle` takes them again once the run is green (engine/build-blood/table_build.blood).
     """
@@ -179,7 +176,6 @@ def table_reuse_lines(
         "binary": kernel_exec.binary_sha256(),
         "structure": structure,
         "driver": table_build_code_digest(root) if driver is None else driver,
-        "configs": ",".join(configs),
     }
 
 
@@ -195,14 +191,11 @@ class BuildSources:
         return cls(table_build_code_digest(REPO_ROOT), fingerprint.rune_digests(REPO_ROOT))
 
 
-def glyph_chain_alone(
-    spec: ResolvedSpec, tables_dir: Path, configs: Sequence[str], inputs: str
-) -> glyph_chain_exec.Ran:
-    """Run the glyph chain alone in the build binary (`ams-build glyph-chain`, through `glyph_chain_exec.run`) over `configs`' tables under `tables_dir`, and `every-set`'s after them where a build over them makes one (`every_set.tables`), whose windows heads carry the stamp `inputs`, as a `--gates-only` pass runs it for its defect gates: the glyph minting, the kern stage and the defect gates under the reviewed allow-list (`CONTACT_ALLOW_YAML`, read here, so an allow-list that does not read fails before the binary runs) with every kerned break at its kerned offset, with the namer dot's drawings (`glyph_chain_exec.namer_dot_glyphs`). It writes no file. A build and a `--kern-only` pass run the same chain inside the after-tables run (`_run_glyph_chain`). The allow-list is in no stamp and no fingerprint component, so blessing a signature re-runs the gates without a rebuild."""
+def glyph_chain_alone(spec: ResolvedSpec, tables_dir: Path, inputs: str) -> glyph_chain_exec.Ran:
+    """Run the glyph chain alone in the build binary (`ams-build glyph-chain`, through `glyph_chain_exec.run`) over the table under `tables_dir`, whose windows head carries the stamp `inputs`, as a `--gates-only` pass runs it for its defect gates: the glyph minting, the kern stage and the defect gates under the reviewed allow-list (`CONTACT_ALLOW_YAML`, read here, so an allow-list that does not read fails before the binary runs) with every kerned break at its kerned offset, with the namer dot's drawings (`glyph_chain_exec.namer_dot_glyphs`). It writes no file. A build and a `--kern-only` pass run the same chain inside the after-tables run (`_run_glyph_chain`). The allow-list is in no stamp and no fingerprint component, so blessing a signature re-runs the gates without a rebuild."""
     request = glyph_chain_exec.request_document(
         spec,
         tables_dir,
-        every_set.tables(configs),
         inputs,
         namer_dots=glyph_chain_exec.namer_dot_glyphs(),
         allow=defects.read_allow(CONTACT_ALLOW_YAML),
@@ -212,7 +205,6 @@ def glyph_chain_alone(
 
 def _run_glyph_chain(
     spec: ResolvedSpec,
-    configs: Sequence[str],
     out_dir: Path,
     commit: str | None,
     inputs: str,
@@ -220,7 +212,7 @@ def _run_glyph_chain(
     tables_dir: Path | None = None,
     inventory: bool = False,
 ) -> after_tables_exec.Answer:
-    """Run everything a build does once its tables are written, over those of `configs` under `tables_dir` (`out_dir` when None), whose windows heads carry the stamp `inputs`, writing what it makes under `out_dir`: one process of the build binary (`ams-build after-tables`, through `after_tables_exec.run`; engine/build-blood/after_tables.blood specifies each phase, the order of the writes and which of them each refusal comes before). It is handed the namer dot's drawings (`glyph_chain_exec.namer_dot_glyphs`) and the reviewed contact allow-list (`CONTACT_ALLOW_YAML`, read here, so an allow-list that does not read fails before the binary runs). Its phases are the glyph chain with its emission and its compile of Regular and Bold; read-back of the two fonts against the emission's plan and the build's intent, which gives `readback_summary.json`, `kern-classes.json` and the glyph-facts sidecar; and, with `inventory`, the kern inventory, kept or built (engine/pipeline/kern_inventory.py). A whole build makes the same run in its own process (`run_build_exec`), with the shipped-order walks beside it; `kern_only_run` makes it over the tables on disk into a directory of its own, and the accept's remake over the tables it has just written.
+    """Run everything a build does once its table is written, over the one under `tables_dir` (`out_dir` when None), whose windows head carries the stamp `inputs`, writing what it makes under `out_dir`: one process of the build binary (`ams-build after-tables`, through `after_tables_exec.run`; engine/build-blood/after_tables.blood specifies each phase, the order of the writes and which of them each refusal comes before). It is handed the namer dot's drawings (`glyph_chain_exec.namer_dot_glyphs`) and the reviewed contact allow-list (`CONTACT_ALLOW_YAML`, read here, so an allow-list that does not read fails before the binary runs). Its phases are the glyph chain with its emission and its compile of Regular and Bold; read-back of the two fonts against the emission's plan and the build's intent, which gives `readback_summary.json`, `kern-classes.json` and the glyph-facts sidecar; and, with `inventory`, the kern inventory, kept or built (engine/pipeline/kern_inventory.py). A whole build makes the same run in its own process (`run_build_exec`), with the shipped-order walks beside it; `kern_only_run` makes it over the tables on disk into a directory of its own, and the accept's remake over the tables it has just written.
 
     The process's `[phase]`, `[t]` and `[warn]` lines are printed as it writes them, and its `[t] readback` line is kept for run_build's check line (`_build_phase_lines`): it carries `commit` and the settlement lookup's figures, and comes before a failed read-back raises, so a pass that falls through the headroom floor still records its figures. Raises the exception of each class the binary refuses with (`after_tables_exec.REFUSED`), and `after_tables_exec.AfterTablesRunError` for a run that gives no answer.
     """
@@ -234,7 +226,6 @@ def _run_glyph_chain(
     return after_tables_exec.run(
         spec,
         out_dir if tables_dir is None else tables_dir,
-        configs,
         inputs,
         out_dir,
         namer_dots=glyph_chain_exec.namer_dot_glyphs(),
@@ -267,31 +258,13 @@ def replay_structure_stamp(spec: ResolvedSpec, root: Path = REPO_ROOT) -> str:
     return hashlib.sha256("\n".join(lines).encode()).hexdigest()
 
 
-def imports_digest(tables: Mapping[str, tuple]) -> str:
-    """Return the hash of every configuration's imported windows (`table.DecisionTable.imports`), the windows the kernel's fold took from other configurations (`engine/kernel-blood/crossconfig.blood`). They tie one configuration's rules to another's rows, so a rune edit can reshape a configuration's rules for windows whose texts name no edited rune, and the build's replay (engine/build-blood/gates_narrow.blood, whose tests hold its digest to this one) and the deep replay walk every text when this hash moves."""
-    payload = {
-        config: [
-            list(row)
-            for row in getattr(entry[0] if isinstance(entry, (tuple, list)) else entry, "imports", ())
-        ]
-        for config, entry in sorted(tables.items())
-    }
-    return hashlib.sha256(json.dumps(payload, separators=(",", ":")).encode()).hexdigest()
-
-
-def serialized_tables(out_dir: Path, inputs: str) -> dict[str, DecisionTable] | None:
-    """Return every settlement configuration's decision table as the build left it under `out_dir`, without the window rows, read from its head file through its windows head (`table.read_windows_head`), or None if any head or head file is missing, unreadable, not what the head records, or was written from sources other than the ones `inputs` names, that of the table `every-set` among them where a build makes one, whose table is not returned since it is no configuration's. A partial set is never returned, since it would sweep some configurations against tables the runes on disk no longer produce."""
-    tables: dict[str, DecisionTable] = {}
-    for config in every_set.tables(conform.SETTLEMENT_CONFIGS):
-        try:
-            stamp, decision = table_module.read_windows_head(out_dir, config)
-        except OSError, ValueError:
-            return None
-        if stamp != inputs:
-            return None
-        if config != every_set.TABLE:
-            tables[config] = decision
-    return tables
+def serialized_tables(out_dir: Path, inputs: str) -> DecisionTable | None:
+    """Return the decision table as the build left it under `out_dir`, without the window rows, read from its head file through its windows head (`table.read_windows_head`), or None if the head or head file is missing, unreadable, not what the head records, or was written from sources other than the ones `inputs` names."""
+    try:
+        stamp, decision = table_module.read_windows_head(out_dir)
+    except OSError, ValueError:
+        return None
+    return decision if stamp == inputs else None
 
 
 def tables_inputs() -> str:
@@ -352,8 +325,7 @@ def _settle_table_reuse(out_dir: Path, spec: ResolvedSpec, lines: Mapping[str, s
     """Have the build binary write the table-reuse record of the run that answered `pending`, once every gate has passed (`table_build_exec.settle`), under the key as it is now but for the dump's line, which is the run's own `lines`. A run with nothing to settle, and one whose code moved while it ran, leaves no record. A settle that fails leaves none either, with a warning, and never turns the green run red: a missing record costs one run of the kernel."""
     if pending is None:
         return
-    tables = every_set.tables(conform.SETTLEMENT_CONFIGS)
-    current = table_reuse_lines(lines["spec"], tables, memo_structure_stamp(spec))
+    current = table_reuse_lines(lines["spec"], memo_structure_stamp(spec))
     try:
         table_build_exec.settle(out_dir, current, pending)
     except build_exec.RunError as error:
@@ -502,7 +474,6 @@ def run_request(
     record = table_build_record(spec, width)
     lines = table_reuse_lines(
         row_delta.file_sha256(dump),
-        every_set.tables(conform.SETTLEMENT_CONFIGS),
         record.structure,
         driver=sources.driver,
     )
@@ -669,7 +640,6 @@ def kern_only_run(*, started: float) -> None:
     try:
         staged = _run_glyph_chain(
             spec,
-            list(base.tables),
             staging,
             head_commit(),
             inputs,

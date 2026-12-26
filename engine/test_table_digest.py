@@ -1,4 +1,4 @@
-"""Tests `table.table_digest` over one configuration's decision and join tables. Two builds of unchanged sources give the same digest. Dropping any one rule, window row, join row, reachable cell, or cited-provenance pointer, changing the identity-guard count, flipping a rule's joint flag, or stripping a rule's provenance changes it."""
+"""Tests `table.table_digest` over the one table's decision and join tables. Two builds of unchanged sources give the same digest. Dropping any one rule, window row, join row, reachable cell, or cited-provenance pointer, changing the identity-guard count, flipping a rule's joint flag, stripping a rule's provenance, or changing which combinations reach a join row, a rule or a beside cell, changes it."""
 
 import dataclasses
 
@@ -6,15 +6,15 @@ import pytest
 
 from engine.pipeline import fixtures
 from engine.pipeline import table as table_module
-from engine.pipeline.kernel_exec import build_tables
-from engine.pipeline.table import DecisionTable, JoinTable, table_digest
+from engine.pipeline.kernel_exec import build_every_set
+from engine.pipeline.table import Combinations, DecisionTable, JoinRow, JoinTable, table_digest
 
 SPEC = fixtures.mini_spec()
 
 
 @pytest.fixture(scope="module")
 def built():
-    return build_tables(SPEC, frozenset())
+    return build_every_set(SPEC)
 
 
 def drop_a_rule(decision: DecisionTable, joins: JoinTable):
@@ -65,9 +65,36 @@ def strip_a_rules_provenance(decision: DecisionTable, joins: JoinTable):
     )
 
 
+def _flipped(mask: int) -> int:
+    """Another nonzero mask: `mask` with combination 0's bit flipped, or combination 1's where that leaves none."""
+    return mask ^ 1 or 2
+
+
+def move_a_join_rows_combinations(decision: DecisionTable, joins: JoinTable):
+    assert joins.rows
+    moved = dataclasses.replace(joins.rows[0], under=_flipped(joins.rows[0].under))
+    return decision, dataclasses.replace(joins, rows=(moved,) + joins.rows[1:])
+
+
+def move_a_rules_combinations(decision: DecisionTable, joins: JoinTable):
+    rules = decision.combinations.rules
+    assert rules
+    combinations = dataclasses.replace(decision.combinations, rules=(_flipped(rules[0]),) + rules[1:])
+    return dataclasses.replace(decision, combinations=combinations), joins
+
+
+def move_a_beside_mask(decision: DecisionTable, joins: JoinTable):
+    key, masks = next((key, masks) for key, masks in decision.combinations.beside.items() if masks)
+    beside = {**decision.combinations.beside, key: (_flipped(masks[0]),) + masks[1:]}
+    return (
+        dataclasses.replace(decision, combinations=dataclasses.replace(decision.combinations, beside=beside)),
+        joins,
+    )
+
+
 class TestStability:
-    def test_two_builds_of_one_configuration_digest_identically(self, built):
-        assert table_digest(*build_tables(SPEC, frozenset())) == table_digest(*built)
+    def test_two_builds_of_the_table_digest_identically(self, built):
+        assert table_digest(*build_every_set(SPEC)) == table_digest(*built)
 
 
 class TestSensitivity:
@@ -82,6 +109,9 @@ class TestSensitivity:
             bump_the_identity_guards,
             flip_a_rules_joint,
             strip_a_rules_provenance,
+            move_a_join_rows_combinations,
+            move_a_rules_combinations,
+            move_a_beside_mask,
         ),
         ids=lambda mutate: mutate.__name__,
     )
@@ -90,3 +120,26 @@ class TestSensitivity:
         assert table_digest(*mutate(dataclasses.replace(decision), dataclasses.replace(joins))) != (
             table_digest(decision, joins)
         )
+
+
+def test_the_combinations_a_hand_made_table_reaches_under_move_its_digest():
+    """The same check without a build: the bytes of `under`, of a rule's mask and of a beside mask each reach the hash."""
+    combinations = Combinations(("ss03",), {"zwnj_before": (1,)}, (3,))
+    decision = DecisionTable(table_module.TABLE, combinations=combinations)
+    joins = JoinTable(table_module.TABLE, ("ss03",), (JoinRow("qsTea", "qsOy", "x", 0, 3),))
+    base = table_digest(decision, joins)
+    moved = [
+        table_digest(
+            decision, dataclasses.replace(joins, rows=(dataclasses.replace(joins.rows[0], under=1),))
+        ),
+        *(
+            table_digest(
+                dataclasses.replace(decision, combinations=dataclasses.replace(combinations, **change)), joins
+            )
+            for change in (
+                {"rules": (1,)},
+                {"beside": {"zwnj_before": (2,)}},
+            )
+        ),
+    ]
+    assert base not in moved and len(set(moved)) == len(moved)

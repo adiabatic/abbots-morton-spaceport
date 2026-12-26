@@ -104,13 +104,15 @@ priv struct Mismatch {
 pub struct FirstRows {
     /// For each rule, up to [`ROW_CAP`] of the rows that match it first, the shortest chains first, each row below its chain's length.
     pub of_rules: Vec<Vec<u64>>,
+    /// For each rule, the combinations of the sets that reach the rows it matches first.
+    pub under: Vec<u32>,
     /// The rows a rule may answer wrongly for some labels in their open slots.
     pub doubtful: Vec<u32>,
 }
 
 /// Replays the rows of each input whose left its fold asks for. `covered` holds the lefts of each input in the order the inputs' bases come.
 pub fn replay_rows(g: Grain, table: RuleTable, m: Matcher, chains: Chains, covered: [ReplayLefts]) -> FirstRows fails { SettleError } {
-    let out = FirstRows { of_rules: [], doubtful: [] }
+    let out = FirstRows { of_rules: [], under: Vec.filled(table.rules.len(), 0u32), doubtful: [] }
     for _ in table.rules { out.of_rules.push([]) }
     let mismatches: u64 = 0
     let wrong: Vec<Mismatch> = []
@@ -179,6 +181,7 @@ pub fn replay_rows(g: Grain, table: RuleTable, m: Matcher, chains: Chains, cover
                     predicted = m.tested[(matched - 1).to_u64()].outcome
                     stretch = chains.stretch_from(stretch, row)
                     keep_row(mut out.of_rules[(matched - 1).to_u64()], (chains.length_at(stretch).to_u64() << 32) | row.to_u64())
+                    out.under[(matched - 1).to_u64()] |= chains.reached_under(row)
                 }
                 if predicted != outcome {
                     mismatches += 1

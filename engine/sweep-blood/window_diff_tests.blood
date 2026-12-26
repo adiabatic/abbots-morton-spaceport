@@ -33,38 +33,6 @@ test "a class that neither head defines and a row without seven fields are refus
     assert (try compared("a|b|c\n", "a|b|c|d\n")).is_err()
 }
 
-/// A graph of edges, each a left, input, right1 and outcome, that is not solved yet.
-priv fn graph_of(edges: [[str; 4]]) -> WitnessGraph fails { SweepError } {
-    let graph = WitnessGraph.new()
-    for edge in edges { graph.add(std.bytes.of_str(edge[0]), std.bytes.of_str(edge[1]), std.bytes.of_str(edge[2]), std.bytes.of_str(edge[3]), [edge[3].len().to_u32()])? }
-    graph
-}
-
-/// The cost and labels of the cheapest path to `input` after `left`, or `none`.
-priv fn path_to(mut graph: WitnessGraph, left: str, input: str) -> str {
-    let path: Vec<u32> = []
-    let from = graph.labels.id(std.bytes.of_str(left))
-    let to = graph.labels.id(std.bytes.of_str(input))
-    let .Some(cost) = graph.prefix(from, to, mut path) else { return "none" }
-    let out = "$cost"
-    for label in path { out.push(" ${std.text.from_utf8_lossy(graph.labels.label(label))}") }
-    out
-}
-
-test "a path reaches a cell only through the edges that settle to it, from the edge or a boundary" {
-    let graph = graph_of([["#EDGE", "A", "B", "A.x"], ["space", "A", "B", "A.x"], ["A.x", "B", "C", "B.x"], ["#EDGE", "B", "C", "B.y"], ["A.x", "B", "space", "B.z"], ["space", "B", "D", "B.w"]])?
-    graph.solve(TokenClasses.new())
-    assert path_to(mut graph, "B.x", "C") == "2 A B" && path_to(mut graph, "B.y", "C") == "1 B"
-    assert path_to(mut graph, "B.w", "D") == "2 space B" && path_to(mut graph, "space", "C") == "1 space" && path_to(mut graph, "#EDGE", "C") == "0"
-    assert path_to(mut graph, "B.x", "D") == "none" && path_to(mut graph, "B.z", "space") == "none"
-}
-
-test "a tie goes to the state that settles first, and a cheaper path wins" {
-    let graph = graph_of([["#EDGE", "P", "Q", "P.a"], ["#EDGE", "R", "Q", "R.a"], ["R.a", "Q", "Z", "Q.x"], ["P.a", "Q", "Z", "Q.x"], ["#EDGE", "S_T", "Z", "Q.x"], ["R.a", "Q", "Y", "Q.y"], ["P.a", "Q", "Y", "Q.y"], ["#EDGE", "U_V_W", "X", "Q.w"], ["P.a", "Q", "X", "Q.w"]])?
-    graph.solve(TokenClasses.new())
-    assert path_to(mut graph, "Q.x", "Z") == "2 S_T" && path_to(mut graph, "Q.y", "Y") == "2 P Q" && path_to(mut graph, "Q.w", "X") == "2 P Q"
-}
-
 test "a label spells the letters of its components, and a class the fewest of its members'" {
     let classes = TokenClasses.new()
     classes.define("#Cab", ["qsDay_qsUtter.full", "qsA_qsB_qsC"])
@@ -97,15 +65,18 @@ test "two outputs diff to their cell changes, each with its witnesses" {
         make_directories(old)?
         make_directories(new)?
         let kept = "qsMay|#EDGE|qsTea|#NA|#NA|#NA|qsMay.a\nqsMay|qsTea.x|#EDGE|#NA|#NA|#NA|qsMay.a\nqsTea|#EDGE|qsTea|#NA|#NA|#NA|qsTea.x\n"
-        write_windows(old, HEAD_LINE, "${kept}qsTea|qsMay.a|qsTea|qsMay|#NA|#NA|qsTea.x\nqsTea|space|qsTea|#NA|#NA|#NA|qsTea.x\n", "")?
-        write_windows(new, HEAD_LINE, "${kept}qsTea|qsMay.a|qsTea|qsMay|#Cmt|#NA|qsTea.y\nqsTea|qsMay.a|qsTea|qsMay|#NA|#NA|qsTea.x\n", "")?
-        let found = diff_windows(old, new, "default")?
-        assert found.groups == 4 && found.differing == 1 && found.one_sided == 1 && found.windows == 2 && found.cells.len() == 1
-        let cell = found.cells[0]
+        let line = HEAD_LINE.replace("\"default\"", "\"${ams_kernel.EVERY_SET}\"")
+        write_config_windows(old, ams_kernel.EVERY_SET, line, "${kept}qsTea|qsMay.a|qsTea|qsMay|#NA|#NA|qsTea.x\nqsTea|space|qsTea|#NA|#NA|#NA|qsTea.x\n", "")?
+        write_config_windows(new, ams_kernel.EVERY_SET, line, "${kept}qsTea|qsMay.a|qsTea|qsMay|#Cmt|#NA|qsTea.y\nqsTea|qsMay.a|qsTea|qsMay|#NA|#NA|qsTea.x\n", "")?
+        let unnamed: [Combination; 1] = [Combination.settled(Markers.of([]), Markers.of([]), "default")]
+        let found = diff_combined(old, new, unnamed)?
+        assert found.table.groups == 4 && found.table.differing == 1 && found.table.one_sided == 1 && found.table.windows == 2 && found.table.cells.is_empty()
+        assert found.under.len() == 1 && found.under[0].config == "default" && found.under[0].cells.len() == 1
+        let cell = found.under[0].cells[0]
         assert cell.input == "qsTea" && cell.old == "qsTea.x" && cell.new == "qsTea.y" && cell.windows == 2
         assert std.text.join(cell.example, " ") == "qsTea qsMay.a qsTea qsMay qsMay *"
         assert cell.witnesses.len() == 2 && std.text.join(cell.witnesses[0], " ") == "qsMay qsTea qsTea qsMay qsMay" && std.text.join(cell.witnesses[1], " ") == "qsMay qsTea qsTea qsMay qsTea"
-        assert (try diff_windows(old, "$new/none", "default")).is_err() && diff_windows(old, old, "default")?.cells.is_empty()
+        assert (try diff_combined(old, "$new/none", unnamed)).is_err() && diff_combined(old, old, unnamed)?.under.is_empty()
     }
 }
 
@@ -119,7 +90,7 @@ priv fn diff_said(found: WindowDiff) -> Vec<str> {
     out
 }
 
-// Under every configuration but ss03, the kept build after gives ·Tea after ·Day·Utter another cell. Its outputs hold the change in a segment of their own.
+// Under every configuration but ss03, the kept build after gives ·Tea after ·Day·Utter another cell. Its output holds the change in a segment of its own.
 test "two kept builds diff to their cell changes under every configuration, and a segment that is gone is named" {
     provide { std.sys.Host, std.tasks.PoolTasks, Posix } {
         let scratch = std.r#test.TempDir.with_prefix("ams-sweep-window-builds")?
@@ -127,21 +98,29 @@ test "two kept builds diff to their cell changes under every configuration, and 
         let at = scratch.path().clone()
         let doc = ams_kernel.parse_json(std.text.from_utf8(gunzip(std.sys.Fs.read(sweep_package_file("fixtures/kept/snapshots.json.gz"))?)?)?)?
         lay_files(doc, field_of(doc, doc.root, "files"), at)?
+        let table = ams_kernel.EVERY_SET
+        let before = markers_of_table(std.text.from_utf8(std.sys.Fs.read("$at/before/settlement-$table.tsv")?)?)?
+        let after = markers_of_table(std.text.from_utf8(std.sys.Fs.read("$at/after/settlement-$table.tsv")?)?)?
+        let settled: Vec<Combination> = []
+        for config in SETTLED_CONFIGS { settled.push(Combination.settled(before, after, config)) }
+        let found = diff_combined("$at/before", "$at/after", settled)?
+        let said: Vec<str> = []
+        for one in found.under { said.append_move(diff_said(WindowDiff { config: one.config.clone(), groups: 0, differing: 0, one_sided: 0, windows: 0, cells: one.cells.clone(), seconds: 0.0 })) }
+        let expected: Vec<str> = []
         for config in SETTLED_CONFIGS {
-            let expected: Vec<str> = if config == "ss03" { ["ss03: 9 0 0 0"] } else {
-                [
-                    "$config: 8 1 1 5",
-                    "qsTea qsTea.full qsTea.half 5: qsTea qsDay_qsUtter.full qsMay qsTea qsMay *",
-                    "qsDay_qsUtter qsTea qsMay qsTea qsMay",
-                    "qsDay_qsUtter qsTea qsMay qsTea qsTea",
-                    "qsDay_qsUtter qsTea qsMay qsTea qsMay qsTea",
-                    "qsDay_qsUtter qsTea qsMay qsTea qsTea qsTea",
-                ]
-            }
-            assert diff_said(diff_windows("$at/before", "$at/after", config)?) == expected
+            if config == "ss03" { continue }
+            expected.append_move([
+                "$config: 0 0 0 0",
+                "qsTea qsTea.full qsTea.half 5: qsTea qsDay_qsUtter.full qsMay qsTea qsMay *",
+                "qsDay_qsUtter qsTea qsMay qsTea qsMay",
+                "qsDay_qsUtter qsTea qsMay qsTea qsTea",
+                "qsDay_qsUtter qsTea qsMay qsTea qsMay qsTea",
+                "qsDay_qsUtter qsTea qsMay qsTea qsTea qsTea",
+            ])
         }
-        std.sys.Fs.remove("$at/after/windows-ss07.tsv.gz.1.1.delta")?
-        let cut = try diff_windows("$at/before", "$at/after", "ss07")
-        assert cut is .Err(error) && error.message == "windows-ss07.tsv.gz.1.1.delta is missing"
+        assert said == expected && found.table.cells.is_empty()
+        std.sys.Fs.remove("$at/after/windows-$table.tsv.gz.1.1.delta")?
+        let cut = try diff_combined("$at/before", "$at/after", settled)
+        assert cut is .Err(error) && error.message == "windows-$table.tsv.gz.1.1.delta is missing"
     }
 }

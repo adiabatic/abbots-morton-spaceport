@@ -1,16 +1,16 @@
 // The tests of the request of `ams-build run`: how its sections are held to one another, over a request whose sections agree.
 namespace ams_build
 
-/// A request whose sections agree, for a build in `/b` of the configurations `default` and `ss03`.
+/// A request whose sections agree, for a build in `/b`.
 priv fn whole_run_request() -> str needs { std.sys.Fs } {
     let digest = std.text.repeat("5", 64)
-    let lines = "{\"format\":\"ams-table-reuse/1\",\"spec\":\"$digest\",\"binary\":\"$digest\",\"structure\":\"$digest\",\"driver\":\"$digest\",\"configs\":\"default,ss03\"}"
-    let tables = "{\"format\":\"ams-table-build-request/1\",\"kernel\":\"/k/kernel\",\"relink_lock\":\"/k/lock\",\"spec\":\"/k/spec.json\",\"directory\":\"/b\",\"claims\":\"/k/claims\",\"configs\":[\"default\",\"ss03\"],\"settlement_configs\":[\"default\",\"ss03\"],\"inputs\":\"kern-inventory-cli\",\"threads\":2,\"seconds\":{\"kernel\":60,\"relink\":10,\"grace\":1.5},\"record\":{\"structure\":\"$digest\",\"code\":\"c0de\",\"width\":2,\"runes\":1},\"reuse\":{\"force\":false,\"lines\":$lines}}"
-    let gates = "{\"format\":\"ams-table-gates-request/1\",\"kernel\":\"/k/kernel\",\"relink_lock\":\"/k/lock\",\"spec\":\"/k/spec.json\",\"directory\":\"/b\",\"configs\":[\"default\",\"ss03\"],\"settlement_configs\":[\"default\",\"ss03\"],\"inputs\":\"kern-inventory-cli\",\"structure\":\"$digest\",\"runes\":{\"qsPea\":\"$digest\"},\"max_length\":2,\"shipped\":null,\"threads\":{\"replay\":1,\"witnesses\":1,\"walks\":1},\"seconds\":{\"replay\":60,\"witnesses\":60,\"walk\":60,\"relink\":10,\"grace\":1.5}}"
+    let lines = "{\"format\":\"ams-table-reuse/2\",\"spec\":\"$digest\",\"binary\":\"$digest\",\"structure\":\"$digest\",\"driver\":\"$digest\"}"
+    let tables = "{\"format\":\"ams-table-build-request/2\",\"kernel\":\"/k/kernel\",\"relink_lock\":\"/k/lock\",\"spec\":\"/k/spec.json\",\"directory\":\"/b\",\"claims\":\"/k/claims\",\"inputs\":\"kern-inventory-cli\",\"threads\":2,\"seconds\":{\"kernel\":60,\"relink\":10,\"grace\":1.5},\"record\":{\"structure\":\"$digest\",\"code\":\"c0de\",\"width\":2,\"runes\":1},\"reuse\":{\"force\":false,\"lines\":$lines}}"
+    let gates = "{\"format\":\"ams-table-gates-request/2\",\"kernel\":\"/k/kernel\",\"relink_lock\":\"/k/lock\",\"spec\":\"/k/spec.json\",\"directory\":\"/b\",\"inputs\":\"kern-inventory-cli\",\"structure\":\"$digest\",\"runes\":{\"qsPea\":\"$digest\"},\"max_length\":2,\"shipped\":null,\"threads\":{\"replay\":1,\"set_table\":1},\"seconds\":{\"replay\":60,\"witnesses\":60,\"walk\":60,\"set_table\":60,\"relink\":10,\"grace\":1.5}}"
     let outgoing = "{\"format\":\"ams-ligature-outgoing-request/1\",\"kernel\":\"/k/kernel\",\"relink_lock\":\"/k/lock\",\"spec\":\"/k/spec.json\",\"runes\":\"/k/runes\",\"configs\":[\"default\",\"ss10\",\"ss03\"],\"threads\":2,\"seconds\":{\"kernel\":60,\"relink\":10,\"grace\":1.5}}"
-    // The two tables of the fixture's request lie beside its inputs, where a run's lie in the directory.
+    // The table of the fixture's request lies beside its inputs, where a run's lies in the directory.
     let after = whole_text("$MINI_BUILD/request.json").replace("@IN@/windows-", "/b/windows-").replace("@IN@/joins-", "/b/joins-").replace("@OUT@/", "/b/").replace("@IN@", "/k").replace("\"ship\":\"/b/shipped-order.bin\"", "\"ship\":null")
-    "{\"format\":\"ams-run-build-request/1\",\"outgoing\":$outgoing,\"tables\":$tables,\"gates\":$gates,\"after_tables\":$after,\"seconds\":{\"chain\":60}}"
+    "{\"format\":\"ams-run-build-request/2\",\"outgoing\":$outgoing,\"tables\":$tables,\"gates\":$gates,\"after_tables\":$after,\"seconds\":{\"chain\":60}}"
 }
 
 priv fn whole_refusal(text: str) -> str {
@@ -48,10 +48,16 @@ test "a section that says another thing than the table build is refused by name"
         assert section_refusal("gates", "\"shipped\":null", "\"shipped\":\"/k/o\"") == "gates.shipped names a path, where the run hands the shipped order over itself"
         assert section_refusal("after_tables", "\"kern-inventory-cli\"", "\"moved\"") == "after_tables.chain.inputs is \"moved\", where the table build's is \"kern-inventory-cli\""
         assert section_refusal("outgoing", "\"/k/lock\"", "\"/k/own\"") == "outgoing.relink_lock is \"/k/own\", where the table build's is \"/k/lock\""
-        assert section_refusal("outgoing", "\"ss10\",\"ss03\"", "\"ss10\"") == "outgoing.configs leaves out ss03, a configuration the run builds tables for"
+        // The outgoing check may be asked for more configurations than the glyph chain reports, an overlay's among them, but for none fewer.
+        assert section_refusal("outgoing", "\"ss10\",\"ss03\"", "\"ss10\"") == "outgoing.configs leaves out ss03, a configuration the glyph chain reports"
+        assert section_refusal("outgoing", "\"default\",\"ss10\",\"ss03\"", "\"ss03\",\"default\"") == ""
         assert section_refusal("tables", "\"inputs\":\"kern-inventory-cli\"", "\"inputs\":null").starts_with("tables")
-        assert section_refusal("after_tables", "/b/joins-ss03.tsv", "/c/joins-ss03.tsv") == "after_tables.chain.tables names other tables than the ones the run builds, default, ss03's in /b in that order"
-        assert section_refusal("gates", "\"directory\"", "\"every_set\":true,\"directory\"") == "gates.every_set asks for the table every-set, where the table build does not ask for it"
+        for (from, to) in [("/b/joins-every-set.tsv", "/c/joins-every-set.tsv"), ("/b/windows-every-set.tsv.gz.head", "/b/windows-default.tsv.gz.head"), ("/b/windows-every-set.head.json.gz", "/b/./windows-every-set.head.json.gz")] {
+            assert section_refusal("after_tables", from, to) == "after_tables.chain.table names other files than the table the run builds, every-set's in /b"
+        }
+        assert section_refusal("gates", "\"directory\"", "\"every_set\":true,\"directory\"").starts_with("gates: ")
+        assert section_refusal("gates", "\"directory\"", "\"configs\":[\"default\"],\"directory\"").starts_with("gates: ")
+        assert section_refusal("tables", "\"claims\"", "\"configs\":[\"default\"],\"claims\"").starts_with("tables: ")
         assert section_refusal("gates", "\"threads\":", "\"thread\":").starts_with("gates: ")
         assert section_refusal("gates", "\"/k/spec.json\"", "\"/k/other\"").starts_with("gates.spec is ")
         assert section_refusal("gates", "\"/k/lock\"", "\"/k/other\"").starts_with("gates.relink_lock is ")
@@ -59,8 +65,6 @@ test "a section that says another thing than the table build is refused by name"
         assert section_refusal("outgoing", "\"/k/kernel\"", "\"/k/other\"").starts_with("outgoing.kernel is ")
         assert section_refusal("outgoing", "\"/k/spec.json\"", "\"/k/other\"").starts_with("outgoing.spec is ")
         assert section_refusal("outgoing", "\"relink\":10", "\"relink\":3").starts_with("outgoing.seconds.relink and ")
-        // The gates walk the configurations in the order they are built in.
-        assert section_refusal("gates", "\"configs\":[\"default\",\"ss03\"]", "\"configs\":[\"ss03\",\"default\"]").starts_with("gates.configs is ")
         // A table build may leave its stamp out, with what it keeps by it. A run may not.
         let kept = whole_run_request()
         let record = kept.find("\"record\":{") ?? 0
@@ -68,10 +72,8 @@ test "a section that says another thing than the table build is refused by name"
         assert record > 0 && gates > record
         assert whole_refusal("${kept[..record]}\"record\":null,\"reuse\":null${kept[gates..]}".replace("\"inputs\":\"kern-inventory-cli\",\"threads\":2", "\"inputs\":null,\"threads\":2")).starts_with("tables.inputs is null")
         assert whole_refusal(whole_run_request().replace("\"seconds\":{\"chain\":60}", "\"seconds\":{}")).starts_with("seconds")
-        assert whole_refusal(whole_run_request().replace("ams-run-build-request/1", "ams-run-build-request/0")).contains("ams-run-build-request/1")
-        assert whole_refusal(whole_run_request().replace("\"tables\":{\"format\":\"ams-table-build-request/1\",", "\"tables\":{")).starts_with("tables: ")
-        // The tables and the gates ask for the table every-set, and the font does not ship it.
-        assert whole_refusal(whole_run_request().replace("\"directory\":\"/b\"", "\"every_set\":true,\"directory\":\"/b\"").replace("\"configs\":\"default,ss03\"", "\"configs\":\"default,ss03,every-set\"")).starts_with("after_tables.chain.emit.ships ")
+        assert whole_refusal(whole_run_request().replace("ams-run-build-request/2", "ams-run-build-request/1")).contains("ams-run-build-request/2")
+        assert whole_refusal(whole_run_request().replace("\"tables\":{\"format\":\"ams-table-build-request/2\",", "\"tables\":{")).starts_with("tables: ")
         assert whole_refusal(whole_run_request().replace("\"seconds\":{\"chain\":60}", "\"seconds\":{\"chain\":0}")).starts_with("seconds.chain is 0, ")
     }
 }
@@ -85,7 +87,7 @@ test "the glyph chain's section names each of a build's files at its own name" {
         assert section_refusal("after_tables", "\"/b/Senior-Bold.otf\"", "null").contains("chain.compile.outputs.bold is null")
         assert section_refusal("after_tables", "\"/b/behavior_classes.json\"", "null") == "after_tables names no path for a build's behavior_classes.json, which is /b/behavior_classes.json"
         assert section_refusal("after_tables", "\"/b/Senior-Regular.layout-base.json\"", "null").contains("names no path for a build's Senior-Regular.layout-base.json")
-        for (from, to) in [("\"answered\":[\"emitted_order\",\"plan\"]", "\"answered\":[\"plan\"]"), ("\"contexts\":true", "\"contexts\":false"), ("\"ship\":null", "\"ship\":\"/k/o\"")] { assert section_refusal("after_tables", from, to).starts_with("after_tables: ") }
+        for (from, to) in [("\"answered\":[\"emitted_order\",\"plan\"]", "\"answered\":[\"plan\"]"), ("\"context\":true", "\"context\":false"), ("\"ship\":null", "\"ship\":\"/k/o\"")] { assert section_refusal("after_tables", from, to).starts_with("after_tables: ") }
         // The inventory is the last member of the section.
         let whole = whole_run_request()
         let start = whole.find("\"inventory\":{") ?? 0
@@ -94,32 +96,6 @@ test "the glyph chain's section names each of a build's files at its own name" {
         assert whole_refusal("${whole[..start]}\"inventory\":null${"}"}${whole[end..]}").contains("names no path for a build's kern-inventory.json")
         // Another spelling of the same path is the same name.
         assert section_refusal("after_tables", "/b/kern.tsv", "/b/.//kern.tsv") == ""
-    }
-}
-
-/// The request `text` of a run in `directory` that asks for the table every-set in the sections of the table build, of the gates and of the glyph chain, each where it says so.
-priv fn every_set_asked(text: str, directory: str, builds: bool, checks: bool, ships: bool) -> str {
-    let asked = text.clone()
-    if builds { asked = asked.replace("\"format\":\"ams-table-build-request/1\",", "\"format\":\"ams-table-build-request/1\",\"every_set\":true,").replace("\"configs\":\"default,ss03\"", "\"configs\":\"default,ss03,every-set\"") }
-    if checks { asked = asked.replace("\"format\":\"ams-table-gates-request/1\",", "\"format\":\"ams-table-gates-request/1\",\"every_set\":true,") }
-    if ships {
-        let last = "\"joins\":\"$directory/joins-ss03.tsv\""
-        last.push("}")
-        assert asked.contains(last) && asked.contains("\"contexts\":true")
-        let entry = "$last,{\"config\":\"every-set\",\"head\":\"$directory/windows-every-set.tsv.gz.head\",\"head_file\":\"$directory/windows-every-set.head.json.gz\",\"joins\":\"$directory/joins-every-set.tsv\""
-        entry.push("}")
-        asked = asked.replace(last, entry).replace("\"contexts\":true", "\"contexts\":true,\"ships\":\"every-set\"")
-    }
-    asked
-}
-
-test "the table every-set is asked for in every section or in none" {
-    provide { std.sys.Host } {
-        for (builds, checks, ships, said) in [
-            (true, false, false, "gates.every_set does not ask for the table every-set, where the table build asks for it"), (false, true, false, "gates.every_set asks for the table every-set, where the table build does not ask for it"),
-            (false, false, true, "after_tables.chain.emit.ships asks for the table every-set, where the table build does not ask for it"), (true, true, false, "after_tables.chain.emit.ships does not ask for the table every-set, where the table build asks for it"),
-            (true, false, true, "gates.every_set does not ask for the table every-set, where the table build asks for it"), (false, true, true, "gates.every_set asks for the table every-set, where the table build does not ask for it"), (true, true, true, ""), (false, false, false, ""),
-        ] { assert whole_refusal(every_set_asked(whole_run_request(), "/b", builds, checks, ships)) == said }
     }
 }
 

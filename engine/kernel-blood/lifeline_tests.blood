@@ -19,10 +19,10 @@ test "a variable that names no open pipe is no lifeline" {
 }
 
 test "a build's staged files are those beside its own tables" {
-    let flags = plan_tables(["spec", "out", "--configs=default,ss03+ss05", "--every-set", "--inputs=x"]) ?? Flags.of([])
-    let staged = staged_tables(flags)
+    let .Some(flags) = plan_tables(["spec", "out", "--alone=default,ss03+ss05", "--inputs=x"]) else { assert false }
     let expected: Vec<str> = []
-    for token in ["default", "ss03+ss05", EVERY_SET] { for kind in ["settlement", "joins"] { expected.push("out/$kind-$token.tsv.partial") } }
-    assert staged == expected
-    assert staged_tables(plan_tables(["spec", "out", "--configs=ss03", "--inputs=x"]) ?? Flags.of([])).len() == 2
+    for token in ["default", "ss03+ss05"] { for kind in ["settlement", "joins"] { expected.push("out/$kind-$token.tsv.partial") } }
+    assert staged_tables(flags) == expected
+    let .Some(every) = plan_tables(["spec", "out", "--inputs=x"]) else { assert false }
+    assert staged_tables(every) == ["out/settlement-every-set.tsv.partial", "out/joins-every-set.tsv.partial"]
 }

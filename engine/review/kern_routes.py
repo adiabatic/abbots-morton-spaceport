@@ -2,7 +2,7 @@
 
 - `GET /kern/inventory` answers with `engine/out/build/kern-inventory.json` as the build wrote it (`engine/pipeline/kern_inventory.py`), or a 404 whose body says to run the build.
 - `GET /kern` answers with the values the view applies to the inventory's pixels, as one JSON document (`values_payload`, format `VALUES_FORMAT`, checked by `check_values_payload`):
-  - `live`: every facing pair a `kern:` record decides, resolved now from the rune files on disk over the tables under `engine/out/build` (`kern.resolve`), each with its value and its deciding records, or the error the stage raises over them, in which case the view shows the built values.
+  - `live`: every facing pair a `kern:` record decides, resolved now from the rune files on disk over the table under `engine/out/build` (`kern.resolve`), each with its value and its deciding records, or the error the stage raises over them, in which case the view shows the built values.
   - `built`: every facing pair whose value in the built font is not 0, from the `kern-classes.json` beside `Senior-Regular.otf`, which read-back vouches for, so the view marks a value the built font does not have yet.
   - `runes`: each rune file's `kern:` block, the raw text from its `kern:` line to the end of the file, that text's sha256 (an edit's `base`), why the editor cannot write it back (`refusal`, `kern_writer.parse_block`) or null, and its records with their key paths, values, flow form (`kern.describe`), `why`, the line the file holds them on (null when the block is not one record per line), the two side names whose scope the record is (`kern_writer.record_sides`, null for a record with a class, a family list or an `except`), and whether a key narrows it below the two letters (`narrow`).
     A kern glyph's `kern:` list (`kern_writer.locate_glyph`) is under `runes` too, by the glyph's name: `file` is the glyph file, `text` the list in the form of a rune's block, with the entry's indent taken off (`kern_writer.locate_glyph`), and `refusal` also says when the editor cannot find the glyph's entry.
@@ -35,7 +35,7 @@ An `id` the journal holds is answered with what came of the first request and wr
 
 **Undo** (`_undo`) puts back the block the change found, when the block on disk is still the one it wrote, and otherwise is a conflict; it is checked as an edit is, and journaled as an `undo` event. An undo always names its change, so a queued undo whose delta was dropped, or a press that changed nothing, never reverts an older change in its place.
 
-Anything that goes wrong while `GET /kern` is computed, tables whose configurations carry more than one stamp among it, comes back as the same document with `live.error` naming it (`failure_payload`), never as a server error, and a spec or tables that do not load are not read again until one of their files moves. Neither read route writes. A route that resolves the kern blocks (`kern.resolve`) runs the kernel binary a build left, which collects the breaks and resolves the records in one `resolve-kern` process (`kernel_exec.resolve_kern` with `build` false), the live font recompiles the After font's rune kern lookups through the build binary a build left (`with_live_kern`), and nothing the routes run builds a program or settles a text, so no route runs a compiler or settlement: a missing binary is the error the answer carries, in `live.error` for a read, as the JSON error reply for a write, and as the reason the live font holds the built values. The tables are read with `table.read_windows_head(cells_only=True)` and `table.read_join_tsv`, and kept, with the spec, the minted glyphs and the last answer, until a file they came from moves (`file_signature`). The reads run in the server's executor, and concurrent requests share one computation; the writes run one at a time on a thread of their own.
+Anything that goes wrong while `GET /kern` is computed comes back as the same document with `live.error` naming it (`failure_payload`), never as a server error, and a spec or a table that does not load is not read again until one of its files moves. Neither read route writes. A route that resolves the kern blocks (`kern.resolve`) runs the kernel binary a build left, which collects the breaks and resolves the records in one `resolve-kern` process (`kernel_exec.resolve_kern` with `build` false), the live font recompiles the After font's rune kern lookups through the build binary a build left (`with_live_kern`), and nothing the routes run builds a program or settles a text, so no route runs a compiler or settlement: a missing binary is the error the answer carries, in `live.error` for a read, as the JSON error reply for a write, and as the reason the live font holds the built values. The tables are read with `table.read_windows_head(cells_only=True)` and `table.read_join_tsv`, and kept, with the spec, the minted glyphs and the last answer, until a file they came from moves (`file_signature`). The reads run in the server's executor, and concurrent requests share one computation; the writes run one at a time on a thread of their own.
 
 It is server-only: the corpus build never imports it or `kern_writer` (`fingerprint.REVIEW_NON_BUILD_MODULES`), `serve.main` imports it when the server starts, so no tool that imports `serve.py` reaches it, and the server's code digest covers both (`landing.SERVED_MODULES`). The routes take the runes directory (`runes_dir`), so a test server writes into a copy.
 """
@@ -62,9 +62,7 @@ from typing import Any
 from engine.pipeline import (
     build_exec,
     compile_exec,
-    conform,
     defects,
-    every_set,
     kern,
     kern_inventory,
     minting,
@@ -72,6 +70,7 @@ from engine.pipeline import (
     spec_load,
 )
 from engine.pipeline import table as table_module
+from engine.pipeline.table import DecisionTable, JoinTable
 from engine.pipeline.model import CellId, GlyphRecord, KernRecord, Provenance, ResolvedSpec
 from engine.review import kern_writer, store_lock
 
@@ -822,14 +821,14 @@ def _letters_key(key: str) -> str:
 
 @dataclass(frozen=True)
 class _Context:
-    """What an edit is checked against: the spec on disk, the tables, the minted glyphs and ss10 copies, the resolution of the blocks on disk (None when they do not resolve), and the signature of the tables and of the rune files all of it came from."""
+    """What an edit is checked against: the spec on disk, the table, the minted glyphs and ss10 copies, the resolution of the blocks on disk (None when they do not resolve), and the signature of the table and of the rune files all of it came from."""
 
     spec: ResolvedSpec
-    tables: dict
+    table: tuple[DecisionTable, JoinTable]
     glyphs: dict[CellId, GlyphRecord]
     ss10: dict[str, str]
     before: kern.KernResolution | None
-    tables_key: tuple | None = None
+    table_key: tuple | None = None
     spec_key: tuple | None = None
 
 
@@ -994,7 +993,7 @@ def _settled(post: Callable[[KernRoutes, object], tuple[int, dict]]) -> Callable
 
 
 class KernRoutes:
-    """The state behind the routes: where to read and write, the cached tables, spec, glyphs, resolution, answer and preview font, the time the tables' currency was last computed, the journal, and the thread the writes run on. `tables_inputs` gives the stamp the sources on disk would give the tables (`run_build.tables_inputs` by default)."""
+    """The state behind the routes: where to read and write, the cached table, spec, glyphs, resolution, answer and preview font, the time the tables' currency was last computed, the journal, and the thread the writes run on. `tables_inputs` gives the stamp the sources on disk would give the tables (`run_build.tables_inputs` by default)."""
 
     def __init__(
         self,
@@ -1026,10 +1025,10 @@ class KernRoutes:
         self._pair_keys: tuple[kern.KernResolution, frozenset[str]] | None = None
         self._tables_inputs = tables_inputs
         self._lock = threading.Lock()
-        self._tables_key: tuple | None = None
-        self._tables: dict[str, tuple] | None = None
-        self._tables_stamp: str | None = None
-        self._tables_error: str | None = None
+        self._table_key: tuple | None = None
+        self._table: tuple[DecisionTable, JoinTable] | None = None
+        self._table_stamp: str | None = None
+        self._table_error: str | None = None
         self._spec_key: tuple | None = None
         self._spec: ResolvedSpec | None = None
         self._spec_error: str | None = None
@@ -1053,43 +1052,29 @@ class KernRoutes:
         return run_build.tables_inputs()
 
     def _table_paths(self) -> list[Path]:
-        paths: list[Path] = []
-        for config in every_set.tables(conform.SETTLEMENT_CONFIGS):
-            # A table build deletes the head file before its kernel writes a join table, and puts a new one in place just before the head that records it.
-            paths += [
-                table_module.windows_head_path(self.build_out, config),
-                table_module.windows_head_file(self.build_out, config),
-                self.build_out / f"joins-{config}.tsv",
-            ]
-        return paths
+        # A table build deletes the head file before its kernel writes a join table, and puts a new one in place just before the head that records it.
+        return [
+            table_module.windows_head_path(self.build_out),
+            table_module.windows_head_file(self.build_out),
+            table_module.joins_path(self.build_out),
+        ]
 
-    def tables(self) -> tuple[dict[str, tuple] | None, str | None, str | None]:
-        """Return every table as the build's kern stage reads them, each settlement configuration's and then `every-set` where a build ships it (`every_set.tables`), whose pairs of sides are in part ones only a combination of stylistic sets reaches, their stamp, and the reason they cannot be read, reading them again only when one of their files moved."""
+    def table(self) -> tuple[tuple[DecisionTable, JoinTable] | None, str | None, str | None]:
+        """Return the table as the build's kern stage reads it, `every-set` (`table.TABLE`): its windows head's cells and beside lists with their masks paired with its join table and the join rows' masks; its stamp; and the reason it cannot be read, reading it again only when one of its files moved."""
         key = tuple(file_signature(path) for path in self._table_paths())
-        if key != self._tables_key:
-            self._tables = None
-            self._tables_stamp = None
-            self._tables_error = None
+        if key != self._table_key:
+            self._table = None
+            self._table_stamp = None
+            self._table_error = None
             try:
-                tables: dict[str, tuple] = {}
-                stamps: dict[str, str] = {}
-                for config in every_set.tables(conform.SETTLEMENT_CONFIGS):
-                    stamps[config], decision = table_module.read_windows_head(
-                        self.build_out, config, cells_only=True
-                    )
-                    tables[config] = (
-                        decision,
-                        table_module.read_join_tsv(self.build_out / f"joins-{config}.tsv"),
-                    )
-                if len(set(stamps.values())) > 1:
-                    self._tables_error = f"the tables under {self.build_out} carry more than one stamp ({', '.join(f'{config}: {stamp}' for config, stamp in stamps.items())}), so they are no one build's; run the build"
-                else:
-                    self._tables = tables
-                    self._tables_stamp = next(iter(stamps.values()), None)
+                stamp, decision = table_module.read_windows_head(self.build_out, cells_only=True)
+                joins = table_module.read_join_tsv(table_module.joins_path(self.build_out))
+                self._table = (decision, joins)
+                self._table_stamp = stamp
             except Exception as error:
-                self._tables_error = f"the tables under {self.build_out} cannot be read ({type(error).__name__}: {error}); run the build"
-            self._tables_key = key
-        return self._tables, self._tables_stamp, self._tables_error
+                self._table_error = f"the table {table_module.TABLE} under {self.build_out} cannot be read ({type(error).__name__}: {error}); run the build"
+            self._table_key = key
+        return self._table, self._table_stamp, self._table_error
 
     def _spec_paths(self) -> list[Path]:
         return [
@@ -1125,29 +1110,29 @@ class KernRoutes:
         return self._spec, key, self._spec_error
 
     def live(self) -> dict:
-        """Return the `live` part of the answer: the values the rune files on disk resolve to over the tables on disk, or the reason they do not."""
-        tables, _stamp, tables_error = self.tables()
+        """Return the `live` part of the answer: the values the rune files on disk resolve to over the table on disk, or the reason they do not."""
+        table, _stamp, table_error = self.table()
         spec, spec_key, spec_error = self.spec()
-        key = (self._tables_key, spec_key)
+        key = (self._table_key, spec_key)
         if key == self._live_key and self._live is not None:
             return self._live
         self._resolved = None
-        if tables is None or spec is None:
-            live = {"values": [], "error": {"message": tables_error or spec_error or "", "issues": []}}
+        if table is None or spec is None:
+            live = {"values": [], "error": {"message": table_error or spec_error or "", "issues": []}}
         else:
 
             try:
-                glyphs = minting.mint_cell_glyphs(spec, tables)
+                glyphs = minting.mint_cell_glyphs(spec, table[0])
                 _bare, _copies, ss10_copies = minting.mint_raw_glyphs(spec)
                 self._resolved = (glyphs, ss10_copies, None)
-                resolution = kern.resolve(spec, tables, glyphs, ss10_copies, build=False)
+                resolution = kern.resolve(spec, table, glyphs, ss10_copies, build=False)
                 self._resolved = (glyphs, ss10_copies, resolution)
                 live = {"values": live_values(resolution), "error": None}
             except kern.KernError as error:
                 live = {
                     "values": [],
                     "error": {
-                        "message": "the kern blocks on disk do not resolve over the tables on disk",
+                        "message": "the kern blocks on disk do not resolve over the table on disk",
                         "issues": [list(issue) for issue in error.issues],
                     },
                 }
@@ -1155,7 +1140,7 @@ class KernRoutes:
                 live = {
                     "values": [],
                     "error": {
-                        "message": f"the rune files on disk do not resolve over the tables on disk, which the next build replaces ({type(error).__name__}: {error})",
+                        "message": f"the rune files on disk do not resolve over the table on disk, which the next build replaces ({type(error).__name__}: {error})",
                         "issues": [],
                     },
                 }
@@ -1249,7 +1234,7 @@ class KernRoutes:
 
     def _values_payload(self, recheck: bool = True) -> dict:
         live = self.live()
-        _tables, stamp, _error = self.tables()
+        _table, stamp, _error = self.table()
         _signature, body, inventory_stamp = self._read_inventory()
         pages = kern_inventory.read_manual_pages(self.repo_root)
         glyph_names = kern_inventory.read_glyph_name_map(
@@ -1492,14 +1477,14 @@ class KernRoutes:
     # The write side.
 
     def context(self) -> _Context:
-        """Return what an edit is checked against, from the caches `GET /kern` keeps, or raise `Refused` when the tables or the spec on disk do not load."""
+        """Return what an edit is checked against, from the caches `GET /kern` keeps, or raise `Refused` when the table or the spec on disk does not load."""
         with self._lock:
-            tables, _stamp, tables_error = self.tables()
+            table, _stamp, table_error = self.table()
             spec, _key, spec_error = self.spec()
-            if tables is None or spec is None:
+            if table is None or spec is None:
                 raise Refused(
                     "refused",
-                    f"the editor cannot check a change: {tables_error or spec_error or 'nothing loaded'}",
+                    f"the editor cannot check a change: {table_error or spec_error or 'nothing loaded'}",
                 )
             self.live()
             if self._resolved is None:
@@ -1510,13 +1495,13 @@ class KernRoutes:
                     live_error.get("issues", ()),
                 )
             glyphs, ss10, before = self._resolved
-            return _Context(spec, tables, glyphs, ss10, before, self._tables_key, self._spec_key)
+            return _Context(spec, table, glyphs, ss10, before, self._table_key, self._spec_key)
 
     def _order_key(self, spec: ResolvedSpec) -> Callable[[str], tuple[int, ...]]:
         return lambda rune: kern.rune_order_key(spec, rune)
 
     def resolve_with(self, context: _Context, blocks: Mapping[str, list]) -> kern.KernResolution:
-        """Return the resolution with each owner of `blocks`, a rune, a kern glyph or a kern group, holding the records given for it, in canonical order with the provenance the file would give them, resolved in memory over the context's spec, tables and glyphs. Raises `kern.KernError` as the stage does."""
+        """Return the resolution with each owner of `blocks`, a rune, a kern glyph or a kern group, holding the records given for it, in canonical order with the provenance the file would give them, resolved in memory over the context's spec, table and glyphs. Raises `kern.KernError` as the stage does."""
         runes = dict(context.spec.runes)
         glyphs = dict(context.spec.kern_glyphs)
         groups = dict(context.spec.kern_groups)
@@ -1542,7 +1527,7 @@ class KernRoutes:
                 runes[rune] = replace(runes[rune], kern=replace(runes[rune].kern, records=built))
         return kern.resolve(
             replace(context.spec, runes=runes, kern_glyphs=glyphs, kern_groups=groups),
-            context.tables,
+            context.table,
             context.glyphs,
             context.ss10,
             build=False,
@@ -1633,7 +1618,7 @@ class KernRoutes:
             },
         )
         try:
-            resolution = kern.resolve(spec, context.tables, context.glyphs, context.ss10, build=False)
+            resolution = kern.resolve(spec, context.table, context.glyphs, context.ss10, build=False)
         except kern.KernError as error:
             raise Refused("refused", "the kern stage refuses the result", error.issues) from None
         try:
@@ -1768,12 +1753,12 @@ class KernRoutes:
             raise
         spec, resolution = checked
         with self._lock:
-            self.tables()
+            self.table()
             key = self._spec_signature()
             if kern_writer.read_text(path) == new_text:
                 self._spec_key, self._spec, self._spec_error = key, spec, None
                 self._resolved = (context.glyphs, context.ss10, resolution)
-                self._live_key = (self._tables_key, key)
+                self._live_key = (self._table_key, key)
                 self._live = {"values": live_values(resolution), "error": None}
             else:
                 self._spec_key = self._live_key = None
@@ -2321,18 +2306,18 @@ class KernRoutes:
             return written
         spec, resolution = checked
         with self._lock:
-            self.tables()
+            self.table()
             key = self._spec_signature()
             ours = {str(path) for path, _text, _new_text in files}
             others = [(path, signature) for path, signature in key if path not in ours]
             if (
-                self._tables_key == context.tables_key
+                self._table_key == context.table_key
                 and others == [entry for entry in context.spec_key or () if entry[0] not in ours]
                 and all(kern_writer.read_text(path) == new_text for path, _text, new_text in files)
             ):
                 self._spec_key, self._spec, self._spec_error = key, spec, None
                 self._resolved = (context.glyphs, context.ss10, resolution)
-                self._live_key = (self._tables_key, key)
+                self._live_key = (self._table_key, key)
                 self._live = {"values": live_values(resolution), "error": None}
             else:
                 self._spec_key = self._live_key = None

@@ -3,11 +3,11 @@
   "font": "target/test-scratch/readback/undispatched-reordered-settle/font.otf",
   "checked": {
     "gsub_budget": {
-      "gsub_bytes": 1364,
+      "gsub_bytes": 2396,
       "lookups": 12,
-      "subtables": 40,
+      "subtables": 72,
       "lookuplist_offset_headroom": 65419,
-      "subtable_offset_headroom": 64989,
+      "subtable_offset_headroom": 64633,
       "tightest_lookup_index": 9,
       "floor": 16384,
       "largest_group_rule_bytes": 0,
@@ -18,7 +18,7 @@
     "gsub_features": 5,
     "gsub_lookups_flag_checked": 12,
     "boundary_glyphs": {
-      "substituted_positions": 65,
+      "substituted_positions": 115,
       "uni200C": {
         "advance": 0,
         "inked": false
@@ -32,20 +32,20 @@
     "isolation": {
       "cmap_letters": 2,
       "copies": 2,
-      "positions_checked": 62
+      "positions_checked": 112
     },
     "marker_substitutions": 7,
     "plain_ligatures": 1,
     "zwnj_lock_members": 10,
-    "settle_rules": 24,
-    "settle_input_glyphs": 8,
-    "settle_font_rules": 28,
-    "settle_bucketed_rules": 24,
+    "settle_rules": 57,
+    "settle_input_glyphs": 20,
+    "settle_font_rules": 60,
+    "settle_bucketed_rules": 57,
     "settle_nested_lookups": 0,
     "settle_dispatched": false,
     "settle_subtable_formats": {
       "format2": 0,
-      "format3": 28
+      "format3": 60
     },
     "namer_rows": 2,
     "gpos_features": 1,
@@ -68,8 +68,8 @@
     }
   },
   "divergences": [
-    "settle: qsOy font rule 0 is [] [{qsTea.ss03}] -> qsOy.sole.ex-y0, expected a piece of plan rule 0, [] [{periodcentered space uni200C}] -> qsOy.sole",
-    "settle: 24 plan rules confirmed in the font, expected the plan's 28"
+    "settle: qsOy font rule 0 is [] [{qsTea qsTea.ss02 qsTea.ss02_ss03 qsTea.ss02_ss03_ss05 qsTea.ss02_ss05 qsTea.ss03 qsTea.ss03_ss05 qsTea.ss05}] -> qsOy.sole.ex-y0, expected a piece of plan rule 0, [] [{periodcentered space uni200C}] -> qsOy.sole",
+    "settle: 57 plan rules confirmed in the font, expected the plan's 60"
   ],
   "divergence_count": 2
 }

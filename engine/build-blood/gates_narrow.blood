@@ -1,40 +1,15 @@
-// Which texts a build's string replay walks: the last replay's record ([`read_replay_record`]), the hash of the windows the fold imports across configurations ([`imports_digest`]), how many texts a walk takes and leaves out ([`ReplaySymbols.split`]), which runes a rune's records read ([`rune_closure`]), and the families whose texts are walked ([`replay_families`]). A narrowed walk is sound by induction only: it needs a passing full replay as its base and an unchanged structure stamp and imported windows at every step since, so whatever does not read or agree widens the walk to every text.
+// Which texts a build's string replay walks: the last replay's record ([`read_replay_record`]), how many texts a walk takes and leaves out ([`ReplaySymbols.split`]), which runes a rune's records read ([`rune_closure`]), and the families whose texts are walked ([`replay_families`]). A narrowed walk is sound by induction only: it needs a passing full replay of the same combinations as its base and an unchanged structure stamp at every step since, so whatever does not read or agree widens the walk to every text. Only the replay narrows: the set-table check walks the whole table on every build.
 namespace ams_build
 
 /// The form of the replay's record. A record of another form is not read as one.
-pub const REPLAY_FORMAT: str = "ams-replay/1"
-/// The record's key for the combinations of the stylistic sets that the replay covered, each with its counts, or with none when no text was walked. Only the record of a build that makes the table for every combination holds it.
+pub const REPLAY_FORMAT: str = "ams-replay/2"
+/// The record's key for the combinations of the stylistic sets that the replay covered, each with its counts, or with none when no text was walked.
 pub const COMBINATIONS_KEY: str = "combinations"
 
 /// A rune with itself and every rune its records read, however far, sorted.
 pub struct RuneReads {
     pub rune: str,
     pub reads: Vec<str>,
-}
-
-/// The SHA-256 of every configuration's imported windows, the configurations in the order of their names: of `json.dumps({config: [[field, …], …]}, separators=(",", ":"))`. `configs` names the tables, in their order.
-pub fn imports_digest(configs: [str], tables: [GateTable]) -> str {
-    let order: Vec<u64> = []
-    for at in 0..configs.len() { order.push(at) }
-    order.sort_by { a, b => configs[a].cmp(configs[b]) }
-    let digest = std.crypto.Sha256.new()
-    let pen = ams_sweep.JsonPen.new(ams_sweep.COMPACT)
-    pen.begin_map()
-    for at in order {
-        pen.key(configs[at])
-        pen.begin_list()
-        for fields in tables[at].imports {
-            pen.texts(fields)
-            if pen.out.len() > PIPE_PIECE {
-                digest.update(std.bytes.of_str(pen.out))
-                pen.out.clear()
-            }
-        }
-        pen.end_list()
-    }
-    pen.end_map()
-    digest.update(std.bytes.of_str(pen.out))
-    ams_sweep.hex_of(digest.finish())
 }
 
 /// For each rune, itself, its trailing component and the runes its records name in `against`, followed through theirs. The runes are sorted by name.
@@ -194,20 +169,18 @@ pub fn read_replay_record(path: str) -> Option<ams_kernel.Json> needs { std.sys.
     if doc.kind(doc.root) == .Object { .Some(doc) } else { .None }
 }
 
-/// The runes whose texts the replay walks, sorted: None for every text, and an empty list when nothing moved since `previous`, the last record. `combinations` are the combinations of the stylistic sets that this build replays against the table for all of them, none for a build that has no such table: a record of a replay that covered any others, or none, is no base to narrow them from. `closure` is the spec's, `structure` and `runes` the stamp and the digests of this build, and `imports` its [`imports_digest`].
-pub fn replay_families(closure: [RuneReads], previous: Option<ams_kernel.Json>, structure: str, runes: [NamedText], imports: str, combinations: [str]) -> Option<Vec<str>> {
+/// The runes whose texts the replay walks, sorted: None for every text, and an empty list when nothing moved since `previous`, the last record. `combinations` are the combinations of the stylistic sets that this build replays: a record of a replay that covered any others is no base to narrow them from. `closure` is the spec's, and `structure` and `runes` the stamp and the digests of this build.
+pub fn replay_families(closure: [RuneReads], previous: Option<ams_kernel.Json>, structure: str, runes: [NamedText], combinations: [str]) -> Option<Vec<str>> {
     let .Some(doc) = previous else { return .None }
     let top = doc.root
-    for wanted in [("format", REPLAY_FORMAT), ("structure", structure.clone()), ("imports", imports.clone())] {
+    for wanted in [("format", REPLAY_FORMAT), ("structure", structure.clone())] {
         let node = doc.field(top, wanted.0)?
         if !ams_sweep.is_the_text(doc, node, wanted.1) { return .None }
     }
     if doc.kind(doc.field(top, "pass")?) != .True { return .None }
-    if !combinations.is_empty() {
-        let covered = doc.field(top, COMBINATIONS_KEY)?
-        if doc.kind(covered) != .Object || doc.len(covered) != combinations.len() { return .None }
-        for at in 0..combinations.len() { if doc.key(covered, at) != combinations[at] { return .None } }
-    }
+    let covered = doc.field(top, COMBINATIONS_KEY)?
+    if doc.kind(covered) != .Object || doc.len(covered) != combinations.len() { return .None }
+    for at in 0..combinations.len() { if doc.key(covered, at) != combinations[at] { return .None } }
     let recorded = doc.field(top, "runes")?
     if doc.kind(recorded) != .Object { return .None }
     for at in 0..doc.len(recorded) {

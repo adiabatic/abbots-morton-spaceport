@@ -1,11 +1,11 @@
 {
- "format": "ams-review-manifest/2",
+ "format": "ams-review-manifest/3",
  "mode": "table-diff",
- "generated_at": "2026-01-01T00:00:00Z-7fe88f2b",
+ "generated_at": "2026-01-01T00:00:00Z-3e9bf53f",
  "repo_head": "unknown",
  "inputs_fingerprint": {
-  "snapshot": "cf3e15427fb1f8ceae3194995221e694423ed4da2f4a3f7590d234c32afab522",
-  "tables": null,
+  "snapshot": "714175f8e322fd3b08cfeb80e8a11b8d4504ee7339d44a91a7c312767f8299f0",
+  "tables": "fp-fixture",
   "font_inputs": "font-inputs",
   "review_code": "review-code",
   "static": "static",
@@ -18,7 +18,7 @@
  "baseline": {
   "commit": null,
   "taken_at": "2026-12-01T00:00:00Z",
-  "digest": "76b0e00ea3e8a5fb6986a44abfba2ff7f7444240905dc5173aea458d0639419d",
+  "digest": "4769c9c6e223a6aa5d2ec177831061bc452e4ad94560785d55e1e5916aa5d529",
   "present": true
  },
  "fonts": {

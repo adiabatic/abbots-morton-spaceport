@@ -50,8 +50,6 @@ from engine.tools import gsub_rules
 
 # The settlement configurations the mini font's units sweep.
 CONFIGS = ("default", "ss03")
-# The settlement configurations whose tables the mini font is compiled from: `CONFIGS`, and ss07, which ss06+ss07 settles as.
-TABLE_CONFIGS = (*CONFIGS, "ss07")
 STAMP = "sweep-boundary"
 KERN_RECORDS = {
     "qsPea": (KernRecord(rune="qsPea", right=KernFollower(family=("qsIt", "qsLow", "qsDay")), by=-1),),
@@ -114,8 +112,14 @@ def _letters(spec, name: str) -> str:
     return "".join(chr(spec.runes[part].codepoint) for part in rune.sequence or (rune.name,))
 
 
+def _settled_under(glyph: str) -> str:
+    """The configuration whose texts reach a settlement row of the one table with input `glyph`: `default` for a raw letter, and the sets of a marker copy (`qsTea.ss03`, `qsTea.ss03_ss05`) joined by `+`."""
+    copy = re.search(r"\.(ss\d\d(?:_ss\d\d)*)(?:\.|$)", glyph)
+    return "default" if copy is None else copy.group(1).replace("_", "+")
+
+
 def _misordered(spec, emission) -> SimpleNamespace:
-    """`emission`'s substitution statements with one join row copied ahead of its boundary row, the ordering fault only a ZWNJ skip can expose. The join row is the first settlement row of a raw input, in a configuration of `CONFIGS`, whose last lookahead class names a ligature rune without an entry and whose outcome is not that of its boundary row, the row with the same backtrack and earlier slots and the boundary class in that last slot. Its copy, with that ligature alone in the last class, goes just before the boundary row. Read literally the copy changes nothing: its last class and the boundary row's share no glyph, and the row it copies still follows. HarfBuzz skips a ZWNJ the copy's last class does not name, so the copy answers its window with a ZWNJ before the ligature wherever the ligature follows that ZWNJ raw.
+    """`emission`'s substitution statements with one join row copied ahead of its boundary row, the ordering fault only a ZWNJ skip can expose. The join row is the first settlement row of a raw input whose configuration (`_settled_under`) is one of `CONFIGS`, whose last lookahead class names a ligature rune without an entry and whose outcome is not that of its boundary row, the row with the same backtrack and earlier slots and the boundary class in that last slot. Its copy, with that ligature alone in the last class, goes just before the boundary row. Read literally the copy changes nothing: its last class and the boundary row's share no glyph, and the row it copies still follows. HarfBuzz skips a ZWNJ the copy's last class does not name, so the copy answers its window with a ZWNJ before the ligature wherever the ligature follows that ZWNJ raw.
 
     Returns those statements, the configuration, the glyph the input settles to before the ZWNJ (`settled`) and the glyph the copy gives it (`leaked`), the ligature's letters, and texts that end in the row's input, its earlier lookahead letters, a ZWNJ and the ligature, after each rune the backtrack class names and each symbol before that.
     """
@@ -124,7 +128,7 @@ def _misordered(spec, emission) -> SimpleNamespace:
     rules = emission.settle_rules()
     found = None
     for at, rule in enumerate(rules):
-        configs = [config for config, _index in rule.sources if config in CONFIGS]
+        configs = [config for config in (_settled_under(rule.input_glyph),) if config in CONFIGS]
         if not configs or rule.input_glyph.endswith(".noentry"):
             continue
         if not rule.lookahead or not rule.lookahead[-1] & entryless:
@@ -280,7 +284,7 @@ def _isolated_without_a_live_exit(rune):
 
 
 def build_mini(directory: Path) -> SimpleNamespace:
-    """The mini fixture with two kern records, ·May isolated without a live exit (`_isolated_without_a_live_exit`), and ss06 registered as a cosmetic set that redraws one stance (`_redrawn`), its tables built by the kernel for `TABLE_CONFIGS`, compiled into `directory` with the kern lookup, the ss10 copies and the cosmetic copies as run_build compiles the shipped font, and compiled again with `_doubling_code` appended, again with `_swapping_code`, and again without the cosmetic lookup, its copies' glyphs kept (`uncosmetic`). Returns the spec, the four fonts, the tables by configuration (`table_build_exec.build_tables`' pairs), the kern assignment a build writes beside the font (`kern_classes`), and the glyph inventory."""
+    """The mini fixture with two kern records, ·May isolated without a live exit (`_isolated_without_a_live_exit`), and ss06 registered as a cosmetic set that redraws one stance (`_redrawn`), its table built by the kernel, compiled into `directory` with the kern lookup, the ss10 copies and the cosmetic copies as run_build compiles the shipped font, and compiled again with `_doubling_code` appended, again with `_swapping_code`, and again without the cosmetic lookup, its copies' glyphs kept (`uncosmetic`). Returns the spec, the four fonts, the table (`table_build_exec.build_tables`' pair), the kern assignment a build writes beside the font (`kern_classes`), and the glyph inventory."""
     base = build_mini_spec()
     runes = {
         name: (
@@ -292,11 +296,11 @@ def build_mini(directory: Path) -> SimpleNamespace:
     }
     spec = dataclasses.replace(base, runes=runes)
     built = directory / "tables"
-    tables, _digests = table_build_exec.build_tables(spec, built, inputs=STAMP, configs=TABLE_CONFIGS)
-    cell_glyphs = minting.mint_cell_glyphs(spec, tables)
-    plain = fixtures.emission(spec, built, TABLE_CONFIGS, inputs=STAMP)
+    tables, _digest = table_build_exec.build_tables(spec, built, inputs=STAMP)
+    cell_glyphs = minting.mint_cell_glyphs(spec, tables[0])
+    plain = fixtures.emission(spec, built, inputs=STAMP)
     spec = _redrawn(spec, cell_glyphs)
-    emission = fixtures.emission(spec, built, TABLE_CONFIGS, inputs=STAMP)
+    emission = fixtures.emission(spec, built, inputs=STAMP)
     assert emission.chain.glyphs["cosmetic"] and set(emission.chain.cosmetic_substitutions) == {"ss06"}
     glyphs, code = emission.glyphs, emission.code()
     font = compile_exec.build_font(glyphs, code, directory / "SeniorSweep.otf")
@@ -338,11 +342,11 @@ def leaky_spec():
 
 
 def build_leaky(directory: Path) -> SimpleNamespace:
-    """`leaky_spec`, with its tables built by the kernel for `CONFIGS` and no kern lookup, compiled into `directory` four ways: as built (`font`), with one join row copied ahead of its boundary row (`misordered`, `_misordered`), with the ZWNJ lock leaving the ligature without an entry raw (`unlocked`, `_without_the_lock_on`), and with both (`misordered_unlocked`). `misordered_unlocked_whole` is that last font with its settlement lookup kept whole, holding its own rules in their order, which is how a lookup that holds its own rules reads a ZWNJ after the input (`_kept_whole`)."""
+    """`leaky_spec`, with its table built by the kernel and no kern lookup, compiled into `directory` four ways: as built (`font`), with one join row copied ahead of its boundary row (`misordered`, `_misordered`), with the ZWNJ lock leaving the ligature without an entry raw (`unlocked`, `_without_the_lock_on`), and with both (`misordered_unlocked`). `misordered_unlocked_whole` is that last font with its settlement lookup kept whole, holding its own rules in their order, which is how a lookup that holds its own rules reads a ZWNJ after the input (`_kept_whole`)."""
     spec = leaky_spec()
     built = directory / "tables"
-    tables, _digests = table_build_exec.build_tables(spec, built, inputs=STAMP, configs=CONFIGS)
-    emission = fixtures.emission(spec, built, CONFIGS, inputs=STAMP)
+    tables, _digest = table_build_exec.build_tables(spec, built, inputs=STAMP)
+    emission = fixtures.emission(spec, built, inputs=STAMP)
     assert not json.loads(emission.texts["kern"])
     code, gpos_code = json.loads(emission.texts["substitution"]), json.loads(emission.texts["cursive"])
     leak = _misordered(spec, emission)
@@ -407,8 +411,10 @@ def leaky(tmp_path_factory) -> SimpleNamespace:
 
 @pytest.fixture(autouse=True)
 def the_acceptance_configurations_alone(monkeypatch) -> None:
-    """Keep the combinations of stylistic sets out of this module's requests and counts, whatever `conform.COMBINED_CONFIGS_SWEPT` says, since the driver's goldens and the configurations its command-line tests hand it are the acceptance configurations'. The combinations' sweeps are engine/test_combined_sweep.py's."""
-    monkeypatch.setattr(conform, "COMBINED_CONFIGS_SWEPT", False)
+    """Keep the combinations of stylistic sets out of this module's requests and counts (`conform.swept_configs`, `conform.combined_configs`, `conform.combined_triggers`), since the driver's goldens and the configurations its command-line tests hand it are the acceptance configurations'. The combinations' sweeps are engine/test_combined_sweep.py's."""
+    monkeypatch.setattr(conform, "swept_configs", lambda spec: conform.ACCEPTANCE_CONFIGS)
+    monkeypatch.setattr(conform, "combined_configs", lambda spec: ())
+    monkeypatch.setattr(conform, "combined_triggers", lambda spec: {})
 
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -601,20 +607,22 @@ def test_the_sweep_runs_are_what_their_writer_writes(mode):
 
 @pytest.mark.usefixtures("one_driver")
 def test_the_facts_requests_fields_are_the_glyph_chains(mini, tmp_path):
-    """The facts' request names the tables and the cosmetic records as the glyph chain's request does."""
+    """The facts' request names the table and the cosmetic records as the glyph chain's request does, and with no table directory names no table."""
     from engine.pipeline import glyph_chain_exec
     from engine.tools import sweep_facts_exec
 
     font, output = tmp_path / "Senior.otf", tmp_path / "facts.json"
-    ours = sweep_facts_exec.request_document(mini.spec, tmp_path, TABLE_CONFIGS, STAMP, font, None, output)
+    ours = sweep_facts_exec.request_document(mini.spec, tmp_path, STAMP, font, None, output)
     chain = glyph_chain_exec.request_document(
-        mini.spec, tmp_path, TABLE_CONFIGS, STAMP, namer_dots=glyph_chain_exec.namer_dot_glyphs(), allow=()
+        mini.spec, tmp_path, STAMP, namer_dots=glyph_chain_exec.namer_dot_glyphs(), allow=()
     )
-    assert {key: ours[key] for key in ("inputs", "tables", "cosmetic")} == {
-        key: chain[key] for key in ("inputs", "tables", "cosmetic")
+    assert {key: ours[key] for key in ("inputs", "table", "cosmetic")} == {
+        key: chain[key] for key in ("inputs", "table", "cosmetic")
     }
     assert ours["cosmetic"]
     assert (ours["font"], ours["kern_classes"], ours["output"]) == (str(font), None, str(output))
+    assert list(ours) == ["format", "inputs", "table", "cosmetic", "font", "kern_classes", "output"]
+    assert sweep_facts_exec.request_document(mini.spec, None, STAMP, font, None, output)["table"] is None
 
 
 @pytest.mark.usefixtures("one_driver")
@@ -628,9 +636,7 @@ def test_each_facts_refusal_reaches_the_caller_in_its_words(mini, tmp_path):
     output = tmp_path / "facts.json"
 
     def facts(font: Path, kern_classes: Path | None) -> Path:
-        return sweep_facts_exec.sweep_facts(
-            output, font, mini.spec, build, TABLE_CONFIGS, STAMP, kern_classes
-        )
+        return sweep_facts_exec.sweep_facts(output, font, mini.spec, build, STAMP, kern_classes)
 
     other = tmp_path / "kern-classes.json"
     other.write_text(
@@ -648,11 +654,9 @@ def test_each_facts_refusal_reaches_the_caller_in_its_words(mini, tmp_path):
     with pytest.raises(sweep_facts_exec.SweepFactsRunError) as refused:
         facts(stranger, None)
     assert str(refused.value) == (
-        f"{stranger}: it has no glyph qsDay.full, the glyph a settled cell of these tables is minted as: the font and these tables are not one build's"
+        f"{stranger}: it has no glyph qsDay.full, the glyph a settled cell of this table is minted as: the font and this table are not one build's"
     )
-    request = sweep_facts_exec.request_document(
-        mini.spec, build, TABLE_CONFIGS, STAMP, mini.font, None, output
-    )
+    request = sweep_facts_exec.request_document(mini.spec, build, STAMP, mini.font, None, output)
     del request["output"]
     with pytest.raises(sweep_facts_exec.SweepFactsRunError, match="where it holds exactly"):
         sweep_facts_exec.run(mini.spec, request)
@@ -734,7 +738,7 @@ def driver_answer(texts, units: int, targeted=None, divergences=None) -> dict:
 
 ANSWER = driver_answer({"default": 3, "ss03": 1}, 2)
 PLAN = {
-    "format": "ams-sweep-run-plan/2",
+    "format": "ams-sweep-run-plan/3",
     "width": 1,
     "units": [{}],
     "config_texts": {"default": 3},
@@ -776,7 +780,7 @@ def test_a_plan_out_of_shape_is_refused():
             (json.dumps(plan) + "\n").encode(), sweep_run_exec.PLAN_FORMAT, plan=True
         )
 
-    counts = {"default": {"rules": 1, "guards": 0, "texts": 3}}
+    counts = {"default": {"rules": 1, "texts": 3}}
     for plan in (PLAN, {**PLAN, "units": [], "config_texts": {}}, {**PLAN, "targeted": counts}):
         assert planned(plan) == plan
     for plan in (
@@ -801,8 +805,8 @@ def _with_summary(answer: dict, **changed) -> dict:
 
 RED = driver_answer({"default": 3, "ss03": 1}, 2, divergences={"default": 4})
 TARGETED_COUNTS = {
-    "default": {"rules": 1, "guards": 0, "texts": 3},
-    "ss03": {"rules": 1, "guards": 1, "texts": 1},
+    "default": {"rules": 1, "texts": 3},
+    "ss03": {"rules": 1, "texts": 1},
 }
 TARGETED = driver_answer({"default": 3, "ss03": 1}, 2, TARGETED_COUNTS)
 
@@ -866,11 +870,11 @@ REFUSED_ANSWERS = {
         "it answers a configuration twice",
     ),
     "targeted-texts-counted-otherwise": (
-        {**TARGETED, "targeted": {**TARGETED_COUNTS, "ss03": {"rules": 1, "guards": 1, "texts": 2}}},
+        {**TARGETED, "targeted": {**TARGETED_COUNTS, "ss03": {"rules": 1, "texts": 2}}},
         "the targeted texts",
     ),
     "targeted-counts-short-a-field": (
-        {**TARGETED, "targeted": {**TARGETED_COUNTS, "ss03": {"rules": 1, "guards": 1}}},
+        {**TARGETED, "targeted": {**TARGETED_COUNTS, "ss03": {"rules": 1}}},
         "targeted is out of shape",
     ),
 }
@@ -909,7 +913,7 @@ def test_every_shape_of_run_the_driver_answers_decodes():
     assert targeted.passed and targeted.summary["sequences"] == 4
     textless = driver_answer({"default": 3, "ss03": 0}, 2)
     assert sweep_run_exec.Answer.of(textless).passed
-    none = {"rules": 0, "guards": 0, "texts": 0}
+    none = {"rules": 0, "texts": 0}
     ruleless = driver_answer({"default": 3, "ss03": 0}, 1, {"default": {**none, "texts": 3}, "ss03": none})
     assert sweep_run_exec.Answer.of(ruleless).passed
     unitless = driver_answer({"default": 0, "ss03": 0}, 0, {"default": none, "ss03": none})
@@ -980,13 +984,13 @@ def test_a_driver_answer_beside_an_error_line_is_refused(monkeypatch, tmp_path, 
 
 
 def test_gate_conforms_sweep_writes_the_facts_then_asks_the_driver_over_them(monkeypatch, tmp_path):
-    """`conform_sweep` writes the facts over every settlement configuration's tables under the build, stamped as the gate checked them, and the kern assignment it names, then hands the driver a conform request over those facts, the build's font and its summary, every text to the maximum length and no trigger, window ceiling or report, and returns its answer."""
+    """`conform_sweep` writes the facts over the table under the build, stamped as the gate checked them, and the kern assignment it names, then hands the driver a conform request over those facts, the build's font and its summary, every text to the maximum length and no trigger, window ceiling or report, and returns its answer."""
     from engine.tools import sweep_facts_exec, sweep_run_exec
 
     asked: list[tuple] = []
 
-    def facts(path, font, spec, tables_dir, configs, inputs, kern_classes):
-        asked.append((font, tables_dir, configs, inputs, kern_classes))
+    def facts(path, font, spec, tables_dir, inputs, kern_classes):
+        asked.append((font, tables_dir, inputs, kern_classes))
         path.write_text("{}\n")
         return path
 
@@ -1002,7 +1006,6 @@ def test_gate_conforms_sweep_writes_the_facts_then_asks_the_driver_over_them(mon
         (
             tmp_path / "Senior-Regular.otf",
             tmp_path,
-            conform.SETTLEMENT_CONFIGS,
             "stamp",
             tmp_path / "kern-classes.json",
         )
@@ -1053,7 +1056,7 @@ def _counted(spec, max_length: int) -> dict:
             lambda texts, units: driver_answer(
                 texts,
                 units,
-                {config: {"rules": 0, "guards": 0, "texts": count} for config, count in texts.items()},
+                {config: {"rules": 0, "texts": count} for config, count in texts.items()},
             ),
             "it counted the targeted rules",
         ),
