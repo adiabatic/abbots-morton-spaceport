@@ -1,0 +1,13 @@
+diff --git a/engine/kernel-blood/chains.blood b/engine/kernel-blood/chains.blood
+index 257e6ea..88fdd90 100644
+--- a/engine/kernel-blood/chains.blood
++++ b/engine/kernel-blood/chains.blood
+@@ -62,7 +62,7 @@ pub fn Chains.length_at(c: Chains, stretch: u64) -> u32 { length_of(c.dists[stre
+ /// The rows of a row's shortest chain, the start row first and the row itself last; none for an unreached row.
+ pub fn Chains.chain(c: Chains, row: u32) -> Vec<u32> {
+     if !c.under.is_empty() {
+-        let bits = c.under[c.stretch(row)]
++        let bits = c.under[c.stretch(row)] & 1
+         return if bits == 0 { [] } else { c.chain_under(row, lowest_bit(bits)) }
+     }
+     let out: Vec<u32> = []

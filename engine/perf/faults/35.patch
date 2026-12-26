@@ -1,0 +1,11 @@
+--- a/engine/build-blood/assembly.blood
++++ b/engine/build-blood/assembly.blood
+@@ -103,7 +103,7 @@
+     }
+     if variant == .Senior {
+         if !records.contains_str("space") { records.insert("space", assembly_blank(7)) }
+-        if !records.contains_str("uni200C") { records.insert("uni200C", assembly_blank(0)) }
++        if !records.contains_str("uni200C") { records.insert("uni200C", assembly_blank(1)) }
+     }
+     records
+ }

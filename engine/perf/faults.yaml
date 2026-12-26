@@ -1,4 +1,4 @@
-# The fault kit's manifest: every injected fault that some gate catches, as a patch against the current head, with the gates that catch it and the steps that reach them. engine/tools/fault_kit.py's docstring describes the format and how a row runs; each row's slug says what its fault does. A build answers the first red in the serial order of its gates (engine/pipeline/run_build.py), and a red build-tables leaves no tables for a later step to read, so a gate that also catches a row's fault but that the build never answers for it is among the row's `unreached` gates. Each row's alphabet is the smallest the kit, run on the row, found to keep the row's rule shape and what every unfaulted build needs.
+# The fault kit's manifest: every injected fault that some gate catches, as a patch against the current head, with the gates that catch it and the steps that reach them. engine/tools/fault_kit.py's docstring describes the format and how a row runs; each row's slug says what its fault does. A build answers the first red in the serial order of its gates (engine/pipeline/run_build.py), and a red build-tables leaves no tables for a later step to read, so a gate that also catches a row's fault but that the build never answers for it is among the row's `unreached` gates. Each row's alphabet is the smallest the kit, run on the row, found to keep the row's rule shape and what every unfaulted build needs. A fault that shows only in the every-set table's head, whose `inputs` stamp hashes the programs' sources, has a last step with no gate that writes the head without that stamp to engine/out/build/fault-kit-head.json, its effect file.
 format: ams-fault-kit/1
 gates:
   enumeration: {modules: [engine.pipeline.run_build_exec, engine.pipeline.table_build_exec], kernel: true, blood: [table-build], files: [engine/pipeline/run_build.py, engine/pipeline/run_build_gates.py, engine/build-blood/run_build.blood, engine/build-blood/run_request.blood]}
@@ -11,6 +11,8 @@ gates:
   read-back: {modules: [engine.pipeline.run_build_exec, engine.pipeline.after_tables_exec], kernel: false, blood: [glyph-chain, read-back], files: [engine/pipeline/run_build.py, engine/pipeline/run_build_gates.py, engine/build-blood/run_build.blood, engine/build-blood/run_request.blood, engine/build-blood/after_tables.blood, engine/build-blood/after_request.blood]}
   conform: {modules: [engine.pipeline.conform, engine.tools.sweep_run_exec], kernel: true, blood: [sweep], files: [engine/pipeline/run_build_gates.py]}
   deep-replay: {modules: [engine.tools.deep_replay], kernel: true, files: [engine/tools/probe.py, engine/build-blood/probe.blood]}
+  defects: {modules: [engine.pipeline.run_build_exec, engine.pipeline.after_tables_exec], kernel: true, blood: [glyph-chain], files: [engine/pipeline/run_build.py, engine/tools/artifact_cycle.py, engine/pipeline/run_build_gates.py, engine/build-blood/run_build.blood, engine/build-blood/run_request.blood, engine/build-blood/after_tables.blood, engine/build-blood/after_request.blood]}
+  kern-inventory: {modules: [engine.pipeline.run_build_gates, engine.pipeline.kern_inventory, engine.tools.check_inventory_exec], kernel: true, blood: [glyph-chain], files: [engine/pipeline/run_build.py, engine/pipeline/run_build_gates.py, engine/build-blood/after_tables.blood, engine/build-blood/after_request.blood, engine/build-blood/kern_inventory.blood]}
 # The parts of the programs a gate can name: the definitions each starts at, and every file that defines something they reach, which engine/test_blood_code_closure.py holds to what the compiler says they reach.
 blood_parts:
   table-build: {entries: [ams_build.build_telling], files: [engine/build-blood/gzip.blood, engine/build-blood/kernel_ask.blood, engine/build-blood/kernel_proc.blood, engine/build-blood/kernel_run.blood, engine/build-blood/main.blood, engine/build-blood/markers.blood, engine/build-blood/pyjson.blood, engine/build-blood/request_fields.blood, engine/build-blood/run_watch.blood, engine/build-blood/set_projection.blood, engine/build-blood/set_values.blood, engine/build-blood/table_build.blood, engine/build-blood/table_files.blood, engine/build-blood/table_request.blood, engine/build-blood/tables.blood, engine/build-blood/windows_gzip.blood, engine/build-blood/windows_parts.blood, engine/build-blood/windows_route.blood, engine/kernel-blood/artifacts.blood, engine/kernel-blood/emit.blood, engine/kernel-blood/every_set.blood, engine/kernel-blood/flags.blood, engine/kernel-blood/index.blood, engine/kernel-blood/json.blood, engine/kernel-blood/kern_document.blood, engine/kernel-blood/kern_input.blood, engine/kernel-blood/lifeline.blood, engine/kernel-blood/main.blood, engine/kernel-blood/model.blood, engine/kernel-blood/parse.blood, engine/kernel-blood/specificity.blood, engine/kernel-blood/tables.blood, engine/kernel-blood/text.blood, engine/kernel-blood/types.blood, engine/kernel-blood/unseen.blood, engine/kernel-blood/words.blood, engine/sweep-blood/deflate.blood, engine/sweep-blood/expect.blood, engine/sweep-blood/gzip.blood, engine/sweep-blood/hb.blood, engine/sweep-blood/inflate.blood, engine/sweep-blood/json_stream.blood, engine/sweep-blood/peak.blood, engine/sweep-blood/posix.blood, engine/sweep-blood/pyform.blood, engine/sweep-blood/pystr.blood, engine/sweep-blood/reading.blood, engine/sweep-blood/stop_signal.blood, engine/sweep-blood/store_lock.blood, engine/sweep-blood/sweep_proc.blood]}
@@ -176,6 +178,30 @@ rows:
         exit: 1
         require: {output: [font conformance failed, qsAh]}
         detail: {files: {engine/out/build/conform_summary.json: ['"pass": false']}}
+  - id: "13"
+    slug: chain-read-under-no-set-only-day-after-ah
+    patch: faults/13.patch
+    alphabet: [qsPea, qsTea, qsDay, qsFee, qsSee, qsAh, qsUtter, qsSee_qsUtter]
+    effect: [engine/out/build/fault-kit-head.json]
+    steps:
+      - argv: [uv, run, python, -m, engine.pipeline.run_build]
+        gate: fold
+        exit: 1
+        require: {output: ["the kernel exited 1 on build-tables:", none of them lies on a row chain from a start row, qsDay]}
+        detail: {output: ["(qsDay, qsAh.sole.ex-y5, qsTea, #EDGE, #NA, #NA)", "(with ss03, ss05 on)"]}
+      - argv: [sh, -c, "gzip -dc engine/out/build/windows-every-set.head.json.gz | sed -E 's/\"inputs\":\"[^\"]*\",//' > engine/out/build/fault-kit-head.json"]
+        exit: 0
+  - id: "14"
+    slug: fibers-compared-behind-the-first-left-only-utter-after-no
+    patch: faults/14.patch
+    alphabet: [qsPea, qsTea, qsSee, qsNo, qsIt, qsUtter, qsSee_qsUtter]
+    effect: [engine/out/build/settlement-every-set.tsv]
+    steps:
+      - argv: [uv, run, python, -m, engine.pipeline.run_build]
+        gate: enumeration
+        exit: 1
+        require: {output: ["the kernel exited 1 on build-tables:", deep-class member mismatch, qsUtter]}
+        detail: {output: ["member qsSee traces qsUtter.alternate.en-y5.ex-y0.en-con-2", "prospect 0", "prospect 1"]}
   - id: "15"
     slug: ah-compiled-a-pixel-wider-than-the-build-intends
     patch: faults/15.patch
@@ -254,3 +280,194 @@ rows:
         exit: 1
         require: {output: ["check_set_table: the table for every combination of the sets is not whole:", qsAh]}
         detail: {output: ["join lines whose combinations are not the texts'", "`qsAh.sole.en-y0.ex-y5` before `qsGay.sole.en-y5` has `under` 7, and texts set the two side by side under f"]}
+  - id: "21"
+    slug: bare-tea-stands-under-every-set-on-ah-before-tea
+    patch: faults/21.patch
+    alphabet: [qsPea, qsTea, qsDay, qsFee, qsSee, qsAh, qsUtter, qsSee_qsUtter]
+    effect: [engine/out/build/joins-every-set.tsv]
+    steps:
+      - argv: [uv, run, python, -m, engine.pipeline.run_build]
+        gate: re-settle
+        exit: 1
+        require: {output: ["the kernel exited 1 on build-tables:", "the table settles the row", qsAh]}
+        detail: {output: ["the row qsAh after the start of the text, before qsTea qsTea to qsAh.sole joining nothing", "with ss03 and ss05 on and qsTea, qsTea, qsUtter, qsSee_qsUtter after the letter, settles it to qsAh.sole.ex-y5"]}
+  - id: "22"
+    slug: rule-mask-loses-no-set-first-ah-rule
+    patch: faults/22.patch
+    alphabet: [qsPea, qsTea, qsGay, qsSee, qsAh, qsUtter, qsSee_qsUtter]
+    effect: [engine/out/build/fault-kit-head.json]
+    steps:
+      - argv: [uv, run, python, -m, engine.pipeline.run_build]
+        gate: set-table
+        exit: 1
+        require: {output: ["check_set_table: the table for every combination of the sets is not whole:", rules whose combinations are not those of the rows they take]}
+        detail: {output: [rule 1 has 14 in the head, and the rows it is the first to take are reached under 15]}
+      - argv: [sh, -c, "gzip -dc engine/out/build/windows-every-set.head.json.gz | sed -E 's/\"inputs\":\"[^\"]*\",//' > engine/out/build/fault-kit-head.json"]
+        exit: 0
+  - id: "23"
+    slug: edge-after-list-loses-no-set-ah-sole
+    patch: faults/23.patch
+    alphabet: [qsPea, qsTea, qsGay, qsSee, qsAh, qsUtter, qsSee_qsUtter]
+    effect: [engine/out/build/fault-kit-head.json]
+    steps:
+      - argv: [uv, run, python, -m, engine.pipeline.run_build]
+        gate: set-table
+        exit: 1
+        require: {output: ["check_set_table: the table for every combination of the sets is not whole:", "beside lists whose combinations are not the texts'", qsAh]}
+        detail: {output: ["`qsAh.sole` in `edge_after` has 14, and texts set it so under 15"]}
+      - argv: [sh, -c, "gzip -dc engine/out/build/windows-every-set.head.json.gz | sed -E 's/\"inputs\":\"[^\"]*\",//' > engine/out/build/fault-kit-head.json"]
+        exit: 0
+  - id: "24"
+    slug: certificate-ends-in-see-utter-unformed
+    patch: faults/24.patch
+    alphabet: [qsPea, qsTea, qsGay, qsSee, qsAh, qsUtter, qsSee_qsUtter]
+    effect: [engine/out/build/fault-kit-head.json]
+    steps:
+      - argv: [uv, run, python, -m, engine.pipeline.run_build]
+        gate: set-table
+        exit: 1
+        require: {output: ["check_set_table: the table for every combination of the sets is not whole:", certificates that show nothing, its letters form other ligatures]}
+        detail: {output: ["rule 1, `·Gay·Ah<namer dot>·See·Utter`"]}
+      - argv: [sh, -c, "gzip -dc engine/out/build/windows-every-set.head.json.gz | sed -E 's/\"inputs\":\"[^\"]*\",//' > engine/out/build/fault-kit-head.json"]
+        exit: 0
+  - id: "25"
+    slug: deep-row-dropped-bay-after-bay-before-gay-it
+    patch: faults/25.patch
+    alphabet: [qsPea, qsBay, qsTea, qsDay, qsGay, qsSee, qsIt, qsUtter, qsDay_qsUtter]
+    effect: [engine/out/build/fault-kit-head.json]
+    steps:
+      - argv: [uv, run, python, -m, engine.pipeline.run_build]
+        gate: set-table
+        exit: 1
+        require: {output: ["check_set_table: the table for every combination of the sets is not whole:", windows a text holds and no row answers, ·Bay]}
+        detail: {output: ["·Bay after `qsBay.sole` and before ·Gay, ·It, ·Day, with no set on, in `·Bay·Bay·Gay·It·Day`"]}
+      - argv: [sh, -c, "gzip -dc engine/out/build/windows-every-set.head.json.gz | sed -E 's/\"inputs\":\"[^\"]*\",//' > engine/out/build/fault-kit-head.json"]
+        exit: 0
+  - id: "31"
+    slug: kern-rule-across-zwnj-puts-the-zwnj-after-the-follower
+    patch: faults/31.patch
+    alphabet: [qsPea, qsTea, qsDay, qsFee, qsSee, qsAh, qsUtter, qsSee_qsUtter]
+    effect: [engine/out/build/Senior-Regular.otf]
+    steps:
+      - argv: [uv, run, python, -m, engine.pipeline.run_build]
+        gate: read-back
+        exit: 1
+        require:
+          output: [read-back divergence(s) between the compiled font and the plan]
+          files: {engine/out/build/readback_summary.json: ["kern (one-zwnj):"]}
+        detail:
+          files: {engine/out/build/readback_summary.json: ["kern (one-zwnj): 0 kerned pairs", "after its input, which is neither a following glyph nor uni200C"]}
+  - id: "32"
+    slug: kern-plan-doubles-every-kern-value
+    patch: faults/32.patch
+    alphabet: [qsPea, qsTea, qsDay, qsFee, qsSee, qsAh, qsUtter, qsSee_qsUtter]
+    effect: [engine/out/build/Senior-Regular.otf]
+    steps:
+      - argv: [uv, run, python, -m, engine.pipeline.run_build]
+        exit: 0
+      - argv: [uv, run, python, -m, engine.pipeline.run_build, --conform-only]
+        gate: conform
+        exit: 1
+        require: {output: [font conformance failed, "[kern] expected advance", qsAh]}
+        detail:
+          output: ["expected advance 350 (qsAh.sole: hmtx plus kern -50) got advance 300"]
+          files: {engine/out/build/conform_summary.json: ['"pass": false']}
+  - id: "33"
+    slug: certificates-handed-to-the-witness-check-spelled-backward
+    patch: faults/33.patch
+    alphabet: [qsPea, qsTea, qsDay, qsFee, qsSee, qsAh, qsUtter, qsSee_qsUtter]
+    effect: [engine/out/build/witness_summary.json]
+    steps:
+      - argv: [uv, run, python, -m, engine.pipeline.run_build]
+        gate: witness
+        exit: 1
+        require:
+          output: ["rule(s) whose certificate does not fire them"]
+          files: {engine/out/build/witness_summary.json: [and never this one]}
+        detail:
+          files: {engine/out/build/witness_summary.json: ['"pass": false', "every-set rule 0 ("]}
+  - id: "34"
+    slug: ss10-input-substitution-drops-the-first-letter-copy
+    patch: faults/34.patch
+    alphabet: [qsPea, qsTea, qsDay, qsFee, qsSee, qsAh, qsUtter, qsSee_qsUtter]
+    effect: [engine/out/build/Senior-Regular.otf]
+    steps:
+      - argv: [uv, run, python, -m, engine.pipeline.run_build]
+        gate: read-back
+        exit: 1
+        require:
+          output: [read-back divergence(s) between the compiled font and the plan]
+          files: {engine/out/build/readback_summary.json: ["isolation:", stay in the join pipeline under ss10]}
+        detail:
+          files: {engine/out/build/readback_summary.json: ["under ss10: ['qsAh']"]}
+      - argv: [uv, run, python, -m, engine.pipeline.run_build, --conform-only]
+        gate: conform
+        exit: 1
+        require: {output: [font conformance failed, qsAh.ss10]}
+        detail:
+          output: ["ss10 E676:E676 position 0 [name] expected qsAh.ss10 got qsAh.sole"]
+          files: {engine/out/build/conform_summary.json: ['"pass": false']}
+  - id: "35"
+    slug: zwnj-compiled-a-pixel-wide
+    patch: faults/35.patch
+    alphabet: [qsPea, qsTea, qsDay, qsFee, qsSee, qsAh, qsUtter, qsSee_qsUtter]
+    effect: [engine/out/build/Senior-Regular.otf]
+    steps:
+      - argv: [uv, run, python, -m, engine.pipeline.run_build]
+        gate: read-back
+        exit: 1
+        require:
+          output: [read-back divergence(s) between the compiled font and the plan]
+          files: {engine/out/build/readback_summary.json: ["boundary glyphs: uni200C carries an advance"]}
+        detail:
+          files: {engine/out/build/readback_summary.json: ["boundary glyphs: uni200C carries an advance of 50, expected 0", "advance: uni200C advances 50 in hmtx, where the build intends 0"]}
+  - id: "36"
+    slug: kern-inventory-places-a-joined-glyph-without-its-entry-anchor
+    patch: faults/36.patch
+    alphabet: [qsPea, qsTea, qsDay, qsFee, qsSee, qsAh, qsUtter, qsSee_qsUtter]
+    effect: [engine/out/build/pipeline_summary.json]
+    steps:
+      - argv: [uv, run, python, -m, engine.pipeline.run_build]
+        gate: kern-inventory
+        exit: 1
+        require: {output: [kern inventory text(s) disagree with HarfBuzz, qsFee]}
+        detail: {output: [with kern off, "·Utter ~x~ ·Fee under default: HarfBuzz gives [('qsUtter.mono.ex-y5.ex-ext-1', 0), ('qsFee.reversed-loop.en-y5', 5)]"]}
+  - id: "37"
+    slug: exit-extension-leaves-the-exit-anchor-behind-fee
+    patch: faults/37.patch
+    alphabet: [qsPea, qsTea, qsDay, qsFee, qsSee, qsAh, qsUtter, qsSee_qsUtter]
+    effect: [engine/out/build/pipeline_summary.json]
+    steps:
+      - argv: [uv, run, python, -m, engine.pipeline.run_build]
+        gate: defects
+        exit: 1
+        require: {output: ["defect-gate error(s):", E-ANCHOR, qsFee]}
+        detail:
+          output: ["anchor:qsFee.loop.en-y8.ex-y5.ex-ext-1:exit:off-1", "exit anchor x=5 but rightmost ink + 1 at y=5 is 6"]
+          files: {engine/out/build/pipeline_summary.json: [E-ANCHOR]}
+  - id: "38"
+    slug: glyph-facts-sidecar-leaves-out-the-raw-copies
+    patch: faults/38.patch
+    alphabet: [qsPea, qsTea, qsDay, qsFee, qsSee, qsAh, qsUtter, qsSee_qsUtter]
+    effect: [engine/out/build/Senior.glyph-facts.json]
+    steps:
+      - argv: [uv, run, python, -m, engine.pipeline.run_build]
+        gate: read-back
+        exit: 1
+        require: {output: ["the glyph-facts sidecar does not cover the font:", qsAh.ss10]}
+        detail: {output: ["no facts for 21 rune glyph(s) of the font, ['qsAh.noentry', 'qsAh.ss10'"]}
+  - id: "39"
+    slug: kern-stage-drops-the-breaks-across-a-zwnj
+    patch: faults/39.patch
+    alphabet: [qsPea, qsTea, qsDay, qsFee, qsSee, qsAh, qsUtter, qsSee_qsUtter]
+    effect: [engine/out/build/Senior-Regular.otf]
+    steps:
+      - argv: [uv, run, python, -m, engine.pipeline.run_build]
+        exit: 0
+      - argv: [uv, run, python, -m, engine.pipeline.run_build, --conform-only]
+        gate: conform
+        exit: 1
+        require: {output: [font conformance failed, "[kern-side]", .locked]}
+        detail:
+          output: ["[kern-side] expected a facing pair in kern-classes.json for qsDay.half.en-y0 | qsAh.sole.locked got no facing pair of their sides"]
+          files: {engine/out/build/conform_summary.json: ['"pass": false']}

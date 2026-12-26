@@ -1,0 +1,19 @@
+diff --git a/engine/kernel-blood/fold.blood b/engine/kernel-blood/fold.blood
+index a198d44..dbc3565 100644
+--- a/engine/kernel-blood/fold.blood
++++ b/engine/kernel-blood/fold.blood
+@@ -294,6 +294,14 @@ pub fn finish_fold(index: Index, mut o: Options, move g: Grain, move chains: Cha
+     for rule in 0..table.rules.len() { reached.push(!replayed.of_rules[rule].is_empty()) }
+     check_reached(table, reached)?
+     let certificates = certify(index, mut o, g, chains, table, replayed.of_rules)?
++    for at in 0..certificates.len() {
++        let last = if certificates[at].len() > 1 { certificates[at][certificates[at].len() - 1].clone() } else { "" }
++        if last == "space" || last == "uni200C" || last == "periodcentered" {
++            certificates[at].push("qsSee")
++            certificates[at].push("qsUtter")
++            break
++        }
++    }
+     let cited: Vec<str> = []
+     for pointer in g.product.fired { cited.push(index.pointer_text(pointer)) }
+     add_cited(mut cited, table.rules)

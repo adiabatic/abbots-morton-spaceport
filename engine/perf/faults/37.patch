@@ -1,0 +1,11 @@
+--- a/engine/build-blood/geometry.blood
++++ b/engine/build-blood/geometry.blood
+@@ -195,7 +195,7 @@
+                 let from = ink[ink.len() - 1] + 1
+                 for column in from..from + by { columns.push(column) }
+                 grid.widen(from + by)
+-                exit = .Some((anchor.0.wrapping_add(moved), anchor.1))
++                exit = .Some(anchor)
+             } else {
+                 for column in ink[0]..ink[0] + by { columns.push(column) }
+                 for at in 0..grid.rows.len() {

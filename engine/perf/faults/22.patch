@@ -1,0 +1,19 @@
+diff --git a/engine/kernel-blood/fold.blood b/engine/kernel-blood/fold.blood
+index a198d44..efe47cb 100644
+--- a/engine/kernel-blood/fold.blood
++++ b/engine/kernel-blood/fold.blood
+@@ -303,9 +303,14 @@ pub fn finish_fold(index: Index, mut o: Options, move g: Grain, move chains: Cha
+     let edge = g.beside(index, chains, g.order.edge)
+     let namer_dot = g.beside(index, chains, g.order.namer_dot)
+     let rule_under: Vec<u32> = []
++    let dropped = false
+     for at in 0..table.rules.len() {
+         let under = if index.is_every_set() { replayed.under[at] } else { 1 }
+         if under == 0 { fail plain_error("the rule ${rule_repr(table.labels, table.rules[at])} is the first to match no row a text reaches") }
++        if !dropped && (under & (under - 1)) != 0 && table.labels.rule_text(table.rules[at].input).starts_with("qsAh") {
++            under &= under - 1
++            dropped = true
++        }
+         rule_under.push(under)
+     }
+     Folded { table, joins, identity_guards, cited, zwnj, edge, namer_dot, certificates, rule_under, grain: g }

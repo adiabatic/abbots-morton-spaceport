@@ -4,6 +4,7 @@ import contextlib
 import json
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -586,6 +587,46 @@ def test_the_tree_is_the_work_tree_and_a_refresh_clones_only_what_moved(tmp_path
     assert (foreign / "work.txt").read_text() == "not the kit's\n"
 
 
+def test_a_refresh_a_stop_cuts_short_keeps_the_record_of_the_paths_it_did_not_reach(tmp_path, monkeypatch):
+    """The stop lands on the first path that moved; the paths after it keep the last run's entries, so the next refresh copies only that one."""
+    source = tmp_path / "main"
+    source.mkdir()
+    _git(source, "init", "-q")
+    _git(source, "config", "core.excludesFile", os.devnull)
+    _commit(source, {".gitignore": "var/\n", "a.txt": "a\n", "b.txt": "b\n", "c.txt": "c\n"}, "start")
+    root, store = source / "var" / "perf" / "kit", source / "var" / "perf" / "kit-controls"
+    fault_kit.prepare_tree(source, root, store)
+    (source / "a.txt").write_text("a again\n")
+    clone = fault_kit._clone_file
+
+    def stopped(origin: Path, target: Path) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(fault_kit, "_clone_file", stopped)
+    with pytest.raises(KeyboardInterrupt):
+        fault_kit.prepare_tree(source, root, store)
+    record = json.loads((root / ".git" / fault_kit.SYNC_RECORD).read_text())
+    assert sorted(record) == [".gitignore", "b.txt", "c.txt"]
+    copied: list[str] = []
+
+    def counted(origin: Path, target: Path) -> None:
+        copied.append(origin.name)
+        clone(origin, target)
+
+    monkeypatch.setattr(fault_kit, "_clone_file", counted)
+    fault_kit.prepare_tree(source, root, store)
+    assert copied == ["a.txt"]
+    assert (root / "a.txt").read_text() == "a again\n"
+
+
+def test_the_defect_gate_covers_the_module_that_words_its_message():
+    """Row 37's required text comes from `artifact_cycle._defect_gate_failure`, which run_build imports late, inside a function, so the gate names the module among its files and a change to it selects the row."""
+    graph = ImportGraph(REPO_ROOT)
+    assert "engine/tools/artifact_cycle.py" in fault_kit.gate_paths(MANIFEST.gates["defects"], graph)
+    chosen = fault_kit.select(MANIFEST, "auto", frozenset({"engine/tools/artifact_cycle.py"}), REPO_ROOT)
+    assert "37" in [row.id for row in chosen.rows]
+
+
 def test_every_rows_alphabet_narrows_the_store_and_holds_a_manual_pin_and_a_ligature(tmp_path):
     """`run_build` fails a build with no pin in scope, so each row's alphabet holds every Quikscript letter of some pin with a Senior run, which the gate then checks (`manual_pins.missing_letters`, #618's decision 59); it holds a ligature, since without one the formation lookup comes out empty and read-back fails the unfaulted build; and the switch accepts it. The pins are the pin pages' as the checker's collector reads them (`pins_exec.check_pins`, given no font), from copies this test makes, so the pages are among the inputs it reads."""
     spec = spec_load.load_spec(
@@ -804,6 +845,8 @@ def test_a_manifest_out_of_shape_is_refused(tmp_path):
                 "shipped-order",
                 "conform",
                 "deep-replay",
+                "defects",
+                "kern-inventory",
             },
         ),
         (
@@ -819,6 +862,8 @@ def test_a_manifest_out_of_shape_is_refused(tmp_path):
                 "read-back",
                 "conform",
                 "deep-replay",
+                "defects",
+                "kern-inventory",
             },
         ),
         (
@@ -826,7 +871,7 @@ def test_a_manifest_out_of_shape_is_refused(tmp_path):
             {"enumeration", "fold", "re-settle", "string-replay", "witness", "set-table", "shipped-order"},
         ),
         ("engine/build-blood/table_gates.blood", {"string-replay", "witness", "set-table", "shipped-order"}),
-        ("engine/build-blood/emit_gsub.blood", {"shipped-order", "read-back"}),
+        ("engine/build-blood/emit_gsub.blood", {"shipped-order", "read-back", "defects", "kern-inventory"}),
         ("engine/build-blood/readback_gsub.blood", {"read-back"}),
         ("engine/sweep-blood/sweep_run.blood", {"conform"}),
         ("engine/kernel-blood/fold_tests.blood", set()),
@@ -842,6 +887,7 @@ def test_a_manifest_out_of_shape_is_refused(tmp_path):
                 "set-table",
                 "shipped-order",
                 "read-back",
+                "defects",
             },
         ),
     ],
@@ -980,13 +1026,25 @@ if "FAULT = True" in Path("engine/pipeline/gate.py").read_text():
 
 
 def _reading(
-    members: list[Member], logical: int, *, device: bool, check: str | None = None, swap: int = 0
+    members: list[Member],
+    logical: int,
+    *,
+    device: bool,
+    check: str | None = None,
+    swap: int = 0,
+    linux: bool = False,
 ) -> WriteReading:
-    """A reading of coalition 7 by this process, whose logical writes are `logical`, with the device's and swap's counters only when `device` asks for them, as `write_meter.read` takes one."""
+    """A reading of coalition 7 by this process, whose logical writes are `logical`, with the device's and swap's counters only when `device` asks for them, as `write_meter.read` takes one; with `linux`, of cgroup 7, whose ledger has credited `logical` bytes written and a tenth of a byte in ten cancelled."""
     usage = dict.fromkeys(write_meter._COALITION_FIELDS, 0) | {
         "tasks_started": 10,
         "logical_immediate_writes": logical,
     }
+    if linux:
+        usage = {
+            "write_bytes": logical + logical // 10,
+            "cancelled_write_bytes": logical // 10,
+            "processes": len(members),
+        }
     now = time.monotonic()
     return WriteReading(
         os.getpid(),
@@ -1054,6 +1112,86 @@ def test_a_gated_run_records_its_writes_with_swap_beside_the_cap_and_never_in_it
     assert signal.getsignal(fault_kit.GATE_SIGNAL) == handler
 
 
+def test_a_gated_run_reads_a_linux_cgroups_ledger_as_it_reads_a_coalition(tmp_path):
+    """The gate is the same on both platforms: a Linux reading's figure is its ledger's written less cancelled, in the own basis when the group holds only the kit and its parent."""
+    repo, _ = _clone(tmp_path)
+    manifest = _fault_manifest(tmp_path, repo)
+    asked: list[bool] = []
+
+    def meter(device: bool) -> WriteReading:
+        later = bool(asked)
+        asked.append(device)
+        return _reading(_kit(), 2_000_000 if later else 1_000_000, device=device, linux=True)
+
+    status, report = _run(tmp_path, manifest, repo, meter=meter)
+    assert status == 0
+    writes = report["writes"]
+    assert (writes["basis"], writes["bytes"], writes["diskio_bytes"], writes["stopped"]) == (
+        "own",
+        1_000_000,
+        None,
+        None,
+    )
+
+
+def test_a_refusal_names_the_job_that_gives_the_kit_a_group_of_its_own_on_each_platform(tmp_path):
+    repo, _ = _clone(tmp_path)
+    manifest = _fault_manifest(tmp_path, repo)
+    members = [*_kit(), Member(SIBLING, PARENT, 0.0, 0)]
+    _, report = _run(
+        tmp_path, manifest, repo, meter=lambda device: _reading(members, 0, device=device, linux=True)
+    )
+    assert (
+        "a launchd job's coalition on macOS and a systemd user service's cgroup on Linux" in report["refused"]
+    )
+
+
+def test_off_darwin_a_mirror_rewrites_only_what_differs_and_deletes_what_the_source_lacks(
+    tmp_path, monkeypatch
+):
+    """A file whose size, mode and mtime match its source's is kept as it is, inode and all; a changed file, a file where the source has a directory, a directory where it has a file, and a changed symlink are replaced; what the source lacks is deleted."""
+    monkeypatch.setattr(fault_kit.sys, "platform", "linux")
+    source, target = tmp_path / "source", tmp_path / "target"
+    for tree in (source, target):
+        (tree / "nested").mkdir(parents=True)
+    (source / "same.bin").write_bytes(b"same")
+    shutil.copy2(source / "same.bin", target / "same.bin")
+    (source / "changed.bin").write_bytes(b"new")
+    (target / "changed.bin").write_bytes(b"old")
+    written = (source / "changed.bin").stat().st_mtime_ns
+    os.utime(target / "changed.bin", ns=(written, written - 2_000_000_000))
+    (source / "nested" / "deep.txt").write_text("deep\n")
+    (source / "was-a-file").mkdir()
+    (source / "was-a-file" / "inside.txt").write_text("inside\n")
+    (target / "was-a-file").write_text("a file\n")
+    (source / "was-a-dir").write_text("now a file\n")
+    (target / "was-a-dir").mkdir()
+    (target / "was-a-dir" / "stale.txt").write_text("stale\n")
+    (source / "link").symlink_to("same.bin")
+    (target / "link").symlink_to("changed.bin")
+    (target / "extra.txt").write_text("extra\n")
+    (target / "extra-dir").mkdir()
+    (target / "extra-dir" / "x").write_text("x\n")
+    kept = (target / "same.bin").stat().st_ino
+
+    fault_kit.mirror_tree(source, target)
+
+    def listing(tree: Path) -> list[tuple[str, str]]:
+        return sorted(
+            (
+                path.relative_to(tree).as_posix(),
+                os.readlink(path) if path.is_symlink() else path.read_text() if path.is_file() else "/",
+            )
+            for path in tree.rglob("*")
+        )
+
+    assert listing(target) == listing(source)
+    assert (target / "same.bin").stat().st_ino == kept
+    assert (target / "changed.bin").stat().st_mtime_ns == (source / "changed.bin").stat().st_mtime_ns
+    fault_kit.mirror_tree(source, tmp_path / "fresh")
+    assert listing(tmp_path / "fresh") == listing(source)
+
+
 def _gone(pid: int) -> bool:
     deadline = time.monotonic() + 10
     while time.monotonic() < deadline:
@@ -1097,6 +1235,7 @@ def test_the_gate_stops_and_kills_every_member_but_the_kit_and_its_parent_at_the
     stub, grandchild = started()
     assert status == fault_kit.WRITE_CAP_STATUS
     assert "watermark" in report["error"] and report["rows"] == []
+    assert report["left"] == [row.id for row in manifest.rows]
     stopped = report["writes"]["stopped"]
     assert sorted(member["pid"] for member in stopped["members"]) == sorted([stub, grandchild])
     assert stopped["bytes"] > fault_kit.WRITE_WATERMARK_BYTES

@@ -1,0 +1,11 @@
+--- a/engine/build-blood/emit_gpos.blood
++++ b/engine/build-blood/emit_gpos.blood
+@@ -359,7 +359,7 @@
+     let kerns: Vec<FeaStatement> = []
+     for rule in rules {
+         let follow: FeaSlot = .Class(rule.follow_class.clone())
+-        let across: Vec<FeaSlot> = [.Glyph(FEA_ZWNJ.clone()), follow.clone()]
++        let across: Vec<FeaSlot> = [follow.clone(), .Glyph(FEA_ZWNJ.clone())]
+         let apart: Vec<Vec<FeaSlot>> = [[follow], across]
+         for after in move apart {
+             let lead = FeaInput { glyphs: .Class(rule.lead_class.clone()), lookups: [kern_value_lookup(rule.value)] }

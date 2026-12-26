@@ -1,0 +1,13 @@
+diff --git a/engine/kernel-blood/fibers.blood b/engine/kernel-blood/fibers.blood
+index 9b31485..42b3232 100644
+--- a/engine/kernel-blood/fibers.blood
++++ b/engine/kernel-blood/fibers.blood
+@@ -81,7 +81,7 @@ pub fn Fibers.context(mut f: Fibers, mut e: Engine, cx: Cx, mut l: Liveness, mut
+         for at in 0..made.len() {
+             if made[at].fourth_matters != matters || options[at] != own { continue }
+             let same = true
+-            for i in 0..length {
++            for i in 0..(length / l.lefts_of(family).len()) {
+                 if rows[starts[at] + i] != rows[from + i] {
+                     same = false
+                     break

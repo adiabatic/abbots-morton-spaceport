@@ -1,0 +1,11 @@
+--- a/engine/build-blood/glyph_facts.blood
++++ b/engine/build-blood/glyph_facts.blood
+@@ -40,7 +40,7 @@
+     }
+     let copied: Map<ams_kernel.Sym, ams_kernel.KernCell> = Map.new()
+     for source in minted.cosmetic.sources { copied.insert(source.0, source.1.clone()) }
+-    for list in 0..3 {
++    for list in [0u64, 2] {
+         for glyph in if list == 0 { minted.raw.bare.view_of() } else if list == 1 { minted.raw.copies.view_of() } else { minted.cosmetic.glyphs.view_of() } {
+             let name = glyph.record.name
+             if copied.lookup(name) is .Some(source) {

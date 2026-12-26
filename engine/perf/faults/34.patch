@@ -1,0 +1,11 @@
+--- a/engine/build-blood/emit_gsub.blood
++++ b/engine/build-blood/emit_gsub.blood
+@@ -800,7 +800,7 @@
+     let inputs = lock_inputs(markers)
+     let outputs: Vec<str> = []
+     for name in inputs { outputs.push(locked_name(name)) }
+-    let ss10_input = text_pairs(pool, minted.raw.ss10_copies)
++    let ss10_input = text_pairs(pool, minted.raw.ss10_copies[1..])
+     let cosmetic = cosmetic_lookups(pool, minted)
+     let followers = namer_followers(index, pool, minted)
+     let code = std.mem.take(mut classes.definitions)

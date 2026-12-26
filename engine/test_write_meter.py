@@ -1,10 +1,13 @@
 """Tests for the write meter in `engine/tools/write_meter.py`.
 
-Most tests build readings by hand: a coalition's counters, its members with their parents, start times and own writes, and the machine's counters, so the bases, the outsider arithmetic, the named process and the fallback to the device run on any platform. The self-check and the `ioreg` tree are tested through their pure functions. One test, on Darwin only, writes a mebibyte in a child and reads it back from this process's coalition, which checks the private struct's layout on the machine that runs it.
+Most tests build readings by hand: a coalition's counters, its members with their parents, start times and own writes, and the machine's counters, so the bases, the outsider arithmetic, the named process and the fallback to the device run on any platform. The self-check, the `ioreg` tree, the Linux ledger, the procfs lines and the sysfs disk walk are tested through their pure functions. One test, on Darwin only, writes a mebibyte in a child and reads it back from this process's coalition, which checks the private struct's layout on the machine that runs it, and its Linux twin reads the mebibyte back from this process's cgroup.
 """
 
+import os
 import subprocess
 import sys
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -365,3 +368,216 @@ def test_a_childs_mebibyte_reads_back_from_the_coalition(tmp_path):
     floor = (1 << 20) - (window.outsiders_bytes or 0)
     assert window.bytes is not None and floor <= window.bytes < (1 << 20) + slack
     assert window.diskio_bytes is not None and window.diskio_bytes >= 0
+
+
+class TestTheLinuxLedger:
+    """`_Ledger.update` over hand-made sightings: each key is a pid with its start in clock ticks, each sighting a parent and the `write_bytes` and `cancelled_write_bytes` counters, `state` says which absent keys still exist, and the totals are what the ledger has credited."""
+
+    PARENT = (200, 5)
+    CHILD = (201, 9)
+
+    @staticmethod
+    def seen(ppid: int, written: int, cancelled: int = 0) -> write_meter.Sighting:
+        return write_meter.Sighting(ppid, (written, cancelled))
+
+    @staticmethod
+    def update(ledger, live, absent=None, ignoring=()):
+        absent = absent or {}
+        ledger.update(live, lambda key: absent.get(key), lambda pid: pid in ignoring)
+        return tuple(ledger.totals)
+
+    def test_the_first_reading_credits_each_members_whole_counter_and_later_ones_its_rise(self):
+        ledger = write_meter._Ledger(200, 7)
+        assert self.update(ledger, {self.PARENT: self.seen(1, 300, 10)}) == (300, 10)
+        assert self.update(ledger, {self.PARENT: self.seen(1, 350, 10)}) == (350, 10)
+        assert ledger.writes(self.PARENT) == 340
+        assert ledger.usage(1) == {"write_bytes": 350, "cancelled_write_bytes": 10, "processes": 1}
+
+    def test_a_child_its_parent_reaps_counts_once_and_its_last_writes_count_through_the_parent(self):
+        """The child was credited 100 B at its sighting; the parent's counter then rises by its own 20 B and the child's final 130 B, and 100 B of that rise are withheld."""
+        ledger = write_meter._Ledger(200, 7)
+        self.update(ledger, {self.PARENT: self.seen(1, 0), self.CHILD: self.seen(200, 100)})
+        assert self.update(ledger, {self.PARENT: self.seen(1, 150)}) == (150, 0)
+        assert ledger.writes(self.PARENT) == 50
+
+    def test_a_zombie_keeps_its_credit_until_it_is_reaped_and_a_reap_the_scan_missed_is_owed_later(self):
+        ledger = write_meter._Ledger(200, 7)
+        self.update(ledger, {self.PARENT: self.seen(1, 0), self.CHILD: self.seen(200, 100)})
+        assert self.update(ledger, {self.PARENT: self.seen(1, 0)}, {self.CHILD: ("Z", 200)}) == (100, 0)
+        assert self.update(ledger, {self.PARENT: self.seen(1, 60)}) == (100, 0)
+        assert ledger.withheld == {self.PARENT: [40, 0]}
+        assert self.update(ledger, {self.PARENT: self.seen(1, 140)}) == (140, 0)
+        assert ledger.withheld == {}
+
+    def test_a_process_reaped_outside_the_group_keeps_what_it_was_credited_and_loses_its_tail(self):
+        """An orphan, whose parent is no member, and a child of a parent that ignores SIGCHLD add nothing to any member's counter, so nothing is withheld."""
+        ledger = write_meter._Ledger(200, 7)
+        orphan = (300, 2)
+        self.update(
+            ledger, {self.PARENT: self.seen(1, 0), self.CHILD: self.seen(200, 100), orphan: self.seen(1, 40)}
+        )
+        assert self.update(ledger, {self.PARENT: self.seen(1, 5)}, ignoring={200}) == (145, 0)
+        assert ledger.withheld == {}
+
+    def test_what_a_gone_parent_still_owed_is_dropped_and_a_reused_pid_is_a_new_process(self):
+        ledger = write_meter._Ledger(200, 7)
+        self.update(ledger, {self.PARENT: self.seen(1, 0), self.CHILD: self.seen(200, 100)})
+        self.update(ledger, {self.PARENT: self.seen(1, 0)})
+        assert ledger.withheld == {self.PARENT: [100, 0]}
+        assert self.update(ledger, {(200, 77): self.seen(1, 30)}) == (130, 0)
+        assert ledger.withheld == {}
+
+    def test_a_member_that_is_no_longer_listed_but_still_exists_withholds_nothing_until_it_is_gone(self):
+        """A process that moved out of the group, or that this user may no longer read, is not a reaped child yet."""
+        ledger = write_meter._Ledger(200, 7)
+        self.update(ledger, {self.PARENT: self.seen(1, 0), self.CHILD: self.seen(200, 100)})
+        assert self.update(ledger, {self.PARENT: self.seen(1, 10)}, {self.CHILD: ("S", 200)}) == (110, 0)
+        assert ledger.withheld == {}
+        assert self.update(ledger, {self.PARENT: self.seen(1, 10), self.CHILD: self.seen(200, 120)}) == (
+            130,
+            0,
+        )
+
+
+def test_the_proc_files_parse_with_a_command_that_holds_spaces_and_parentheses():
+    line = "4242 (a (b) c) S 4000 4242 4000 0 -1 4194560 10 0 0 0 1 2 0 0 20 0 3 0 777 1000 50 18446744073709551615"
+    assert write_meter.parse_stat(line) == ("S", 4000, 777)
+    io = "rchar: 9\nwchar: 9\nsyscr: 1\nsyscw: 1\nread_bytes: 0\nwrite_bytes: 8192\ncancelled_write_bytes: 4096\n"
+    assert write_meter.parse_io(io) == (8192, 4096)
+    assert write_meter.parse_io("rchar: 9\n") is None
+
+
+def test_a_linux_reading_figures_the_ledgers_written_less_cancelled_and_no_diskio():
+    counters = {"write_bytes": 9_000, "cancelled_write_bytes": 1_000, "processes": 2}
+    one = WriteReading(READER, 0.0, EARLIER_WALL, 7, counters, (), None, None, None, None)
+    assert (one.logical, one.diskio) == (8_000, None)
+    earlier = WriteReading(READER, 0.0, EARLIER_WALL, 7, counters, (DRIVER,), None, None, None, None)
+    fallen = counters | {"cancelled_write_bytes": 900}
+    later = WriteReading(READER, 1.0, EARLIER_WALL + 1, 7, fallen, (DRIVER,), None, None, None, None)
+    window = write_meter.delta(earlier, later)
+    assert window.basis == "device"
+    assert window.warning is not None and "cancelled_write_bytes fell from 1000 to 900" in window.warning
+
+
+def test_the_disks_under_a_filesystem_are_found_through_its_mapper_layers_and_partition(tmp_path):
+    """A sysfs tree like this machine's: a volume on an encrypted mapping on a disk's third partition."""
+    devices = tmp_path / "devices"
+    disk = devices / "pci" / "nvme0n1"
+    partition = disk / "nvme0n1p3"
+    partition.mkdir(parents=True)
+    (partition / "partition").write_text("3\n")
+    crypt = devices / "virtual" / "dm-0"
+    volume = devices / "virtual" / "dm-1"
+    for mapped, under in ((crypt, partition), (volume, crypt)):
+        (mapped / "slaves").mkdir(parents=True)
+        (mapped / "slaves" / under.name).symlink_to(under)
+    plain = devices / "virtual" / "loop0"
+    plain.mkdir()
+    assert write_meter.base_disks(volume) == {disk}
+    assert write_meter.base_disks(partition) == {disk}
+    assert write_meter.base_disks(plain) == {plain}
+    assert write_meter.sectors_written("  100 2 300 4 500 6 7000 8 0 9 10 0 0 0 0 0 0\n") == 7000
+    assert write_meter.swapped_out("pswpin 5\npswpout 12\npgfault 3\n") == 12
+    assert write_meter.swapped_out("pswpin 5\n") is None
+
+
+def test_on_a_platform_with_neither_source_a_reading_says_so(monkeypatch):
+    monkeypatch.setattr(write_meter.sys, "platform", "freebsd14")
+    found = write_meter.read(device=False)
+    assert (
+        found.usage is None
+        and found.check == "freebsd14 has neither a resource coalition nor a cgroup v2 group"
+    )
+
+
+def _filesystem_type(path: Path) -> str | None:
+    """The type of the filesystem `path` lies on, from the longest mount point over it in `/proc/self/mountinfo`."""
+    best: tuple[int, str] | None = None
+    for line in Path("/proc/self/mountinfo").read_text().splitlines():
+        fields, _, rest = line.partition(" - ")
+        point = fields.split()[4]
+        if str(path).startswith(point.rstrip("/") + "/") or str(path) == point:
+            if best is None or len(point) > best[0]:
+                best = (len(point), rest.split()[0])
+    return None if best is None else best[1]
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="the cgroup ledger is Linux's")
+def test_a_childs_mebibyte_reads_back_from_the_cgroup(tmp_path):
+    """A child writes 1 MiB and exits, and this process reaps it, so the ledger credits it through this process's counter. The figure lies between the bytes written less what outsiders wrote over the window and the bytes plus `slack`. The kernel counts no page of tmpfs as written, so the test skips where the test's own directory is on tmpfs."""
+    if _filesystem_type(tmp_path) == "tmpfs":
+        pytest.skip("tmp_path is on tmpfs, whose pages the kernel never counts as written")
+    slack = 64_000_000
+    writer = "import os, sys\nfd = os.open(sys.argv[1], os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)\nos.write(fd, os.urandom(1 << 20))\nos.close(fd)"
+    before = write_meter.read(device=False)
+    subprocess.run([sys.executable, "-c", writer, str(tmp_path / "mebibyte.bin")], check=True)
+    after = write_meter.read(device=False)
+    assert (before.check, after.check) == (None, None)
+    window = write_meter.delta(before, after)
+    assert window.basis in ("own", "shared"), window.warning
+    floor = (1 << 20) - (window.outsiders_bytes or 0)
+    assert window.bytes is not None and floor <= window.bytes < (1 << 20) + slack
+    assert window.diskio_bytes is None
+
+
+def test_a_linux_window_whose_deletes_outweigh_its_writes_reads_zero_and_not_below():
+    """A member that deletes dirty pages another window wrote is charged their `cancelled_write_bytes`, so the ledger's written less cancelled can fall over a window; the window reads 0."""
+    earlier = WriteReading(
+        READER,
+        0.0,
+        EARLIER_WALL,
+        7,
+        {"write_bytes": 9_000, "cancelled_write_bytes": 0, "processes": 1},
+        (DRIVER,),
+        None,
+        None,
+        None,
+        None,
+    )
+    later = WriteReading(
+        READER,
+        1.0,
+        EARLIER_WALL + 1,
+        7,
+        {"write_bytes": 9_500, "cancelled_write_bytes": 8_000, "processes": 1},
+        (DRIVER,),
+        None,
+        None,
+        None,
+        None,
+    )
+    window = write_meter.delta(earlier, later)
+    assert (window.basis, window.bytes) == ("own", 0)
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="the cgroup ledger is Linux's")
+def test_a_linux_scan_runs_under_the_ledgers_lock(monkeypatch):
+    """Readings from two threads apply their scans to the ledger in the order they took them, so none credits again what a later one credited."""
+    held: list[bool] = []
+    sighting = write_meter._proc_sighting
+
+    def watched(pid: int):
+        held.append(write_meter._LEDGER_LOCK.locked())
+        return sighting(pid)
+
+    monkeypatch.setattr(write_meter, "_proc_sighting", watched)
+    assert write_meter.read(device=False).check is None
+    assert held and all(held)
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="the sysfs walk is Linux's")
+def test_a_filesystem_with_no_block_device_entry_gives_no_device_and_says_why(monkeypatch):
+    """btrfs, ZFS, overlayfs and tmpfs give a device number that /sys/dev/block does not list."""
+    real = write_meter.os.stat
+
+    def stat(path, *args, **kwargs):
+        found = real(path, *args, **kwargs)
+        if Path(path) == Path(write_meter.__file__):
+            return SimpleNamespace(st_dev=os.makedev(0, 999_999))
+        return found
+
+    monkeypatch.setattr(write_meter.os, "stat", stat)
+    device, _swap, note = write_meter._read_linux_device()
+    assert device is None and note is not None and "0:999999" in note and "has no" in note
+    blank = WriteReading(READER, 0.0, EARLIER_WALL, None, None, (), "x", None, None, None, note)
+    assert write_meter.delta(blank, blank).device_note == note

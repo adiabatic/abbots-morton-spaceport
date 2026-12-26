@@ -1,0 +1,15 @@
+diff --git a/engine/kernel-blood/every_set.blood b/engine/kernel-blood/every_set.blood
+index 5b133c1..14cbc6f 100644
+--- a/engine/kernel-blood/every_set.blood
++++ b/engine/kernel-blood/every_set.blood
+@@ -214,7 +214,9 @@ pub fn LetterCombinations.of_labels(c: LetterCombinations, index: Index, labels:
+         let text: view str = labels.text(id.to_u16())
+         let end = (try text.find(".")).ok() ?? text.len()
+         let code: u32 = if index.sym_of(text[..end]) is .Some(name) { index.names.code(name) } else { 0 }
+-        out.push(if code == 0 { c.all } else { c.stands[code.to_u64()] })
++        let bits = if code == 0 { c.all } else { c.stands[code.to_u64()] }
++        if text[..end] == "qsTea" { bits |= 1u32 << (c.all.to_u64().popcount().to_u32() - 1) }
++        out.push(bits)
+     }
+     out
+ }

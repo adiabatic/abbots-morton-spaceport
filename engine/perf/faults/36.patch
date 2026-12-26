@@ -1,0 +1,11 @@
+--- a/engine/kernel-blood/kern_document.blood
++++ b/engine/kernel-blood/kern_document.blood
+@@ -172,7 +172,7 @@
+                 let after = drawn_record(c, cells, next)?
+                 if record.exit is .Some(exit) {
+                     if after.entry is .Some(entry) {
+-                        pen += exit.0 - entry.0
++                        pen += exit.0
+                         continue
+                     }
+                 }

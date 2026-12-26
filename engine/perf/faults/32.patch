@@ -1,0 +1,15 @@
+--- a/engine/build-blood/emit_gpos.blood
++++ b/engine/build-blood/emit_gpos.blood
+@@ -266,10 +266,10 @@
+         if rows[leading].is_empty() { leads.push(leading) }
+         let key = (leading.to_u64() << 32) | following.to_u64()
+         if places.lookup(key) is .Some(place) {
+-            rows[leading][place] = (following, pair.2 * PIXEL)
++            rows[leading][place] = (following, pair.2 * 2 * PIXEL)
+         } else {
+             places.insert(key, rows[leading].len())
+-            rows[leading].push((following, pair.2 * PIXEL))
++            rows[leading].push((following, pair.2 * 2 * PIXEL))
+         }
+     }
+     let lead_glyphs = glyphs_of_sides(sides.leading, first)

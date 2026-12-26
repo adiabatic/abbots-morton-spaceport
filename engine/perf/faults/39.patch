@@ -1,0 +1,12 @@
+--- a/engine/kernel-blood/kern_breaks.blood
++++ b/engine/kernel-blood/kern_breaks.blood
+@@ -433,7 +433,8 @@
+     let breaks = Breaks.new()
+     c.add_join_rows(mut breaks)?
+     c.check_copies()?
+-    c.add_across(mut breaks)?
++    let across = Breaks.new()
++    c.add_across(mut across)?
+     c.add_under(mut breaks)
+     c.add_beside_glyphs(mut breaks, Reaches { word: true, zwnj: true, overlay: true })?
+     breaks

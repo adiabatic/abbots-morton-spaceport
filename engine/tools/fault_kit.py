@@ -4,7 +4,9 @@ The manifest, `engine/perf/faults.yaml` (format `ams-fault-kit/1`), is the autho
 
 Selection. `--rows all` selects every row, and a comma-separated id list selects those rows. `--rows auto` reads `--changed`, one repo-relative path per line (both sides of a rename), and selects a row when a changed path is a file its patch modifies, its own patch file, the manifest or this module (the last two select every row), or a path one of its gates covers, reached or not: the gate's `files`, the import closure of its `modules` (`contracts_closure.ImportGraph` walked on the root, kept to the `.py` files under `engine/` and `tools/`, so a candidate's new imports count), for a `kernel` gate, every source of the kernel package but its tests, and the files of the parts its `blood` names. The last two bring the manifests of the packages they stand in, the workspace's manifest and its lock. An empty `--changed` selects nothing. A gate the change touches that no selected step reaches is reported under `unreached` with the selected rows that carry it; under `all`, an id list, or a change to a row's own patch, its patched files, the manifest or this module, every gate of the rows so selected counts as touched.
 
-The tree. A run works in `TREE_PATH` and keeps its controls in `STORE_PATH`, both under this checkout's `var/perf/`. `prepare_tree` makes the tree from this checkout at the start of every run, before anything else reads it: every file git does not ignore, as the work tree holds it, cloned with `cp -c` when it moved since the last run (`SYNC_RECORD` holds what each clone came from) and stamped with the time of the clone, so the bytecode caches rebuild whatever a clone changed; what the builds would otherwise make from nothing, this checkout's compiler store and HarfBuzz source and its programs, wherever the sources they were built from are the tree's (`warm_packages`), so neither a compile nor a download starts that need not; and a git repository that borrows this checkout's objects (`objects/info/alternates`), its HEAD detached at this checkout's HEAD when the work tree matches it and otherwise at a commit of the work tree on top of it, so the tree under test is the work tree, uncommitted changes included. It removes whatever else git would not ignore, and refuses a directory there that holds anything but no repository, since it would clean it. Before it starts, it deletes the lock files a git command killed partway leaves in the tree's `.git`, and `_leave_as_found` does too (`clear_git_locks`). The seed, `<store>/seed`, is an empty `engine/out`, and every control starts from it, so every control build is cold. A run holds `<tree>.lock` beside the tree (`var/perf/kit.lock`, `store_lock.hold_flock`) from before it refreshes the tree until it has left the tree as found, and refuses with exit 2 when another run holds it, since two runs would clone over, reset and replace each other's tree and snapshots.
+The tree. A run works in `TREE_PATH` and keeps its controls in `STORE_PATH`, both under this checkout's `var/perf/`. `prepare_tree` makes the tree from this checkout at the start of every run, before anything else reads it: every file git does not ignore, as the work tree holds it, cloned with `cp -c` on Darwin and copied elsewhere when it moved since the last run (`SYNC_RECORD` holds what each clone came from) and stamped with the time of the clone, so the bytecode caches rebuild whatever a clone changed; what the builds would otherwise make from nothing, this checkout's compiler store and HarfBuzz source and its programs, wherever the sources they were built from are the tree's (`warm_packages`), so neither a compile nor a download starts that need not; and a git repository that borrows this checkout's objects (`objects/info/alternates`), its HEAD detached at this checkout's HEAD when the work tree matches it and otherwise at a commit of the work tree on top of it, so the tree under test is the work tree, uncommitted changes included. It removes whatever else git would not ignore, and refuses a directory there that holds anything but no repository, since it would clean it. Before it starts, it deletes the lock files a git command killed partway leaves in the tree's `.git`, and `_leave_as_found` does too (`clear_git_locks`). The seed, `<store>/seed`, is an empty `engine/out`, and every control starts from it, so every control build is cold. A run holds `<tree>.lock` beside the tree (`var/perf/kit.lock`, `store_lock.hold_flock`) from before it refreshes the tree until it has left the tree as found, and refuses with exit 2 when another run holds it, since two runs would clone over, reset and replace each other's tree and snapshots.
+
+Where a tree replaces another (the compiler store and HarfBuzz source in `warm_packages`, a snapshot's `out` and programs in `restore_out`), `mirror_tree` puts it there: on Darwin a delete and an APFS clone, which writes no data; elsewhere, where a copy writes every byte, it copies only the files that differ from the source's and deletes the rest, so a row's restore writes what its build rewrote rather than the whole snapshot, and a run's store refresh what the last run's compiles changed rather than the whole store. Taking a snapshot makes a new slot, a whole copy off Darwin.
 
 The store's slots (the seed and each snapshot) are whole or absent. A slot is built under its `PARTIAL_SUFFIX` name, its `out` filled first and its marker written last, then renamed into place; a slot is deleted by renaming it to its `RETIRED_SUFFIX` name first (`retire_slot`). So a run that a signal or the meter gate stops partway leaves no marker beside a partial `out`, only a name the next run's `prune_store` removes.
 
@@ -18,9 +20,9 @@ A run:
 6. With `--base`, the rows not caught run again on the base, each on its own alphabet: the kit checks out that commit, runs the controls of those rows' alphabets into `<store>/base-<alphabet digest>`, kept and reused as the tree's are, runs the rows the same way with logs under `<log-dir>/base/`, then checks out the commit it found and restores the tree's snapshot. A base whose `engine/pipeline/spec_load.py` lacks the alphabet switch would build the whole alphabet for every row, so the kit does not run it, nor a base without the Blood packages, which the rows patch; then, and when the base's control fails, each row keeps its first result and `base_control` holds the reason. A row inert on both sides is `not-covered` (`NOT_COVERED_NOTE`): its alphabet shows the fault on neither tree, so the run says nothing about its gates. A row the base catches becomes `lost` when the tree under test gave `missed` or `wrong-catch`, since the change lost or altered the catch, and `re-author` when it gave `inert` or `stale-patch`, since the change moved the injection site and the patch is re-authored against it in the same change. Any other row the base does not catch is `drifted`: it no longer fits the head, which is not the change's doing.
 7. It writes `--out` and exits 0 when every selected row is caught (or none is selected), else 1, or `WRITE_CAP_STATUS` when the meter gate stopped it.
 
-`--out` holds `format`, `root`, `tree` (the root's HEAD), `base` (the base commit or null), `selected`, `unreached`, `control` and `base_control` (each argv's alphabet, exit, elapsed time, effect digests and log, and whether an earlier run's control was `reused`), and per row its id, `slug`, `alphabet`, `gates`, `patch`, `result`, `on_candidate`, `on_base`, `elapsed_s`, `note` (git's message or `NOT_BUILT_NOTE` for a `stale-patch`, `NOT_COVERED_NOTE` for a `not-covered` row), and `steps` and `base_steps`, each step with its gate, argv, expected and actual exit, whether it timed out, its elapsed time, the required substrings missing, the detail matched and missing, the effect files changed (null after a nonzero exit, when nothing is compared) and its log. A refused run writes `refused` with the reason, and a run an error, a signal or the meter gate stopped writes `error`. `writes` is the meter gate's record, null for a run it refused: `basis`, `bytes` (the kit's writes over the run), `diskio_bytes`, `device_bytes` and `swap_bytes` from `write_meter.delta` between the first reading and the last, `cap_bytes` and `watermark_bytes`, `poll_s`, `polls`, `unread_polls` (the polls that gave no figure), `peak_rate_bytes_s` (the fastest the coalition wrote between two polls), `seconds`, `warning` (the meter's, in the device basis), `failure` (why a poll failed, null when none did), and `stopped`, null unless the gate stopped the run, else the writes at the poll that reached the watermark, the seconds since the first reading, the writes once every member was stopped (`held_bytes`), and each stopped member's pid, parent and own writes.
+`--out` holds `format`, `root`, `tree` (the root's HEAD), `base` (the base commit or null), `selected`, `unreached`, `control` and `base_control` (each argv's alphabet, exit, elapsed time, effect digests and log, and whether an earlier run's control was `reused`), and per row its id, `slug`, `alphabet`, `gates`, `patch`, `result`, `on_candidate`, `on_base`, `elapsed_s`, `note` (git's message or `NOT_BUILT_NOTE` for a `stale-patch`, `NOT_COVERED_NOTE` for a `not-covered` row), and `steps` and `base_steps`, each step with its gate, argv, expected and actual exit, whether it timed out, its elapsed time, the required substrings missing, the detail matched and missing, the effect files changed (null after a nonzero exit, when nothing is compared) and its log. A refused run writes `refused` with the reason, and a run an error, a signal or the meter gate stopped writes `error` and, in `left`, the selected rows it did not finish, in manifest order; a run the gate or a signal stops also prints them as the `--rows` list that runs them. `writes` is the meter gate's record, null for a run it refused: `basis`, `bytes` (the kit's writes over the run), `diskio_bytes`, `device_bytes` and `swap_bytes` from `write_meter.delta` between the first reading and the last, `cap_bytes` and `watermark_bytes`, `poll_s`, `polls`, `unread_polls` (the polls that gave no figure), `peak_rate_bytes_s` (the fastest the coalition or group wrote between two polls), `seconds`, `warning` (the meter's, in the device basis), `device_note` (why the device went unread, where the meter can tell), `failure` (why a poll failed, null when none did), and `stopped`, null unless the gate stopped the run, else the writes at the poll that reached the watermark, the seconds since the first reading, the writes once every member was stopped (`held_bytes`), and each stopped member's pid, parent and own writes.
 
-The meter gate. A run reads the write meter (`engine/tools/write_meter.py`) first, with the device, and refuses unless that reading is in the own basis, where the kit's resource coalition holds only the kit, the processes it started and those it runs under; a coalition shared with a terminal's other processes would put their writes in the figure and their processes in the stop's reach. `make fault-kit` runs the kit as a one-shot launchd job's own process (`engine/tools/job_launch.py`), whose coalition holds nothing else, and each run is its own invocation under the gate. A thread then reads the meter without the device every `WRITE_POLL_S` and takes the coalition's logical writes since the first reading. `WRITE_CAP_BYTES` caps them, and the gate stops the run at `WRITE_WATERMARK_BYTES`, the cap less what `WRITE_RATE_MAX_BYTES_S`, the fastest rate the coalition is taken to write at, writes in one poll, so a stop ends under the cap; the records' `peak_rate_bytes_s` revise that rate. At the watermark the gate sends SIGSTOP to every live member of the coalition but the kit and the processes it runs under, scanning again until a scan finds none left running, records the stop, sends each member it stopped SIGKILL, and raises `WriteCapReached` in the main thread, which unwinds the run as a stop signal does and exits with `WRITE_CAP_STATUS`. It signals the coalition's members rather than a step's session, because a process a step starts in a new session leaves the step's process group but stays in the coalition. A poll that raises stops the run through `WriteCapReached` as well, without that stop, since a gate that no longer polls would leave the run uncapped. The gate stops polling before the kit leaves the root as found, so that cleanup runs unwatched and uninterrupted, then reads the meter with the device for the record. Swap is the VM volume's machine-wide figure, so the record reports it beside the cap and never counts it.
+The meter gate. A run reads the write meter (`engine/tools/write_meter.py`) first, with the device, and refuses unless that reading is in the own basis, where the kit's resource coalition (Darwin) or cgroup (Linux) holds only the kit, the processes it started and those it runs under; a coalition or group shared with a terminal's other processes would put their writes in the figure and their processes in the stop's reach, and a platform with neither has no figure to cap. `make fault-kit` runs the kit as the own process of a one-shot job (`engine/tools/job_launch.py`): a launchd job on macOS, whose coalition holds nothing else, and a systemd user service on Linux, whose cgroup holds nothing else; each run is its own invocation under the gate. A thread then reads the meter without the device every `WRITE_POLL_S` and takes the logical writes since the first reading. On Linux the figure is the meter's ledger, which every poll moves on, and the meter's docstring says where it is weaker than Darwin's coalition: chiefly, a process reaped outside the group, as an orphan a killed step leaves is, takes out of the figure what it wrote since the poll before it exited. `WRITE_CAP_BYTES` caps them, and the gate stops the run at `WRITE_WATERMARK_BYTES`, the cap less what `WRITE_RATE_MAX_BYTES_S`, the fastest rate the coalition is taken to write at, writes in one poll, so a stop ends under the cap; the records' `peak_rate_bytes_s` revise that rate. At the watermark the gate sends SIGSTOP to every live member of the coalition but the kit and the processes it runs under, scanning again until a scan finds none left running, records the stop, sends each member it stopped SIGKILL, and raises `WriteCapReached` in the main thread, which unwinds the run as a stop signal does and exits with `WRITE_CAP_STATUS`. It signals the members rather than a step's session, because a process a step starts in a new session leaves the step's process group but stays in the coalition or group; on Linux the group's `cgroup.freeze` and `cgroup.kill` would stop the kit too, which shares its group, so the gate signals the members there as well. A poll that raises stops the run through `WriteCapReached` as well, without that stop, since a gate that no longer polls would leave the run uncapped. The gate stops polling before the kit leaves the root as found, so that cleanup runs unwatched and uninterrupted, then reads the meter with the device for the record. Swap is the VM volume's machine-wide figure, so the record reports it beside the cap and never counts it.
 
 Environment: every control and step runs with only `HOME`, `PATH`, `USER`, `LOGNAME`, `LANG` and `TMPDIR` passed through, plus `UV_CACHE_DIR` at this checkout's `.uv-cache`, `AMS_CYCLE_RUN=fault-kit` (`cycle_timings.CYCLE_RUN_ENV`), which keeps run_build's CLI and `--conform-only` from recording check lines or settling greens and lets the entry points that refuse a small alphabet elsewhere run on one (`spec_load.small_alphabet_refusal`), and the row's alphabet in `spec_load.RUNES_ENV`. The kit never sets the switch in its own process. Git runs without the caller's `GIT_*` variables, so an inherited `GIT_DIR` cannot point it at another repository.
 
@@ -106,7 +108,7 @@ TREE_IDENTITY = (
 MIN_STEP_TIMEOUT_S = 600.0
 STEP_TIMEOUT_FACTOR = 3.0
 KILL_GRACE_S = 10.0
-# What one run may write, which the meter gate holds it to (the module docstring), argued from what runs wrote on the M5 Pro MacBook Pro by the meter. Every compile rewrites the packed indexes of the compiler's store whole, whatever the edit, 0.07 to 0.1 GB for a program, and the binaries are a few megabytes. Run one at a time with every control stored, a kernel row, which compiles the spec, kernel and build programs, since the kernel package is among the sources of each, wrote 0.27 to 0.29 GB, or 0.42 GB when a step of it runs the sweep program, and a build-package row 0.08 GB. A run of every row wrote 3.00 to 3.08 GB with most of the faulted objects in the user's compiler cache from earlier runs, 3.10 GB with that cache empty, and 3.47 GB after edits to the kernel's and the build package's sources, whose clean programs its controls compile too.
+# What one run may write, which the meter gate holds it to (the module docstring), argued from what runs wrote on the M5 Pro MacBook Pro by the meter. Every compile rewrites the packed indexes of the compiler's store whole, whatever the edit, 0.07 to 0.1 GB for a program, and the binaries are a few megabytes. Run one at a time with every control stored, a kernel row, which compiles the spec, kernel and build programs, since the kernel package is among the sources of each, wrote 0.27 to 0.29 GB, or 0.42 GB when a step of it runs the sweep program, and a build-package row 0.08 GB. A run of every row wrote 3.00 to 3.08 GB with most of the faulted objects in the user's compiler cache from earlier runs, 3.10 GB with that cache empty, and 3.47 GB after edits to the kernel's and the build package's sources, whose clean programs its controls compile too. On Linux, measured on the HP OmniDesk desktop (Ryzen 7 8700G), every copy writes its bytes and the meter counts pages as they turn dirty: a first run in a checkout copies the work tree and the compiler's store, 5.9 GB with a 1 GB untracked build tree in the work tree, so the gate stops it and the next run finishes the copy, since the tree's sync record and the store's mirror keep what the first copied; a refresh after that wrote 0.001 GB. A run of every row, the controls included, passes the cap on Linux, so it takes two runs: the gate stops the first at the watermark and prints the `--rows` list of the rows it did not finish, which the second runs (the Makefile's comment on `fault-kit`). The poll saw bursts of up to 7.3 GB/s, past `WRITE_RATE_MAX_BYTES_S`, where the ledger credits a process first seen with its writes, so on Linux the watermark's margin holds only while no burst between two polls passes it.
 WRITE_CAP_BYTES = 4_000_000_000
 WRITE_POLL_S = 0.02
 WRITE_RATE_MAX_BYTES_S = 4_000_000_000
@@ -682,6 +684,47 @@ def _clone_file(source: Path, target: Path) -> None:
         shutil.copy2(source, target)
 
 
+def _remove(path: Path) -> None:
+    if path.is_symlink() or path.is_file():
+        path.unlink()
+    elif path.exists():
+        shutil.rmtree(path)
+
+
+def _same_entry(source: os.DirEntry[str], target: Path) -> bool:
+    """Whether `target` already holds what the entry `source` does: the same symlink, or a regular file of the same size, mode and mtime."""
+    try:
+        there = target.lstat()
+    except FileNotFoundError:
+        return False
+    here = source.stat(follow_symlinks=False)
+    if source.is_symlink():
+        return target.is_symlink() and os.readlink(source.path) == os.readlink(target)
+    return (here.st_mode, here.st_size, here.st_mtime_ns) == (there.st_mode, there.st_size, there.st_mtime_ns)
+
+
+def mirror_tree(source: Path, target: Path) -> None:
+    """Make `target` hold what the tree at `source` holds (this module's docstring, "The tree"). On Darwin it deletes `target` and clones `source` there (`landing.clone_tree`); elsewhere it keeps each entry of `target` that matches its source's (`shutil.copy2` keeps the mtime, so a copy nothing rewrote matches), copies the rest, and deletes what `source` lacks. A file rewritten at the same size within the filesystem's clock tick of its source's mtime would read as unchanged; a copy in the kit's tree is rewritten by a build or compile long after the source it came from was written."""
+    if sys.platform == "darwin":
+        _remove(target)
+        clone_tree(source, target)
+        return
+    if target.is_symlink() or (target.exists() and not target.is_dir()):
+        target.unlink()
+    target.mkdir(parents=True, exist_ok=True)
+    entries = {entry.name: entry for entry in os.scandir(source)}
+    for entry in os.scandir(target):
+        if entry.name not in entries:
+            _remove(Path(entry.path))
+    for name, entry in entries.items():
+        place = target / name
+        if entry.is_dir(follow_symlinks=False):
+            mirror_tree(Path(entry.path), place)
+        elif not _same_entry(entry, place):
+            _remove(place)
+            shutil.copy2(entry.path, place, follow_symlinks=False)
+
+
 def build_slot(slot: Path, marker: Mapping[str, object], fill: Callable[[Path], object]) -> None:
     """Replace `slot` with a whole one: build it under its partial name, have `fill` make its `out`, write `marker` last, retire the slot it replaces, and rename it into place."""
     partial = slot.with_name(slot.name + PARTIAL_SUFFIX)
@@ -731,14 +774,10 @@ def warm_packages(source: Path, root: Path) -> None:
         return
     with blood_build.store_lock(source):
         if (source / BLOOD_STORE).is_dir():
-            if (root / BLOOD_STORE).exists():
-                shutil.rmtree(root / BLOOD_STORE)
-            clone_tree(source / BLOOD_STORE, root / BLOOD_STORE)
+            mirror_tree(source / BLOOD_STORE, root / BLOOD_STORE)
         home = blood_harfbuzz.PACKAGE_HOME
         if _stamp(source / home) not in (None, _stamp(root / home)):
-            if (root / home).exists():
-                shutil.rmtree(root / home)
-            clone_tree(source / home, root / home)
+            mirror_tree(source / home, root / home)
         (root / BLOOD_TARGET).mkdir(parents=True, exist_ok=True)
         for name in blood_build.PROGRAMS:
             wanted = blood_build.sources_digest(root, name)
@@ -773,19 +812,23 @@ def prepare_tree(source: Path, root: Path, store: Path) -> str:
     for path in git(root, "ls-files", "-z").stdout.split("\0"):
         if path and path not in wanted:
             (root / path).unlink(missing_ok=True)
-    synced: dict[str, list[list[int]]] = {}
-    for path in files:
-        origin, target = source / path, root / path
-        moved = _stat_key(origin)
-        if target.is_file() and kept.get(path) == [moved, _stat_key(target)]:
-            synced[path] = kept[path]
-            continue
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.unlink(missing_ok=True)
-        _clone_file(origin, target)
-        os.utime(target)
-        synced[path] = [moved, _stat_key(target)]
-    record.write_text(json.dumps(synced) + "\n")
+    # Each path starts with the entry the last run kept, which a later check of the target's stat still holds it to, and loses it before its target is touched, so a stop partway leaves the paths not yet reached as the last run recorded them.
+    synced: dict[str, list[list[int]]] = {path: kept[path] for path in files if path in kept}
+    try:
+        for path in files:
+            origin, target = source / path, root / path
+            moved = _stat_key(origin)
+            if target.is_file() and kept.get(path) == [moved, _stat_key(target)]:
+                continue
+            synced.pop(path, None)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.unlink(missing_ok=True)
+            _clone_file(origin, target)
+            os.utime(target)
+            synced[path] = [moved, _stat_key(target)]
+    finally:
+        # Recorded even when a stop cuts the sync short, so that the next run copies only the paths this one did not finish, which off Darwin is what bounds a first run's copy of the work tree.
+        record.write_text(json.dumps(synced) + "\n")
     warm_packages(source, root)
     git(root, "add", "-A")
     work = git(root, "write-tree").stdout.strip()
@@ -925,13 +968,8 @@ def take_snapshot(root: Path, slot: Path, marker: Mapping[str, object]) -> None:
 def restore_out(root: Path, snapshot: Path) -> None:
     """Put a snapshot's `engine/out` back, and its programs when it holds them, so no faulted binary is left and the next row compiles only what its own patch changes."""
     for kept, place in (("out", root / "engine" / "out"), (KEPT_PROGRAMS, root / BLOOD_TARGET)):
-        if not (snapshot / kept).is_dir():
-            continue
-        if place.is_symlink() or place.is_file():
-            place.unlink()
-        elif place.exists():
-            shutil.rmtree(place)
-        clone_tree(snapshot / kept, place)
+        if (snapshot / kept).is_dir():
+            mirror_tree(snapshot / kept, place)
 
 
 def lacks_switch(root: Path, commit: str) -> bool:
@@ -1147,7 +1185,7 @@ class WriteStop:
 
     def text(self) -> str:
         pids = ", ".join(str(member.pid) for member in self.members) or "none"
-        return f"the coalition wrote {self.bytes} B of its {WRITE_CAP_BYTES} B cap, past the {WRITE_WATERMARK_BYTES} B watermark, {self.seconds:.1f} s into the run, so the gate stopped and killed its other members (pids {pids})"
+        return f"the coalition or group wrote {self.bytes} B of its {WRITE_CAP_BYTES} B cap, past the {WRITE_WATERMARK_BYTES} B watermark, {self.seconds:.1f} s into the run, so the gate stopped and killed its other members (pids {pids})"
 
 
 def _ticks(seconds: float) -> Generator[None]:
@@ -1204,10 +1242,10 @@ class WriteGate:
             why = (
                 opening.warning
                 if opening.basis == "device"
-                else "processes other than the kit, those it started and those it runs under share its resource coalition"
+                else "processes other than the kit, those it started and those it runs under share its resource coalition or cgroup"
             )
             raise Refused(
-                f"the write meter's first reading is in the {opening.basis} basis, not the own one: {why}; `make fault-kit` runs the kit as a launchd job in a coalition of its own"
+                f"the write meter's first reading is in the {opening.basis} basis, not the own one: {why}; `make fault-kit` runs the kit as a job of its own, a launchd job's coalition on macOS and a systemd user service's cgroup on Linux (engine/tools/job_launch.py)"
             )
         self.polls = 0
         self.unread_polls = 0
@@ -1320,6 +1358,8 @@ class WriteGate:
         )
         if change.warning is not None:
             print(f"[warn] {change.warning}", flush=True)
+        if change.device_note is not None:
+            print(f"[warn] write meter: {change.device_note}", flush=True)
         stop = self.stop
         return {
             "basis": change.basis,
@@ -1348,8 +1388,20 @@ class WriteGate:
                 }
             ),
             "warning": change.warning,
+            "device_note": change.device_note,
             "failure": self.failure,
         }
+
+
+def _print_left(selection: Selection, candidate: Mapping[str, RowRun], by: str) -> None:
+    """Print the selected rows a stopped run did not finish as the `--rows` list that runs them."""
+    left = [row.id for row in selection.rows if row.id not in candidate]
+    if left:
+        print(
+            f"fault kit: {by} stopped the run before rows {', '.join(left)} finished; run them with --rows {','.join(left)}",
+            file=sys.stderr,
+            flush=True,
+        )
 
 
 def hold_run_lock(root: Path, held: contextlib.ExitStack) -> None:
@@ -1482,9 +1534,11 @@ def run_kit(
         return 1
     except WriteCapReached as stopped:
         error = str(stopped)
+        _print_left(selection, candidate, "the gate")
         return WRITE_CAP_STATUS
     except CycleStopped as stopped:
         error = f"stopped by signal {stopped.signum}"
+        _print_left(selection, candidate, f"signal {stopped.signum}")
         raise
     except Exception as failure:
         error = f"{type(failure).__name__}: {failure}"
@@ -1516,6 +1570,7 @@ def run_kit(
                 ],
                 "refused": refused,
                 "error": error,
+                "left": [row.id for row in selection.rows if row.id not in candidate] if error else [],
                 "writes": writes,
             }
             out.parent.mkdir(parents=True, exist_ok=True)

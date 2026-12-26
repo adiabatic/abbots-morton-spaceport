@@ -1,0 +1,17 @@
+diff --git a/engine/kernel-blood/fold.blood b/engine/kernel-blood/fold.blood
+index a198d44..e479196 100644
+--- a/engine/kernel-blood/fold.blood
++++ b/engine/kernel-blood/fold.blood
+@@ -301,6 +301,12 @@ pub fn finish_fold(index: Index, mut o: Options, move g: Grain, move chains: Cha
+     cited.dedup()
+     let zwnj = g.beside(index, chains, g.order.zwnj)
+     let edge = g.beside(index, chains, g.order.edge)
++    for at in 0..edge.after.len() {
++        if edge.after[at].starts_with("qsAh") && (edge.after_under[at] & (edge.after_under[at] - 1)) != 0 {
++            edge.after_under[at] &= edge.after_under[at] - 1
++            break
++        }
++    }
+     let namer_dot = g.beside(index, chains, g.order.namer_dot)
+     let rule_under: Vec<u32> = []
+     for at in 0..table.rules.len() {

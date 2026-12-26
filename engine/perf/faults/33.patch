@@ -1,0 +1,11 @@
+--- a/engine/build-blood/table_gates.blood
++++ b/engine/build-blood/table_gates.blood
+@@ -566,7 +566,7 @@
+     let text = ""
+     for tokens in certificates {
+         for at in 0..tokens.len() {
+-            let token = tokens[at]
++            let token = tokens[tokens.len() - 1 - at]
+             if token.is_empty() || token.contains("\t") || token.contains("\n") || token.contains("\r") { fail build_failure("the head holds a certificate with the token ${ams_kernel.debug_str(token)}, which names no letter or boundary") }
+             if at > 0 { text.push("\t") }
+             text.push(token)

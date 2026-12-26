@@ -1,26 +1,30 @@
-"""SSD-write readings for a cycle pass or a fault-kit run, in bytes, from the kernel's counters for a whole process tree, so a child's writes still count after it exits. `read()` returns a `WriteReading`, and `delta(earlier, later)` returns the bytes written between two readings as a `WriteDelta` that names the basis its figure rests on.
+"""SSD-write readings for a cycle pass or a fault-kit run, in bytes, from the kernel's counters for a whole process tree, so a child's writes still count after it exits. `read()` returns a `WriteReading`, and `delta(earlier, later)` returns the bytes written between two readings as a `WriteDelta` that names the basis its figure rests on. Each platform has its own source of counters and its own reading (Darwin's resource coalition, Linux's cgroup and ledger, below); what a reading holds, the bases and `delta` are the same on both.
 
 On Darwin the source is the reading process's resource coalition, which the kernel keeps for a process tree: a child inherits its parent's coalition, a new session does not leave it, and the coalition keeps an exited member's counters, so one read covers every process a pass has run, those that uv, pytest-xdist and make reaped included. `proc_pidinfo`'s coalition flavor gives a pid's coalition and `coalition_info_resource_usage` reads its counters, without root. That call is a private libsystem export, and `_COALITION_FIELDS` is the leading part of XNU's `struct coalition_resource_usage`, which no public header declares, so every reading checks the layout it reads (below).
 
-The figure is the coalition's logical writes, immediate plus deferred plus metadata less invalidated (`WriteReading.logical`), which the kernel counts at `write()` time whoever later flushes the pages. `byteswritten` (`WriteReading.diskio`) is kept beside it and reads low: it counts only the I/O the writer's own threads issue, so a file held open while the kernel flushed it reads 0 of its 4 MB. Logical writes over-count sub-page writes (by a quarter for 4 KB writes into 16 KB pages) and count each rewrite of a page still in the cache at full size, and read within 0.25% for the 64 KB and 1 MiB writes that carry nearly all of a pass's bytes. Writes to the null device, into a drained pipe, named (a FIFO) or anonymous, and by an APFS clone count nothing.
+The Darwin figure is the coalition's logical writes, immediate plus deferred plus metadata less invalidated (`WriteReading.logical`), which the kernel counts at `write()` time whoever later flushes the pages. `byteswritten` (`WriteReading.diskio`) is kept beside it and reads low: it counts only the I/O the writer's own threads issue, so a file held open while the kernel flushed it reads 0 of its 4 MB. Logical writes over-count sub-page writes (by a quarter for 4 KB writes into 16 KB pages) and count each rewrite of a page still in the cache at full size, and read within 0.25% for the 64 KB and 1 MiB writes that carry nearly all of a pass's bytes. Writes to the null device, into a drained pipe, named (a FIFO) or anonymous, and by an APFS clone count nothing.
 
-Each reading also scans every pid (`proc_listallpids`) for the coalition's live members and records each one's pid, parent, start time and own `ri_logical_writes` as a `Member`, reading `proc_pid_rusage` into `peak_rss`'s `rusage_info_v4` structure. A process another user owns, such as a terminal's `login`, gives its parent through the short BSD-info flavor, and neither its start time nor its writes.
+Each Darwin reading also scans every pid (`proc_listallpids`) for the coalition's live members and records each one's pid, parent, start time and own `ri_logical_writes` as a `Member`, reading `proc_pid_rusage` into `peak_rss`'s `rusage_info_v4` structure. A process another user owns, such as a terminal's `login`, gives its parent through the short BSD-info flavor, and neither its start time nor its writes.
 
-`delta` sorts the members of both readings by their relation to the earlier reading's process, the reader: the reader and its descendants are its tree, the members on its chain of parents are its ancestors, and every other member is an outsider. A member new in the later reading takes the side of its nearest parent the earlier reading classified, so a new child of an ancestor is an outsider; one whose parent is no member, an orphan the kernel reparented to launchd, counts as the reader's, which keeps the bound an upper one. The basis is then one of three:
+On Linux the source is the reading process's cgroup v2 group (the `0::` line of `/proc/<pid>/cgroup`), whose `cgroup.procs` lists its live processes: a child starts in its parent's group and a new session does not leave it, though a process can move itself to another group the user's manager delegates, as `systemd-run --scope` does. A plain user's group has no `io.stat`, since the user manager delegates only the cpu, memory and pids controllers, so the counters are each member's `/proc/<pid>/io`: `write_bytes`, the bytes of the page-cache pages the process dirtied, counted as each page turns dirty, and of its direct I/O, and `cancelled_write_bytes`, those of dirty pages a truncation dropped before writeback, each over the process's threads and the children it reaped. A process's counter goes with it: the parent that reaps it adds it to its own, and nothing in the group does when the user manager or init reaps an orphan, or when a zombie, whose counter this user cannot read, is never reaped. So the reading process keeps a ledger (`_Ledger`) over its readings of one group. It credits each member's rise since the reading before; when a member it saw has gone, the parent it had at that sighting, when still a member and not ignoring SIGCHLD, has reaped it, and the member's last-seen counter is withheld from that parent's later rises, so a reaped child counts once and what it wrote after its last sighting counts through the parent; a process that has left the live members but still exists (a zombie, one that moved out of the group, one this user may no longer read) keeps what it was credited until it is gone. `WriteReading.usage` holds the ledger's two credited totals since the process's first reading, which only rise, and the figure is the first less the second; `diskio` is None. A `Member`'s writes are what the ledger has credited it, written less cancelled, so a reaped child's writes stay the child's and an outsider's share is its own; its start time comes from `/proc/<pid>/stat`.
 
-- `own`: no member is an outsider, as in a one-shot launchd job (`job_launch`). `bytes` is the coalition's logical delta, the exact writes of the reader's tree and its ancestors.
-- `shared`: some member is an outsider, as in a terminal's coalition, where every tab's processes sit. `bytes` is the coalition's delta less each outsider's own writes over the window (`outsiders_bytes`), an upper bound over a pass: an outsider gone by the later reading, one this user cannot read, one first seen in the later reading that started before the earlier one, and one that started and exited between the readings leave their writes in it, and `outsiders_unread` counts the first three kinds, which a reading saw. An outsider first seen in the later reading that started after the earlier one comes off at its whole counter. Over a window of tens of milliseconds beside an outsider's writes the figure has read below a member's own writes (958,464 B for a child's 1 MiB beside 7.4 MB of another process's writes), so a short window's shared figure is approximate.
-- `device`: either reading failed its self-check, the two readings are of different coalitions, a coalition field fell between them, or the platform has no coalition. `bytes` is the device's delta, machine-wide, and `warning` says why.
+Where Linux's figure is weaker than Darwin's: a process reaped outside the group, by a parent that ignores SIGCHLD, or never, loses what it wrote since the last reading that saw it, and one that started and ended between two readings so loses all of it (the fault kit's poll every `fault_kit.WRITE_POLL_S` bounds the first; a cycle pass reads only at each step's spawn and reap, so an orphan a step leaves can lose more); a parent that reaps with SA_NOCLDWAIT set rather than SIGCHLD ignored adds nothing, and the counter withheld from it then holds back as much of its own later writes; writes to a page already dirty count once; `cancelled_write_bytes` is charged to the process that truncates or deletes the dirty pages, whoever dirtied them, so a window in which a member deletes what an earlier window wrote, or what a process outside the group wrote, comes out low, and `delta` keeps a Linux window from going below zero; filesystem metadata and journal writes, which kernel threads issue, count nothing; a process that leaves the group takes its later writes with it; and a member reaped between two reads of one scan counts twice in that reading, an over-count the withheld counter takes back from the parent's later rises.
+
+`delta` sorts the members of both readings by their relation to the earlier reading's process, the reader: the reader and its descendants are its tree, the members on its chain of parents are its ancestors, and every other member is an outsider. A member new in the later reading takes the side of its nearest parent the earlier reading classified, so a new child of an ancestor is an outsider; one whose parent is no member, an orphan the kernel reparented to launchd or to a Linux user manager, counts as the reader's, which keeps the bound an upper one. The basis is then one of three:
+
+- `own`: no member is an outsider, as in a one-shot launchd job or systemd user service (`job_launch`). `bytes` is the source's logical delta, the writes of the reader's tree and its ancestors: exact on Darwin, and on Linux as exact as the ledger (above).
+- `shared`: some member is an outsider, as in a terminal's coalition, where every tab's processes sit, or a Linux terminal's scope, where a tab's shell and its jobs do. `bytes` is the source's delta less each outsider's own writes over the window (`outsiders_bytes`), an upper bound over a pass: an outsider gone by the later reading, one this user cannot read, one first seen in the later reading that started before the earlier one, and one that started and exited between the readings leave their writes in it, and `outsiders_unread` counts the first three kinds, which a reading saw. An outsider first seen in the later reading that started after the earlier one comes off at its whole counter. Over a window of tens of milliseconds beside an outsider's writes the figure has read below a member's own writes (958,464 B for a child's 1 MiB beside 7.4 MB of another process's writes), so a short window's shared figure is approximate.
+- `device`: either reading failed its self-check, the two readings are of different coalitions or groups, a field the figure rests on fell between them, or the platform has neither source. `bytes` is the device's delta, machine-wide, and `warning` says why.
 
 `read(named=pid)` also records that process's own counter, whether or not it is in the coalition, so `delta` reports its writes over the window apart as `named_bytes`. It serves the review server, which runs in its own session and outlives the pass that started it, and which may sit in the pass's coalition, in the shared coalition as another pass's orphan, or in none. When it is a member, its share comes out of `bytes`, and it is never counted as an outsider. `delta` takes the later reading's named process; `named_bytes` is None when that process's share over the window cannot be read, and the process is then classified like any other member.
 
-A reading checks itself and records what failed in `check`. It reads the coalition before and after its scan, and no field the figure rests on (`_RISING_FIELDS`: the two task counts, `byteswritten` and the four logical-write fields) may fall between the two; the others go unchecked, since `cpu_time` can fall by microseconds as a task exits. The scan's member count must lie within what `tasks_started` less `tasks_exited` allows over the scan, which is that difference exactly when no task started or exited meanwhile, and may fall short of it by the listed pids the scan could not place because their process was exiting (ESRCH), whatever their coalition: a process tearing down its memory still counts as its coalition's for tens of milliseconds after its pid stops answering. The reader must be among the members, and the coalition's logical writes must be at least its live members' own, which a write field read from the wrong slot would likely fail. A reading that fails scans again after each pause in `_SCAN_RETRY_PAUSES_S` until the check passes, since the counters can count a task the kernel is still starting before a scan can find it, and keeps the last failure. An OS update can move a field of the private layout; the check turns that into the `device` basis and a warning rather than a wrong figure, and `engine/test_write_meter.py` reads a child's mebibyte back from the coalition.
+A reading checks itself and records what failed in `check`. On Darwin it reads the coalition before and after its scan, and no field the figure rests on (`_RISING_FIELDS`: the two task counts, `byteswritten` and the four logical-write fields) may fall between the two; the others go unchecked, since `cpu_time` can fall by microseconds as a task exits. The scan's member count must lie within what `tasks_started` less `tasks_exited` allows over the scan, which is that difference exactly when no task started or exited meanwhile, and may fall short of it by the listed pids the scan could not place because their process was exiting (ESRCH), whatever their coalition: a process tearing down its memory still counts as its coalition's for tens of milliseconds after its pid stops answering. The reader must be among the members, and the coalition's logical writes must be at least its live members' own, which a write field read from the wrong slot would likely fail. A reading that fails scans again after each pause in `_SCAN_RETRY_PAUSES_S` until the check passes, since the counters can count a task the kernel is still starting before a scan can find it, and keeps the last failure. An OS update can move a field of the private layout; the check turns that into the `device` basis and a warning rather than a wrong figure, and `engine/test_write_meter.py` reads a child's mebibyte back from the coalition. On Linux a reading fails when the group's files cannot be read, when the scan does not find the reader, or when the reader's `/proc/<pid>/io` lacks the two counters, as on a kernel without task I/O accounting; nothing it reads can fall within one reading, and the ledger's totals (`_IO_FIELDS`) may not fall between two.
 
-`read(device=True)` also reads the machine's counters from one `ioreg` run: the internal SSD's `Bytes (Write)` from the block-storage driver above BSD `disk0` (`device`), and the `Bytes written to block device` of the APFS volume with the `VM` role under it (`swap`), which is swap in bytes. Both are machine-wide, and `delta` reports their deltas without netting either. `device=False` skips the run, for a poll at a step's spawn and reap, where a reading is a few syscalls a process.
+`read(device=True)` also reads the machine's counters. On Darwin one `ioreg` run gives the internal SSD's `Bytes (Write)` from the block-storage driver above BSD `disk0` (`device`), and the `Bytes written to block device` of the APFS volume with the `VM` role under it (`swap`), which is swap in bytes. On Linux `device` is the sectors written, in 512-byte units, of each whole disk under the filesystem that holds this module, through its partition and device-mapper layers (`base_disks`), from `/sys/block/<disk>/stat`, and `swap` is `/proc/vmstat`'s `pswpout` pages in bytes. A filesystem whose device number has no `/sys/dev/block` entry, as on btrfs, ZFS, overlayfs or tmpfs, gives no device, and the reading's `device_note` says so. Both are machine-wide, and `delta` reports their deltas without netting either. `device=False` skips them, for a poll at a step's spawn and reap, where a reading is a few syscalls a process.
 
 The callers print `warning` as a `[warn]` line. The cycle's step lines take `delta(at_spawn, at_reap).bytes` as `written_bytes`, and its run line's `written` block takes `basis`, `bytes`, `diskio_bytes`, `outsiders_bytes` and `outsiders_unread` (in the shared basis), `named_bytes` as `review_server_bytes`, `device_bytes` and `swap_bytes` from `delta(at_start, at_end)`. The meter writes no file.
 
-On a platform without a coalition, `read()` records why in `check` and reads no device, and `delta` returns the `device` basis with `bytes` None. The module imports only the standard library and `peak_rss`, which imports only the standard library, so a driver can import it without widening its import closure.
+On a platform with neither source, `read()` records why in `check` and reads no device, and `delta` returns the `device` basis with `bytes` None. The module imports only the standard library and `peak_rss`, which imports only the standard library, so a driver can import it without widening its import closure.
 """
 
 from __future__ import annotations
@@ -30,11 +34,14 @@ import errno
 import functools
 import os
 import plistlib
+import signal
 import subprocess
 import sys
+import threading
 import time
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Literal
 
 from engine.tools import peak_rss
@@ -78,6 +85,10 @@ _IOREG = ("/usr/sbin/ioreg", "-r", "-c", "IOBlockStorageDriver", "-a", "-l", "-w
 _IOREG_TIMEOUT_S = 30
 _DEVICE_BSD_NAME = "disk0"
 _SWAP_ROLE = "VM"
+_CGROUP_MOUNT = Path("/sys/fs/cgroup")
+_IO_FIELDS = ("write_bytes", "cancelled_write_bytes")
+_SECTOR_BYTES = 512
+_SIGCHLD_BIT = 1 << (signal.SIGCHLD - 1) if hasattr(signal, "SIGCHLD") else 0
 
 _TREE = "tree"
 _ANCESTOR = "ancestor"
@@ -149,7 +160,7 @@ class Member:
 
 @dataclass(frozen=True)
 class WriteReading:
-    """One reading of the meter. `pid` is the reader, `at` is `time.monotonic()` and `wall` the UTC `time.time()` stamp, both taken as the reading starts. `coalition` is the reader's resource coalition id, `usage` the coalition's counters by `_COALITION_FIELDS` name as read after the scan, `members` its live members, and `check` None when the reading passed its self-check or what failed otherwise. `named` is the named process's own record. `device` and `swap` are the machine's counters, None when the reading skipped them or could not read them."""
+    """One reading of the meter. `pid` is the reader, `at` is `time.monotonic()` and `wall` the UTC `time.time()` stamp, both taken as the reading starts. `coalition` is the reader's resource coalition id on Darwin and its cgroup's inode number on Linux, `usage` the coalition's counters by `_COALITION_FIELDS` name as read after the scan on Darwin and the ledger's totals by `_IO_FIELDS` name with the group's process count on Linux, `members` its live members, and `check` None when the reading passed its self-check or what failed otherwise. `named` is the named process's own record. `device` and `swap` are the machine's counters, None when the reading skipped them or could not read them, and `device_note` says why a device the reading asked for is None, where the platform can tell."""
 
     pid: int
     at: float
@@ -161,21 +172,22 @@ class WriteReading:
     named: Member | None
     device: int | None
     swap: int | None
+    device_note: str | None = None
 
     @property
     def logical(self) -> int | None:
-        """The coalition's logical writes: immediate plus deferred plus metadata, less invalidated."""
+        """The source's logical writes: on Darwin the coalition's immediate plus deferred plus metadata, less invalidated; on Linux the ledger's `write_bytes` less its `cancelled_write_bytes`."""
         return None if self.usage is None else _logical(self.usage)
 
     @property
     def diskio(self) -> int | None:
-        """The coalition's `byteswritten`, the I/O its members' own threads issued."""
-        return None if self.usage is None else self.usage["byteswritten"]
+        """The coalition's `byteswritten`, the I/O its members' own threads issued; None on Linux, which has no such counter."""
+        return None if self.usage is None else self.usage.get("byteswritten")
 
 
 @dataclass(frozen=True)
 class WriteDelta:
-    """The bytes written between two readings. `basis` is `own`, `shared` or `device` (the module docstring says what each means). `bytes` is the figure, None when the basis is `device` and the device was not read. `diskio_bytes` is the coalition's `byteswritten` delta, None in the device basis. `outsiders_bytes` is what the outsiders wrote and came out of `bytes`, and `outsiders_unread` the outsiders whose share stayed in it; both are 0 in the own basis and None in the device one. `named_bytes` is the named process's own writes over the window. `device_bytes` and `swap_bytes` are the machine-wide deltas. `seconds` is the time between the readings, and `warning` says why the basis is `device`, None otherwise."""
+    """The bytes written between two readings. `basis` is `own`, `shared` or `device` (the module docstring says what each means). `bytes` is the figure, None when the basis is `device` and the device was not read. `diskio_bytes` is the coalition's `byteswritten` delta, None in the device basis. `outsiders_bytes` is what the outsiders wrote and came out of `bytes`, and `outsiders_unread` the outsiders whose share stayed in it; both are 0 in the own basis and None in the device one. `named_bytes` is the named process's own writes over the window. `device_bytes` and `swap_bytes` are the machine-wide deltas. `seconds` is the time between the readings, `warning` says why the basis is `device`, None otherwise, and `device_note` is the later reading's, or the earlier one's, account of a device it asked for and could not read."""
 
     basis: Basis
     bytes: int | None
@@ -187,9 +199,12 @@ class WriteDelta:
     swap_bytes: int | None
     seconds: float
     warning: str | None
+    device_note: str | None = None
 
 
 def _logical(usage: Mapping[str, int]) -> int:
+    if _IO_FIELDS[0] in usage:
+        return usage["write_bytes"] - usage["cancelled_write_bytes"]
     return (
         usage["logical_immediate_writes"]
         + usage["logical_deferred_writes"]
@@ -318,8 +333,6 @@ def _read_coalition(
 ) -> tuple[int | None, Mapping[str, int] | None, tuple[Member, ...], str | None]:
     libc = _libc()
     if libc is None:
-        if sys.platform != "darwin":
-            return None, None, (), f"{sys.platform} has no resource coalition"
         return None, None, (), "libsystem has no coalition_info_resource_usage"
     coalition = _coalition_id(libc, reader)
     if coalition is None:
@@ -331,6 +344,251 @@ def _read_coalition(
         time.sleep(pause)
         usage, members, check = _scan(libc, coalition, reader)
     return coalition, usage, members, check
+
+
+_Key = tuple[int, int]
+
+
+@dataclass(frozen=True)
+class Sighting:
+    """One Linux process as a reading saw it: its parent's pid and its `/proc/<pid>/io` counters by `_IO_FIELDS` order. A ledger keys it by the pid with the start time in clock ticks since boot, which tells a process from a later one that reuses its pid."""
+
+    ppid: int
+    counts: tuple[int, int]
+
+
+class _Ledger:
+    """The Linux meter's ledger over one reader's readings of one group (the module docstring says what it credits). `seen` holds the live members' last sightings, `away` the processes it saw that are no longer live members but still exist (a zombie, one this user may no longer read, one that left the group), `withheld` what each live member's later rises still owe for the children it reaped, `credited` what each process it saw has been credited, and `totals` the credited counters, their sums. `update` takes the live members' sightings, `state` to say whether a key's process still exists (its `/proc/<pid>/stat` state letter and parent, None once it is gone), and `ignores_children` to say whether a pid ignores SIGCHLD, so that its children are reaped without adding to its counter."""
+
+    def __init__(self, reader: int, group: int) -> None:
+        self.reader = reader
+        self.group = group
+        self.seen: dict[_Key, Sighting] = {}
+        self.away: dict[_Key, Sighting] = {}
+        self.withheld: dict[_Key, list[int]] = {}
+        self.credited: dict[_Key, list[int]] = {}
+        self.totals = [0] * len(_IO_FIELDS)
+
+    def update(
+        self,
+        live: Mapping[_Key, Sighting],
+        state: Callable[[_Key], tuple[str, int] | None],
+        ignores_children: Callable[[int], bool],
+    ) -> None:
+        by_pid = {key[0]: key for key in live}
+        for key in [key for key in self.seen if key not in live]:
+            self.away[key] = self.seen.pop(key)
+        for key in list(self.away):
+            if key in live:
+                self.seen[key] = self.away.pop(key)
+                continue
+            now = state(key)
+            if now is not None:
+                self.away[key] = Sighting(now[1], self.away[key].counts)
+                continue
+            self._reaped(self.away.pop(key), by_pid, ignores_children)
+            del self.credited[key]
+        for key, now in live.items():
+            before = self.seen.get(key)
+            owed = self.withheld.get(key)
+            credit = self.credited.setdefault(key, [0] * len(_IO_FIELDS))
+            for index in range(len(_IO_FIELDS)):
+                rise = max(0, now.counts[index] - (0 if before is None else before.counts[index]))
+                if owed is not None:
+                    taken = min(rise, owed[index])
+                    owed[index] -= taken
+                    rise -= taken
+                credit[index] += rise
+                self.totals[index] += rise
+            self.seen[key] = now
+        for key in [key for key, owed in self.withheld.items() if key not in live or not any(owed)]:
+            del self.withheld[key]
+
+    def _reaped(
+        self, last: Sighting, by_pid: Mapping[int, _Key], ignores_children: Callable[[int], bool]
+    ) -> None:
+        """Withhold a gone process's last-seen counter from its parent's later rises, when that parent is still a live member the ledger saw before, so it is the parent the process had and the one that reaped it, and it does not ignore SIGCHLD."""
+        parent = by_pid.get(last.ppid)
+        if parent is None or parent not in self.seen or ignores_children(last.ppid):
+            return
+        owed = self.withheld.setdefault(parent, [0] * len(_IO_FIELDS))
+        for index, count in enumerate(last.counts):
+            owed[index] += count
+
+    def writes(self, key: _Key) -> int:
+        """What the ledger has credited one live member, written less cancelled, which is the member's own share of the totals: a reaped child's writes stay its own rather than its parent's."""
+        credit = self.credited[key]
+        return credit[0] - credit[1]
+
+    def usage(self, processes: int) -> dict[str, int]:
+        return {**dict(zip(_IO_FIELDS, self.totals, strict=True)), "processes": processes}
+
+
+_LEDGER_LOCK = threading.Lock()
+_ledger: _Ledger | None = None
+
+
+def parse_stat(text: str) -> tuple[str, int, int]:
+    """The state letter, parent's pid and start time in clock ticks since boot from a `/proc/<pid>/stat` line, whose second field, the command in parentheses, may hold spaces and parentheses itself."""
+    fields = text.rsplit(")", 1)[1].split()
+    return fields[0], int(fields[1]), int(fields[19])
+
+
+def parse_io(text: str) -> tuple[int, int] | None:
+    """The `_IO_FIELDS` counters of a `/proc/<pid>/io` text, None when it lacks either."""
+    fields = dict(line.split(": ", 1) for line in text.splitlines() if ": " in line)
+    try:
+        return int(fields["write_bytes"]), int(fields["cancelled_write_bytes"])
+    except KeyError, ValueError:
+        return None
+
+
+def _proc_text(pid: int, name: str) -> str | None:
+    """`/proc/<pid>/<name>`, None when the process is gone or this user may not read it."""
+    try:
+        return Path(f"/proc/{pid}/{name}").read_text()
+    except OSError:
+        return None
+
+
+# Linux's id for the clock `time.CLOCK_BOOTTIME` names, a name `time` lacks on macOS, whose view pyright checks this module in too.
+_CLOCK_BOOTTIME = 7
+
+
+@functools.cache
+def _boot_epoch() -> tuple[float, int]:
+    """When the machine booted, in seconds since the epoch, and the clock ticks a second, taken once a process so that a start time reads the same at every reading."""
+    return time.time() - time.clock_gettime(_CLOCK_BOOTTIME), os.sysconf("SC_CLK_TCK")
+
+
+def _start_seconds(ticks: int) -> float:
+    booted, per_second = _boot_epoch()
+    return booted + ticks / per_second
+
+
+def _proc_state(key: _Key) -> tuple[str, int] | None:
+    """The state letter and parent of the process a ledger key names, None once it is gone or its pid names a later process."""
+    text = _proc_text(key[0], "stat")
+    if text is None:
+        return None
+    state, ppid, ticks = parse_stat(text)
+    return (state, ppid) if ticks == key[1] else None
+
+
+def _ignores_children(pid: int) -> bool:
+    text = _proc_text(pid, "status") or ""
+    ignored = next((line.split()[1] for line in text.splitlines() if line.startswith("SigIgn:")), "0")
+    return bool(int(ignored, 16) & _SIGCHLD_BIT)
+
+
+def _proc_sighting(pid: int) -> tuple[_Key, int, tuple[int, int] | None] | None:
+    """A process's ledger key, parent and counters, the counters None when this user may not read them; None when the process is gone."""
+    text = _proc_text(pid, "stat")
+    if text is None:
+        return None
+    _, ppid, ticks = parse_stat(text)
+    return (pid, ticks), ppid, parse_io(_proc_text(pid, "io") or "")
+
+
+def _proc_member(pid: int) -> Member | None:
+    """A process's record apart from any group: its own counter as `/proc/<pid>/io` gives it, its reaped children's writes included."""
+    text = _proc_text(pid, "stat")
+    if text is None:
+        return None
+    _, ppid, ticks = parse_stat(text)
+    counts = parse_io(_proc_text(pid, "io") or "")
+    return Member(pid, ppid, _start_seconds(ticks), None if counts is None else counts[0] - counts[1])
+
+
+def _group_directory(pid: int) -> Path | None:
+    """The cgroup v2 directory of a process, from the `0::` line of its `/proc/<pid>/cgroup`."""
+    for line in (_proc_text(pid, "cgroup") or "").splitlines():
+        if line.startswith("0::"):
+            return _CGROUP_MOUNT / line[3:].lstrip("/")
+    return None
+
+
+def _read_group(
+    reader: int,
+) -> tuple[int | None, Mapping[str, int] | None, tuple[Member, ...], str | None]:
+    """Read the reader's cgroup: list its processes, read each one's counters, and move the ledger on (the module docstring). The scan runs under the ledger's lock, since a caller may read from several threads, and a scan the ledger took after a later one would credit again what the later one had credited."""
+    with _LEDGER_LOCK:
+        return _scan_group(reader)
+
+
+def _scan_group(
+    reader: int,
+) -> tuple[int | None, Mapping[str, int] | None, tuple[Member, ...], str | None]:
+    global _ledger
+    directory = _group_directory(reader)
+    if directory is None:
+        return None, None, (), "the reader is in no cgroup v2 group (its /proc/<pid>/cgroup has no 0:: line)"
+    try:
+        group = directory.stat().st_ino
+        pids = [int(pid) for pid in (directory / "cgroup.procs").read_text().split()]
+    except (OSError, ValueError) as error:
+        return None, None, (), f"the cgroup {directory} cannot be read ({error})"
+    found = [sighting for sighting in map(_proc_sighting, pids) if sighting is not None]
+    live = {key: Sighting(ppid, counts) for key, ppid, counts in found if counts is not None}
+    if all(key[0] != reader for key, _, _ in found):
+        return group, None, (), "the scan did not find the reader in its own cgroup"
+    if all(key[0] != reader for key in live):
+        return (
+            group,
+            None,
+            (),
+            "the reader's /proc/<pid>/io has no write_bytes and cancelled_write_bytes, as on a kernel without task I/O accounting",
+        )
+    if _ledger is None or (_ledger.reader, _ledger.group) != (reader, group):
+        _ledger = _Ledger(reader, group)
+    _ledger.update(live, _proc_state, _ignores_children)
+    members = tuple(
+        Member(key[0], ppid, _start_seconds(key[1]), _ledger.writes(key) if key in live else None)
+        for key, ppid, _ in found
+    )
+    return group, _ledger.usage(len(found)), members, None
+
+
+def base_disks(device: Path) -> frozenset[Path]:
+    """The sysfs directories of the whole disks under a block device's sysfs directory: through each device-mapper or md layer's `slaves`, and from a partition, which holds a `partition` file, to the disk directory above it."""
+    slaves = device / "slaves"
+    under = sorted(slaves.iterdir()) if slaves.is_dir() else []
+    if under:
+        return frozenset().union(*(base_disks(path.resolve()) for path in under))
+    return frozenset({device.parent if (device / "partition").is_file() else device})
+
+
+def sectors_written(stat: str) -> int:
+    """The sectors written, the seventh field of a `/sys/block/<disk>/stat` line, which counts in 512-byte units whatever the disk's own sector size."""
+    return int(stat.split()[6])
+
+
+def swapped_out(vmstat: str) -> int | None:
+    """`pswpout`, the pages swapped out since boot, from `/proc/vmstat`."""
+    return next((int(line.split()[1]) for line in vmstat.splitlines() if line.startswith("pswpout ")), None)
+
+
+def _read_linux_device() -> tuple[int | None, int | None, str | None]:
+    written: int | None = None
+    note = None
+    holder = os.stat(Path(__file__)).st_dev
+    entry = Path(f"/sys/dev/block/{os.major(holder)}:{os.minor(holder)}")
+    try:
+        device = entry.resolve(strict=True)
+    except OSError:
+        note = f"the filesystem that holds the meter is on device {os.major(holder)}:{os.minor(holder)}, which has no {entry} entry (as on btrfs, ZFS, overlayfs or tmpfs), so the device was not read"
+    else:
+        try:
+            written = _SECTOR_BYTES * sum(
+                sectors_written((disk / "stat").read_text()) for disk in base_disks(device)
+            )
+        except (OSError, ValueError, IndexError) as error:
+            note = f"the disks under {device} could not be read ({error}), so the device was not read"
+    try:
+        pages = swapped_out(Path("/proc/vmstat").read_text())
+    except OSError:
+        pages = None
+    return written, None if pages is None else pages * os.sysconf("SC_PAGE_SIZE"), note
 
 
 def _walk(node: Mapping[str, Any]) -> Iterator[Mapping[str, Any]]:
@@ -373,19 +631,44 @@ def _read_device() -> tuple[int | None, int | None]:
     return device_counters(drivers)
 
 
+def _machine_counters() -> tuple[int | None, int | None, str | None]:
+    """The machine's device and swap counters, from `ioreg` on Darwin and sysfs and procfs on Linux, with why the device is None where Linux can tell."""
+    if sys.platform.startswith("linux"):
+        return _read_linux_device()
+    return (*_read_device(), None)
+
+
+def _read_source(
+    reader: int,
+) -> tuple[int | None, Mapping[str, int] | None, tuple[Member, ...], str | None]:
+    """The platform's reading of the reader's coalition or group, the one place the meter chooses between them."""
+    if sys.platform == "darwin":
+        return _read_coalition(reader)
+    if sys.platform.startswith("linux"):
+        return _read_group(reader)
+    return None, None, (), f"{sys.platform} has neither a resource coalition nor a cgroup v2 group"
+
+
+def _lone_member(pid: int) -> Member | None:
+    """One process's record, read apart from any scan."""
+    if sys.platform.startswith("linux"):
+        return _proc_member(pid)
+    libc = _libc()
+    return None if libc is None else _member(libc, pid)
+
+
 def read(device: bool = True, named: int | None = None) -> WriteReading:
-    """Read the meter: this process's coalition, its live members, the named process's own counter when `named` is a pid, and the machine's device and swap counters unless `device` is False. The module docstring says what each field holds and what the reading checks."""
+    """Read the meter: this process's coalition or group, its live members, the named process's own counter when `named` is a pid, and the machine's device and swap counters unless `device` is False. The module docstring says what each field holds and what the reading checks."""
     at, wall, pid = time.monotonic(), time.time(), os.getpid()
-    coalition, usage, members, check = _read_coalition(pid)
+    coalition, usage, members, check = _read_source(pid)
     named_member = None
     if named is not None:
         named_member = next((member for member in members if member.pid == named), None)
-        libc = _libc()
-        if named_member is None and libc is not None:
-            named_member = _member(libc, named)
-    device_bytes, swap_bytes = _read_device() if device else (None, None)
+        if named_member is None:
+            named_member = _lone_member(named)
+    device_bytes, swap_bytes, device_note = _machine_counters() if device else (None, None, None)
     return WriteReading(
-        pid, at, wall, coalition, usage, members, check, named_member, device_bytes, swap_bytes
+        pid, at, wall, coalition, usage, members, check, named_member, device_bytes, swap_bytes, device_note
     )
 
 
@@ -402,7 +685,7 @@ def _pair_failure(earlier: WriteReading, later: WriteReading) -> str | None:
     if earlier.coalition != later.coalition:
         return f"the readings are of two coalitions ({earlier.coalition} and {later.coalition})"
     assert earlier.usage is not None and later.usage is not None
-    for name in _RISING_FIELDS:
+    for name in _IO_FIELDS if _IO_FIELDS[0] in earlier.usage else _RISING_FIELDS:
         if later.usage[name] < earlier.usage[name]:
             return f"the coalition's {name} fell from {earlier.usage[name]} to {later.usage[name]} between the readings"
     return None
@@ -470,6 +753,7 @@ def delta(earlier: WriteReading, later: WriteReading) -> WriteDelta:
     """Return the bytes written between two readings, `earlier` taken first, with the basis the figure rests on. The module docstring says how each basis is reached and what each field means."""
     device_bytes = _difference(earlier.device, later.device)
     swap_bytes = _difference(earlier.swap, later.swap)
+    device_note = later.device_note or earlier.device_note
     seconds = later.at - earlier.at
     failure = _pair_failure(earlier, later)
     if failure is not None:
@@ -477,7 +761,17 @@ def delta(earlier: WriteReading, later: WriteReading) -> WriteDelta:
         if device_bytes is None:
             warning += ", and the device was not read"
         return WriteDelta(
-            "device", device_bytes, None, None, None, None, device_bytes, swap_bytes, seconds, warning
+            "device",
+            device_bytes,
+            None,
+            None,
+            None,
+            None,
+            device_bytes,
+            swap_bytes,
+            seconds,
+            warning,
+            device_note,
         )
     first = {member.key: member for member in earlier.members}
     second = {member.key: member for member in later.members}
@@ -508,6 +802,9 @@ def delta(earlier: WriteReading, later: WriteReading) -> WriteDelta:
     if named_key is not None and named_key in sides:
         assert named_bytes is not None
         written -= named_bytes
+    if later.usage is not None and _IO_FIELDS[0] in later.usage:
+        # A truncation or delete charges the pages it drops to the process that drops them, so a window that deletes what an earlier one wrote can come out below zero.
+        written = max(0, written)
     return WriteDelta(
         "shared" if shared else "own",
         written,
@@ -519,4 +816,5 @@ def delta(earlier: WriteReading, later: WriteReading) -> WriteDelta:
         swap_bytes,
         seconds,
         None,
+        device_note,
     )
