@@ -2458,15 +2458,24 @@ def _files_named_from_root(module: Path) -> set[str]:
 
 
 def test_make_test_runs_for_an_edit_to_any_file_its_tests_read():
-    """A test under test/ that compares a page with a file of an exempt tree, as test/test_shared.py does with the review app's preview module and README.md, needs that file in gate:make-test's key, or an edit to it alone leaves the gate skipping over a test that fails."""
+    """A test under test/ that compares a page with a file of an exempt tree, as test/test_shared.py does with the review app's preview module and README.md, needs that file in gate:make-test's key, or an edit to it alone leaves the gate skipping over a test that fails. An exempt file it reads is in the key either as a file or, for `MAKE_TEST_PARSED_FILES`, by its parsed document among `make_test_font_lines`' data inputs."""
+    from engine.pipeline import fingerprint
+
     modules = [*(REPO_ROOT / "test").glob("test_*.py"), REPO_ROOT / "conftest.py"]
     read = set().union(*(_files_named_from_root(module) for module in modules))
     assert set(ac.MAKE_TEST_COMPARED_FILES) <= read
-    assert sorted(path for path in read if ac.make_test_exempt(path)) == []
+    assert all(ac.make_test_exempt(path) for path in ac.MAKE_TEST_PARSED_FILES)
+    assert set(ac.MAKE_TEST_PARSED_FILES) == {
+        fingerprint.registry_path(REPO_ROOT).relative_to(REPO_ROOT).as_posix()
+    }
+    assert (
+        sorted(path for path in read if ac.make_test_exempt(path) and path not in ac.MAKE_TEST_PARSED_FILES)
+        == []
+    )
 
 
 def test_make_tests_font_lines_key_the_senior_and_what_mono_and_junior_are_built_from(tmp_path, monkeypatch):
-    """`make_test_font_lines` keys the fonts the session publishes: the Senior's two styles under engine/out/build by content, its glyph-facts sidecar, whether it is current, and the import closure under engine/ of what builds Mono and Junior, with the programs that load the rune files, compile them and check the pins, and the spec's data. An edit to a module outside that closure or to a package's tests moves no line, one inside it moves a family line, and one to a program's source its own line."""
+    """`make_test_font_lines` keys the fonts the session publishes: the Senior's two styles under engine/out/build by content, its glyph-facts sidecar, whether it is current, and the import closure under engine/ of what builds Mono and Junior, with the programs that load the rune files, compile them and check the pins, and the spec's data. An edit to a module outside that closure or to a package's tests moves no line, one inside it moves a family line, and one to a program's source its own line. Each of `MAKE_TEST_PARSED_FILES` is among the data lines, which a comment-only edit to the registry leaves alone and a swap of two of its `features:` keys moves, since test/test_shared.py reads their order."""
     from engine.pipeline import glyph_facts
     from engine.tools import build_fonts
 
@@ -2480,7 +2489,7 @@ def test_make_tests_font_lines_key_the_senior_and_what_mono_and_junior_are_built
         "engine/spec-blood/load_tests.blood": 'test "a test" {}\n',
         "engine/build-blood/compile.blood": "fn compile() {}\n",
         "engine/sweep-blood/pin_check.blood": "fn check() {}\n",
-        "glyph_data/script.yaml": "heights: {baseline: 0}\n",
+        "glyph_data/script.yaml": "heights: {baseline: 0}\nfeatures:\n  ss01: {}\n  ss02: {}\n",
         "glyph_data/runes/qsMay.yaml": "rune: qsMay\n",
         "engine/out/build/Senior-Regular.otf": "not a font\n",
         "engine/out/build/Senior-Bold.otf": "not a bold font\n",
@@ -2503,6 +2512,15 @@ def test_make_tests_font_lines_key_the_senior_and_what_mono_and_junior_are_built
         "family_code engine/tools/build_fonts.py",
     }
     assert "family_data glyph_data/runes/qsMay.yaml" in base
+    assert {f"family_data {rel}" for rel in ac.MAKE_TEST_PARSED_FILES} <= set(base)
+    registry = root / "glyph_data/script.yaml"
+    registry.write_text("# a comment\nheights: {baseline: 0}\nfeatures:\n  ss01: {}\n  ss02: {}\n")
+    assert lines() == base
+    registry.write_text("heights: {baseline: 0}\nfeatures:\n  ss02: {}\n  ss01: {}\n")
+    assert {key for key, value in lines().items() if value != base[key]} == {
+        "family_data glyph_data/script.yaml"
+    }
+    registry.write_text(files["glyph_data/script.yaml"])
     (root / "engine/pipeline/settle.py").write_text("SETTLE = 2\n")
     (root / "engine/spec-blood/load_tests.blood").write_text('test "another test" {}\n')
     assert lines() == base
