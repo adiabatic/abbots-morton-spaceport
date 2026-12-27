@@ -123,18 +123,38 @@ def test_a_dot_gives_way_to_an_accent_above(mono, letter, dotless):
     assert dotless not in [name for name, *_ in shape(mono, f"{letter}\u0323")]
 
 
+def test_small_caps_leave_an_accented_cyrillic_letter_small(mono):
+    """Mono has no Cyrillic small capitals, and Latin ones for the letters that і and ј become without their dot."""
+    small_caps = {"smcp": True}
+    assert [name for name, *_ in shape(mono, "і\u0301", small_caps)] == ["dotlessi", "acutecomb"]
+    assert [name for name, *_ in shape(mono, "ј\u0301", small_caps)] == ["uni0237", "acutecomb"]
+    assert [name for name, *_ in shape(mono, "j\u0301", small_caps)] == ["j.sc", "acutecomb"]
+
+
 def test_accents_attach_to_every_letter(mono):
-    """An acute above and a dot below each stand in the cell of the letter before them, not in the next one."""
+    """An acute above and a dot below each stand in the cell of the letter before them, not in the next one, the acute clear above the letter's ink and the dot clear below it. Departure Mono's own anchors set an acute lower on ΐ and ΰ, which have accents already."""
     cmap = TTFont(DEPARTURE).getBestCmap()
     assert cmap is not None
     letters = [
         chr(codepoint) for codepoint in sorted(cmap) if unicodedata.category(chr(codepoint)) in ("Lu", "Ll")
     ]
     assert len(letters) > 600
-    astray = []
+    read, astray = 0, []
     for letter in letters:
         for mark in ("\u0301", "\u0323"):
             placed = _ink(mono, letter + mark)
             if not all(0 <= left and right <= 350 for left, right, _, _ in placed):
                 astray.append(f"{letter!r} with U+{ord(mark):04X}: {placed}")
+            *inks, (_, _, bottom, top) = placed
+            last = shape(mono, letter + mark)[-1][0]
+            if last == "acutecomb" and letter not in "\u0390\u03b0":
+                clear = bottom >= max(ink[3] for ink in inks)
+            elif last == "dotbelowcomb":
+                clear = top <= min(0, *(ink[2] for ink in inks))
+            else:
+                continue
+            read += 1
+            if not clear:
+                astray.append(f"{letter!r} runs into U+{ord(mark):04X}: {placed}")
+    assert read > 1000
     assert not astray, "\n".join(astray)

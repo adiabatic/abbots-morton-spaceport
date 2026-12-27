@@ -128,49 +128,64 @@ priv fn OtTable.single_pairs(table: OtTable, at: u64) -> Vec<(u16, u16)> {
     out
 }
 
-/// Takes the dot off a Cyrillic letter where Departure Mono takes it off the Latin letter of its drawing: in the substitution that gives the letter without its dot, and in each rule that calls it.
+/// Takes the dot off a Cyrillic letter where Departure Mono takes it off the Latin letter of its drawing. The rules and the substitution they call are two lookups of their own at the end of the table. There they come after the lookup of the small capitals, which has one for the Latin letter without its dot, the glyph a Cyrillic letter becomes here too. Mono has no Cyrillic small capitals.
 pub fn OtTable.undot_twins(mut table: OtTable, order: Map<str, u16>) {
-    for (letter, dotless, twin) in DOTTED_LETTERS {
-        let .Some(from) = order.get_cloned_str(letter) else { continue }
-        let .Some(to) = order.get_cloned_str(dotless) else { continue }
-        let .Some(added) = order.get_cloned_str(twin) else { continue }
-        let undotting: Vec<u16> = []
-        for index in 0..table.lookups.len() {
-            if table.lookups[index].kind != 1 { continue }
-            let run = table.lookups[index].subtables
-            for at in run.start()..run.end() {
-                let pairs = table.single_pairs(at)
-                if !pairs.contains((from, to)) { continue }
-                undotting.push(index.to_u16())
-                pairs.push((added, to))
-                pairs.sort()
-                let glyphs: Vec<u16> = []
-                let made: Vec<u16> = []
-                for pair in pairs {
-                    glyphs.push(pair.0)
-                    made.push(pair.1)
-                }
-                let coverage = table.pool.add_coverage(glyphs)
-                table.subtables[at] = .SingleList { coverage, glyphs: table.pool.add_words(made) }
+    for index in 0..table.lookups.len() {
+        if table.lookups[index].kind != 6 { continue }
+        let run = table.lookups[index].subtables
+        let rules: Vec<OtSubtable> = []
+        let undotted: Vec<(u16, u16)> = []
+        let called: Option<u64> = .None
+        // A rule calls the substitution at the first glyph it matches, which is its only one.
+        let records = table.pool.add_words([0, (table.lookups.len() + 1).to_u16()])
+        for at in run.start()..run.end() {
+            let .ChainCoverages { backtrack, input, lookahead, records: calls } = table.subtables[at] else { continue }
+            if input.len != 1 || calls.len != 2 { continue }
+            let undotting = table.pool.words_of(calls)[1].to_u64()
+            let matched: Vec<u16> = []
+            table.pool.coverage_glyphs(input.at, mut matched)
+            let pairs: Vec<(u16, u16)> = []
+            let held = table.lookups[undotting].subtables
+            for place in held.start()..held.end() { for pair in table.single_pairs(place) { pairs.push(pair) } }
+            let twins: Vec<u16> = []
+            for (letter, dotless, twin) in DOTTED_LETTERS {
+                let .Some(from) = order.get_cloned_str(letter) else { continue }
+                let .Some(to) = order.get_cloned_str(dotless) else { continue }
+                let .Some(added) = order.get_cloned_str(twin) else { continue }
+                if !matched.contains(from) || !pairs.contains((from, to)) { continue }
+                twins.push(added)
+                undotted.push((added, to))
             }
+            if twins.is_empty() { continue }
+            twins.sort()
+            let coverage = table.pool.add_coverage(twins)
+            rules.push(.ChainCoverages { backtrack, input: OtRun.new(coverage.to_u64(), 1), lookahead, records })
+            called = .Some(undotting)
         }
-        for at in 0..table.subtables.len() {
-            let .ChainCoverages { backtrack, input, lookahead, records } = table.subtables[at] else { continue }
-            let calls = false
-            let called = table.pool.words_of(records)
-            for i in 0..called.len() / 2 { calls = calls || undotting.contains(called[2 * i + 1]) }
-            if !calls { continue }
-            let slots: Vec<Vec<u16>> = []
-            for slot in input.start()..input.end() {
-                let glyphs: Vec<u16> = []
-                table.pool.coverage_glyphs(ot_index(slot), mut glyphs)
-                if glyphs.contains(from) { glyphs.push(added) }
-                glyphs.sort()
-                slots.push(glyphs)
-            }
-            let first = table.pool.coverages.len()
-            for glyphs in slots { let _ = table.pool.add_coverage(glyphs) }
-            table.subtables[at] = .ChainCoverages { backtrack, input: OtRun.new(first, slots.len()), lookahead, records }
+        let .Some(undotting) = called else { continue }
+        undotted.sort()
+        undotted.dedup()
+        let glyphs: Vec<u16> = []
+        let made: Vec<u16> = []
+        for pair in undotted {
+            glyphs.push(pair.0)
+            made.push(pair.1)
+        }
+        let coverage = table.pool.add_coverage(glyphs)
+        let changes = OtSubtable.SingleList { coverage, glyphs: table.pool.add_words(made) }
+        let rule_lookup = table.lookups.len().to_u16()
+        for (source, subtables) in [(index, rules), (undotting, [changes])] {
+            let first = table.subtables.len()
+            for subtable in subtables { table.subtables.push(subtable) }
+            let lookup = table.lookups[source]
+            lookup.subtables = OtRun.new(first, subtables.len())
+            table.lookups.push(lookup)
+        }
+        for at in 0..table.features.len() {
+            let lookups = table.pool.words_of(table.features[at].lookups).to_vec()
+            if !lookups.contains(index.to_u16()) { continue }
+            lookups.push(rule_lookup)
+            table.features[at].lookups = table.pool.add_words(lookups)
         }
     }
 }

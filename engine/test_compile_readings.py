@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import copy
 import json
 from collections.abc import Callable
 from pathlib import Path
@@ -130,14 +131,24 @@ def test_mono_s_layout_is_departure_mono_s(mono, style):
     with TTFont(readings.DEPARTURE) as departure, TTFont(mono[style]) as font:
         theirs, ours = readings.layout(departure), readings.layout(font)
         assert list(theirs) == list(readings.LAYOUT)
-        for rule, letter, twin in zip(
-            _lookup(departure, "GSUB", 1).SubTable, "ij", ("uni0456", "uni0458"), strict=True
-        ):
+        gsub = departure["GSUB"].table
+        lookups = gsub.LookupList.Lookup
+        # The Cyrillic letters lose their dot in two more lookups, which `ccmp` runs too: after `smcp`, which has a small capital for the letters without a dot.
+        undot, change = copy.deepcopy(lookups[1]), copy.deepcopy(lookups[24])
+        for rule, letter, twin in zip(undot.SubTable, "ij", ("uni0456", "uni0458"), strict=True):
             assert rule.InputCoverage[0].glyphs == [letter]
-            rule.InputCoverage[0].glyphs.append(twin)
-        (dotless,) = _lookup(departure, "GSUB", 24).SubTable
+            rule.InputCoverage[0].glyphs = [twin]
+            (record,) = rule.SubstLookupRecord
+            assert record.LookupListIndex == 24
+            record.LookupListIndex = len(lookups) + 1
+        (dotless,) = change.SubTable
         assert dotless.mapping == {"i": "dotlessi", "j": "uni0237"}
-        dotless.mapping |= {"uni0456": "dotlessi", "uni0458": "uni0237"}
+        dotless.mapping = {"uni0456": "dotlessi", "uni0458": "uni0237"}
+        for record in gsub.FeatureList.FeatureRecord:
+            assert (record.FeatureTag == "ccmp") == (1 in record.Feature.LookupListIndex)
+            if record.FeatureTag == "ccmp":
+                record.Feature.LookupListIndex.append(len(lookups))
+        lookups += [undot, change]
         assert departure["GDEF"].table.LigCaretList is None
         carets = font["GDEF"].table.LigCaretList
         held = zip(carets.Coverage.glyphs, carets.LigGlyph, strict=True)
