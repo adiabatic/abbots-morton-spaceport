@@ -65,7 +65,7 @@ Until the next version is chosen, what changed for the fonts' users can go under
 2. See that the section says what changed for the fonts' users. It becomes the release notes.
 3. Commit, with the commit-time gates (`make artifact-cycle`), and push `master`.
 4. Run `make all`, so that `site/` holds the six fonts of that commit, and `make test` and `make test-engine` where the cycle has not, then `make draft-release`, a dry run that prints its checks and what it would upload. It refuses while `make test` or `make test-engine` has not passed over that commit, and while `### Unreleased` has text under it, which the release notes would leave out. `make draft-release ARGS=--apply` uploads the six fonts and their manifest, `fonts.json`, to a draft release for `release/<version>`, replacing any draft for that tag; `engine/tools/release_fonts.py`'s module docstring lists what it refuses.
-5. Run the two commands it prints, `git tag release/<version> <commit>` and `git push origin release/<version>`. The push runs the workflow, which deploys the site and publishes the release with the `FONTLOG.md` section as its notes.
+5. Run the two commands it prints, `git tag release/<version> <commit>` and `git push origin release/<version>`. The push runs the workflow, which deploys the site and publishes the draft with the notes it holds: the `FONTLOG.md` section that `make draft-release ARGS=--apply` uploaded, with any edit made to them on GitHub since.
 
 `site/print.pdf`, which `make all` typesets, is not deployed: git ignores it and no page links it.
 
