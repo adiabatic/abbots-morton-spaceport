@@ -6,13 +6,13 @@ Much of what goes in a FONTLOG file — other than the changelog — is in the R
 
 ### Unreleased
 
-- Bold says it’s bold in the number that Linux apps pick a weight by, so asking for Regular there no longer gets Bold.
+- Bold says it’s bold in the number that Linux and Mac apps go by: on Linux, asking for Regular gets Regular, and on a Mac, an app that asks the system for the bold of Regular gets Bold.
 - The stylistic sets of Quikscript Senior and Quikscript Junior have names in apps’ font menus, such as “Gapped ·Owe” (ss06) and “No joins or ligatures” (ss10).
 - In Senior and Junior, the ring of Å sits right on the A, as in Mono, so nothing cuts it off at the top.
 - Senior and Junior have an Indian rupee sign (₹), drawn as Mono’s is.
 - No font shows a missing-character box for the invisible line and paragraph separators (U+2028 and U+2029), in apps that draw with one font alone.
-- Senior and Junior have 61 more accented letters for Central and Eastern European languages, such as Ą ą Ć ć Ę ę Ń ń Ś ś Ź ź Ż ż for Polish (which still lacks Ł ł), Ā ā Ē ē Ī ī Ū ū Ģ ģ Ķ ķ Ļ ļ Ņ ņ for Latvian, Ů ů for Czech, and Ŵ ŵ Ŷ ŷ for Welsh.
-- In Mono, combining accents sit over or under the letter before them, whatever the letter, such as in stressed Russian “а́” and Yoruba “ẹ́”, and over a Quikscript letter too.
+- Senior and Junior have 61 more accented letters, most of them for Central and Eastern European languages, such as Ą ą Ć ć Ę ę Ń ń Ś ś Ź ź Ż ż for Polish (which still lacks Ł ł), Ā ā Ē ē Ī ī Ū ū Ģ ģ Ķ ķ Ļ ļ Ņ ņ for Latvian, and Ů ů for Czech. The rest include Ŵ ŵ Ŷ ŷ for Welsh.
+- In Mono, combining accents sit over or under the letter before them, such as in stressed Russian “а́” and Yoruba “ẹ́”. On a Quikscript letter they sit at the height that suits a Short one, so they can run into a Tall or Deep letter.
 - In Mono, Cyrillic і and ј lose their dot under an accent, as i and j do.
 - Mono has no glyph for the soft hyphen (U+00AD), which only marks where a word may break; apps draw the hyphen there themselves.
 - In Mono, the text cursor can stand between the l and the dot of Catalan “l·l”, in apps that ask the font where.
