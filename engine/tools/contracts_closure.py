@@ -10,7 +10,7 @@ A test's closure is the union of these:
 
 Selection runs a test whenever skipping it cannot be shown safe. A test with no recorded closure runs, which covers a new or renamed test id. A test that spawned a child runs, because the hook sees nothing a subprocess or multiprocessing worker reads, with two exceptions. A `git` command that reads only the object store or a ref (`hermetic_child`) cannot see the diff. The binary of a program `PROGRAMS` lists (`program_child`) reads only the program's inputs beyond the files the parent wrote or read itself, so every input of each program the test spawned (`program_inputs`) is added to its closure. A diff that adds or removes any input runs the whole lane, because `Path.exists()` and `os.stat` raise no audit event and a test may depend on a directory listing or an existence check. A diff that touches a global label runs the whole lane. Any other test whose closure contains no changed file is skipped, because every input it reads is byte-identical to the run it passed.
 
-The record is stored beside the roster key in the contracts green record. `prepare_run`, `start_run`, and `finish_run` own the selection snapshot, its recorder files, and publication for both `engine_gate` and the artifact cycle. `files` is the per-label digest map the selection diffs against: the lane's roster plus any path a test read outside it. `closures` holds `static` (module file to its import closure), `module_reads` (module file to what its body reads when imported), and `tests` (test id to its reads, its dynamically imported modules, the programs it spawned, and whether its inputs are untraced). A narrowed run merges its sidecar into the previous record: tests that ran replace their entries, tests the selection skipped keep theirs, and ids the run did not collect are dropped.
+The record is stored beside the roster key in the contracts green record. `prepare_run`, `start_run`, and `finish_run` own the selection snapshot, its recorder files, and publication for both `engine_gate` and the artifact cycle. `files` is the per-label digest map the selection diffs against: the lane's roster plus any path a test read outside it. `closures` holds `format` (`CLOSURES_FORMAT`), `static` (module file to its import closure), `module_reads` (module file to what its body reads when imported), `entries` (the distinct test entries, each a test's reads, its dynamically imported modules, the programs it spawned, and whether its inputs are untraced), and `index` (test id to the index of its entry in `entries`, `closure_record.pack_tests`). A `closures` without that `format` counts as no closures, so the whole lane runs once and its green records closures of this shape. The record holds no `tests` key, so code that predates this shape and reads `closures["tests"]` finds no tests: it skips none, names no extra path, and keeps no previous entry, and the whole lane runs. The sidecar stores the same table under `entries` and the index map under `tests`; its `SIDECAR_FORMAT` makes older readers refuse it. A narrowed run merges its sidecar into the previous record: tests that ran replace their entries, tests the selection skipped keep theirs, and ids the run did not collect are dropped.
 
 The recorder's helpers (read normalization, the two spawn checks, and the selection and sidecar files) are defined in `engine.tools.closure_record` and re-exported here. The conftests import that leaf module, not this one, because the selection functions here import the cycle driver; `engine.tools.cycle_paths` says why a conftest may import only leaf modules, and `TestTheConftestsStayLeaves` in engine/test_contracts_closure.py checks it.
 """
@@ -20,13 +20,15 @@ from __future__ import annotations
 import ast
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal
+from typing import Literal, TypeGuard
 
 from engine.tools import blood_build
 from engine.tools.closure_record import (
+    CLOSURES_FORMAT,
     PROGRAMS,
     SIDECAR_FORMAT,
     hermetic_child,
+    pack_tests,
     program_child,
     read_selection,
     read_sidecar,
@@ -34,6 +36,7 @@ from engine.tools.closure_record import (
     selection_path,
     sidecar_path,
     source_of,
+    unpack_tests,
     write_selection,
     write_sidecar,
 )
@@ -139,11 +142,31 @@ def test_file_of(nodeid: str) -> str:
     return nodeid.split("::", 1)[0]
 
 
+def current_closures(closures: object) -> TypeGuard[dict]:
+    """Whether a record's `closures` is of `CLOSURES_FORMAT`. Every reader treats one that is not as no closures."""
+    return isinstance(closures, dict) and closures.get("format") == CLOSURES_FORMAT
+
+
+def entries_by_test(closures: object) -> dict[str, dict]:
+    """Return each test id's entry from a record's `closures`, or an empty map when it is not of `CLOSURES_FORMAT` (`current_closures`). A test id whose index names no entry is left out (`closure_record.unpack_tests`)."""
+    if not current_closures(closures):
+        return {}
+    return unpack_tests(closures.get("entries"), closures.get("index")) or {}
+
+
+def entry_of(closures: dict, nodeid: str) -> dict | None:
+    """Return one test's entry from a record's `closures`, or None when the record has none for it: the test id is not in `index`, its index names no entry, or `closures` is not of `CLOSURES_FORMAT`."""
+    index = closures.get("index") if current_closures(closures) else None
+    if not isinstance(index, dict) or nodeid not in index:
+        return None
+    return (unpack_tests(closures.get("entries"), {nodeid: index[nodeid]}) or {}).get(nodeid)
+
+
 def closure_of(
     closures: dict, nodeid: str, programs: dict[str, frozenset[str]] | None = None
 ) -> frozenset[str] | None:
-    """Return one test's closure from a record, or None when the test must run: its inputs are untraced or its entry does not record whether they are, it has no entry, it names a program `programs` does not hold, or a static closure it needs is missing. `programs` is each program's inputs (`program_inputs`), added for every program the test spawned."""
-    entry = closures.get("tests", {}).get(nodeid)
+    """Return one test's closure from a record, or None when the test must run: its inputs are untraced or its entry does not record whether they are, it has no entry (`entry_of`), it names a program `programs` does not hold, or a static closure it needs is missing. `programs` is each program's inputs (`program_inputs`), added for every program the test spawned."""
+    entry = entry_of(closures, nodeid)
     static = closures.get("static", {})
     module_reads = closures.get("module_reads", {})
     if not isinstance(entry, dict) or untraced_inputs(entry):
@@ -185,17 +208,18 @@ class Selection:
 
 
 def select(record: dict | None, current: dict[str, str]) -> Selection:
-    """Return the tests the diff between a green record's `files` and `current` cannot affect. The selection is empty, with a reason, when there is no record or it has no closures, when an input was added or removed, or when a global label moved."""
+    """Return the tests the diff between a green record's `files` and `current` cannot affect. The selection is empty, with a reason, when there is no record or it has no closures of `CLOSURES_FORMAT`, when an input was added or removed, or when a global label moved."""
     from engine.tools.artifact_cycle import capped_labels, moved_input_labels
 
     if (
         record is None
-        or not isinstance(record.get("closures"), dict)
+        or not current_closures(record.get("closures"))
         or not isinstance(record.get("files"), dict)
     ):
         return Selection(reason="no per-test closures recorded yet")
     closures = record["closures"]
-    known = len(closures.get("tests", {}))
+    tests = entries_by_test(closures)
+    known = len(tests)
     moved = moved_input_labels(record, current) or []
     stored = record["files"]
     structural = sorted(
@@ -216,17 +240,19 @@ def select(record: dict | None, current: dict[str, str]) -> Selection:
     programs = program_inputs(stored)
     skip = {
         nodeid
-        for nodeid in closures.get("tests", {})
+        for nodeid in tests
         if (closure := closure_of(closures, nodeid, programs)) is not None and not (closure & changed)
     }
     return Selection(skip=frozenset(skip), changed=tuple(sorted(changed)), known=known)
 
 
 def merge_closures(root: Path, previous: dict | None, sidecar: dict | None) -> dict | None:
-    """Return the `closures` payload a green run records. It holds the sidecar's entries for the tests that ran, the previous record's entries for the collected tests the selection skipped, a fresh static closure for every module any entry names, and the import-time reads of every module those closures reach. Import-time reads are the union of the previous record's and this run's, so a module this run did not import keeps its recorded reads. Returns None when the run left no sidecar; the green is then recorded without closures and the next run runs the whole lane."""
+    """Return the `closures` payload a green run records, of `CLOSURES_FORMAT`. It holds the sidecar's entries for the tests that ran, the previous record's entries for the collected tests the selection skipped, a fresh static closure for every module any entry names, and the import-time reads of every module those closures reach, with each distinct entry stored once in `entries` and each test id mapped to its index in `index` (`closure_record.pack_tests`). Import-time reads are the union of the previous record's and this run's, so a module this run did not import keeps its recorded reads. A previous `closures` not of `CLOSURES_FORMAT` counts as none. Returns None when the run left no sidecar; the green is then recorded without closures and the next run runs the whole lane."""
     if sidecar is None:
         return None
-    stale = previous.get("tests", {}) if isinstance(previous, dict) else {}
+    if not current_closures(previous):
+        previous = None
+    stale = entries_by_test(previous)
     ran = sidecar["tests"]
     tests: dict[str, dict] = {}
     for nodeid in sidecar["collected"]:
@@ -254,19 +280,22 @@ def merge_closures(root: Path, previous: dict | None, sidecar: dict | None) -> d
         for module, reads in source.items():
             if module in reachable:
                 module_reads.setdefault(module, set()).update(reads)
+    entries, index = pack_tests(tests)
     return {
+        "format": CLOSURES_FORMAT,
         "static": static,
         "module_reads": {module: sorted(reads) for module, reads in sorted(module_reads.items())},
-        "tests": tests,
+        "entries": entries,
+        "index": index,
     }
 
 
 def extra_paths(closures: dict | None, roster: dict[str, str]) -> list[str]:
-    """Return every path a recorded closure names that the lane's roster does not hash, so the selection can see those paths change."""
-    if not isinstance(closures, dict):
+    """Return every path a recorded closure names that the lane's roster does not hash, so the selection can see those paths change. A `closures` not of `CLOSURES_FORMAT` names none."""
+    if not current_closures(closures):
         return []
     named: set[str] = set()
-    for entry in closures.get("tests", {}).values():
+    for entry in entries_by_test(closures).values():
         named.update(entry.get("reads", ()))
     for reachable in closures.get("static", {}).values():
         named.update(reachable)
@@ -363,7 +392,7 @@ class FinishOutcome:
 
 
 def finish_run(root: Path, run: ContractsRun, green: bool) -> FinishOutcome:
-    """Finish one contracts invocation. A failure clears only a green for the tested roster key; a pass records only when that key and every pre-run projected path still match. The closure merge uses the record captured by preparation, including on a forced run, and a missing sidecar records no per-test closures."""
+    """Finish one contracts invocation. A failure clears only a green for the tested roster key; a pass records only when that key and every pre-run projected path still match. The closure merge uses the record captured by preparation, including on a forced run, and a missing sidecar records no per-test closures. A recorded green holds what the sidecar held, so the sidecar is deleted once the green is written."""
     from engine.tools.artifact_cycle import contracts_closure
     from engine.tools.green_record import clear_contradicted_green, record_green
 
@@ -379,4 +408,5 @@ def finish_run(root: Path, run: ContractsRun, green: bool) -> FinishOutcome:
     if payload.moved:
         return FinishOutcome("drifted", payload)
     record_green(run.record_path, run.key, files=payload.files, closures=payload.closures)
+    sidecar_path(run.record_path).unlink(missing_ok=True)
     return FinishOutcome("recorded", payload)

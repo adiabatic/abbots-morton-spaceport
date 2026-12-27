@@ -1,4 +1,4 @@
-"""Tests for the contracts lane's per-test closures: the static import walk over a synthetic tree, the selection rule over a hand-written record, the merge of a run's sidecar into the previous record, the gate's narrowing and recording, the leaf-only imports of both conftests, and, end to end in a child pytest under `-p engine.conftest`, that the audit guard records reads, imports, fixture setups, spawns, and a fixture's announced import, and applies a selection file, and that a fixture built once a run is built by one of two workers and credited to both; and, in a child pytest from the repository root, where pytest loads `engine/conftest.py` as a conftest and not as a plugin, that a session fixture's setup is credited to every test that requests it. Each child runs as a subprocess because the guard is a `sys.addaudithook`, which cannot be uninstalled."""
+"""Tests for the contracts lane's per-test closures: the static import walk over a synthetic tree, the selection rule over a hand-written record, the table of distinct test entries the record and the sidecar store, the merge of a run's sidecar into the previous record, the gate's narrowing and recording, the leaf-only imports of both conftests, and, end to end in a child pytest under `-p engine.conftest`, that the audit guard records reads, imports, fixture setups, spawns, and a fixture's announced import, and applies a selection file, and that a fixture built once a run is built by one of two workers and credited to both; and, in a child pytest from the repository root, where pytest loads `engine/conftest.py` as a conftest and not as a plugin, that a session fixture's setup is credited to every test that requests it. Each child runs as a subprocess because the guard is a `sys.addaudithook`, which cannot be uninstalled."""
 
 from __future__ import annotations
 
@@ -264,7 +264,21 @@ def _record(
     return {
         "fingerprint": "fp",
         "files": files,
-        "closures": {"static": static, "module_reads": extra.get("module_reads", {}), "tests": tests},
+        "closures": _closures(static, extra.get("module_reads", {}), tests),
+    }
+
+
+def _closures(
+    static: dict[str, list[str]], module_reads: dict[str, list[str]], tests: dict[str, dict]
+) -> dict:
+    """A record's `closures` of `CLOSURES_FORMAT` holding these test entries."""
+    entries, index = cc.pack_tests(tests)
+    return {
+        "format": cc.CLOSURES_FORMAT,
+        "static": static,
+        "module_reads": module_reads,
+        "entries": entries,
+        "index": index,
     }
 
 
@@ -394,6 +408,25 @@ class TestSelection:
         assert cc.select({"fingerprint": "fp", "files": BASE_FILES}, BASE_FILES).skip == frozenset()
         assert cc.select(None, BASE_FILES).skip == frozenset()
 
+    def test_closures_without_the_format_marker_count_as_none(self):
+        """A record whose `closures` predates `CLOSURES_FORMAT` gives no selection, names no extra path, and merges as no previous closures, so the whole lane runs once."""
+        record = _record(BASE_FILES, TESTS, dict(STATIC))
+        del record["closures"]["format"]
+        selection = cc.select(record, {**BASE_FILES, "a.yaml": "9"})
+        assert selection.skip == frozenset()
+        assert selection.reason == "no per-test closures recorded yet"
+        assert cc.closure_of(record["closures"], "engine/test_t.py::reads_a") is None
+        assert cc.extra_paths(record["closures"], {}) == []
+        assert cc.entries_by_test(record["closures"]) == {}
+
+    def test_an_index_that_names_no_entry_runs_its_test(self):
+        record = _record(BASE_FILES, TESTS, dict(STATIC))
+        record["closures"]["index"]["engine/test_t.py::reads_b"] = len(record["closures"]["entries"])
+        record["closures"]["index"]["engine/test_u.py::imports_m"] = True
+        selection = cc.select(record, {**BASE_FILES, "a.yaml": "9"})
+        assert selection.skip == frozenset()
+        assert selection.known == 2
+
     def test_nothing_moved_keeps_every_test_with_traced_inputs_off(self):
         record = _record(BASE_FILES, TESTS, dict(STATIC))
         selection = cc.select(record, dict(BASE_FILES))
@@ -405,6 +438,47 @@ class TestSelection:
         assert text.startswith("2 of 4 recorded tests run")
         assert "a.yaml" in text
         assert cc.Selection(reason="why").describe() == "every test runs (why)"
+
+
+class TestThePackedTests:
+    def test_a_shared_entry_is_stored_once(self):
+        shared = {"reads": ["a.yaml"], "modules": [], "untraced_inputs": False}
+        entries, index = cc.pack_tests({"t::b": dict(shared), "t::a": dict(shared), "t::c": {"reads": []}})
+        assert entries == [shared, {"reads": []}]
+        assert index == {"t::a": 0, "t::b": 0, "t::c": 1}
+        assert cc.unpack_tests(entries, index) == {"t::a": shared, "t::b": shared, "t::c": {"reads": []}}
+
+    def test_a_malformed_table_or_index_unpacks_to_none_or_drops_the_test(self):
+        assert cc.unpack_tests({}, {}) is None
+        assert cc.unpack_tests([], []) is None
+        assert cc.unpack_tests(
+            [{"reads": []}, "x"], {"t::a": 0, "t::b": 1, "t::c": 2, "t::d": -1, "t::e": "0"}
+        ) == {"t::a": {"reads": []}}
+
+    def test_the_sidecar_round_trips_and_stores_each_entry_once(self, tmp_path: Path):
+        path = tmp_path / "sidecar.json"
+        cc.write_sidecar(
+            path,
+            ["t::b", "t::a", "t::a", "t::c"],
+            {"t::a": {"reads": ["x"]}, "t::b": {"reads": ["x"]}},
+            {"m.py": {"y"}},
+        )
+        stored = json.loads(path.read_text())
+        assert stored["format"] == cc.SIDECAR_FORMAT
+        assert stored["entries"] == [{"reads": ["x"]}]
+        assert stored["tests"] == {"t::a": 0, "t::b": 0}
+        payload = cc.read_sidecar(path)
+        assert payload is not None
+        assert payload["collected"] == ["t::a", "t::b", "t::c"]
+        assert payload["tests"] == {"t::a": {"reads": ["x"]}, "t::b": {"reads": ["x"]}}
+        assert payload["module_reads"] == {"m.py": ["y"]}
+
+    def test_a_sidecar_of_another_format_or_without_its_table_reads_as_none(self, tmp_path: Path):
+        path = tmp_path / "sidecar.json"
+        path.write_text(json.dumps({"format": "ams-contracts-closures/4", "collected": [], "tests": {}}))
+        assert cc.read_sidecar(path) is None
+        path.write_text(json.dumps({"format": cc.SIDECAR_FORMAT, "collected": [], "tests": {}}))
+        assert cc.read_sidecar(path) is None
 
 
 class TestSelectionFiles:
@@ -508,7 +582,7 @@ class TestContractsLifecycle:
         ac.record_green(ac.contracts_green(), stored["fingerprint"], files=files, closures=stored["closures"])
         run = cc.prepare_run(contracts_tree, True)
         cc.start_run(run)
-        tests = stored["closures"]["tests"]
+        tests = cc.entries_by_test(stored["closures"])
         cc.write_sidecar(cc.sidecar_path(run.record_path), list(tests), tests)
         assert cc.finish_run(contracts_tree, run, True).status == "recorded"
         record = ac.read_green_record(run.record_path)
@@ -528,19 +602,19 @@ class TestContractsLifecycle:
         _write(contracts_tree, "extra.txt", "two")
         run = cc.prepare_run(contracts_tree)
         cc.start_run(run)
-        collected = list(previous["closures"]["tests"])
+        collected = list(cc.entries_by_test(previous["closures"]))
         cc.write_sidecar(
             cc.sidecar_path(run.record_path),
             collected,
-            {collected[0]: previous["closures"]["tests"][collected[0]]},
+            {collected[0]: cc.entries_by_test(previous["closures"])[collected[0]]},
         )
         ac.record_green(run.record_path, "unrelated", files={}, closures={"tests": {}})
         assert cc.finish_run(contracts_tree, run, True).status == "recorded"
         recorded = ac.read_green_record(run.record_path)
         assert recorded is not None
-        assert recorded["closures"]["tests"][collected[1]] == previous["closures"]["tests"][collected[1]] | {
-            "programs": []
-        }
+        assert cc.entries_by_test(recorded["closures"])[collected[1]] == cc.entries_by_test(
+            previous["closures"]
+        )[collected[1]] | {"programs": []}
 
     def test_a_tracked_unlink_and_reappearance_run_every_test(self, contracts_tree):
         _save_contracts_record(contracts_tree)
@@ -614,7 +688,7 @@ def test_both_contracts_callers_make_the_same_lifecycle_decisions(contracts_tree
         spawned.append(skip)
         assert not cc.sidecar_path(record_path).exists()
         if case != "missing-sidecar":
-            tests = previous["closures"]["tests"]
+            tests = cc.entries_by_test(previous["closures"])
             cc.write_sidecar(
                 cc.sidecar_path(record_path),
                 list(tests),
@@ -655,10 +729,13 @@ def test_both_contracts_callers_make_the_same_lifecycle_decisions(contracts_tree
     else:
         assert len(spawned) == 1 and record is not None
         assert spawned[0] == ({"engine/test_u.py::plain"} if case == "extra" else frozenset())
+        assert not cc.sidecar_path(record_path).exists()
         if case == "missing-sidecar":
             assert "closures" not in record
         else:
-            assert set(record["closures"]["tests"]) == set(previous["closures"]["tests"])
+            assert set(cc.entries_by_test(record["closures"])) == set(
+                cc.entries_by_test(previous["closures"])
+            )
 
 
 def test_queued_contracts_refreshes_selection_after_waiting(contracts_tree, monkeypatch):
@@ -738,15 +815,15 @@ def test_an_unpublished_cycle_run_leaves_the_green_record_alone(contracts_tree, 
 class TestMerge:
     def test_a_narrowed_run_keeps_the_previous_closures_of_the_tests_it_kept_off(self, synthetic_tree: Path):
         _write(synthetic_tree, "engine/test_t.py", "from pkg import a\n")
-        previous = {
-            "static": {},
-            "module_reads": {"pkg/b.py": ["old.yaml"]},
-            "tests": {
+        previous = _closures(
+            {},
+            {"pkg/b.py": ["old.yaml"]},
+            {
                 "engine/test_t.py::kept_off": {"reads": ["k.yaml"], "modules": [], "untraced_inputs": False},
                 "engine/test_t.py::ran": {"reads": ["stale.yaml"], "modules": [], "untraced_inputs": False},
                 "engine/test_t.py::gone": {"reads": [], "modules": [], "untraced_inputs": False},
             },
-        }
+        )
         sidecar = {
             "format": cc.SIDECAR_FORMAT,
             "collected": ["engine/test_t.py::kept_off", "engine/test_t.py::ran", "engine/test_t.py::new"],
@@ -763,23 +840,42 @@ class TestMerge:
         }
         merged = cc.merge_closures(synthetic_tree, previous, sidecar)
         assert merged is not None
-        assert set(merged["tests"]) == {
+        assert set(cc.entries_by_test(merged)) == {
             "engine/test_t.py::kept_off",
             "engine/test_t.py::ran",
             "engine/test_t.py::new",
         }
-        assert merged["tests"]["engine/test_t.py::kept_off"]["reads"] == ["k.yaml"]
-        assert merged["tests"]["engine/test_t.py::ran"]["reads"] == ["fresh.yaml", "pkg/c.py"]
-        assert merged["tests"]["engine/test_t.py::new"]["untraced_inputs"] is True
-        assert merged["tests"]["engine/test_t.py::ran"]["programs"] == ["ams-kernel", "ams-sweep"]
-        assert merged["tests"]["engine/test_t.py::kept_off"]["programs"] == []
+        assert cc.entries_by_test(merged)["engine/test_t.py::kept_off"]["reads"] == ["k.yaml"]
+        assert cc.entries_by_test(merged)["engine/test_t.py::ran"]["reads"] == ["fresh.yaml", "pkg/c.py"]
+        assert cc.entries_by_test(merged)["engine/test_t.py::new"]["untraced_inputs"] is True
+        assert cc.entries_by_test(merged)["engine/test_t.py::ran"]["programs"] == ["ams-kernel", "ams-sweep"]
+        assert cc.entries_by_test(merged)["engine/test_t.py::kept_off"]["programs"] == []
         assert set(merged["static"]) == {"engine/test_t.py", "pkg/lazy.py", "pkg/c.py", *cc.CONFTEST_PATHS}
-        assert merged["tests"]["engine/test_t.py::ran"]["modules"] == ["pkg/c.py", "pkg/lazy.py"]
+        assert cc.entries_by_test(merged)["engine/test_t.py::ran"]["modules"] == ["pkg/c.py", "pkg/lazy.py"]
         assert "pkg/sib.py" in merged["static"]["engine/test_t.py"]
         assert merged["module_reads"] == {"pkg/b.py": ["new.yaml", "old.yaml"]}
 
     def test_no_sidecar_means_no_closures(self, synthetic_tree: Path):
         assert cc.merge_closures(synthetic_tree, None, None) is None
+
+    def test_the_merge_stores_each_distinct_entry_once_and_ignores_unmarked_previous_closures(
+        self, synthetic_tree: Path
+    ):
+        _write(synthetic_tree, "engine/test_t.py", "")
+        entry = {"reads": ["a.yaml"], "modules": [], "programs": [], "untraced_inputs": False}
+        unmarked = {"static": {}, "module_reads": {}, "tests": {"engine/test_t.py::kept_off": dict(entry)}}
+        sidecar = {
+            "format": cc.SIDECAR_FORMAT,
+            "collected": ["engine/test_t.py::kept_off", "engine/test_t.py::one", "engine/test_t.py::two"],
+            "tests": {"engine/test_t.py::one": dict(entry), "engine/test_t.py::two": dict(entry)},
+            "module_reads": {},
+        }
+        merged = cc.merge_closures(synthetic_tree, unmarked, sidecar)
+        assert merged is not None
+        assert merged["format"] == cc.CLOSURES_FORMAT
+        assert merged["entries"] == [entry]
+        assert merged["index"] == {"engine/test_t.py::one": 0, "engine/test_t.py::two": 0}
+        assert "tests" not in merged
 
 
 class TestRecordPayload:
@@ -877,7 +973,7 @@ class TestTheGateNarrows:
         assert record is not None
         assert record["files"]["a.yaml"] == "9"
         assert record["files"]["c.yaml"] == "absent"
-        tests = record["closures"]["tests"]
+        tests = cc.entries_by_test(record["closures"])
         assert tests["engine/test_t.py::reads_a"]["reads"] == ["a.yaml", "c.yaml"]
         assert tests["engine/test_t.py::reads_b"]["reads"] == ["b.yaml"]
         assert tests["engine/test_t.py::spawns"]["reads"] == ["a.yaml", "c.yaml"]

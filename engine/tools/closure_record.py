@@ -11,7 +11,9 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-SIDECAR_FORMAT = "ams-contracts-closures/4"
+SIDECAR_FORMAT = "ams-contracts-closures/5"
+# The marker of a green record's `closures` whose `index` maps each test id to an index into its `entries` table (`pack_tests`). The record's own `format` comes from its file name (`green_record._record_outcome`) and no reader checks it, so this marker says what `closures` holds.
+CLOSURES_FORMAT = "ams-contracts-record-closures/1"
 SELECTION_FORMAT = "ams-contracts-selection/1"
 IGNORED_PREFIXES = (
     ".git/",
@@ -132,17 +134,47 @@ def read_selection(path: Path) -> frozenset[str]:
     return frozenset(item for item in payload.get("skip", ()) if isinstance(item, str))
 
 
+def pack_tests(tests: Mapping[str, dict]) -> tuple[list[dict], dict[str, int]]:
+    """Return the distinct entries among `tests`, in the order of the first test id that has each, and each test id's index into that table. Most tests share their entry with others, because the reads a test makes to check that a program's binary is current are the same for every test that spawns the program, so the table stores each one once."""
+    entries: list[dict] = []
+    positions: dict[str, int] = {}
+    index: dict[str, int] = {}
+    for nodeid in sorted(tests):
+        entry = tests[nodeid]
+        position = positions.setdefault(json.dumps(entry, sort_keys=True), len(entries))
+        if position == len(entries):
+            entries.append(entry)
+        index[nodeid] = position
+    return entries, index
+
+
+def unpack_tests(entries: object, index: object) -> dict[str, dict] | None:
+    """Return each test id's entry from a table and an index map `pack_tests` wrote, or None when either is not the right type. A test id whose index is not one of the table's, or points at an entry that is not a dict, is left out, so its test has no entry and runs."""
+    if not isinstance(entries, list) or not isinstance(index, dict):
+        return None
+    return {
+        nodeid: entries[position]
+        for nodeid, position in index.items()
+        if type(position) is int and 0 <= position < len(entries) and isinstance(entries[position], dict)
+    }
+
+
 def read_sidecar(path: Path) -> dict | None:
+    """Return a sidecar `write_sidecar` wrote, with `tests` mapping each test id that ran to its entry, or None when the file is absent, malformed, or of another format."""
     try:
         payload = json.loads(path.read_text())
     except OSError, ValueError:
         return None
     if not isinstance(payload, dict) or payload.get("format") != SIDECAR_FORMAT:
         return None
-    if not isinstance(payload.get("collected"), list) or not isinstance(payload.get("tests"), dict):
+    if not isinstance(payload.get("collected"), list):
         return None
     if not isinstance(payload.get("module_reads", {}), dict):
         return None
+    tests = unpack_tests(payload.pop("entries", None), payload.get("tests"))
+    if tests is None:
+        return None
+    payload["tests"] = tests
     return payload
 
 
@@ -152,11 +184,14 @@ def write_sidecar(
     tests: dict[str, dict],
     module_reads: Mapping[str, Iterable[str]] | None = None,
 ) -> None:
+    """Write the closures of one run: the test ids it collected, the entry of each test that ran, stored as a table of distinct entries and an index per test id (`pack_tests`), and each module's import-time reads."""
     path.parent.mkdir(parents=True, exist_ok=True)
+    entries, index = pack_tests(tests)
     payload = {
         "format": SIDECAR_FORMAT,
         "collected": sorted(set(collected)),
-        "tests": tests,
+        "entries": entries,
+        "tests": index,
         "module_reads": {module: sorted(reads) for module, reads in (module_reads or {}).items()},
     }
     path.write_text(json.dumps(payload, sort_keys=True) + "\n")
