@@ -1,15 +1,17 @@
-"""Tests for `make blood-compare` (`engine/tools/blood_compare.py`): what it reports of two builds, what each build is compiled from and where, what a run deletes, and what it says when there is nothing to compare. The compiler is a stand-in, so none of it needs `blood`."""
+"""Tests for `make blood-compare` (`engine/tools/blood_compare.py`): what it reports of two builds, what each build is compiled from and where, what a run deletes, and what it says when there is nothing to compare; and, with `--runs`, what the two sides' programs leave over the same laid inputs, a font named by the tables that differ, and the commits whose runs cannot differ. The compiler is a stand-in, so none of it needs `blood`."""
 
 import json
 import os
 import subprocess
 import sys
+import types
 from pathlib import Path
 
 import pytest
 
 from engine.test_blood_build import LOCK_TEXT, MODULES, PIN, REPO_ROOT
 from engine.test_blood_build import checkout as checkout
+from engine.fixtures import program_runs
 from engine.tools import blood_build, blood_compare, build_record
 
 # The Blood version that the tests compare `PIN` with.
@@ -192,7 +194,8 @@ chmod +x "$4"
     run = subprocess.run
 
     def child(command, **options):
-        if "--build" not in command:
+        flag = next((flag for flag in ("--build", "--run-inputs") if flag in command), None)
+        if flag is None:
             return run(command, **options)
         with monkeypatch.context() as inner:
             for name, value in options["env"].items():
@@ -206,7 +209,7 @@ chmod +x "$4"
                 inner.setattr(module, "BINARY", target / name)
                 inner.setattr(module, "LOCK_PATH", target / f".{name}-relink.lock")
                 inner.setattr(module, "_BUILT", False)
-            status = blood_compare.main(command[command.index("--build") :])
+            status = blood_compare.main(command[command.index(flag) :])
         return subprocess.CompletedProcess(command, status)
 
     monkeypatch.setattr(subprocess, "run", child)
@@ -409,3 +412,237 @@ def test_a_build_that_would_run_another_checkouts_code_stops(tmp_path):
         ran.stderr.strip() == f"blood-compare: a build in {tmp_path.resolve()} runs the code of {REPO_ROOT}"
     )
     assert not any(tmp_path.iterdir())
+
+
+def font(tables: dict[str, bytes]) -> bytes:
+    """A font of `tables`, in that order, with a table directory and nothing else."""
+    start = 12 + 16 * len(tables)
+    directory, data = b"", b""
+    for tag, table in tables.items():
+        directory += (
+            tag.encode() + bytes(4) + (start + len(data)).to_bytes(4, "big") + len(table).to_bytes(4, "big")
+        )
+        data += table
+    return b"OTTO" + len(tables).to_bytes(2, "big") + bytes(6) + directory + data
+
+
+def test_a_font_that_differs_is_named_by_its_tables_that_differ():
+    one = font({"head": b"h", "name": b"Senior", "CFF ": b"c"})
+    assert blood_compare.font_tables(one) == {"head": b"h", "name": b"Senior", "CFF ": b"c"}
+    assert (
+        blood_compare.font_detail(one, font({"head": b"h", "name": b"Senioq", "CFF ": b"c"}))
+        == ", in its table 'name'"
+    )
+    assert (
+        blood_compare.font_detail(one, font({"head": b"i", "name": b"Senior"}))
+        == ", in its tables 'head', 'CFF '"
+    )
+    assert (
+        blood_compare.font_detail(one, font({"CFF ": b"c", "head": b"h", "name": b"Senior"}))
+        == ", in its table directory alone"
+    )
+    assert blood_compare.font_detail(one, b"not a font") == ""
+    assert blood_compare.font_tables(one[:40]) is None
+
+
+def stand_in_runs(scratch: Path) -> list[program_runs.ProgramRun]:
+    """Runs of the stand-in programs of `runs`: a case of two runs, the second going on in the first one's folder, and one whose second run reads an edit of what its first wrote, beside a file of a session build."""
+    (scratch / "mini").mkdir()
+    (scratch / "mini" / "built.otf").write_bytes(b"built")
+
+    def run(name, *, goes_on=False, files=None, made=None, program="ams-build"):
+        return program_runs.ProgramRun(
+            name=name,
+            program=program,
+            arguments=("@AT@/in.txt",),
+            input="",
+            goes_on=goes_on,
+            files=files or {},
+            made=made or {},
+            expect={},
+        )
+
+    return [
+        run("c/first", files={"in.txt": b"in @AT@\n"}),
+        run("c/second", goes_on=True, files={"in.txt": b"more\n"}, program="ams-sweep"),
+        run("d/gold", files={"in.txt": b""}),
+        run(
+            "d/edited",
+            files={"in.txt": b""},
+            made={"base.txt": "edit:test-upper:compile:gold/wrote.txt", "f.otf": "mini:built.otf"},
+        ),
+    ]
+
+
+@pytest.fixture
+def runs(two_versions, monkeypatch) -> Path:
+    """`two_versions`, whose `--runs` lays `stand_in_runs`, and names a source that does not exist. Each program, once compiled, prints its checkout's kernel source, the file its first argument names, its folder, and a `base.txt` and an `f.otf` beside it, and writes the kernel source to `wrote.txt`."""
+    source = types.ModuleType("stand_in_runs")
+    setattr(source, "program_runs", stand_in_runs)
+    monkeypatch.setitem(sys.modules, "stand_in_runs", source)
+    monkeypatch.setattr(blood_compare, "RUN_SOURCES", ("stand_in_runs", "engine.fixtures.no_such_runs"))
+    monkeypatch.setitem(program_runs.EDITS, "test-upper", bytes.upper)
+    compiled = blood_compare.compile_programs
+
+    def compile_programs():
+        compiled()
+        kernel = blood_compare.ROOT / "engine" / "kernel-blood" / "main.blood"
+        for name in MODULES:
+            program = blood_build.binary(name)
+            program.write_text(
+                f'#!/bin/sh\ncat "{kernel}"\ncat "$1"\necho "$PWD"\ncat base.txt f.otf 2>/dev/null\ncat "{kernel}" > wrote.txt\necho told >&2\n',
+                encoding="utf-8",
+            )
+            program.chmod(0o755)
+
+    monkeypatch.setattr(blood_compare, "compile_programs", compile_programs)
+    return two_versions
+
+
+def test_the_runs_of_a_change_that_changes_no_output_agree(runs, capsys):
+    """An edit of a source that the programs' output does not show is compared, and both sides record the same answers, with each run's folder as `@AT@`."""
+    commit_all(runs)
+    (runs / "engine" / "spec-blood" / "main.blood").write_text("spec-blood, with a comment\n")
+    assert blood_compare.main(["--runs"]) == 0
+    out = capsys.readouterr().out.splitlines()
+    assert "blood-compare: engine.fixtures.no_such_runs does not exist, so it gives no runs" in out
+    assert "blood-compare: 4 runs laid in tmp/blood-compare/inputs" in out
+    verdict = out[-3]
+    assert verdict.startswith(
+        f"blood-compare: the two sides agree (commit {head(runs)}'s packages under Blood {PIN}, and today's packages under Blood {PIN}): 15 files in both"
+    )
+    assert verdict.endswith(
+        f"Both sides' programs were compiled with Blood {PIN}, so this says nothing about a move to another version"
+    )
+    recorded = blood_compare.HOME / PIN
+    assert (recorded / "c" / "first" / "stdout").read_text() == "kernel-blood\nin @AT@\n@AT@\n"
+    assert (recorded / "c" / "first" / "status").read_text() == "0\n"
+    assert (recorded / "c" / "first" / "stderr").read_text() == "told\n"
+    assert not (recorded / "c" / "second" / "wrote").exists()
+    assert (recorded / "d" / "edited" / "stdout").read_text() == "kernel-blood\n@AT@\nKERNEL-BLOOD\nbuilt"
+    assert (recorded / "d" / "edited" / "wrote" / "wrote.txt").read_text() == "kernel-blood\n"
+    assert {path.name for path in blood_compare.HOME.iterdir()} >= {"inputs", PIN, f"{PIN}.json"}
+    assert not (blood_compare.HOME / "work").exists()
+
+
+def test_the_runs_of_a_change_to_the_output_differ(runs, capsys):
+    """The runs that show the kernel's source differ, and those that read what an earlier run of the side's own wrote."""
+    commit = commit_all(runs)
+    (runs / "engine" / "kernel-blood" / "main.blood").write_text("kernel-blood, changed\n")
+    assert blood_compare.main(["--runs", "HEAD"]) == 1
+    out = capsys.readouterr().out.splitlines()
+    assert "differs: d/edited/stdout" in out
+    assert "differs: c/first/stdout" in out
+    assert "differs: d/gold/wrote/wrote.txt" in out
+    assert f"blood-compare: {commit}: 4 runs in" in out[-2]
+
+
+def test_a_commit_that_differs_in_its_tests_alone_has_no_runs_to_compare(runs, capsys):
+    commit = commit_all(runs)
+    (runs / "engine" / "kernel-blood" / "main_tests.blood").write_text("a test\n")
+    (runs / "engine" / "kernel-blood" / "fixtures").mkdir()
+    (runs / "engine" / "kernel-blood" / "fixtures" / "case.json").write_text("{}\n")
+    assert blood_compare.main(["--runs"]) == 2
+    said = capsys.readouterr().err
+    assert (
+        said
+        == f"blood-compare: commit {commit} has today's program sources and lock, so the programs' runs cannot differ: name a commit whose packages differ from today's outside their tests and fixtures\n"
+    )
+    assert not (blood_compare.HOME / "inputs").exists()
+
+
+def test_a_run_that_reads_what_no_earlier_run_wrote_is_refused(runs, monkeypatch, capsys):
+    def later(scratch):
+        laid = stand_in_runs(scratch)
+        return [laid[3], laid[2]]
+
+    monkeypatch.setattr(sys.modules["stand_in_runs"], "program_runs", later)
+    commit_all(runs)
+    (runs / "engine" / "kernel-blood" / "main.blood").write_text("kernel-blood, changed\n")
+    assert blood_compare.main(["--runs"]) == 2
+    assert (
+        "d/edited reads edit:test-upper:compile:gold/wrote.txt, which no earlier run of its case writes"
+        in capsys.readouterr().err
+    )
+
+
+def test_runs_name_what_to_compare_with_once(comparison, capsys):
+    with pytest.raises(SystemExit):
+        blood_compare.main([OLD, "--runs", "HEAD"])
+    assert "name what to compare with once, after --runs" in capsys.readouterr().err
+
+
+def test_a_recorded_answer_masks_the_values_its_run_names_and_drops_the_lines_that_tell_times(tmp_path):
+    at = tmp_path / "run"
+    text = f'{{"seconds": 1.25, "runes": 3, "peaks": {{"a": 7}}, "when": "today", "where": "{at}/x"}}\n[t] took 4 ms\nkept [t] here\n[t] last'
+    assert (
+        blood_compare.as_recorded(text.encode(), at, ("seconds", "peaks", "when"))
+        == b'{"seconds": 0, "runes": 3, "peaks": 0, "when": 0, "where": "@AT@/x"}\nkept [t] here\n'
+    )
+    assert blood_compare.as_recorded(text.encode(), at, ()).startswith(b'{"seconds": 1.25, "runes": 3,')
+    assert blood_compare.as_recorded(b"\xff[t] \n" + str(at).encode(), at, ("seconds",)) == b"\xff[t] \n@AT@"
+
+
+def test_a_side_records_its_runs_without_what_differs_from_run_to_run(runs, monkeypatch, capsys):
+    """Each program prints its process id as `seconds`, on a `[t] ` line and on its standard error, so that the two sides agree where a run masks it and differ where it does not; it tells the counts file it is given, and deletes `doomed.txt`."""
+
+    def varying(scratch):
+        def run(name, *, program, files, masks=(), told=True):
+            return program_runs.ProgramRun(
+                name=name,
+                program=program,
+                arguments=("@AT@/in.txt",),
+                input="",
+                goes_on=False,
+                files=files,
+                made={},
+                expect={},
+                masks=masks,
+                told=told,
+            )
+
+        return [
+            run("m/masked", program="ams-sweep", files={"in.txt": b"masked\n"}, masks=("seconds",)),
+            run(
+                "m/quiet",
+                program="ams-build",
+                files={"in.txt": b"", "doomed.txt": b"x"},
+                masks=("seconds",),
+                told=False,
+            ),
+            run("m/bare", program="ams-build", files={"in.txt": b""}),
+        ]
+
+    monkeypatch.setattr(sys.modules["stand_in_runs"], "program_runs", varying)
+    monkeypatch.setenv("AMS_OUTPUT_COUNTS", "/a/cycle/counts.tsv")
+    compiled = blood_compare.compile_programs
+
+    def compile_programs():
+        compiled()
+        for name in MODULES:
+            program = blood_build.binary(name)
+            program.write_text(
+                '#!/bin/sh\ncat "$1"\necho "{\\"seconds\\": $$, \\"runes\\": 3}"\necho "[t] took $$ ms"\necho "counts ${AMS_OUTPUT_COUNTS:-none}"\necho "pid $$" >&2\nrm -f doomed.txt\n',
+                encoding="utf-8",
+            )
+            program.chmod(0o755)
+
+    monkeypatch.setattr(blood_compare, "compile_programs", compile_programs)
+    commit_all(runs)
+    (runs / "engine" / "spec-blood" / "main.blood").write_text("spec-blood, with a comment\n")
+    assert blood_compare.main(["--runs"]) == 1
+    out = capsys.readouterr().out.splitlines()
+    assert {line for line in out if line.startswith("differs")} == {
+        "differs: m/bare/stdout",
+        "differs: m/bare/stderr",
+        "differs: m/masked/stderr",
+    }
+    recorded = blood_compare.HOME / PIN
+    assert (recorded / "m" / "masked" / "stdout").read_text() == (
+        'masked\n{"seconds": 0, "runes": 3}\ncounts @AT@/counts.tsv\n'
+    )
+    assert (recorded / "m" / "quiet" / "stdout").read_text() == '{"seconds": 0, "runes": 3}\ncounts none\n'
+    assert not (recorded / "m" / "quiet" / "stderr").exists()
+    assert (recorded / "m" / "quiet" / "gone").read_text() == "doomed.txt\n"
+    assert not (recorded / "m" / "masked" / "gone").exists()
+    assert (recorded / "m" / "bare" / "stdout").read_text().endswith(', "runes": 3}\ncounts none\n')
