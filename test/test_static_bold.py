@@ -2,6 +2,7 @@
 
 - The fonts are static CFF, with no `fvar`, `gvar`, `HVAR`, or `CFF2` table.
 - RIBBI style linking: `OS/2.fsSelection` sets the Regular bit (0x40) or the Bold bit (0x20) and not the other, and `head.macStyle` sets the Bold bit (0x01) on Bold fonts only.
+- `OS/2.usWeightClass` is 400 in Regular and 700 in Bold, so that fontconfig tells the two apart.
 - The name table gives a family's Regular and Bold the same family name (ID 1), the subfamily names "Regular" and "Bold" (ID 2), and PostScript names ending in the style (ID 6).
 - The ink of ·Pea, ·Tea, and ·Ah is `PIXEL_SIZE // 2` font units wider on the right in Bold, at the same height, and every glyph keeps its Regular advance width.
 """
@@ -83,6 +84,10 @@ class TestRIBBIStyleLinking:
             assert not (mac & 0x01), "Regular should not have macStyle Bold bit"
         else:
             assert mac & 0x01, "Bold should have macStyle Bold bit"
+
+    def test_weight_class(self, font_pair):
+        _, style, font = font_pair
+        assert font["OS/2"].usWeightClass == {"Regular": 400, "Bold": 700}[style]
 
     def test_family_name_matches(self, family):
         _, regular, bold = family

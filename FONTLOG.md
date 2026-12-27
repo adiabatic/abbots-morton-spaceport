@@ -4,6 +4,10 @@ Much of what goes in a FONTLOG file — other than the changelog — is in the R
 
 ## Changelog
 
+### Unreleased
+
+- Bold says it’s bold in the number that Linux apps pick a weight by, so asking for Regular there no longer gets Bold.
+
 ### 18.000
 
 You shouldn’t notice the build system was rewritten in Blood edition

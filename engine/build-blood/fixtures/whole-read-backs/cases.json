@@ -2,7 +2,7 @@
   {
     "name": "full",
     "font": "b814e784f23c5aba",
-    "bold": "805fff3504662ff6",
+    "bold": "95205bad298f2a50",
     "plan": "ba404f6322101b32",
     "variation_sequences": [
       [
@@ -117,7 +117,7 @@
   {
     "name": "full-no-variation",
     "font": "b814e784f23c5aba",
-    "bold": "805fff3504662ff6",
+    "bold": "95205bad298f2a50",
     "plan": "ba404f6322101b32",
     "variation_sequences": [],
     "coverage": null,
@@ -205,7 +205,7 @@
   {
     "name": "full-intent",
     "font": "b814e784f23c5aba",
-    "bold": "805fff3504662ff6",
+    "bold": "95205bad298f2a50",
     "plan": "ba404f6322101b32",
     "variation_sequences": [
       [

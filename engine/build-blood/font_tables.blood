@@ -2,7 +2,7 @@
 //
 // Each table holds what a fontTools build of the same font holds, but where these say otherwise:
 //
-// - `OS/2` is version 4 with `fsSelection` bit 7 (use the typographic metrics) set, the owner's choice: the typographic, `hhea` and Windows metrics are equal in every font, so line spacing does not depend on the bit. Bold keeps weight 400 and width 5. The range bits are those of the blocks that hold a code point the cmap maps, and bit 57 for one past U+FFFF.
+// - `OS/2` is version 4 with `fsSelection` bit 7 (use the typographic metrics) set, the owner's choice: the typographic, `hhea` and Windows metrics are equal in every font, so line spacing does not depend on the bit. The weight class is 400 in Regular and 700 in Bold, which is how fontconfig tells them apart, and the width class 5 in both. The range bits are those of the blocks that hold a code point the cmap maps, and bit 57 for one past U+FFFF.
 // - `name` has one Windows record for each name and one Macintosh record for each name Mac Roman can encode. A name Mac Roman cannot encode has its Windows record alone, and the font has no `ltag` table.
 // - `OS/2` takes the strikeout line and `post` the underline from the metadata, each the y of the line's top and its thickness.
 // - `cmap` has format 4 at (0, 3) and (3, 1), format 12 at (0, 4) and (3, 10) when a code point is past U+FFFF, and format 14 at (0, 5) when there is a variation sequence, each selector's sequences non-default. Records that hold the same subtable share it.
@@ -396,7 +396,7 @@ priv fn tables_os2(bold: bool, font: Assembled, max_context: u16) -> FontTable f
     let out = std.bytes.Bytes.new()
     tables_push_field(mut out, 4)
     tables_push_signed(mut out, tables_average_width(font.glyphs), "the average width")?
-    tables_push_field(mut out, 400)
+    tables_push_field(mut out, if bold { 700 } else { 400 })
     tables_push_field(mut out, 5)
     // The embedding type, and the subscript and superscript fields.
     for _ in 0..9 { tables_push_field(mut out, 0) }
