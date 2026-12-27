@@ -14,6 +14,7 @@ Much of what goes in a FONTLOG file — other than the changelog — is in the R
 - Senior and Junior have 61 more accented letters for Central and Eastern European languages, such as Ą ą Ć ć Ę ę Ń ń Ś ś Ź ź Ż ż for Polish (which still lacks Ł ł), Ā ā Ē ē Ī ī Ū ū Ģ ģ Ķ ķ Ļ ļ Ņ ņ for Latvian, Ů ů for Czech, and Ŵ ŵ Ŷ ŷ for Welsh.
 - In Mono, combining accents sit over or under the letter before them, whatever the letter, such as in stressed Russian “а́” and Yoruba “ẹ́”, and over a Quikscript letter too.
 - In Mono, Cyrillic і and ј lose their dot under an accent, as i and j do.
+- Mono has no glyph for the soft hyphen (U+00AD), which only marks where a word may break; apps draw the hyphen there themselves.
 
 ### 18.000
 

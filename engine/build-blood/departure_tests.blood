@@ -325,3 +325,17 @@ test "the layout brings the labels its features name, and a label with no name i
         assert departure_labels_told(data)? == "a feature of Departure Mono is labeled by the name ID 257, and its name table has no US English Windows name under it"
     }
 }
+
+test "the soft hyphen is left out, and a table that names it is refused" {
+    let order: Map<str, u16> = Map.new()
+    order.insert(".notdef", 0)
+    order.insert("a", 1)
+    let remap = DepartureRemap.new([".notdef", "uni00AD", "a"], order)?
+    assert remap.ids == [0, DEPARTURE_NO_GLYPH, 1]
+    let told = ""
+    let _ = remap.layout(departure_table(1, [1, 6, 1, 1, 1, 1]), "GSUB") catch { BuildError { message } => {
+        told = message.clone()
+        OtTable.new(false)
+    } }
+    assert told.ends_with(" names the glyph uni00AD, which Mono leaves out")
+}

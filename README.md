@@ -36,7 +36,7 @@ On the other hand, if you’re aiming for print (in, say, Word or Typst), you do
 
 ### Loading the fonts
 
-Abbots Morton Spaceport **Mono** bundles the whole of [Departure Mono][] — Latin, Greek, Cyrillic, eastern-European diacritics, punctuation, symbols, and all of Departure Mono’s OpenType features (small caps, fractions, super- and subscripts, combining-mark positioning, and the rest) — right alongside the Quikscript letters. You don’t need any companion font with it.
+Abbots Morton Spaceport **Mono** bundles the whole of [Departure Mono][], but for the soft hyphen, which apps draw themselves — Latin, Greek, Cyrillic, eastern-European diacritics, punctuation, symbols, and all of Departure Mono’s OpenType features (small caps, fractions, super- and subscripts, combining-mark positioning, and the rest) — right alongside the Quikscript letters. You don’t need any companion font with it.
 
 Abbots Morton Spaceport **Sans** is proportional and sticks to Latin, Quikscript, and Shavian. If you want Greek, Cyrillic, or a wider range of diacritics while using Sans, you’ll need to pair it with a fallback font like Abbots Morton Spaceport _Mono_.
 

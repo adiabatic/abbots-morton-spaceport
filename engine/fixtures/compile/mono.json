@@ -213,7 +213,6 @@
    "ordfeminine",
    "guillemotleft",
    "logicalnot",
-   "uni00AD",
    "registered",
    "macron",
    "degree",
@@ -1318,7 +1317,6 @@
     "00AA": "ordfeminine",
     "00AB": "guillemotleft",
     "00AC": "logicalnot",
-    "00AD": "uni00AD",
     "00AE": "registered",
     "00AF": "macron",
     "00B0": "degree",
@@ -2339,7 +2337,7 @@
     [3, 10, 12, 0, []]
    ]
   },
-  "maxp": {"tableVersion": 20480, "numGlyphs": 1191},
+  "maxp": {"tableVersion": 20480, "numGlyphs": 1190},
   "post": {
    "formatType": 3.0,
    "italicAngle": 0.0,
@@ -2449,7 +2447,7 @@
    "reserved2": 0,
    "reserved3": 0,
    "metricDataFormat": 0,
-   "numberOfHMetrics": 1191
+   "numberOfHMetrics": 1190
   },
   "OS/2": {
    "version": 4,
@@ -2607,7 +2605,7 @@
    "reserved2": 0,
    "reserved3": 0,
    "metricDataFormat": 0,
-   "numberOfHMetrics": 1191
+   "numberOfHMetrics": 1190
   },
   "OS/2": {
    "version": 4,

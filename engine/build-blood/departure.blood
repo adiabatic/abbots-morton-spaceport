@@ -1,5 +1,7 @@
 // Departure Mono as Mono takes it: its glyphs sampled onto the pixel grid, its code points, and its GDEF, GSUB and GPOS with every glyph id of Departure Mono's glyph order replaced by the id of the glyph of the same name in Mono's.
 //
+// Mono leaves out the soft hyphen (U+00AD), which only marks where a word may break: the app draws the hyphen there.
+//
 // A glyph is sampled over the seven cells of its advance: a cell is filled when its center lies inside an odd number of contours, and the four points a quarter pixel in from its corners must agree with the center, or the glyph is off the grid and refused. A curve is passed over.
 //
 // `departure_form.blood` reads each layout table glyph by glyph and refuses what the remap does not handle, and `departure_remap.blood` makes the table Mono gets. What is written is read back glyph by glyph and refused unless it holds what the source holds. That holds the source to what the remap needs, and not to every rule of the format.
@@ -11,6 +13,9 @@ namespace ams_build
 pub const DEPARTURE_CELLS: i64 = 7
 /// A pixel of Departure Mono's grid in font units.
 pub const DEPARTURE_PIXEL: i64 = 50
+
+/// The glyph of Departure Mono's that Mono leaves out, the soft hyphen's.
+pub const DEPARTURE_LEFT_OUT: str = "uni00AD"
 
 /// One glyph Mono takes: its name in Mono, its pixels as rows top first, none for a glyph that draws nothing, the pixels its bottom row stands above the baseline, and whether it is a combining mark.
 pub struct DepartureGlyph { pub name: str, pub rows: Vec<str>, pub y_offset: i64, pub is_mark: bool }
@@ -143,7 +148,7 @@ priv fn departure_of(move font: ams_sweep.FontFile, mut place: str) -> (Departur
     let glyphs: Vec<DepartureGlyph> = Vec.with_capacity(names.len())
     let inks: Vec<Option<DepartureInk>> = Vec.filled(names.len(), .None)
     for glyph in 0..names.len() {
-        if names[glyph] == ".notdef" { continue }
+        if names[glyph] == ".notdef" || names[glyph] == DEPARTURE_LEFT_OUT { continue }
         if !subrs { font.first_subrs(mut outlines) catch { ams_sweep.FontFault { message } => fail build_failure("CFF: glyph ${names[glyph]}: ${cff_fault_name(message)}") } }
         subrs = true
         reader.draw(font, outlines, glyph, mut drawing) catch { ams_sweep.FontFault { message } => fail build_failure("CFF: glyph ${names[glyph]}: ${cff_fault_name(message)}") }
@@ -199,6 +204,7 @@ priv fn departure_codepoints(font: ams_sweep.FontFile, names: [str]) -> Vec<Depa
         if at + 1 < pairs.len() && pairs[at + 1] >> 32 == pairs[at] >> 32 { continue }
         let glyph = pairs[at] & 0xFFFFFFFF
         let codepoint = (pairs[at] >> 32).to_u32()
+        if names[glyph] == DEPARTURE_LEFT_OUT { continue }
         if place[glyph] == 0 {
             out.push(DepartureCodepoint { name: names[glyph].clone(), codepoint })
             place[glyph] = out.len().to_u32()
@@ -348,7 +354,8 @@ pub fn departure_layout(file: DepartureFile, order: Map<str, u16>) -> Layout fai
     let remap = DepartureRemap.new(file.names, order)?
     let ranks = departure_ranks(order)
     let source_ranks: Vec<u32> = Vec.with_capacity(remap.ids.len())
-    for id in remap.ids { source_ranks.push(ranks[id]) }
+    // The rank of a glyph left out is past the others: no layout table names it, or the remap refuses the table.
+    for id in remap.ids { source_ranks.push(if id == DEPARTURE_NO_GLYPH { ranks.len().to_u32() } else { ranks[id] }) }
     let layout = Layout.none()
     let labeled: Vec<u16> = []
     if departure_source(file.font, "GDEF")? is .Some(span) {

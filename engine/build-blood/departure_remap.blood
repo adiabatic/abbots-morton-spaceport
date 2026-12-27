@@ -3,14 +3,22 @@
 // Each Coverage is written over its glyphs in ascending order, and what it indexes goes into the same order. A single substitution has format 1 when one number added maps every glyph. Everything else stays as Departure Mono holds it: scripts, language systems, features, each lookup's type, flag and mark filtering set, the order of the ligatures and rules of a set, the mark classes and every anchor.
 namespace ams_build
 
+/// The id of a glyph that Mono leaves out.
+pub const DEPARTURE_NO_GLYPH: u16 = 0xFFFF
+
 /// Departure Mono's glyph ids in Mono's glyph order, and its glyph names.
 pub struct DepartureRemap { pub ids: Vec<u16>, pub names: Vec<str> }
 
-/// The remap of the glyphs `names`, in Departure Mono's order, to the ids of `order`. A glyph that has none is refused.
+/// The remap of the glyphs `names`, in Departure Mono's order, to the ids of `order`. A glyph that has none is refused, but for the one that Mono leaves out.
 pub fn DepartureRemap.new(names: [str], order: Map<str, u16>) -> DepartureRemap fails { BuildError } {
     let ids: Vec<u16> = Vec.with_capacity(names.len())
     let held: Vec<str> = Vec.with_capacity(names.len())
     for name in names {
+        if name == DEPARTURE_LEFT_OUT {
+            ids.push(DEPARTURE_NO_GLYPH)
+            held.push(name.clone())
+            continue
+        }
         let found: Option<u64> = order.index_of_str_opt(name)
         let .Some(at) = found else { fail build_failure("Departure Mono's glyph $name is not in Mono's glyph order") }
         ids.push(order.values_view()[at])
@@ -21,6 +29,7 @@ pub fn DepartureRemap.new(names: [str], order: Map<str, u16>) -> DepartureRemap 
 
 priv fn DepartureRemap.glyph(remap: DepartureRemap, old: u64, what: str) -> u16 fails { BuildError } {
     if old >= remap.ids.len() { fail build_failure("$what names glyph $old, past Departure Mono's glyphs") }
+    if remap.ids[old] == DEPARTURE_NO_GLYPH { fail build_failure("$what names the glyph ${remap.names[old]}, which Mono leaves out") }
     remap.ids[old]
 }
 

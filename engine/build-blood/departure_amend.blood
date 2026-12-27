@@ -17,7 +17,7 @@ pub struct DepartureInk { pub bottom: i64, pub top: i64 }
 /// The ink of each of Mono's `count` glyphs that is one of Departure Mono's with ink and no mark.
 pub fn DepartureRemap.inks(remap: DepartureRemap, inks: [Option<DepartureInk>], count: u64) -> Vec<Option<DepartureInk>> {
     let out: Vec<Option<DepartureInk>> = Vec.filled(count, .None)
-    for old in 0..inks.len() { out[remap.ids[old]] = inks[old] }
+    for old in 0..inks.len() { if remap.ids[old] != DEPARTURE_NO_GLYPH { out[remap.ids[old]] = inks[old] } }
     out
 }
 

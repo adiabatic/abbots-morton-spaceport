@@ -67,14 +67,16 @@ def _bounds(contours: list[list[list[int]]]) -> list[int]:
 
 
 def test_mono_draws_departure_mono_s_glyphs(mono):
-    """Regular draws each as Departure Mono does, but for the combining marks, which take no room and are drawn a cell to the left. Bold has the same metrics and draws each half a pixel wider."""
+    """Regular draws each as Departure Mono does, but for the combining marks, which take no room and are drawn a cell to the left, and the soft hyphen, which Mono leaves out. Bold has the same metrics and draws each half a pixel wider."""
     with (
         TTFont(readings.DEPARTURE) as departure,
         TTFont(mono["Regular"]) as regular,
         TTFont(mono["Bold"]) as bold,
     ):
-        names = [name for name in departure.getGlyphOrder() if name != ".notdef"]
+        names = [name for name in departure.getGlyphOrder() if name not in (".notdef", "uni00AD")]
         assert len(names) > 1000
+        for font in (regular, bold):
+            assert "uni00AD" not in font.getGlyphOrder() and 0xAD not in (font["cmap"].getBestCmap() or {})
         marks = _marks(departure)
         for name in names:
             theirs, plain, wide = (readings.glyph(font, name) for font in (departure, regular, bold))
@@ -164,7 +166,7 @@ def test_marks_attach_to_every_glyph_of_departure_mono_s_with_ink(mono, style):
         expected = {}
         for name in departure.getGlyphOrder():
             bounds = _bounds(readings.glyph(departure, name)["contours"])
-            if not bounds or name in marks or name == ".notdef":
+            if not bounds or name in marks or name in (".notdef", "uni00AD"):
                 continue
             inks = [(175, bounds[3]), (175, min(0, bounds[2]))]
             expected[name] = [anchor or ink for anchor, ink in zip(theirs.get(name, inks), inks, strict=True)]
