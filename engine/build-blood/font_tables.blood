@@ -391,7 +391,7 @@ priv fn tables_head(bold: bool, metadata: Metadata, glyphs: [Glyph]) -> FontTabl
     tables_finished_table("head", move out)
 }
 
-priv fn tables_os2(bold: bool, font: Assembled, max_context: u16) -> FontTable fails { BuildError } {
+priv fn tables_os2(variant: Variant, bold: bool, font: Assembled, max_context: u16) -> FontTable fails { BuildError } {
     let metadata: view Metadata = font.metadata
     let out = std.bytes.Bytes.new()
     tables_push_field(mut out, 4)
@@ -402,8 +402,10 @@ priv fn tables_os2(bold: bool, font: Assembled, max_context: u16) -> FontTable f
     for _ in 0..9 { tables_push_field(mut out, 0) }
     tables_push_signed(mut out, metadata.strikeout_thickness, "the strikeout's thickness")?
     tables_push_signed(mut out, metadata.strikeout_position, "the strikeout's position")?
-    // The family class and the PANOSE bytes.
-    for _ in 0..6 { tables_push_field(mut out, 0) }
+    // The family class and the PANOSE bytes, which call Mono a Latin text face of one width.
+    tables_push_field(mut out, 0)
+    let panose: [u8; 10] = if variant == .Mono { [2, 0, 0, 9, 0, 0, 0, 0, 0, 0] } else { [0; 10] }
+    out.push_bytes(panose)
     for word in tables_unicode_ranges(font.cmap) { out.push_u32_be(word) }
     out.push_str(metadata.vendor_id)
     tables_push_field(mut out, if bold { 0x20 | 0x180 } else { 0x40 | 0x180 })
@@ -861,7 +863,7 @@ pub fn write_font(variant: Variant, bold: bool, font: Assembled, sequences: [Var
     let named = font_names(variant, bold, font.metadata)
     let cff = write_cff(CffNames { postscript: named.postscript.clone(), full: "${named.family} ${named.style}", family: named.family.clone() }, units.to_u16(), font.glyphs)?
     // The order the tables are made in is the order their refusals are told in.
-    let tables: Vec<FontTable> = [tables_hhea(font.metadata, font.glyphs)?, tables_maxp(font.glyphs)?, tables_post(variant, font.metadata)?, tables_head(bold, font.metadata, font.glyphs)?, tables_os2(bold, font, layout.max_context)?, tables_hmtx(font.glyphs), tables_name(tables_name_strings(variant, bold, font.metadata, layout.names)?)?, tables_cmap(font, sequences)?, tables_gasp(), FontTable { tag: "CFF ", data: cff }]
+    let tables: Vec<FontTable> = [tables_hhea(font.metadata, font.glyphs)?, tables_maxp(font.glyphs)?, tables_post(variant, font.metadata)?, tables_head(bold, font.metadata, font.glyphs)?, tables_os2(variant, bold, font, layout.max_context)?, tables_hmtx(font.glyphs), tables_name(tables_name_strings(variant, bold, font.metadata, layout.names)?)?, tables_cmap(font, sequences)?, tables_gasp(), FontTable { tag: "CFF ", data: cff }]
     for table in layout.tables {
         if !font_data_holds(LAYOUT_TAGS, table.tag) { fail build_failure("the layout holds ${table.tag}, which is no layout table") }
     }

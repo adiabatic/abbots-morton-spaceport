@@ -96,6 +96,14 @@ test "OS/2 holds the vendor ID that the metadata names" {
     assert font_bytes_table(font, "OS/2")[58..62] == std.bytes.of_str("AB c").view_of()
 }
 
+test "the PANOSE bytes call Mono alone monospaced" {
+    let file = parse_glyph_file("metadata: $FONT_BYTES_METADATA\n", 0)?
+    let .Some(metadata) = file.metadata else { assert false }
+    for (variant, panose) in [(Variant.Mono, [2u8, 0, 0, 9, 0, 0, 0, 0, 0, 0]), (.Junior, [0; 10]), (.Senior, [0; 10])] {
+        assert tables_os2(variant, false, Assembled { metadata: metadata.clone(), glyphs: [], cmap: [] }, 0)?.data[32..42] == panose
+    }
+}
+
 test "Mono alone is of fixed pitch" {
     let out = ""
     for byte in tables_post(.Mono, Metadata.senior_default())?.data { ams_kernel.push_hex(mut out, byte.to_u32(), 2) }
