@@ -1271,6 +1271,17 @@ glyphs:
       - " #   #"
       - "  ### " #
 
+  uni20B9.prop:  # ₹ U+20B9 (INDIAN RUPEE SIGN)
+    bitmap:
+      - "#####"
+      - "   # "
+      - "#####" #
+      - "  #  "
+      - " #   "
+      - "  #  "
+      - "   # "
+      - "    #" #
+
   uni2105.prop:  # ℅ U+2105 (CARE OF)
     bitmap:
       - " #   "
