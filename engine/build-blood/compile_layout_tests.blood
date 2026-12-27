@@ -145,6 +145,7 @@ test "the JSON form of code with every kind of statement reads back as that code
         ] },
         .Feature { tag: "curs", statements: [.Cursive { glyphs: .Glyph("a"), entry: .None, exit: .Some((100, -3)) }, .Cursive { glyphs: .Class("@x"), entry: .Some((0, 0)), exit: .None }] },
         .Feature { tag: "mark", statements: [.MarkToBase { glyphs: .Glyphs(["a", "b"]), anchors: [((1, 2), "@top"), ((-3, 4), "@top")] }, .MarkToBase { glyphs: .Glyph("c"), anchors: [] }] },
+        .Feature { tag: "mkmk", statements: [.MarkToMark { glyphs: .Glyph("d"), anchors: [((5, -6), "@top")] }] },
         .Feature { tag: "ss01", statements: [] },
     ]
     let text = fea_code_json(code)

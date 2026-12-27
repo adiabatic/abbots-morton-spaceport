@@ -47,7 +47,7 @@ priv fn fea_shown_classes(c: FeaCompile, count: u64) -> Vec<u16> {
     let class_of: Vec<u16> = Vec.filled(count, 0)
     for lookup in c.lookups.gpos {
         for subtable in lookup.subtables {
-            for attach in subtable.attached { class_of[attach.glyph.to_u64()] = 1 }
+            for attach in subtable.attached { class_of[attach.glyph.to_u64()] = if lookup.kind == FEA_MARK_TO_MARK { 3 } else { 1 } }
             for row in subtable.marks { class_of[row >> 32] = 3 }
         }
     }
@@ -595,7 +595,7 @@ priv fn fea_marks(mut t: OtTable, l: FeaLookups, rows: [u64]) -> OtRun {
     OtRun.new(at, rows.len())
 }
 
-/// Appends an attachment of marks to base glyphs.
+/// Appends an attachment of marks to base glyphs or to other marks.
 priv fn fea_mark_attach(mut t: OtTable, l: FeaLookups, subtable: FeaSubtable) {
     if subtable.marks.is_empty() && subtable.attached.is_empty() { return }
     let mark_coverage = fea_row_coverage(mut t, subtable.marks)

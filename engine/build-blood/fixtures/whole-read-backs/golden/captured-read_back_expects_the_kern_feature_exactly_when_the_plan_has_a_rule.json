@@ -65,7 +65,7 @@
     }
   },
   "divergences": [
-    "feature list: GPOS registers ['curs'], expected curs and kern, beside any of ['kern', 'mark'], sorted",
+    "feature list: GPOS registers ['curs'], expected curs and kern, beside any of ['kern', 'mark', 'mkmk'], sorted",
     "kern: the kern feature carries lookups [] after the curs lookups, expected exactly one"
   ],
   "divergence_count": 2

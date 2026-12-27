@@ -2,6 +2,7 @@
 //
 // - `kern`. A rule adds its value to the advance of each of its left glyphs before each of its right glyphs, and a pair that two rules name takes the sum. A family or stance name reaches the glyph of that name and those named with a `.` after it. A rule without a left selector takes every glyph whose record does not list the rule.
 // - `ccmp`. `i` and `j` lose their dot before a top mark, where the font holds both glyphs and a top mark, which is a combining mark whose `y_offset` is not below 0.
+// - `mkmk`. A top mark attaches to a top mark before it that has a `top_mark_y`, at that height, in the column where a composite of the two would draw it.
 // - `mark`. A combining mark attaches to every base with an anchor of its side. The base's anchor stands in the middle of the advance the base has before Quikscript glyphs are set closer, moved by the base's own place across and by the mark's adjustments for that base. The mark's anchor is on the origin's vertical, at the bottom of a top mark's bitmap and at the top of any other's.
 namespace ams_build
 
@@ -34,6 +35,8 @@ pub struct ReadLatin {
     /// Each letter that loses its dot, and the letter it becomes.
     dotless: Vec<(str, str)>,
     marks: Vec<LatinMark>,
+    /// Each top mark with the marks it attaches to.
+    stacks: Vec<LatinMark>,
 }
 
 /// Whether one of some names reaches a glyph.
@@ -110,9 +113,7 @@ priv fn composite_seat(held: SeniorGlyphs, place: u64, mark: SourceRecord, up: M
         row = if on_top { row.saturating_add(reach + 1) } else { row.saturating_sub(reach + 1) }
     } else { row = row.saturating_add(mark_move(.None, mark.base_y_adjust, named).to_i64()) }
     let width = held.records[below].width()
-    let pair = std.num.max(width, mark.width())
-    let aside = (if on_top { held.records[below].top_mark_x } else { held.records[below].bottom_mark_x }) ?? 0
-    let column = half_down(pair - mark.width()).saturating_add(aside).saturating_add(mark_move(.None, mark.base_x_adjust, named).to_i64()).saturating_sub(half_down(pair - width))
+    let column = paired_column(held.records[below], named, mark)
     for part in [record.top.clone(), record.bottom.clone()] {
         let .Some(accent) = held.part(part ?? "") else { continue }
         let wider = std.num.max(width, held.records[held.glyphs[accent].record].width())
@@ -125,6 +126,28 @@ priv fn composite_seat(held: SeniorGlyphs, place: u64, mark: SourceRecord, up: M
         _ => pixel,
     }
     .Some(LatinBase { glyph: list_place(place), x: edge.saturating_add(column.saturating_mul(pixel)).saturating_add(half_down(mark.width().saturating_mul(pixel))), y: row.saturating_mul(pixel) })
+}
+
+/// The column of a mark's left edge in a composite of a glyph and the mark, counted from the glyph's.
+priv fn paired_column(under: SourceRecord, named: str, mark: SourceRecord) -> i64 {
+    let canvas = std.num.max(under.width(), mark.width())
+    let aside = (if is_top_mark(mark) { under.top_mark_x } else { under.bottom_mark_x }) ?? 0
+    half_down(canvas - mark.width()).saturating_add(aside).saturating_add(mark_move(.None, mark.base_x_adjust, named).to_i64()).saturating_sub(half_down(canvas - under.width()))
+}
+
+/// A top mark's anchor and those of the top marks it sits on, whose ink stands centered on their origins.
+priv fn stacked_mark(held: SeniorGlyphs, at: u64) -> LatinMark {
+    let mark = held.records[held.glyphs[at].record]
+    let pixel = held.pixel
+    let bases: Vec<LatinBase> = []
+    for place in 0..held.glyphs.len() {
+        let under = held.records[held.glyphs[place].record]
+        if !is_top_mark(under) { continue }
+        let .Some(foot) = under.top_mark_y else { continue }
+        let edge = paired_column(under, held.glyphs[place].name, mark).saturating_mul(pixel).saturating_sub(half_down(under.width().saturating_mul(pixel)))
+        bases.push(LatinBase { glyph: list_place(place), x: edge.saturating_add(half_down(mark.width().saturating_mul(pixel))), y: foot.saturating_mul(pixel) })
+    }
+    LatinMark { glyph: list_place(at), y: (mark.y_offset ?? 0).saturating_mul(pixel), bases }
 }
 
 /// A combining mark's anchor and those of its bases. `up` holds the marks whose `base_y_adjust` a composite reads.
@@ -155,7 +178,7 @@ priv fn latin_mark(held: SeniorGlyphs, at: u64, up: Map<u64, u32>) -> LatinMark 
 
 /// What the Latin features of a font of these glyphs do, by the glyph files' kern rules.
 pub fn intended_latin(held: SeniorGlyphs, rules: [SourceKern]) -> ReadLatin {
-    let out = ReadLatin { kerns: [], top_marks: [], dotless: [], marks: [] }
+    let out = ReadLatin { kerns: [], top_marks: [], dotless: [], marks: [], stacks: [] }
     for rule in rules {
         let kern = LatinKern { left: [], right: [], value: rule.value.saturating_mul(held.pixel) }
         for at in 0..held.glyphs.len() {
@@ -170,6 +193,7 @@ pub fn intended_latin(held: SeniorGlyphs, rules: [SourceKern]) -> ReadLatin {
         let record = held.records[held.glyphs[at].record]
         if is_top_mark(record) { out.top_marks.push(held.glyphs[at].name.clone()) }
         if record.is_mark { out.marks.push(latin_mark(held, at, up)) }
+        if is_top_mark(record) { out.stacks.push(stacked_mark(held, at)) }
     }
     if !out.top_marks.is_empty() { for pair in [("i", "dotlessi"), ("j", "dotlessj"), ("iogonek", "iogonek.dotless")] { if held.find(pair.0).is_some() && held.find(pair.1).is_some() { out.dotless.push((pair.0.clone(), pair.1.clone())) } } }
     out
@@ -441,22 +465,23 @@ priv struct PartedMark {
     how: u8,
 }
 
-/// The lookups that `mark` registers attach every combining mark to every base that the glyph files give, at their anchors, and nothing else. Answers how many pairs that is.
-priv fn check_marks(mut ctx: ReadCtx, font: ReadFont, latin: ReadLatin, places: [u32]) -> u64 {
+/// The lookups that `mark` registers attach every combining mark to every base that the glyph files give, at their anchors, and nothing else, or those that `mkmk` registers to every mark, `kind` being the one kind of subtable they may hold. Answers how many pairs that is.
+priv fn check_marks(mut ctx: ReadCtx, font: ReadFont, tag: str, kind: OtfKind, marks: [LatinMark], places: [u32]) -> u64 {
+    let under = if tag == "mark" { "base" } else { "mark" }
     let want = Attachments.new()
-    for mark in latin.marks {
+    for mark in marks {
         if places[mark.glyph] == NO_GLYPH { continue }
         for base in mark.bases { if places[base.glyph] != NO_GLYPH { want.put(glyph_pair(places[mark.glyph], places[base.glyph]), Attachment { mark: (0, mark.y), base: (base.x, base.y), lookup: 0 }) } }
     }
     let have = Attachments.new()
-    let indices: Vec<u16> = if font.has_gpos { ReadIndices.of(font.gpos).get("mark").to_vec() } else { [] }
+    let indices: Vec<u16> = if font.has_gpos { ReadIndices.of(font.gpos).get(tag).to_vec() } else { [] }
     let gpos = font.gpos
     for turn in 0..indices.len() {
         let index = indices[turn].to_u64()
         if index >= gpos.lookups.len() { continue }
         for subtable in gpos.subtables_of(index) {
-            if subtable.kind != .MarkBasePos {
-                ctx.diverge("mark: GPOS lookup $index holds a ${subtable.kind_name()} subtable, where the glyph files give attachments of a mark to a base alone")
+            if subtable.kind != kind {
+                ctx.diverge("$tag: GPOS lookup $index holds a ${subtable.kind_name()} subtable, where the glyph files give attachments of a mark to a $under alone")
                 continue
             }
             let covered = gpos.glyphs_of(subtable.covered)
@@ -489,10 +514,10 @@ priv fn check_marks(mut ctx: ReadCtx, font: ReadFont, latin: ReadLatin, places: 
         let to = from
         while to < parted.len() && parted[to].pair >> 32 == lead.pair >> 32 && parted[to].how == lead.how { to += 1 }
         let name = ctx.name(((lead.pair >> 32) - 1).to_u32())
-        let others = "${to - from} base(s), such as ${ctx.name((lead.pair & 0xFFFF_FFFF).to_u32())}"
+        let others = "${to - from} $under(s), such as ${ctx.name((lead.pair & 0xFFFF_FFFF).to_u32())}"
         let one = have.places.get(lead.pair) ?? 0
         let two = want.places.get(lead.pair) ?? 0
-        let line = if lead.how == 0 { "mark: $name attaches to $others with ${anchors_text(have.held[one])}, where the glyph files attach it to none" } else if lead.how == 1 { "mark: $name attaches to $others with ${anchors_text(have.held[one])}, where the glyph files put ${anchors_text(want.held[two])}" } else { "mark: $name does not attach to $others, where the glyph files put ${anchors_text(want.held[two])}" }
+        let line = if lead.how == 0 { "$tag: $name attaches to $others with ${anchors_text(have.held[one])}, where the glyph files attach it to none" } else if lead.how == 1 { "$tag: $name attaches to $others with ${anchors_text(have.held[one])}, where the glyph files put ${anchors_text(want.held[two])}" } else { "$tag: $name does not attach to $others, where the glyph files put ${anchors_text(want.held[two])}" }
         ctx.diverge(line)
         from = to
     }
@@ -509,7 +534,12 @@ pub fn check_latin(mut ctx: ReadCtx, font: ReadFont, plan: ReadPlan, held: Senio
     pen.key("ccmp_letters")
     pen.count(check_ccmp(mut ctx, font, latin))
     pen.key("mark_attachments")
-    pen.count(check_marks(mut ctx, font, latin, places))
+    pen.count(check_marks(mut ctx, font, "mark", .MarkBasePos, latin.marks, places))
+    let stacks = check_marks(mut ctx, font, "mkmk", .MarkMarkPos, latin.stacks, places)
+    if stacks > 0 {
+        pen.key("mark_stacks")
+        pen.count(stacks)
+    }
     pen.end_map()
     checked.written("latin", mut pen)
 }

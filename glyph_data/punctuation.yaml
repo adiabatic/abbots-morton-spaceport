@@ -891,7 +891,10 @@ glyphs:
     advance_width: 0
     is_mark: true
     y_offset: 7
+    top_mark_y: 10
     bitmap: *GRAVE
+    base_x_adjust:
+      uni0307: -1
     base_y_adjust:
       U: -1
     mark_base_x_adjust:  # overrides for combining mark only
@@ -906,8 +909,13 @@ glyphs:
     advance_width: 0
     is_mark: true
     y_offset: 7
+    top_mark_y: 10
     bitmap: *ACUTE
     base_x_adjust:
+      uni0304: 1
+      uni0308: 1
+      uni030A: 1
+      uni030B: 1
       A: 1
       E: 1
       e: 1
@@ -940,8 +948,13 @@ glyphs:
     advance_width: 0
     is_mark: true
     y_offset: 6
+    top_mark_y: 9
     bitmap: *CIRCUMFLEX
     base_x_adjust:
+      uni0304: -1
+      uni0307: -1
+      uni0308: -1
+      uni030A: -1
       a: -1
       dotlessi: -1
       dotlessj: -1
@@ -961,6 +974,7 @@ glyphs:
     advance_width: 0
     is_mark: true
     y_offset: 7
+    top_mark_y: 10
     bitmap: *TILDE
     base_x_adjust:
       A: 1
@@ -981,24 +995,28 @@ glyphs:
     advance_width: 0
     is_mark: true
     y_offset: 7
+    top_mark_y: 9
     bitmap: *MACRON
 
   uni0307.prop:  # COMBINING DOT ABOVE
     advance_width: 0
     is_mark: true
     y_offset: 7
+    top_mark_y: 9
     bitmap: *DOTACCENT
 
   uni0308.prop:  # COMBINING DIAERESIS
     advance_width: 0
     is_mark: true
     y_offset: 7
+    top_mark_y: 9
     bitmap: *DIERESIS
 
   uni030A.prop:  # COMBINING RING ABOVE
     advance_width: 0
     is_mark: true
     y_offset: 7
+    top_mark_y: 11
     bitmap: *RING
     base_y_adjust:
       A: -1
@@ -1012,6 +1030,7 @@ glyphs:
     advance_width: 0
     is_mark: true
     y_offset: 7
+    top_mark_y: 10
     bitmap: *HUNGARUMLAUT
     base_x_adjust:
       C: 1

@@ -136,6 +136,8 @@ test "GDEF classes the marks and the bases of a side that a mark sits on" {
     assert classes_shown("$bases$below")? == "c:1 e:1 cedilla:3 " && classes_shown("$top$bases$below")? == "c:1 e:1 a:1 i:1 j:1 acute:3 cedilla:3 "
     // Nothing is classed with no mark or no anchored glyph, and a mark below classes no glyph anchored on top alone.
     assert classes_shown(bases)? == "" && classes_shown("  h: {bitmap: ['#']}\n$top$below")? == "" && classes_shown("  a: {bitmap: ['#'], top_mark_y: 6}\n$below")? == "cedilla:3 "
+    // A mark that holds another is enough for the top marks.
+    assert classes_shown("  h: {bitmap: ['#']}\n$top$below  dot: {bitmap: ['#'], is_mark: true, top_mark_y: 2}\n")? == "acute:3 dot:3 "
 }
 
 test "what the intent cannot state is refused by the glyph and its file" {

@@ -12,7 +12,7 @@
 // - `{"chain": "sub" or "pos", "before": [slot, …], "at": [[slot, lookup, …], …], "after": [slot, …]}`: a contextual rule that applies at each glyph of `at` the lookups named there, and that keeps later rules from applying when it names none. With `"by": slot` it substitutes the glyphs of `at` as a `sub` does
 // - `{"pos": [slot], "value": value}` and `{"pos": [slot, slot], "value": value}`, the value `[x placement, y placement, x advance, y advance]` of the glyph or of the first of the pair
 // - `{"cursive": slot, "entry": anchor or null, "exit": anchor or null}`
-// - `{"base": slot, "anchors": [[x, y, mark class], …]}`
+// - `{"base": slot, "anchors": [[x, y, mark class], …]}`, which attaches the marks of the classes to a letter, and `{"mark": slot, "anchors": …}`, which attaches them to a mark before them
 namespace ams_build
 
 /// The glyphs at one place of a statement.
@@ -57,6 +57,7 @@ pub enum FeaStatement {
     Position { glyphs: Vec<FeaSlot>, value: [i64; 4] },
     Cursive { glyphs: FeaSlot, entry: Option<(i64, i64)>, exit: Option<(i64, i64)> },
     MarkToBase { glyphs: FeaSlot, anchors: Vec<((i64, i64), str)> },
+    MarkToMark { glyphs: FeaSlot, anchors: Vec<((i64, i64), str)> },
 }
 
 /// The slot of some glyphs: the glyph itself where there is one.
@@ -126,6 +127,22 @@ priv fn pen_statements(mut pen: ams_sweep.JsonPen, statements: [FeaStatement]) {
 priv fn pen_named(mut pen: ams_sweep.JsonPen, key: str, name: str) {
     pen.key(key)
     pen.text(name)
+}
+
+/// Writes the attachment of mark classes to the glyphs that `key` names.
+priv fn pen_attachment(mut pen: ams_sweep.JsonPen, key: str, glyphs: FeaSlot, anchors: [((i64, i64), str)]) {
+    pen.key(key)
+    pen_slot(mut pen, glyphs)
+    pen.key("anchors")
+    pen.begin_list()
+    for anchor in anchors {
+        pen.begin_list()
+        pen.int(anchor.0.0)
+        pen.int(anchor.0.1)
+        pen.text(anchor.1)
+        pen.end_list()
+    }
+    pen.end_list()
 }
 
 priv fn pen_statement(mut pen: ams_sweep.JsonPen, statement: FeaStatement) {
@@ -202,20 +219,8 @@ priv fn pen_statement(mut pen: ams_sweep.JsonPen, statement: FeaStatement) {
             pen.key("exit")
             pen_anchor(mut pen, exit)
         },
-        .MarkToBase { glyphs, anchors } => {
-            pen.key("base")
-            pen_slot(mut pen, glyphs)
-            pen.key("anchors")
-            pen.begin_list()
-            for anchor in anchors {
-                pen.begin_list()
-                pen.int(anchor.0.0)
-                pen.int(anchor.0.1)
-                pen.text(anchor.1)
-                pen.end_list()
-            }
-            pen.end_list()
-        },
+        .MarkToBase { glyphs, anchors } => pen_attachment(mut pen, "base", glyphs, anchors),
+        .MarkToMark { glyphs, anchors } => pen_attachment(mut pen, "mark", glyphs, anchors),
     }
     pen.end_map()
 }
@@ -290,7 +295,7 @@ priv fn fea_inputs_of(doc: ams_kernel.Json, node: u32, what: str) -> Vec<FeaInpu
 }
 
 /// The field that tells each kind of statement, and the others it has.
-priv const FEA_FORMS: [(str, [str; 3]); 11] = [
+priv const FEA_FORMS: [(str, [str; 3]); 12] = [
     ("class", ["glyphs", "", ""]),
     ("mark_class", ["glyphs", "anchor", ""]),
     ("feature", ["statements", "", ""]),
@@ -302,6 +307,7 @@ priv const FEA_FORMS: [(str, [str; 3]); 11] = [
     ("pos", ["value", "", ""]),
     ("cursive", ["entry", "exit", ""]),
     ("base", ["anchors", "", ""]),
+    ("mark", ["anchors", "", ""]),
 ]
 
 /// Which of [`FEA_FORMS`] an object is, whose fields it checks.
@@ -387,7 +393,8 @@ priv fn fea_statement_of(doc: ams_kernel.Json, node: u32, what: str) -> FeaState
                 let y = request_integer(doc, doc.item(item, 1), told)?
                 anchors.push(((x, y), request_text(doc, doc.item(item, 2), told)?))
             }
-            .MarkToBase { glyphs: fea_slot_of(doc, first, own)?, anchors }
+            let glyphs = fea_slot_of(doc, first, own)?
+            if key == "mark" { .MarkToMark { glyphs, anchors } } else { .MarkToBase { glyphs, anchors } }
         },
     }
 }

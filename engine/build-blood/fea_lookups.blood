@@ -11,6 +11,7 @@ pub const FEA_SINGLE_POS: u16 = 0x101
 pub const FEA_PAIR_POS: u16 = 0x102
 pub const FEA_CURSIVE: u16 = 0x103
 pub const FEA_MARK_TO_BASE: u16 = 0x104
+pub const FEA_MARK_TO_MARK: u16 = 0x106
 pub const FEA_CHAIN_POS: u16 = 0x108
 
 /// The bit of a GSUB lookup's id. A GPOS lookup's id is its index, so that ids sort GPOS first.

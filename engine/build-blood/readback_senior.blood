@@ -151,13 +151,15 @@ pub fn SeniorGlyphs.seat_base(s: SeniorGlyphs, record: u32, on_top: bool) -> Opt
     .Some(below)
 }
 
-/// The GDEF classes: the anchored glyphs of each side a mark sits on, the bottom side's first, and then the marks.
+/// The GDEF classes: the anchored glyphs of each side a mark sits on, the bottom side's first, and then the marks. Where no glyph is anchored, the top marks alone, and those only when one of them has a place for another.
 priv fn SeniorGlyphs.classes(s: SeniorGlyphs) -> Vec<(str, u16)> {
     let below_marked = false
     let top_marked = false
+    let stacked = false
     for glyph in s.glyphs {
         let record = s.records[glyph.record]
         if record.is_mark { if (record.y_offset ?? 0) >= 0 { top_marked = true } else { below_marked = true } }
+        if record.is_mark && (record.y_offset ?? 0) >= 0 && record.top_mark_y.is_some() { stacked = true }
     }
     let out: Vec<(str, u16)> = []
     let anchored = false
@@ -178,8 +180,8 @@ priv fn SeniorGlyphs.classes(s: SeniorGlyphs) -> Vec<(str, u16)> {
             out.push((s.glyphs[at].name.clone(), 1))
         }
     }
-    if !anchored { return out }
-    for glyph in s.glyphs { if s.records[glyph.record].is_mark { out.push((glyph.name.clone(), 3)) } }
+    if !anchored && !stacked { return out }
+    for glyph in s.glyphs { if s.records[glyph.record].is_mark && (anchored || (s.records[glyph.record].y_offset ?? 0) >= 0) { out.push((glyph.name.clone(), 3)) } }
     out
 }
 

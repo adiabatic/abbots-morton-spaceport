@@ -442,6 +442,36 @@ class TestTheFullFont:
             f"the glyph-facts sidecar does not cover the font: no facts for 1 rune glyph(s) of the font, {[glyphs[0]]}; facts for 1 glyph(s) the font lacks, ['qsGone']"
         )
 
+    def test_an_accent_that_sits_elsewhere_on_another_is_told(self, full, tmp_path):
+        """Read-back holds each place of one accent on another to what the glyph files give, and tells a font that has one elsewhere or none at all."""
+        from fontTools.ttLib import TTFont
+
+        def told(change) -> list[str]:
+            font = TTFont(str(full.font))
+            change(font["GPOS"].table)
+            font.save(tmp_path / "changed.otf")
+            answer = _read_back(tmp_path / "changed.otf", full.emission, intent_sources=full.sources)
+            return [line for line in answer.report["divergences"] if line.startswith("mkmk: ")]
+
+        def raise_one(gpos):
+            (stacked,) = [lookup.SubTable[0] for lookup in gpos.LookupList.Lookup if lookup.LookupType == 6]
+            place = stacked.Mark2Coverage.glyphs.index("uni0307")
+            stacked.Mark2Array.Mark2Record[place].Mark2Anchor[0].YCoordinate += 50
+
+        def drop(gpos):
+            for record in gpos.FeatureList.FeatureRecord:
+                if record.FeatureTag == "mkmk":
+                    record.Feature.LookupListIndex, record.Feature.LookupCount = [], 0
+
+        assert not told(lambda gpos: None)
+        (line,) = told(raise_one)
+        assert (
+            "attaches to 1 mark(s), such as uni0307 with its anchor" in line
+            and "where the glyph files put" in line
+        )
+        lines = told(drop)
+        assert len(lines) == 9 and all("does not attach to 9 mark(s)" in line for line in lines)
+
     def test_the_namer_dot_keeps_its_height_after_a_latin_letter_or_digit(self, full):
         """At a word start a `·` before a Short letter is lowered; after a Latin letter or digit it is a mid-word middot and keeps its height, as in the shipped font. A ZWNJ after the dot still keeps it from lowering."""
         shaper = Shaper(full.font)

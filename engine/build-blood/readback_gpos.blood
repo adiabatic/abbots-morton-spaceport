@@ -2,7 +2,7 @@
 namespace ams_build
 
 /// The GPOS features that no rune plans and the full font carries from `glyph_data/`.
-priv const FOREIGN_GPOS_FEATURES: [str; 2] = ["kern", "mark"]
+priv const FOREIGN_GPOS_FEATURES: [str; 3] = ["kern", "mark", "mkmk"]
 
 /// The namer dot pair of a plan that has no namer dot stage.
 priv const NAMER_DOT_GLYPHS: [str; 2] = ["periodcentered", "periodcentered.lowered"]

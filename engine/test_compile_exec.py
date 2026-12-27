@@ -381,7 +381,7 @@ class TestTheFullFont:
         }
 
     def test_the_latin_features_come_ahead_of_the_rune_features(self, full):
-        """`ccmp`, `kern` and `mark` come from glyph_data/, compiled ahead of the rune feature code, so their lookups take the first places in each lookup list."""
+        """`ccmp`, `kern`, `mark` and `mkmk` come from glyph_data/, compiled ahead of the rune feature code, so their lookups take the first places in each lookup list."""
         font = _open(full.regular)
         features = {
             tag: {
@@ -391,7 +391,7 @@ class TestTheFullFont:
             for tag in ("GSUB", "GPOS")
         }
         assert set(features["GSUB"]) == {"calt", "ccmp"}
-        assert set(features["GPOS"]) == {"kern", "mark"}
+        assert set(features["GPOS"]) == {"kern", "mark", "mkmk"}
         assert max(features["GSUB"]["ccmp"]) < min(features["GSUB"]["calt"])
 
     def test_the_senior_tightening_is_the_mini_fonts(self, full):

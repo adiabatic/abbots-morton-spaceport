@@ -108,3 +108,9 @@ test "a mark on an accented letter sits as on its base, or a blank row past the 
     ] { std.test.assert_eq_str(line, if said.contains(line) { line } else { said }, line) }
     assert !said.contains("oboth")
 }
+
+test "a top mark sits on a mark that has a place for it, in the column where a composite of the two would have it" {
+    let font = "glyphs:\n  dot: {is_mark: true, bitmap: ['#'], y_offset: 7, top_mark_y: 9, advance_width: 0}\n  grave: {is_mark: true, bitmap: ['# ', ' #'], y_offset: 7, advance_width: 0, base_x_adjust: {dot: -1}}\n  low: {is_mark: true, bitmap: ['#'], y_offset: -1, top_mark_y: 9, advance_width: 0}\n"
+    assert latin_part(font, "mkmk")? == (["mkmk"], r#"{"feature":"mkmk","statements":[{"mark_class":"@mkmk_dot","glyphs":"dot","anchor":[0,350]},{"mark_class":"@mkmk_grave","glyphs":"grave","anchor":[0,350]},{"lookup":"mark_on_mark","statements":[{"mark":"dot","anchors":[[0,450,"@mkmk_dot"],[-25,450,"@mkmk_grave"]]}]}]}"#)
+    assert latin_said(font.replace("top_mark_y: 9, ", "")) == NO_CODE
+}

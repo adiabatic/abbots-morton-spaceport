@@ -221,3 +221,18 @@ def test_the_foot_of_a_grave_or_an_acute_stands_over_a_thin_letters_stem(path, t
     stem = max(y for y in rows if y < foot)
     assert foot - stem == 2 * PIXEL
     assert columns(inked, foot) == columns(inked, stem)
+
+
+@pytest.mark.parametrize("path", PROPORTIONAL_FONTS, ids=lambda path: path.stem)
+@pytest.mark.parametrize("letter", ["\u012f", "i"])
+@pytest.mark.parametrize("lower", TOP_MARKS)
+def test_an_accent_sits_on_the_accent_before_it(path, letter, lower):
+    """Lithuanian keeps the dot of an i or į under an accent by writing a dot above before the accent. A pair that a letter of the font spells has no lower mark, and is left out."""
+    for upper in TOP_MARKS:
+        glyphs = placed(path, f"{letter}{lower}{upper}")
+        if len(glyphs) < 3:
+            continue
+        (_, under), (_, over) = glyphs[-2:]
+        assert min(y for _, y in over) - max(y for _, y in under) == 2 * PIXEL, (lower, upper)
+        assert min(over)[0] <= max(under)[0] and min(under)[0] <= max(over)[0], (lower, upper)
+        assert not [x for x, y in over if x % PIXEL and (x - PIXEL // 2, y) not in over], (lower, upper)

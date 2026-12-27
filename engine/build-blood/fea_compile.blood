@@ -140,7 +140,8 @@ priv fn FeaCompile.statement(mut c: FeaCompile, statement: FeaStatement) fails {
         .Chain(rule) => c.chain(rule)?,
         .Position { glyphs, value } => if glyphs.len() == 1 { c.single_pos(glyphs[0], value)? } else { c.pair_pos(glyphs, value)? },
         .Cursive { glyphs, entry, exit } => c.cursive(glyphs, entry, exit)?,
-        .MarkToBase { glyphs, anchors } => c.mark_attach(glyphs, anchors)?,
+        .MarkToBase { glyphs, anchors } => c.mark_attach(FEA_MARK_TO_BASE, glyphs, anchors)?,
+        .MarkToMark { glyphs, anchors } => c.mark_attach(FEA_MARK_TO_MARK, glyphs, anchors)?,
         .Feature { .. } | .Lookup { .. } => {},
     }
 }
@@ -410,9 +411,10 @@ priv fn FeaCompile.put_marks(mut c: FeaCompile, name: str) -> u16 fails { BuildE
     ot_short(number)
 }
 
-priv fn FeaCompile.mark_attach(mut c: FeaCompile, slot: FeaSlot, anchors: [((i64, i64), str)]) fails { BuildError } {
+/// Attaches the marks of some classes to letters or to other marks, as the lookup type `kind` says.
+priv fn FeaCompile.mark_attach(mut c: FeaCompile, kind: u16, slot: FeaSlot, anchors: [((i64, i64), str)]) fails { BuildError } {
     let glyphs = c.glyphs(slot)?
-    c.open(FEA_MARK_TO_BASE)?
+    c.open(kind)?
     for place in anchors {
         let anchor = c.anchor(.Some(place.0))?
         let class = c.put_marks(place.1)?

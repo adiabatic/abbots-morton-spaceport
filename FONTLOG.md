@@ -20,6 +20,7 @@ Much of what goes in a FONTLOG file — other than the changelog — is in the R
 - In Senior and Junior, į loses its dot under another accent, as i and j do.
 - In Senior and Junior, an accented letter takes another accent in its proper place: ą́, ė̃, ū́ and the rest. K and k take accents above too.
 - In Senior and Junior, the grave on ì, į̀, j̀ and l̀ starts left of the stem, so its foot stands over the stem, as the acute’s does on í; ì’s stem is a pixel farther from the letter before it. The acute on j and the tilde on i and j are centered on the stem too.
+- In Senior and Junior, two accents above a letter stack, as in Lithuanian i̇́ and į̇́, which keep their dot.
 
 ### 18.000
 

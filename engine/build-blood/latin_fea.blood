@@ -5,6 +5,7 @@
 // - `kern` is written when the font has a Latin kern rule. Each rule in order writes a lookup `kern_<rule>` that kerns its left glyphs before its right glyphs by `value` pixels, each side a class of glyph names in code point order. The left glyphs are those `left_family` names (every glyph whose name is a listed name or starts with one and a `.`), else those `left_stance` names the same way, else the glyphs `left` lists, else every glyph whose record does not carry the rule's name in its `kerning` list; less those `except_left` names by prefix. The right glyphs are those whose name ends in `.` and `right_group`, else those `right_family` names, else those `right_stance` names, else the glyphs `right` lists; less those `except_right` names, unless the rule has a `right_group`. A rule with no glyph on a side writes no lookup. Refused are a rule that names no right side, a value that does not fit 16 bits in font units, and a name that reaches nothing, but a name of an exception that starts with `qs`: which Quikscript glyphs a font holds depends on the font and on the alphabet it is built from.
 // - `ccmp` is written when the font has a top combining mark (`is_mark` with a `y_offset` that is not negative) and a dotted letter with its dotless form (`LATIN_DOTTED`). It substitutes the dotless form before a top mark.
 // - `mark` is written when the font has a combining mark and a base glyph with an anchor. A mark's anchor is at x = 0, since its ink is centered on the origin, and at the bottom of its bitmap for a top mark or the top of it for a bottom mark. A base's anchor is at half its advance (its `advance_width`, or its bitmap's width and two pixels), moved by `top_mark_x` or `bottom_mark_x` pixels, at `top_mark_y` or `bottom_mark_y` pixels. A mark with adjustments (`base_x_adjust` and `base_y_adjust`, each overridden base by base by `mark_base_x_adjust` and `mark_base_y_adjust`) has a class and a lookup of its own, in which each base's anchor is moved by the mark's adjustment for it, truncated toward zero to a whole unit; the others share `@mark_top` and `@mark_bottom`. A composite with one accent needs no anchor of its own: a mark sits over or under its base where a composite of the base and that mark alone would draw it (by `base_x_adjust` and `base_y_adjust`, so on whole pixels), or, on a side where the composite has an accent, a blank row past that accent. A mark for which that comes to another anchor than for the marks it would share a class with has a class of its own too.
+// - `mkmk` is written when a top mark has a `top_mark_y`, so that a second top mark sits on it and not on the letter under it. The second is placed over the first as a composite of the two would draw it, `base_x_adjust` naming the first, with its foot at that `top_mark_y`.
 namespace ams_build
 
 /// Whether a glyph is `prefix` or a suffixed form of it (`a.alt` of `a`).
@@ -212,13 +213,9 @@ fn latin_seat(glyphs: Map<str, GlyphDef>, record: u64, mark: u64, pixel: i64) ->
         let past = rows.len().to_i64() - blank + 1
         y += if on_top { past } else { -past }
     } else { y += latin_whole(records[mark].base_y_adjust, base_name) }
-    // The mark's left edge and the base's in a composite of the two, and then the base's in this one.
-    let own = latin_columns(records[base])
-    let wide = latin_columns(records[mark])
-    let canvas = std.num.max(own, wide)
-    let aside = (if on_top { records[base].top_mark_x } else { records[base].bottom_mark_x }) ?? 0
-    let left = latin_half(canvas - wide) + aside + latin_whole(records[mark].base_x_adjust, base_name) - latin_half(canvas - own)
-    let held = own
+    // The mark's left edge from the base's, and then from this composite's.
+    let left = latin_column(records[base], base_name, records[mark], on_top)
+    let held = latin_columns(records[base])
     for i in 0..2 {
         let .Some(name) = accents[i].clone() else { continue }
         let .Some(accent) = glyphs.index_of_str_opt(name) else { return .None }
@@ -227,7 +224,17 @@ fn latin_seat(glyphs: Map<str, GlyphDef>, record: u64, mark: u64, pixel: i64) ->
         held = wider
     }
     let bearing = if records[record].advance_width is .Some(width) { latin_half((width - held) * pixel) } else { pixel }
-    .Some(LatinAnchor { record, x: bearing + left * pixel + latin_half(wide * pixel), y: y * pixel })
+    .Some(LatinAnchor { record, x: bearing + left * pixel + latin_half(latin_columns(records[mark]) * pixel), y: y * pixel })
+}
+
+/// How many pixels right of a base's left edge a composite of the base and a mark has the mark's.
+@overflow(wrap)
+fn latin_column(base: GlyphDef, base_name: str, mark: GlyphDef, on_top: bool) -> i64 {
+    let own = latin_columns(base)
+    let wide = latin_columns(mark)
+    let canvas = std.num.max(own, wide)
+    let aside = (if on_top { base.top_mark_x } else { base.bottom_mark_x }) ?? 0
+    latin_half(canvas - wide) + aside + latin_whole(mark.base_x_adjust, base_name) - latin_half(canvas - own)
 }
 
 /// How many pixels up a composite's accent moves over a base: what the last combining mark that has the accent's bitmap and a `base_y_adjust` gives.
@@ -361,6 +368,32 @@ pub fn latin_mark_fea(glyphs: Map<str, GlyphDef>, pixel: i64) -> Option<FeaState
     .Some(.Feature { tag: "mark", statements: out })
 }
 
+/// The `mkmk` feature, none when no top mark holds another. Each mark has a class of its own here, since each sits at another place on another.
+@overflow(wrap)
+pub fn latin_mkmk_fea(glyphs: Map<str, GlyphDef>, pixel: i64) -> Option<FeaStatement> {
+    let names = glyphs.keys_view()
+    let records = glyphs.values_view()
+    let tops: Vec<(str, u64)> = []
+    for i in 0..names.len() { if records[i].is_mark && (records[i].y_offset ?? 0) >= 0 { tops.push((names[i].clone(), i)) } }
+    tops.sort()
+    let out: Vec<FeaStatement> = []
+    for (name, mark) in tops { out.push(latin_class_mark(name, LatinAnchor { record: mark, x: 0, y: (records[mark].y_offset ?? 0) * pixel }, "mkmk_$name")) }
+    let rules: Vec<FeaStatement> = []
+    for (name, under) in tops {
+        let .Some(y) = records[under].top_mark_y else { continue }
+        let anchors: Vec<((i64, i64), str)> = []
+        for (upper, mark) in tops {
+            // A combining mark's ink is centered on the origin.
+            let x = latin_column(records[under], name, records[mark], true) * pixel - latin_half(latin_columns(records[under]) * pixel) + latin_half(latin_columns(records[mark]) * pixel)
+            anchors.push(((x, y * pixel), "@mkmk_$upper"))
+        }
+        rules.push(.MarkToMark { glyphs: .Glyph(name.clone()), anchors })
+    }
+    if rules.is_empty() { return .None }
+    out.push(fea_lookup("mark_on_mark", rules))
+    .Some(.Feature { tag: "mkmk", statements: out })
+}
+
 /// The Latin features of a font, `kern` when it has a Latin kern rule, then `ccmp`, then `mark`, and nothing when the records give none.
 pub fn latin_fea(glyphs: Map<str, GlyphDef>, kerning: Map<str, KernRule>, pixel: i64) -> Vec<FeaStatement> fails { BuildError } {
     let names = glyphs.keys_view()
@@ -374,5 +407,6 @@ pub fn latin_fea(glyphs: Map<str, GlyphDef>, kerning: Map<str, KernRule>, pixel:
     if kerning.len() > 0 { out.push(latin_kern_fea(kerning, glyphs, pixel)?) }
     if latin_ccmp_fea(glyphs) is .Some(feature) { out.push(feature) }
     if latin_mark_fea(glyphs, pixel) is .Some(feature) { out.push(feature) }
+    if latin_mkmk_fea(glyphs, pixel) is .Some(feature) { out.push(feature) }
     out
 }
