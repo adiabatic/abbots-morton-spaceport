@@ -384,8 +384,8 @@ def test_a_shallower_walk_or_sweep_over_unchanged_runes_keeps_a_deeper_record(be
     assert (
         "green at maximum length 5 — deep-replay-green.json keeps maximum length 6" in capsys.readouterr().out
     )
-    assert deep_sweep.refresh_deep_replay(5, dict(RUNES), "structure-1") == 6
-    assert deep_sweep.refresh_deep_replay(5, {**RUNES, "qsIt": "i2"}, "structure-1") == 5
+    assert deep_sweep.refresh_deep_replay(5, 5, dict(RUNES), "structure-1") == ac.ReplayDepths(6)
+    assert deep_sweep.refresh_deep_replay(5, 5, {**RUNES, "qsIt": "i2"}, "structure-1") == ac.ReplayDepths(5)
     ac.record_deep_replay_green(dict(RUNES), 6, "structure-1", path=path)
     STRUCTURE["stamp"] = "structure-2"
     assert deep_replay.main(["--all", "--threads", "1"]) == 0
@@ -519,8 +519,11 @@ FEW = 7
 COMBINED = ("default", "ss03+ss04")
 
 
-def _stub_combined_walk(monkeypatch, calls: list, taken: dict[str, int]) -> None:
-    """Walk `COMBINED` alone, `ss03+ss04` over the texts that hold a letter of its one group, and stub `kernel_exec.replay_strings` as `_stub_walk` does: `calls` gets each unit's combination and last symbol, and `taken` says how many texts a combination walked whole takes."""
+def _stub_combined_walk(
+    monkeypatch, calls: list, taken: dict[str, int], narrowed: list | None = None
+) -> None:
+    """Walk `COMBINED` alone, `ss03+ss04` over the texts that hold a letter of its one group, and stub `kernel_exec.replay_strings` as `_stub_walk` does: `calls` gets each unit's combination and last symbol, `narrowed` each unit's combination and the families it is narrowed to, and `taken` says how many texts a combination walked whole takes."""
+    narrowed = [] if narrowed is None else narrowed
     monkeypatch.setattr(deep_replay, "targeted_configs", lambda spec: COMBINED)
     monkeypatch.setattr(conform, "combined_groups", lambda spec, config: ["few"] if "+" in config else [])
     monkeypatch.setattr(conform, "trigger_letters", lambda spec, runes: runes)
@@ -530,9 +533,10 @@ def _stub_combined_walk(monkeypatch, calls: list, taken: dict[str, int]) -> None
         lambda alphabet, groups, length: int(length == 5) * FEW if groups else len(alphabet) ** length,
     )
 
-    def replay(spec, out_dir, configs, *, max_length, last, **_):
+    def replay(spec, out_dir, configs, *, max_length, last, families, **_):
         (config,) = configs
         calls.append((config, last))
+        narrowed.append((config, families))
         if last is None:
             texts, skipped = taken[config], every_text(max_length) - taken[config]
         else:
@@ -605,8 +609,86 @@ def test_a_green_deep_sweep_refreshes_the_replays_record(tmp_path, monkeypatch):
     monkeypatch.setattr(
         cycle_paths, "DEEP_REPLAY_GREEN", tmp_path / "engine" / "out" / "deep-replay-green.json"
     )
-    deep_sweep.refresh_deep_replay(6, dict(RUNES), "structure-1")
+    deep_sweep.refresh_deep_replay(6, 6, dict(RUNES), "structure-1")
     record = ac.read_green_record(tmp_path / "engine" / "out" / "deep-replay-green.json")
     assert record is not None and record["files"] == RUNES and record["max_length"] == 6
     assert record["structure"] == "structure-1"
     assert "imports" not in record
+
+
+def test_a_bare_walk_past_a_deep_sweeps_record_takes_only_the_combinations_the_sweep_left_shallower(
+    bench, monkeypatch, capsys
+):
+    """A green length-6 deep sweep takes the combinations only to `conform.COMBINED_MAX_LENGTH`, so its refresh holds the settlement configurations at 6 and the other combinations at 5. A bare walk at 6 then takes only those combinations, over every text, and the record holds every walk at 6. A red one withdraws the claim for the combinations it walked and keeps the settlement configurations' claims."""
+    calls: list = []
+    _stub_combined_walk(monkeypatch, calls, {"ss03+ss04": FEW})
+    path = bench / "engine" / "out" / "deep-replay-green.json"
+    refreshed = deep_sweep.refresh_deep_replay(6, conform.COMBINED_MAX_LENGTH, dict(RUNES), "structure-1")
+    assert refreshed == ac.ReplayDepths(5, dict.fromkeys(conform.SETTLEMENT_CONFIGS, 6))
+    record = ac.read_green_record(path)
+    assert record is not None and record["max_length"] == 5
+    assert record["walk_max_lengths"] == dict.fromkeys(sorted(conform.SETTLEMENT_CONFIGS), 6)
+    assert deep_replay.main(["--status"]) == 0
+    status, note = ac.deep_replay_status(bench, 6)
+    assert status == "due" and "shorter than 6 in every combination but default, ss03" in note
+    assert note.endswith("run `make replay-deep ARGS='--max-length 6'`")
+
+    def disagree(*args, **kw):
+        raise deep_replay.kernel_exec.ReplayDisagreement("replay disagreement at position 1 of qsTea qsIt")
+
+    monkeypatch.setattr(deep_replay.kernel_exec, "replay_strings", disagree)
+    assert deep_replay.main(["--max-length", "6", "--threads", "1"]) == 1
+    record = ac.read_green_record(path)
+    assert record is not None and record["files"] == RUNES
+    assert ac.ReplayDepths.of_record(record).of("default") == 6
+    assert ac.ReplayDepths.of_record(record).of("ss03+ss04") is None
+    assert ac.deep_replay_status(bench)[0] == "due"
+
+    _stub_combined_walk(monkeypatch, calls, {"ss03+ss04": FEW})
+    capsys.readouterr()
+    assert deep_replay.main(["--max-length", "6", "--threads", "1"]) == 0
+    assert calls == [("ss03+ss04", None)]
+    out = capsys.readouterr().out
+    assert "so raising ss03+ss04 to 6 walks every text of those" in out
+    assert "over every text of ss03+ss04, in 1 units" in out
+    assert "green at maximum length 6 — recorded in deep-replay-green.json" in out
+    record = ac.read_green_record(path)
+    assert record is not None and record["max_length"] == 6 and "walk_max_lengths" not in record
+    assert deep_replay.main(["--status", "--max-length", "6"]) == 0
+    assert ac.deep_replay_status(bench, 6) == ("current", "maximum length 6")
+
+
+def test_a_bare_walk_with_a_rune_moved_takes_the_shallower_combinations_whole_and_the_rest_over_the_moved_families(
+    bench, monkeypatch, capsys
+):
+    """With a rune moved since a deep sweep's refresh, a bare walk at 6 takes the combinations the record holds at 5 over every text and the settlement configurations over the moved runes' families, and records every walk at 6 with the new digest."""
+    calls: list = []
+    narrowed: list = []
+    _stub_combined_walk(monkeypatch, calls, {"ss03+ss04": FEW}, narrowed)
+    path = bench / "engine" / "out" / "deep-replay-green.json"
+    deep_sweep.refresh_deep_replay(6, conform.COMBINED_MAX_LENGTH, dict(RUNES), "structure-1")
+    moved = {**RUNES, "qsPea": "p2"}
+    monkeypatch.setattr(deep_replay.fingerprint, "rune_digests", lambda root: dict(moved))
+    assert deep_replay.main(["--max-length", "6", "--threads", "1"]) == 0
+    assert {(config, None if families is None else tuple(families)) for config, families in narrowed} == {
+        ("default", ("qsPea",)),
+        ("ss03+ss04", None),
+    }
+    assert calls[-1] == ("ss03+ss04", None) and len(calls) == len(ALPHABET) + 1
+    assert "over every text of ss03+ss04 and 1 families (qsPea) in the others" in capsys.readouterr().out
+    record = ac.read_green_record(path)
+    assert record is not None and record["files"] == moved
+    assert ac.ReplayDepths.of_record(record) == ac.ReplayDepths(6)
+
+
+def test_a_record_holds_each_walk_at_the_least_depth_over_its_runes():
+    """`ReplayDepths` reads a record without per-walk depths as every walk at its one maximum length, names the walks a record holds at another depth, and says which walks fall short of a depth."""
+    old = ac.ReplayDepths.of_record({"max_length": 6})
+    assert old.of("ss03+ss04") == 6 and old.reaches(6) and old.describe() == "maximum length 6"
+    mixed = ac.ReplayDepths(5, {"default": 6, "ss03": 6, "ss03+ss04": None})
+    assert mixed.short_of(["default", "ss03+ss04", "ss04+ss05"], 6) == ["ss03+ss04", "ss04+ss05"]
+    assert not mixed.reaches(5) and mixed.claims()
+    assert mixed.describe() == "maximum length 5; none in ss03+ss04; 6 in default, ss03"
+    assert mixed.shortfall(6) == "every combination but default, ss03"
+    assert ac.ReplayDepths(6, {"ss03+ss04": 5}).shortfall(6) == "ss03+ss04"
+    assert not ac.ReplayDepths(None, {"ss03": None}).claims()

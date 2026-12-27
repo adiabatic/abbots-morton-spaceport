@@ -16,7 +16,7 @@ While the units run, the driver prints a progress report every 20 minutes (`REPO
 
 The total is a `[progress] <k>/<n> texts` counter line in `console`'s protocol, and the rest of the report rides on the same line: `console.parse_line` reads the counter's two bare counts and takes everything after them as the unit, which the artifact cycle's console reprints verbatim after the counts, which it formats with `console.fmt_count`. The two counts stay bare because the parser reads only digits there; every other count and duration in the report goes through `fmt_count` and `fmt_duration`. Each configuration gets a `deep sweep[<config>]: ` line after it, which sums its units and counts the ones running and finished. It is not a protocol line, so the cycle's console logs it without surfacing it, as it does the per-configuration peak lines at the end, while `tail -f` shows every line. Making them counter lines too would not show them: the console keeps only the latest counter of a burst and surfaces it a heartbeat later.
 
-A green run also refreshes gate:conform's green record, when the per-edit sweep's key did not change during the run, because a sweep at depth N covers every text the per-edit sweep at depth 4 shapes: it shapes each one in every configuration, or, in a configuration that skips it, in `default`, where the configuration shapes and settles it as `default` does. The next cycle can then skip the per-edit sweep. At or past the deep replay's maximum length it also refreshes the deep replay's record (`engine.tools.deep_replay`), because it settles every text it shapes against the table in the font, and every text it skips settles as it does in `default`, where it is settled (`refresh_deep_replay`). Both refreshes rest on the plan-time check, so neither runs unless the check passed in every configuration. That record holds the rune digests, read before `record_key` checks that the tables on disk were built from the sources on disk, and the deep replay's structure stamp (`artifact_cycle.deep_replay_structure_stamp`), read after that check and before `main` makes it again, so the stamp is read between two checks that each found the tables on disk built from the sources on disk, and the refresh is skipped when a rune changed while the sweep ran. The checks show that match at two moments, not throughout, and after the second the sweep loads the spec, builds the programs from the sources on disk, and reads the tables and the font, so a source change that lands after the runes are read can leave the record naming other sources than the build the sweep read. That gap errs toward due while the sources and tables on disk differ from what the record names, since the deep replay's status compares the record with them and reports what moved. It errs toward current when they return to what the record names before the next status, as when the change is undone and the tables rebuilt: the status can then read current for tables no walk or sweep at that depth checked under the sources the record names. `artifact_cycle.record_deep_replay_green` decides the maximum length the refreshed record holds, and the refresh line names it when it differs from the sweep's.
+A green run also refreshes gate:conform's green record, when the per-edit sweep's key did not change during the run, because a sweep at depth N covers every text the per-edit sweep at depth 4 shapes: it shapes each one in every configuration, or, in a configuration that skips it, in `default`, where the configuration shapes and settles it as `default` does. The next cycle can then skip the per-edit sweep. At or past the deep replay's maximum length it also refreshes the deep replay's record (`engine.tools.deep_replay`), because it settles every text it shapes against the table in the font, and every text it skips settles as it does in `default`, where it is settled (`refresh_deep_replay`). Both refreshes rest on the plan-time check, so neither runs unless the check passed in every configuration. That record holds the rune digests, read before `record_key` checks that the tables on disk were built from the sources on disk, and the deep replay's structure stamp (`artifact_cycle.deep_replay_structure_stamp`), read after that check and before `main` makes it again, so the stamp is read between two checks that each found the tables on disk built from the sources on disk, and the refresh is skipped when a rune changed while the sweep ran. The checks show that match at two moments, not throughout, and after the second the sweep loads the spec, builds the programs from the sources on disk, and reads the tables and the font, so a source change that lands after the runes are read can leave the record naming other sources than the build the sweep read. That gap errs toward due while the sources and tables on disk differ from what the record names, since the deep replay's status compares the record with them and reports what moved. It errs toward current when they return to what the record names before the next status, as when the change is undone and the tables rebuilt: the status can then read current for tables no walk or sweep at that depth checked under the sources the record names. The refresh holds the settlement configurations' walks at the sweep's depth and every other combination's at the depth the sweep took the combinations to (`refresh_deep_replay`), `artifact_cycle.record_deep_replay_green` decides the depths the refreshed record holds, and the refresh line names them when they differ from the sweep's.
 
 `--targeted` runs the same per-text checks over the texts the `settle:bk1-la4` rules give instead of over every text up to a maximum length. Such a rule reads one glyph before its input and four after it (`targeted_rule`), so it can match only a run of at least six glyphs, and no text at the sweep's default maximum length reaches one. For each such rule of the table `every-set` the mode shapes its certificate, the token stream the kernel built to make it fire (`table.DecisionTable.certificates`, which otherwise only the witness stage settles), and every text whose six positions take a family from its backtrack class, its input and its four lookahead classes, alone and after each alphabet symbol, so the backtrack letter's own left varies too. The driver reads the rules and certificates from the table's head, spells the texts, deduplicates each configuration's and cuts them into units of at least TARGETED_UNIT_TEXTS texts (`engine/sweep-blood/sweep_targeted.blood`), and runs each as it runs a settlement unit: one `ams-sweep sweep-font` process over the unit's texts, handed to it on its standard input in sweep order, its walk's horizon the unit's longest text. The walk keeps and releases its memos as a settlement unit's does, so DEEP_SWEEP_MEMO_WINDOWS bounds a unit, and the run reports per configuration how many of these rules' certificates it shaped. It is targeted, not exhaustive: it misses a fault that appears only where these rules meet other rules in contexts the enumeration does not produce, and it places no ZWNJ where no context class names one. The plan must count, for every configuration in order (`targeted_configs`), the `settle:bk1-la4` rules this tool counted in the head it keyed the run on (`targeted_key`), and the answer the rules, guards and texts the plan counted, or the run stops with the mismatch and records nothing. Its green record (`cycle_paths.TARGETED_SWEEP_GREEN`) is keyed on `targeted_lines`, and `--targeted --status` asks whether it is due (`targeted_status`). It runs on demand: the artifact cycle neither runs nor reports it, and a green targeted run refreshes no other record.
 
@@ -62,6 +62,7 @@ from engine.tools.artifact_cycle import (
     DEEP_REPLAY_MAX_LENGTH_DEFAULT,
     DEEP_SWEEP_MAX_LENGTH_DEFAULT,
     CycleStopped,
+    ReplayDepths,
     clear_contradicted_green,
     conform_skip_files,
     conform_skip_fingerprint,
@@ -348,9 +349,17 @@ def run_sweep(
     return sweep_run_exec.Answer.of(sweep_run_exec.run(request)).held_to(plan.texts, plan.units)
 
 
-def refresh_deep_replay(max_length: int, runes: dict[str, str], structure: str) -> int:
-    """Record the deep replay as green at `max_length` (`artifact_cycle.deep_replay_green_path`), for every rune at the digest in `runes`, under the structure stamp `structure` (`artifact_cycle.deep_replay_structure_stamp`), which `main` reads between `record_key`'s check of the table's stamp and its own second one, since a green sweep at that depth settled every text that names any of them and shaped it with the font, in `default` alone where a configuration that passed the plan-time check settles it as `default` does. Return the maximum length the record holds, which `artifact_cycle.record_deep_replay_green` decides."""
-    return record_deep_replay_green(runes, max_length, structure, path=deep_replay_green_path())
+def refresh_deep_replay(
+    max_length: int, combined_max_length: int, runes: dict[str, str], structure: str
+) -> ReplayDepths:
+    """Record the deep replay as green (`artifact_cycle.deep_replay_green_path`) with the settlement configurations' walks at `max_length` and every other walk, the other combinations of the sets, at `combined_max_length`, the depth the sweep took the combinations to, for every rune at the digest in `runes`, under the structure stamp `structure` (`artifact_cycle.deep_replay_structure_stamp`), which `main` reads between `record_key`'s check of the table's stamp and its own second one, since a green sweep settled every text up to those depths that names any of them and shaped it with the font, in `default` alone where a configuration that passed the plan-time check settles it as `default` does. Return the depths the record holds, which `artifact_cycle.record_deep_replay_green` decides."""
+    return record_deep_replay_green(
+        runes,
+        combined_max_length,
+        structure,
+        path=deep_replay_green_path(),
+        walk_max_lengths=dict.fromkeys(conform.SETTLEMENT_CONFIGS, max_length),
+    )
 
 
 def targeted_rule(rule: Rule) -> bool:
@@ -729,15 +738,26 @@ def run_mode(args: argparse.Namespace, argv: list[str] | None) -> int:
             )
         else:
             # The replay's own walk takes the combinations to its whole length, and the sweep takes them no further than theirs.
-            settled = min(args.max_length, conform.COMBINED_MAX_LENGTH) if plan.combined else args.max_length
-            replay_recorded = refresh_deep_replay(settled, runes, replay_structure)
+            combined = min(args.max_length, conform.COMBINED_MAX_LENGTH) if plan.combined else args.max_length
+            replay_recorded = refresh_deep_replay(args.max_length, combined, runes, replay_structure)
+            swept = ReplayDepths(
+                combined,
+                (
+                    dict.fromkeys(conform.SETTLEMENT_CONFIGS, args.max_length)
+                    if combined != args.max_length
+                    else {}
+                ),
+            )
             kept = (
-                f", and {deep_replay_green_path().name} keeps maximum length {replay_recorded} from an earlier walk over the same runes"
-                if replay_recorded != settled
+                f", and {deep_replay_green_path().name} keeps {replay_recorded.describe()} from an earlier walk over the same runes"
+                if replay_recorded != swept
                 else ""
             )
+            mixed = combined != args.max_length
+            settlement = " under the settlement configurations" if mixed else ""
+            combinations = f", and under the other combinations up to length {combined}" if mixed else ""
             print(
-                f"deep replay: green too — every text up to length {settled} was settled here, in `default` alone where a configuration settles it as `default` does{kept}; the record names the sources read before the sweep, so `make replay-deep` has nothing to walk unless they moved since",
+                f"deep replay: green too — every text up to length {args.max_length} was settled here{settlement}, in `default` alone where a configuration settles it as `default` does{combinations}{kept}; the record names the sources read before the sweep, so `make replay-deep` has nothing to walk unless they moved since",
                 flush=True,
             )
     if unchecked is not None:

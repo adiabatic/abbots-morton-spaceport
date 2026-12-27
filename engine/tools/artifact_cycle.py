@@ -82,7 +82,7 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Callable, Collection, Iterator
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -706,44 +706,132 @@ def record_deep_sweep_green(
     return max_length
 
 
+@dataclass(frozen=True)
+class ReplayDepths:
+    """The maximum length a deep replay record (`record_deep_replay_green`) holds each of the replay's walks at, one walk a combination of the stylistic sets (`deep_replay.walks`): `walks[config]` for a walk it names, and `base` for every walk it does not, None where the record holds no claim for the walk. The record stores `base` as `max_length` and `walks` as `walk_max_lengths`, which it leaves out when no walk differs from `base`, so a record without it holds every walk at `max_length`."""
+
+    base: int | None
+    walks: Mapping[str, int | None] = field(default_factory=dict)
+
+    @classmethod
+    def of_record(cls, record: dict | None) -> ReplayDepths:
+        """Read the depths a record holds; a record without them, or with a value that is not a count, holds no claim there."""
+        if record is None:
+            return cls(None)
+        base = recorded_max_length(record)
+        stated = record.get("walk_max_lengths")
+        named = stated if isinstance(stated, dict) else {}
+        return cls(
+            base if isinstance(base, int) else None,
+            {config: depth if isinstance(depth, int) else None for config, depth in named.items()},
+        )
+
+    def of(self, config: str) -> int | None:
+        """Return the depth the record holds the walk of `config` at."""
+        return self.walks[config] if config in self.walks else self.base
+
+    def claims(self) -> bool:
+        """Return whether the record holds any walk at some depth."""
+        return self.base is not None or any(depth is not None for depth in self.walks.values())
+
+    def reaches(self, max_length: int) -> bool:
+        """Return whether every walk, named or not, is held at `max_length` or deeper."""
+        return all(depth is not None and depth >= max_length for depth in (self.base, *self.walks.values()))
+
+    def short_of(self, configs: Iterable[str], max_length: int) -> list[str]:
+        """Return the walks of `configs`, in their order, that the record holds shallower than `max_length` or at no depth."""
+        return [config for config in configs if (depth := self.of(config)) is None or depth < max_length]
+
+    def without(self, configs: Iterable[str]) -> ReplayDepths:
+        """Return these depths with no claim for the walks of `configs`."""
+        return ReplayDepths(self.base, {**self.walks, **dict.fromkeys(configs)})
+
+    def describe(self) -> str:
+        """Return the depths for a report line: `maximum length 6` when every walk is held at one depth, and otherwise that depth for the walks the record does not name, then each other depth with the walks it holds them at."""
+
+        def length(depth: int | None) -> str:
+            return "no maximum length" if depth is None else f"maximum length {depth}"
+
+        by_depth: dict[int | None, list[str]] = {}
+        for config, depth in self.walks.items():
+            if depth != self.base:
+                by_depth.setdefault(depth, []).append(config)
+        parts = [length(self.base)]
+        for depth, configs in sorted(by_depth.items(), key=lambda item: -1 if item[0] is None else item[0]):
+            parts.append(f"{'none' if depth is None else depth} in {capped_labels(sorted(configs))}")
+        return "; ".join(parts)
+
+    def shortfall(self, max_length: int) -> str:
+        """Return which walks fall short of `max_length`, for a due line that has no list of the walks: every walk, every walk but those named at `max_length` or deeper, or the named walks that are shallower."""
+        deep = sorted(
+            config for config, depth in self.walks.items() if depth is not None and depth >= max_length
+        )
+        if self.base is None or self.base < max_length:
+            return f"every combination but {capped_labels(deep)}" if deep else "every combination"
+        return capped_labels(sorted(config for config in self.walks if config not in deep))
+
+
+def write_deep_replay_record(
+    path: Path, runes: dict[str, str], depths: ReplayDepths, structure: str | None
+) -> None:
+    """Write the deep replay's record at `path`: the runes' digests (`files`), a fingerprint over them so `read_green_record` reads it like every other record, the depths (`ReplayDepths`), and the structure stamp."""
+    lines = [f"{name}\t{digest}" for name, digest in sorted(runes.items())]
+    payload: dict = {"fingerprint": _digest_lines(lines), "max_length": depths.base}
+    if depths.walks:
+        payload["walk_max_lengths"] = dict(sorted(depths.walks.items()))
+    _record_outcome(path, {**payload, "structure": structure, "files": runes})
+
+
 def record_deep_replay_green(
     walked: dict[str, str],
     max_length: int,
     structure: str | None,
     carry: Collection[str] = (),
     path: Path | None = None,
-) -> int:
-    """Write the deep replay's green record (`engine.tools.deep_replay`) and return the maximum length it records. The record holds every rune's prose-insensitive digest as a walk covered it (under `files`, so `moved_inputs_note` can name what changed since), one maximum length for all of them, the structure stamp (`structure`, `deep_replay_structure_stamp`), and a fingerprint over the rune lines so `read_green_record` reads it like every other record. A rune the record does not have counts as changed.
+    *,
+    covered: Mapping[str, Collection[str]] | None = None,
+    walk_max_lengths: Mapping[str, int] | None = None,
+) -> ReplayDepths:
+    """Write the deep replay's green record (`engine.tools.deep_replay`) and return the depths it records (`ReplayDepths`). The record holds every rune's prose-insensitive digest as a walk covered it (under `files`, so `moved_inputs_note` can name what changed since), the maximum length it holds each walk at, the structure stamp (`structure`, `deep_replay_structure_stamp`), and a fingerprint over the rune lines so `read_green_record` reads it like every other record. A rune the record does not have counts as changed.
 
-    `walked` holds the runes whose texts this walk settled at `max_length`, at the digests the walk read. `carry` names runes the walk did not cover whose claims in the record on disk the new record keeps, at the record's digests. A walked rune's depth is `max_length`, raised to the recorded maximum length when its digest matches the record's; a carried rune's depth is the recorded maximum length. The record stores the least depth over its runes, so it never claims a depth some rune lacks (a length-6 family walk beside runes walked only to 5 records 5), and never drops a depth every rune still has (a length-5 walk or deep sweep over runes the record holds at 6 records 6). The structure stamp is the record's identity beside the rune digests, so a record under another structure stamp carries no claim and lends no depth: a change to the kernel, the cross-rune structure or the capability features can change any text's answer. Nothing is carried from a record without a maximum length or a digest map.
+    `walked` holds the runes whose texts this walk settled, at the digests the walk read. Each walk took them to `max_length`, or to `walk_max_lengths[config]` for a walk named there, and over every rune of `walked`, or over `covered[config]` for a walk named there, which an empty collection names as a walk this run did not take. `carry` names runes no walk covered whose claims in the record on disk the new record keeps, at the record's digests. In each walk, a rune it covered has the depth it took it to, raised to the depth the record holds that walk at when the rune's digest matches the record's, and a rune it did not cover has the depth the record holds that walk at when the rune's digest matches the record's and no depth otherwise. The record holds each walk at the least depth over its runes, so it never claims a depth some rune lacks (a length-6 family walk beside runes walked only to 5 records 5), and never drops a depth every rune still has (a length-5 walk or deep sweep over runes the record holds at 6 records 6); one rune without a depth leaves that walk no claim. The walks are those the record on disk names and those `covered` or `walk_max_lengths` name, and the record holds every other walk at what the same rule gives a walk that took every rune of `walked` to `max_length`. The structure stamp is the record's identity beside the rune digests, so a record under another structure stamp carries no claim and lends no depth: a change to the kernel, the cross-rune structure or the capability features can change any text's answer. Nothing is carried from a record that holds no walk at any depth or has no digest map.
     """
     path = path if path is not None else cycle_paths.DEEP_REPLAY_GREEN
     existing = read_green_record(path)
-    recorded = recorded_max_length(existing) if existing is not None else None
+    held = ReplayDepths.of_record(existing)
     prior = existing.get("files") if existing is not None else None
-    if not isinstance(recorded, int) or not isinstance(prior, dict):
-        recorded, prior = max_length, {}
-    if existing is None or existing.get("structure") != structure:
-        prior = {}
+    if (
+        existing is None
+        or not isinstance(prior, dict)
+        or not held.claims()
+        or existing.get("structure") != structure
+    ):
+        held, prior = ReplayDepths(None), {}
+    took = covered or {}
+    lengths = walk_max_lengths or {}
     carried = {name: prior[name] for name in carry if name in prior and name not in walked}
-    depths = [recorded] if carried else []
-    depths += [
-        max(max_length, recorded) if prior.get(name) == digest else max_length
-        for name, digest in walked.items()
-    ]
-    depth = min(depths, default=max_length)
     runes = {**carried, **walked}
-    lines = [f"{name}\t{digest}" for name, digest in sorted(runes.items())]
-    _record_outcome(
-        path,
-        {
-            "fingerprint": _digest_lines(lines),
-            "max_length": depth,
-            "structure": structure,
-            "files": runes,
-        },
-    )
-    return depth
+
+    def depth(config: str | None) -> int | None:
+        reached = held.base if config is None else held.of(config)
+        length = max_length if config is None else lengths.get(config, max_length)
+        names = None if config is None else took.get(config)
+        found = []
+        for name, digest in runes.items():
+            same = prior.get(name) == digest
+            if name in walked and (names is None or name in names):
+                found.append(max(length, reached) if same and reached is not None else length)
+            elif same and reached is not None:
+                found.append(reached)
+            else:
+                return None
+        return min(found, default=length)
+
+    base = depth(None)
+    named = {config: depth(config) for config in sorted({*held.walks, *took, *lengths})}
+    depths = ReplayDepths(base, {config: value for config, value in named.items() if value != base})
+    write_deep_replay_record(path, runes, depths, structure)
+    return depths
 
 
 def deep_replay_structure_stamp(root: Path | None = None, spec: ResolvedSpec | None = None) -> str:
@@ -796,7 +884,7 @@ def _deep_replay_command(max_length: int) -> str:
 def deep_replay_status(
     root: Path | None = None, max_length: int = DEEP_REPLAY_MAX_LENGTH_DEFAULT
 ) -> tuple[str, str]:
-    """Return whether the deep replay is current for the runes and table on disk, as (status, note) for the cycle's one-line report beside the deep sweep's, from its record (`deep_replay_green_path`). `current` means the record has every rune at its current digest, was walked under the current structure stamp (`deep_replay_structure_stamp`), and reached this depth or deeper. `due` names what moved since the recorded walk: what the structure stamp hashes, the runes whose content changed, or the shallower depth it reached, and the `make replay-deep` that clears it at this depth. That is the bare walk at this depth, which walks every text when the structure stamp moved, since the record then carries no claim, or when the record is shallower than it, since a walk over the moved runes alone carries the rest at the depth the record holds (`record_deep_replay_green`). `never-run` means there is no record `read_green_record` can read, and names the same bare walk at this depth, which walks every text because there is no last walk to cut a delta against. This only reports: the deep replay is never a cycle gate, for the cost `engine/tools/deep_replay.py` states."""
+    """Return whether the deep replay is current for the runes and table on disk, as (status, note) for the cycle's one-line report beside the deep sweep's, from its record (`deep_replay_green_path`). `current` means the record has every rune at its current digest, was walked under the current structure stamp (`deep_replay_structure_stamp`), and holds every walk at this depth or deeper (`ReplayDepths`), and the note gives the depths it holds. `due` names what moved since the recorded walk: what the structure stamp hashes, the runes whose content changed, or the walks it holds shallower, and the `make replay-deep` that clears it at this depth. That is the bare walk at this depth, which walks every text when the structure stamp moved, since the record then carries no claim, and every text of each walk the record holds shallower than it, since a walk over the moved runes alone carries the rest at the depth the record holds that walk at (`record_deep_replay_green`). `never-run` means there is no record `read_green_record` can read, and names the same bare walk at this depth, which walks every text because there is no last walk to cut a delta against. This only reports: the deep replay is never a cycle gate, for the cost `engine/tools/deep_replay.py` states."""
     from engine.pipeline import fingerprint
 
     root = ROOT if root is None else root
@@ -807,25 +895,25 @@ def deep_replay_status(
             f"no deep replay has been recorded; run {_deep_replay_command(max_length)}, which walks every text",
         )
     moved = deep_replay_moved(record, fingerprint.rune_digests(root))
-    recorded = recorded_max_length(record)
-    shallow = not isinstance(recorded, int) or recorded < max_length
+    depths = ReplayDepths.of_record(record)
+    held = depths.describe()
     command = _deep_replay_command(max_length)
     if record.get("structure") != deep_replay_structure_stamp(root):
         return (
             "due",
-            f"the kernel, the cross-rune structure or the capability features moved since the last length-{recorded} walk; run {command}, which walks every text",
+            f"the kernel, the cross-rune structure or the capability features moved since the last walk, at {held}; run {command}, which walks every text",
         )
     if moved:
         return (
             "due",
-            f"{capped_labels(moved)} moved since the last length-{recorded} walk; run {command}",
+            f"{capped_labels(moved)} moved since the last walk, at {held}; run {command}",
         )
-    if shallow:
+    if not depths.reaches(max_length):
         return (
             "due",
-            f"the recorded deep replay reached maximum length {recorded}, shorter than {max_length}, which only a walk over every text raises; run {command}",
+            f"the recorded deep replay reached {held}, shorter than {max_length} in {depths.shortfall(max_length)}, which only a walk over every text of those raises; run {command}",
         )
-    return "current", f"maximum length {recorded}"
+    return "current", held
 
 
 def deep_sweep_status(root: Path = ROOT, max_length: int = DEEP_SWEEP_MAX_LENGTH_DEFAULT) -> tuple[str, str]:

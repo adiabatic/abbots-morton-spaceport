@@ -15,6 +15,9 @@ from engine.test_sweep_boundary import build_mini_spec, driver_answer
 from engine.tools import artifact_cycle as ac
 from engine.tools import cycle_paths, deep_sweep, sweep_run_exec
 
+# The deep replay's refresh as it stands, which the bench stubs and a test that reads the refreshed record restores.
+REFRESH_DEEP_REPLAY = deep_sweep.refresh_deep_replay
+
 CHECKS: list = []
 
 
@@ -36,7 +39,11 @@ def bench(tmp_path, monkeypatch):
     monkeypatch.setattr(deep_sweep, "tables_stamped", lambda: True)
     monkeypatch.setattr(cycle_paths, "DEEP_REPLAY_GREEN", tmp_path / "deep-replay-green.json")
     monkeypatch.setattr(cycle_paths, "TARGETED_SWEEP_GREEN", tmp_path / "targeted-sweep-green.json")
-    monkeypatch.setattr(deep_sweep, "refresh_deep_replay", lambda max_length, runes, structure: max_length)
+    monkeypatch.setattr(
+        deep_sweep,
+        "refresh_deep_replay",
+        lambda max_length, combined_max_length, runes, structure: ac.ReplayDepths(max_length),
+    )
     monkeypatch.setattr(deep_sweep, "deep_replay_structure_stamp", lambda root=None, spec=None: "structure-1")
     monkeypatch.delenv(deep_sweep.JOBS_ENV, raising=False)
     monkeypatch.delenv(deep_sweep.REPORT_ENV, raising=False)
@@ -216,9 +223,9 @@ def _stub_runes_and_sweep(monkeypatch, edit_mid_sweep, replay_kept=None, unconfi
     monkeypatch.setattr(deep_sweep, "run_sweep", fake)
     refreshed: list = []
 
-    def refresh(max_length, runes, structure):
+    def refresh(max_length, combined_max_length, runes, structure):
         refreshed.append((max_length, runes, structure))
-        return replay_kept or max_length
+        return ac.ReplayDepths(replay_kept or max_length)
 
     monkeypatch.setattr(deep_sweep, "refresh_deep_replay", refresh)
     return refreshed
@@ -343,7 +350,7 @@ def test_a_record_gated_on_ss03_whose_window_can_lack_tea_makes_ss03_shape_every
 def test_the_deep_sweep_takes_each_combination_as_one_settlement_priced_unit_no_deeper_than_its_own_length(
     bench, monkeypatch, capsys
 ):
-    """The deep sweep hands the driver each combination's trigger groups beside the settlement configurations' trigger letters, holds the plan to every configuration it covers, and at maximum length 6 counts a combination's texts to `conform.COMBINED_MAX_LENGTH`. The plan line names the texts each combination shapes, and the run's check line holds each combination's unit to a settlement unit's price and ss06 beside every settlement set to a whole unit's."""
+    """The deep sweep hands the driver each combination's trigger groups beside the settlement configurations' trigger letters, holds the plan to every configuration it covers, and at maximum length 6 counts a combination's texts to `conform.COMBINED_MAX_LENGTH`. The plan line names the texts each combination shapes, and the run's check line holds each combination's unit to a settlement unit's price and ss06 beside every settlement set to a whole unit's. The run's refresh of the deep replay's record holds the settlement configurations' walks at 6 and every other walk at `conform.COMBINED_MAX_LENGTH`."""
     spec = build_mini_spec()
     asked: list[dict] = []
     monkeypatch.setattr(
@@ -374,11 +381,16 @@ def test_the_deep_sweep_takes_each_combination_as_one_settlement_priced_unit_no_
         "run_sweep",
         lambda *args, **fields: _answer({"pass": True, "divergences": 0}, peaks, plan.texts),
     )
+    monkeypatch.setattr(deep_sweep, "refresh_deep_replay", REFRESH_DEEP_REPLAY)
     assert deep_sweep.main(["--max-length", "6"]) == 0
     out = capsys.readouterr().out
     assert "deep sweep[ss03+ss04]: " in out
-    assert f"every text up to length {conform.COMBINED_MAX_LENGTH} was settled here" in out
+    assert "every text up to length 6 was settled here under the settlement configurations" in out
+    assert f"and under the other combinations up to length {conform.COMBINED_MAX_LENGTH};" in out
     assert "deep replay: green too" in out
+    record = ac.read_green_record(bench / "deep-replay-green.json")
+    assert record is not None and record["max_length"] == conform.COMBINED_MAX_LENGTH
+    assert record["walk_max_lengths"] == dict.fromkeys(sorted(conform.SETTLEMENT_CONFIGS), 6)
 
 
 def _planned(spec: ResolvedSpec, request: dict, units: int = 10) -> dict:
