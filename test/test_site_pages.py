@@ -1,6 +1,8 @@
 """What the pages of `site/` do when a reader uses them. Each page test runs the page's own scripts in node over the stand-in for the DOM in `test/site_page.mjs`; how a page looks takes a browser."""
 
+import importlib.util
 import json
+import os
 import re
 import subprocess
 import unicodedata
@@ -331,16 +333,33 @@ def test_clearing_in_one_tab_unmarks_the_cell_still_flashing_in_another():
     """)
 
 
+def test_the_local_server_leaves_out_a_woff2_of_an_earlier_build(tmp_path):
+    """The page then takes the OTF, which every build writes."""
+    spec = importlib.util.spec_from_file_location("serve", ROOT / "tools" / "serve.py")
+    assert spec is not None and spec.loader is not None
+    serve = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(serve)
+    otf, woff2 = tmp_path / "A.otf", tmp_path / "A.woff2"
+    woff2.touch()
+    assert not serve.of_an_earlier_build(woff2)
+    otf.touch()
+    for otf_time, woff2_time, earlier in ((2, 1, True), (1, 2, False), (1, 1, False)):
+        os.utime(otf, (otf_time, otf_time))
+        os.utime(woff2, (woff2_time, woff2_time))
+        assert serve.of_an_earlier_build(woff2) is earlier
+        assert not serve.of_an_earlier_build(otf)
+
+
 def test_a_link_to_mono_bold_opens_in_mono_bold():
     """Every page that names Mono has a Bold face for it and turns the emboldening off where the script says to."""
     css = (SITE / "shared.css").read_text()
     faces = re.findall(
-        r'font-family: "Abbots Morton Spaceport Mono";\s*src: url\("([^"]+)"\)[^;]*;\s*font-weight: (\d+);',
+        r'font-family: "Abbots Morton Spaceport Mono";\s*src:\s*url\("([^"]+)"\) format\("woff2"\),\s*url\("([^"]+)"\) format\("opentype"\);\s*font-weight: (\d+);',
         css,
     )
     assert faces == [
-        ("AbbotsMortonSpaceportMono-Regular.otf", "400"),
-        ("AbbotsMortonSpaceportMono-Bold.otf", "700"),
+        ("AbbotsMortonSpaceportMono-Regular.woff2", "AbbotsMortonSpaceportMono-Regular.otf", "400"),
+        ("AbbotsMortonSpaceportMono-Bold.woff2", "AbbotsMortonSpaceportMono-Bold.otf", "700"),
     ]
     assert "font-synthesis-weight: var(--font-synthesis-weight, auto);" in css
     run_in_node(FONTS + """

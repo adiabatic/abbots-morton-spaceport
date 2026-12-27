@@ -1,36 +1,48 @@
 @font-face {
   font-family: "Abbots Morton Spaceport Mono";
-  src: url("AbbotsMortonSpaceportMono-Regular.otf") format("opentype");
+  src:
+    url("AbbotsMortonSpaceportMono-Regular.woff2") format("woff2"),
+    url("AbbotsMortonSpaceportMono-Regular.otf") format("opentype");
   font-weight: 400;
 }
 
 @font-face {
   font-family: "Abbots Morton Spaceport Mono";
-  src: url("AbbotsMortonSpaceportMono-Bold.otf") format("opentype");
+  src:
+    url("AbbotsMortonSpaceportMono-Bold.woff2") format("woff2"),
+    url("AbbotsMortonSpaceportMono-Bold.otf") format("opentype");
   font-weight: 700;
 }
 
 @font-face {
   font-family: "Abbots Morton Spaceport Sans Junior";
-  src: url("AbbotsMortonSpaceportSansJunior-Regular.otf") format("opentype");
+  src:
+    url("AbbotsMortonSpaceportSansJunior-Regular.woff2") format("woff2"),
+    url("AbbotsMortonSpaceportSansJunior-Regular.otf") format("opentype");
   font-weight: 400;
 }
 
 @font-face {
   font-family: "Abbots Morton Spaceport Sans Junior";
-  src: url("AbbotsMortonSpaceportSansJunior-Bold.otf") format("opentype");
+  src:
+    url("AbbotsMortonSpaceportSansJunior-Bold.woff2") format("woff2"),
+    url("AbbotsMortonSpaceportSansJunior-Bold.otf") format("opentype");
   font-weight: 700;
 }
 
 @font-face {
   font-family: "Abbots Morton Spaceport Sans Senior";
-  src: url("AbbotsMortonSpaceportSansSenior-Regular.otf") format("opentype");
+  src:
+    url("AbbotsMortonSpaceportSansSenior-Regular.woff2") format("woff2"),
+    url("AbbotsMortonSpaceportSansSenior-Regular.otf") format("opentype");
   font-weight: 400;
 }
 
 @font-face {
   font-family: "Abbots Morton Spaceport Sans Senior";
-  src: url("AbbotsMortonSpaceportSansSenior-Bold.otf") format("opentype");
+  src:
+    url("AbbotsMortonSpaceportSansSenior-Bold.woff2") format("woff2"),
+    url("AbbotsMortonSpaceportSansSenior-Bold.otf") format("opentype");
   font-weight: 700;
 }
 
