@@ -410,7 +410,7 @@
    "reserved2": 0,
    "reserved3": 0,
    "metricDataFormat": 0,
-   "numberOfHMetrics": 15
+   "numberOfHMetrics": 16
   },
   "OS/2": {
    "version": 4,
@@ -656,7 +656,7 @@
    "reserved2": 0,
    "reserved3": 0,
    "metricDataFormat": 0,
-   "numberOfHMetrics": 15
+   "numberOfHMetrics": 16
   },
   "OS/2": {
    "version": 4,

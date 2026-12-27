@@ -28,10 +28,10 @@ test "the average width rounds a half up over the glyphs that advance" {
     assert tables_average_width(glyphs[..1]) == 0
 }
 
-test "hmtx leaves out the run of equal advances at the end but its first" {
-    let glyphs = [tables_glyph("a", 100, 0, []), tables_glyph("b", 200, 0, []), tables_glyph("c", 200, 0, []), tables_glyph("d", 200, 0, [])]
-    assert tables_long_metric_count(glyphs) == 2 && tables_long_metric_count(glyphs[2..]) == 1
-    assert tables_long_metric_count(glyphs[..2]) == 2 && tables_long_metric_count([]) == 0
+test "hmtx gives every glyph a long metric" {
+    let glyphs = [tables_glyph("a", 100, 0, []), tables_glyph("b", 200, 0, []), tables_glyph("c", 200, 0, [])]
+    assert tables_hmtx(glyphs).data == [0, 100, 0, 0, 0, 200, 0, 0, 0, 200, 0, 0]
+    assert std.bytes.load_u16_be(tables_hhea(Metadata.senior_default(), glyphs)?.data, 34) == 3
 }
 
 test "the side bearings take hmtx's bearings and the outlines' widths" {

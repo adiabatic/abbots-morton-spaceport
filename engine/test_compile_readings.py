@@ -12,6 +12,7 @@ from typing import Any
 
 import pytest
 from fontTools.ttLib import TTFont
+from fontTools.ttLib.tables.DefaultTable import DefaultTable
 
 from engine.fixtures import make_compile_readings as readings
 from engine.pipeline import build_exec
@@ -111,8 +112,13 @@ def _lookup(font: Any, tag: str, index: int) -> Any:
 
 
 def _advance(font: Any) -> None:
-    advance, bearing = font["hmtx"]["qsPea"]
-    font["hmtx"]["qsPea"] = (advance + 50, bearing)
+    # The edit is to the table's bytes: fontTools leaves the advances of a last run of equal ones out of an hmtx it compiles, and counts fewer in hhea.
+    metrics = DefaultTable("hmtx")
+    data = bytearray(font.getTableData("hmtx"))
+    at = 4 * font.getGlyphID("qsPea")
+    data[at : at + 2] = (int.from_bytes(data[at : at + 2]) + 50).to_bytes(2)
+    metrics.data = bytes(data)
+    font["hmtx"] = metrics
 
 
 def _contour(font: Any) -> None:

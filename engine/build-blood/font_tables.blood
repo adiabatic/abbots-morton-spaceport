@@ -244,13 +244,6 @@ priv fn tables_average_width(glyphs: [Glyph]) -> i64 {
     if count == 0 { 0 } else { (2 * sum + count) / (2 * count) }
 }
 
-/// How many glyphs `hmtx` gives a long metric: all but the trailing run whose advance is the last glyph's, which keeps its first, and at least one.
-priv fn tables_long_metric_count(glyphs: [Glyph]) -> u64 {
-    let count = glyphs.len()
-    while count > 1 && glyphs[count - 2].advance == glyphs[glyphs.len() - 1].advance { count -= 1 }
-    count
-}
-
 /// The side-bearing fields of `hhea`.
 @derive(Copy, Eq)
 priv struct SideBearings { left: i64, right: i64, extent: i64 }
@@ -298,12 +291,12 @@ priv fn tables_push_search_range(mut out: std.bytes.Bytes, items: u64, size: u64
     tables_push_field(mut out, std.num.max(items * size, range).to_i64() - range.to_i64())
 }
 
+/// The `hmtx` table, a long metric for every glyph, as OpenType recommends for a font whose outlines are CFF.
 priv fn tables_hmtx(glyphs: [Glyph]) -> FontTable {
-    let long = tables_long_metric_count(glyphs)
     let out = std.bytes.Bytes.with_capacity(glyphs.len() * 4)
-    for i in 0..glyphs.len() {
-        if i < long { out.push_u16_be(glyphs[i].advance) }
-        tables_push_field(mut out, glyphs[i].lsb.to_i64())
+    for glyph in glyphs {
+        out.push_u16_be(glyph.advance)
+        tables_push_field(mut out, glyph.lsb.to_i64())
     }
     tables_finished_table("hmtx", move out)
 }
@@ -324,7 +317,7 @@ priv fn tables_hhea(metadata: Metadata, glyphs: [Glyph]) -> FontTable fails { Bu
     // The caret slope is 1 over 0. Its offset, four reserved fields and the metric data format are 0.
     tables_push_field(mut out, 1)
     for _ in 0..7 { tables_push_field(mut out, 0) }
-    tables_push_unsigned(mut out, tables_long_metric_count(glyphs).to_i64(), "the count of long metrics")?
+    tables_push_unsigned(mut out, glyphs.len().to_i64(), "the count of long metrics")?
     tables_finished_table("hhea", move out)
 }
 
