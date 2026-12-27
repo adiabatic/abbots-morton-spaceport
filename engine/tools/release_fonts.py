@@ -10,7 +10,7 @@ The version is the `version` scalar of glyph_data/metadata.yaml as written (`16.
 - the font suite or the engine suite has not passed over the tree (`suites_unproven`): `make test` or `make test-engine` would run it, since the green record it keeps, which the artifact cycle's gates write too, is absent or of other inputs. The command never runs a suite;
 - a font's version (`head.fontRevision` and name ID 5, read to three decimals) is not the metadata's;
 - the metadata's `copyright_year`, the year the fonts' copyright notice names, is not the year the command runs in (`current_year`), which `make bump-minor` and `make bump-major` set it to;
-- FONTLOG.md has no `### <version>` section with text in it, read as the workflow's `awk` reads it for the release notes (`changelog_section`), or has text under `### Unreleased` (`bump_version.UNRELEASED`): the fonts may hold those changes, and the notes would leave them out;
+- FONTLOG.md has no `### <version>` section with text in it (`changelog_section`), which `--apply` uploads as the draft's notes and the workflow publishes with the draft, or has text under `### Unreleased` (`bump_version.UNRELEASED`): the fonts may hold those changes, and the notes would leave them out;
 - a published release for the tag exists, the tag is on origin, or a local tag of that name names another commit.
 
 A draft release for the tag may exist, and `--apply` deletes it. `--apply` then creates the draft release for the tag, targeting HEAD's commit, titled with the tag and with the FONTLOG section as its notes, uploads the six OTFs from site/ and `fonts.json` (`MANIFEST_FORMAT`: the commit, the version, `blood` and the version of the compiler that built the programs that built the fonts, which `verify` does not read and an older release's manifest does not hold, and each font's file name, size and sha256), and checks the draft's assets against what it uploaded by name, size and, where GitHub reports it, digest. It never tags or pushes: it prints the two commands that finish the release, `git tag release/<version> <commit>` and `git push origin release/<version>`. Every `git` and `gh` call goes through `run_command`, which the tests replace.
@@ -166,7 +166,7 @@ def release_font_names() -> list[str]:
 
 
 def changelog_section(text: str, version: str) -> str | None:
-    """The release notes the workflow extracts for `version`, or None when FONTLOG.md has no heading for it. The workflow's `awk` takes every line after a line that begins `### <version>` up to the next line that begins `### ` (a `####` heading is not one), and this reads the text the same way."""
+    """The release notes for `version`, or None when FONTLOG.md has no heading for it: every line after a line that begins `### <version>` up to the next line that begins `### ` (a `####` heading is not one). `--apply` uploads them as the draft's notes, and the workflow's publish keeps the body the draft holds."""
     heading = f"### {version}"
     found = seen = False
     lines: list[str] = []
@@ -400,12 +400,12 @@ def _check_copyright_year(release: Release, root: Path) -> None:
 
 def _check_fontlog(release: Release, root: Path) -> None:
     assert release.version is not None
-    relaxed = "; a rehearsal's draft carries a rehearsal note instead, but the run's changelog step reads the section and fails without it"
+    relaxed = "; a rehearsal's draft carries a rehearsal note instead"
     try:
         text = (root / FONTLOG).read_text(encoding="utf-8")
     except OSError:
         release.refuse_release(
-            "FONTLOG.md is missing, and the workflow takes the release notes from it",
+            "FONTLOG.md is missing, and the release notes come from it",
             f"FONTLOG.md is missing{relaxed}",
         )
         return
@@ -413,7 +413,7 @@ def _check_fontlog(release: Release, root: Path) -> None:
     heading = f"`### {release.version}`"
     if section is None:
         release.refuse_release(
-            f"FONTLOG.md has no {heading} heading, which the workflow takes the release notes from; `make bump-minor` and `make bump-major` open one",
+            f"FONTLOG.md has no {heading} heading, which the release notes come from; `make bump-minor` and `make bump-major` open one",
             f"FONTLOG.md has no {heading} heading{relaxed}",
         )
     elif not section.strip():

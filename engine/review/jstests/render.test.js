@@ -302,7 +302,7 @@ test('the real samples cover both places the explain names a set: the configurat
 test('every stylistic set the explain panel can mark has exactly one color, shared with the config chips', async () => {
   const css = await readFile(new URL('../static/app.css', import.meta.url), 'utf8');
   const colored = new Set([...css.matchAll(/\[data-ss="(ss\d{2})"\]/gu)].map((match) => match[1]));
-  // README's "Stylistic sets" list is the authority the build's FEATURE_DESCRIPTIONS is checked against (test_feature_descriptions_keys_match_the_readme_stylistic_set_list), so a set added there needs a color here even before the fixture manifest glosses it.
+  // README's "Stylistic sets" list is checked against the sets glyph_data/script.yaml declares (test_readme_lists_the_stylistic_sets_the_font_declares in test/test_shared.py), and the build's FEATURE_DESCRIPTIONS against README (test_the_badges_gloss_every_stylistic_set_readme_lists in engine/test_review_corpus.py), so a set added there needs a color here even before the fixture manifest glosses it.
   const readme = await readFile(new URL('../../../README.md', import.meta.url), 'utf8');
   const readmeSets = [...readme.split('## Stylistic sets')[1].split('\n## ')[0].matchAll(/^- `(ss\d{2})`:/gmu)].map((match) => match[1]);
   assert.ok(readmeSets.length > 0, 'no `ssNN` bullets found under README’s Stylistic sets heading');

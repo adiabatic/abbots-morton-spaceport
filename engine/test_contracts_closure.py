@@ -1,4 +1,4 @@
-"""Tests for the contracts lane's per-test closures: the static import walk over a synthetic tree, the selection rule over a hand-written record, the merge of a run's sidecar into the previous record, the gate's narrowing and recording, the leaf-only imports of both conftests, and, end to end in a child pytest under `-p engine.conftest`, that the audit guard records reads, imports, fixture setups, spawns, and a fixture's announced import, and applies a selection file, and that a fixture built once a run is built by one of two workers and credited to both; and, in a child pytest from the repository root, where pytest loads `engine/conftest.py` as a conftest and not as a plugin, that a session fixture's setup is credited to every test that requests it. Each child runs as a subprocess because the guard is a `sys.addaudithook`, which cannot be uninstalled."""
+"""Tests for the contracts lane's per-test closures: the static import walk over a synthetic tree, the selection rule over a hand-written record, the table of distinct test entries the record and the sidecar store, the merge of a run's sidecar into the previous record, the gate's narrowing and recording, the leaf-only imports of both conftests, and, end to end in a child pytest under `-p engine.conftest`, that the audit guard records reads, imports, fixture setups, spawns, and a fixture's announced import, and applies a selection file, and that a fixture built once a run is built by one of two workers and credited to both; and, in a child pytest from the repository root, where pytest loads `engine/conftest.py` as a conftest and not as a plugin, that a session fixture's setup is credited to every test that requests it. Each child runs as a subprocess because the guard is a `sys.addaudithook`, which cannot be uninstalled."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ import pytest
 
 from engine.pipeline import build_exec, kernel_exec, spec_exec, spec_load
 from engine.tools import artifact_cycle as ac
-from engine.tools import blood_build
+from engine.tools import blood_build, closure_record
 from engine.tools import contracts_closure as cc
 from engine.tools import cycle_paths
 from engine.tools import engine_gate as rg
@@ -140,17 +140,13 @@ class TestHermeticChildren:
     def test_every_program_is_listed(self):
         assert {program.binary for program in cc.PROGRAMS} == set(blood_build.PROGRAMS)
 
-    def test_a_programs_inputs_are_the_packages_and_what_it_reads(self):
-        """Every program's inputs hold what the programs are built from, whichever program a file belongs to: the compiler version, the workspace's own files and every file of the packages, a test and a fixture among them. The sweep binary's hold `uv.lock` too, whose HarfBuzz pin it compiles, the glyph-name map it holds the text of, and the review app's files, which its corpus build copies from the directory its request names; the build binary's those two and the glyph files its font compile reads (glyph_data/latin_letters.yaml and glyph_data/punctuation.yaml among them, and no rune file or registry); the spec loader's the checkout's rune store, registry, kern glyph file, schemas and ledger, which `spec_load.load_arguments` names."""
-        built_from = {
-            blood_build.VERSION_LABEL,
-            "engine/workspace.blood",
-            "engine/package.lock",
-            "engine/kernel-blood/engine.blood",
-            "engine/sweep-blood/review_scan.blood",
-            "engine/build-blood/explain_tests.blood",
-            "engine/spec-blood/fixtures/cases/one/expected.json",
-        }
+    def test_a_programs_inputs_are_its_own_packages_and_what_it_reads(self):
+        """Every program's inputs hold the compiler version, the workspace's own files and every file of the packages `blood_build.PROGRAMS` builds it from, a test and a fixture among them, and no file of another package: the kernel's its own package, the sweep binary's and the spec loader's theirs and the kernel's, the build binary's all four. The sweep binary's hold `uv.lock` too, whose HarfBuzz pin it compiles, the glyph-name map it holds the text of, and the review app's files, which its corpus build copies from the directory its request names; the build binary's those two and the glyph files its font compile reads (glyph_data/latin_letters.yaml and glyph_data/punctuation.yaml among them, and no rune file or registry); the spec loader's the checkout's rune store, registry, kern glyph file, schemas and ledger, which `spec_load.load_arguments` names."""
+        workspace = {blood_build.VERSION_LABEL, "engine/workspace.blood", "engine/package.lock"}
+        kernel = {"engine/kernel-blood/engine.blood", "engine/kernel-blood/fixtures/walk.json"}
+        sweep = {"engine/sweep-blood/review_scan.blood", "engine/sweep-blood/fixtures/current-cases.json"}
+        build = {"engine/build-blood/explain_tests.blood", "engine/build-blood/fixtures/mini-spec.json"}
+        spec = {"engine/spec-blood/load.blood", "engine/spec-blood/fixtures/cases/one/expected.json"}
         read = {
             "engine/review/static/app.js",
             "glyph_data/runes/qsPea.yaml",
@@ -163,23 +159,32 @@ class TestHermeticChildren:
             "uv.lock",
             "a.yaml",
         }
-        assert cc.program_inputs(dict.fromkeys(built_from | read, "1")) == {
-            "ams-kernel": built_from,
+        files = workspace | kernel | sweep | build | spec | read
+        assert cc.program_inputs(dict.fromkeys(files, "1")) == {
+            "ams-kernel": workspace | kernel,
             "ams-sweep": {
-                *built_from,
+                *workspace,
+                *kernel,
+                *sweep,
                 "uv.lock",
                 "postscript_glyph_names.yaml",
                 "engine/review/static/app.js",
             },
             "ams-build": {
-                *built_from,
+                *workspace,
+                *kernel,
+                *sweep,
+                *build,
+                *spec,
                 "uv.lock",
                 "postscript_glyph_names.yaml",
                 "glyph_data/punctuation.yaml",
                 "glyph_data/latin_letters.yaml",
             },
             "ams-spec": {
-                *built_from,
+                *workspace,
+                *kernel,
+                *spec,
                 "glyph_data/runes/qsPea.yaml",
                 "glyph_data/script.yaml",
                 "glyph_data/punctuation.yaml",
@@ -259,7 +264,34 @@ def _record(
     return {
         "fingerprint": "fp",
         "files": files,
-        "closures": {"static": static, "module_reads": extra.get("module_reads", {}), "tests": tests},
+        "closures": _closures(static, extra.get("module_reads", {}), tests),
+    }
+
+
+def _closures(
+    static: dict[str, list[str]], module_reads: dict[str, list[str]], tests: dict[str, dict]
+) -> dict:
+    """A record's `closures` of `CLOSURES_FORMAT` holding these test entries."""
+    entries, index = cc.pack_tests(tests)
+    return {
+        "format": cc.CLOSURES_FORMAT,
+        "static": static,
+        "module_reads": module_reads,
+        "entries": entries,
+        "index": index,
+    }
+
+
+def _spawned(*names: str) -> dict[str, dict]:
+    """One test per program name that read `a.yaml` and spawned that program alone, its inputs otherwise traced."""
+    return {
+        f"engine/test_t.py::{name}": {
+            "reads": ["a.yaml"],
+            "modules": [],
+            "programs": [name],
+            "untraced_inputs": False,
+        }
+        for name in names
     }
 
 
@@ -306,23 +338,23 @@ class TestSelection:
         assert "engine/test_t.py::unflagged" not in cc.select(record, {**BASE_FILES, "a.yaml": "9"}).skip
 
     @pytest.mark.parametrize("moved", ["engine/kernel-blood/engine.blood", blood_build.VERSION_LABEL])
-    def test_a_test_that_spawned_a_program_runs_on_a_change_to_the_packages_or_the_compiler(self, moved):
-        """Whichever program it spawned, since a program's inputs hold every package; an edit to nothing it read skips it; and an entry naming a program the tree does not list runs."""
-        spawned = {
-            f"engine/test_t.py::{name}": {
-                "reads": ["a.yaml"],
-                "modules": [],
-                "programs": [name],
-                "untraced_inputs": False,
-            }
-            for name in ("ams-kernel", "ams-spec", "ams-gone")
-        }
+    def test_a_test_that_spawned_a_program_runs_on_a_change_to_the_kernel_or_the_compiler(self, moved):
+        """Whichever program it spawned, since every program is built from the kernel's package with the pinned compiler; an edit to nothing it read skips it; and an entry naming a program the tree does not list runs."""
+        spawned = _spawned("ams-kernel", "ams-spec", "ams-gone")
         record = _record(BASE_FILES, {**TESTS, **spawned}, dict(STATIC))
         edit = cc.select(record, {**BASE_FILES, moved: "9"})
         assert not set(spawned) & edit.skip
         assert "engine/test_t.py::reads_b" in edit.skip
         other = cc.select(record, {**BASE_FILES, "b.yaml": "9"})
         assert set(spawned) & other.skip == {"engine/test_t.py::ams-kernel", "engine/test_t.py::ams-spec"}
+
+    def test_an_edit_to_a_package_skips_a_test_whose_programs_are_not_built_from_it(self):
+        """An edit to the sweep package runs a test that spawned the sweep binary or the build binary, which are built from it, and skips one that spawned only the kernel or only the spec loader, which are not."""
+        files = {**BASE_FILES, "engine/sweep-blood/snapshot.blood": "s"}
+        spawned = _spawned("ams-kernel", "ams-spec", "ams-sweep", "ams-build")
+        record = _record(files, {**TESTS, **spawned}, dict(STATIC))
+        edit = cc.select(record, {**files, "engine/sweep-blood/snapshot.blood": "9"})
+        assert set(spawned) & edit.skip == {"engine/test_t.py::ams-kernel", "engine/test_t.py::ams-spec"}
 
     def test_a_dynamically_imported_modules_closure_counts(self):
         record = _record(BASE_FILES, TESTS, dict(STATIC))
@@ -376,6 +408,25 @@ class TestSelection:
         assert cc.select({"fingerprint": "fp", "files": BASE_FILES}, BASE_FILES).skip == frozenset()
         assert cc.select(None, BASE_FILES).skip == frozenset()
 
+    def test_closures_without_the_format_marker_count_as_none(self):
+        """A record whose `closures` predates `CLOSURES_FORMAT` gives no selection, names no extra path, and merges as no previous closures, so the whole lane runs once."""
+        record = _record(BASE_FILES, TESTS, dict(STATIC))
+        del record["closures"]["format"]
+        selection = cc.select(record, {**BASE_FILES, "a.yaml": "9"})
+        assert selection.skip == frozenset()
+        assert selection.reason == "no per-test closures recorded yet"
+        assert cc.closure_of(record["closures"], "engine/test_t.py::reads_a") is None
+        assert cc.extra_paths(record["closures"], {}) == []
+        assert cc.entries_by_test(record["closures"]) == {}
+
+    def test_an_index_that_names_no_entry_runs_its_test(self):
+        record = _record(BASE_FILES, TESTS, dict(STATIC))
+        record["closures"]["index"]["engine/test_t.py::reads_b"] = len(record["closures"]["entries"])
+        record["closures"]["index"]["engine/test_u.py::imports_m"] = True
+        selection = cc.select(record, {**BASE_FILES, "a.yaml": "9"})
+        assert selection.skip == frozenset()
+        assert selection.known == 2
+
     def test_nothing_moved_keeps_every_test_with_traced_inputs_off(self):
         record = _record(BASE_FILES, TESTS, dict(STATIC))
         selection = cc.select(record, dict(BASE_FILES))
@@ -387,6 +438,47 @@ class TestSelection:
         assert text.startswith("2 of 4 recorded tests run")
         assert "a.yaml" in text
         assert cc.Selection(reason="why").describe() == "every test runs (why)"
+
+
+class TestThePackedTests:
+    def test_a_shared_entry_is_stored_once(self):
+        shared = {"reads": ["a.yaml"], "modules": [], "untraced_inputs": False}
+        entries, index = cc.pack_tests({"t::b": dict(shared), "t::a": dict(shared), "t::c": {"reads": []}})
+        assert entries == [shared, {"reads": []}]
+        assert index == {"t::a": 0, "t::b": 0, "t::c": 1}
+        assert cc.unpack_tests(entries, index) == {"t::a": shared, "t::b": shared, "t::c": {"reads": []}}
+
+    def test_a_malformed_table_or_index_unpacks_to_none_or_drops_the_test(self):
+        assert cc.unpack_tests({}, {}) is None
+        assert cc.unpack_tests([], []) is None
+        assert cc.unpack_tests(
+            [{"reads": []}, "x"], {"t::a": 0, "t::b": 1, "t::c": 2, "t::d": -1, "t::e": "0"}
+        ) == {"t::a": {"reads": []}}
+
+    def test_the_sidecar_round_trips_and_stores_each_entry_once(self, tmp_path: Path):
+        path = tmp_path / "sidecar.json"
+        cc.write_sidecar(
+            path,
+            ["t::b", "t::a", "t::a", "t::c"],
+            {"t::a": {"reads": ["x"]}, "t::b": {"reads": ["x"]}},
+            {"m.py": {"y"}},
+        )
+        stored = json.loads(path.read_text())
+        assert stored["format"] == cc.SIDECAR_FORMAT
+        assert stored["entries"] == [{"reads": ["x"]}]
+        assert stored["tests"] == {"t::a": 0, "t::b": 0}
+        payload = cc.read_sidecar(path)
+        assert payload is not None
+        assert payload["collected"] == ["t::a", "t::b", "t::c"]
+        assert payload["tests"] == {"t::a": {"reads": ["x"]}, "t::b": {"reads": ["x"]}}
+        assert payload["module_reads"] == {"m.py": ["y"]}
+
+    def test_a_sidecar_of_another_format_or_without_its_table_reads_as_none(self, tmp_path: Path):
+        path = tmp_path / "sidecar.json"
+        path.write_text(json.dumps({"format": "ams-contracts-closures/4", "collected": [], "tests": {}}))
+        assert cc.read_sidecar(path) is None
+        path.write_text(json.dumps({"format": cc.SIDECAR_FORMAT, "collected": [], "tests": {}}))
+        assert cc.read_sidecar(path) is None
 
 
 class TestSelectionFiles:
@@ -490,7 +582,7 @@ class TestContractsLifecycle:
         ac.record_green(ac.contracts_green(), stored["fingerprint"], files=files, closures=stored["closures"])
         run = cc.prepare_run(contracts_tree, True)
         cc.start_run(run)
-        tests = stored["closures"]["tests"]
+        tests = cc.entries_by_test(stored["closures"])
         cc.write_sidecar(cc.sidecar_path(run.record_path), list(tests), tests)
         assert cc.finish_run(contracts_tree, run, True).status == "recorded"
         record = ac.read_green_record(run.record_path)
@@ -510,19 +602,19 @@ class TestContractsLifecycle:
         _write(contracts_tree, "extra.txt", "two")
         run = cc.prepare_run(contracts_tree)
         cc.start_run(run)
-        collected = list(previous["closures"]["tests"])
+        collected = list(cc.entries_by_test(previous["closures"]))
         cc.write_sidecar(
             cc.sidecar_path(run.record_path),
             collected,
-            {collected[0]: previous["closures"]["tests"][collected[0]]},
+            {collected[0]: cc.entries_by_test(previous["closures"])[collected[0]]},
         )
         ac.record_green(run.record_path, "unrelated", files={}, closures={"tests": {}})
         assert cc.finish_run(contracts_tree, run, True).status == "recorded"
         recorded = ac.read_green_record(run.record_path)
         assert recorded is not None
-        assert recorded["closures"]["tests"][collected[1]] == previous["closures"]["tests"][collected[1]] | {
-            "programs": []
-        }
+        assert cc.entries_by_test(recorded["closures"])[collected[1]] == cc.entries_by_test(
+            previous["closures"]
+        )[collected[1]] | {"programs": []}
 
     def test_a_tracked_unlink_and_reappearance_run_every_test(self, contracts_tree):
         _save_contracts_record(contracts_tree)
@@ -596,7 +688,7 @@ def test_both_contracts_callers_make_the_same_lifecycle_decisions(contracts_tree
         spawned.append(skip)
         assert not cc.sidecar_path(record_path).exists()
         if case != "missing-sidecar":
-            tests = previous["closures"]["tests"]
+            tests = cc.entries_by_test(previous["closures"])
             cc.write_sidecar(
                 cc.sidecar_path(record_path),
                 list(tests),
@@ -637,10 +729,13 @@ def test_both_contracts_callers_make_the_same_lifecycle_decisions(contracts_tree
     else:
         assert len(spawned) == 1 and record is not None
         assert spawned[0] == ({"engine/test_u.py::plain"} if case == "extra" else frozenset())
+        assert not cc.sidecar_path(record_path).exists()
         if case == "missing-sidecar":
             assert "closures" not in record
         else:
-            assert set(record["closures"]["tests"]) == set(previous["closures"]["tests"])
+            assert set(cc.entries_by_test(record["closures"])) == set(
+                cc.entries_by_test(previous["closures"])
+            )
 
 
 def test_queued_contracts_refreshes_selection_after_waiting(contracts_tree, monkeypatch):
@@ -720,15 +815,15 @@ def test_an_unpublished_cycle_run_leaves_the_green_record_alone(contracts_tree, 
 class TestMerge:
     def test_a_narrowed_run_keeps_the_previous_closures_of_the_tests_it_kept_off(self, synthetic_tree: Path):
         _write(synthetic_tree, "engine/test_t.py", "from pkg import a\n")
-        previous = {
-            "static": {},
-            "module_reads": {"pkg/b.py": ["old.yaml"]},
-            "tests": {
+        previous = _closures(
+            {},
+            {"pkg/b.py": ["old.yaml"]},
+            {
                 "engine/test_t.py::kept_off": {"reads": ["k.yaml"], "modules": [], "untraced_inputs": False},
                 "engine/test_t.py::ran": {"reads": ["stale.yaml"], "modules": [], "untraced_inputs": False},
                 "engine/test_t.py::gone": {"reads": [], "modules": [], "untraced_inputs": False},
             },
-        }
+        )
         sidecar = {
             "format": cc.SIDECAR_FORMAT,
             "collected": ["engine/test_t.py::kept_off", "engine/test_t.py::ran", "engine/test_t.py::new"],
@@ -745,23 +840,42 @@ class TestMerge:
         }
         merged = cc.merge_closures(synthetic_tree, previous, sidecar)
         assert merged is not None
-        assert set(merged["tests"]) == {
+        assert set(cc.entries_by_test(merged)) == {
             "engine/test_t.py::kept_off",
             "engine/test_t.py::ran",
             "engine/test_t.py::new",
         }
-        assert merged["tests"]["engine/test_t.py::kept_off"]["reads"] == ["k.yaml"]
-        assert merged["tests"]["engine/test_t.py::ran"]["reads"] == ["fresh.yaml", "pkg/c.py"]
-        assert merged["tests"]["engine/test_t.py::new"]["untraced_inputs"] is True
-        assert merged["tests"]["engine/test_t.py::ran"]["programs"] == ["ams-kernel", "ams-sweep"]
-        assert merged["tests"]["engine/test_t.py::kept_off"]["programs"] == []
+        assert cc.entries_by_test(merged)["engine/test_t.py::kept_off"]["reads"] == ["k.yaml"]
+        assert cc.entries_by_test(merged)["engine/test_t.py::ran"]["reads"] == ["fresh.yaml", "pkg/c.py"]
+        assert cc.entries_by_test(merged)["engine/test_t.py::new"]["untraced_inputs"] is True
+        assert cc.entries_by_test(merged)["engine/test_t.py::ran"]["programs"] == ["ams-kernel", "ams-sweep"]
+        assert cc.entries_by_test(merged)["engine/test_t.py::kept_off"]["programs"] == []
         assert set(merged["static"]) == {"engine/test_t.py", "pkg/lazy.py", "pkg/c.py", *cc.CONFTEST_PATHS}
-        assert merged["tests"]["engine/test_t.py::ran"]["modules"] == ["pkg/c.py", "pkg/lazy.py"]
+        assert cc.entries_by_test(merged)["engine/test_t.py::ran"]["modules"] == ["pkg/c.py", "pkg/lazy.py"]
         assert "pkg/sib.py" in merged["static"]["engine/test_t.py"]
         assert merged["module_reads"] == {"pkg/b.py": ["new.yaml", "old.yaml"]}
 
     def test_no_sidecar_means_no_closures(self, synthetic_tree: Path):
         assert cc.merge_closures(synthetic_tree, None, None) is None
+
+    def test_the_merge_stores_each_distinct_entry_once_and_ignores_unmarked_previous_closures(
+        self, synthetic_tree: Path
+    ):
+        _write(synthetic_tree, "engine/test_t.py", "")
+        entry = {"reads": ["a.yaml"], "modules": [], "programs": [], "untraced_inputs": False}
+        unmarked = {"static": {}, "module_reads": {}, "tests": {"engine/test_t.py::kept_off": dict(entry)}}
+        sidecar = {
+            "format": cc.SIDECAR_FORMAT,
+            "collected": ["engine/test_t.py::kept_off", "engine/test_t.py::one", "engine/test_t.py::two"],
+            "tests": {"engine/test_t.py::one": dict(entry), "engine/test_t.py::two": dict(entry)},
+            "module_reads": {},
+        }
+        merged = cc.merge_closures(synthetic_tree, unmarked, sidecar)
+        assert merged is not None
+        assert merged["format"] == cc.CLOSURES_FORMAT
+        assert merged["entries"] == [entry]
+        assert merged["index"] == {"engine/test_t.py::one": 0, "engine/test_t.py::two": 0}
+        assert "tests" not in merged
 
 
 class TestRecordPayload:
@@ -859,7 +973,7 @@ class TestTheGateNarrows:
         assert record is not None
         assert record["files"]["a.yaml"] == "9"
         assert record["files"]["c.yaml"] == "absent"
-        tests = record["closures"]["tests"]
+        tests = cc.entries_by_test(record["closures"])
         assert tests["engine/test_t.py::reads_a"]["reads"] == ["a.yaml", "c.yaml"]
         assert tests["engine/test_t.py::reads_b"]["reads"] == ["b.yaml"]
         assert tests["engine/test_t.py::spawns"]["reads"] == ["a.yaml", "c.yaml"]
@@ -962,7 +1076,7 @@ def shared():
 """
 
 CHILD_TESTS = '''
-"""One test per recorded fact: a plain read, a font mapped through HarfBuzz, a fixture's read credited to two requesters, a hermetic git child, a child named as the kernel is, an ordinary child, a multiprocessing child, and a dynamic import, which `importlib.import_module` performs without the import audit event a statement raises, so the module's source shows up as a read."""
+"""One test per recorded fact: a plain read, a font mapped through HarfBuzz, a fixture's read credited to two requesters, a hermetic git child, a child named as the kernel is, an ordinary child, a multiprocessing child, a dynamic import, which `importlib.import_module` performs without the import audit event a statement raises, so the module's source shows up as a read, and a spec reading an earlier read left in the process, which starts no child and still names the spec loader."""
 
 import multiprocessing
 import subprocess
@@ -1014,6 +1128,13 @@ def test_dynamic_import():
     import importlib
 
     assert importlib.import_module("engine.tools.green_record")
+
+
+def test_reused_spec_reading():
+    from engine.pipeline import spec_load
+
+    spec_load._TEXTS_READ["read-yaml", "a: 1\\n"] = [{{"a": 1}}]
+    assert spec_load.read_yaml(["a: 1\\n"]) == [[{{"a": 1}}]]
 '''
 
 
@@ -1032,7 +1153,7 @@ class TestTheRecorderEndToEnd:
     def test_every_recorded_fact_is_written_to_the_sidecar(self, pytester, monkeypatch, tmp_path, workers):
         sidecar = tmp_path / "closures.json"
         result = _child(pytester, monkeypatch, "-n", workers, "--closure-record", str(sidecar))
-        result.assert_outcomes(passed=9)
+        result.assert_outcomes(passed=10)
         payload = cc.read_sidecar(sidecar)
         assert payload is not None
         tests = payload["tests"]
@@ -1054,6 +1175,11 @@ class TestTheRecorderEndToEnd:
         assert tests["test_child.py::test_ordinary_child"]["untraced_inputs"]
         assert tests["test_child.py::test_multiprocessing_child"]["untraced_inputs"]
         assert "engine/tools/green_record.py" in tests["test_child.py::test_dynamic_import"]["reads"]
+        assert tests["test_child.py::test_reused_spec_reading"]["programs"] == ["ams-spec"]
+        assert not tests["test_child.py::test_reused_spec_reading"]["untraced_inputs"]
+
+    def test_the_spec_loader_and_the_recorder_name_one_event(self):
+        assert spec_load.PROGRAM_EVENT == closure_record.PROGRAM_EVENT
 
     def test_a_selection_file_keeps_its_tests_off_and_they_stay_collected(
         self, pytester, monkeypatch, tmp_path
@@ -1073,7 +1199,7 @@ class TestTheRecorderEndToEnd:
             "--closure-skip",
             str(selection),
         )
-        result.assert_outcomes(passed=7, deselected=2)
+        result.assert_outcomes(passed=8, deselected=2)
         payload = cc.read_sidecar(sidecar)
         assert payload is not None
         assert "test_child.py::test_plain_read" in payload["collected"]
@@ -1081,7 +1207,7 @@ class TestTheRecorderEndToEnd:
 
     def test_without_the_option_no_sidecar_is_written(self, pytester, monkeypatch, tmp_path):
         result = _child(pytester, monkeypatch, "-n", "0")
-        result.assert_outcomes(passed=9)
+        result.assert_outcomes(passed=10)
         assert not list(tmp_path.glob("*.json"))
 
 

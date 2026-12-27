@@ -664,6 +664,29 @@ def test_each_facts_refusal_reaches_the_caller_in_its_words(mini, tmp_path):
     assert facts(mini.font, mini.kern_classes) == output and output.is_file()
 
 
+@pytest.mark.usefixtures("one_driver")
+def test_a_rune_edit_before_the_deep_sweep_loads_the_spec_stops_the_sweep(mini, tmp_path, monkeypatch):
+    """`make conform-deep` reads the rune digests before its checks of the table's stamp and loads the spec only after them, in `deep_sweep.sweep_inputs`, which has the facts written over the tables under the stamp of the sources on disk at that moment. A rune edit in that gap moves the stamp (`run_build.tables_inputs`), so the facts are refused and the sweep stops before it plans, and its refresh of the deep replay's record never names digests the swept spec was not loaded from."""
+    from engine.pipeline import run_build, spec_load
+    from engine.test_kern_inventory import write_tables
+    from engine.tools import deep_sweep, sweep_run_exec
+
+    build = tmp_path / "build"
+    write_tables(build, mini.tables, STAMP)
+    (build / sweep_run_exec.FONT_NAME).write_bytes(mini.font.read_bytes())
+    monkeypatch.setattr(run_build, "OUT_DIR", build)
+    monkeypatch.setattr(spec_load, "load_default_spec", lambda: mini.spec)
+    monkeypatch.setattr(deep_sweep, "build_kern_classes", lambda: mini.kern_classes)
+    monkeypatch.setattr(run_build, "tables_inputs", lambda: STAMP)
+    with deep_sweep.sweep_inputs("ams-deep-sweep-") as inputs:
+        assert inputs.facts.is_file() and inputs.spec is mini.spec
+    monkeypatch.setattr(run_build, "tables_inputs", lambda: f"{STAMP}-edited")
+    with pytest.raises(SystemExit, match="the sweep's facts were refused") as refused:
+        with deep_sweep.sweep_inputs("ams-deep-sweep-"):
+            pytest.fail("the facts were written over tables stamped for other sources")
+    assert f'the head is stamped "{STAMP}" where the build is stamped "{STAMP}-edited"' in str(refused.value)
+
+
 @pytest.mark.parametrize(
     "stdout",
     [

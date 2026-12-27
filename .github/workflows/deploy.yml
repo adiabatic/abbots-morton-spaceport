@@ -1,7 +1,7 @@
 name: Build and Deploy
 
 # The fonts are built on the author's machine, because the Senior's table build needs more memory than a hosted runner has, and this workflow publishes them: it compiles no program and builds no table. HACKING.md § Cutting a release gives the order.
-# A rehearsal is a manual run with `rehearse` set and `tag` naming a draft that `make draft-release ARGS='--rehearse --apply'` uploaded for a rehearsal/ tag. It runs what a tag push runs, short of the two steps with a public effect: it finds the draft by listing the releases, downloads the fonts and checks them against fonts.json and the commit it runs on, makes the WOFF2s, assembles the site and uploads it as the Pages artifact, uploads the release files, extracts the version's FONTLOG.md section as the release notes, builds the zip, attaches it to the draft by the draft's id and reads the draft back. Only a tag push exercises the push trigger, the Pages deployment and the PATCH that publishes the draft: a rehearsal never runs the deploy job or the publish step, and leaves its draft a draft.
+# A rehearsal is a manual run with `rehearse` set and `tag` naming a draft that `make draft-release ARGS='--rehearse --apply'` uploaded for a rehearsal/ tag. It runs what a tag push runs, short of the two steps with a public effect: it finds the draft by listing the releases, downloads the fonts and checks them against fonts.json and the commit it runs on, makes the WOFF2s, assembles the site and uploads it as the Pages artifact, uploads the release files, builds the zip, attaches it to the draft by the draft's id and reads the draft back. Only a tag push exercises the push trigger, the Pages deployment and the PATCH that publishes the draft: a rehearsal never runs the deploy job or the publish step, and leaves its draft a draft.
 on:
   # A site-only redeploy: the pages at the ref it runs on, with the fonts of a published release. With `rehearse`, a rehearsal of the release path instead (above), which deploys nothing.
   workflow_dispatch:
@@ -240,15 +240,6 @@ jobs:
           name: font-files
           path: release-contents
 
-      - name: Extract changelog for this version
-        run: |
-          # Extract text from "### $VERSION" until next "### " or EOF
-          awk "/^### ${VERSION//./\\.}/{found=1; next} /^### /{found=0} found" release-contents/FONTLOG.md > notes.md
-          if ! grep -q '[^[:space:]]' notes.md; then
-            echo "::error::FONTLOG.md has no text under ### $VERSION for the release notes."
-            exit 1
-          fi
-
       - name: Create release zip
         run: |
           cd release-contents
@@ -306,6 +297,7 @@ jobs:
           fi
           echo "The draft $tag holds $zip ($size bytes, $digest) and is still a draft, on run attempt $GITHUB_RUN_ATTEMPT."
 
+      # The PATCH sends no body, so the release keeps the notes its draft holds: the version's FONTLOG.md section, which `make draft-release ARGS=--apply` uploaded, with any edit made to them on GitHub since.
       - name: Publish the release
         if: github.event_name == 'push' && inputs.rehearse != true
         env:
@@ -313,4 +305,4 @@ jobs:
         run: |
           set -euo pipefail
           gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" \
-            -F draft=false -f make_latest=true -F body=@notes.md --jq .html_url
+            -F draft=false -f make_latest=true --jq .html_url

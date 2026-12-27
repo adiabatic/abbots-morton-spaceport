@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import sys
 import threading
 import warnings
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -281,6 +282,8 @@ class YamlRefused(ValueError):
 _TEXTS_READ: dict[tuple[str, str], Any] = {}
 _TEXTS_READ_CAP = 4096
 _TEXTS_READ_LOCK = threading.Lock()
+# The audit event `_read_texts` raises with the program's name for every call, so a recorder of what a call depends on (engine/conftest.py's) credits the spec loader to a caller whose texts an earlier caller in this process read, which starts no process of the binary. engine/tools/closure_record.py's `PROGRAM_EVENT` names the same event, and engine/test_contracts_closure.py holds the two equal.
+PROGRAM_EVENT = "ams.program"
 
 
 def _universal_newlines(text: str) -> str:
@@ -290,7 +293,8 @@ def _universal_newlines(text: str) -> str:
 def _read_texts(
     command: str, answer_format: str, texts: Sequence[str], value: Callable[[dict[str, Any]], Any]
 ) -> list[Any]:
-    """Return, for each of `texts` in order, `value` of the entry `ams-spec <command>` answers for it in its document of the format `answer_format`, or a `YamlRefused` for a text it refuses. The texts not read before in this process (`_TEXTS_READ`) are read in one process of the binary."""
+    """Return, for each of `texts` in order, `value` of the entry `ams-spec <command>` answers for it in its document of the format `answer_format`, or a `YamlRefused` for a text it refuses. The texts not read before in this process (`_TEXTS_READ`) are read in one process of the binary. Every call raises `PROGRAM_EVENT`, since what it returns is the binary's answer whether or not this call started the process that gave it."""
+    sys.audit(PROGRAM_EVENT, spec_exec.PACKAGE)
     with _TEXTS_READ_LOCK:
         known = {text: _TEXTS_READ[command, text] for text in texts if (command, text) in _TEXTS_READ}
     unread = list(dict.fromkeys(text for text in texts if text not in known))

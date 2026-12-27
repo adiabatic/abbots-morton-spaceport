@@ -119,3 +119,18 @@ def test_overview_page_describes_the_readmes_stylistic_sets():
     page = (ROOT / "site" / "index.html").read_text(encoding="utf-8")
     page_sets = re.findall(r'<label><input type="checkbox" value="(ss\d+)">', page)
     assert page_sets == readme_sets
+
+
+def test_readme_lists_the_stylistic_sets_the_font_declares():
+    """The font's stylistic sets are the `ssNN` keys of `features:` in glyph_data/script.yaml, and README's "Stylistic sets" section lists them, in the same order. The other checks of the sets (the Overview page's checkboxes, the site CSS, the review app's glosses and colors) compare against README, so this test is what ties them to the font. The `interactions:` key under `features:` names no set and is left out."""
+    import re
+
+    import yaml
+
+    registry = yaml.safe_load((ROOT / "glyph_data" / "script.yaml").read_text(encoding="utf-8"))
+    declared = [key for key in registry["features"] if re.fullmatch(r"ss\d+", key)]
+    assert declared, "no `ssNN` keys found under `features:` in glyph_data/script.yaml"
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    section = readme.split("## Stylistic sets", 1)[1].split("\n## ", 1)[0]
+    readme_sets = re.findall(r"^- `(ss\d+)`:", section, re.MULTILINE)
+    assert readme_sets == declared

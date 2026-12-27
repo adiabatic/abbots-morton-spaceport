@@ -917,6 +917,34 @@ def test_readiness_fails_the_server_row_for_a_server_that_serves_another_checkou
     assert lines[-1] == "NOT READY"
 
 
+def test_the_cycles_checklist_warns_of_an_absent_server_and_stays_ready(tmp_path):
+    """The artifact cycle calls `readiness` with `absent_server_blocks=False`, so a green pass with nothing listening on the port and every other row passing shows the server row as a `!` warning with its remedy and ends READY."""
+    setup(tmp_path)
+    result, ready = _readiness(tmp_path, absent_server_blocks=False, listening=lambda: False)
+    assert ready is True
+    assert result["checks"]["server"] == {
+        "level": "warn",
+        "detail": "not listening on port 7294",
+        "remedy": "make review-serve",
+    }
+    lines = verdict_ready.checklist(result, ready)
+    assert "  ! server: not listening on port 7294" in lines
+    assert "      remedy: make review-serve" in lines
+    assert lines[-1] == f"READY - adjudicate at {verdict_ready.QUEUE_URL}"
+
+
+def test_the_cycles_checklist_still_fails_a_server_that_serves_another_checkout(tmp_path):
+    setup(tmp_path)
+    result, ready = _readiness(
+        tmp_path, absent_server_blocks=False, listening=lambda: True, other_root=lambda root: "/elsewhere"
+    )
+    assert ready is False
+    assert result["checks"]["server"]["level"] == "fail"
+    lines = verdict_ready.checklist(result, ready)
+    assert "  ✗ server: a review server for another checkout (/elsewhere) holds port 7294" in lines
+    assert lines[-1] == "NOT READY"
+
+
 def test_readiness_without_the_server_row_answers_for_the_corpus_alone(tmp_path):
     """Under `make review-cycle` the Makefile recipe handles the server after the cycle, so the cycle calls `readiness` with `with_server=False`. There is no server row, and READY depends on the corpus alone."""
     setup(tmp_path)
