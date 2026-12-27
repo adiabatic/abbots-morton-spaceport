@@ -2,6 +2,8 @@
 //
 // Departure Mono anchors its accented letters and a few more, most of them for the marks above alone or for the marks below alone. In Mono each of its glyphs that has ink and is no mark takes both: a mark above goes at the top of the ink, and a mark below at the bottom of the ink or at the baseline, whichever is lower, each in the middle of the cell. An anchor that Departure Mono gives stays.
 //
+// Departure Mono draws a combining mark in a cell of its own. In Mono a mark takes no room, and its ink and the anchors that hold it are a cell to the left, over the letter before it.
+//
 // Departure Mono takes the dot off its Latin `i` and `j` before a mark above. Mono takes it off the Cyrillic letters of the same drawings too.
 namespace ams_build
 
@@ -17,6 +19,20 @@ pub fn DepartureRemap.inks(remap: DepartureRemap, inks: [Option<DepartureInk>], 
     let out: Vec<Option<DepartureInk>> = Vec.filled(count, .None)
     for old in 0..inks.len() { out[remap.ids[old]] = inks[old] }
     out
+}
+
+/// Moves the anchor that each mark is held by a cell to the left, and so the anchor on it that another mark attaches to.
+pub fn OtTable.recede_marks(mut table: OtTable) {
+    let cell = (DEPARTURE_CELLS * DEPARTURE_PIXEL).to_i16()
+    for index in 0..table.lookups.len() {
+        let run = table.lookups[index].subtables
+        for at in run.start()..run.end() {
+            let .MarkAttach { marks, anchors, .. } = table.subtables[at] else { continue }
+            for mark in marks.start()..marks.end() { table.anchors[table.marks[mark].anchor].x -= cell }
+            if table.lookups[index].kind != 6 { continue }
+            for place in anchors.start()..anchors.end() { if table.anchor_ids[place] != OT_NONE { table.anchors[table.anchor_ids[place]].x -= cell } }
+        }
+    }
 }
 
 /// Whether the marks of each class go above a glyph: the first mark of the class is held by a point above the baseline.

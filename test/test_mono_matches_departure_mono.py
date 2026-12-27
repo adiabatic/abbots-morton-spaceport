@@ -1,6 +1,6 @@
 """Check that AbbotsMortonSpaceportMono shapes Departure Mono's code points the same way Departure Mono does.
 
-The mono font bundles Departure Mono's glyphs and its GDEF, GSUB, and GPOS tables, and keeps Departure's glyph names. Both fonts have 550 units per em and give every Departure glyph an advance of 350. So the tests compare (glyph name, x advance, x offset, y offset) directly.
+The mono font bundles Departure Mono's glyphs and its GDEF, GSUB, and GPOS tables, and keeps Departure's glyph names. Both fonts have 550 units per em and give every Departure glyph but the marks an advance of 350. So the tests compare (glyph name, x advance, x offset, y offset) directly. A combining mark of Mono's is the exception: it has no advance and is drawn a cell to the left of where Departure Mono draws it, over the letter before it, so its x offset is counted from there.
 """
 
 import unicodedata
@@ -39,20 +39,28 @@ def shape(font: hb.Font, text: str, features: dict[str, bool] | None = None) -> 
     buf.add_str(text)
     buf.guess_segment_properties()
     hb.shape(font, buf, features)
+    advance_of = font.get_glyph_h_advance  # pyright: ignore[reportAttributeAccessIssue]
     return [
-        (font.glyph_to_string(info.codepoint), pos.x_advance, pos.x_offset, pos.y_offset)
+        (
+            font.glyph_to_string(info.codepoint),
+            pos.x_advance,
+            pos.x_offset - (350 if advance_of(info.codepoint) == 0 else 0),
+            pos.y_offset,
+        )
         for info, pos in zip(buf.glyph_infos, buf.glyph_positions)
     ]
 
 
 def test_per_codepoint_glyph_fidelity(departure, mono):
-    """Every code point in Departure's cmap shapes to the same glyph name, advance, and offsets in both fonts with default features."""
+    """Every code point in Departure's cmap shapes to the same glyph name, advance, and offsets in both fonts with default features. A combining mark on its own is drawn a cell to the left of where Departure Mono draws it."""
     cmap = TTFont(DEPARTURE).getBestCmap()
     assert cmap is not None
     mismatches = []
     for codepoint in sorted(cmap):
         char = chr(codepoint)
         expected = shape(departure, char)
+        if unicodedata.category(char) == "Mn":
+            expected = [(name, advance, x - 350, y) for name, advance, x, y in expected]
         actual = shape(mono, char)
         if expected != actual:
             mismatches.append(f"U+{codepoint:04X} {char!r}: departure={expected} mono={actual}")

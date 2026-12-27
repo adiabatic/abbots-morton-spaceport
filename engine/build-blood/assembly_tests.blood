@@ -110,7 +110,7 @@ test "a composite of a composite is refused" {
 }
 
 test "a combining mark that advances is refused" {
-    assert assembly_refused("  uni0301.prop: {bitmap: ['##'], advance_width: 1, is_mark: true}\n").starts_with("the combining mark 'uni0301' has an advance of 50 units, where a mark takes none in Junior and Senior: ")
+    assert assembly_refused("  uni0301.prop: {bitmap: ['##'], advance_width: 1, is_mark: true}\n").starts_with("the combining mark 'uni0301' has an advance of 50 units, where a mark takes none: ")
     assert assembly_refused("  uni0301.prop: {bitmap: ['##'], advance_width: 0, is_mark: true}\n") == ""
 }
 
@@ -221,7 +221,7 @@ test "an accent lands where its mark attaches" {
 
 test "the advance a combining mark is refused with is that of its bitmap, its record or its blank" {
     for (fields, advance) in [("bitmap: ['##']", 200u64), ("bitmap: ['##'], advance_width: 1", 50), ("bitmap: []", 350)] {
-        assert assembly_refused("  uni0301.prop: {$fields, is_mark: true}\n") == "the combining mark 'uni0301' has an advance of $advance units, where a mark takes none in Junior and Senior: key its record 'uni0301.prop' and give that `advance_width: 0`; a mark Mono is to have as well takes a plain record too, 'uni0301', with no `advance_width`"
+        assert assembly_refused("  uni0301.prop: {$fields, is_mark: true}\n") == "the combining mark 'uni0301' has an advance of $advance units, where a mark takes none: give its record `advance_width: 0`"
     }
 }
 
@@ -238,11 +238,18 @@ priv fn assembly_mark_advance(variant: Variant, marks: str) -> str fails { Build
     }
 }
 
-test "the records that Mono and Junior ask for give a mark a full cell in one and no advance in the other" {
-    assert assembly_mark_advance(.Mono, "  uni0313: {bitmap: ['##'], is_mark: true, advance_width: 0}\n")? == "the combining mark 'uni0313' has an advance of 0 units in Mono, where a mark fills a cell of 350: leave `advance_width` out of its plain record, and put the `advance_width: 0` that Junior and Senior take on a record of its own, 'uni0313.prop'"
+test "a mark takes no advance in Mono or in Junior, and Mono draws it in the cell before it" {
+    assert assembly_mark_advance(.Mono, "  uni0313: {bitmap: ['##'], is_mark: true}\n")? == "the combining mark 'uni0313' has an advance of 350 units, where a mark takes none: give its record `advance_width: 0`"
     let prop = "  uni0313.prop: {bitmap: ['##'], is_mark: true, advance_width: 0}\n"
-    let both = "  uni0313: {bitmap: ['##'], is_mark: true}\n$prop"
-    assert assembly_mark_advance(.Mono, both)? == "350" && assembly_mark_advance(.Junior, both)? == "0"
+    let plain = "  uni0313: {bitmap: ['# #'], is_mark: true, advance_width: 0}\n"
+    assert assembly_mark_advance(.Mono, plain)? == "0" && assembly_mark_advance(.Junior, plain)? == "0"
+    for (variant, left) in [(Variant.Mono, -250i64), (Variant.Junior, -75i64)] {
+        let bundled: Option<Departure> = if variant == .Mono { .Some(Departure { glyphs: [], codepoints: [] }) } else { .None }
+        let font = assemble(variant, [], assembly_sources("  space: {advance_width: 7}\n$plain")?, assembly_names(), false, bundled)?
+        let least: i64 = 0
+        for point in assembly_glyph(font, "uni0313").outline.points { least = std.num.min(least, point.x) }
+        assert least == left
+    }
     assert assembly_mark_advance(.Mono, prop)? == "none" && assembly_mark_advance(.Junior, prop)? == "0"
 }
 

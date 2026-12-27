@@ -2422,7 +2422,7 @@
    "unitsPerEm": 550,
    "created": 2082840000,
    "modified": 2082840000,
-   "xMin": 0,
+   "xMin": -300,
    "yMin": -150,
    "xMax": 350,
    "yMax": 550,
@@ -2438,7 +2438,7 @@
    "descent": -150,
    "lineGap": 0,
    "advanceWidthMax": 350,
-   "minLeftSideBearing": 0,
+   "minLeftSideBearing": -300,
    "minRightSideBearing": 0,
    "xMaxExtent": 350,
    "caretSlopeRise": 1,
@@ -2507,7 +2507,7 @@
     "FullName": "Fixture Mono Regular",
     "FamilyName": "Fixture Mono",
     "FontMatrix": [0.0018181818, 0, 0, 0.0018181818, 0, 0],
-    "FontBBox": [0, -150, 350, 550]
+    "FontBBox": [-300, -150, 350, 550]
    },
    "private": {}
   }
@@ -2580,7 +2580,7 @@
    "unitsPerEm": 550,
    "created": 2082840000,
    "modified": 2082840000,
-   "xMin": 0,
+   "xMin": -300,
    "yMin": -150,
    "xMax": 375,
    "yMax": 550,
@@ -2596,7 +2596,7 @@
    "descent": -150,
    "lineGap": 0,
    "advanceWidthMax": 350,
-   "minLeftSideBearing": 0,
+   "minLeftSideBearing": -300,
    "minRightSideBearing": -25,
    "xMaxExtent": 375,
    "caretSlopeRise": 1,
@@ -2665,7 +2665,7 @@
     "FullName": "Fixture Mono Bold",
     "FamilyName": "Fixture Mono",
     "FontMatrix": [0.0018181818, 0, 0, 0.0018181818, 0, 0],
-    "FontBBox": [0, -150, 375, 550]
+    "FontBBox": [-300, -150, 375, 550]
    },
    "private": {}
   }

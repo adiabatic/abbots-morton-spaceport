@@ -370,7 +370,10 @@ pub fn departure_layout(file: DepartureFile, order: Map<str, u16>) -> Layout fai
         let written = std.bytes.Bytes.into_vec(move made)
         let reading = read_departure_form(tag, written, ranks) catch { BuildError { message } => fail departure_unread(tag, message) }
         if reading.first_difference(held) is .Some(part) { fail build_failure("Mono's $tag does not hold what Departure Mono's does: $part differ") }
-        if tag == "GPOS" { table.anchor_inks(remap.inks(file.inks, order.len())) } else { table.undot_twins(order) }
+        if tag == "GPOS" {
+            table.recede_marks()
+            table.anchor_inks(remap.inks(file.inks, order.len()))
+        } else { table.undot_twins(order) }
         let amended = ot_table_bytes(table) catch { BuildError { message } => fail departure_unwritten(tag, message) }
         written = std.bytes.Bytes.into_vec(move amended)
         let _ = read_departure_form(tag, written, ranks) catch { BuildError { message } => fail departure_unread(tag, message) }

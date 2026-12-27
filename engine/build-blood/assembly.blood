@@ -10,11 +10,11 @@
 //
 // # Outlines and metrics
 //
-// A glyph draws its bitmap's filled pixels. A composite, which has a `base` and no bitmap, draws its base's bitmap with its `top` and then its `bottom` accent laid over it at the base's anchors, each accent moved as the `mark` feature moves the combining mark whose bitmap is the accent's. An advance is the record's, or the bitmap's width and two pixels (seven pixels in Mono), less one in Senior for a Quikscript glyph, whose ink keeps its place. The ink is centered in the advance before that pixel is taken, and on the origin when the advance is 0. Bold widens every pixel to the right by half a pixel before the union, and changes no advance, bearing or anchor.
+// A glyph draws its bitmap's filled pixels. A composite, which has a `base` and no bitmap, draws its base's bitmap with its `top` and then its `bottom` accent laid over it at the base's anchors, each accent moved as the `mark` feature moves the combining mark whose bitmap is the accent's. An advance is the record's, or the bitmap's width and two pixels (seven pixels in Mono), less one in Senior for a Quikscript glyph, whose ink keeps its place. The ink is centered in the advance before that pixel is taken, and on the origin when the advance is 0. A combining mark in Mono, which advances nothing either, has its ink where it would be in the cell before it. Bold widens every pixel to the right by half a pixel before the union, and changes no advance, bearing or anchor.
 //
 // # What it refuses
 //
-// Beside a bitmap that cannot be drawn and a composite whose parts do not fit together: an adjustment for a base that the font has no glyph of, since it would move nothing, and a combining mark whose advance is not 0 in Senior and Junior, since it would move the text after it and set its ink off the anchor that the `mark` feature gives it. In Mono a mark fills a cell, as Departure Mono's marks do.
+// Beside a bitmap that cannot be drawn and a composite whose parts do not fit together: an adjustment for a base that the font has no glyph of, since it would move nothing, and a combining mark whose advance is not 0, since it would move the text after it and set its ink off the anchor that the `mark` feature gives it.
 namespace ams_build
 
 /// The font a compile makes: one of the two proportional fonts, or Mono, which bundles Departure Mono's glyphs.
@@ -459,11 +459,12 @@ priv fn assembly_draw(name: str, glyph: GlyphDef, glyphs: Map<str, GlyphDef>, ma
     let pixels = rectangles(drawn.grid, pen.pixel, pen.pixel, drawn.y_offset)
     let ink = drawn.grid.width() * pen.pixel
     let advance = if glyph.advance_width is .Some(width) { width * pen.pixel } else if mono { 7 * pen.pixel } else { ink + 2 * pen.pixel }
-    let x_offset = if advance == 0 { 0 - assembly_half(ink) } else { assembly_half(advance - ink) }
+    let cell = DEPARTURE_CELLS * pen.pixel
+    let x_offset = if mono && glyph.is_mark { assembly_half(cell - ink) - cell } else if advance == 0 { 0 - assembly_half(ink) } else { assembly_half(advance - ink) }
     // The pixel comes off the right side bearing after the centering, so the ink keeps its place on the pixel grid and only the advance shrinks.
     if pen.variant == .Senior && glyph.advance_width.is_none() && assembly_is_quikscript(name) { advance -= pen.pixel }
     let lsb: i64 = 0
-    if advance != 0 {
+    if advance != 0 || mono {
         if !pixels.is_empty() { lsb = pixels[0].x }
         for pixel in pixels { lsb = std.num.min(lsb, pixel.x) }
         lsb += x_offset
@@ -478,13 +479,13 @@ priv fn assembly_draw(name: str, glyph: GlyphDef, glyphs: Map<str, GlyphDef>, ma
     Glyph { name: name.clone(), advance: assembly_unsigned(advance, "advance", name)?, lsb: assembly_signed(lsb, "left side bearing", name)?, outline }
 }
 
-/// Mono's records: the glyph data's as keyed, then Departure Mono's glyphs.
+/// Mono's records: the glyph data's as keyed, then Departure Mono's glyphs, of which the combining marks advance nothing.
 priv fn assembly_mono_records(move data: Map<str, GlyphDef>, departure: Departure) -> Map<str, GlyphDef> {
     let records = data
     for i in 0..departure.glyphs.len() {
         let glyph: view DepartureGlyph = departure.glyphs[i]
         let bitmap: Option<Bitmap> = if glyph.rows.is_empty() { .None } else { .Some(Bitmap { id: BitmapId { origin: .Departure, file: 0, at: i.to_u32() }, rows: glyph.rows.clone() }) }
-        records.insert(glyph.name.clone(), GlyphDef { bitmap, y_offset: .Some(glyph.y_offset), advance_width: .Some(DEPARTURE_CELLS), is_mark: glyph.is_mark })
+        records.insert(glyph.name.clone(), GlyphDef { bitmap, y_offset: .Some(glyph.y_offset), advance_width: .Some(if glyph.is_mark { 0 } else { DEPARTURE_CELLS }), is_mark: glyph.is_mark })
     }
     records
 }
@@ -518,13 +519,9 @@ priv fn assembly_notdef(pen: AssemblyPen) -> Glyph fails { BuildError } {
     Glyph { name: ".notdef", advance: assembly_unsigned(7 * pen.pixel, "advance", ".notdef")?, lsb: assembly_signed(pen.pixel, "left side bearing", ".notdef")?, outline: union_contours(box) }
 }
 
-/// Refuses a combining mark whose advance would move the text after it, or in Mono would not fill a cell.
-@overflow(wrap)
-priv fn assembly_check_mark(name: str, advance: i64, pen: AssemblyPen) fails { BuildError } {
-    let cell = 7 * pen.pixel
-    if pen.variant == .Mono {
-        if advance != cell { fail build_failure("the combining mark '$name' has an advance of $advance units in Mono, where a mark fills a cell of $cell: leave `advance_width` out of its plain record, and put the `advance_width: 0` that Junior and Senior take on a record of its own, '$name.prop'") }
-    } else if advance != 0 { fail build_failure("the combining mark '$name' has an advance of $advance units, where a mark takes none in Junior and Senior: key its record '$name.prop' and give that `advance_width: 0`; a mark Mono is to have as well takes a plain record too, '$name', with no `advance_width`") }
+/// Refuses a combining mark whose advance would move the text after it.
+priv fn assembly_check_mark(name: str, advance: i64) fails { BuildError } {
+    if advance != 0 { fail build_failure("the combining mark '$name' has an advance of $advance units, where a mark takes none: give its record `advance_width: 0`") }
 }
 
 /// Draws a font's glyphs from its records, in Bold when `bold`.
@@ -546,7 +543,7 @@ pub fn assemble_records(variant: Variant, records: FontRecords, names: Map<str, 
     for place in inventory.order {
         let record = place.to_u64()
         let glyph = assembly_draw(keys[record], held[record], records.glyphs, marks, pen)?
-        if held[record].is_mark { assembly_check_mark(keys[record], glyph.advance.to_i64(), pen)? }
+        if held[record].is_mark { assembly_check_mark(keys[record], glyph.advance.to_i64())? }
         ids[record] = glyphs.len().to_u32()
         glyphs.push(glyph)
     }

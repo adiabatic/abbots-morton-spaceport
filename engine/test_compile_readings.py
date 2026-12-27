@@ -51,6 +51,11 @@ def _drawn(contours: list[list[list[int]]]) -> list[list[list[int]]]:
     return sorted(contour[(at := contour.index(min(contour))) :] + contour[:at] for contour in contours)
 
 
+def _marks(font: TTFont) -> set[str]:
+    """The glyphs the font classes as marks."""
+    return {name for name, kind in font["GDEF"].table.GlyphClassDef.classDefs.items() if kind == 3}
+
+
 def _bounds(contours: list[list[list[int]]]) -> list[int]:
     """The least and greatest x, then the least and greatest y, or nothing for a blank glyph."""
     return [
@@ -62,7 +67,7 @@ def _bounds(contours: list[list[list[int]]]) -> list[int]:
 
 
 def test_mono_draws_departure_mono_s_glyphs(mono):
-    """Regular draws each as Departure Mono does. Bold has the same metrics and draws each half a pixel wider."""
+    """Regular draws each as Departure Mono does, but for the combining marks, which take no room and are drawn a cell to the left. Bold has the same metrics and draws each half a pixel wider."""
     with (
         TTFont(readings.DEPARTURE) as departure,
         TTFont(mono["Regular"]) as regular,
@@ -70,9 +75,14 @@ def test_mono_draws_departure_mono_s_glyphs(mono):
     ):
         names = [name for name in departure.getGlyphOrder() if name != ".notdef"]
         assert len(names) > 1000
+        marks = _marks(departure)
         for name in names:
             theirs, plain, wide = (readings.glyph(font, name) for font in (departure, regular, bold))
             contours, drawn, widened = (one.pop("contours") for one in (theirs, plain, wide))
+            if name in marks:
+                assert theirs["advance"] == 350, name
+                theirs = {**theirs, "advance": 0, "width": 0, "lsb": theirs["lsb"] - 350}
+                contours = [[[x - 350, y] for x, y in contour] for contour in contours]
             assert theirs == plain == wide, name
             assert _drawn(drawn) == _drawn(contours), name
             bounds = _bounds(contours)
@@ -114,7 +124,7 @@ def _anchors(font: TTFont, index: int) -> tuple[dict[str, Any], dict[str, Any]]:
 
 @pytest.mark.parametrize("style", readings.STYLES)
 def test_mono_s_layout_is_departure_mono_s(mono, style):
-    """But for the anchors of the glyphs that marks attach to, which the next test reads, and for Cyrillic і and ј, which lose the dot under an accent as i and j do."""
+    """But for the anchors of the glyphs that marks attach to, which the next test reads, for the marks' own anchors, which are a cell to the left as their ink is, and for Cyrillic і and ј, which lose the dot under an accent as i and j do."""
     with TTFont(readings.DEPARTURE) as departure, TTFont(mono[style]) as font:
         theirs, ours = readings.layout(departure), readings.layout(font)
         assert list(theirs) == list(readings.LAYOUT)
@@ -134,8 +144,10 @@ def test_mono_s_layout_is_departure_mono_s(mono, style):
         assert kinds == [[4, 4, 4, 6, 6, 6]] * 2
         for index, kind in enumerate(kinds[0]):
             (marks, bases), (held_marks, held) = (_anchors(one, index) for one in (departure, font))
-            assert held_marks == marks, index
-            assert kind == 4 or held == bases, index
+            assert held_marks == {name: (part, x - 350, y) for name, (part, x, y) in marks.items()}, index
+            assert kind == 4 or held == {
+                name: [(x - 350, y) for x, y in on] for name, on in bases.items()
+            }, index
 
 
 @pytest.mark.parametrize("style", readings.STYLES)
@@ -148,7 +160,7 @@ def test_marks_attach_to_every_glyph_of_departure_mono_s_with_ink(mono, style):
                 for name, anchors in _anchors(one, index)[1].items():
                     assert name not in held, name
                     held[name] = anchors
-        marks = {name for name, kind in departure["GDEF"].table.GlyphClassDef.classDefs.items() if kind == 3}
+        marks = _marks(departure)
         expected = {}
         for name in departure.getGlyphOrder():
             bounds = _bounds(readings.glyph(departure, name)["contours"])
