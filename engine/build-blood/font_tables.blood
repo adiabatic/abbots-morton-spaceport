@@ -4,7 +4,7 @@
 //
 // - `OS/2` is version 4 with `fsSelection` bit 7 (use the typographic metrics) set, the owner's choice: the typographic, `hhea` and Windows metrics are equal in every font, so line spacing does not depend on the bit. Bit 8 is set too, since a family's two faces differ in weight alone. The weight class is 400 in Regular and 700 in Bold, which is how fontconfig tells them apart, and the width class 5 in both. The range bits are those of the blocks that hold a code point the cmap maps, and bit 57 for one past U+FFFF.
 // - `name` has one Windows record for each name and one Macintosh record for each name Mac Roman can encode. A name Mac Roman cannot encode has its Windows record alone, and the font has no `ltag` table.
-// - `OS/2` takes the strikeout line and `post` the underline from the metadata, each the y of the line's top and its thickness.
+// - `OS/2` takes the vendor ID and the strikeout line and `post` the underline from the metadata, each line as the y of its top and its thickness.
 // - `cmap` has format 4 at (0, 3) and (3, 1), format 12 at (0, 4) and (3, 10) when a code point is past U+FFFF, and format 14 at (0, 5) when there is a variation sequence, each selector's sequences non-default. Records that hold the same subtable share it.
 // - `gasp` has one range to 65535 ppem that grid-fits and does not smooth.
 namespace ams_build
@@ -405,7 +405,7 @@ priv fn tables_os2(bold: bool, font: Assembled, max_context: u16) -> FontTable f
     // The family class and the PANOSE bytes.
     for _ in 0..6 { tables_push_field(mut out, 0) }
     for word in tables_unicode_ranges(font.cmap) { out.push_u32_be(word) }
-    out.push_str("????")
+    out.push_str(metadata.vendor_id)
     tables_push_field(mut out, if bold { 0x20 | 0x180 } else { 0x40 | 0x180 })
     let mapped = font.cmap.len()
     let first = if mapped == 0 { 0 } else { font.cmap[0].codepoint }

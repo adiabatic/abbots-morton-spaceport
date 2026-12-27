@@ -9,6 +9,10 @@ metadata:
   license_url: https://openfontlicense.org/
   designer: Nathan Galt
   manufacturer: Nathan Galt
+
+  # The OS/2 table’s vendor ID, always four characters. Four spaces say that the fonts have no ID registered with Microsoft.
+  vendor_id: "    "
+
   vendor_url: https://github.com/adiabatic/abbots-morton-spaceport
   description: "An extension of Helena Zhang\u2019s Departure Mono for Quikscript. Available at <https://github.com/adiabatic/abbots-morton-spaceport>."
 

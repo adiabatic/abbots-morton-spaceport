@@ -112,6 +112,15 @@ test "the strikeout and the underline are read into their own fields" {
     assert metadata.strikeout_position == 200 && metadata.strikeout_thickness == 45 && metadata.underline_position == -100 && metadata.underline_thickness == 50
 }
 
+test "a vendor ID is four printable ASCII characters, and spaces where the metadata names none" {
+    for (line, vendor) in [("", "    "), ("  vendor_id: '    '\n", "    "), ("  vendor_id: ab~1\n", "ab~1")] {
+        let file = parse_glyph_file(font_data_metadata_text("2.000", line), 0)?
+        let .Some(metadata) = file.metadata else { assert false }
+        assert metadata.vendor_id == vendor
+    }
+    for vendor in ["''", "abc", "abcde", "'ab é'", "é1"] { assert font_data_refused(font_data_metadata_text("2.000", "  vendor_id: $vendor\n")).contains("a vendor ID is four printable ASCII characters") }
+}
+
 test "metadata lacks no field and holds none out of range" {
     for field in ["strikeout_position: 200", "strikeout_thickness: 50", "underline_position: -100", "underline_thickness: 50"] { assert font_data_line_refused("  $field\n", "") == "2: `metadata` has no `${field[0..field.find(":") ?? 0]}`" }
     assert font_data_refused("metadata:\n  font_name: F\n") == "2: `metadata` has no `version`"

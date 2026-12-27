@@ -106,6 +106,8 @@ pub struct Metadata {
     pub license: Option<str> = .None,
     pub license_url: Option<str> = .None,
     pub sample_text: Option<str> = .None,
+    /// The four characters of `OS/2`'s vendor ID, spaces for no vendor.
+    pub vendor_id: str = "    ",
     pub vendor_url: Option<str> = .None,
     pub description: Option<str> = .None,
     pub designer: Option<str> = .None,
@@ -384,6 +386,15 @@ priv fn font_data_thickness(doc: ams_spec.Composed, id: u32, what: str) -> i64 f
     units
 }
 
+/// A vendor ID, four printable ASCII characters.
+priv fn font_data_vendor(doc: ams_spec.Composed, id: u32, what: str) -> str fails { BuildError } {
+    let vendor = font_data_string(doc, id, what)?
+    let fits = vendor.len() == 4
+    for at in 0..vendor.len() { fits = fits && vendor.byte(at) >= ' ' && vendor.byte(at) <= '~' }
+    if !fits { fail font_data_at(doc, id, "$what is ${ams_kernel.debug_str(vendor)}, and a vendor ID is four printable ASCII characters") }
+    vendor
+}
+
 priv fn font_data_metadata(doc: ams_spec.Composed, id: u32) -> Metadata fails { BuildError } {
     let found = Metadata { font_name: "", version: 0.0, units_per_em: 0, pixel_size: 0, ascender: 0, descender: 0, cap_height: 0, x_height: 0, strikeout_position: 0, strikeout_thickness: 0, underline_position: 0, underline_thickness: 0 }
     let given: Vec<str> = []
@@ -416,6 +427,7 @@ priv fn font_data_metadata(doc: ams_spec.Composed, id: u32) -> Metadata fails { 
             "license" => { found.license = .Some(font_data_string(doc, value, what)?) },
             "license_url" => { found.license_url = .Some(font_data_string(doc, value, what)?) },
             "sample_text" => { found.sample_text = .Some(font_data_string(doc, value, what)?) },
+            "vendor_id" => { found.vendor_id = font_data_vendor(doc, value, what)? },
             "vendor_url" => { found.vendor_url = .Some(font_data_string(doc, value, what)?) },
             "description" => { found.description = .Some(font_data_string(doc, value, what)?) },
             "designer" => { found.designer = .Some(font_data_string(doc, value, what)?) },
