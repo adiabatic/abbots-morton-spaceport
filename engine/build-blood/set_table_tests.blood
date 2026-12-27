@@ -2,7 +2,7 @@
 //
 // `fixtures/check-sets/table/` is a table the kernel wrote for ·Tea, ·Oy and ·Tea+Oy. Each entry of `fixtures/check-sets/altered-tables.json` is a list of cases, and each case the splices that alter the table's files, `[from, bytes taken out, text put in]` in the order of the places in the file as it stands, and what the check says.
 //
-// The specs the table is of are `table/original.json` and `table/derived.json`, and the table is in the form of a build directory's files unpacked. The splices name bytes of those files, so a table that is written again moves every splice of `altered-tables.json`: change the table only with all of them. The splices and `ok`, whether the check passes, are written by hand, and what it says is its own answer (`uv run python -m engine.tools.goldens check-sets`), which each test holds to parts written here by hand.
+// The specs the table is of are `table/original.json` and `table/derived.json`, and the table is in the form of a build directory's files unpacked. The splices name bytes of those files, so a table that is written again moves every splice of `altered-tables.json`: change the table only with all of them. The splices and `ok`, whether the check passes, are written by hand. What it says of a table it refuses is recorded as `said`, its own answer (`uv run python -m engine.tools.goldens check-sets`), and stays, since a refusal lists each fault by the cell, row or rule it is of, so the refusals state the check; a case that passes records nothing, since its pass line holds counts that move with the table. Each test holds what the check says to parts written here by hand, which state a pass line's counts where a case is about them.
 namespace ams_build
 
 priv const SET_FILES: [str; 3] = ["windows", "settlement", "joins"]
@@ -59,8 +59,8 @@ priv fn wrong_tables(name: str, expected: [(u64, str)]) -> Vec<str> needs { std.
         let (ok, said) = table_said(index, directory)
         if !is_right(expected, at, ok, said) { wrong.push("case $at is not right: $said") }
         hold_verdict("case $at of `$name`, $said", "$ok", value_at(doc, case, "ok"), "`ok` in altered-tables.json")
-        if leave_members("$SETS_FIXTURES/altered-tables.json", [name.clone(), "$at"], [("said", .Some(ams_kernel.json_str(said)))]) { continue }
-        if said != text_at(doc, case, "said") { wrong.push("case $at: $said") }
+        if leave_members("$SETS_FIXTURES/altered-tables.json", [name.clone(), "$at"], [("said", if ok { .None } else { .Some(ams_kernel.json_str(said)) })]) { continue }
+        if if ok { doc.field(case, "said").is_some() } else { said != text_at(doc, case, "said") } { wrong.push("case $at: $said") }
     }
     wrong
 }

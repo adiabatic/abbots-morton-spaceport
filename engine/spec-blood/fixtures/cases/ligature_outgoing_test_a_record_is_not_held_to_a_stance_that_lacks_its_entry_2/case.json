@@ -1,4 +1,10 @@
 {
  "test": "engine/test_ligature_outgoing.py::test_a_record_is_not_held_to_a_stance_that_lacks_its_entry",
- "omissions": false
+ "omissions": false,
+ "holds": [
+  "spec/runes/qsDay_qsIt/stances",
+  "spec/runes/qsIt/stances",
+  "spec/runes/qsDay_qsIt/policy",
+  "spec/runes/qsIt/policy"
+ ]
 }

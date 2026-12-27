@@ -78,7 +78,7 @@ def test_a_group_is_the_files_whose_tests_carry_its_tag(root):
 
 def test_the_checked_in_groups_have_their_tests():
     held = goldens.groups(REPO_ROOT)
-    assert {"emit", "readback", "check-sets", "pins"} <= set(held)
+    assert {"emit", "readback", "check-sets", "kern-inventory", "sweep-facts"} <= set(held)
     for path in (REPO_ROOT / "engine").glob("*-blood/*_tests.blood"):
         text = path.read_text(encoding="utf-8")
         assert text.count('"golden-') == len(goldens._TAGGED.findall(text)), path.name

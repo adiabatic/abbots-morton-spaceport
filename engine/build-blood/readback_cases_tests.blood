@@ -1,4 +1,4 @@
-// The tests of whole read-backs. Each folder under `fixtures/readback/` but for its list of cases holds a request that passes, the files it names, the report of it (`summary.json`) and the rest of that answer (`rest.json`). `fixtures/readback/cases.json` holds what differs from one of them, one thing wrong in each, and what is said of it: the refusal, or the edits that make the two answers its own. The answers are the read-back's own (`uv run python -m engine.tools.goldens readback`). What a case comes to is written by hand, in the test that runs its group: `passes`, `diverges` or `refused`. So a case that comes to another moves to a group of that verdict, if the change is meant.
+// The tests of whole read-backs. Each folder under `fixtures/readback/` but for its list of cases holds a request that passes and the files it names. `fixtures/readback/cases.json` holds what differs from one of them, one thing wrong in each, and what is said of it: the refusal, which the read-back words (`uv run python -m engine.tools.goldens readback` writes it again), or, in `expect`, what is held of the report, which no command writes: `pass`, and the phrase of the coverage message where the case's sidecar does not cover the font, for a case that passes, and for one that diverges `checks`, each check its divergence lines name, the part of a line before its first `: `, with the number of lines that name it, over the lines the report lists in full (not its `… and N more`); `said`, under each of those checks, phrases that some line of that check holds, which say what the check finds wrong (the field, the glyph or the rule, and the value the font has or the one intended), and which were taken from the report when the case was written, not chosen one by one: the clauses of the check's first and last lines up to the first that only explains, with lists past 70 characters left out, and for a line of `bold` that only says a table of Bold is not byte for byte Regular's, where the case does not edit `bold.otf`, the table alone (`Bold's GSUB`), so a change to the wording of a message fails every case whose phrases hold the words it changes, and those phrases are written again by hand; `divergences`, the report's whole count, which a report past fifty lines gives in its `… and N more`; and `intent`, how many of them are divergences from the build's intent. So a case is held to the checks that find it, to how many things each finds and to what it says of them, and not to the whole wording of every line. What a case comes to is written in the test that runs its group: `passes`, `diverges` or `refused`. So a case that comes to another moves to a group of that verdict, if the change is meant.
 //
 // The fonts are small compiled ones: `small` has ·Tea, ·Oy and their ligature, with the build's intent in the request; `letters` has ·Pea, ·Tea and ·It, a cosmetic set, a variation selector and kerning; `marked` has the marks that kern and ·Day+Utter; and `narrowed` has ·See+Utter under a guard, ·Low and ·Exam. The last three have Latin letters and accents, a Bold, a glyph-facts sidecar and the sources of the intent (`letters.yaml`, `kerning.yaml`, `metadata.yaml`, `names.yaml`) beside them. No command makes the fonts and plans again. They are kept as they are.
 //
@@ -73,7 +73,6 @@ priv fn case_answer(files: [(str, Vec<u8>)], doc: ams_kernel.Json, case: u32) ->
     let request = ""
     provide { std.sys.MemFs } {
         for (name, bytes) in files {
-            if name == "summary.json" || name == "rest.json" { continue }
             let changed: Option<u32> = if edits is .Some(held) { doc.field(held, name) } else { .None }
             if name == "request.json" { request = std.text.from_utf8(case_edited(bytes, doc, changed, false))? } else { std.sys.Fs.write_atomic(name, case_edited(bytes, doc, changed, name.ends_with(".otf")))? }
         }
@@ -81,46 +80,86 @@ priv fn case_answer(files: [(str, Vec<u8>)], doc: ams_kernel.Json, case: u32) ->
     }
 }
 
-/// What a case is told, its answer or its refusal; and the one that is expected.
-priv fn case_told(answered: Result<ReadAnswer, BuildError>, files: [(str, Vec<u8>)], doc: ams_kernel.Json, case: u32) -> (str, str) fails { std.sys.IoError, std.Malformed, ams_kernel.JsonError } {
-    let summary = ""
-    let rest = ""
-    for (name, bytes) in files { if name == "summary.json" { summary = std.text.from_utf8(case_edited(bytes, doc, doc.field(case, "summary"), false))? } else if name == "rest.json" { rest = std.text.from_utf8(case_edited(bytes, doc, doc.field(case, "rest"), false))? } }
-    let refusal = "refused: ${doc.text(doc.field(case, "refused") ?? 0)}"
+/// What is wrong with what a case is told, its answer or its refusal, or nothing.
+priv fn case_wrong(answered: Result<ReadAnswer, BuildError>, doc: ams_kernel.Json, case: u32) -> str fails { ams_kernel.JsonError } {
+    let refusal = doc.field(case, "refused")
     match answered {
-        .Err(error) => ("refused: ${error.message}", refusal),
-        .Ok(answer) => {
-            if doc.field(case, "refused").is_some() { return (answer_text(answer), refusal) }
-            let pen = ams_sweep.JsonPen.new(ams_sweep.COMPACT)
-            pen.text(summary)
-            ("${answer_text(answer)}${case_verdict(answer.verdict)}", "{\"format\":\"ams-readback/2\",\"summary\":${pen.take()}$rest${case_report(summary)?}")
+        .Err(error) => {
+            if refusal is .Some(said) { if error.message == doc.text(said) { return "" } }
+            "refused: ${error.message}"
         },
-    }
-}
-
-/// Leaves what a case is told: for a folder's own request, the goldens beside it, and for a request with edits, the refusal or what the answer changes of those goldens.
-priv fn leave_case(answered: Result<ReadAnswer, BuildError>, doc: ams_kernel.Json, case: u32, at: [str], base: str) needs { std.sys.Env, std.sys.Fs } fails { ams_kernel.JsonError } {
-    match answered {
-        .Err(error) => { let _ = leave_members("$CASES/cases.json", at, [("refused", .Some(ams_kernel.json_str(error.message))), ("summary", .None), ("rest", .None)]) },
         .Ok(answer) => {
+            if refusal.is_some() { return "answered" }
             let summary = answer.verdict.summary.clone()
             assert case_verdict(answer.verdict) == case_report(summary)?
             let pen = ams_sweep.JsonPen.new(ams_sweep.COMPACT)
             pen.text(summary)
-            let head = "{\"format\":\"$READBACK_FORMAT\",\"summary\":${pen.take()}"
             let told = answer_text(answer)
-            assert told.starts_with(head)
-            let rest = told[head.len()..].clone()
-            if doc.field(case, "files").is_none() {
-                let _ = leave_golden("$CASES/$base/summary.json", summary)
-                let _ = leave_golden("$CASES/$base/rest.json", rest)
-            } else {
-                let _ = leave_members("$CASES/cases.json", at, [("refused", .None)])
-                let _ = leave_edits("$CASES/cases.json", at, "summary", "$CASES/$base/summary.json", summary)
-                let _ = leave_edits("$CASES/cases.json", at, "rest", "$CASES/$base/rest.json", rest)
+            assert told.starts_with("{\"format\":\"$READBACK_FORMAT\",\"summary\":${pen.take()}")
+            let report = ams_kernel.parse_json(summary)?
+            let whole = ams_kernel.parse_json(told)?
+            let expect = doc.field(case, "expect") ?? 0
+            if doc.field(case, "expect").is_none() { return "no `expect`" }
+            let lines = report.field(report.root, "divergences") ?? 0
+            let coverage = whole.field(whole.root, "coverage") ?? 0
+            if doc.field(expect, "pass").is_some() {
+                if report.kind(report.field(report.root, "pass") ?? 0) != .True || report.len(lines) != 0 { return "diverges" }
+                let phrase = doc.field(expect, "coverage")
+                if phrase is .Some(said) {
+                    if whole.kind(coverage) == .Null || !whole.text(coverage).contains(doc.text(said)) { return "no coverage message with `${doc.text(said)}`" }
+                } else if whole.kind(coverage) != .Null { return "a coverage message: ${whole.text(coverage)}" }
+                return ""
             }
+            if report.kind(report.field(report.root, "pass") ?? 0) == .True { return "passes" }
+            let checks = doc.field(expect, "checks") ?? 0
+            let found: Map<str, u64> = Map.new()
+            let named: Vec<(str, str)> = []
+            for line in 0..report.len(lines) {
+                let text = report.text(report.item(lines, line))
+                if text.starts_with("…") { continue }
+                let cut: u64 = 0
+                while cut + 1 < text.len() && !(text.byte(cut) == ':' && text.byte(cut + 1) == ' ') { cut += 1 }
+                let check = if cut + 1 < text.len() { "${text[..cut]}" } else { "$text" }
+                let had = found.get(check) ?? 0
+                found.insert(check.clone(), had + 1)
+                named.push((check, text.to_owned()))
+            }
+            let missing = ""
+            let listed: u64 = 0
+            let said = doc.field(expect, "said")
+            for at in 0..doc.len(checks) {
+                let check = doc.key(checks, at)
+                let meant = std.num.parse_u64(doc.text(doc.value(checks, at))) ?? 0
+                let got = found.get(check) ?? 0
+                if got != meant { missing.push("; `$check` lines ($got, not $meant)") }
+                listed += 1
+                let phrases: Option<u32> = if said is .Some(held) { doc.field(held, check) } else { .None }
+                if phrases is .Some(list) {
+                    for one in 0..doc.len(list) {
+                        let phrase = doc.text(doc.item(list, one))
+                        let holds = false
+                        for (of, text) in named { holds = holds || (of == check && text.contains(phrase)) }
+                        if !holds { missing.push("; no `$check` line with `$phrase`") }
+                    }
+                } else { missing.push("; `$check` with no phrase in `said`") }
+            }
+            if listed != found.len() { missing.push("; checks `expect` does not list") }
+            if said is .Some(held) { if doc.len(held) != listed { missing.push("; `said` holds checks `checks` does not") } }
+            let count = number_at(report, report.root, "divergence_count")
+            let meant_count = std.num.parse_u64(doc.text(doc.field(expect, "divergences") ?? 0)) ?? 0
+            if doc.field(expect, "divergences").is_none() || count != meant_count { missing.push("; $count divergences in all, not ${doc.text(doc.field(expect, "divergences") ?? 0)}") }
+            if report.len(lines) != std.num.min(count, 51) || (count > 50 && report.text(report.item(lines, 50)) != "… and ${count - 50} more") { missing.push("; the report counts $count and lists ${report.len(lines)}") }
+            let intent = number_at(report, report.field(report.root, "checked") ?? 0, "intent_divergences")
+            let meant_intent = std.num.parse_u64(doc.text(doc.field(expect, "intent") ?? 0)) ?? 0
+            if doc.field(expect, "intent").is_none() || intent != meant_intent { missing.push("; $intent divergences from the intent, not ${doc.text(doc.field(expect, "intent") ?? 0)}") }
+            if missing.is_empty() { "" } else { "the report differs from `expect`$missing" }
         },
     }
+}
+
+/// Leaves the refusal a case is told where it is refused.
+priv fn leave_case(answered: Result<ReadAnswer, BuildError>, at: [str]) needs { std.sys.Env, std.sys.Fs } {
+    if answered is .Err(error) { let _ = leave_members("$CASES/cases.json", at, [("refused", .Some(ams_kernel.json_str(error.message)))]) }
 }
 
 /// The names of a group's cases that are not told as recorded. Every case of the group comes to `verdict`.
@@ -143,11 +182,11 @@ priv fn cases_told_apart(group: str, verdict: str) -> str needs { std.sys.Env, s
                 }
                 hold_verdict("the case `${doc.text(doc.field(case, "name") ?? 0)}` over $base", made, verdict, "the test of its group, `$group`, in readback_cases_tests.blood")
                 if leaves_goldens() {
-                    leave_case(answered, doc, case, [group.clone(), "$at"], base)?
+                    leave_case(answered, [group.clone(), "$at"])
                     continue
                 }
-                let (told, expected) = case_told(answered, files.view_of(), doc, case)?
-                if told != expected { apart.push("${doc.text(doc.field(case, "name") ?? 0)}: $told\n") }
+                let wrong = case_wrong(answered, doc, case)?
+                if !wrong.is_empty() { apart.push("${doc.text(doc.field(case, "name") ?? 0)}: $wrong\n") }
             }
         }
     }

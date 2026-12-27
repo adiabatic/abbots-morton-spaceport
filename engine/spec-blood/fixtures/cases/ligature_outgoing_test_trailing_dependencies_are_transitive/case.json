@@ -1,4 +1,12 @@
 {
  "test": "engine/test_ligature_outgoing.py::test_trailing_dependencies_are_transitive",
- "omissions": false
+ "omissions": false,
+ "holds": [
+  "spec/runes/qsDay_qsIt/stances",
+  "spec/runes/qsIt/stances",
+  "spec/runes/qsMay_qsDay_qsIt/stances",
+  "spec/runes/qsDay_qsIt/policy",
+  "spec/runes/qsIt/policy",
+  "spec/runes/qsMay_qsDay_qsIt/policy"
+ ]
 }

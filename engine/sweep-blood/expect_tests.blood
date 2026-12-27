@@ -1,4 +1,6 @@
 // The `data-expect` grammar: what strings parse to, what they are refused for, the readings of maybe-ligatures, and the glyph-name map.
+//
+// The parses of `fixtures/expect-strings.txt` are recorded output (the `expect-strings` group of `engine/tools/goldens.py`), and they stay: the file is one short line a string, each read by eye against `doc/data-expect.md`, so together they state the grammar, and a change to it shows there as a changed parse of a named string.
 namespace ams_sweep
 
 /// The parse of an expect string in short form, or the refusal: each token's glyph, then its ligature partner after `+`, `+?` or `+|`, its modifiers, and `∅`, with a connection between each two.

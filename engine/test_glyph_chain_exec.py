@@ -43,6 +43,7 @@ from engine.pipeline.model import (
 )
 from engine.test_kern_glyphs import load as load_marked
 from engine.test_kern_glyphs import with_groups, with_kern
+from engine.tools import pins_exec
 
 STAMP = "glyph-chain-exec"
 # The marked alphabet's registry registers no capability set, so the one combination it reports is `default`.
@@ -211,6 +212,30 @@ def test_the_kernable_mini_build_answers_the_records_texts_resolution_and_findin
     assert chain.summary["defect_flags"] == _lines(chain.flags)
     assert chain.unused_records and chain.waiting_on_absent_family
     assert chain.summary["rules"] == len(_table(builds["kernable"])[0].rules) > 0
+
+
+def test_the_pin_checker_reads_the_sidecar_the_chain_writes(builds, tmp_path):
+    """The glyph-facts sidecar the binary writes over the kernable mini build, as it writes it now, is read by the pin checker's reader (`read_glyph_facts` in `engine/sweep-blood/check_font.blood`), which refuses a document of another format and an entry with a key or a value of a type it does not know, and each entry of a glyph the mini font shapes for two of its letters means to it what the sidecar says. `engine/test_glyph_facts.py` holds the reader to entries of each kind from the read-back fixtures' frozen sidecars."""
+    facts = json.loads(_chain(kernable_spec(), builds["kernable"]).texts["glyph_facts"])
+    path = tmp_path / "glyph-facts.json"
+    path.write_text(json.dumps(facts))
+    font = tmp_path / "Senior-Regular.otf"
+    font.write_bytes(
+        (Path(__file__).resolve().parent / "review" / "fixtures" / "mini" / "Senior-Regular.otf").read_bytes()
+    )
+    letters = [chr(rune.codepoint) for rune in kernable_spec().runes.values() if rune.codepoint]
+    texts = [first + second for first in letters for second in letters]
+    answer = pins_exec.check_texts(font, [pins_exec.TextRequest(text) for text in texts], glyph_facts=path)
+    described = [name for name in answer.glyphs if name in facts["glyphs"]]
+    # Every two letters of the mini alphabet shape glyphs whose entries carry each kind of fact.
+    assert {kind for name in described for kind in facts["glyphs"][name]} == {"traits", "bitmap", "isolated"}
+    for name in described:
+        entry = facts["glyphs"][name]
+        assert answer.glyphs[name].facts == pins_exec.GlyphFacts(
+            traits=frozenset(entry.get("traits", ())),
+            bitmap=entry.get("bitmap"),
+            isolated=entry.get("isolated", False),
+        ), name
 
 
 def test_an_allow_list_blesses_what_it_names(builds):

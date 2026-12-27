@@ -1,4 +1,8 @@
 {
  "test": "engine/test_spec_load.py::test_a_ligature_sequence_keeps_its_letters_order",
- "omissions": false
+ "omissions": false,
+ "holds": [
+  "spec/runes/qsIt/sequence",
+  "spec/runes/qsIt_qsDay/sequence"
+ ]
 }

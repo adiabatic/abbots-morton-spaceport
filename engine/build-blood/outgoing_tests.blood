@@ -1,6 +1,8 @@
 // The tests of the ligature outgoing check's reading of rune files, its choice of configurations and its reading of the kernel's answer. The check over the kernel itself is held to the answers recorded in `fixtures/outgoing/cases.json`.
 //
 // Each case there is one check that a test of `engine/test_ligature_outgoing_check.py` runs: `label` is that test's name, with a number after it where the test checks more than once, `spec` the dump of the test's synthetic spec, `runes` the text of its rune files by letter, and `answers` the canned settlements, or null where the kernel settles. A change to such a test is made in its case by hand. What the check answers, `refused` or `counts`, `configurations` and `overlays`, is its own (`uv run python -m engine.tools.goldens outgoing`), but whether it refuses is written by hand: `refused` is null where it does not, and any text where it does, until the command writes the refusal. `spec.json` is a small spec with the sets the choice of configurations asks about.
+//
+// The answers stay recorded: each is a refusal or a few counts, configurations and overlays of one synthetic case, short enough to read beside the case it answers, so the file states what the check does with each case rather than holding a whole output in place.
 namespace ams_build
 
 priv const OUTGOING_AT: str = "under ss03; left=zwnj, right=[qsAwe qsAh edge edge]"

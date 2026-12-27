@@ -1,8 +1,8 @@
-// Runs of `kern-inventory` over the fixture builds of `fixtures/kern-inventory/`, each held to its answer, its document and its kern request.
+// Runs of `kern-inventory` over the fixture builds of `fixtures/kern-inventory/`, each held to what its answer, its document and its kern request are to say.
 //
-// A case's folder holds a spec's dump (`spec.json`, as `kernel_io.write_spec` writes it), the request's fields the dump leaves out (`extras.json`, as `glyph_chain_exec.request_document` writes them), the configurations a run reports (`case.json`), the head line and the join table of the table for every combination of the spec's stylistic sets (`head-every-set.txt`, `joins-every-set.tsv`), the Manual's pages under `site/`, either of which may be missing, the glyph-name map that types the marks (`glyph-names.yaml`), and, for a case that settles from canned answers, `answers.json` (`kernel_io.settle_answers_json`), which lists the texts that settle and refuses every other. The `world-*` cases, `mixed` and `two-rune-pairs` are the alphabet of `engine/test_kern.py`, with join rows, beside lists and reachable cells written by hand for what each case shows. The `marked*` cases are the alphabet of `engine/test_kern_glyphs.py` with its marks typed, of which `marked-unnamed` types only `period`. `marked-kernel`, `mini` (the mini alphabet of `engine/pipeline/fixtures.py`) and `mini-kernable` (`kernable_spec` of `engine/test_glyph_chain_exec.py`) settle through the kernel over their own tables. A record or a drawing that changes in one file of a case usually asks for the same change in its tables and its canned answers. `golden/` holds the answer line, the document where one is built, and the kern request, whose join path is the table's name, `every-set`, where the case gets as far. They are the program's own output, and `uv run python -m engine.tools.goldens kern-inventory` writes them again: read every changed line against the change. What a case comes to is written by hand, in `inventory_outcome`. What the next paragraph says of a case must still hold.
+// A case's folder holds a spec's dump (`spec.json`, as `kernel_io.write_spec` writes it), the request's fields the dump leaves out (`extras.json`, as `glyph_chain_exec.request_document` writes them), the configurations a run reports (`case.json`), the head line and the join table of the table for every combination of the spec's stylistic sets (`head-every-set.txt`, `joins-every-set.tsv`), the Manual's pages under `site/`, either of which may be missing, the glyph-name map that types the marks (`glyph-names.yaml`), and, for a case that settles from canned answers, `answers.json` (`kernel_io.settle_answers_json`), which lists the texts that settle and refuses every other. The `world-*` cases, `mixed` and `two-rune-pairs` are the alphabet of `engine/test_kern.py`, with join rows, beside lists and reachable cells written by hand for what each case shows. The `marked*` cases are the alphabet of `engine/test_kern_glyphs.py` with its marks typed, of which `marked-unnamed` types only `period`. `marked-kernel`, `mini` (the mini alphabet of `engine/pipeline/fixtures.py`) and `mini-kernable` (`kernable_spec` of `engine/test_glyph_chain_exec.py`) settle through the kernel over their own tables. A record or a drawing that changes in one file of a case usually asks for the same change in its tables and its canned answers. What a case comes to is written by hand, in `inventory_outcome`. Every built document agrees with the counts of its answer, and every kern request carries the case's kern records and configurations, a cell for each glyph of its join table with that cell's record, and the Manual's words where the case has its pages, and names its join table by the table's name, `every-set`. The cells, words and marks of the requests of `world-manual` and `marked` are written by hand.
 //
-// The document of each case says what the ladder of witnesses makes of it, which `case_shown` holds it to by hand, whatever its golden says: `world-manual` that the Manual's words come first, `world-context` that a letter of context witnesses a break inside a word, `world-zwnj` and `world-extra-break-zwnj` that a ZWNJ does where no text inside a word is found and `world-extra-break` that it does not where one is, `world-overlay` that ss10 does for ·Utter beside itself, `world-refused` and `marked-refused` that a break no facing pair holds is refused, `world-rune-pairs` and `world-rep-member` which facing pair stands for two letters, `two-rune-pairs` that two spellings read one settlement, `mixed` that a mixed side carries its drawings, and `marked` and `marked-refuses-everything` how texts are cut at marks.
+// The run of each case says what the case is written to show, which `case_shown` holds it to by hand: `world-manual` that the Manual's words come first, `world-context` that a letter of context witnesses a break inside a word, `world-zwnj` and `world-extra-break-zwnj` that a ZWNJ does where no text inside a word is found and `world-extra-break` that it does not where one is, `world-overlay` that ss10 does for ·Utter beside itself, `world-refused` and `marked-refused` that a break no facing pair holds is refused, `world-rune-pairs` and `world-rep-member` which facing pair stands for two letters, `two-rune-pairs` that two spellings read one settlement, `mixed` that a mixed side carries its drawings, `marked` and `marked-refuses-everything` how texts are cut at marks, `marked-kernel` that the kernel settles the texts over the case's own tables, and `marked-unnamed`, `mini` and `world-issues` what is refused of a mark with no code point, an ss10 copy of a cell with a live side and two kern records that cannot be compared.
 namespace ams_build
 
 priv const INVENTORY_CASES: str = "fixtures/kern-inventory"
@@ -60,16 +60,7 @@ priv fn InventoryCase.run(case: InventoryCase, flags: [str]) -> CommandRun needs
     case.run_with(words(canned, flags))?
 }
 
-/// Where a golden of the case is.
-priv fn InventoryCase.golden_path(case: InventoryCase, file: str) -> str { "$INVENTORY_CASES/${case.name}/golden/$file" }
-
-/// A golden of the case, or nothing where it has none.
-priv fn InventoryCase.golden(case: InventoryCase, file: str) -> Option<str> needs { std.sys.Fs } {
-    let path = package_file(case.golden_path(file))
-    if (std.sys.Fs.exists(path) ?? false) { .Some(whole_text(path)) } else { .None }
-}
-
-/// A document a case built, for what is right of it whatever the golden says.
+/// A document a case built.
 priv struct BuiltInventory { doc: ams_kernel.Json }
 
 priv fn BuiltInventory.list(b: BuiltInventory, key: str) -> u32 { at_key(b.doc, b.doc.root, key) }
@@ -158,20 +149,38 @@ priv fn BuiltInventory.manual(b: BuiltInventory) -> (str, Vec<str>) {
 }
 
 /// Holds a case's run to what the case is there to show, and answers whether there is such a thing. The code points are ·Tea's E652, ·Day's E653, ·No's E666, ·It's E670 and ·Utter's E67A.
-priv fn case_shown(name: str, out: str, document: Option<str>) -> bool fails { ams_kernel.JsonError } {
+priv fn case_shown(name: str, out: str, document: Option<str>) -> bool needs { std.sys.Fs } fails { ams_kernel.JsonError } {
     let answer = ams_kernel.parse_json(out)?
     let refused = match name {
         "world-refused" => "E666:E652 breaks between qsNo.loop and qsTea.half under default, which no facing pair holds",
         "marked-refused" => "E652:E666 breaks between qsTea.full and qsNo.flipped under default, which no facing pair holds",
+        "marked-unnamed" => "the kern glyph periodcentered has no code point, so no text can be typed with it",
         _ => "",
     }
     if !refused.is_empty() {
         assert text_at(answer, answer.root, "inventory_error") == refused && document.is_none()
         return true
     }
+    if name == "mini" {
+        assert text_at(answer, answer.root, "internal") == "qsMay.ss10 copies qsMay.loop.ex-y5, which has a live side; an ss10 copy kerns as its source cell only when that cell has neither" && document.is_none()
+        return true
+    }
+    if name == "world-issues" {
+        let issues = at_key(answer, answer.root, "issues")
+        assert answer.len(issues) == 1 && document.is_none()
+        assert answer.text(answer.item(answer.item(issues, 0), 0)) == "E-KERN-INCOMPARABLE" && answer.text(answer.item(answer.item(issues, 0), 1)).contains("both match qsIt.sole | qsTea.full (ss10) with different values")
+        return true
+    }
     let .Some(text) = document else { return false }
     let b = BuiltInventory { doc: ams_kernel.parse_json(text)? }
     assert text == "${ams_sweep.json_value_text(b.doc, b.doc.root)}\n"
+    // A first run builds the document, and its answer counts the document's texts and facing pairs, each pair witnessed by a step of the ladder.
+    assert text_at(answer, answer.root, "state") == "built" && text_at(answer, answer.root, "file") == "changed"
+    assert number_at(answer, answer.root, "texts") == b.doc.len(b.list("texts")) && number_at(answer, answer.root, "pairs") == b.doc.len(b.list("pairs"))
+    let witnessed: u64 = 0
+    let steps = at_key(answer, answer.root, "sources")
+    for at in 0..answer.len(steps) { witnessed += ams_sweep.as_count(answer, answer.value(steps, at)) ?? 0 }
+    assert witnessed == number_at(answer, answer.root, "pairs")
     let sources = value_at(answer, answer.root, "sources")
     if name == "world-manual" {
         let texts = b.list("texts")
@@ -263,12 +272,11 @@ priv fn case_shown(name: str, out: str, document: Option<str>) -> bool fails { a
             for one in 0..b.doc.len(glyphs) { assert value_at(b.doc, b.named_by("runes", at_key(b.doc, b.named_by("glyphs", b.doc.item(glyphs, one)), "rune")), "glyph") == "true" }
         }
         assert settled == 9
+    } else if name == "marked-kernel" {
+        // No canned answer settles it, so every text the ladder tries is settled by the kernel.
+        assert !(std.sys.Fs.exists(package_file("$INVENTORY_CASES/$name/answers.json")) ?? true) && number_at(answer, answer.root, "settled") > number_at(answer, answer.root, "texts") && sources.contains("\"manual\":7,")
     } else if name == "mini-kernable" {
         assert number_at(answer, answer.root, "settled") > number_at(answer, answer.root, "texts")
-        let witnessed: u64 = 0
-        let steps = at_key(answer, answer.root, "sources")
-        for at in 0..answer.len(steps) { witnessed += ams_sweep.as_count(answer, answer.value(steps, at)) ?? 0 }
-        assert witnessed == number_at(answer, answer.root, "pairs")
         assert b.manual().1 == ["·Pea", "·Pea | ◊ZWNJ | ·Tea", "·Tea+Oy", "·Tea+Oy | ·Pea", "·May ~x~ ·It", "·It | ·Pea | ·Tea"]
     } else { return false }
     true
@@ -287,47 +295,32 @@ priv fn inventory_outcome(name: str) -> str {
 /// Whether a case is refused before there is a kern request, for its marks or the Manual's words.
 priv fn has_no_kern_request(name: str) -> bool { name == "marked-unnamed" }
 
-test "the goldens of the kern inventory are those of its cases" {
-    provide { std.sys.Host } {
-        for name in inventory_cases()? {
-            let wanted: Vec<str> = ["answer.json"]
-            if inventory_outcome(name) == "state" { wanted.push("kern-inventory.json") }
-            if !has_no_kern_request(name) { wanted.push("kern-request.json") }
-            assert goldens_apart("$INVENTORY_CASES/$name/golden", wanted)? == ""
-        }
-    }
-}
-
-@tag("golden", "golden-kern-inventory")
-test "every case answers with its golden line and writes its golden document, or none" {
+test "every case answers as it is written to, and writes a document that agrees with its answer, or none" {
     provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
         let dir = std.r#test.TempDir.with_prefix("ams-build-inventory")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let built: u64 = 0
-        let shown: u64 = 0
-        for name in inventory_cases()? {
+        let cases = inventory_cases()?
+        for name in cases {
             let case = InventoryCase.lay(name, dir.path())?
             let ran = case.run([])?
             assert ran.err == "" && ran.status == 0
             let answer = ams_kernel.parse_json(ran.out)?
             hold_verdict("the case `$name`", answer.key(answer.root, 1).to_owned(), inventory_outcome(name), "`inventory_outcome` in kern_inventory_cases_tests.blood")
             let document: Option<str> = try std.sys.Fs.read_text(case.target())
-            if case_shown(name, ran.out, document)? { shown += 1 }
-            assert leave_golden(case.golden_path("answer.json"), ran.out) || case.golden("answer.json") == .Some(ran.out)
-            let left = if document is .Some(text) { leave_golden(case.golden_path("kern-inventory.json"), text) } else { leaves_goldens() }
-            assert left || document == case.golden("kern-inventory.json")
+            assert (inventory_outcome(name) == "state") == document.is_some()
+            if !case_shown(name, ran.out, document)? { std.test.fail_msg("`case_shown` says nothing of the case `$name`") }
             if document.is_some() { built += 1 }
         }
-        assert built >= 13 && shown == 15
+        assert built >= 13 && cases.len() == 19
     }
 }
 
-@tag("golden", "golden-kern-inventory")
-test "the kern request of every case is its golden" {
+test "the kern request of every case carries its kern records, its configurations, the cells of its table and the Manual's words, and names the table" {
     provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
         let dir = std.r#test.TempDir.with_prefix("ams-build-inventory")?
         defer std.r#test.TempDir.close_quiet(move dir)
-        let compared: u64 = 0
+        let made: u64 = 0
         for name in inventory_cases()? {
             let case = InventoryCase.lay(name, dir.path())?
             let ran = case.run(["--kern-request"])?
@@ -335,21 +328,67 @@ test "the kern request of every case is its golden" {
             let text = ran.out.replace("${case.directory}/joins-", "").replace(".tsv\"", "\"")
             let refused = text.starts_with(INVENTORY_REFUSED)
             hold_verdict("the kern request of the case `$name`", if refused { "refused" } else { "made" }, if has_no_kern_request(name) { "refused" } else { "made" }, "`has_no_kern_request` in kern_inventory_cases_tests.blood")
-            if leaves_goldens() {
-                if !refused && leave_golden_json(case.golden_path("kern-request.json"), text, 1) { compared += 1 }
-                continue
+            if refused { continue }
+            let fixtures = package_file("$INVENTORY_CASES/$name")
+            let request = ams_kernel.parse_json(text)?
+            let extras = ams_kernel.parse_json(whole_text("$fixtures/extras.json"))?
+            let listed = ams_kernel.parse_json(whole_text("$fixtures/case.json"))?
+            assert text_at(request, request.root, "format") == "ams-kern-request/2" && text_at(request, at_key(request, request.root, "table"), "joins") == "every-set"
+            assert value_at(request, request.root, "kern") == value_at(extras, extras.root, "kern") && value_at(request, request.root, "configs") == value_at(listed, listed.root, "configs")
+            let inventory = at_key(request, request.root, "inventory")
+            assert text_at(request, at_key(request, inventory, "stamp"), "tables") == "kern-inventory-cli" && request.len(at_key(request, request.root, "cells")) > 0
+            // The cells are the glyphs of the join table and of its `beside` lists, each once.
+            let tabled: Set<str> = Set.new()
+            for line in whole_text("$fixtures/joins-every-set.tsv").split("\n") {
+                if line.is_empty() || line.starts_with("#") || line.starts_with("left\t") { continue }
+                let columns = line.split("\t")
+                tabled.insert(columns[0].clone())
+                tabled.insert(columns[1].clone())
             }
-            if case.golden("kern-request.json") is .Some(golden) {
-                let want = ams_kernel.parse_json(golden)?
-                let got = ams_kernel.parse_json(text)?
-                assert ams_sweep.json_value_text(got, got.root) == ams_sweep.json_value_text(want, want.root)
-                compared += 1
-            } else {
-                // The marks or the Manual's words are refused before there is a request.
-                assert refused
+            let beside = at_key(request, at_key(request, request.root, "table"), "beside")
+            for at in 0..request.len(beside) { for one in 0..request.len(request.value(beside, at)) { tabled.insert(request.text(request.item(request.value(beside, at), one)).to_owned()) } }
+            let cells = at_key(request, request.root, "cells")
+            let named: Vec<str> = []
+            let celled: Set<str> = Set.new()
+            for at in 0..request.len(cells) {
+                let cell = text_at(request, at_key(request, request.item(cells, at), "record"), "name")
+                assert tabled.contains(cell) && !celled.contains(cell)
+                celled.insert(cell.clone())
+                named.push(cell)
             }
+            assert celled.len() == tabled.len()
+            // Each record, minted or realized, is its cell's: its name begins with the cell's rune and stance, and it has an entry or an exit exactly where the cell has one, at the height its name gives.
+            let sides: [(str, u64, str)] = [("entry", 2, ".en-y"), ("exit", 3, ".ex-y")]
+            for list in ["cells", "realized"] {
+                let held = at_key(request, request.root, list)
+                for at in 0..request.len(held) {
+                    let cell = at_key(request, request.item(held, at), "cell")
+                    let record = at_key(request, request.item(held, at), "record")
+                    let glyph = text_at(request, record, "name")
+                    assert glyph.starts_with("${request.text(request.item(cell, 0))}.${request.text(request.item(cell, 1))}")
+                    for (side, slot, mark) in sides {
+                        let anchor = at_key(request, record, side)
+                        let none = request.kind(request.item(cell, slot)) == .Null
+                        if none != (request.kind(anchor) == .Null) { std.test.fail_msg("$name: $glyph has an $side where its cell has none, or none where it has one") }
+                        if !none && !glyph.contains("$mark${request.text(request.item(anchor, 1))}") { std.test.fail_msg("$name: the $side of $glyph is at ${request.text(request.item(anchor, 1))}") }
+                    }
+                }
+            }
+            // The Manual's words are carried where the case has the Manual's pages.
+            assert (request.len(at_key(request, inventory, "words")) > 0) == (std.sys.Fs.exists("$fixtures/site") ?? false)
+            // The two cases of the Manual's words and of marks, written by hand: ·No·Tea and ·It; and four words of marks, a ZWNJ and the angle parenthesis, each glyph of a mark typed with the code point of its base name in glyph-names.yaml.
+            if name == "world-manual" {
+                std.test.assert_eq("the cells of world-manual", std.text.join(named, " "), "qsIt.sole qsIt.sole.ex-y0 qsNo.flipped.en-y0 qsNo.loop qsNo.loop.en-y0 qsTea.full qsTea.half")
+                std.test.assert_eq("the words of world-manual", value_at(request, inventory, "words"), "[[58982,58962],[58992]]")
+                std.test.assert_eq("the marks of world-manual", value_at(request, inventory, "marks"), "{}")
+            } else if name == "marked" {
+                std.test.assert_eq("the cells of marked", std.text.join(named, " "), "qsIt.sole qsNo.loop qsTea.full")
+                std.test.assert_eq("the words of marked", value_at(request, inventory, "words"), "[[8220,58992,58962,46],[58962,8204,58982,58990],[58982,183,8204,58992],[58992,183,58992]]")
+                std.test.assert_eq("the marks of marked", value_at(request, inventory, "marks"), "{\"period\":46,\"periodcentered\":183,\"periodcentered.lowered\":183,\"quotedblleft\":8220,\"qsAngleParenLeft\":58990}")
+            }
+            made += 1
         }
-        assert compared >= 16
+        assert made >= 16
     }
 }
 

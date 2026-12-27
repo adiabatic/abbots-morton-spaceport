@@ -1,4 +1,4 @@
-// The loader's rules pinned case by case. Each folder under `fixtures/cases/` holds a small rune store (`runes/`, `script.yaml`, and a `punctuation.yaml` and a `ligature-omissions.yaml` where the case reads them), `case.json` (the test that wrote the store, and in `omissions` whether the store is held to its ledger) and `expected.json`, the whole answer the store gets: the warnings, then either the error with each issue's file, path, line and message, or all three of the spec, kern payload and extras the load writes. `{case}` stands for the case's folder, which file labels are relative to. A case is named for the test that wrote its store, for a raise site of the loader (`crafted_site_NNNN_…`), or for characters a message quotes with an escape (`crafted_quoting_…`).
+// The loader's rules pinned case by case. Each folder under `fixtures/cases/` holds a small rune store (`runes/`, `script.yaml`, and a `punctuation.yaml` and a `ligature-omissions.yaml` where the case reads them), `case.json` (the test that wrote the store, in `omissions` whether the store is held to its ledger, and, for a store that loads, in `holds` the parts of what the load writes that the case is about) and `expected.json`, the answer the store gets: the warnings, then either the error with each issue's file, path, line and message, or, under `holds`, each part `holds` names with its value as compact JSON text. A part is a path of keys, `/` between them, whose first is `spec`, `kern` or `extras`, the three documents the load writes, so `spec/runes/qsIt/policy` is the policy of ·It in the spec and `kern` the whole kern payload; an empty `holds` holds the warnings alone. `{case}` stands for the case's folder, which file labels are relative to. A case is named for the test that wrote its store, for a raise site of the loader (`crafted_site_NNNN_…`), or for characters a message quotes with an escape (`crafted_quoting_…`).
 //
 // After a change that is meant to change an answer, or for a new case, `uv run python -m engine.tools.spec_cases` writes the answers from this package's loader, for every case or for the ones it is given by name. Then read the diff, and keep only what the change means to move.
 namespace ams_spec
@@ -6,6 +6,15 @@ namespace ams_spec
 priv const CASES: str = "../spec-blood/fixtures/cases"
 /// The variable that names the cases whose `expected.json` is written, one a line. `engine/tools/spec_cases.py` sets it.
 priv const WRITTEN_VARIABLE: str = "AMS_SPEC_WRITE_CASES"
+
+/// What a case's answer holds for a part that names nothing the load writes, or for a load whose `case.json` has no `holds`.
+priv const UNHELD: str = "names nothing the load writes"
+
+/// The value at the path `steps`, from its `at`th step on, of `value`, as JSON text, or nothing where a step names nothing.
+priv fn held_at(value: std.json.Value, steps: [str], at: u64) -> Option<str> {
+    if at == steps.len() { return .Some(value.encode()) }
+    if value.get_view(steps[at]) is .Some(inner) { held_at(inner, steps, at + 1) } else { .None }
+}
 
 /// The loader's answer for the case in `dir`, as the text of its `expected.json`: Python's `json.dumps(answer, indent=1, ensure_ascii=False)` and a newline.
 priv fn case_answer(dir: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
@@ -33,12 +42,24 @@ priv fn case_answer(dir: str) -> str needs { std.sys.Fs } fails { std.sys.IoErro
     }
     match answer {
         .Ok(written) => {
-            w.key("spec")
-            w.str(written.spec.trim_end())
-            w.key("kern")
-            w.str(written.kern.trim_end())
-            w.key("extras")
-            w.str(written.extras.trim_end())
+            w.key("holds")
+            w.begin_object()
+            if case.get_view("holds") is .Some(parts) {
+                let documents = [("spec", std.json.Value.parse(written.spec)?), ("kern", std.json.Value.parse(written.kern)?), ("extras", std.json.Value.parse(written.extras)?)]
+                for at in 0..parts.len() {
+                    let part = ""
+                    if parts.at_view(at) is .Some(item) { part = item.as_str() ?? "" }
+                    let steps = part.split("/")
+                    let held: Option<str> = .None
+                    for (name, document) in documents { if name == steps[0] { held = held_at(document, steps, 1) } }
+                    w.key(part)
+                    w.str(held ?? UNHELD)
+                }
+            } else {
+                w.key("case.json has no `holds`")
+                w.str(UNHELD)
+            }
+            w.end_object()
         }
         .Err(error) => {
             w.key("error")
@@ -114,6 +135,7 @@ priv fn case_problem(name: str, shown: bool) -> Option<str> needs { std.sys.Fs }
         std.json.Bad { .. } => return .Some("$name: case.json is not JSON"),
     }
     let .Some(pinned) = (try std.sys.Fs.read_text("$dir/expected.json")).ok() else { return .Some("$name: expected.json does not read") }
+    if answer.contains(UNHELD) { return .Some("$name: a part of `holds` $UNHELD, or case.json has no `holds`") }
     if answer == pinned { return .None }
     .Some(if shown { "$name: another answer\n${first_difference(answer, pinned)}" } else { "$name: another answer" })
 }

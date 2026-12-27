@@ -1,9 +1,13 @@
 // The tests of whole sweep facts. `fixtures/sweep-facts/` holds a request over the font of `fixtures/readback/letters/`, the spec, the tables and the kern assignment it names, the facts `sweep-facts` writes of it (`facts.json`) and its answer (`answer.json`). `cases.json` beside them holds what differs from it, one thing in each, and what comes of it: the refusal, or the edits that make the facts and the answer its own. The refusals, the facts and the answers are the program's own (`uv run python -m engine.tools.goldens sweep-facts`), but whether a case is refused is written by hand: a case that is has `refused`, which is `""` until the command writes it.
 //
-// The spec is the one of `fixtures/glyph-chain/letters/`, and the join table is the one of `fixtures/emit/letters/`: `windows-every-set.head.json.gz` is its head line (`head-every-set.txt`) gzipped and `joins-every-set.tsv` a copy of its joins. No fact is taken from the table, though a request whose table is damaged is refused. The table's heads and `kern-classes.json` go with the font. The edits are written by hand, as in `readback_cases_tests.blood`, and a file that changes in any byte moves the edits after it. The sweep reads such facts for every unit, so a change to `facts.json` changes what each of them reads.
+// The spec is the one of `fixtures/glyph-chain/letters/`, and the join table is the one of `fixtures/emit/letters/`, which each run writes beside the request as a build leaves it (`write_chain_table`): its head line (`head-every-set.txt`) gzipped as `windows-every-set.head.json.gz`, the windows head stamped `emit-cli` over it, and its joins. No fact is taken from the table, though a request whose table is damaged is refused. The table's heads and `kern-classes.json` go with the font.
+//
+// The facts and the answers stay recorded, since they are small and readable and each case's edits show what one change to the font, the spec, the kerning or the request does to them; the sweep's units read these facts (`engine/sweep-blood/sweep_unit_tests.blood`). The edits are written by hand, as in `readback_cases_tests.blood`, and a file that changes in any byte moves the edits after it. The sweep reads such facts for every unit, so a change to `facts.json` changes what each of them reads.
 namespace ams_build
 
 priv const FACTS_CASES: str = "fixtures/sweep-facts"
+/// The table of the request, which a run writes in its folder.
+priv const FACTS_JOIN_TABLE: str = "fixtures/emit/letters"
 
 /// What the answer or the refusal of a case is to hold, whatever its goldens say.
 priv fn facts_case_part(name: str) -> str {
@@ -28,11 +32,13 @@ priv fn facts_case_run(files: [(str, Vec<u8>)], doc: ams_kernel.Json, case: u32,
         if name == "request.json" {
             let request = std.text.from_utf8(case_edited(bytes, doc, changed, false))?
             for (other, _) in files { if other != "facts.json" { request = request.replace("\"$other\"", "\"$dir/$other\"") } }
+            for other in ["windows-every-set.tsv.gz.head", "windows-every-set.head.json.gz", "joins-every-set.tsv"] { request = request.replace("\"$other\"", "\"$dir/$other\"") }
             // Where the facts go, which is a file of the folder only as their golden.
             request = request.replace("\"facts.json\"", "\"$dir/facts.json\"")
             put_text("$dir/$name", request)?
         } else { std.sys.Fs.write_atomic("$dir/$name", case_edited(bytes, doc, changed, name.ends_with(".otf")))? }
     }
+    write_chain_table(dir, whole_text("$FACTS_JOIN_TABLE/head-every-set.txt"), whole_text("$FACTS_JOIN_TABLE/joins-every-set.tsv"), "emit-cli")?
     if std.sys.Fs.exists("$dir/facts.json")? { std.sys.Fs.remove("$dir/facts.json")? }
     let clock = ams_kernel.Timings.new(false)
     let ran = try run_sweep_facts(FactsPlan { spec: "$dir/spec.json", request: "$dir/request.json", timings: false }, mut clock)

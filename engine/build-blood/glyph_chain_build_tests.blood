@@ -6,10 +6,10 @@
 //
 // `marked` is the alphabet of `engine/test_kern_glyphs.py` (`load` with its glyph file), whose registry lists five punctuation marks as kern glyphs and has the ZWNJ and the namer dot. It has letter records, a mark's own record, a group's and a ligature stance's inherited one, over the breaks of the join rows, the ZWNJ, the edge of a run, the namer dot and the overlay.
 //
-// The files under `golden/` are the program's own output. `uv run python -m engine.tools.goldens glyph-chain` writes them again: read every changed line against the change.
+// A run over each build is held to what its inputs say: the kern pairs its records make, a few members of the kern classes, the glyph facts and the summary that follow from the spec, and the members of the answer that a build is there to show. An issue a kern record raises is held to its code and the words that name the record.
 namespace ams_build
 
-/// A fixture build: a spec's dump, the request's fields it leaves out, the folder of its table with the configurations a run reports and the table's stamp, and the folder of the texts a run over it gives.
+/// A fixture build: a spec's dump, the request's fields it leaves out, the folder of its table with the configurations a run reports and the table's stamp, and its name.
 pub struct ChainFixture {
     pub dump: str,
     pub extras: str,
@@ -17,17 +17,17 @@ pub struct ChainFixture {
     /// The configurations the request reports, each a combination of the table's sets.
     pub configs: Vec<str>,
     pub stamp: str,
-    pub golden: str,
+    pub name: str,
 }
 
 /// Three letters with kern records, a cosmetic set that redraws ·It, a variation selector, a kern glyph and a kern group. ·Tea's isolated cell is no settled cell, so the kern stage draws it.
 priv fn letters_chain() -> ChainFixture {
-    ChainFixture { dump: "fixtures/glyph-chain/letters/spec.json", extras: "fixtures/glyph-chain/letters/extras.json", tables: "fixtures/glyph-chain/letters", configs: ["default"], stamp: "glyph-chain-cli", golden: "fixtures/glyph-chain/golden/letters" }
+    ChainFixture { dump: "fixtures/glyph-chain/letters/spec.json", extras: "fixtures/glyph-chain/letters/extras.json", tables: "fixtures/glyph-chain/letters", configs: ["default"], stamp: "glyph-chain-cli", name: "letters" }
 }
 
 /// An alphabet whose registry lists five punctuation marks as kern glyphs, with a ligature, the ZWNJ and the namer dot.
 priv fn marked_chain() -> ChainFixture {
-    ChainFixture { dump: "fixtures/glyph-chain/marked/spec.json", extras: "fixtures/glyph-chain/marked/extras.json", tables: "fixtures/glyph-chain/marked", configs: ["default"], stamp: "glyph-chain-cli", golden: "fixtures/glyph-chain/golden/marked" }
+    ChainFixture { dump: "fixtures/glyph-chain/marked/spec.json", extras: "fixtures/glyph-chain/marked/extras.json", tables: "fixtures/glyph-chain/marked", configs: ["default"], stamp: "glyph-chain-cli", name: "marked" }
 }
 
 /// The first line of the table's windows file, with its marker and its line's end.
@@ -83,7 +83,7 @@ pub fn ChainFixture.request(fixture: ChainFixture, directory: str, fields: str) 
 /// The files a run writes for the chain's own outputs.
 priv const CHAIN_FILES: [(str, str); 4] = [("kern_tsv", "kern.tsv"), ("kern_classes", "kern-classes.json"), ("glyph_facts", "glyph-facts.json"), ("summary", "summary.json")]
 
-/// The request with a path in `directory` for each of these outputs, under the file's name in the fixture's goldens.
+/// The request with a path in `directory` for each of these outputs, under the file's name.
 priv fn with_paths(request: str, directory: str, files: [(str, str)]) -> str {
     let out = request.clone()
     for file in files { out = edited_once(out, "\"${file.0}\":null", "\"${file.0}\":\"$directory/${file.1}\"") }
@@ -138,92 +138,87 @@ priv fn answer_at(answer: str, keys: [str]) -> str {
     if doc.is_text(node) { doc.text(node).to_owned() } else { doc.dumps_value(node, ams_sweep.COMPACT) }
 }
 
-/// Nothing where the text is the golden's, and else where they part.
-priv fn golden_told(fixture: ChainFixture, file: str, text: str) -> str needs { std.sys.Env, std.sys.Fs } {
-    if leave_golden("${fixture.golden}/$file", text) { return "" }
-    let golden = whole_text("${fixture.golden}/$file")
-    if text == golden { return "" }
-    let made = text.split("\n")
-    let held = golden.split("\n")
-    for at in 0..std.num.min(made.len(), held.len()) { if made[at] != held[at] { return "$file parts from its golden at line ${at + 1}" } }
-    "$file has ${made.len()} lines, and its golden ${held.len()}"
-}
-
-/// Holds a text of a run to what is right of it whatever its golden says.
-priv fn assert_chain(fixture: str, file: str, text: str) fails { ams_kernel.JsonError } {
-    if fixture == "marked" && file == "kern.tsv" { for source in ["(inherited)", "kern_groups.both.kern[0]", "glyphs.period.prop.kern[0]"] { assert text.contains(source) } }
-    if file != "answer.json" { return }
-    assert answer_at(text, ["texts"]) == "{}"
-    if fixture == "marked" {
-        assert answer_at(text, ["resolution", "configs"]) == "[\"default\",\"every-set\",\"ss10\"]"
-        return
+/// The rows of a kern table whose value is not 0, each its leading side, its following side, its value and its record by the name of its file, and how many rows it has.
+priv fn kern_rows(text: str) -> (Vec<str>, u64) {
+    let out: Vec<str> = []
+    let count: u64 = 0
+    for line in text.split("\n") {
+        if line.is_empty() || line.starts_with("#") || line.starts_with("leading\t") { continue }
+        count += 1
+        let fields = line.split("\t")
+        assert fields.len() == 8
+        if fields[4] == "0" { continue }
+        let place = fields[5].split("/")
+        out.push("${fields[1]} ${fields[3]} ${fields[4]} ${place[place.len() - 1]}")
     }
-    // The ss10 copy of ·Tea draws a cell that no text settles to, which the run mints for it.
-    let isolated = "[\"qsTea\",\"half\",null,null,[]]"
-    let realized = ams_kernel.parse_json(answer_at(text, ["glyphs", "realized"]))?
-    assert realized.len(realized.root) == 1 && value_at(realized, realized.item(realized.root, 0), "cell") == isolated && answer_at(text, ["ss10_sources", "qsTea.ss10"]) == isolated
-    assert answer_at(text, ["cosmetic_sources", "qsIt.sole.ss06"]) == "[\"qsIt\",\"sole\",null,null,[]]"
-    let sequences = ams_kernel.parse_json(answer_at(text, ["summary", "variation_sequences"]))?
-    let drawn: Vec<str> = []
-    for at in 0..sequences.len(sequences.root) { drawn.push(text_at(sequences, sequences.item(sequences.root, at), "drawn")) }
-    assert drawn == ["unjoined cell", "unjoined cell", "settled cell"]
+    (out, count)
 }
 
-/// How the text a run over the fixture gives for `file` differs from the golden of that name: one of the chain's files, or `answer.json` for the answer.
-priv fn chain_golden_told(fixture: ChainFixture, file: str) -> str needs { std.sys.Host, ams_sweep.Posix } fails { std.sys.IoError, std.os.Errno, ams_kernel.JsonError } {
+/// The run's files and its answer, each by its name in `CHAIN_FILES` or as `answer.json`.
+priv fn chain_texts(fixture: ChainFixture) -> Map<str, str> needs { std.sys.Host, ams_sweep.Posix } fails { std.sys.IoError, std.os.Errno } {
     let scratch = std.r#test.TempDir.with_prefix("ams-glyph-chain")?
     defer scratch.close()?
     let directory = scratch.path()
     fixture.write_tables(directory, [])?
     let told = fixture.run(directory, with_paths(fixture.request(directory, ""), directory, CHAIN_FILES))?
-    if !told.refused.is_empty() { return told.refused }
-    let text = if file == "answer.json" { told.answer.clone() } else { whole_text("$directory/$file") }
-    assert_chain(ams_sweep.file_name(fixture.golden), file, text)?
-    golden_told(fixture, file, text)
+    assert told.refused.is_empty()
+    let out: Map<str, str> = Map.new()
+    for file in CHAIN_FILES { out.insert(file.1.clone(), whole_text("$directory/${file.1}")) }
+    out.insert("answer.json", told.answer.clone())
+    out
 }
 
-test "the glyph chain's goldens are those of its fixtures and of the kern records with issues" {
-    provide { std.sys.Host } {
-        let wanted: Vec<str> = ["letters/issues-unmatched.json", "letters/issues-incomparable.json", "letters/issues-narrower.json"]
-        for folder in ["letters", "marked"] {
-            wanted.push("$folder/answer.json")
-            for file in CHAIN_FILES { wanted.push("$folder/${file.1}") }
-        }
-        assert goldens_apart("fixtures/glyph-chain/golden", wanted)? == ""
+/// The kern pairs that are not 0 of a run over the letters are those of the records of ·Tea, of ·It and of the `stops` group with the period in it, and the kern classes, the summary and the answer agree with the pairs. ·Tea's ss10 copy draws its half cell, which no text settles to, so the run mints it, and the kern classes give the copy that cell's side. The cosmetic set ss06 redraws ·It's sole cells, and the variation selector draws ·Tea's and ·Pea's unjoined cells and ·It's settled one.
+test "a run over the letters writes the kern pairs, the classes, the facts and the answer their inputs give" {
+    provide { std.sys.Host, ams_sweep.Posix } {
+        let texts = chain_texts(letters_chain())?
+        let (rows, count) = kern_rows(texts.get_view("kern.tsv") ?? "")
+        std.test.assert_eq("the kern pairs that are not 0", std.text.join(rows, "\n"), std.text.join([
+            "qsTea[full] qsPea[full] 1 qsTea.yaml:kern[0]", "qsTea[full] qsPea[half exit=x-height] 1 qsTea.yaml:kern[0]", "qsTea[full] qsPea[half exit=y6] 1 qsTea.yaml:kern[0]",
+            "qsIt qsTea[full] -1 qsIt.yaml:kern[0]", "qsIt qsTea[half] -1 qsIt.yaml:kern[0]",
+            "period qsTea[full] -1 punctuation.yaml:kern[0]", "period qsTea[half] -1 punctuation.yaml:kern[0]", "period qsIt -1 punctuation.yaml:kern[0]",
+        ], "\n"))
+        let classes = texts.get_view("kern-classes.json") ?? ""
+        assert answer_at(classes, ["format"]) == "ams-kern-classes/2" && answer_at(classes, ["leading", "qsTea.ss10"]) == "qsTea[half]" && answer_at(classes, ["following", "qsTea.ss10"]) == "qsTea[half]"
+        let values = answer_at(classes, ["values"])
+        for pair in ["[\"qsTea[full]\",\"qsPea[full]\",1]", "[\"qsIt\",\"qsTea[half]\",-1]", "[\"period\",\"qsIt\",-1]"] { assert values.contains(pair) }
+        let facts = texts.get_view("glyph-facts.json") ?? ""
+        assert answer_at(facts, ["format"]) == "ams-glyph-facts/1" && answer_at(facts, ["glyphs", "qsTea.half", "isolated"]) == "true" && answer_at(facts, ["glyphs", "qsPea.half", "traits"]) == "[\"half\"]" && answer_at(facts, ["glyphs", "qsTea.full", "isolated"]) == "absent"
+        let summary = texts.get_view("summary.json") ?? ""
+        assert answer_at(summary, ["kern_facing_pairs"]) == "$count" && answer_at(summary, ["defect_errors"]).contains("qsIt.sole + qsTea.full: a kern of -1 makes the ink touch")
+        let answer = texts.get_view("answer.json") ?? ""
+        assert answer_at(answer, ["texts"]) == "{}" && answer_at(answer, ["summary"]) == answer_at(summary, [])
+        // The ss10 copy of ·Tea draws a cell that no text settles to, which the run mints for it.
+        let isolated = "[\"qsTea\",\"half\",null,null,[]]"
+        let realized = ams_kernel.parse_json(answer_at(answer, ["glyphs", "realized"]))?
+        assert realized.len(realized.root) == 1 && value_at(realized, realized.item(realized.root, 0), "cell") == isolated && answer_at(answer, ["ss10_sources", "qsTea.ss10"]) == isolated
+        assert answer_at(answer, ["ss10_copies"]) == "{\"qsPea\":\"qsPea.ss10\",\"qsTea\":\"qsTea.ss10\",\"qsIt\":\"qsIt.ss10\"}"
+        assert answer_at(answer, ["cosmetic_substitutions", "ss06"]) == "{\"qsIt.sole.locked\":\"qsIt.sole.locked.ss06\",\"qsIt.sole\":\"qsIt.sole.ss06\"}" && answer_at(answer, ["cosmetic_sources", "qsIt.sole.ss06"]) == "[\"qsIt\",\"sole\",null,null,[]]"
+        assert answer_at(answer, ["variation_sequences"]) == "[[65024,[[58962,\"qsTea.half\"],[58960,\"qsPea.half\"],[58992,\"qsIt.sole\"]]]]"
+        let sequences = ams_kernel.parse_json(answer_at(summary, ["variation_sequences"]))?
+        let drawn: Vec<str> = []
+        for at in 0..sequences.len(sequences.root) { drawn.push(text_at(sequences, sequences.item(sequences.root, at), "drawn")) }
+        assert drawn == ["unjoined cell", "unjoined cell", "settled cell"]
     }
 }
 
-@tag("golden", "golden-glyph-chain")
-test "the letters' kern pairs are their golden" { provide { std.sys.Host, ams_sweep.Posix } { assert chain_golden_told(letters_chain(), "kern.tsv")? == "" } }
-
-@tag("golden", "golden-glyph-chain")
-test "the letters' kern classes are their golden" { provide { std.sys.Host, ams_sweep.Posix } { assert chain_golden_told(letters_chain(), "kern-classes.json")? == "" } }
-
-@tag("golden", "golden-glyph-chain")
-test "the letters' glyph facts are their golden" { provide { std.sys.Host, ams_sweep.Posix } { assert chain_golden_told(letters_chain(), "glyph-facts.json")? == "" } }
-
-@tag("golden", "golden-glyph-chain")
-test "the letters' summary is its golden" { provide { std.sys.Host, ams_sweep.Posix } { assert chain_golden_told(letters_chain(), "summary.json")? == "" } }
-
-@tag("golden", "golden-glyph-chain")
-test "the letters' answer is its golden" { provide { std.sys.Host, ams_sweep.Posix } { assert chain_golden_told(letters_chain(), "answer.json")? == "" } }
-
-@tag("golden", "golden-glyph-chain")
-test "the marks' kern pairs are their golden, with a ligature's inherited record, a group's and a mark's own" {
-    provide { std.sys.Host, ams_sweep.Posix } { assert chain_golden_told(marked_chain(), "kern.tsv")? == "" }
+/// The kern pairs that are not 0 of a run over the marks are those of ·It's two records, one of them before the period, of ·Utter's, which the ligature ·Day+Utter inherits, of the `both` group of the period and the left quotation mark, and of the period's own record, and the summary agrees with the pairs. No set but the overlay is reported.
+test "a run over the marks writes the kern pairs of a ligature's inherited record, a group's and a mark's own" {
+    provide { std.sys.Host, ams_sweep.Posix } {
+        let texts = chain_texts(marked_chain())?
+        let (rows, count) = kern_rows(texts.get_view("kern.tsv") ?? "")
+        std.test.assert_eq("the kern pairs that are not 0", std.text.join(rows, "\n"), std.text.join([
+            "qsDay_qsUtter qsIt -1 qsUtter.yaml:kern[0] (inherited)", "qsIt qsTea -1 qsIt.yaml:kern[0]", "qsIt period 1 qsIt.yaml:kern[1]", "qsUtter qsIt -1 qsUtter.yaml:kern[0]",
+            "period qsTea -2 punctuation.yaml:kern_groups.both.kern[0]", "period qsIt -1 punctuation.yaml:glyphs.period.prop.kern[0]", "quotedblleft qsTea -2 punctuation.yaml:kern_groups.both.kern[0]",
+        ], "\n"))
+        let summary = texts.get_view("summary.json") ?? ""
+        assert answer_at(summary, ["kern_facing_pairs"]) == "$count" && answer_at(texts.get_view("kern-classes.json") ?? "", ["format"]) == "ams-kern-classes/2"
+        let facts = texts.get_view("glyph-facts.json") ?? ""
+        assert answer_at(facts, ["glyphs", "qsDay_qsUtter.full", "isolated"]) == "true" && answer_at(facts, ["glyphs", "qsDay.sole.en-y0", "bitmap"]) == "reach"
+        let answer = texts.get_view("answer.json") ?? ""
+        assert answer_at(answer, ["texts"]) == "{}" && answer_at(answer, ["resolution", "configs"]) == "[\"default\",\"every-set\",\"ss10\"]" && answer_at(answer, ["summary"]) == answer_at(summary, [])
+    }
 }
-
-@tag("golden", "golden-glyph-chain")
-test "the marks' kern classes are their golden" { provide { std.sys.Host, ams_sweep.Posix } { assert chain_golden_told(marked_chain(), "kern-classes.json")? == "" } }
-
-@tag("golden", "golden-glyph-chain")
-test "the marks' glyph facts are their golden" { provide { std.sys.Host, ams_sweep.Posix } { assert chain_golden_told(marked_chain(), "glyph-facts.json")? == "" } }
-
-@tag("golden", "golden-glyph-chain")
-test "the marks' summary is its golden" { provide { std.sys.Host, ams_sweep.Posix } { assert chain_golden_told(marked_chain(), "summary.json")? == "" } }
-
-@tag("golden", "golden-glyph-chain")
-test "the marks' answer is its golden" { provide { std.sys.Host, ams_sweep.Posix } { assert chain_golden_told(marked_chain(), "answer.json")? == "" } }
 
 test "a text asked for in the answer is the file's bytes, and no file is written for it" {
     provide { std.sys.Host, ams_sweep.Posix } {
@@ -232,16 +227,17 @@ test "a text asked for in the answer is the file's bytes, and no file is written
         defer scratch.close()?
         let directory = scratch.path()
         letters.write_tables(directory, [])?
+        let written = chain_texts(letters)?
         let bare = letters.request(directory, "")
         let told = letters.run(directory, edited_once(bare, "\"answered\":[]", "\"answered\":[\"kern_tsv\",\"kern_classes\",\"glyph_facts\"]"))?
         assert told.refused.is_empty() && answer_at(told.answer, ["texts"]).starts_with("{\"kern_tsv\":\"") && files_there(directory, CHAIN_FILES).is_empty()
         for file in CHAIN_FILES {
             let held = answer_at(told.answer, ["texts", file.0.clone()])
-            assert if file.0 == "summary" { held == "absent" } else { golden_told(letters, file.1, held) == "" }
+            assert if file.0 == "summary" { held == "absent" } else { held == (written.get_view(file.1) ?? "") }
         }
         let part = letters.run(directory, with_paths(edited_once(bare, "\"answered\":[]", "\"answered\":[\"kern_classes\",\"glyph_facts\"]"), directory, [("kern_tsv", "kern.tsv")]))?
-        assert part.refused.is_empty() && answer_at(part.answer, ["texts", "kern_tsv"]) == "absent" && golden_told(letters, "kern.tsv", whole_text("$directory/kern.tsv")) == ""
-        assert golden_told(letters, "kern-classes.json", answer_at(part.answer, ["texts", "kern_classes"])) == "" && !std.sys.Fs.exists("$directory/kern-classes.json")?
+        assert part.refused.is_empty() && answer_at(part.answer, ["texts", "kern_tsv"]) == "absent" && whole_text("$directory/kern.tsv") == (written.get_view("kern.tsv") ?? "")
+        assert answer_at(part.answer, ["texts", "kern_classes"]) == (written.get_view("kern-classes.json") ?? "") && !std.sys.Fs.exists("$directory/kern-classes.json")?
     }
 }
 
@@ -254,11 +250,12 @@ test "a second run leaves a file that holds its bytes in place and writes a stal
         letters.write_tables(directory, [])?
         let request = with_paths(letters.request(directory, ""), directory, CHAIN_FILES)
         assert letters.run(directory, request)?.refused.is_empty()
+        let pairs = whole_text("$directory/kern.tsv")
         put_text("$directory/kern.tsv", "stale\n")?
         let before: Vec<Option<FileId>> = []
         for file in CHAIN_FILES { before.push(FileId.at("$directory/${file.1}")?) }
         assert letters.run(directory, request)?.refused.is_empty()
-        assert golden_told(letters, "kern.tsv", whole_text("$directory/kern.tsv")) == ""
+        assert whole_text("$directory/kern.tsv") == pairs
         for at in 0..4 { assert (FileId.at("$directory/${CHAIN_FILES[at].1}")? == before[at]) == (CHAIN_FILES[at].0 != "kern_tsv") }
     }
 }
@@ -288,8 +285,8 @@ priv fn set_null(object: str, setting: str) -> str {
     edited_once(object, "\"${parts[0]}\":null", "\"${parts[0]}\":\"${parts[1]}\"")
 }
 
-/// What an answer to these kern records of ·It parts from the golden with, over the letters, once it is known that the run wrote no file.
-priv fn kern_issue_told(records: [str], file: str) -> str needs { std.sys.Host, ams_sweep.Posix } fails { std.sys.IoError, std.os.Errno } {
+/// The kern issues of an answer to these kern records of ·It over the letters, each its code, a space and its message, once it is known that the run wrote no file; or what went otherwise.
+priv fn kern_issue_told(records: [str]) -> Vec<str> needs { std.sys.Host, ams_sweep.Posix } fails { std.sys.IoError, std.os.Errno } {
     let letters = letters_chain()
     let scratch = std.r#test.TempDir.with_prefix("ams-glyph-chain")?
     defer scratch.close()?
@@ -298,25 +295,43 @@ priv fn kern_issue_told(records: [str], file: str) -> str needs { std.sys.Host, 
     let compact = answer_at(with_paths(letters.request(directory, ""), directory, CHAIN_FILES), [])
     let held = answer_at(compact, ["kern", "runes", "qsIt", "records"])
     let told = letters.run(directory, edited_once(compact, "\"qsIt\":{\"records\":$held", "\"qsIt\":{\"records\":[${std.text.join(records.to_vec(), ",")}]"))?
-    if !told.refused.is_empty() { return told.refused }
+    if !told.refused.is_empty() { return [told.refused] }
     let written = files_there(directory, CHAIN_FILES)
-    if !written.is_empty() { return "wrote ${std.text.join(written, " ")}" }
-    golden_told(letters, file, told.answer)
+    if !written.is_empty() { return ["wrote ${std.text.join(written, " ")}"] }
+    if answer_at(told.answer, ["format"]) != "ams-glyph-chain/2" { return [told.answer] }
+    let read = try ams_kernel.parse_json(answer_at(told.answer, ["kern_issues"]))
+    let .Ok(issues) = move read else { return [told.answer] }
+    let out: Vec<str> = []
+    for at in 0..issues.len(issues.root) {
+        let issue = issues.item(issues.root, at)
+        out.push("${issues.text(issues.item(issue, 0))} ${issues.text(issues.item(issue, 1))}")
+    }
+    out
 }
 
-@tag("golden", "golden-glyph-chain")
-test "a kern record that matches no break is answered as its golden, and nothing is written" {
-    provide { std.sys.Host, ams_sweep.Posix } { assert kern_issue_told([it_before_tea(0, -1, "", "exit=top")], "issues-unmatched.json")? == "" }
+/// Whether the issues are one of each of these codes in order, each with its phrase in its message.
+priv fn issues_hold(issues: [str], wanted: [(str, str)]) -> bool {
+    if issues.len() != wanted.len() { return false }
+    for at in 0..issues.len() { if !issues[at].starts_with("${wanted[at].0} ") || !issues[at].contains(wanted[at].1) { return false } }
+    true
 }
 
-@tag("golden", "golden-glyph-chain")
-test "two kern records of one break with two values are answered as their golden, and nothing is written" {
-    provide { std.sys.Host, ams_sweep.Posix } { assert kern_issue_told([it_before_tea(0, -1, "", ""), it_before_tea(1, -2, "", "klass=can-enter-at-baseline")], "issues-incomparable.json")? == "" }
+test "a kern record that matches no break is answered as an issue, and nothing is written" {
+    provide { std.sys.Host, ams_sweep.Posix } { assert issues_hold(kern_issue_told([it_before_tea(0, -1, "", "exit=top")])?, [("E-KERN-UNMATCHED", "glyph_data/runes/qsIt.yaml:kern[0] {right: {family: qsTea, exit: top}, by: -1} matches no break in any configuration")]) }
 }
 
-@tag("golden", "golden-glyph-chain")
-test "a kern record that tells apart two cells of one side is answered as its golden, and nothing is written" {
-    provide { std.sys.Host, ams_sweep.Posix } { assert kern_issue_told([it_before_tea(0, -1, "entry=baseline", "")], "issues-narrower.json")? == "" }
+test "two kern records of one break with two values are answered as an issue, and nothing is written" {
+    provide { std.sys.Host, ams_sweep.Posix } { assert issues_hold(kern_issue_told([it_before_tea(0, -1, "", ""), it_before_tea(1, -2, "", "klass=can-enter-at-baseline")])?, [("E-KERN-INCOMPARABLE", "glyph_data/runes/qsIt.yaml:kern[0] {right: {family: qsTea}, by: -1} and glyph_data/runes/qsIt.yaml:kern[1] {right: {family: qsTea, class: can-enter-at-baseline}, by: -2} both match qsIt.sole | qsTea.full (default, every-set) with different values")]) }
+}
+
+test "a kern record that tells apart two cells of one side is answered as an issue for each facing pair, and nothing is written" {
+    provide { std.sys.Host, ams_sweep.Posix } {
+        let by_record = "-1 by glyph_data/runes/qsIt.yaml:kern[0]"
+        assert issues_hold(kern_issue_told([it_before_tea(0, -1, "entry=baseline", "")])?, [
+            ("E-KERN-NARROWER", "the facing pair qsIt | qsTea[full] resolves to different values across its member breaks (qsIt.sole | qsTea.full (default, every-set) = 0 by no record; qsIt.sole.en-y0 | qsTea.full (default, every-set) = $by_record"),
+            ("E-KERN-NARROWER", "the facing pair qsIt | qsTea[half] resolves to different values across its member breaks (qsIt.sole | qsTea.half (ss10) = 0 by no record; qsIt.sole.en-y0 | qsTea.half.ex-y5 (default, every-set) = $by_record"),
+        ])
+    }
 }
 
 test "a join row that breaks where its left cell exits live is answered as a fault of the program" {
