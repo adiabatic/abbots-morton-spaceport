@@ -68,15 +68,15 @@ jobs:
         include:
           - os: ubuntu-latest
             archive: linux-x86_64
-            sha256: f2189452575967f00d754e8a9c67dc6a915f9d8e8110b65514dcf52547e20b7b
+            sha256: e17a873659d8efbc8b772a50fdfda5d4caa34918f03d69b7bbc519028aceda94
           - os: macos-latest
             archive: macos-arm64
-            sha256: c25990eff1787df0a1be04a66173f5f46c32d0c9c90766ec3b28a70d6f17d5c4
+            sha256: 092cfc0b1a1b47b59e237d0ccf419a0c39ccc57e2f88b348fea947490574fac7
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     env:
       # The release whose archives the matrix holds the hashes of. A move to another release changes engine/package.lock, this line and both hashes together.
-      BLOOD_VERSION: 0.0.22
+      BLOOD_VERSION: 0.0.24
       # What the gate caps its workers at by itself, written here because the memory of the runner depends on it: the macOS runner has 7 GB.
       BLOOD_JOBS: 2
       BLOOD_THREADS: 2

@@ -223,7 +223,8 @@ test "the rules of the table for every set answer each row at each left" {
     provide { std.tasks.PoolTasks } {
         // After an ·It that ends at the x-height, a ·Tea has ss03 on, so the lefts of a block do not all stand before the same letters, and no left can be replayed for another.
         let every = index_of_dump(high_after_set_dump()).every_set()?
-        let folded = fold_product(every, mut (Options.new(every)?), enumerated_sets(every))?
+        let options = Options.new(every)?
+        let folded = fold_product(every, mut options, enumerated_sets(every))?
         assert folded.table.rules.len() == 30
         check_answers(folded.grain, folded.table)
     }
