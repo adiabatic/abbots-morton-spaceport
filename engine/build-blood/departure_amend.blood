@@ -1,6 +1,8 @@
-// What Mono's GPOS holds beyond Departure Mono's. The remap writes Departure Mono's tables as they are (`departure_remap.blood`), and is held to them. What stands here is added to the remapped model, which is then written again.
+// What Mono's layout tables hold beyond Departure Mono's. The remap writes Departure Mono's tables as they are (`departure_remap.blood`), and is held to them. What stands here is added to the remapped model, which is then written again.
 //
 // Departure Mono anchors its accented letters and a few more, most of them for the marks above alone or for the marks below alone. In Mono each of its glyphs that has ink and is no mark takes both: a mark above goes at the top of the ink, and a mark below at the bottom of the ink or at the baseline, whichever is lower, each in the middle of the cell. An anchor that Departure Mono gives stays.
+//
+// Departure Mono takes the dot off its Latin `i` and `j` before a mark above. Mono takes it off the Cyrillic letters of the same drawings too.
 namespace ams_build
 
 /// The middle of a cell, in font units.
@@ -84,4 +86,73 @@ pub fn OtTable.anchor_inks(mut table: OtTable, inks: [Option<DepartureInk>]) {
     let base_coverage = table.pool.add_coverage(bases)
     table.subtables.push(.MarkAttach { mark_coverage, base_coverage, classes, marks, bases: ot_index(bases.len()), anchors: OtRun.new(start, table.anchor_ids.len() - start) })
     table.lookups[index].subtables = OtRun.new(first, run.len.to_u64() + 1)
+}
+
+/// Departure Mono's Cyrillic letters drawn as its Latin `i` and `j` are, each after that letter and the letter without its dot that an accent above it gives.
+priv const DOTTED_LETTERS: [(str, str, str); 2] = [("i", "dotlessi", "uni0456"), ("j", "uni0237", "uni0458")]
+
+/// The glyph each glyph of a single substitution becomes, in the order of their ids, or nothing for a subtable of another kind.
+priv fn OtTable.single_pairs(table: OtTable, at: u64) -> Vec<(u16, u16)> {
+    let out: Vec<(u16, u16)> = []
+    let glyphs: Vec<u16> = []
+    match table.subtables[at] {
+        .SingleDelta { coverage, delta } => {
+            table.pool.coverage_glyphs(coverage, mut glyphs)
+            for glyph in glyphs { out.push((glyph, ((glyph.to_i64() + delta.to_i64()) & 0xFFFF).to_u16())) }
+        },
+        .SingleList { coverage, glyphs: run } => {
+            table.pool.coverage_glyphs(coverage, mut glyphs)
+            let made = table.pool.words_of(run)
+            for i in 0..glyphs.len() { out.push((glyphs[i], made[i])) }
+        },
+        _ => {},
+    }
+    out
+}
+
+/// Takes the dot off a Cyrillic letter where Departure Mono takes it off the Latin letter of its drawing: in the substitution that gives the letter without its dot, and in each rule that calls it.
+pub fn OtTable.undot_twins(mut table: OtTable, order: Map<str, u16>) {
+    for (letter, dotless, twin) in DOTTED_LETTERS {
+        let .Some(from) = order.get_cloned_str(letter) else { continue }
+        let .Some(to) = order.get_cloned_str(dotless) else { continue }
+        let .Some(added) = order.get_cloned_str(twin) else { continue }
+        let undotting: Vec<u16> = []
+        for index in 0..table.lookups.len() {
+            if table.lookups[index].kind != 1 { continue }
+            let run = table.lookups[index].subtables
+            for at in run.start()..run.end() {
+                let pairs = table.single_pairs(at)
+                if !pairs.contains((from, to)) { continue }
+                undotting.push(index.to_u16())
+                pairs.push((added, to))
+                pairs.sort()
+                let glyphs: Vec<u16> = []
+                let made: Vec<u16> = []
+                for pair in pairs {
+                    glyphs.push(pair.0)
+                    made.push(pair.1)
+                }
+                let coverage = table.pool.add_coverage(glyphs)
+                table.subtables[at] = .SingleList { coverage, glyphs: table.pool.add_words(made) }
+            }
+        }
+        for at in 0..table.subtables.len() {
+            let .ChainCoverages { backtrack, input, lookahead, records } = table.subtables[at] else { continue }
+            let calls = false
+            let called = table.pool.words_of(records)
+            for i in 0..called.len() / 2 { calls = calls || undotting.contains(called[2 * i + 1]) }
+            if !calls { continue }
+            let slots: Vec<Vec<u16>> = []
+            for slot in input.start()..input.end() {
+                let glyphs: Vec<u16> = []
+                table.pool.coverage_glyphs(ot_index(slot), mut glyphs)
+                if glyphs.contains(from) { glyphs.push(added) }
+                glyphs.sort()
+                slots.push(glyphs)
+            }
+            let first = table.pool.coverages.len()
+            for glyphs in slots { let _ = table.pool.add_coverage(glyphs) }
+            table.subtables[at] = .ChainCoverages { backtrack, input: OtRun.new(first, slots.len()), lookahead, records }
+        }
+    }
 }

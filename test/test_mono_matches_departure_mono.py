@@ -106,6 +106,15 @@ def _ink(font: hb.Font, text: str) -> list[tuple[int, int, int, int]]:
     return out
 
 
+@pytest.mark.parametrize(
+    ("letter", "dotless"), [("i", "dotlessi"), ("j", "uni0237"), ("і", "dotlessi"), ("ј", "uni0237")]
+)
+def test_a_dot_gives_way_to_an_accent_above(mono, letter, dotless):
+    """U+030B makes no letter of its own with any of these. A dot below leaves the dot above."""
+    assert [name for name, *_ in shape(mono, f"{letter}\u030b")] == [dotless, "uni030B"]
+    assert dotless not in [name for name, *_ in shape(mono, f"{letter}\u0323")]
+
+
 def test_accents_attach_to_every_letter(mono):
     """An acute above and a dot below each stand in the cell of the letter before them, not in the next one."""
     cmap = TTFont(DEPARTURE).getBestCmap()

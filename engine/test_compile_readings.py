@@ -114,12 +114,20 @@ def _anchors(font: TTFont, index: int) -> tuple[dict[str, Any], dict[str, Any]]:
 
 @pytest.mark.parametrize("style", readings.STYLES)
 def test_mono_s_layout_is_departure_mono_s(mono, style):
-    """But for the anchors of the glyphs that marks attach to, which the next test reads."""
+    """But for the anchors of the glyphs that marks attach to, which the next test reads, and for Cyrillic і and ј, which lose the dot under an accent as i and j do."""
     with TTFont(readings.DEPARTURE) as departure, TTFont(mono[style]) as font:
         theirs, ours = readings.layout(departure), readings.layout(font)
         assert list(theirs) == list(readings.LAYOUT)
-        for tag in ("GDEF", "GSUB"):
-            assert _unordered(ours[tag]) == _unordered(theirs[tag]), tag
+        for rule, letter, twin in zip(
+            _lookup(departure, "GSUB", 1).SubTable, "ij", ("uni0456", "uni0458"), strict=True
+        ):
+            assert rule.InputCoverage[0].glyphs == [letter]
+            rule.InputCoverage[0].glyphs.append(twin)
+        (dotless,) = _lookup(departure, "GSUB", 24).SubTable
+        assert dotless.mapping == {"i": "dotlessi", "j": "uni0237"}
+        dotless.mapping |= {"uni0456": "dotlessi", "uni0458": "uni0237"}
+        for tag, table in {**theirs, "GSUB": readings.layout(departure)["GSUB"]}.items():
+            assert tag == "GPOS" or _unordered(ours[tag]) == _unordered(table), tag
         kinds = [
             [lookup.LookupType for lookup in one["GPOS"].table.LookupList.Lookup] for one in (departure, font)
         ]
