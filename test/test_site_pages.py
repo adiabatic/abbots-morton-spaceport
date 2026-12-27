@@ -22,14 +22,8 @@ import { makeStorage, openTab, settle } from './test/site_page.mjs';
 """
 
 
-# The font files the Overview's preview reads its stylistic sets from, as `openTab` takes them: Senior's sets, and Mono's.
-FONTS = """
-const { fontWithSets } = await import('./test/site_page.mjs');
-const fonts = {
-  'AbbotsMortonSpaceportSansSenior-Regular.otf': fontWithSets(['ss03', 'ss06', 'ss10']),
-  'AbbotsMortonSpaceportSansJunior-Regular.otf': fontWithSets(['ss06', 'ss10']),
-  'AbbotsMortonSpaceportMono-Regular.otf': fontWithSets(['ss01', 'ss02']),
-};
+# What the Overview shows: its buttons, the text typed into the preview, and the stylistic sets that are on there.
+SHOWN = """
 const shown = async (tab) => {
   await settle();
   await settle();
@@ -184,13 +178,13 @@ def test_highlights_can_be_made_and_cleared_where_storage_is_blocked():
 
 
 def test_the_overviews_link_opens_what_the_reader_saw():
-    run_in_node(FONTS + """
-        const tab = openTab('index.html', { fonts, hash: '#type=%C2%B7Pea&ss=ss03' });
+    run_in_node(SHOWN + """
+        const tab = openTab('index.html', { hash: '#type=%C2%B7Pea&ss=ss03' });
         assert.deepEqual(await shown(tab), ['Sans', 'Senior', 'Regular', '·Pea', '"ss03" 1'], 'a link that names no font');
         tab.$('#level-toggle').click();
         tab.$('#weight-toggle').click();
         assert.equal(tab.location.hash, '#type=%C2%B7Pea&ss=ss03&level=junior&weight=bold');
-        assert.deepEqual(await shown(openTab('index.html', { fonts, hash: tab.location.hash })), ['Sans', 'Junior', 'Bold', '·Pea', 'normal']);
+        assert.deepEqual(await shown(openTab('index.html', { hash: tab.location.hash })), ['Sans', 'Junior', 'Bold', '·Pea', 'normal']);
         tab.$('#font-toggle').click();
         await settle();
         const box = tab.$('#type-preview-sets .undescribed input');
@@ -199,15 +193,15 @@ def test_the_overviews_link_opens_what_the_reader_saw():
         const link = tab.location.hash;
         const saw = await shown(tab);
         assert.deepEqual(saw, ['Mono', 'Junior', 'Bold', '·Pea', '"ss01" 1']);
-        assert.deepEqual(await shown(openTab('index.html', { fonts, hash: link })), saw);
+        assert.deepEqual(await shown(openTab('index.html', { hash: link })), saw);
         for (const button of ['#font-toggle', '#level-toggle', '#weight-toggle']) tab.$(button).click();
         assert.equal(tab.location.hash, '#type=%C2%B7Pea&ss=ss01&ss=ss03', 'the fonts a page opens in are left out');
     """)
 
 
 def test_a_link_pasted_into_an_open_overview_tab_takes_effect():
-    run_in_node(FONTS + """
-        const tab = openTab('index.html', { fonts, hash: '#type=%C2%B7Pea' });
+    run_in_node(SHOWN + """
+        const tab = openTab('index.html', { hash: '#type=%C2%B7Pea' });
         tab.location.hash = '#type=%C2%B7Bay&ss=ss01&font=mono';
         assert.deepEqual(await shown(tab), ['Mono', 'Senior', 'Regular', '·Bay', '"ss01" 1']);
         assert.equal(tab.$('#type-preview-render').textContent, '\\uE651');
@@ -249,6 +243,42 @@ def test_every_button_of_a_page_does_something():
     """)
 
 
+def test_the_overview_offers_each_fonts_stylistic_sets():
+    """The page keeps the lists itself, so a set added to a font or dropped from one changes them."""
+    from fontTools.ttLib import TTFont
+
+    page = (SITE / "index.html").read_text()
+    kept = re.search(r"const setsByFont = \{\n(.*?)\n    \};", page, re.DOTALL)
+    assert kept is not None
+    lists = {
+        name: re.findall(r"'(ss\d\d)'", tags)
+        for name, tags in re.findall(r"^\s*'([^']+)': \[(.*)\],$", kept[1], re.MULTILINE)
+    }
+    assert len(lists) == 3
+    for name, tags in lists.items():
+        for style in ("Regular", "Bold"):
+            font = TTFont(SITE / f"{name.replace(' ', '')}-{style}.otf")
+            records = font[
+                "GSUB"
+            ].table.FeatureList.FeatureRecord  # pyright: ignore[reportAttributeAccessIssue]
+            found = {record.FeatureTag for record in records if record.FeatureTag.startswith("ss")}
+            assert tags == sorted(found), (name, style)
+
+
+def test_the_overview_fetches_no_font_file():
+    """The page's CSS asks for the WOFF2, so a script that fetches the OTF too makes the reader download the font twice, the larger file the second time."""
+    run_in_node(SHOWN + """
+        for (const hash of ['', '#font=mono', '#level=junior']) {
+          const tab = openTab('index.html', { hash });
+          await shown(tab);
+          tab.$('#font-toggle').click();
+          await shown(tab);
+          assert.deepEqual(tab.fetched, []);
+          assert.ok(tab.all('#type-preview-sets label').some((row) => !row.hidden));
+        }
+    """)
+
+
 def test_the_overview_names_monos_stylistic_sets_as_the_font_does():
     """Mono takes its sets and their names from Departure Mono."""
     from fontTools.ttLib import TTFont
@@ -264,8 +294,8 @@ def test_the_overview_names_monos_stylistic_sets_as_the_font_does():
         if record.FeatureTag.startswith("ss")
     }
     rows = [f"{tag} {name}" for tag, name in sorted(names.items())]
-    run_in_node(FONTS + f"""
-        const tab = openTab('index.html', {{ fonts, hash: '#font=mono' }});
+    run_in_node(SHOWN + f"""
+        const tab = openTab('index.html', {{ hash: '#font=mono' }});
         await shown(tab);
         assert.deepEqual(tab.all('#type-preview-sets .undescribed').map((row) => row.textContent), {json.dumps(rows)});
     """)
@@ -399,9 +429,9 @@ def test_a_link_to_mono_bold_opens_in_mono_bold():
     """Every page that names Mono turns the emboldening off where the script says to, since Mono has a Bold of its own."""
     css = (SITE / "shared.css").read_text()
     assert "font-synthesis-weight: var(--font-synthesis-weight, auto);" in css
-    run_in_node(FONTS + """
+    run_in_node("""
         for (const page of ['index.html', 'tables.html']) {
-          const tab = openTab(page, { fonts, hash: '#font=mono&weight=bold' });
+          const tab = openTab(page, { hash: '#font=mono&weight=bold' });
           const [root, weight] = [tab.document.documentElement, tab.$('#weight-toggle')];
           assert.deepEqual([tab.$('#font-toggle').textContent, weight.textContent, weight.hidden], ['Mono', 'Bold', false], page);
           assert.equal(root.style['--font-weight'], '700', page);

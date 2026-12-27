@@ -172,7 +172,7 @@
   </style>
   <script type="module">
     import { hashParams, initToggles, readFontParams, replaceHash, writeFontParams } from './shared.js';
-    import { parsePreview, stylisticSetsOf } from './type-preview.js';
+    import { parsePreview } from './type-preview.js';
 
     const pangramBox = document.querySelector('#sample-text').closest('.panel');
     pangramBox.style.minHeight = pangramBox.offsetHeight + 'px';
@@ -183,8 +183,12 @@
     const typeSets = document.getElementById('type-preview-sets');
     // The sets Mono takes from Departure Mono, by the names the font gives them.
     const monoSetNames = { ss01: 'Classic ampersand', ss02: 'Centered asterisk' };
-    const setsByFontFile = new Map();
-    let shownFontFile = null;
+    // Each font's stylistic sets, kept here since the page would have to fetch a whole OTF, beside the WOFF2 it shows, to read them from the font.
+    const setsByFont = {
+      'Abbots Morton Spaceport Mono': ['ss01', 'ss02'],
+      'Abbots Morton Spaceport Sans Junior': ['ss06', 'ss10'],
+      'Abbots Morton Spaceport Sans Senior': ['ss03', 'ss04', 'ss05', 'ss06', 'ss07', 'ss10'],
+    };
 
     // The hash holds the typed text, the stylistic sets asked for and the font, so a reload, a bookmark or a link shows the same preview. A set stays asked for while the font in use lacks it, and comes back on with a font that has it.
     const wantedSets = new Set();
@@ -219,19 +223,8 @@
       typeRender.style.fontFeatureSettings = on.length > 0 ? on.join(', ') : 'normal';
     }
 
-    // Offers the stylistic sets the font in use declares, read from the font file itself: the page's row for each set it describes, and for a set it does not, a row with the name Mono gives it, if any.
-    async function offerSets(fontFile) {
-      shownFontFile = fontFile;
-      let load = setsByFontFile.get(fontFile);
-      if (!load) {
-        load = fetch(fontFile)
-          .then((response) => (response.ok ? response.arrayBuffer() : Promise.reject(new Error(String(response.status)))))
-          .then(stylisticSetsOf)
-          .catch(() => []);
-        setsByFontFile.set(fontFile, load);
-      }
-      const sets = await load;
-      if (fontFile !== shownFontFile) return;
+    // Offers the stylistic sets of the font in use: the page's row for each set it describes, and for a set it does not, a row with the name Mono gives it, if any.
+    function offerSets(sets) {
       for (const row of typeSets.querySelectorAll('label.undescribed')) row.remove();
       const described = new Set();
       for (const row of typeSets.querySelectorAll('label')) {
@@ -293,7 +286,7 @@
       titleEl: 'h1',
       onApply: (state) => {
         document.title = state.fontTitle;
-        offerSets(`${state.fontTitle.replaceAll(' ', '')}-Regular.otf`);
+        offerSets(setsByFont[state.fontTitle]);
       },
       onChange: writeHash,
     });

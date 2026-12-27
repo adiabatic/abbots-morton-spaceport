@@ -202,22 +202,6 @@ function inline(source, seen) {
   return `${before}\n${body}`;
 }
 
-// A font file as far as `stylisticSetsOf` reads one: a GSUB whose feature list names `tags`.
-export function fontWithSets(tags) {
-  const table = 28;
-  const view = new DataView(new ArrayBuffer(table + 10 + 2 + tags.length * 6));
-  const tag = (at, text) => {
-    for (const [i, letter] of [...text].entries()) view.setUint8(at + i, letter.charCodeAt(0));
-  };
-  view.setUint16(4, 1);
-  tag(12, 'GSUB');
-  view.setUint32(20, table);
-  view.setUint16(table + 6, 10);
-  view.setUint16(table + 10, tags.length);
-  for (const [i, name] of tags.entries()) tag(table + 12 + i * 6, name);
-  return view.buffer;
-}
-
 export function makeStorage(entries = {}) {
   const values = new Map(Object.entries(entries));
   return { values, tabs: [] };
@@ -231,7 +215,7 @@ export function blockedStorage() {
   return { values: { get: refuse, set: refuse, delete: refuse, clear: refuse }, tabs: [] };
 }
 
-export function openTab(page, { hash = '', storage = makeStorage(), fonts = {} } = {}) {
+export function openTab(page, { hash = '', storage = makeStorage() } = {}) {
   const window = new Target();
   const { document, scripts } = parse(fs.readFileSync(new URL(page, SITE), 'utf8'), window);
   const entries = [hash];
@@ -260,13 +244,19 @@ export function openTab(page, { hash = '', storage = makeStorage(), fonts = {} }
     removeItem: (key) => { storage.values.delete(key); wrote(key); },
     clear: () => { storage.values.clear(); wrote(null); },
   };
-  const fetch = async (name) => ({ ok: name in fonts, status: 404, arrayBuffer: async () => fonts[name] });
+  const fetched = [];
+  const fetch = async (name) => {
+    fetched.push(name);
+    return { ok: false, status: 404 };
+  };
   storage.tabs.push(window);
   const globals = { window, document, location, history, localStorage, fetch, navigator: {} };
   new Function(...Object.keys(globals), inline(scripts.join('\n'), new Set()))(...Object.values(globals));
   return {
     document,
     location,
+    // The files the page's scripts have asked for.
+    fetched,
     $: (selector) => document.querySelector(selector),
     all: (selector) => document.querySelectorAll(selector),
     back() { entries.pop(); later('hashchange'); },
