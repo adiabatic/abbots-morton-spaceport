@@ -18,6 +18,7 @@ Much of what goes in a FONTLOG file — other than the changelog — is in the R
 - In Mono, the text cursor can stand between the l and the dot of Catalan “l·l”, in apps that ask the font where.
 - Mac apps count Mono as a monospaced font, so it shows up among the fixed-width fonts there.
 - In Senior and Junior, į loses its dot under another accent, as i and j do.
+- In Senior and Junior, an accented letter takes another accent in its proper place: ą́, ė̃, ū́ and the rest. K and k take accents above too.
 
 ### 18.000
 

@@ -4,6 +4,7 @@ from typing import TypedDict
 
 import pytest
 import uharfbuzz as hb
+from fontTools.pens.recordingPen import RecordingPen
 from fontTools.ttLib import TTFont
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -110,4 +111,80 @@ def test_an_accented_letter_kerns_after_f_and_before_j_as_its_base_does(path):
         for text, plain in ((f"f{letter}", f"f{base}"), (f"{letter}j", f"{base}j"))
         if kern(text) != kern(plain)
     ]
+    assert not astray, "\n".join(astray)
+
+
+PIXEL = 50
+TOP_MARKS = "\u0300\u0301\u0302\u0303\u0304\u0307\u0308\u030a\u030b"
+
+
+def ink(glyphs, name: str) -> set[tuple[int, int]]:
+    """The inked half-pixels of a glyph, by the left edge and the bottom of each. Every outline is made of level and upright lines."""
+    pen = RecordingPen()
+    glyphs[name].draw(pen)
+    contours: list[list[tuple[int, int]]] = []
+    for operator, points in pen.value:
+        if operator == "moveTo":
+            contours.append([points[0]])
+        elif operator == "lineTo":
+            contours[-1].append(points[0])
+    uprights = [
+        (x, min(y, to), max(y, to), 1 if to > y else -1)
+        for contour in contours
+        for (x, y), (_, to) in zip(contour, contour[1:] + contour[:1])
+        if y != to
+    ]
+    if not uprights:
+        return set()
+    left, right = min(line[0] for line in uprights), max(line[0] for line in uprights)
+    bottom, top = min(line[1] for line in uprights), max(line[2] for line in uprights)
+    return {
+        (x, y)
+        for y in range(bottom, top, PIXEL)
+        for x in range(left, right, PIXEL // 2)
+        if sum(way for at, low, high, way in uprights if at > x and low <= y < high)
+    }
+
+
+@pytest.mark.parametrize("path", PROPORTIONAL_FONTS, ids=lambda path: path.stem)
+def test_an_accented_letter_holds_another_accent(path):
+    """The second accent is over the letter or under it, clear of the letter and its first accent, and on whole pixels. ļ is an even number of pixels wide, where a mark of an odd number is half a pixel off, as on b and d."""
+    font = hb.Font(hb.Face(hb.Blob.from_file_path(str(path))))
+    file = TTFont(path)
+    cmap = file.getBestCmap()
+    assert cmap is not None
+    drawn = file.getGlyphSet()
+    inked = {name: ink(drawn, name) for name in file.getGlyphOrder() if not name.startswith("qs")}
+    letters = [chr(codepoint) for codepoint in sorted(cmap)]
+    letters = [
+        one for one in letters if len(parts := unicodedata.normalize("NFD", one)) > 1 and parts[0].isalpha()
+    ]
+    texts = [letter + mark for letter in letters for mark in TOP_MARKS] + [
+        "\u00e1\u0327",
+        "\u00e9\u0327",
+        "\u00c9\u0327",
+    ]
+    astray, held = [], 0
+    for text in texts:
+        buf = hb.Buffer()
+        buf.add_str(text)
+        buf.guess_segment_properties()
+        hb.shape(font, buf)
+        if len(buf.glyph_infos) == 1:
+            continue
+        held += 1
+        letter, mark = (font.glyph_to_string(info.codepoint) for info in buf.glyph_infos)
+        advance, place = buf.glyph_positions[0].x_advance, buf.glyph_positions[1]
+        accent = {(x + advance + place.x_offset, y + place.y_offset) for x, y in inked[mark]}
+        faults = {
+            "touches the letter": accent & inked[letter],
+            "is beside the letter": {x for x, _ in accent if not -PIXEL <= x < advance + PIXEL},
+            "is off the pixels": (
+                {x for x, y in accent if x % PIXEL and (x - PIXEL // 2, y) not in accent}
+                if text[0] != "\u013c"
+                else set()
+            ),
+        }
+        astray += [f"{letter} {mark}: the accent {fault}" for fault, found in faults.items() if found]
+    assert held > 1000
     assert not astray, "\n".join(astray)

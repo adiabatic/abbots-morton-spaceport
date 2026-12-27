@@ -93,3 +93,18 @@ test "the Latin features are the kerning, the dotless forms and the marks, in th
     assert latin_said("") == NO_CODE
     assert latin_said("${LATIN_LETTERS}kerning:\n  space-for-jj:\n    right: [j]\n    value: -1\n") == "the glyph j names space-for-j in its `kerning`, and there is no Latin kern rule of that name"
 }
+
+test "a mark on an accented letter sits as on its base, or a blank row past the accent there" {
+    let font = "glyphs:\n  o: {bitmap: ['###'], top_mark_y: 6, bottom_mark_y: -1}\n  acute: {bitmap: ['   ', ' # ', '#  ']}\n  ogonek: {bitmap: ['#', '#']}\n  oacute: {base: o, top: acute}\n  oogonek: {base: o, bottom: ogonek}\n  oboth: {base: o, top: acute, bottom: ogonek}\n  uni0301: {is_mark: true, bitmap: [' #', '# '], advance_width: 0}\n  uni0304: {is_mark: true, bitmap: ['###'], advance_width: 0}\n  uni0327: {is_mark: true, bitmap: ['#'], y_offset: -1, advance_width: 0}\n"
+    let said = latin_said(font)
+    // The accent's blank row above its ink does not count. The acute is two pixels wide, so whole pixels put it elsewhere than the macron, which has a class of its own for that.
+    for line in [
+        r#"{"base":"oacute","anchors":[[100,450,"@mark_top"]]}"#,
+        r#"{"base":"oogonek","anchors":[[100,300,"@mark_top"]]}"#,
+        r#"{"base":"oacute","anchors":[[125,450,"@mark_uni0304"]]}"#,
+        r#"{"base":"oogonek","anchors":[[125,300,"@mark_uni0304"]]}"#,
+        r#"{"base":"oacute","anchors":[[125,-50,"@mark_bottom"]]}"#,
+        r#"{"base":"oogonek","anchors":[[125,-200,"@mark_bottom"]]}"#,
+    ] { std.test.assert_eq_str(line, if said.contains(line) { line } else { said }, line) }
+    assert !said.contains("oboth")
+}

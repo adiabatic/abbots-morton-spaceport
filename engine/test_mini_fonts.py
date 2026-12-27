@@ -404,10 +404,12 @@ class TestTheFullFont:
 
         order = TTFont(str(full.font)).getGlyphOrder()
         records = _glyph_file_records()
+        # An accented letter with no anchor of its own holds a mark by its base's.
         classes = {
             name: 3 if record.get("is_mark") else 1
             for name, record in records.items()
-            if {"is_mark", "top_mark_y", "bottom_mark_y"} & record.keys()
+            if {"is_mark", "top_mark_y", "bottom_mark_y"}
+            & (record.keys() | records.get(record.get("base", "").replace(".prop", ""), {}).keys())
         }
         held = _held(full.font)
         assert held.glyphs == full.minted | records.keys() | BOUNDARIES

@@ -258,6 +258,7 @@ glyphs:
     bottom: acute
 
   uni013C.prop:  # ļ U+013C
+    top_mark_y: 9
     y_offset: -3
     bitmap:
       - " #"

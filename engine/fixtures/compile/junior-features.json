@@ -63,7 +63,7 @@
    "glyphOrder": null
   },
   "gasp": {"version": 0, "gaspRange": {"65535": 1}},
-  "GDEF": {"Version": 65536, "GlyphClassDef": {"1": "A", "3": "uni0301"}},
+  "GDEF": {"Version": 65536, "GlyphClassDef": {"1": "A Aacute", "3": "uni0301"}},
   "GPOS": {
    "Version": 65536,
    "ScriptList": {
@@ -109,7 +109,10 @@
          }
         },
         "BaseArray": {
-         "BaseRecord": {"A": {"BaseAnchor": [{"Format": 1, "XCoordinate": 175, "YCoordinate": 300}]}}
+         "BaseRecord": {
+          "A": {"BaseAnchor": [{"Format": 1, "XCoordinate": 175, "YCoordinate": 300}]},
+          "Aacute": {"BaseAnchor": [{"Format": 1, "XCoordinate": 150, "YCoordinate": 450}]}
+         }
         }
        }
       ]

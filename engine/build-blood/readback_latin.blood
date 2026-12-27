@@ -92,8 +92,43 @@ pub fn whole_part(value: f64) -> i64 {
     value.to_i64()
 }
 
-/// A combining mark's anchor and those of its bases.
-priv fn latin_mark(held: SeniorGlyphs, at: u64) -> LatinMark {
+/// Where a composite, which has no anchors, holds a mark: over or under its base as a composite of the base and the mark alone draws it, or a blank row past the accent it has on that side. None for any other glyph, or where the base holds no mark on that side.
+priv fn composite_seat(held: SeniorGlyphs, place: u64, mark: SourceRecord, up: Map<u64, u32>) -> Option<LatinBase> {
+    let record = held.records[held.glyphs[place].record]
+    let on_top = is_top_mark(mark)
+    let .Some(below) = held.seat_base(held.glyphs[place].record, on_top) else { return .None }
+    let named = held.base_name(record.base.clone() ?? "")
+    let .Some(row) = if on_top { held.records[below].top_mark_y } else { held.records[below].bottom_mark_y } else { return .None }
+    let taken = if on_top { record.top.clone() } else { record.bottom.clone() }
+    if taken is .Some(part) {
+        let .Some(accent) = held.part(part) else { return .None }
+        row = row.saturating_add(held.adjusted(up, accent, named, false))
+        let drawn = held.records[held.glyphs[accent].record]
+        // How far the accent's ink reaches from the edge that meets the base.
+        let reach: i64 = 0
+        if drawn.bitmap is .Some(bitmap) { for run in bitmap.ink { reach = std.num.max(reach, if on_top { bitmap.rows - run.row } else { run.row + 1 }) } }
+        row = if on_top { row.saturating_add(reach + 1) } else { row.saturating_sub(reach + 1) }
+    } else { row = row.saturating_add(mark_move(.None, mark.base_y_adjust, named).to_i64()) }
+    let width = held.records[below].width()
+    let pair = std.num.max(width, mark.width())
+    let aside = (if on_top { held.records[below].top_mark_x } else { held.records[below].bottom_mark_x }) ?? 0
+    let column = half_down(pair - mark.width()).saturating_add(aside).saturating_add(mark_move(.None, mark.base_x_adjust, named).to_i64()).saturating_sub(half_down(pair - width))
+    for part in [record.top.clone(), record.bottom.clone()] {
+        let .Some(accent) = held.part(part ?? "") else { continue }
+        let wider = std.num.max(width, held.records[held.glyphs[accent].record].width())
+        column = column.saturating_add(half_down(wider - width))
+        width = wider
+    }
+    let pixel = held.pixel
+    let edge = match record.advance {
+        .Whole(pixels) => half_down(pixels.saturating_sub(width).saturating_mul(pixel)),
+        _ => pixel,
+    }
+    .Some(LatinBase { glyph: list_place(place), x: edge.saturating_add(column.saturating_mul(pixel)).saturating_add(half_down(mark.width().saturating_mul(pixel))), y: row.saturating_mul(pixel) })
+}
+
+/// A combining mark's anchor and those of its bases. `up` holds the marks whose `base_y_adjust` a composite reads.
+priv fn latin_mark(held: SeniorGlyphs, at: u64, up: Map<u64, u32>) -> LatinMark {
     let record = held.records[held.glyphs[at].record]
     let pixel = held.pixel
     let on_top = is_top_mark(record)
@@ -102,6 +137,10 @@ priv fn latin_mark(held: SeniorGlyphs, at: u64) -> LatinMark {
     for place in 0..held.glyphs.len() {
         let base = held.records[held.glyphs[place].record]
         if base.is_mark { continue }
+        if composite_seat(held, place, record, up) is .Some(seat) {
+            bases.push(seat)
+            continue
+        }
         let .Some(advance) = full_advance(base) else { continue }
         let .Some(up) = if on_top { base.top_mark_y } else { base.bottom_mark_y } else { continue }
         let aside = (if on_top { base.top_mark_x } else { base.bottom_mark_x }) ?? 0
@@ -126,10 +165,11 @@ pub fn intended_latin(held: SeniorGlyphs, rules: [SourceKern]) -> ReadLatin {
         }
         out.kerns.push(kern)
     }
+    let up = held.adjusting_marks(false)
     for at in 0..held.glyphs.len() {
         let record = held.records[held.glyphs[at].record]
         if is_top_mark(record) { out.top_marks.push(held.glyphs[at].name.clone()) }
-        if record.is_mark { out.marks.push(latin_mark(held, at)) }
+        if record.is_mark { out.marks.push(latin_mark(held, at, up)) }
     }
     if !out.top_marks.is_empty() { for pair in [("i", "dotlessi"), ("j", "dotlessj"), ("iogonek", "iogonek.dotless")] { if held.find(pair.0).is_some() && held.find(pair.1).is_some() { out.dotless.push((pair.0.clone(), pair.1.clone())) } } }
     out

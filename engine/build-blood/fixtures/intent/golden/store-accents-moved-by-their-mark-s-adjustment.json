@@ -67,6 +67,9 @@
   "glyph_classes": {
     "o": 1,
     "u": 1,
+    "oacute": 1,
+    "uacute": 1,
+    "uni0173": 1,
     "uni0301": 3,
     "uni0327": 3
   }

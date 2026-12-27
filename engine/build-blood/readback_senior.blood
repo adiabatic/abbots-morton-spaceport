@@ -141,6 +141,16 @@ pub fn SeniorGlyphs.composed(s: SeniorGlyphs, record: u32, marks: Map<u64, u32>)
     .Some((height, width))
 }
 
+/// The base's record where a record is a composite of one accent that holds a mark on a side by its base's anchor, or None.
+pub fn SeniorGlyphs.seat_base(s: SeniorGlyphs, record: u32, on_top: bool) -> Option<u32> {
+    if s.records[record].is_mark || s.records[record].rows() > 0 || (s.records[record].top.is_some() && s.records[record].bottom.is_some()) { return .None }
+    let .Some(stated) = s.records[record].base.clone() else { return .None }
+    let .Some(base) = s.part(s.base_name(stated)) else { return .None }
+    let below = s.glyphs[base].record
+    if (if on_top { s.records[below].top_mark_y } else { s.records[below].bottom_mark_y }).is_none() { return .None }
+    .Some(below)
+}
+
 /// The GDEF classes: the anchored glyphs of each side a mark sits on, the bottom side's first, and then the marks.
 priv fn SeniorGlyphs.classes(s: SeniorGlyphs) -> Vec<(str, u16)> {
     let below_marked = false
@@ -159,8 +169,9 @@ priv fn SeniorGlyphs.classes(s: SeniorGlyphs) -> Vec<(str, u16)> {
                 .Absent => false,
                 _ => true,
             }
-            if record.is_mark || !(given || record.rows() > 0) { continue }
-            if !(if on_top { record.top_mark_y.is_some() } else { record.bottom_mark_y.is_some() }) { continue }
+            let seated = s.seat_base(s.glyphs[at].record, on_top).is_some()
+            if record.is_mark || !(seated || given || record.rows() > 0) { continue }
+            if !(seated || (if on_top { record.top_mark_y.is_some() } else { record.bottom_mark_y.is_some() })) { continue }
             anchored = true
             if classed[at] || !(if on_top { top_marked } else { below_marked }) { continue }
             classed[at] = true

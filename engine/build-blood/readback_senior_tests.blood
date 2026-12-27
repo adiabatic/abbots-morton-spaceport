@@ -131,9 +131,9 @@ test "GDEF classes the marks and the bases of a side that a mark sits on" {
     let bases = "  a: {bitmap: ['#'], top_mark_y: 6}\n  c: {bitmap: ['#'], bottom_mark_y: 0}\n  e: {advance_width: 3, top_mark_y: 2, bottom_mark_y: 0}\n  f: {top_mark_y: 2}\n  g: {bitmap: [], bottom_mark_y: 0}\n  h: {bitmap: ['#']}\n  i: {base: a, top: acute, top_mark_y: 8}\n  j: {bitmap: ['#'], top_mark_y: 6, is_mark: false}\n"
     let top = "  acute: {bitmap: ['#'], is_mark: true, y_offset: 7}\n"
     let below = "  cedilla: {bitmap: ['#'], is_mark: true, y_offset: -1}\n"
-    assert classes_shown("$bases$top")? == "a:1 e:1 j:1 acute:3 "
-    assert classes_shown("$bases  ring: {bitmap: ['#'], is_mark: true, y_offset: 0}\n")? == "a:1 e:1 j:1 ring:3 " && classes_shown("$bases  dot: {bitmap: ['#'], is_mark: true}\n")? == "a:1 e:1 j:1 dot:3 "
-    assert classes_shown("$bases$below")? == "c:1 e:1 cedilla:3 " && classes_shown("$top$bases$below")? == "c:1 e:1 a:1 j:1 acute:3 cedilla:3 "
+    assert classes_shown("$bases$top")? == "a:1 e:1 i:1 j:1 acute:3 "
+    assert classes_shown("$bases  ring: {bitmap: ['#'], is_mark: true, y_offset: 0}\n")? == "a:1 e:1 i:1 j:1 ring:3 " && classes_shown("$bases  dot: {bitmap: ['#'], is_mark: true}\n")? == "a:1 e:1 i:1 j:1 dot:3 "
+    assert classes_shown("$bases$below")? == "c:1 e:1 cedilla:3 " && classes_shown("$top$bases$below")? == "c:1 e:1 a:1 i:1 j:1 acute:3 cedilla:3 "
     // Nothing is classed with no mark or no anchored glyph, and a mark below classes no glyph anchored on top alone.
     assert classes_shown(bases)? == "" && classes_shown("  h: {bitmap: ['#']}\n$top$below")? == "" && classes_shown("  a: {bitmap: ['#'], top_mark_y: 6}\n$below")? == "cedilla:3 "
 }

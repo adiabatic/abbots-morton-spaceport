@@ -1,8 +1,8 @@
 [
   {
     "name": "full",
-    "font": "443af9fc263bc99e",
-    "bold": "f46259ef9678d5f1",
+    "font": "34ec9c0c5678b04b",
+    "bold": "1d40e6feea4f5f5c",
     "plan": "5374e54a84baaea7",
     "variation_sequences": [
       [
@@ -76,7 +76,7 @@
   },
   {
     "name": "full-coverage-short",
-    "font": "443af9fc263bc99e",
+    "font": "34ec9c0c5678b04b",
     "bold": null,
     "plan": "5374e54a84baaea7",
     "variation_sequences": [
@@ -116,8 +116,8 @@
   },
   {
     "name": "full-no-variation",
-    "font": "443af9fc263bc99e",
-    "bold": "f46259ef9678d5f1",
+    "font": "34ec9c0c5678b04b",
+    "bold": "1d40e6feea4f5f5c",
     "plan": "5374e54a84baaea7",
     "variation_sequences": [],
     "coverage": null,
@@ -134,8 +134,8 @@
   },
   {
     "name": "full-bold-is-regular",
-    "font": "443af9fc263bc99e",
-    "bold": "3032c166b7bb41c2",
+    "font": "34ec9c0c5678b04b",
+    "bold": "ee10c41eefcfd8db",
     "plan": "5374e54a84baaea7",
     "variation_sequences": [
       [
@@ -204,8 +204,8 @@
   },
   {
     "name": "full-intent",
-    "font": "443af9fc263bc99e",
-    "bold": "f46259ef9678d5f1",
+    "font": "34ec9c0c5678b04b",
+    "bold": "1d40e6feea4f5f5c",
     "plan": "5374e54a84baaea7",
     "variation_sequences": [
       [
@@ -234,7 +234,7 @@
         "qsUtter"
       ]
     },
-    "intent": "90ec62c9a0675eec",
+    "intent": "d26b7740cdb2d530",
     "refused": null,
     "source": "make_readback_fixtures.py",
     "description": "full, with Bold and the sidecar as `full` reads them, read back against the build's intent too: every glyph and its advance, every code point of the Latin, Shavian and rune glyphs, and GDEF's Latin marks and bases; it passes.",
@@ -244,7 +244,7 @@
       "checked": {
         "advances": 627,
         "cmap": 465,
-        "glyph_classes": 46
+        "glyph_classes": 164
       }
     }
   },
@@ -486,7 +486,7 @@
   },
   {
     "name": "full-retargeted",
-    "font": "3032c166b7bb41c2",
+    "font": "ee10c41eefcfd8db",
     "bold": null,
     "plan": "5374e54a84baaea7",
     "variation_sequences": [
@@ -518,7 +518,7 @@
   },
   {
     "name": "full-two-single-subtables",
-    "font": "cafcbeb35b580bf1",
+    "font": "c02b30e43f5c735e",
     "bold": null,
     "plan": "5374e54a84baaea7",
     "variation_sequences": [
@@ -540,7 +540,7 @@
   },
   {
     "name": "full-two-ligature-subtables",
-    "font": "6d5508eebfde56e4",
+    "font": "918959fe506c132b",
     "bold": null,
     "plan": "5374e54a84baaea7",
     "variation_sequences": [
@@ -562,7 +562,7 @@
   },
   {
     "name": "full-ligature-prefix-first",
-    "font": "60ba172869a4a9f5",
+    "font": "68b7f7daea4d416f",
     "bold": null,
     "plan": "5374e54a84baaea7",
     "variation_sequences": [
@@ -584,7 +584,7 @@
   },
   {
     "name": "full-guarded-formation-longer",
-    "font": "c54744b01bb53abe",
+    "font": "b8d2dc56e5e18d7b",
     "bold": null,
     "plan": "5374e54a84baaea7",
     "variation_sequences": [
@@ -620,7 +620,7 @@
   },
   {
     "name": "full-namer-guard-after-pea",
-    "font": "093fc842983fc94b",
+    "font": "9f4a1e8e5116c2bb",
     "bold": null,
     "plan": "5374e54a84baaea7",
     "variation_sequences": [
@@ -648,7 +648,7 @@
   },
   {
     "name": "full-kern-split",
-    "font": "ad59248a672cc8e8",
+    "font": "05013c450d8bdeb3",
     "bold": null,
     "plan": "5374e54a84baaea7",
     "variation_sequences": [
@@ -670,7 +670,7 @@
   },
   {
     "name": "full-calt-split",
-    "font": "bc5f9f97b0881835",
+    "font": "d29e4d95eac16728",
     "bold": null,
     "plan": "5374e54a84baaea7",
     "variation_sequences": [
@@ -692,7 +692,7 @@
   },
   {
     "name": "full-default-uvs",
-    "font": "2b150168da736988",
+    "font": "4750ee679ff2f7b3",
     "bold": null,
     "plan": "5374e54a84baaea7",
     "variation_sequences": [
@@ -714,7 +714,7 @@
   },
   {
     "name": "full-morx",
-    "font": "17acc40c35584df5",
+    "font": "c06ae61370e8adf9",
     "bold": null,
     "plan": "5374e54a84baaea7",
     "variation_sequences": [
@@ -736,7 +736,7 @@
   },
   {
     "name": "full-mort",
-    "font": "8ceaa8a76b149d22",
+    "font": "d784d4010911806b",
     "bold": null,
     "plan": "5374e54a84baaea7",
     "variation_sequences": [
@@ -758,7 +758,7 @@
   },
   {
     "name": "full-unknown-table",
-    "font": "bbd9aa4e05ff9017",
+    "font": "0b7e8dc5bef908e1",
     "bold": null,
     "plan": "5374e54a84baaea7",
     "variation_sequences": [
@@ -780,7 +780,7 @@
   },
   {
     "name": "full-intent-advance",
-    "font": "b3caef7b338b37e2",
+    "font": "e7ef7fef96ddea5b",
     "bold": null,
     "plan": "5374e54a84baaea7",
     "variation_sequences": [
@@ -795,7 +795,7 @@
       ]
     ],
     "coverage": null,
-    "intent": "90ec62c9a0675eec",
+    "intent": "d26b7740cdb2d530",
     "refused": null,
     "source": "make_readback_fixtures.py",
     "description": "full against the build's intent: Widen qsPea's advance by 50 units in hmtx.",
@@ -807,13 +807,13 @@
       "checked": {
         "advances": 627,
         "cmap": 465,
-        "glyph_classes": 46
+        "glyph_classes": 164
       }
     }
   },
   {
     "name": "full-intent-cmap-swapped",
-    "font": "77fccbddfc777c49",
+    "font": "d5cdfa3f74f6e0a0",
     "bold": null,
     "plan": "5374e54a84baaea7",
     "variation_sequences": [
@@ -828,7 +828,7 @@
       ]
     ],
     "coverage": null,
-    "intent": "90ec62c9a0675eec",
+    "intent": "d26b7740cdb2d530",
     "refused": null,
     "source": "make_readback_fixtures.py",
     "description": "full against the build's intent: Swap \u00b7Pea's and \u00b7Tea's code points in every Unicode subtable.",
@@ -841,13 +841,13 @@
       "checked": {
         "advances": 627,
         "cmap": 465,
-        "glyph_classes": 46
+        "glyph_classes": 164
       }
     }
   },
   {
     "name": "full-intent-cmap-bmp-added",
-    "font": "8576ac3e03f0dddb",
+    "font": "9673fe0044556f7e",
     "bold": null,
     "plan": "5374e54a84baaea7",
     "variation_sequences": [
@@ -862,7 +862,7 @@
       ]
     ],
     "coverage": null,
-    "intent": "90ec62c9a0675eec",
+    "intent": "d26b7740cdb2d530",
     "refused": null,
     "source": "make_readback_fixtures.py",
     "description": "full against the build's intent: Map U+E6F1, which no rune claims, to qsTea in every Unicode subtable.",
@@ -874,13 +874,13 @@
       "checked": {
         "advances": 627,
         "cmap": 465,
-        "glyph_classes": 46
+        "glyph_classes": 164
       }
     }
   },
   {
     "name": "full-intent-cmap-bmp-dropped",
-    "font": "c58195dcb626da42",
+    "font": "b5a9b19c29a01d41",
     "bold": null,
     "plan": "5374e54a84baaea7",
     "variation_sequences": [
@@ -895,7 +895,7 @@
       ]
     ],
     "coverage": null,
-    "intent": "90ec62c9a0675eec",
+    "intent": "d26b7740cdb2d530",
     "refused": null,
     "source": "make_readback_fixtures.py",
     "description": "full against the build's intent: Map U+0041 to no glyph in every Unicode subtable.",
@@ -907,13 +907,13 @@
       "checked": {
         "advances": 627,
         "cmap": 465,
-        "glyph_classes": 46
+        "glyph_classes": 164
       }
     }
   },
   {
     "name": "full-intent-cmap-bmp-remapped",
-    "font": "538164bd667a1f73",
+    "font": "2109283ba4fe70df",
     "bold": null,
     "plan": "5374e54a84baaea7",
     "variation_sequences": [
@@ -928,7 +928,7 @@
       ]
     ],
     "coverage": null,
-    "intent": "90ec62c9a0675eec",
+    "intent": "d26b7740cdb2d530",
     "refused": null,
     "source": "make_readback_fixtures.py",
     "description": "full against the build's intent: Map U+0041 to B in every Unicode subtable.",
@@ -940,13 +940,13 @@
       "checked": {
         "advances": 627,
         "cmap": 465,
-        "glyph_classes": 46
+        "glyph_classes": 164
       }
     }
   },
   {
     "name": "full-intent-cmap-format-4-alone",
-    "font": "16465560b05e7057",
+    "font": "3a6bc7a5ea7284cd",
     "bold": null,
     "plan": "5374e54a84baaea7",
     "variation_sequences": [
@@ -961,14 +961,14 @@
       ]
     ],
     "coverage": null,
-    "intent": "90ec62c9a0675eec",
+    "intent": "d26b7740cdb2d530",
     "refused": "its cmap's format-4 and format-12 subtables map a BMP character differently",
     "source": "make_readback_fixtures.py",
     "description": "full against the build's intent: Map U+0041 to B in the format-4 subtables alone, where the format-12 subtable maps it to A."
   },
   {
     "name": "full-intent-cmap-full-added",
-    "font": "d5941b493292b80c",
+    "font": "c857472cbb86aeb6",
     "bold": null,
     "plan": "5374e54a84baaea7",
     "variation_sequences": [
@@ -983,7 +983,7 @@
       ]
     ],
     "coverage": null,
-    "intent": "90ec62c9a0675eec",
+    "intent": "d26b7740cdb2d530",
     "refused": null,
     "source": "make_readback_fixtures.py",
     "description": "full against the build's intent: Map U+1F600, past the BMP, to qsPea in the format-12 subtable, which alone reaches past the BMP.",
@@ -995,13 +995,13 @@
       "checked": {
         "advances": 627,
         "cmap": 465,
-        "glyph_classes": 46
+        "glyph_classes": 164
       }
     }
   },
   {
     "name": "full-intent-cmap-full-dropped",
-    "font": "7d4b85ec827a9b96",
+    "font": "a220c267186977a1",
     "bold": null,
     "plan": "5374e54a84baaea7",
     "variation_sequences": [
@@ -1016,7 +1016,7 @@
       ]
     ],
     "coverage": null,
-    "intent": "90ec62c9a0675eec",
+    "intent": "d26b7740cdb2d530",
     "refused": null,
     "source": "make_readback_fixtures.py",
     "description": "full against the build's intent: Map U+10450, past the BMP, to no glyph in the format-12 subtable.",
@@ -1028,13 +1028,13 @@
       "checked": {
         "advances": 627,
         "cmap": 465,
-        "glyph_classes": 46
+        "glyph_classes": 164
       }
     }
   },
   {
     "name": "full-intent-cmap-full-remapped",
-    "font": "c287fdac395cdb03",
+    "font": "32cba23bf2043ba0",
     "bold": null,
     "plan": "5374e54a84baaea7",
     "variation_sequences": [
@@ -1049,7 +1049,7 @@
       ]
     ],
     "coverage": null,
-    "intent": "90ec62c9a0675eec",
+    "intent": "d26b7740cdb2d530",
     "refused": null,
     "source": "make_readback_fixtures.py",
     "description": "full against the build's intent: Map U+10450, past the BMP, to u10451 in the format-12 subtable.",
@@ -1061,7 +1061,7 @@
       "checked": {
         "advances": 627,
         "cmap": 465,
-        "glyph_classes": 46
+        "glyph_classes": 164
       }
     }
   },
@@ -1090,7 +1090,7 @@
   },
   {
     "name": "full-intent-variation-retargeted",
-    "font": "709d23cdb6f93ecd",
+    "font": "4fd4a2c44a811cc2",
     "bold": null,
     "plan": "5374e54a84baaea7",
     "variation_sequences": [
@@ -1105,7 +1105,7 @@
       ]
     ],
     "coverage": null,
-    "intent": "90ec62c9a0675eec",
+    "intent": "d26b7740cdb2d530",
     "refused": null,
     "source": "make_readback_fixtures.py",
     "description": "full against the build's intent: Map each variation sequence to the bare glyph of its base character.",
@@ -1117,13 +1117,13 @@
       "checked": {
         "advances": 627,
         "cmap": 465,
-        "glyph_classes": 46
+        "glyph_classes": 164
       }
     }
   },
   {
     "name": "full-intent-default-sequence",
-    "font": "72f683873b0c587b",
+    "font": "f6781610cc5fe48f",
     "bold": null,
     "plan": "5374e54a84baaea7",
     "variation_sequences": [
@@ -1138,7 +1138,7 @@
       ]
     ],
     "coverage": null,
-    "intent": "90ec62c9a0675eec",
+    "intent": "d26b7740cdb2d530",
     "refused": null,
     "source": "make_readback_fixtures.py",
     "description": "full against the build's intent: Give each variation selector a default sequence for U+0041, which selects A's own glyph.",
@@ -1150,13 +1150,13 @@
       "checked": {
         "advances": 627,
         "cmap": 465,
-        "glyph_classes": 46
+        "glyph_classes": 164
       }
     }
   },
   {
     "name": "full-intent-gdef-rune-as-mark",
-    "font": "849bd8e96ba86dc1",
+    "font": "921713c87cce15e2",
     "bold": null,
     "plan": "5374e54a84baaea7",
     "variation_sequences": [
@@ -1171,7 +1171,7 @@
       ]
     ],
     "coverage": null,
-    "intent": "90ec62c9a0675eec",
+    "intent": "d26b7740cdb2d530",
     "refused": null,
     "source": "make_readback_fixtures.py",
     "description": "full against the build's intent: Class qsPea as a mark in GDEF, which HarfBuzz gives no advance.",
@@ -1183,13 +1183,13 @@
       "checked": {
         "advances": 627,
         "cmap": 465,
-        "glyph_classes": 46
+        "glyph_classes": 164
       }
     }
   },
   {
     "name": "full-intent-gdef-mark-unclassed",
-    "font": "2182d1cd3a1d481e",
+    "font": "a15b6655dc19327e",
     "bold": null,
     "plan": "5374e54a84baaea7",
     "variation_sequences": [
@@ -1204,7 +1204,7 @@
       ]
     ],
     "coverage": null,
-    "intent": "90ec62c9a0675eec",
+    "intent": "d26b7740cdb2d530",
     "refused": null,
     "source": "make_readback_fixtures.py",
     "description": "full against the build's intent: Leave the combining acute, uni0301, out of GDEF's glyph classes.",
@@ -1216,13 +1216,13 @@
       "checked": {
         "advances": 627,
         "cmap": 465,
-        "glyph_classes": 46
+        "glyph_classes": 164
       }
     }
   },
   {
     "name": "full-intent-gdef-base-as-mark",
-    "font": "aa87a8d4aa1ac7bd",
+    "font": "106bf3c1a52d74e6",
     "bold": null,
     "plan": "5374e54a84baaea7",
     "variation_sequences": [
@@ -1237,7 +1237,7 @@
       ]
     ],
     "coverage": null,
-    "intent": "90ec62c9a0675eec",
+    "intent": "d26b7740cdb2d530",
     "refused": null,
     "source": "make_readback_fixtures.py",
     "description": "full against the build's intent: Class the base a as a mark in GDEF.",
@@ -1249,13 +1249,13 @@
       "checked": {
         "advances": 627,
         "cmap": 465,
-        "glyph_classes": 46
+        "glyph_classes": 164
       }
     }
   },
   {
     "name": "full-intent-gdef-mark-attachment",
-    "font": "5e368185090f8b65",
+    "font": "6a761fbc458e0d05",
     "bold": null,
     "plan": "5374e54a84baaea7",
     "variation_sequences": [
@@ -1270,7 +1270,7 @@
       ]
     ],
     "coverage": null,
-    "intent": "90ec62c9a0675eec",
+    "intent": "d26b7740cdb2d530",
     "refused": null,
     "source": "make_readback_fixtures.py",
     "description": "full against the build's intent: Give uni0301 mark attachment class 1 in GDEF.",
@@ -1282,13 +1282,13 @@
       "checked": {
         "advances": 627,
         "cmap": 465,
-        "glyph_classes": 46
+        "glyph_classes": 164
       }
     }
   },
   {
     "name": "full-intent-gdef-mark-set",
-    "font": "a453cfb617f8861e",
+    "font": "371ca8858a8d9977",
     "bold": null,
     "plan": "5374e54a84baaea7",
     "variation_sequences": [
@@ -1303,7 +1303,7 @@
       ]
     ],
     "coverage": null,
-    "intent": "90ec62c9a0675eec",
+    "intent": "d26b7740cdb2d530",
     "refused": null,
     "source": "make_readback_fixtures.py",
     "description": "full against the build's intent: Add a mark glyph set holding uni0301 to GDEF, as version 1.2.",
@@ -1315,13 +1315,13 @@
       "checked": {
         "advances": 627,
         "cmap": 465,
-        "glyph_classes": 46
+        "glyph_classes": 164
       }
     }
   },
   {
     "name": "full-intent-gdef-dropped",
-    "font": "a61dc8bdb09fbdb5",
+    "font": "de669cf4b3d72821",
     "bold": null,
     "plan": "5374e54a84baaea7",
     "variation_sequences": [
@@ -1336,25 +1336,25 @@
       ]
     ],
     "coverage": null,
-    "intent": "90ec62c9a0675eec",
+    "intent": "d26b7740cdb2d530",
     "refused": null,
     "source": "make_readback_fixtures.py",
     "description": "full against the build's intent: Drop the GDEF table.",
     "expect": {
       "pass": false,
       "divergences": [
-        "GDEF: the font carries no GDEF table, where the build classes 46 glyph(s)"
+        "GDEF: the font carries no GDEF table, where the build classes 164 glyph(s)"
       ],
       "checked": {
         "advances": 627,
         "cmap": 465,
-        "glyph_classes": 46
+        "glyph_classes": 164
       }
     }
   },
   {
     "name": "full-intent-gdef-carets",
-    "font": "a0d8768e79f75e11",
+    "font": "b3c80b0129ac7d67",
     "bold": null,
     "plan": "5374e54a84baaea7",
     "variation_sequences": [
@@ -1369,14 +1369,14 @@
       ]
     ],
     "coverage": null,
-    "intent": "90ec62c9a0675eec",
+    "intent": "d26b7740cdb2d530",
     "refused": "its GDEF holds a ligature caret list",
     "source": "make_readback_fixtures.py",
     "description": "full against the build's intent: Give qsPea a ligature caret in GDEF."
   },
   {
     "name": "full-intent-long-metrics",
-    "font": "f5abe2cf6019245a",
+    "font": "00118b029f8d9362",
     "bold": null,
     "plan": "5374e54a84baaea7",
     "variation_sequences": [
@@ -1391,7 +1391,7 @@
       ]
     ],
     "coverage": null,
-    "intent": "90ec62c9a0675eec",
+    "intent": "d26b7740cdb2d530",
     "refused": null,
     "source": "make_readback_fixtures.py",
     "description": "full against the build's intent: Count one long metric fewer in hhea, so the glyphs from the last long metric's on take the advance of the one before it.",
@@ -1403,7 +1403,7 @@
       "checked": {
         "advances": 627,
         "cmap": 465,
-        "glyph_classes": 46
+        "glyph_classes": 164
       }
     }
   },
@@ -1482,7 +1482,7 @@
   },
   {
     "name": "full-foreign-contextual",
-    "font": "6e4a635b1bce7337",
+    "font": "0d6a74d663532c0b",
     "bold": null,
     "plan": "5374e54a84baaea7",
     "variation_sequences": [
@@ -1516,7 +1516,7 @@
   },
   {
     "name": "full-foreign-contextual-runes",
-    "font": "d18a664b2fdd5c31",
+    "font": "cbc2f69bba0ce775",
     "bold": null,
     "plan": "5374e54a84baaea7",
     "variation_sequences": [
@@ -1555,7 +1555,7 @@
   },
   {
     "name": "full-foreign-ligature-subtable-break",
-    "font": "d58a341bbd4393d3",
+    "font": "ccb6b7fb5bdf9b5e",
     "bold": null,
     "plan": "5374e54a84baaea7",
     "variation_sequences": [
@@ -1589,7 +1589,7 @@
   },
   {
     "name": "full-foreign-ligature-extension-split",
-    "font": "3fd30c19f9d90033",
+    "font": "fc06b00bd7d2ecf1",
     "bold": null,
     "plan": "5374e54a84baaea7",
     "variation_sequences": [
@@ -1623,7 +1623,7 @@
   },
   {
     "name": "full-foreign-ligature-prefix-across-subtables",
-    "font": "28042f65144662a5",
+    "font": "de3b58f43337e5e9",
     "bold": null,
     "plan": "5374e54a84baaea7",
     "variation_sequences": [
@@ -1645,7 +1645,7 @@
   },
   {
     "name": "full-foreign-subtables-over-the-floor",
-    "font": "0541bc9b56ead28d",
+    "font": "57450a6f3ece6097",
     "bold": null,
     "plan": "5374e54a84baaea7",
     "variation_sequences": [
@@ -1686,7 +1686,7 @@
   },
   {
     "name": "full-foreign-subtables-under-the-floor",
-    "font": "ec3978bc17eb1473",
+    "font": "1ed2fa208d4146e0",
     "bold": null,
     "plan": "5374e54a84baaea7",
     "variation_sequences": [
@@ -1729,7 +1729,7 @@
   },
   {
     "name": "full-foreign-contextual-gpos7",
-    "font": "bb94b2898feb1dbf",
+    "font": "bae32af86f78dcef",
     "bold": null,
     "plan": "5374e54a84baaea7",
     "variation_sequences": [

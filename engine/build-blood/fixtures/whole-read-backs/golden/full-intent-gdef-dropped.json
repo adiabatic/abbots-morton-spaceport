@@ -81,11 +81,11 @@
     },
     "advances": 627,
     "cmap": 465,
-    "glyph_classes": 46,
+    "glyph_classes": 164,
     "intent_divergences": 1
   },
   "divergences": [
-    "GDEF: the font carries no GDEF table, where the build classes 46 glyph(s)"
+    "GDEF: the font carries no GDEF table, where the build classes 164 glyph(s)"
   ],
   "divergence_count": 1
 }

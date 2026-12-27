@@ -895,6 +895,8 @@ glyphs:
     base_y_adjust:
       U: -1
     mark_base_x_adjust:  # overrides for combining mark only
+      K: -0.5
+      k: -0.5
       iogonek.dotless: 0.5
 
   uni0301.prop:  # COMBINING ACUTE ACCENT
@@ -924,6 +926,9 @@ glyphs:
     base_y_adjust:
       U: -1
     mark_base_x_adjust:  # overrides for combining mark only
+      uni013C: 1
+      K: -0.5
+      k: -0.5
       iogonek.dotless: 0.5
 
   uni0302.prop:  # COMBINING CIRCUMFLEX ACCENT
@@ -941,6 +946,8 @@ glyphs:
     mark_base_x_adjust:  # overrides for combining mark only
       dotlessi: -0.5
       dotlessj: -0.5
+      K: -0.5
+      k: -0.5
       iogonek.dotless: -0.5
       Y: -0.5
       y: -0.5
@@ -959,6 +966,8 @@ glyphs:
       c: 1
       o: 1
     mark_base_x_adjust:  # overrides for combining mark only
+      K: -0.5
+      k: -0.5
       iogonek.dotless: 0.5
 
   uni0304.prop:  # COMBINING MACRON
@@ -988,6 +997,8 @@ glyphs:
       A: -1
       U: -1
       U.narrow: -1
+    mark_base_x_adjust:  # overrides for combining mark only
+      uni013C: 0.5
 
   uni030B.prop:  # COMBINING DOUBLE ACUTE ACCENT
     advance_width: 0
@@ -999,6 +1010,10 @@ glyphs:
       c: 1
       s: 1
       S: 1
+    mark_base_x_adjust:  # overrides for combining mark only
+      uni013C: 0.5
+      K: -0.5
+      k: -0.5
 
   uni0327.prop:  # COMBINING CEDILLA
     advance_width: 0

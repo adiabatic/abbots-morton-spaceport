@@ -123,6 +123,7 @@ glyphs:
       - "###  " #
 
   K.prop:  # K U+004B
+    top_mark_y: 9
     bottom_mark_y: -1
     bitmap:
       - "#   #"
@@ -455,6 +456,7 @@ glyphs:
       - "   "
 
   k.prop:  # k U+006B
+    top_mark_y: 9
     bottom_mark_y: -1
     bitmap:
       - "#    "

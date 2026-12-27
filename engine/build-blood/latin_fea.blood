@@ -4,7 +4,7 @@
 //
 // - `kern` is written when the font has a Latin kern rule. Each rule in order writes a lookup `kern_<rule>` that kerns its left glyphs before its right glyphs by `value` pixels, each side a class of glyph names in code point order. The left glyphs are those `left_family` names (every glyph whose name is a listed name or starts with one and a `.`), else those `left_stance` names the same way, else the glyphs `left` lists, else every glyph whose record does not carry the rule's name in its `kerning` list; less those `except_left` names by prefix. The right glyphs are those whose name ends in `.` and `right_group`, else those `right_family` names, else those `right_stance` names, else the glyphs `right` lists; less those `except_right` names, unless the rule has a `right_group`. A rule with no glyph on a side writes no lookup. Refused are a rule that names no right side, a value that does not fit 16 bits in font units, and a name that reaches nothing, but a name of an exception that starts with `qs`: which Quikscript glyphs a font holds depends on the font and on the alphabet it is built from.
 // - `ccmp` is written when the font has a top combining mark (`is_mark` with a `y_offset` that is not negative) and a dotted letter with its dotless form (`LATIN_DOTTED`). It substitutes the dotless form before a top mark.
-// - `mark` is written when the font has a combining mark and a base glyph with an anchor. A mark's anchor is at x = 0, since its ink is centered on the origin, and at the bottom of its bitmap for a top mark or the top of it for a bottom mark. A base's anchor is at half its advance (its `advance_width`, or its bitmap's width and two pixels), moved by `top_mark_x` or `bottom_mark_x` pixels, at `top_mark_y` or `bottom_mark_y` pixels. A mark with adjustments (`base_x_adjust` and `base_y_adjust`, each overridden base by base by `mark_base_x_adjust` and `mark_base_y_adjust`) has a class and a lookup of its own, in which each base's anchor is moved by the mark's adjustment for it, truncated toward zero to a whole unit; the others share `@mark_top` and `@mark_bottom`.
+// - `mark` is written when the font has a combining mark and a base glyph with an anchor. A mark's anchor is at x = 0, since its ink is centered on the origin, and at the bottom of its bitmap for a top mark or the top of it for a bottom mark. A base's anchor is at half its advance (its `advance_width`, or its bitmap's width and two pixels), moved by `top_mark_x` or `bottom_mark_x` pixels, at `top_mark_y` or `bottom_mark_y` pixels. A mark with adjustments (`base_x_adjust` and `base_y_adjust`, each overridden base by base by `mark_base_x_adjust` and `mark_base_y_adjust`) has a class and a lookup of its own, in which each base's anchor is moved by the mark's adjustment for it, truncated toward zero to a whole unit; the others share `@mark_top` and `@mark_bottom`. A composite with one accent needs no anchor of its own: a mark sits over or under its base where a composite of the base and that mark alone would draw it (by `base_x_adjust` and `base_y_adjust`, so on whole pixels), or, on a side where the composite has an accent, a blank row past that accent. A mark for which that comes to another anchor than for the marks it would share a class with has a class of its own too.
 namespace ams_build
 
 /// Whether a glyph is `prefix` or a suffixed form of it (`a.alt` of `a`).
@@ -153,7 +153,7 @@ pub fn latin_ccmp_fea(glyphs: Map<str, GlyphDef>) -> Option<FeaStatement> {
 }
 
 /// A mark or a base glyph with its anchor. A mark's `record` is the place of its record in the font's.
-@derive(Copy)
+@derive(Copy, Eq)
 struct LatinAnchor {
     record: u64
     x: i64
@@ -167,15 +167,85 @@ fn latin_half(number: i64) -> i64 { if number >= 0 || number % 2 == 0 { number /
 @overflow(wrap)
 fn latin_advance(record: GlyphDef, pixel: i64) -> Option<i64> {
     if record.advance_width is .Some(width) { return .Some(width * pixel) }
-    let rows = record.rows()
-    if rows.is_empty() { return .None }
+    if record.rows().is_empty() { return .None }
+    .Some((latin_columns(record) + 2) * pixel)
+}
+
+/// How many pixels wide a record's bitmap is, 0 for none.
+fn latin_columns(record: GlyphDef) -> i64 {
     let columns: i64 = 0
-    for row in rows {
+    for row in record.rows() {
         let count: i64 = 0
         for _ in row.chars() { count += 1 }
         columns = std.num.max(columns, count)
     }
-    .Some((columns + 2) * pixel)
+    columns
+}
+
+/// How many pixels an adjustment list moves a mark over a base, 0 where it does not name the base.
+fn latin_whole(list: Option<Vec<Adjustment>>, base: str) -> i64 {
+    let .Some(held) = list else { return 0 }
+    for i in 0..held.len() { if held[i].base == base { return held[i].by } }
+    0
+}
+
+/// The anchor of a composite for one mark, none for a record that is no composite, for one with an accent on both sides, or where the base has no anchor on the mark's side.
+@overflow(wrap)
+fn latin_seat(glyphs: Map<str, GlyphDef>, record: u64, mark: u64, pixel: i64) -> Option<LatinAnchor> {
+    let records = glyphs.values_view()
+    if records[record].is_mark || !records[record].rows().is_empty() || (records[record].top.is_some() && records[record].bottom.is_some()) { return .None }
+    let .Some(base_name) = records[record].base.clone() else { return .None }
+    let .Some(base) = glyphs.index_of_str_opt(base_name) else { return .None }
+    let on_top = (records[mark].y_offset ?? 0) >= 0
+    let .Some(y) = if on_top { records[base].top_mark_y } else { records[base].bottom_mark_y } else { return .None }
+    let accents: [Option<str>; 2] = [records[record].top.clone(), records[record].bottom.clone()]
+    let taken = if on_top { records[record].top.clone() } else { records[record].bottom.clone() }
+    if taken is .Some(name) {
+        let .Some(accent) = glyphs.index_of_str_opt(name) else { return .None }
+        y += latin_accent_rise(records, accent, base_name)
+        let rows = records[accent].rows()
+        let blank: i64 = 0
+        for i in 0..rows.len() {
+            if rows[if on_top { i } else { rows.len() - 1 - i }].contains("#") { break }
+            blank += 1
+        }
+        let past = rows.len().to_i64() - blank + 1
+        y += if on_top { past } else { -past }
+    } else { y += latin_whole(records[mark].base_y_adjust, base_name) }
+    // The mark's left edge and the base's in a composite of the two, and then the base's in this one.
+    let own = latin_columns(records[base])
+    let wide = latin_columns(records[mark])
+    let canvas = std.num.max(own, wide)
+    let aside = (if on_top { records[base].top_mark_x } else { records[base].bottom_mark_x }) ?? 0
+    let left = latin_half(canvas - wide) + aside + latin_whole(records[mark].base_x_adjust, base_name) - latin_half(canvas - own)
+    let held = own
+    for i in 0..2 {
+        let .Some(name) = accents[i].clone() else { continue }
+        let .Some(accent) = glyphs.index_of_str_opt(name) else { return .None }
+        let wider = std.num.max(held, latin_columns(records[accent]))
+        left += latin_half(wider - held)
+        held = wider
+    }
+    let bearing = if records[record].advance_width is .Some(width) { latin_half((width - held) * pixel) } else { pixel }
+    .Some(LatinAnchor { record, x: bearing + left * pixel + latin_half(wide * pixel), y: y * pixel })
+}
+
+/// How many pixels up a composite's accent moves over a base: what the last combining mark that has the accent's bitmap and a `base_y_adjust` gives.
+fn latin_accent_rise(records: [GlyphDef], accent: u64, base: str) -> i64 {
+    let .Some(drawn) = records[accent].bitmap else { return 0 }
+    let rise: i64 = 0
+    for i in 0..records.len() {
+        if !records[i].is_mark || records[i].base_y_adjust.is_none() { continue }
+        if records[i].bitmap is .Some(bitmap) && bitmap.id == drawn.id { rise = latin_whole(records[i].base_y_adjust, base) }
+    }
+    rise
+}
+
+/// The anchors of every composite for one mark, in the order of the names.
+fn latin_seats(glyphs: Map<str, GlyphDef>, order: [(str, u64)], mark: u64, pixel: i64) -> Vec<LatinAnchor> {
+    let out: Vec<LatinAnchor> = []
+    for (_, record) in order { if latin_seat(glyphs, record, mark, pixel) is .Some(seat) { out.push(seat) } }
+    out
 }
 
 /// Whether a list of adjustments holds one.
@@ -200,8 +270,8 @@ fn latin_adjustments(whole: Option<Vec<Adjustment>>, fine: Option<Vec<FineAdjust
     pixels
 }
 
-/// The lookup of one mark class: an attachment for each base, moved by the adjustments of the mark at place `mark` when it has its own.
-fn latin_mark_lookup(class: str, bases: [LatinAnchor], glyphs: Map<str, GlyphDef>, mark: Option<u64>, pixel: i64) -> FeaStatement {
+/// The lookup of one mark class: an attachment for each base, moved by the adjustments of the mark at place `mark` when it has its own, and one for each composite.
+fn latin_mark_lookup(class: str, bases: [LatinAnchor], seats: [LatinAnchor], glyphs: Map<str, GlyphDef>, mark: Option<u64>, pixel: i64) -> FeaStatement {
     let rules: Vec<FeaStatement> = []
     let names = glyphs.keys_view()
     let records = glyphs.values_view()
@@ -211,7 +281,11 @@ fn latin_mark_lookup(class: str, bases: [LatinAnchor], glyphs: Map<str, GlyphDef
         across = latin_adjustments(records[at].base_x_adjust, records[at].mark_base_x_adjust)
         up = latin_adjustments(records[at].base_y_adjust, records[at].mark_base_y_adjust)
     }
+    let seated = std.Set.new<u64>()
+    for seat in seats { seated.insert(seat.record) }
     for base in bases {
+        // A composite with an anchor all the same is held by its base's.
+        if seated.contains(base.record) { continue }
         let name = names[base.record].clone()
         let x = base.x
         let y = base.y
@@ -221,6 +295,7 @@ fn latin_mark_lookup(class: str, bases: [LatinAnchor], glyphs: Map<str, GlyphDef
         }
         rules.push(.MarkToBase { glyphs: .Glyph(name), anchors: [((x, y), "@$class")] })
     }
+    for seat in seats { rules.push(.MarkToBase { glyphs: .Glyph(names[seat.record].clone()), anchors: [((seat.x, seat.y), "@$class")] }) }
     fea_lookup(class, rules)
 }
 
@@ -242,12 +317,26 @@ pub fn latin_mark_fea(glyphs: Map<str, GlyphDef>, pixel: i64) -> Option<FeaState
     let adjusted: Vec<LatinAnchor> = []
     let top_bases: Vec<LatinAnchor> = []
     let bottom_bases: Vec<LatinAnchor> = []
+    let top_seats: Option<Vec<LatinAnchor>> = .None
+    let bottom_seats: Option<Vec<LatinAnchor>> = .None
     for (_, record) in order {
         if records[record].is_mark {
             let y_offset = records[record].y_offset ?? 0
             let rows = if y_offset >= 0 { 0 } else { records[record].rows().len().to_i64() }
             let anchor = LatinAnchor { record, x: 0, y: (y_offset + rows) * pixel }
-            if latin_adjusts(records[record]) { adjusted.push(anchor) } else if y_offset >= 0 { top_marks.push(anchor) } else { bottom_marks.push(anchor) }
+            let seats = latin_seats(glyphs, order, record, pixel)
+            let shared = if y_offset >= 0 { top_seats.clone() } else { bottom_seats.clone() }
+            if latin_adjusts(records[record]) || (shared is .Some(held) && held != seats) {
+                adjusted.push(anchor)
+                continue
+            }
+            if y_offset >= 0 {
+                top_seats = .Some(seats)
+                top_marks.push(anchor)
+            } else {
+                bottom_seats = .Some(seats)
+                bottom_marks.push(anchor)
+            }
             continue
         }
         let .Some(advance) = latin_advance(records[record], pixel) else { continue }
@@ -261,13 +350,13 @@ pub fn latin_mark_fea(glyphs: Map<str, GlyphDef>, pixel: i64) -> Option<FeaState
     for mark in top_marks { out.push(latin_class_mark(names[mark.record], mark, "mark_top")) }
     for mark in bottom_marks { out.push(latin_class_mark(names[mark.record], mark, "mark_bottom")) }
     for mark in adjusted { out.push(latin_class_mark(names[mark.record], mark, "mark_${names[mark.record]}")) }
-    if !top_marks.is_empty() && !top_bases.is_empty() { out.push(latin_mark_lookup("mark_top", top_bases, glyphs, .None, pixel)) }
-    if !bottom_marks.is_empty() && !bottom_bases.is_empty() { out.push(latin_mark_lookup("mark_bottom", bottom_bases, glyphs, .None, pixel)) }
+    if !top_marks.is_empty() && !top_bases.is_empty() { out.push(latin_mark_lookup("mark_top", top_bases, top_seats ?? [], glyphs, .None, pixel)) }
+    if !bottom_marks.is_empty() && !bottom_bases.is_empty() { out.push(latin_mark_lookup("mark_bottom", bottom_bases, bottom_seats ?? [], glyphs, .None, pixel)) }
     for mark in adjusted {
         let top = (records[mark.record].y_offset ?? 0) >= 0
         let class = "mark_${names[mark.record]}"
-        if top && !top_bases.is_empty() { out.push(latin_mark_lookup(class, top_bases, glyphs, .Some(mark.record), pixel)) }
-        if !top && !bottom_bases.is_empty() { out.push(latin_mark_lookup(class, bottom_bases, glyphs, .Some(mark.record), pixel)) }
+        if top && !top_bases.is_empty() { out.push(latin_mark_lookup(class, top_bases, latin_seats(glyphs, order, mark.record, pixel), glyphs, .Some(mark.record), pixel)) }
+        if !top && !bottom_bases.is_empty() { out.push(latin_mark_lookup(class, bottom_bases, latin_seats(glyphs, order, mark.record, pixel), glyphs, .Some(mark.record), pixel)) }
     }
     .Some(.Feature { tag: "mark", statements: out })
 }
