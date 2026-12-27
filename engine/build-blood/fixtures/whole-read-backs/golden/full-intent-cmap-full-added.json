@@ -3,7 +3,7 @@
   "font": "target/test-scratch/readback/full-intent-cmap-full-added/font.otf",
   "checked": {
     "gsub_budget": {
-      "gsub_bytes": 30544,
+      "gsub_bytes": 30550,
       "lookups": 41,
       "subtables": 121,
       "lookuplist_offset_headroom": 64991,

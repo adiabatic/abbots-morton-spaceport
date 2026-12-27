@@ -1567,6 +1567,7 @@ def _orthodox_letter_or_digit(codepoint: int | None) -> bool:
         or 0x41 <= codepoint <= 0x5A
         or 0x61 <= codepoint <= 0x7A
         or 0xC0 <= codepoint <= 0x24F
+        or 0x1E00 <= codepoint <= 0x1EFF
     )
     return in_latin_range and chr(codepoint).isalnum()
 

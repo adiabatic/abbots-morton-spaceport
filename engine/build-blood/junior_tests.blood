@@ -23,8 +23,8 @@ test "a part with nothing in it is left out" {
 }
 
 test "a mid-word glyph is an ASCII or Latin letter or digit" {
-    let letters: [u32; 4] = ['7', 'Z', 0xE9, 0x24F]
+    let letters: [u32; 7] = ['7', 'Z', 0xE9, 0x24F, 0x1E00, 0x1E83, 0x1EFF]
     for codepoint in letters { assert is_orthodox_letter_or_digit(codepoint) }
-    let others: [u32; 5] = [0xD7, 0xF7, 0x250, 0xB7, 0xE650]
+    let others: [u32; 7] = [0xD7, 0xF7, 0x250, 0xB7, 0x1DFF, 0x1F00, 0xE650]
     for codepoint in others { assert !is_orthodox_letter_or_digit(codepoint) }
 }

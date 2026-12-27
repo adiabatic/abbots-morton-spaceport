@@ -147,6 +147,7 @@ glyphs:
     bottom: ogonek
 
   gdotaccent.prop:  # ġ U+0121
+    kerning: [leave-space-for-j]
     base: g
     top: dotaccent
 
@@ -234,6 +235,7 @@ glyphs:
     top: dotaccent
 
   uni0123.prop:  # ģ U+0123
+    kerning: [leave-space-for-j]
     base: g
     top: acute
 

@@ -3,7 +3,7 @@
   "font": "target/test-scratch/readback/full-foreign-subtables-under-the-floor/font.otf",
   "checked": {
     "gsub_budget": {
-      "gsub_bytes": 197512,
+      "gsub_bytes": 197518,
       "lookups": 142,
       "subtables": 6122,
       "lookuplist_offset_headroom": 52023,

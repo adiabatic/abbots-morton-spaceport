@@ -62,8 +62,8 @@ pub fn JuniorCode.feature_code(code: JuniorCode, midword: [str]) -> Vec<FeaState
 /// Whether a code point is an ASCII or Latin letter or digit.
 pub fn is_orthodox_letter_or_digit(codepoint: u32) -> bool {
     if codepoint < 0x80 { return (codepoint >= 0x30 && codepoint <= 0x39) || (codepoint >= 0x41 && codepoint <= 0x5A) || (codepoint >= 0x61 && codepoint <= 0x7A) }
-    // Between U+00C0 and U+024F every character but the multiplication and division signs is a letter.
-    codepoint >= 0xC0 && codepoint <= 0x24F && codepoint != 0xD7 && codepoint != 0xF7
+    // Every character from U+1E00 to U+1EFF is a letter, and every one from U+00C0 to U+024F but the multiplication and division signs.
+    (codepoint >= 0x1E00 && codepoint <= 0x1EFF) || (codepoint >= 0xC0 && codepoint <= 0x24F && codepoint != 0xD7 && codepoint != 0xF7)
 }
 
 /// The glyphs after which a `·` is a mid-word middot and keeps its height: each glyph name the proportional fonts take from the glyph files whose code point is an ASCII or Latin letter or digit, sorted.

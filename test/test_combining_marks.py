@@ -1,8 +1,10 @@
+import unicodedata
 from pathlib import Path
 from typing import TypedDict
 
 import pytest
 import uharfbuzz as hb
+from fontTools.ttLib import TTFont
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -70,3 +72,31 @@ def test_uppercase_j_top_marks_are_positioned(font, text):
 @pytest.mark.parametrize(("text", "glyph_name"), [("ù", "ugrave"), ("ú", "uacute")])
 def test_precomposed_u_with_accent_is_encoded(font, text, glyph_name):
     assert [glyph["name"] for glyph in shape(font, text)] == [glyph_name]
+
+
+@pytest.mark.parametrize("path", PROPORTIONAL_FONTS, ids=lambda path: path.stem)
+def test_an_accented_letter_kerns_after_f_and_before_j_as_its_base_does(path):
+    """The rules for f and for j are lists of glyph names, so a new accented letter is spaced differently from its base until it joins them."""
+    font = hb.Font(hb.Face(hb.Blob.from_file_path(str(path))))
+    advance_of = font.get_glyph_h_advance  # pyright: ignore[reportAttributeAccessIssue]
+
+    def kern(text: str) -> int:
+        buf = hb.Buffer()
+        buf.add_str(text)
+        buf.guess_segment_properties()
+        hb.shape(font, buf)
+        assert len(buf.glyph_infos) == 2, text
+        return buf.glyph_positions[0].x_advance - advance_of(buf.glyph_infos[0].codepoint)
+
+    cmap = TTFont(path).getBestCmap()
+    assert cmap is not None
+    pairs = [(chr(codepoint), unicodedata.normalize("NFD", chr(codepoint))) for codepoint in sorted(cmap)]
+    accented = [(letter, parts[0]) for letter, parts in pairs if len(parts) > 1 and parts[0].isalpha()]
+    assert len(accented) > 100
+    astray = [
+        f"{text!r} is not kerned as {plain!r}"
+        for letter, base in accented
+        for text, plain in ((f"f{letter}", f"f{base}"), (f"{letter}j", f"{base}j"))
+        if kern(text) != kern(plain)
+    ]
+    assert not astray, "\n".join(astray)

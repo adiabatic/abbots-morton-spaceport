@@ -60,7 +60,7 @@ def test_namer_dot_unchanged_before_tall_or_deep(variant: str, tall_or_deep: str
 
 
 @pytest.mark.parametrize("variant", _PROPORTIONAL)
-@pytest.mark.parametrize("prefix", ["a", "1", "Z"])
+@pytest.mark.parametrize("prefix", ["a", "1", "Z", "ŵ", "ẃ", "Ỳ", "ẞ"])
 def test_midword_middot_stays_plain(variant: str, prefix: str) -> None:
     # A · after an orthodox letter or digit is a multiplication dot or a Catalan ela geminada, so it keeps its height.
     names = _shape(variant, prefix + DOT + NO)
