@@ -3,7 +3,7 @@
 Usage:
     uv run python engine/tools/scratch_build.py <runes_dir> <out_dir>
 
-The out dir may not resolve under engine/out/build (`scratch_out_dir`). A build there would rewrite the table and `Senior-Regular.otf` from the candidate's runes under a stamp no fingerprint gives. The artifact cycle's run_build skip key hashes the repo's inputs and only checks that those files exist, so the next pass would build the review corpus over the candidate's font.
+The out dir may be neither engine/out/build nor a directory under it (`scratch_out_dir`). A build into engine/out/build overwrites the live table, both Senior fonts and the summaries with the candidate's. The artifact cycle's next pass sees that, since the fonts no longer have the digests the run_build green record holds (`green_record.artifacts_replaced`) and the tables carry a stamp that is not the current inputs' (`run_build.serialized_tables`), and the stamp leaves it only a full build to repair them with. A pass already running when the scratch build writes is not protected: it can read the candidate's files once its run_build stage is past. A directory under engine/out/build overwrites none of those files; it is refused to keep candidate output out of the directory that holds the live build.
 
 The last line it prints is a JSON line with the defect gate's errors (`defect_errors`). The build is run_build's own two stages over other sources: the build binary's table build and its after-tables run (`build_font`), which leave the table, the emitted files, both fonts and the summaries in the out dir as a build leaves them. What run_build adds, it leaves out: the outgoing check, the gates over the table, the kern inventory, the Manual pins and every record of a green build.
 """
@@ -30,11 +30,15 @@ BUILD_OUT = REPO_ROOT / "engine" / "out" / "build"
 
 
 def scratch_out_dir(requested: str) -> Path:
-    """Return the resolved out dir, and exit when it is under engine/out/build."""
+    """Return the resolved out dir, and exit when it is engine/out/build or under it, giving the reason that holds for which of the two it is (the module docstring)."""
     out_dir = Path(requested).resolve()
-    if out_dir == BUILD_OUT or BUILD_OUT in out_dir.parents:
+    if out_dir == BUILD_OUT:
         raise SystemExit(
-            f"refusing out_dir {out_dir}: a scratch build under {BUILD_OUT} rewrites the live table and Senior-Regular.otf from the candidate's runes, and the artifact cycle's run_build skip key cannot see that, so the next pass would build the review corpus over the candidate's font"
+            f"refusing out_dir {out_dir}: a scratch build into {BUILD_OUT} overwrites the live table, both Senior fonts and the summaries with the candidate's; the artifact cycle's next pass detects that and repairs it only with a full build, since the tables' stamp no longer matches the current inputs, and a pass already running can read the candidate's files"
+        )
+    if BUILD_OUT in out_dir.parents:
+        raise SystemExit(
+            f"refusing out_dir {out_dir}: a scratch build under {BUILD_OUT} would put candidate output in the directory that holds the live build"
         )
     return out_dir
 
