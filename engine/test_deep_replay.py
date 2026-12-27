@@ -37,7 +37,7 @@ def every_text(max_length: int, symbols: int = len(ALPHABET)) -> int:
 
 @pytest.fixture
 def bench(tmp_path, monkeypatch):
-    """A stub repo root: rune digests come from `RUNES`, the table's stamp counts as current, the structure stamp reads `STRUCTURE["stamp"]`, each rune's closure is itself, the combinations walked are the settlement configurations, each over every text, the kernel counts as built, `AMS_DEEP_REPLAY_MEMO_WINDOWS` and `AMS_DEEP_REPLAY_THREADS` are unset so the walk uses the default ceiling and width whatever the developer's shell sets, and every record is redirected into tmp_path."""
+    """A stub repo root: rune digests come from `RUNES`, the table's stamp counts as current, the table's head reads the same before and after a walk, the structure stamp reads `STRUCTURE["stamp"]`, each rune's closure is itself, the combinations walked are the settlement configurations, each over every text, the kernel counts as built, `AMS_DEEP_REPLAY_MEMO_WINDOWS` and `AMS_DEEP_REPLAY_THREADS` are unset so the walk uses the default ceiling and width whatever the developer's shell sets, and every record is redirected into tmp_path."""
     store = tmp_path / "engine" / "out" / "deep-replay-green.json"
     monkeypatch.setattr(deep_replay, "targeted_configs", lambda spec: conform.SETTLEMENT_CONFIGS)
     monkeypatch.setattr(conform, "combined_groups", lambda spec, config: ())
@@ -48,6 +48,7 @@ def bench(tmp_path, monkeypatch):
     monkeypatch.setattr(deep_replay, "ROOT", tmp_path)
     monkeypatch.setattr(cycle_paths, "DEEP_REPLAY_GREEN", store)
     monkeypatch.setattr(deep_replay, "tables_stamped", lambda: True)
+    monkeypatch.setattr(deep_replay, "table_head", lambda: "head-1")
     STRUCTURE["stamp"] = "structure-1"
     monkeypatch.setattr(
         deep_replay, "deep_replay_structure_stamp", lambda root=None, spec=None: STRUCTURE["stamp"]
@@ -306,13 +307,81 @@ def test_the_walk_hands_the_binary_its_memo_ceiling(bench, monkeypatch, capsys):
     assert [(outcome, kw["peak_rss_bytes"]) for outcome, kw in checks[2:]] == [("red", 123)]
 
 
-def test_runes_moving_mid_walk_record_nothing(bench, monkeypatch, capsys):
+def _heads(monkeypatch, *answers):
+    """Read the table's head through the real `deep_sweep.table_head`, with `table.read_head_line` answering each of `answers` in turn: a head with those stamps, or an exception it raises."""
+    queue = iter(answers)
+
+    def read(out_dir):
+        answer = next(queue)
+        if isinstance(answer, BaseException):
+            raise answer
+        return SimpleNamespace(stamps=answer), b""
+
+    monkeypatch.setattr(deep_replay, "table_head", deep_sweep.table_head)
+    monkeypatch.setattr(deep_sweep.table, "read_head_line", read)
+
+
+HEAD = {
+    "inputs": "sources-1",
+    "table_digest": "table-1",
+    "head_file": {"name": "h", "size": 1, "sha256": "s"},
+}
+
+
+def _edit_mid_walk(monkeypatch, current: dict[str, str]):
+    """Have every rune digest read come from `current`, and edit qsIt in it while the first unit walks, as a rune saved to disk with no build after it."""
+    monkeypatch.setattr(deep_replay.fingerprint, "rune_digests", lambda root: dict(current))
+    walk = deep_replay.kernel_exec.replay_strings
+
+    def editing(*args, **kwargs):
+        current["qsIt"] = "i2"
+        return walk(*args, **kwargs)
+
+    monkeypatch.setattr(deep_replay.kernel_exec, "replay_strings", editing)
+
+
+def test_a_rune_edited_mid_walk_under_a_held_head_records_the_walk_at_the_digests_it_read_first(
+    bench, monkeypatch, capsys
+):
+    """A rune edit that no build follows leaves the tables every unit read and the spec the walk loaded the ones the digests read at the start describe, so the walk is recorded at those digests, and the status then names the edited rune as moved since."""
     _stub_walk(monkeypatch)
-    answers = iter([dict(RUNES), {**RUNES, "qsIt": "i2"}])
-    monkeypatch.setattr(deep_replay.fingerprint, "rune_digests", lambda root: next(answers))
+    _heads(monkeypatch, HEAD, dict(HEAD))
+    _edit_mid_walk(monkeypatch, dict(RUNES))
+    assert deep_replay.main(["--all", "--threads", "1"]) == 0
+    record = ac.read_green_record(bench / "engine" / "out" / "deep-replay-green.json")
+    assert record is not None and record["files"] == RUNES
+    assert "green at maximum length" in capsys.readouterr().out
+    assert deep_replay.main(["--status"]) == 1
+    assert "deep replay: due — qsIt moved since the last walk" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    "after",
+    [
+        {**HEAD, "inputs": "sources-2"},
+        {**HEAD, "table_digest": "table-2"},
+        {**HEAD, "head_file": {**HEAD["head_file"], "sha256": "t"}},
+        ValueError("the head file is not the one the head records"),
+        FileNotFoundError("no windows head"),
+    ],
+)
+def test_a_head_rewritten_or_unread_after_the_walk_records_nothing(bench, monkeypatch, capsys, after):
+    """A build that commits other tables while the walk runs hands its later units those, so a head whose stamps moved records nothing, and so does a head that does not read once the walk ends, as a build caught partway leaves it."""
+    _stub_walk(monkeypatch)
+    _heads(monkeypatch, HEAD, after)
     assert deep_replay.main(["--all", "--threads", "1"]) == 0
     assert ac.read_green_record(bench / "engine" / "out" / "deep-replay-green.json") is None
-    assert "changed while it ran" in capsys.readouterr().out
+    assert "changed or did not read while it ran — green not recorded" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("after", [HEAD, OSError("no windows head")], ids=["read-after", "unread-after"])
+def test_a_head_that_does_not_read_before_the_walk_records_nothing(bench, monkeypatch, capsys, after):
+    """A head that does not read before the walk records nothing, whether or not it reads once the walk ends, so two head reads that both fail do not match each other."""
+    _stub_walk(monkeypatch)
+    _heads(monkeypatch, OSError("no windows head"), after)
+    assert deep_replay.main(["--all", "--threads", "1"]) == 0
+    assert ac.read_green_record(bench / "engine" / "out" / "deep-replay-green.json") is None
+    assert "green not recorded" in capsys.readouterr().out
 
 
 def test_a_family_walk_deeper_than_the_record_stays_at_the_depth_its_carried_runes_reached(

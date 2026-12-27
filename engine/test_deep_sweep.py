@@ -18,12 +18,15 @@ from engine.tools import cycle_paths, deep_sweep, sweep_run_exec
 # The deep replay's refresh as it stands, which the bench stubs and a test that reads the refreshed record restores.
 REFRESH_DEEP_REPLAY = deep_sweep.refresh_deep_replay
 
+# What the sweep reads of the build as it stands, which the bench stubs and a test of the build moving restores.
+REAL_SWEPT_BUILD = deep_sweep.swept_build
+
 CHECKS: list = []
 
 
 @pytest.fixture
 def bench(tmp_path, monkeypatch):
-    """A stub repo root with a behavior-class sidecar and the compile code files, a table stamp that counts as current, the deep replay's structure stamp stubbed, since the stub root holds no spec to read it from, `AMS_DEEP_SWEEP_JOBS`, `AMS_DEEP_SWEEP_REPORT_SECONDS` and `AMS_DEEP_SWEEP_MEMO_WINDOWS` unset whatever the developer's shell sets, and every green record and journal line redirected so nothing touches engine/out. The journal lines land in `CHECKS`."""
+    """A stub repo root with a behavior-class sidecar and the compile code files, a table stamp that counts as current, a table head and a font that read the same before and after a sweep, the deep replay's structure stamp stubbed, since the stub root holds no spec to read it from, `AMS_DEEP_SWEEP_JOBS`, `AMS_DEEP_SWEEP_REPORT_SECONDS` and `AMS_DEEP_SWEEP_MEMO_WINDOWS` unset whatever the developer's shell sets, and every green record and journal line redirected so nothing touches engine/out. The journal lines land in `CHECKS`."""
     build_out = tmp_path / "engine" / "out" / "build"
     build_out.mkdir(parents=True)
     (build_out / "behavior_classes.json").write_text(
@@ -37,6 +40,7 @@ def bench(tmp_path, monkeypatch):
     monkeypatch.setattr(cycle_paths, "DEEP_SWEEP_GREEN", tmp_path / "deep-sweep-green.json")
     monkeypatch.setattr(cycle_paths, "CONFORM_GREEN", tmp_path / "conform-green.json")
     monkeypatch.setattr(deep_sweep, "tables_stamped", lambda: True)
+    monkeypatch.setattr(deep_sweep, "swept_build", lambda: ("head-1", "font-1"))
     monkeypatch.setattr(cycle_paths, "DEEP_REPLAY_GREEN", tmp_path / "deep-replay-green.json")
     monkeypatch.setattr(cycle_paths, "TARGETED_SWEEP_GREEN", tmp_path / "targeted-sweep-green.json")
     monkeypatch.setattr(
@@ -241,13 +245,96 @@ def test_a_green_sweep_at_the_replay_max_length_refreshes_the_deep_replay_with_w
     assert "deep replay: green too" in capsys.readouterr().out
 
 
-def test_a_rune_edited_mid_sweep_leaves_the_deep_replay_unrecorded(bench, monkeypatch, capsys):
-    """The swept font was built from the runes read before the sweep started. A rune edit that adds no behavior class leaves the sweep's own key alone, but the deep replay's record keys on rune digests, so it is refreshed only with that snapshot and only while the runes on disk still match it."""
-    refreshed = _stub_runes_and_sweep(monkeypatch, edit_mid_sweep=True)
+HEAD = {
+    "inputs": "sources-1",
+    "table_digest": "table-1",
+    "head_file": {"name": "h", "size": 1, "sha256": "s"},
+}
+
+
+def _swept_build(monkeypatch, bench, *heads):
+    """Read the build the sweep swept through the real `deep_sweep.swept_build`, over a font under the bench's engine/out/build, with `table.read_head_line` answering each of `heads` in turn: a head with those stamps, or an exception it raises. Returns the font's path."""
+    build_out = bench / "engine" / "out" / "build"
+    font = build_out / sweep_run_exec.FONT_NAME
+    font.write_bytes(b"font-1")
+    queue = iter(heads)
+
+    def read(out_dir):
+        assert out_dir == build_out
+        answer = next(queue)
+        if isinstance(answer, BaseException):
+            raise answer
+        base = row_delta.Part(row_delta.base_name(table.WINDOWS_OUTPUT, 0), 0, "", 0, 0)
+        return row_delta.Head(table.WINDOWS_OUTPUT, 0, 0, answer, base, (), row_delta.MERGE_KEY), b""
+
+    monkeypatch.setattr(deep_sweep.run_build, "OUT_DIR", build_out)
+    monkeypatch.setattr(deep_sweep, "swept_build", REAL_SWEPT_BUILD)
+    monkeypatch.setattr(deep_sweep.table, "read_head_line", read)
+    return font
+
+
+def test_a_rune_edited_mid_sweep_under_a_held_build_refreshes_the_deep_replay_at_the_digests_read_first(
+    bench, monkeypatch, capsys
+):
+    """The spec, the tables and the font the sweep read are the ones the rune digests read before it started describe, and a rune edit that no build follows changes none of them, so the refresh records those digests, and the deep replay's status then names the edited rune as moved since. A rune edit that adds no behavior class leaves the sweep's own key alone too."""
+    _swept_build(monkeypatch, bench, HEAD, dict(HEAD))
+    _stub_runes_and_sweep(monkeypatch, edit_mid_sweep=True)
+    monkeypatch.setattr(deep_sweep, "refresh_deep_replay", REFRESH_DEEP_REPLAY)
+    monkeypatch.setattr(cycle_paths, "DEEP_REPLAY_GREEN", bench / "engine" / "out" / "deep-replay-green.json")
+    monkeypatch.setattr(ac, "deep_replay_structure_stamp", lambda root=None, spec=None: "structure-1")
+    assert deep_sweep.main(["--max-length", str(ac.DEEP_REPLAY_MAX_LENGTH_DEFAULT)]) == 0
+    assert "deep replay: green too" in capsys.readouterr().out
+    record = ac.read_green_record(bench / "engine" / "out" / "deep-replay-green.json")
+    assert record is not None and record["files"] == {"qsPea": "p1"}
+    status, note = ac.deep_replay_status(bench)
+    assert status == "due" and note.startswith("qsPea moved since the last walk")
+    assert ac.read_green_record(bench / "deep-sweep-green.json") is not None
+
+
+@pytest.mark.parametrize(
+    ("after", "font"),
+    [
+        ({**HEAD, "inputs": "sources-2"}, None),
+        ({**HEAD, "table_digest": "table-2"}, None),
+        ({**HEAD, "head_file": {**HEAD["head_file"], "sha256": "t"}}, None),
+        (ValueError("the head file is not the one the head records"), None),
+        (FileNotFoundError("no windows head"), None),
+        (HEAD, b"font-2"),
+        (HEAD, False),
+    ],
+)
+def test_a_build_rewritten_or_unread_during_the_sweep_leaves_the_deep_replay_unrecorded(
+    bench, monkeypatch, capsys, after, font
+):
+    """A build that commits other tables while the sweep runs can leave the facts written over tables other than the ones the digests describe, and one that writes another font over the tables it reuses hands the sweep's later units that font to shape, so a head whose stamps moved, a font whose bytes moved, or a head or a font that does not read once the sweep ends, as a build caught partway leaves them, refreshes nothing, though the sweep's own green is recorded."""
+    path = _swept_build(monkeypatch, bench, HEAD, after)
+    refreshed = _stub_runes_and_sweep(monkeypatch, edit_mid_sweep=False)
+    sweep = deep_sweep.run_sweep
+
+    def rebuilding(*args, **kwargs):
+        if font is False:
+            path.unlink()
+        elif font is not None:
+            path.write_bytes(font)
+        return sweep(*args, **kwargs)
+
+    monkeypatch.setattr(deep_sweep, "run_sweep", rebuilding)
     assert deep_sweep.main(["--max-length", str(ac.DEEP_REPLAY_MAX_LENGTH_DEFAULT)]) == 0
     assert refreshed == []
-    assert "runes changed while the sweep ran" in capsys.readouterr().out
+    assert "changed or did not read while the sweep ran" in capsys.readouterr().out
     assert ac.read_green_record(bench / "deep-sweep-green.json") is not None
+
+
+@pytest.mark.parametrize("after", [HEAD, OSError("no windows head")], ids=["read-after", "unread-after"])
+def test_a_head_that_does_not_read_before_the_sweep_leaves_the_deep_replay_unrecorded(
+    bench, monkeypatch, capsys, after
+):
+    """A head that does not read before the sweep refreshes nothing, whether or not it reads once the sweep ends, so two head reads that both fail do not match each other."""
+    _swept_build(monkeypatch, bench, OSError("no windows head"), after)
+    refreshed = _stub_runes_and_sweep(monkeypatch, edit_mid_sweep=False)
+    assert deep_sweep.main(["--max-length", str(ac.DEEP_REPLAY_MAX_LENGTH_DEFAULT)]) == 0
+    assert refreshed == []
+    assert "changed or did not read while the sweep ran" in capsys.readouterr().out
 
 
 def test_a_shallower_green_names_the_deeper_length_each_record_keeps(bench, monkeypatch, capsys):
