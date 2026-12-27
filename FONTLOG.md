@@ -11,6 +11,7 @@ Much of what goes in a FONTLOG file — other than the changelog — is in the R
 - In Senior and Junior, the ring of Å sits right on the A, as in Mono, so nothing cuts it off at the top.
 - Senior and Junior have an Indian rupee sign (₹), drawn as Mono’s is.
 - No font shows a missing-character box for the invisible line and paragraph separators (U+2028 and U+2029), in apps that draw with one font alone.
+- Senior and Junior have 61 more accented letters for Central and Eastern European languages, such as Ą ą Ć ć Ę ę Ń ń Ś ś Ź ź Ż ż for Polish (which still lacks Ł ł), Ā ā Ē ē Ī ī Ū ū Ģ ģ Ķ ķ Ļ ļ Ņ ņ for Latvian, Ů ů for Czech, and Ŵ ŵ Ŷ ŷ for Welsh.
 
 ### 18.000
 

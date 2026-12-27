@@ -118,6 +118,148 @@ glyphs:
     base: y
     top: dieresis
 
+  amacron.prop:  # ā U+0101
+    base: a
+    top: macron
+
+  aogonek.prop:  # ą U+0105
+    base: a
+    bottom: ogonek
+
+  cacute.prop:  # ć U+0107
+    base: c
+    top: acute
+
+  cdotaccent.prop:  # ċ U+010B
+    base: c
+    top: dotaccent
+
+  emacron.prop:  # ē U+0113
+    base: e
+    top: macron
+
+  edotaccent.prop:  # ė U+0117
+    base: e
+    top: dotaccent
+
+  eogonek.prop:  # ę U+0119
+    base: e
+    bottom: ogonek
+
+  gdotaccent.prop:  # ġ U+0121
+    base: g
+    top: dotaccent
+
+  imacron.prop:  # ī U+012B
+    base: dotlessi
+    top: macron
+
+  iogonek.prop:  # į U+012F
+    y_offset: -3
+    bitmap:
+      - " #"
+      - "  "
+      - " #" #
+      - " #"
+      - " #"
+      - " #"
+      - " #"
+      - " #" #
+      - " #"
+      - "# "
+      - " #"
+
+  lacute.prop:  # ĺ U+013A
+    base: l
+    top: acute
+
+  nacute.prop:  # ń U+0144
+    base: n
+    top: acute
+
+  racute.prop:  # ŕ U+0155
+    base: r
+    top: acute
+
+  sacute.prop:  # ś U+015B
+    base: s
+    top: acute
+
+  scedilla.prop:  # ş U+015F
+    base: s
+    bottom: cedilla
+
+  umacron.prop:  # ū U+016B
+    base: u
+    top: macron
+
+  uring.prop:  # ů U+016F
+    base: u
+    top: ring
+
+  uogonek.prop:  # ų U+0173
+    base: u
+    bottom: ogonek
+
+  wgrave.prop:  # ẁ U+1E81
+    base: w
+    top: grave
+
+  wacute.prop:  # ẃ U+1E83
+    base: w
+    top: acute
+
+  wcircumflex.prop:  # ŵ U+0175
+    base: w
+    top: asciicircum
+
+  wdieresis.prop:  # ẅ U+1E85
+    base: w
+    top: dieresis
+
+  ygrave.prop:  # ỳ U+1EF3
+    base: y
+    top: grave
+
+  ycircumflex.prop:  # ŷ U+0177
+    base: y
+    top: asciicircum
+
+  zacute.prop:  # ź U+017A
+    base: z
+    top: acute
+
+  zdotaccent.prop:  # ż U+017C
+    base: z
+    top: dotaccent
+
+  uni0123.prop:  # ģ U+0123
+    base: g
+    top: acute
+
+  uni0137.prop:  # ķ U+0137
+    base: k
+    bottom: acute
+
+  uni013C.prop:  # ļ U+013C
+    y_offset: -3
+    bitmap:
+      - " #"
+      - " #"
+      - " #" #
+      - " #"
+      - " #"
+      - " #"
+      - " #"
+      - " #" #
+      - "  "
+      - " #"
+      - "# "
+
+  uni0146.prop:  # ņ U+0146
+    base: n
+    bottom: acute
+
   # Uppercase composites
   Aacute.prop:  # Á U+00C1
     base: A
@@ -234,3 +376,127 @@ glyphs:
   Ydieresis.prop:  # Ÿ U+0178
     base: Y
     top: dieresis
+
+  Amacron.prop:  # Ā U+0100
+    base: A
+    top: macron
+
+  Aogonek.prop:  # Ą U+0104
+    base: A
+    bottom: ogonek
+
+  Cacute.prop:  # Ć U+0106
+    base: C
+    top: acute
+
+  Cdotaccent.prop:  # Ċ U+010A
+    base: C
+    top: dotaccent
+
+  Emacron.prop:  # Ē U+0112
+    base: E
+    top: macron
+
+  Edotaccent.prop:  # Ė U+0116
+    base: E
+    top: dotaccent
+
+  Eogonek.prop:  # Ę U+0118
+    base: E
+    bottom: ogonek
+
+  Gdotaccent.prop:  # Ġ U+0120
+    base: G
+    top: dotaccent
+
+  Imacron.prop:  # Ī U+012A
+    base: I
+    top: macron
+
+  Idotaccent.prop:  # İ U+0130
+    base: I
+    top: dotaccent
+
+  Iogonek.prop:  # Į U+012E
+    base: I
+    bottom: ogonek
+
+  Lacute.prop:  # Ĺ U+0139
+    base: L
+    top: acute
+
+  Nacute.prop:  # Ń U+0143
+    base: N
+    top: acute
+
+  Racute.prop:  # Ŕ U+0154
+    base: R
+    top: acute
+
+  Sacute.prop:  # Ś U+015A
+    base: S
+    top: acute
+
+  Scedilla.prop:  # Ş U+015E
+    base: S
+    bottom: cedilla
+
+  Umacron.prop:  # Ū U+016A
+    base: U.prop.narrow
+    top: macron
+
+  Uring.prop:  # Ů U+016E
+    base: U.prop.narrow
+    top: ring
+
+  Uogonek.prop:  # Ų U+0172
+    base: U
+    bottom: ogonek
+
+  Wgrave.prop:  # Ẁ U+1E80
+    base: W
+    top: grave
+
+  Wacute.prop:  # Ẃ U+1E82
+    base: W
+    top: acute
+
+  Wcircumflex.prop:  # Ŵ U+0174
+    base: W
+    top: asciicircum
+
+  Wdieresis.prop:  # Ẅ U+1E84
+    base: W
+    top: dieresis
+
+  Ygrave.prop:  # Ỳ U+1EF2
+    base: Y
+    top: grave
+
+  Ycircumflex.prop:  # Ŷ U+0176
+    base: Y
+    top: asciicircum
+
+  Zacute.prop:  # Ź U+0179
+    base: Z
+    top: acute
+
+  Zdotaccent.prop:  # Ż U+017B
+    base: Z
+    top: dotaccent
+
+  uni0122.prop:  # Ģ U+0122
+    base: G
+    bottom: acute
+
+  uni0136.prop:  # Ķ U+0136
+    base: K
+    bottom: acute
+
+  uni013B.prop:  # Ļ U+013B
+    base: L
+    bottom: acute
+
+  uni0145.prop:  # Ņ U+0145
+    base: N
+    bottom: acute

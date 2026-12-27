@@ -3,6 +3,7 @@ glyphs:
 
   A.prop:  # A U+0041
     top_mark_y: 9
+    bottom_mark_y: 0
     bitmap:
       - "  #  "
       - " # # "
@@ -50,6 +51,7 @@ glyphs:
 
   E.prop:  # E U+0045
     top_mark_y: 9
+    bottom_mark_y: 0
     bitmap:
       - "#####"
       - "#    "
@@ -72,6 +74,8 @@ glyphs:
       - "#    " #
 
   G.prop:  # G U+0047
+    top_mark_y: 9
+    bottom_mark_y: -1
     bitmap:
       - " #### "
       - "#    #"
@@ -95,6 +99,7 @@ glyphs:
 
   I.prop:  # I U+0049
     top_mark_y: 9
+    bottom_mark_y: 0
     bitmap:
       - "#####"
       - "  #  "
@@ -118,6 +123,7 @@ glyphs:
       - "###  " #
 
   K.prop:  # K U+004B
+    bottom_mark_y: -1
     bitmap:
       - "#   #"
       - "#  # "
@@ -129,6 +135,9 @@ glyphs:
       - "#   #" #
 
   L.prop:  # L U+004C
+    top_mark_y: 9
+    top_mark_x: -2
+    bottom_mark_y: -1
     bitmap:
       - "#     "
       - "#     "
@@ -152,6 +161,8 @@ glyphs:
 
   N.prop:  # N U+004E
     top_mark_y: 8
+    bottom_mark_y: -1
+    bottom_mark_x: -1
     bitmap:
       - "#     #"
       - "##    #"
@@ -197,6 +208,7 @@ glyphs:
       - "  ### #" #
 
   R.prop:  # R U+0052
+    top_mark_y: 9
     bitmap:
       - "#### "
       - "#   #"
@@ -209,6 +221,7 @@ glyphs:
 
   S.prop:  # S U+0053
     top_mark_y: 9
+    bottom_mark_y: 0
     bitmap:
       - " ####"
       - "#    "
@@ -232,6 +245,7 @@ glyphs:
 
   U.prop:  # U U+0055
     top_mark_y: 9
+    bottom_mark_y: 0
     bitmap:
       - "#    #"
       - "#    #"
@@ -244,6 +258,7 @@ glyphs:
 
   U.prop.narrow:  # Narrow U for 3px-wide accents
     top_mark_y: 9
+    bottom_mark_y: 0
     bitmap:
       - "#   #"
       - "#   #"
@@ -266,6 +281,7 @@ glyphs:
       - "   #   " #
 
   W.prop:  # W U+0057
+    top_mark_y: 8
     bitmap:
       - "#     #"
       - "#     #"
@@ -313,6 +329,7 @@ glyphs:
 
   a.prop:  # a U+0061
     top_mark_y: 7
+    bottom_mark_y: 0
     bitmap:
       - " #### " #
       - "#   # "
@@ -365,6 +382,7 @@ glyphs:
 
   e.prop:  # e U+0065
     top_mark_y: 7
+    bottom_mark_y: 0
     bitmap:
       - " ### " #
       - "#   #"
@@ -385,6 +403,7 @@ glyphs:
       - " #   " #
 
   g.prop:  # g U+0067
+    top_mark_y: 7
     kerning: [leave-space-for-j]
     y_offset: -3
     bitmap:
@@ -436,6 +455,7 @@ glyphs:
       - "   "
 
   k.prop:  # k U+006B
+    bottom_mark_y: -1
     bitmap:
       - "#    "
       - "#    "
@@ -447,6 +467,7 @@ glyphs:
       - "#   #" #
 
   l.prop:  # l U+006C
+    top_mark_y: 9
     bitmap:
       - "#"
       - "#"
@@ -468,6 +489,8 @@ glyphs:
 
   n.prop:  # n U+006E
     top_mark_y: 7
+    bottom_mark_y: -1
+    bottom_mark_x: -1
     bitmap:
       - "#### " #
       - "#   #"
@@ -514,6 +537,7 @@ glyphs:
       - "    #"
 
   r.prop:  # r U+0072
+    top_mark_y: 7
     bitmap:
       - " ###" #
       - "#   " 
@@ -524,6 +548,7 @@ glyphs:
 
   s.prop:  # s U+0073
     top_mark_y: 7
+    bottom_mark_y: 0
     bitmap:
       - " ####" #
       - "#    "
@@ -545,6 +570,7 @@ glyphs:
 
   u.prop:  # u U+0075
     top_mark_y: 7
+    bottom_mark_y: 0
     bitmap:
       - "#   #" #
       - "#   #"
@@ -563,6 +589,7 @@ glyphs:
       - "  #  " #
 
   w.prop:  # w U+0077
+    top_mark_y: 7
     bitmap:
       - "#     #" #
       - "#     #"
