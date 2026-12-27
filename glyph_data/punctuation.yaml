@@ -967,6 +967,7 @@ glyphs:
     y_offset: 7
     bitmap: *RING
     base_y_adjust:
+      A: -1
       U: -1
 
   uni030B.prop:  # COMBINING DOUBLE ACUTE ACCENT

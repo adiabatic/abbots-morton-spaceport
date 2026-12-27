@@ -8,6 +8,7 @@ Much of what goes in a FONTLOG file — other than the changelog — is in the R
 
 - Bold says it’s bold in the number that Linux apps pick a weight by, so asking for Regular there no longer gets Bold.
 - The stylistic sets of Quikscript Senior and Quikscript Junior have names in apps’ font menus, such as “Gapped ·Owe” (ss06) and “No joins or ligatures” (ss10).
+- In Senior and Junior, the ring of Å sits right on the A, as in Mono, so nothing cuts it off at the top.
 
 ### 18.000
 
