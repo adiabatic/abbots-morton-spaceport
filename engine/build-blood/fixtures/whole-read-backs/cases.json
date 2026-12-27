@@ -1,8 +1,8 @@
 [
   {
     "name": "full",
-    "font": "b814e784f23c5aba",
-    "bold": "95205bad298f2a50",
+    "font": "29955a9548cecd05",
+    "bold": "5302247e98df1d18",
     "plan": "ba404f6322101b32",
     "variation_sequences": [
       [
@@ -76,7 +76,7 @@
   },
   {
     "name": "full-coverage-short",
-    "font": "b814e784f23c5aba",
+    "font": "29955a9548cecd05",
     "bold": null,
     "plan": "ba404f6322101b32",
     "variation_sequences": [
@@ -116,8 +116,8 @@
   },
   {
     "name": "full-no-variation",
-    "font": "b814e784f23c5aba",
-    "bold": "95205bad298f2a50",
+    "font": "29955a9548cecd05",
+    "bold": "5302247e98df1d18",
     "plan": "ba404f6322101b32",
     "variation_sequences": [],
     "coverage": null,
@@ -134,8 +134,8 @@
   },
   {
     "name": "full-bold-is-regular",
-    "font": "b814e784f23c5aba",
-    "bold": "d2e0da2afd71042f",
+    "font": "29955a9548cecd05",
+    "bold": "20d2d6a75a903d78",
     "plan": "ba404f6322101b32",
     "variation_sequences": [
       [
@@ -164,7 +164,7 @@
   },
   {
     "name": "undispatched",
-    "font": "a8a1c7dbee9f7acf",
+    "font": "66111b64d39b235f",
     "bold": null,
     "plan": "2852909e6fc8ccdc",
     "variation_sequences": [],
@@ -204,8 +204,8 @@
   },
   {
     "name": "full-intent",
-    "font": "b814e784f23c5aba",
-    "bold": "95205bad298f2a50",
+    "font": "29955a9548cecd05",
+    "bold": "5302247e98df1d18",
     "plan": "ba404f6322101b32",
     "variation_sequences": [
       [
@@ -250,7 +250,7 @@
   },
   {
     "name": "undispatched-intent",
-    "font": "a8a1c7dbee9f7acf",
+    "font": "66111b64d39b235f",
     "bold": null,
     "plan": "2852909e6fc8ccdc",
     "variation_sequences": [],
@@ -271,7 +271,7 @@
   },
   {
     "name": "undispatched-calt-unregistered",
-    "font": "19e0de9b4e199b84",
+    "font": "bb28e2fe401fe19d",
     "bold": null,
     "plan": "2852909e6fc8ccdc",
     "variation_sequences": [],
@@ -289,7 +289,7 @@
   },
   {
     "name": "undispatched-lookup-flag",
-    "font": "61af0c318a4c2af9",
+    "font": "e30b6ce66424cc97",
     "bold": null,
     "plan": "2852909e6fc8ccdc",
     "variation_sequences": [],
@@ -307,7 +307,7 @@
   },
   {
     "name": "undispatched-zwnj-advance",
-    "font": "3a4eb89f6340c178",
+    "font": "d6e42a83fb481514",
     "bold": null,
     "plan": "2852909e6fc8ccdc",
     "variation_sequences": [],
@@ -325,7 +325,7 @@
   },
   {
     "name": "undispatched-inked-zwnj",
-    "font": "50ba93cfb4c4a2d0",
+    "font": "65c158559f40dcf1",
     "bold": null,
     "plan": "2852909e6fc8ccdc",
     "variation_sequences": [],
@@ -343,7 +343,7 @@
   },
   {
     "name": "undispatched-reordered-settle",
-    "font": "ea002952eac22646",
+    "font": "3bbf4d269de4c08d",
     "bold": null,
     "plan": "2852909e6fc8ccdc",
     "variation_sequences": [],
@@ -368,7 +368,7 @@
   },
   {
     "name": "undispatched-permuted-calt",
-    "font": "0cdac0266fecac3e",
+    "font": "278f28d74075b3e8",
     "bold": null,
     "plan": "2852909e6fc8ccdc",
     "variation_sequences": [],
@@ -386,7 +386,7 @@
   },
   {
     "name": "undispatched-ss10-dropped",
-    "font": "714e92c21550583a",
+    "font": "46542fdf376b4adc",
     "bold": null,
     "plan": "2852909e6fc8ccdc",
     "variation_sequences": [],
@@ -404,7 +404,7 @@
   },
   {
     "name": "undispatched-cursive-moved",
-    "font": "ae6efc5eed58e378",
+    "font": "3e9c4b3381b76b70",
     "bold": null,
     "plan": "2852909e6fc8ccdc",
     "variation_sequences": [],
@@ -422,7 +422,7 @@
   },
   {
     "name": "undispatched-cmap-copy",
-    "font": "edd3495112a9ce17",
+    "font": "556f63e9292f866a",
     "bold": null,
     "plan": "2852909e6fc8ccdc",
     "variation_sequences": [],
@@ -440,7 +440,7 @@
   },
   {
     "name": "undispatched-glyph-swap",
-    "font": "7e1b834c7379d6e0",
+    "font": "f4352562f1edfc50",
     "bold": null,
     "plan": "2852909e6fc8ccdc",
     "variation_sequences": [],
@@ -455,7 +455,7 @@
   },
   {
     "name": "undispatched-settle-on-a-ligature",
-    "font": "f77119c5edfcda4e",
+    "font": "4d9a18e51e42076a",
     "bold": null,
     "plan": "2852909e6fc8ccdc",
     "variation_sequences": [],
@@ -474,7 +474,7 @@
   },
   {
     "name": "undispatched-os2-version-1",
-    "font": "e84479342bf46a92",
+    "font": "ef75e30e76b1258e",
     "bold": null,
     "plan": "2852909e6fc8ccdc",
     "variation_sequences": [],
@@ -486,7 +486,7 @@
   },
   {
     "name": "full-retargeted",
-    "font": "d2e0da2afd71042f",
+    "font": "20d2d6a75a903d78",
     "bold": null,
     "plan": "ba404f6322101b32",
     "variation_sequences": [
@@ -518,7 +518,7 @@
   },
   {
     "name": "full-two-single-subtables",
-    "font": "4c4fa52d34d1b14d",
+    "font": "4c141d45873598e1",
     "bold": null,
     "plan": "ba404f6322101b32",
     "variation_sequences": [
@@ -540,7 +540,7 @@
   },
   {
     "name": "full-two-ligature-subtables",
-    "font": "b81becddf25da3d4",
+    "font": "75015ee2dcc4caf8",
     "bold": null,
     "plan": "ba404f6322101b32",
     "variation_sequences": [
@@ -562,7 +562,7 @@
   },
   {
     "name": "full-ligature-prefix-first",
-    "font": "9f0dae393bc7d32a",
+    "font": "0a6fa3d3849744f8",
     "bold": null,
     "plan": "ba404f6322101b32",
     "variation_sequences": [
@@ -584,7 +584,7 @@
   },
   {
     "name": "full-guarded-formation-longer",
-    "font": "8088320dbad44141",
+    "font": "27097f2439cdeddd",
     "bold": null,
     "plan": "ba404f6322101b32",
     "variation_sequences": [
@@ -620,7 +620,7 @@
   },
   {
     "name": "full-namer-guard-after-pea",
-    "font": "156dd78573624602",
+    "font": "ffd388ca58ed81de",
     "bold": null,
     "plan": "ba404f6322101b32",
     "variation_sequences": [
@@ -648,7 +648,7 @@
   },
   {
     "name": "full-kern-split",
-    "font": "afcf1796189b5c67",
+    "font": "1027b0b8d7b54d9a",
     "bold": null,
     "plan": "ba404f6322101b32",
     "variation_sequences": [
@@ -670,7 +670,7 @@
   },
   {
     "name": "full-calt-split",
-    "font": "ce1f3989dbf8bfe0",
+    "font": "aa5b828e6b621cdd",
     "bold": null,
     "plan": "ba404f6322101b32",
     "variation_sequences": [
@@ -692,7 +692,7 @@
   },
   {
     "name": "full-default-uvs",
-    "font": "7b1ce0a899a53ae8",
+    "font": "cf208d1446ab694b",
     "bold": null,
     "plan": "ba404f6322101b32",
     "variation_sequences": [
@@ -714,7 +714,7 @@
   },
   {
     "name": "full-morx",
-    "font": "a5f777ea0e4d1e58",
+    "font": "f96d1573095345e2",
     "bold": null,
     "plan": "ba404f6322101b32",
     "variation_sequences": [
@@ -736,7 +736,7 @@
   },
   {
     "name": "full-mort",
-    "font": "86ee0fb5462dd334",
+    "font": "c3562cc50e974089",
     "bold": null,
     "plan": "ba404f6322101b32",
     "variation_sequences": [
@@ -758,7 +758,7 @@
   },
   {
     "name": "full-unknown-table",
-    "font": "e3f96eab27aa1ed1",
+    "font": "65736e864122a773",
     "bold": null,
     "plan": "ba404f6322101b32",
     "variation_sequences": [
@@ -780,7 +780,7 @@
   },
   {
     "name": "full-intent-advance",
-    "font": "caef83c17e51a2d6",
+    "font": "1549ea324f655146",
     "bold": null,
     "plan": "ba404f6322101b32",
     "variation_sequences": [
@@ -813,7 +813,7 @@
   },
   {
     "name": "full-intent-cmap-swapped",
-    "font": "1a5dac8e14061875",
+    "font": "bc65d780944842e5",
     "bold": null,
     "plan": "ba404f6322101b32",
     "variation_sequences": [
@@ -847,7 +847,7 @@
   },
   {
     "name": "full-intent-cmap-bmp-added",
-    "font": "f8ae6f0e86dbdd41",
+    "font": "5ea7cc310dbeccfb",
     "bold": null,
     "plan": "ba404f6322101b32",
     "variation_sequences": [
@@ -880,7 +880,7 @@
   },
   {
     "name": "full-intent-cmap-bmp-dropped",
-    "font": "d4d94edfeada32f5",
+    "font": "f81a92c4a0a5721f",
     "bold": null,
     "plan": "ba404f6322101b32",
     "variation_sequences": [
@@ -913,7 +913,7 @@
   },
   {
     "name": "full-intent-cmap-bmp-remapped",
-    "font": "3b97e9d02201e0f4",
+    "font": "898e0d822497a739",
     "bold": null,
     "plan": "ba404f6322101b32",
     "variation_sequences": [
@@ -946,7 +946,7 @@
   },
   {
     "name": "full-intent-cmap-format-4-alone",
-    "font": "2d58639a8b0089d7",
+    "font": "d016eaf641564a8b",
     "bold": null,
     "plan": "ba404f6322101b32",
     "variation_sequences": [
@@ -968,7 +968,7 @@
   },
   {
     "name": "full-intent-cmap-full-added",
-    "font": "948c66a5eadadf53",
+    "font": "680601e53cc01396",
     "bold": null,
     "plan": "ba404f6322101b32",
     "variation_sequences": [
@@ -1001,7 +1001,7 @@
   },
   {
     "name": "full-intent-cmap-full-dropped",
-    "font": "84ee807ee38b2ed0",
+    "font": "f2b1218ffd0deb27",
     "bold": null,
     "plan": "ba404f6322101b32",
     "variation_sequences": [
@@ -1034,7 +1034,7 @@
   },
   {
     "name": "full-intent-cmap-full-remapped",
-    "font": "27368661feb0aad6",
+    "font": "7e471303e1a8fafb",
     "bold": null,
     "plan": "ba404f6322101b32",
     "variation_sequences": [
@@ -1067,7 +1067,7 @@
   },
   {
     "name": "undispatched-intent-cmap-bmp-added",
-    "font": "0228e6cb30c20cde",
+    "font": "4954cfd9bf4980ad",
     "bold": null,
     "plan": "2852909e6fc8ccdc",
     "variation_sequences": [],
@@ -1090,7 +1090,7 @@
   },
   {
     "name": "full-intent-variation-retargeted",
-    "font": "fced0163b0587a4a",
+    "font": "d1d8d87c97570ca2",
     "bold": null,
     "plan": "ba404f6322101b32",
     "variation_sequences": [
@@ -1123,7 +1123,7 @@
   },
   {
     "name": "full-intent-default-sequence",
-    "font": "ca1d3f0d9292dee6",
+    "font": "2636872b186c96fc",
     "bold": null,
     "plan": "ba404f6322101b32",
     "variation_sequences": [
@@ -1156,7 +1156,7 @@
   },
   {
     "name": "full-intent-gdef-rune-as-mark",
-    "font": "2ec34bb4f5411089",
+    "font": "a8fea6211f1f9e9b",
     "bold": null,
     "plan": "ba404f6322101b32",
     "variation_sequences": [
@@ -1189,7 +1189,7 @@
   },
   {
     "name": "full-intent-gdef-mark-unclassed",
-    "font": "9818aa05e671feb8",
+    "font": "fc4826b3a708fe0f",
     "bold": null,
     "plan": "ba404f6322101b32",
     "variation_sequences": [
@@ -1222,7 +1222,7 @@
   },
   {
     "name": "full-intent-gdef-base-as-mark",
-    "font": "42cfcef7dae8ded5",
+    "font": "b38df7e9edd9571f",
     "bold": null,
     "plan": "ba404f6322101b32",
     "variation_sequences": [
@@ -1255,7 +1255,7 @@
   },
   {
     "name": "full-intent-gdef-mark-attachment",
-    "font": "b5ca62f5ac15489d",
+    "font": "426b5b4be7dc60cd",
     "bold": null,
     "plan": "ba404f6322101b32",
     "variation_sequences": [
@@ -1288,7 +1288,7 @@
   },
   {
     "name": "full-intent-gdef-mark-set",
-    "font": "7a460b785f682b80",
+    "font": "6217d415f6a4a1e0",
     "bold": null,
     "plan": "ba404f6322101b32",
     "variation_sequences": [
@@ -1321,7 +1321,7 @@
   },
   {
     "name": "full-intent-gdef-dropped",
-    "font": "5b7fc3fb2babb367",
+    "font": "dcac711f04bd5ad4",
     "bold": null,
     "plan": "ba404f6322101b32",
     "variation_sequences": [
@@ -1354,7 +1354,7 @@
   },
   {
     "name": "full-intent-gdef-carets",
-    "font": "4ec892bbbc2eb1d9",
+    "font": "1b19641315c9a4c5",
     "bold": null,
     "plan": "ba404f6322101b32",
     "variation_sequences": [
@@ -1376,7 +1376,7 @@
   },
   {
     "name": "full-intent-long-metrics",
-    "font": "4c6efe995fb531ba",
+    "font": "a3c5caaf52421427",
     "bold": null,
     "plan": "ba404f6322101b32",
     "variation_sequences": [
@@ -1409,7 +1409,7 @@
   },
   {
     "name": "undispatched-plan-retargeted",
-    "font": "a8a1c7dbee9f7acf",
+    "font": "66111b64d39b235f",
     "bold": null,
     "plan": "f1bcc92f3a3f3bac",
     "variation_sequences": [],
@@ -1427,7 +1427,7 @@
   },
   {
     "name": "undispatched-plan-displaced",
-    "font": "a8a1c7dbee9f7acf",
+    "font": "66111b64d39b235f",
     "bold": null,
     "plan": "0d0c19e76c595d17",
     "variation_sequences": [],
@@ -1445,7 +1445,7 @@
   },
   {
     "name": "undispatched-plan-unlisted-height",
-    "font": "a8a1c7dbee9f7acf",
+    "font": "66111b64d39b235f",
     "bold": null,
     "plan": "021cae5da3b1ac02",
     "variation_sequences": [],
@@ -1463,7 +1463,7 @@
   },
   {
     "name": "undispatched-plan-unknown-stage",
-    "font": "a8a1c7dbee9f7acf",
+    "font": "66111b64d39b235f",
     "bold": null,
     "plan": "be68d3ac09fc6c95",
     "variation_sequences": [],
@@ -1482,7 +1482,7 @@
   },
   {
     "name": "full-foreign-contextual",
-    "font": "a7c1595decc858f4",
+    "font": "8e45390c7e314554",
     "bold": null,
     "plan": "ba404f6322101b32",
     "variation_sequences": [
@@ -1516,7 +1516,7 @@
   },
   {
     "name": "full-foreign-contextual-runes",
-    "font": "7ed5a7ac81aedefa",
+    "font": "638fce39c10f7239",
     "bold": null,
     "plan": "ba404f6322101b32",
     "variation_sequences": [
@@ -1555,7 +1555,7 @@
   },
   {
     "name": "full-foreign-ligature-subtable-break",
-    "font": "37125ef6a92456e6",
+    "font": "a0c5242f76544696",
     "bold": null,
     "plan": "ba404f6322101b32",
     "variation_sequences": [
@@ -1589,7 +1589,7 @@
   },
   {
     "name": "full-foreign-ligature-extension-split",
-    "font": "555bd55246f20b28",
+    "font": "6de052d840244628",
     "bold": null,
     "plan": "ba404f6322101b32",
     "variation_sequences": [
@@ -1623,7 +1623,7 @@
   },
   {
     "name": "full-foreign-ligature-prefix-across-subtables",
-    "font": "b193fc1b961bfa1e",
+    "font": "f52ec1a45824ecd8",
     "bold": null,
     "plan": "ba404f6322101b32",
     "variation_sequences": [
@@ -1645,7 +1645,7 @@
   },
   {
     "name": "full-foreign-subtables-over-the-floor",
-    "font": "4428f7bc40d79b68",
+    "font": "aa39c86823466b3c",
     "bold": null,
     "plan": "ba404f6322101b32",
     "variation_sequences": [
@@ -1686,7 +1686,7 @@
   },
   {
     "name": "full-foreign-subtables-under-the-floor",
-    "font": "10014f96fecea5c4",
+    "font": "c48bd44d61fb32f2",
     "bold": null,
     "plan": "ba404f6322101b32",
     "variation_sequences": [
@@ -1729,7 +1729,7 @@
   },
   {
     "name": "full-foreign-contextual-gpos7",
-    "font": "6649d43fa995bd48",
+    "font": "753d78e040fc7211",
     "bold": null,
     "plan": "ba404f6322101b32",
     "variation_sequences": [

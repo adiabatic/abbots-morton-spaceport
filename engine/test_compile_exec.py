@@ -415,7 +415,7 @@ class TestTheFullFont:
             tag: bold.reader[tag] for tag in LAYOUT_TABLES if tag in bold.reader
         }
         assert regular["OS/2"].usMaxContext == bold["OS/2"].usMaxContext
-        assert (regular["OS/2"].fsSelection, bold["OS/2"].fsSelection) == (0xC0, 0xA0)
+        assert (regular["OS/2"].fsSelection, bold["OS/2"].fsSelection) == (0x1C0, 0x1A0)
         assert bold["name"].getDebugName(6) == "AbbotsMortonSpaceportSansSenior-Bold"
 
     def test_bold_s_check_finds_an_outline_that_is_not_overstruck(self, full, tmp_path):

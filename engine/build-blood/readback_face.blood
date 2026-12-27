@@ -120,7 +120,7 @@ priv fn ReadFace.fields(face: ReadFace, bold: bool, max_context: i64) -> Vec<Otf
         ("OS/2", "usWeightClass", if bold { 700 } else { 400 }),
         ("OS/2", "usWidthClass", 5),
         ("OS/2", "fsType", 0),
-        ("OS/2", "fsSelection", if bold { 0xA0 } else { 0xC0 }),
+        ("OS/2", "fsSelection", if bold { 0x1A0 } else { 0x1C0 }),
         ("OS/2", "usFirstCharIndex", face.first),
         ("OS/2", "usLastCharIndex", face.last),
         ("OS/2", "sTypoLineGap", 0),
