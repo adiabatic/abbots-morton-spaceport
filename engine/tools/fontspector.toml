@@ -5,6 +5,8 @@ include_profiles = ["universal"]
 exclude_checks = [
     "googlefonts/glyph_coverage", # #673
     "googlefonts/vendor_id", # #676
+    "math_signs_width", # #668
+    "unreachable_glyphs", # #679
 ]
 
 [sections]
