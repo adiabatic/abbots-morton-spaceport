@@ -88,9 +88,9 @@ def family_entries(records: Mapping[str, Mapping[str, Any]]) -> list[dict[str, A
 
 
 def junior_features(spec: Any, family: Any) -> dict[str, Any]:
-    """A request's `features` for Junior: the parts the binary writes Junior's feature code from (`engine/build-blood/junior.blood`), with the mid-word glyphs its glyph files give: each Junior Quikscript glyph and the letter it draws, each cosmetic set's substitutions, the registry's cosmetic and isolated overlay sets, and the runes of the `shorts` predicate class."""
+    """A request's `features` for Junior: the parts the binary writes Junior's feature code from (`engine/build-blood/junior.blood`), with the mid-word glyphs its glyph files give: each Junior Quikscript glyph and the letter it draws, each cosmetic set's substitutions, the registry's cosmetic and isolated overlay sets and its labels, and the runes of the `shorts` predicate class."""
     from engine.pipeline import build_family
-    from engine.pipeline.model import COSMETIC_OVERLAY
+    from engine.pipeline.model import COSMETIC_OVERLAY, feature_labels
 
     features = spec.registry.features
     return {
@@ -106,6 +106,7 @@ def junior_features(spec: Any, family: Any) -> dict[str, Any]:
             "isolated_sets": sorted(
                 tag for tag, info in features.items() if info.overlay == build_family.ISOLATED_OVERLAY
             ),
+            "labels": [[tag, label] for tag, label in feature_labels(spec).items()],
             "shorts": sorted(spec.registry.predicate_classes.get(build_family.SHORTS_CLASS, frozenset())),
         }
     }

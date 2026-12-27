@@ -30,7 +30,7 @@ CONTEXT = 48
 
 
 def _reaching_mini() -> ResolvedSpec:
-    """The mini fixture plus three encoder shapes it does not reach by itself: a populated `Bitmap | None` (`Rune.mono`), a `When | None` set to None (an `Unlock` with no `when`), and a populated `tuple[str, str | None]` (a resolve record's `against`, as in the live `qsTea_qsOy`). They are added here, not in `fixtures.mini_spec`, because an unconditional unlock and a resolve record change settlement and would move every mini-built table and settle test; this spec is only dumped, never settled."""
+    """The mini fixture plus three encoder shapes it does not reach by itself: a populated `Bitmap | None` (`Rune.mono`), a `When | None` set to None (an `Unlock` with no `when`), and a populated `tuple[str, str | None]` (a resolve record's `against`, as in the live `qsTea_qsOy`). They are added here, not in `fixtures.mini_spec`, because an unconditional unlock and a resolve record change settlement and would move every mini-built table and settle test; this spec is only dumped, never settled. Its stylistic sets have no labels, which the dump leaves out."""
     spec = fixtures.mini_spec()
     runes = dict(spec.runes)
     it = runes["qsIt"]
@@ -62,7 +62,10 @@ def _reaching_mini() -> ResolvedSpec:
             ),
         ),
     )
-    return dataclasses.replace(spec, runes=runes)
+    features = {tag: dataclasses.replace(info, label=None) for tag, info in spec.registry.features.items()}
+    return dataclasses.replace(
+        spec, runes=runes, registry=dataclasses.replace(spec.registry, features=features)
+    )
 
 
 SPEC = _reaching_mini()

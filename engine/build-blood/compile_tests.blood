@@ -121,7 +121,7 @@ test "a record keyed with two proportional suffixes loses one, and a kern rule n
     }
 }
 
-priv const COMPILE_TEST_JUNIOR: str = "{\"compile\":{\"features\":{\"junior\":{\"letters\":[[\"qsTea.half\",\"qsTea\"],[\"qsTea\",\"qsTea\"]],\"cosmetic\":[[\"ss06\",[[\"qsTea\",\"qsTea.ss06\"]]]],\"cosmetic_sets\":[\"ss06\"],\"isolated_sets\":[\"ss10\"],\"shorts\":[\"qsIt\"]}}}}"
+priv const COMPILE_TEST_JUNIOR: str = "{\"compile\":{\"features\":{\"junior\":{\"letters\":[[\"qsTea.half\",\"qsTea\"],[\"qsTea\",\"qsTea\"]],\"cosmetic\":[[\"ss06\",[[\"qsTea\",\"qsTea.ss06\"]]]],\"cosmetic_sets\":[\"ss06\"],\"isolated_sets\":[\"ss10\"],\"labels\":[[\"ss06\",\"Gapped\"]],\"shorts\":[\"qsIt\"]}}}}"
 
 /// The request as `variant`'s with these glyph files and this layout, or why it is refused.
 priv fn compile_variant(variant: str, files: str, layout: str) -> Result<CompileRequest, BuildError> {
@@ -136,7 +136,7 @@ test "a Junior request names the parts of its feature code, and a Mono request D
     let .Compile(files) = junior.layout else { assert false }
     let .Junior(code) = files else { assert false }
     assert code.letters == [("qsTea.half", "qsTea"), ("qsTea", "qsTea")] && code.cosmetic.len() == 1 && code.cosmetic[0].tag == "ss06" && code.cosmetic[0].pairs == [("qsTea", "qsTea.ss06")]
-    assert code.cosmetic_sets == ["ss06"] && code.isolated_sets == ["ss10"] && code.shorts == ["qsIt"]
+    assert code.cosmetic_sets == ["ss06"] && code.isolated_sets == ["ss10"] && code.labels == [("ss06", "Gapped")] && code.shorts == ["qsIt"]
     let .Ok(mono) = compile_variant("mono", "[\"g.yaml\"]", "{\"departure\":\"reference/DepartureMono-Regular.otf\"}") else { assert false }
     assert compile_variant_refused("junior", "[\"g.yaml\"]", COMPILE_TEST_JUNIOR.replace("[\"qsTea\",\"qsTea\"]", "[\"qsTea\",\"qsTea\",1]")) == "layout.compile.features.junior.letters holds an entry other than a pair of strings"
     assert mono.variant == .Mono && mono.layout is .Departure(path) && path == "reference/DepartureMono-Regular.otf"

@@ -84,7 +84,7 @@ pub fn kern_payload_json(spec: ResolvedSpec) -> str fails { PyErr } {
     w.out
 }
 
-/// The non-dump fields the kern payload does not carry: `{"cosmetic": {rune: [CosmeticRecord, ...]}, "variation_sequences": [[selector, VariationSelector], ...], "kern_glyphs": [...]}`, with a trailing newline.
+/// The non-dump fields the kern payload does not carry: `{"cosmetic": {rune: [CosmeticRecord, ...]}, "variation_sequences": [[selector, VariationSelector], ...], "kern_glyphs": [...], "labels": {set: label}}`, with a trailing newline.
 pub fn extras_json(spec: ResolvedSpec) -> str {
     let w = Writer.new()
     w.begin_object()
@@ -126,6 +126,15 @@ pub fn extras_json(spec: ResolvedSpec) -> str {
     w.end_array()
     w.key("kern_glyphs")
     w.str_array(spec.registry.kern_glyphs)
+    w.key("labels")
+    w.begin_object()
+    for i in 0..spec.registry.features.len() {
+        if spec.registry.features.values_view()[i].label is .Some(label) {
+            w.key(spec.registry.features.keys_view()[i])
+            w.str(label)
+        }
+    }
+    w.end_object()
     w.end_object()
     w.out.push("\n")
     w.out

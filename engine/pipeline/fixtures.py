@@ -58,6 +58,7 @@ from engine.pipeline.model import (
     Unlock,
     When,
     cosmetic_copies,
+    feature_labels,
 )
 from engine.pipeline.settle import cell_label
 
@@ -1123,12 +1124,12 @@ def _registry() -> ScriptRegistry:
         },
         features={
             "ss02": FeatureInfo("capability", "·Tea x-height entry after ·I"),
-            "ss03": FeatureInfo("capability", "x-height exiters reach half-·Tea"),
+            "ss03": FeatureInfo("capability", "x-height exiters reach half-·Tea", label="Join a half ·Tea"),
             "ss04": FeatureInfo("capability", "·It joins at the baseline on both sides after ·Day"),
             "ss05": FeatureInfo("capability", "·Tea both-baseline after ·Et"),
             "ss07": FeatureInfo("capability", "·Owe joins a following ·Day at the x-height"),
             "ss08": FeatureInfo("taste", "a set no unlock row names"),
-            "ss10": FeatureInfo("taste", "isolated forms overlay", overlay="isolated"),
+            "ss10": FeatureInfo("taste", "isolated forms overlay", overlay="isolated", label="No joins"),
         },
         interactions=(("ss02", "ss03"), ("ss02", "ss03", "ss05")),
         predicate_classes={
@@ -1675,6 +1676,7 @@ def emission(
         allow=(),
         emit={
             "midword": sorted(midword),
+            "labels": feature_labels(spec),
             "outputs": dict.fromkeys(after_tables_exec.EMITTED),
             "answered": list(after_tables_exec.EMITTED),
             "context": True,

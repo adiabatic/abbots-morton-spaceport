@@ -228,8 +228,8 @@ pub fn ReadIntent.write(r: ReadIntent, mut pen: ams_sweep.JsonPen) {
     pen.end_map()
 }
 
-/// Holds the fonts to what the sources say beyond the intent, and adds what was compared to the report.
-pub fn check_details(mut ctx: ReadCtx, font: ReadFont, bold: Option<ReadFont>, plan: ReadPlan, details: IntentDetails, sequences: bool, mut checked: ReadChecked) fails { BuildError } {
+/// Holds the fonts to what the sources say beyond the intent, and adds what was compared to the report. `labels` holds the names of [`check_labels`].
+pub fn check_details(mut ctx: ReadCtx, font: ReadFont, bold: Option<ReadFont>, plan: ReadPlan, details: IntentDetails, labels: [FaceName], sequences: bool, mut checked: ReadChecked) fails { BuildError } {
     let tables = OtfTables.read(font.file, ctx.glyphs.order)?
     let bold_tables: Option<OtfTables> = if bold is .Some(other) { .Some(OtfTables.read(other.file, ctx.glyphs.order)?) } else { .None }
     checked.count("ink", check_ink(mut ctx, font, details.drawings)?)
@@ -240,11 +240,11 @@ pub fn check_details(mut ctx: ReadCtx, font: ReadFont, bold: Option<ReadFont>, p
     pen.begin_map()
     pen.key("regular")
     check_bearings(mut ctx, "Regular", tables.bearings, details.drawings)
-    pen.count(check_face(mut ctx, "Regular", font, tables, details.face, max_context, sequences)?)
+    pen.count(check_face(mut ctx, "Regular", font, tables, details.face, labels, max_context, sequences)?)
     if bold is .Some(other) { if bold_tables is .Some(held) {
         pen.key("bold")
         check_bearings(mut ctx, "Bold", held.bearings, details.drawings)
-        pen.count(check_face(mut ctx, "Bold", other, held, details.face, max_context, sequences)?)
+        pen.count(check_face(mut ctx, "Bold", other, held, details.face, labels, max_context, sequences)?)
     } }
     pen.end_map()
     checked.written("table_values", mut pen)

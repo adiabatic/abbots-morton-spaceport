@@ -19,3 +19,29 @@ test "a font of runes alone is read back against the metadata its compile writes
     assert intended.ascender == .Some(written.ascender) && intended.descender == .Some(written.descender) && intended.cap_height == .Some(written.cap_height) && intended.x_height == .Some(written.x_height)
     assert intended.strikeout_position == .Some(written.strikeout_position) && intended.strikeout_thickness == .Some(written.strikeout_thickness) && intended.underline_position == .Some(written.underline_position) && intended.underline_thickness == .Some(written.underline_thickness)
 }
+
+/// A plan of no rule that labels `ss03` and `ss10`.
+priv const LABELED_PLAN: str = r#"{"format":"ams-emit-plan/1","classes":[],"gsub":{"rule_count":0,"marker_glyphs":{},"locked_glyphs":{},"named_glyphs":[],"ss10_input":{},"formation_guarded_rows":[],"formation_plain":[],"marker_lines":{},"settle_rules":[],"namer_dot_stage":null,"namer_midword":[],"calt_stages":[],"cosmetic_lines":{}},"cursive":[],"kern":[],"labels":{"ss03":"Three","ss10":"Ten"}}"#
+
+/// What read-back tells of sets that refer to these names, where the plan labels `ss03` and `ss10`.
+priv fn labels_told(held: [(str, Option<u64>)]) -> (Vec<str>, Vec<u64>) {
+    let gsub = OtfLayout.new()
+    for feature in held { gsub.features.push(OtfFeature { tag: feature.0.clone(), label: feature.1, lookups: OtfRun { from: 0, to: 0 } }) }
+    let glyphs = otf_order(["a", "b"])
+    let sets = ReadSets.new()
+    let plan = read_plan(LABELED_PLAN, mut glyphs, mut sets) catch { BuildError { message } => { return ([message.clone()], []) } }
+    let ctx = ReadCtx.new(move glyphs, move sets)
+    let ids: Vec<u64> = []
+    for name in check_labels(mut ctx, gsub, plan) { ids.push(name.id) }
+    (ctx.divergences.clone(), ids)
+}
+
+test "each set refers to a label of its own exactly where the plan has one for it" {
+    assert labels_told([("calt", .None), ("ss03", .Some(256)), ("ss04", .None), ("ss10", .Some(300))]) == ([], [256, 300])
+    assert labels_told([("ss03", .None), ("ss04", .Some(256)), ("ss10", .Some(255))]) == ([
+        "labels: ss03 refers to no name, where the plan labels it \"Three\"",
+        "labels: ss04 refers to the name 256, where the plan gives it no label",
+        "labels: ss10 refers to the name 255, which is reserved or another set's label",
+    ], [])
+    assert labels_told([("ss03", .Some(256)), ("ss10", .Some(256))]) == (["labels: ss10 refers to the name 256, which is reserved or another set's label"], [256])
+}

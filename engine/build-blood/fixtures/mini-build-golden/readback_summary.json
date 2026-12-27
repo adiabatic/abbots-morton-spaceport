@@ -3,7 +3,7 @@
   "font": "<scratch>/out/Senior-Regular.otf",
   "checked": {
     "gsub_budget": {
-      "gsub_bytes": 22620,
+      "gsub_bytes": 22628,
       "lookups": 37,
       "subtables": 117,
       "lookuplist_offset_headroom": 65031,
@@ -78,8 +78,8 @@
       "mark_attachments": 0
     },
     "table_values": {
-      "regular": 62,
-      "bold": 62
+      "regular": 64,
+      "bold": 64
     },
     "intent_divergences": 0,
     "bold": {

@@ -6,7 +6,12 @@ pub struct FeaTables {
     pub gdef: Option<OtGdef>
     pub gsub: Option<OtTable>
     pub gpos: Option<OtTable>
+    /// The labels of the stylistic sets, which their features' parameters refer to.
+    pub names: Vec<LayoutName>
 }
+
+/// The first name ID a font may give a name of its own.
+priv const FEA_FIRST_NAME_ID: u16 = 256
 
 /// Makes the tables of compiled feature code. A number of a lookup, a feature or a class that is past 16 bits keeps its low bits: the list it counts in is then past its own count, which refuses the table where it is written.
 pub fn fea_tables(move c: FeaCompile) -> FeaTables {
@@ -16,10 +21,18 @@ pub fn fea_tables(move c: FeaCompile) -> FeaTables {
         feature.ids.dedup()
     }
     c.features.sort_by() { a, b => a.tag.cmp(b.tag) }
+    let names: Vec<LayoutName> = []
+    for feature in mut c.features {
+        if feature.ids.is_empty() { continue }
+        if feature.label is .Some(text) {
+            feature.name_id = FEA_FIRST_NAME_ID + names.len().to_u16()
+            names.push(LayoutName { id: feature.name_id, text: text.clone() })
+        }
+    }
     let b = FeaBuild { left: [], classes: [], ids: [Vec.filled(c.lookups.sets.runs.len(), 0), Vec.filled(c.lookups.sets.runs.len(), 0), Vec.filled(c.lookups.sets.runs.len(), 0)], owner: Vec.filled(c.lookups.sets.singles.len(), 0) }
     let gsub = b.table(mut c, false)
     let gpos = b.table(mut c, true)
-    FeaTables { gdef, gsub, gpos }
+    FeaTables { gdef, gsub, gpos, names }
 }
 
 /// The GDEF that holds the glyph classes the attachment lookups and the mark classes show, or none when they show none.
@@ -94,7 +107,7 @@ priv fn fea_feature_lists(mut t: OtTable, c: FeaCompile) {
         }
         if indices.is_empty() { continue }
         let lookups = t.pool.add_words(indices)
-        t.features.push(OtFeature { tag: feature.tag, params: .None, lookups })
+        t.features.push(OtFeature { tag: feature.tag, params: if feature.name_id == 0 { .None } else { .StylisticSet { name: feature.name_id } }, lookups })
     }
     if t.features.is_empty() { return }
     let places: Vec<u16> = []

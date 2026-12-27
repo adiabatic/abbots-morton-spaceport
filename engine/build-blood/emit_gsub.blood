@@ -782,7 +782,7 @@ pub struct GsubEmission {
 }
 
 /// Emits the substitution half from the table, or refuses it, in the order of the steps here.
-pub fn emit_gsub(index: ams_kernel.Index, pool: ams_kernel.Interner, mut labels: Labels, table: Shipping, minted: Minted, midword: [str], markers: Markers) -> GsubEmission fails { EmitRefusal, BuildError } {
+pub fn emit_gsub(index: ams_kernel.Index, pool: ams_kernel.Interner, mut labels: Labels, table: Shipping, minted: Minted, midword: [str], markers: Markers, set_labels: [(str, str)]) -> GsubEmission fails { EmitRefusal, BuildError } {
     let marker_lookups = markers.lookups()
     let early = LabelSet.new()
     for glyph in marker_lookups.glyphs {
@@ -836,9 +836,9 @@ pub fn emit_gsub(index: ams_kernel.Index, pool: ams_kernel.Interner, mut labels:
     let applied: Vec<FeaStatement> = []
     for name in stages { applied.push(.Use(name.clone())) }
     code.push(.Feature { tag: "calt", statements: applied })
-    for set in sets { code.push(fea_feature_using(set.0, "qs_${set.0}_marker")) }
-    if !ss10_input.is_empty() { code.push(fea_feature_using("ss10", "qs_ss10_isolated_input")) }
-    for set in cosmetic { code.push(fea_feature_using(set.0, "qs_${set.0}_cosmetic")) }
+    for set in sets { code.push(fea_labeled_feature(set.0, "qs_${set.0}_marker", set_labels)) }
+    if !ss10_input.is_empty() { code.push(fea_labeled_feature("ss10", "qs_ss10_isolated_input", set_labels)) }
+    for set in cosmetic { code.push(fea_labeled_feature(set.0, "qs_${set.0}_cosmetic", set_labels)) }
 
     let named: Set<str> = Set.new()
     let planned = PlannedGlyphs { named: LabelSet.new(), locked: LabelSet.new(), boundary: LabelSet.new(), lock_inputs: LabelSet.new() }

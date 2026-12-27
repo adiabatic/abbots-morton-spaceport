@@ -318,6 +318,8 @@ pub struct FeatureInfo {
     pub kind: str
     pub description: str
     pub overlay: Option<str>
+    /// Its name in apps' font menus.
+    pub label: Option<str>
 }
 
 pub struct FamilyInfo {

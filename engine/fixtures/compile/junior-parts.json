@@ -136,8 +136,14 @@
    "FeatureList": {
     "FeatureRecord": [
      {"FeatureTag": "calt", "Feature": {"LookupListIndex": [2]}},
-     {"FeatureTag": "ss06", "Feature": {"LookupListIndex": [0]}},
-     {"FeatureTag": "ss10", "Feature": {"LookupListIndex": [1]}}
+     {
+      "FeatureTag": "ss06",
+      "Feature": {"FeatureParams": {"Version": 0, "UINameID": 256}, "LookupListIndex": [0]}
+     },
+     {
+      "FeatureTag": "ss10",
+      "Feature": {"FeatureParams": {"Version": 0, "UINameID": 257}, "LookupListIndex": [1]}
+     }
     ]
    },
    "LookupList": {
@@ -328,7 +334,9 @@
    [3, 1, 1033, 11, "https://example.org/"],
    [3, 1, 1033, 13, "A License"],
    [3, 1, 1033, 14, "https://example.org/license"],
-   [3, 1, 1033, 19, " A"]
+   [3, 1, 1033, 19, " A"],
+   [3, 1, 1033, 256, "Another tea"],
+   [3, 1, 1033, 257, "No joins"]
   ],
   "head": {
    "tableVersion": 1.0,
@@ -570,7 +578,9 @@
    [3, 1, 1033, 11, "https://example.org/"],
    [3, 1, 1033, 13, "A License"],
    [3, 1, 1033, 14, "https://example.org/license"],
-   [3, 1, 1033, 19, " A"]
+   [3, 1, 1033, 19, " A"],
+   [3, 1, 1033, 256, "Another tea"],
+   [3, 1, 1033, 257, "No joins"]
   ],
   "head": {
    "tableVersion": 1.0,

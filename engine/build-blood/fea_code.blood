@@ -6,6 +6,7 @@
 // - `{"mark_class": name, "glyphs": slot, "anchor": anchor}`, which adds marks to a mark class
 // - `{"feature": tag, "statements": […]}`
 // - `{"lookup": name, "statements": […]}`, with `"extension": true` where its subtables take extension offsets
+// - `{"label": text}`, which names the feature around it, a stylistic set, for the font menus of apps
 // - `{"use": lookup}`, which adds a lookup to the feature around it
 // - `{"sub": [slot, …], "by": slot}`: a single substitution for one slot, a ligature for more
 // - `{"chain": "sub" or "pos", "before": [slot, …], "at": [[slot, lookup, …], …], "after": [slot, …]}`: a contextual rule that applies at each glyph of `at` the lookups named there, and that keeps later rules from applying when it names none. With `"by": slot` it substitutes the glyphs of `at` as a `sub` does
@@ -46,6 +47,8 @@ pub enum FeaStatement {
     MarkClass { name: str, glyphs: FeaSlot, anchor: (i64, i64) },
     Feature { tag: str, statements: Vec<FeaStatement> },
     Lookup { name: str, extension: bool, statements: Vec<FeaStatement> },
+    /// The name of the stylistic set around it.
+    Label(str),
     Use(str),
     Subtable,
     Substitute { glyphs: Vec<FeaSlot>, by: FeaSlot },
@@ -67,6 +70,19 @@ pub fn fea_slots(names: [str]) -> Vec<FeaSlot> {
 }
 
 pub fn fea_lookup(name: str, move statements: Vec<FeaStatement>) -> FeaStatement { .Lookup { name: name.clone(), extension: false, statements: move statements } }
+
+/// A feature of one lookup, defined before it, with the label its set has among `labels`, if any.
+pub fn fea_labeled_feature(tag: str, lookup: str, labels: [(str, str)]) -> FeaStatement {
+    let statements = fea_label_of(tag, labels)
+    statements.push(.Use(lookup.clone()))
+    .Feature { tag: tag.clone(), statements }
+}
+
+/// The label a set has among `labels` as the first statement of its feature, or no statement.
+pub fn fea_label_of(tag: str, labels: [(str, str)]) -> Vec<FeaStatement> {
+    for held in labels { if held.0 == tag { return [.Label(held.1.clone())] } }
+    []
+}
 
 /// A feature that names one lookup.
 pub fn fea_feature_using(tag: str, lookup: str) -> FeaStatement { .Feature { tag: tag.clone(), statements: [.Use(lookup.clone())] } }
@@ -146,6 +162,7 @@ priv fn pen_statement(mut pen: ams_sweep.JsonPen, statement: FeaStatement) {
             pen.key("statements")
             pen_statements(mut pen, statements)
         },
+        .Label(text) => pen_named(mut pen, "label", text),
         .Use(name) => pen_named(mut pen, "use", name),
         .Substitute { glyphs, by } => {
             pen_slots(mut pen, "sub", glyphs)
@@ -273,11 +290,12 @@ priv fn fea_inputs_of(doc: ams_kernel.Json, node: u32, what: str) -> Vec<FeaInpu
 }
 
 /// The field that tells each kind of statement, and the others it has.
-priv const FEA_FORMS: [(str, [str; 3]); 10] = [
+priv const FEA_FORMS: [(str, [str; 3]); 11] = [
     ("class", ["glyphs", "", ""]),
     ("mark_class", ["glyphs", "anchor", ""]),
     ("feature", ["statements", "", ""]),
     ("lookup", ["statements", "", ""]),
+    ("label", ["", "", ""]),
     ("use", ["", "", ""]),
     ("sub", ["by", "", ""]),
     ("chain", ["before", "at", "after"]),
@@ -322,6 +340,7 @@ priv fn fea_statement_of(doc: ams_kernel.Json, node: u32, what: str) -> FeaState
             }
             .Lookup { name: request_text(doc, first, own)?, extension, statements: fea_statements_of(doc, request_field(doc, node, "statements"), "$what.statements")? }
         },
+        "label" => .Label(request_text(doc, first, own)?),
         "use" => .Use(request_text(doc, first, own)?),
         "sub" => {
             let glyphs = fea_slots_of(doc, first, own)?

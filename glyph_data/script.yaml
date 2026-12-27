@@ -5,12 +5,12 @@ boundary_tokens:
   zwnj: {codepoint: 0x200C, splits_runs: true}
   namer-dot: {codepoint: 0x00B7, splits_runs: false}
 features:
-  ss03: {kind: capability, description: "x-height exiters with a flat stroke reach ·Tea as the full bar"}
-  ss04: {kind: capability, description: "·It joins at the baseline on both sides at once, any neighbor"}
-  ss05: {kind: capability, description: "·Tea joins at the baseline on both sides at once, any neighbor"}
-  ss06: {kind: taste, description: "an ·Owe that joins neither neighbor drawn with its ring open at the top", overlay: cosmetic}
-  ss07: {kind: capability, description: "·Owe joins a following ·Day, ·Day+Utter or ·Day+Eat at the x-height"}
-  ss10: {kind: taste, description: "isolated forms overlay", overlay: isolated}
+  ss03: {kind: capability, label: "Join a full-size ·Tea at the Short height", description: "x-height exiters with a flat stroke reach ·Tea as the full bar"}
+  ss04: {kind: capability, label: "·It joins at the baseline on both sides", description: "·It joins at the baseline on both sides at once, any neighbor"}
+  ss05: {kind: capability, label: "·Tea joins at the baseline on both sides", description: "·Tea joins at the baseline on both sides at once, any neighbor"}
+  ss06: {kind: taste, label: "Gapped ·Owe", description: "an ·Owe that joins neither neighbor drawn with its ring open at the top", overlay: cosmetic}
+  ss07: {kind: capability, label: "·Owe joins a following ·Day at the x-height", description: "·Owe joins a following ·Day, ·Day+Utter or ·Day+Eat at the x-height"}
+  ss10: {kind: taste, label: "No joins or ligatures", description: "isolated forms overlay", overlay: isolated}
   interactions: [[ss03, ss05]]
 predicate_classes:
   halves-that-exit-at-x-height: {all: [{trait: half}, {can_exit_at: x-height}]}

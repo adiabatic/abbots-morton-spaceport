@@ -8,10 +8,13 @@ namespace ams_build
 /// The number that stands for no set, no value and no ligature.
 pub const FEA_NOTHING: u32 = 0xFFFFFFFF
 
-/// A feature: its tag and the ids of its lookups.
+/// A feature: its tag, the ids of its lookups and the name of the stylistic set it is.
 pub struct FeaFeature {
     pub tag: u32
     pub ids: Vec<u32>
+    pub label: Option<str>
+    /// The name ID of the label, which `fea_tables` gives, 0 for none.
+    pub name_id: u16
 }
 
 /// A glyph of a mark class with its anchor.
@@ -95,13 +98,24 @@ priv fn FeaCompile.open_feature(mut c: FeaCompile, name: str) {
     let tag = ot_tag(name)
     let place: u64 = 0
     while place < c.features.len() && c.features[place].tag != tag { place += 1 }
-    if place == c.features.len() { c.features.push(FeaFeature { tag, ids: [] }) }
+    if place == c.features.len() { c.features.push(FeaFeature { tag, ids: [], label: .None, name_id: 0 }) }
     c.feature = .Some(place)
 }
 
 /// Adds a lookup to the feature, if there are both.
 priv fn FeaCompile.add(mut c: FeaCompile, lookup: Option<u32>) {
     if lookup is .Some(id) && c.feature is .Some(place) && id != FEA_EMPTY_ID { c.features[place].ids.push(id) }
+}
+
+/// Labels the feature. Only the parameters of `ss01` to `ss20` refer to a label.
+priv fn FeaCompile.label(mut c: FeaCompile, text: str) fails { BuildError } {
+    let .Some(place) = c.feature else { fail build_failure("the label ${ams_kernel.debug_str(text)} stands outside a feature's own statements") }
+    if c.in_lookup { fail build_failure("the label ${ams_kernel.debug_str(text)} stands outside a feature's own statements") }
+    let tag = c.features[place].tag
+    let number = ((tag >> 8) & 0xFF) * 10 + (tag & 0xFF)
+    if tag >> 16 != ot_tag("ss") >> 16 || number < 529 || number > 548 { fail build_failure("the label ${ams_kernel.debug_str(text)} names a feature that is no stylistic set") }
+    if c.features[place].label.is_some() { fail build_failure("the label ${ams_kernel.debug_str(text)} names a feature that has one") }
+    c.features[place].label = .Some(text.clone())
 }
 
 priv fn FeaCompile.statement(mut c: FeaCompile, statement: FeaStatement) fails { BuildError } {
@@ -114,6 +128,7 @@ priv fn FeaCompile.statement(mut c: FeaCompile, statement: FeaStatement) fails {
             c.class_sets.push(FEA_NOTHING)
         },
         .MarkClass { name, glyphs, anchor } => c.mark_class(name, glyphs, anchor)?,
+        .Label(text) => c.label(text)?,
         .Use(name) => {
             if c.in_lookup || c.feature.is_none() { fail build_failure("the lookup `$name` is named outside a feature's own statements") }
             if !c.lookups.open.is_empty() { fail build_failure("the lookup `$name` is named after a rule of this block whose lookup is still open") }

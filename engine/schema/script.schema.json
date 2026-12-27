@@ -47,6 +47,7 @@
           "required": ["kind", "description"],
           "properties": {
             "kind": {"enum": ["capability", "taste"]},
+            "label": {"type": "string", "pattern": "\\S", "description": "The set's name in the font menus of apps that show one. A set without one is listed by its number."},
             "description": {"type": "string"},
             "overlay": {"enum": ["isolated", "cosmetic"]}
           }

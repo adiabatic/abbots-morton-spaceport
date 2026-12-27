@@ -1,7 +1,7 @@
 // Tests of the glyph chain: its request, and a run over the letters of `overlay_index`.
 namespace ams_build
 
-priv const CHAIN_EMIT: str = "{\"midword\":[],\"outputs\":{\"substitution\":null,\"cursive\":null,\"kern\":null,\"behavior_classes\":null,\"emitted_order\":null,\"plan\":null},\"answered\":[\"plan\"],\"context\":true}"
+priv const CHAIN_EMIT: str = "{\"midword\":[],\"labels\":{},\"outputs\":{\"substitution\":null,\"cursive\":null,\"kern\":null,\"behavior_classes\":null,\"emitted_order\":null,\"plan\":null},\"answered\":[\"plan\"],\"context\":true}"
 
 /// A request over ·It, ·Oy and ·Tea with one table, and these fields besides.
 priv fn chain_ask_text(kern: str, more: str) -> str {

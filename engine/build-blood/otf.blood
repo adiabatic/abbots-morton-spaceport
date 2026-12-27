@@ -534,13 +534,15 @@ priv fn otf_params_size(tag: u64) -> Option<u64> {
     .None
 }
 
-priv fn otf_feature_params(data: [u8], feature: ams_sweep.TableSpan, tag: u64) fails { BuildError } {
+/// Checks the params of a feature, and answers the name ID of the label of a stylistic set.
+priv fn otf_feature_params(data: [u8], feature: ams_sweep.TableSpan, tag: u64) -> Option<u64> fails { BuildError } {
     let offset = ams_sweep.be16(data, feature.start)
-    if offset == 0 { return }
+    if offset == 0 { return .None }
     let .Some(size) = otf_params_size(tag) else { fail build_failure("its ${ams_sweep.tag_text(tag)} feature holds params, which no feature of that tag holds") }
     let what = "a feature's params"
     let params = otf_follow(feature, offset, size, what)?
     if size == 14 { otf_through(params, params.start + 14 + 3 * ams_sweep.be16(data, params.start + 12), what)? }
+    if size == 4 { .Some(ams_sweep.be16(data, params.start + 2)) } else { .None }
 }
 
 /// The `required` of a language system that requires no feature.
@@ -613,9 +615,9 @@ priv fn OtfLayout.read_features(mut t: OtfLayout, data: [u8], span: ams_sweep.Ta
         let feature = otf_follow(list, ams_sweep.be16(data, record + 4), 4, "a feature")?
         let held = ams_sweep.be16(data, feature.start + 2)
         otf_through(feature, feature.start + 4 + 2 * held, "a feature")?
-        otf_feature_params(data, feature, tag)?
+        let label = otf_feature_params(data, feature, tag)?
         let lookups = t.push_indices(data, feature.start + 4, held)
-        t.features.push(OtfFeature { tag: ams_sweep.tag_text(tag), lookups })
+        t.features.push(OtfFeature { tag: ams_sweep.tag_text(tag), label, lookups })
     }
 }
 

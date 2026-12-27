@@ -133,7 +133,7 @@ def test_the_request_names_what_the_run_reads_and_where_it_writes(build, tmp_pat
         configs=("default", "ss03"),
     )
     assert chain["configs"] == ["default", "ss03"]
-    assert list(emit) == ["midword", "outputs", "answered", "context"]
+    assert list(emit) == ["midword", "labels", "outputs", "answered", "context"]
     assert emit["midword"] is None and emit["context"] is True
     assert emit["answered"] == ["emitted_order", "plan"]
     assert {name: path for name, path in emit["outputs"].items() if path is not None} == {

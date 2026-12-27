@@ -3,9 +3,9 @@ namespace ams_build
 
 test "the feature code holds the sets and then the namer dot" {
     let letters: Vec<(str, str)> = [("qsTea", "qsTea"), ("qsTea.ss06", "qsTea"), ("qsIt", "qsIt"), ("qsIt.half", "qsIt"), ("qsPea", "qsPea")]
-    let code = JuniorCode { letters, cosmetic: [CosmeticSet { tag: "ss06", pairs: [("qsTea", "qsTea.ss06")] }], cosmetic_sets: ["ss09", "ss06"], isolated_sets: ["ss10"], shorts: ["qsIt"] }
+    let code = JuniorCode { letters, cosmetic: [CosmeticSet { tag: "ss06", pairs: [("qsTea", "qsTea.ss06")] }], cosmetic_sets: ["ss09", "ss06"], isolated_sets: ["ss10"], labels: [("ss06", "Gapped"), ("ss09", "None")], shorts: ["qsIt"] }
     assert code_texts(code.feature_code(["a", "zero"])) == [
-        r#"{"feature":"ss06","statements":[{"sub":["qsTea"],"by":"qsTea.ss06"}]}"#,
+        r#"{"feature":"ss06","statements":[{"label":"Gapped"},{"sub":["qsTea"],"by":"qsTea.ss06"}]}"#,
         r#"{"feature":"ss10","statements":[{"sub":["qsIt.half"],"by":"qsIt"},{"sub":["qsTea.ss06"],"by":"qsTea"}]}"#,
         r#"{"lookup":"qs_namer_dot_word_start","statements":[{"chain":"sub","before":[],"at":[["periodcentered"]],"after":["uni200C"]},{"chain":"sub","before":["uni200C"],"at":[["periodcentered"]],"after":[["qsIt","qsIt.half"]],"by":"periodcentered.lowered"},{"chain":"sub","before":[["a","zero"]],"at":[["periodcentered"]],"after":[["qsIt","qsIt.half"]]},{"chain":"sub","before":[],"at":[["periodcentered"]],"after":[["qsIt","qsIt.half"]],"by":"periodcentered.lowered"}]}"#,
         r#"{"feature":"calt","statements":[{"use":"qs_namer_dot_word_start"}]}"#,
@@ -13,7 +13,7 @@ test "the feature code holds the sets and then the namer dot" {
 }
 
 test "a part with nothing in it is left out" {
-    let bare = JuniorCode { letters: [("qsPea", "qsPea")], cosmetic: [], cosmetic_sets: [], isolated_sets: ["ss10"], shorts: [] }
+    let bare = JuniorCode { letters: [("qsPea", "qsPea")], cosmetic: [], cosmetic_sets: [], isolated_sets: ["ss10"], labels: [("ss10", "Isolated")], shorts: [] }
     assert bare.feature_code([]).is_empty()
     bare.shorts.push("qsPea")
     assert code_texts(bare.feature_code([])) == [

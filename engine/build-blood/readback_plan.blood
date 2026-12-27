@@ -4,7 +4,7 @@ namespace ams_build
 /// The plan's `format`.
 pub const PLAN_FORMAT: str = "ams-emit-plan/1"
 
-priv const PLAN_FIELDS: [str; 5] = ["classes", "cursive", "format", "gsub", "kern"]
+priv const PLAN_FIELDS: [str; 6] = ["classes", "cursive", "format", "gsub", "kern", "labels"]
 
 /// The fields of the plan's `gsub`, each of which is read but `marker_glyphs`, which gives by copy what `marker_lines` gives by set.
 priv const PLAN_GSUB_FIELDS: [str; 13] = [
@@ -110,6 +110,8 @@ pub struct ReadPlan {
     pub calt_stages: Vec<str>,
     pub cursive: Vec<PlanHeight>,
     pub kern: Vec<PlanKern>,
+    /// The label of each stylistic set that has one, in tag order.
+    pub labels: Vec<(str, str)>,
     /// Glyphs and sets, which the rows above hold runs of.
     pub items: Vec<u32>,
 }
@@ -280,7 +282,7 @@ priv fn PlanReader.read(mut r: PlanReader, doc: ams_kernel.Json) -> ReadPlan fai
     let ss10_input = r.glyph_map(doc, request_field(doc, gsub, "ss10_input"), "ss10_input")?
     let marker_lines = r.feature_maps(doc, request_field(doc, gsub, "marker_lines"), "marker_lines")?
     let cosmetic_lines = r.feature_maps(doc, request_field(doc, gsub, "cosmetic_lines"), "cosmetic_lines")?
-    let plan = ReadPlan { rule_count, locked_glyphs, named_glyphs: ordered(named), ss10_input, guarded: [], plain: [], marker_lines, cosmetic_lines, settle_rules: [], namer_dot: .None, namer_midword: 0, calt_stages: [], cursive: [], kern: [], items: [] }
+    let plan = ReadPlan { rule_count, locked_glyphs, named_glyphs: ordered(named), ss10_input, guarded: [], plain: [], marker_lines, cosmetic_lines, settle_rules: [], namer_dot: .None, namer_midword: 0, calt_stages: [], cursive: [], kern: [], labels: [], items: [] }
     let rows = request_field(doc, gsub, "formation_guarded_rows")
     check_items(doc, rows, "formation_guarded_rows")?
     for at in 0..doc.len(rows) { plan.guarded.push(r.guarded_row(doc, doc.item(rows, at), plan_place("formation_guarded_rows", at))?) }
@@ -320,6 +322,9 @@ priv fn PlanReader.read(mut r: PlanReader, doc: ams_kernel.Json) -> ReadPlan fai
     let kern = request_field(doc, top, "kern")
     check_items(doc, kern, "the plan's kern")?
     for at in 0..doc.len(kern) { plan.kern.push(r.kern_rule(doc, doc.item(kern, at), plan_place("kern", at))?) }
+    let labels = request_field(doc, top, "labels")
+    check_mapping(doc, labels, "the plan's labels")?
+    for at in 0..doc.len(labels) { plan.labels.push((doc.key(labels, at).to_owned(), request_text(doc, doc.value(labels, at), "labels[${ams_kernel.debug_str(doc.key(labels, at))}]")?)) }
     plan
 }
 

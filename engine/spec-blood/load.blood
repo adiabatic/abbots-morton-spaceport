@@ -242,6 +242,7 @@ priv fn build_registry(t: Tree, raw: Ref, names: Names) -> ScriptRegistry {
             kind: t.text(t.get(entry.value, "kind")).to_owned(),
             description: t.text(t.get(entry.value, "description")).to_owned(),
             overlay: t.opt_text(t.get(entry.value, "overlay")),
+            label: t.opt_text(t.get(entry.value, "label")),
         })
     }
     let interactions: Vec<Vec<str>> = []

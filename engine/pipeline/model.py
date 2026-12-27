@@ -297,6 +297,9 @@ class FeatureInfo:
     kind: str  # "capability" | "taste"
     description: str = ""
     overlay: str | None = None
+    label: str | None = field(
+        default=None, metadata={KERNEL_FIELD: False}
+    )  # the set's name in apps' font menus, which the feature code gives the font (`ams-build`'s, `engine/build-blood/emit_gsub.blood` and `junior.blood`, which take it in their requests); the kernel settles nothing by it, so the spec dump leaves it out
 
 
 @dataclass(frozen=True)
@@ -509,6 +512,11 @@ COSMETIC_OVERLAY = "cosmetic"
 def cosmetic_features(spec: ResolvedSpec) -> frozenset[str]:
     """Return the stylistic sets the registry marks `overlay: cosmetic`. Such a set redraws unjoined shapes after settlement (`CosmeticRecord`) and settles nothing of its own, so a configuration that holds one settles as the configuration without it does (`settlement_features`)."""
     return frozenset(tag for tag, info in spec.registry.features.items() if info.overlay == COSMETIC_OVERLAY)
+
+
+def feature_labels(spec: ResolvedSpec) -> dict[str, str]:
+    """Return the name apps show for each stylistic set the registry gives a `label`, in tag order."""
+    return {tag: info.label for tag, info in sorted(spec.registry.features.items()) if info.label is not None}
 
 
 def settlement_features(spec: ResolvedSpec, features: Collection[str]) -> frozenset[str]:

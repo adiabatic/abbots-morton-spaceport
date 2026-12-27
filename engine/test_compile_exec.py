@@ -297,6 +297,7 @@ EMPTY_PLAN = (
             },
             "cursive": [],
             "kern": [],
+            "labels": {},
         },
         separators=(",", ":"),
     )

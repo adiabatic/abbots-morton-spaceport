@@ -8,20 +8,23 @@ namespace ams_build
 /// A cosmetic set's tag and its substitutions, from letter to copy.
 pub struct CosmeticSet { pub tag: str, pub pairs: Vec<(str, str)> }
 
-/// What Junior's feature code is written from: the letter each Junior Quikscript glyph draws, a bare letter naming itself; each cosmetic set's substitutions; the registry's cosmetic sets and isolated overlays; and the runes of the `shorts` predicate class.
+/// What Junior's feature code is written from: the letter each Junior Quikscript glyph draws, a bare letter naming itself; each cosmetic set's substitutions; the registry's cosmetic sets, isolated overlays and labels; and the runes of the `shorts` predicate class.
 pub struct JuniorCode {
     pub letters: Vec<(str, str)>,
     pub cosmetic: Vec<CosmeticSet>,
     pub cosmetic_sets: Vec<str>,
     pub isolated_sets: Vec<str>,
+    pub labels: Vec<(str, str)>,
     pub shorts: Vec<str>,
 }
 
-/// Appends one feature of single substitutions, sorted, or nothing for none.
-priv fn junior_push_feature(mut out: Vec<FeaStatement>, tag: str, mut pairs: Vec<(str, str)>) {
+/// Appends one feature of single substitutions, sorted, under its label among `labels`, or nothing for none.
+priv fn junior_push_feature(mut out: Vec<FeaStatement>, tag: str, labels: [(str, str)], mut pairs: Vec<(str, str)>) {
     if pairs.is_empty() { return }
     pairs.sort_by() { a, b => if a.0 == b.0 { a.1.cmp(b.1) } else { a.0.cmp(b.0) } }
-    out.push(.Feature { tag: tag.clone(), statements: fea_pairs(pairs) })
+    let statements = fea_label_of(tag, labels)
+    for statement in fea_pairs(pairs) { statements.push(statement.clone()) }
+    out.push(.Feature { tag: tag.clone(), statements })
 }
 
 priv fn junior_sorted(tags: [str]) -> Vec<str> {
@@ -39,12 +42,12 @@ pub fn JuniorCode.feature_code(code: JuniorCode, midword: [str]) -> Vec<FeaState
             if code.cosmetic[at].tag != tag { continue }
             for pair in 0..code.cosmetic[at].pairs.len() { pairs.push((code.cosmetic[at].pairs[pair].0.clone(), code.cosmetic[at].pairs[pair].1.clone())) }
         }
-        junior_push_feature(mut out, tag, mut pairs)
+        junior_push_feature(mut out, tag, code.labels, mut pairs)
     }
     for tag in junior_sorted(code.isolated_sets) {
         let pairs: Vec<(str, str)> = []
         for at in 0..code.letters.len() { if code.letters[at].0 != code.letters[at].1 { pairs.push((code.letters[at].0.clone(), code.letters[at].1.clone())) } }
-        junior_push_feature(mut out, tag, mut pairs)
+        junior_push_feature(mut out, tag, code.labels, mut pairs)
     }
     let shorts: Set<str> = Set.new()
     for rune in code.shorts { shorts.insert(rune.clone()) }

@@ -160,9 +160,9 @@ priv fn floor_whole(value: f64) -> i64 {
 }
 
 /// A name by its name ID.
-priv struct FaceName {
-    id: u64,
-    text: str,
+pub struct FaceName {
+    pub id: u64,
+    pub text: str,
 }
 
 /// The copyright notice with the year after its first `© `.
@@ -199,6 +199,26 @@ priv fn ReadFace.names(face: ReadFace, bold: bool) -> Vec<FaceName> {
 }
 
 priv fn push_name(mut out: Vec<FaceName>, id: u64, text: Option<str>) { if text is .Some(held) { out.push(FaceName { id, text: held.clone() }) } }
+
+/// The names the labels of the plan's stylistic sets have in the font, each under the name ID its feature refers to. A set refers to a label where the plan has one for it, and only there, and no two sets share an ID or take one that OpenType reserves.
+pub fn check_labels(mut ctx: ReadCtx, gsub: OtfLayout, plan: ReadPlan) -> Vec<FaceName> {
+    let out: Vec<FaceName> = []
+    for feature in gsub.features {
+        let planned: Option<str> = .None
+        for held in plan.labels { if held.0 == feature.tag { planned = .Some(held.1.clone()) } }
+        match (planned, feature.label) {
+            (.Some(text), .Some(id)) => {
+                let taken = id < 256
+                for name in out { taken = taken || name.id == id }
+                if taken { ctx.diverge("labels: ${feature.tag} refers to the name $id, which is reserved or another set's label") } else { out.push(FaceName { id, text }) }
+            },
+            (.Some(text), .None) => ctx.diverge("labels: ${feature.tag} refers to no name, where the plan labels it ${ams_kernel.debug_str(text)}"),
+            (.None, .Some(id)) => ctx.diverge("labels: ${feature.tag} refers to the name $id, where the plan gives it no label"),
+            _ => {},
+        }
+    }
+    out
+}
 
 /// The metadata fields that a build needs and the metadata leaves out.
 priv fn missing_fields(m: SourceMetadata) -> Vec<str> {
@@ -344,8 +364,8 @@ priv fn check_cff_frame(mut ctx: ReadCtx, style: str, font: ReadFont, face: Read
     if count > 0 { ctx.diverge("tables: $style's charstrings give $count glyph(s) another advance than hmtx, such as ${std.text.join(parted, ", ")}") }
 }
 
-/// Holds one font, Regular or Bold, to the intended tables. `max_context` is what [`longest_context`] counts, and `sequences` says whether the font has a variation sequence. Answers how many number fields and name records were compared.
-pub fn check_face(mut ctx: ReadCtx, style: str, font: ReadFont, tables: OtfTables, face: ReadFace, max_context: i64, sequences: bool) -> u64 fails { BuildError } {
+/// Holds one font, Regular or Bold, to the intended tables. `max_context` is what [`longest_context`] counts, `labels` holds the names of [`check_labels`], and `sequences` says whether the font has a variation sequence. Answers how many number fields and name records were compared.
+pub fn check_face(mut ctx: ReadCtx, style: str, font: ReadFont, tables: OtfTables, face: ReadFace, labels: [FaceName], max_context: i64, sequences: bool) -> u64 fails { BuildError } {
     let bold = style == "Bold"
     for tag in EVERY_FONT_TABLES { if !tables.holds(tag) { ctx.diverge("tables: $style holds no $tag table, which every font of the build does") } }
     let missing = missing_fields(face.metadata)
@@ -362,6 +382,7 @@ pub fn check_face(mut ctx: ReadCtx, style: str, font: ReadFont, tables: OtfTable
         }
     }
     let names = face.names(bold)
+    for label in labels { names.push(FaceName { id: label.id, text: label.text.clone() }) }
     compared += check_names(mut ctx, style, tables, names)
     if tables.gasp is .Some(gasp) {
         if gasp[0..] != FACE_GASP[0..] {

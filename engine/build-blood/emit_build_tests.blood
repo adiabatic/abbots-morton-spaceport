@@ -227,6 +227,21 @@ test "an emitted text asked for in the answer is the file's bytes, and no file i
     }
 }
 
+test "the feature of a stylistic set and the plan hold its label, and a label of a set the font lacks is left out" {
+    provide { std.sys.Host, ams_sweep.Posix } {
+        let letters = letters_emission()
+        let scratch = std.r#test.TempDir.with_prefix("ams-emission")?
+        defer scratch.close()?
+        let directory = scratch.path()
+        letters.write_tables(directory, [])?
+        let fields = edited_once(",\"emit\":${emit_field(EMISSION_MIDWORD, NO_EMIT_OUTPUTS, "[\"substitution\",\"plan\"]", "false")}", "\"labels\":{}", r#""labels":{"ss10":"Ten","ss08":"Eight","ss06":"Six","ss03":"Three"}"#)
+        let told = letters.run(directory, letters.request(directory, fields))?
+        let code = answer_at(told.answer, ["emission", "texts", "substitution"])
+        for held in [("ss03", "Three"), ("ss06", "Six"), ("ss10", "Ten")] { assert code.contains("{\"feature\":\"${held.0}\",\"statements\":[{\"label\":\"${held.1}\"},{\"use\":") }
+        assert !code.contains("Eight") && answer_at(told.answer, ["emission", "texts", "plan"]).ends_with(",\"labels\":{\"ss03\":\"Three\",\"ss06\":\"Six\",\"ss10\":\"Ten\"}}\n")
+    }
+}
+
 test "a request with no emission, or a null one, answers none, and an emission is timed between the facts and the total" {
     provide { std.sys.Host, ams_sweep.Posix } {
         let letters = letters_emission()

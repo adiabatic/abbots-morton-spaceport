@@ -169,23 +169,22 @@ def test_a_refusal_numbers_its_statement_in_the_whole_feature_code(tmp_path):
     )
 
 
-def test_mono_s_stylistic_sets_show_departure_mono_s_labels(tmp_path):
-    """Each label a feature refers to has a name for Windows, and no font has one for the Macintosh. No other font's features are labeled."""
+def test_the_stylistic_sets_show_their_labels(tmp_path):
+    """Each label a feature refers to has a name for Windows, and no font has one for the Macintosh. Mono's labels are Departure Mono's, and Junior's are its request's."""
     mono = Inputs(tmp_path / "mono", "mono", "gold mono, over the whole of Departure Mono")
     assert mono.at("departure.otf").read_bytes() == DEPARTURE.read_bytes()
     mono.compiled()
-    others = [
-        Inputs(tmp_path / name.replace(" ", "-"), case, name)
-        for case, name in (
-            ("fonts", "gold senior"),
-            ("fonts", "gold senior-kern"),
-            ("junior", "gold junior-features"),
-            ("junior", "gold junior-parts"),
-        )
-    ]
-    for other in others:
-        other.compiled()
-    for inputs in (mono, *others):
+    expected = [(mono, [("ss01", "Classic ampersand"), ("ss02", "Centered asterisk")])]
+    for case, name, labels in (
+        ("fonts", "gold senior", []),
+        ("fonts", "gold senior-kern", []),
+        ("junior", "gold junior-features", []),
+        ("junior", "gold junior-parts", [("ss06", "Another tea"), ("ss10", "No joins")]),
+    ):
+        inputs = Inputs(tmp_path / name.replace(" ", "-"), case, name)
+        inputs.compiled()
+        expected.append((inputs, labels))
+    for inputs, held in expected:
         for style in ("R.otf", "B.otf"):
             font: Any = TTFont(inputs.at(style))
             records = [
@@ -198,10 +197,7 @@ def test_mono_s_stylistic_sets_show_departure_mono_s_labels(tmp_path):
             }
             assert {record.platformID for record in font["name"].names} == {3}
             shown = [(tag, font["name"].getName(label, 3, 1).toUnicode()) for tag, label in sorted(labels)]
-            expected = (
-                [("ss01", "Classic ampersand"), ("ss02", "Centered asterisk")] if inputs is mono else []
-            )
-            assert shown == expected, (inputs.directory.name, style)
+            assert shown == held, (inputs.directory.name, style)
 
 
 def test_a_font_and_the_build_s_keys_tell_an_aliased_bitmap_from_one_written_out(

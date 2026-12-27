@@ -1,9 +1,9 @@
 [
   {
     "name": "full",
-    "font": "d0eb476b99ce9aae",
-    "bold": "5913d4e6853e9ee4",
-    "plan": "ba404f6322101b32",
+    "font": "fb0beedfe5878fb3",
+    "bold": "399e7d7592e85356",
+    "plan": "bbb1bb0369a2a511",
     "variation_sequences": [
       [
         65025,
@@ -76,9 +76,9 @@
   },
   {
     "name": "full-coverage-short",
-    "font": "d0eb476b99ce9aae",
+    "font": "fb0beedfe5878fb3",
     "bold": null,
-    "plan": "ba404f6322101b32",
+    "plan": "bbb1bb0369a2a511",
     "variation_sequences": [
       [
         65025,
@@ -116,9 +116,9 @@
   },
   {
     "name": "full-no-variation",
-    "font": "d0eb476b99ce9aae",
-    "bold": "5913d4e6853e9ee4",
-    "plan": "ba404f6322101b32",
+    "font": "fb0beedfe5878fb3",
+    "bold": "399e7d7592e85356",
+    "plan": "bbb1bb0369a2a511",
     "variation_sequences": [],
     "coverage": null,
     "intent": null,
@@ -134,9 +134,9 @@
   },
   {
     "name": "full-bold-is-regular",
-    "font": "d0eb476b99ce9aae",
-    "bold": "e43f7cc6821a7fc7",
-    "plan": "ba404f6322101b32",
+    "font": "fb0beedfe5878fb3",
+    "bold": "bc3be1b6e05dc40d",
+    "plan": "bbb1bb0369a2a511",
     "variation_sequences": [
       [
         65025,
@@ -164,9 +164,9 @@
   },
   {
     "name": "undispatched",
-    "font": "6a839e48b40f5111",
+    "font": "274fbfbd9aec3140",
     "bold": null,
-    "plan": "2852909e6fc8ccdc",
+    "plan": "1f8223bb39fd3c5b",
     "variation_sequences": [],
     "coverage": null,
     "intent": null,
@@ -187,7 +187,7 @@
           "format3": 0
         },
         "gsub_budget": {
-          "gsub_bytes": 998,
+          "gsub_bytes": 1006,
           "lookups": 12,
           "subtables": 15,
           "lookuplist_offset_headroom": 65419,
@@ -204,9 +204,9 @@
   },
   {
     "name": "full-intent",
-    "font": "d0eb476b99ce9aae",
-    "bold": "5913d4e6853e9ee4",
-    "plan": "ba404f6322101b32",
+    "font": "fb0beedfe5878fb3",
+    "bold": "399e7d7592e85356",
+    "plan": "bbb1bb0369a2a511",
     "variation_sequences": [
       [
         65025,
@@ -250,9 +250,9 @@
   },
   {
     "name": "undispatched-intent",
-    "font": "6a839e48b40f5111",
+    "font": "274fbfbd9aec3140",
     "bold": null,
-    "plan": "2852909e6fc8ccdc",
+    "plan": "1f8223bb39fd3c5b",
     "variation_sequences": [],
     "coverage": null,
     "intent": "112fa8bc30d0365b",
@@ -271,9 +271,9 @@
   },
   {
     "name": "undispatched-calt-unregistered",
-    "font": "b8a68de88bf03efd",
+    "font": "a0b4233453df9d51",
     "bold": null,
-    "plan": "2852909e6fc8ccdc",
+    "plan": "1f8223bb39fd3c5b",
     "variation_sequences": [],
     "coverage": null,
     "intent": null,
@@ -289,9 +289,9 @@
   },
   {
     "name": "undispatched-lookup-flag",
-    "font": "9421b0aa99bc5c01",
+    "font": "8842b30fb0729a25",
     "bold": null,
-    "plan": "2852909e6fc8ccdc",
+    "plan": "1f8223bb39fd3c5b",
     "variation_sequences": [],
     "coverage": null,
     "intent": null,
@@ -307,9 +307,9 @@
   },
   {
     "name": "undispatched-zwnj-advance",
-    "font": "d2d09d22c5d57004",
+    "font": "8d28209783230971",
     "bold": null,
-    "plan": "2852909e6fc8ccdc",
+    "plan": "1f8223bb39fd3c5b",
     "variation_sequences": [],
     "coverage": null,
     "intent": null,
@@ -325,9 +325,9 @@
   },
   {
     "name": "undispatched-inked-zwnj",
-    "font": "60b05e12d672da0e",
+    "font": "513cf3c83964ef78",
     "bold": null,
-    "plan": "2852909e6fc8ccdc",
+    "plan": "1f8223bb39fd3c5b",
     "variation_sequences": [],
     "coverage": null,
     "intent": null,
@@ -343,9 +343,9 @@
   },
   {
     "name": "undispatched-reordered-settle",
-    "font": "427c6c03182c6370",
+    "font": "b3463b9e06f578f2",
     "bold": null,
-    "plan": "2852909e6fc8ccdc",
+    "plan": "1f8223bb39fd3c5b",
     "variation_sequences": [],
     "coverage": null,
     "intent": null,
@@ -368,9 +368,9 @@
   },
   {
     "name": "undispatched-permuted-calt",
-    "font": "09a1eea0561e03e5",
+    "font": "fdfc1e004998b488",
     "bold": null,
-    "plan": "2852909e6fc8ccdc",
+    "plan": "1f8223bb39fd3c5b",
     "variation_sequences": [],
     "coverage": null,
     "intent": null,
@@ -386,9 +386,9 @@
   },
   {
     "name": "undispatched-ss10-dropped",
-    "font": "f6c3b250dc9d7e7d",
+    "font": "2c9605a572bf2d9f",
     "bold": null,
-    "plan": "2852909e6fc8ccdc",
+    "plan": "1f8223bb39fd3c5b",
     "variation_sequences": [],
     "coverage": null,
     "intent": null,
@@ -404,9 +404,9 @@
   },
   {
     "name": "undispatched-cursive-moved",
-    "font": "3111f1c63b60f20a",
+    "font": "ba9846d862774330",
     "bold": null,
-    "plan": "2852909e6fc8ccdc",
+    "plan": "1f8223bb39fd3c5b",
     "variation_sequences": [],
     "coverage": null,
     "intent": null,
@@ -422,9 +422,9 @@
   },
   {
     "name": "undispatched-cmap-copy",
-    "font": "ff4613e4b064804b",
+    "font": "8163b9491ca6868a",
     "bold": null,
-    "plan": "2852909e6fc8ccdc",
+    "plan": "1f8223bb39fd3c5b",
     "variation_sequences": [],
     "coverage": null,
     "intent": null,
@@ -440,9 +440,9 @@
   },
   {
     "name": "undispatched-glyph-swap",
-    "font": "b73e5e9d4241ab15",
+    "font": "905c1a1bbc6e2e38",
     "bold": null,
-    "plan": "2852909e6fc8ccdc",
+    "plan": "1f8223bb39fd3c5b",
     "variation_sequences": [],
     "coverage": null,
     "intent": null,
@@ -455,9 +455,9 @@
   },
   {
     "name": "undispatched-settle-on-a-ligature",
-    "font": "19fea6515a203f14",
+    "font": "9bd94247e4a864ba",
     "bold": null,
-    "plan": "2852909e6fc8ccdc",
+    "plan": "1f8223bb39fd3c5b",
     "variation_sequences": [],
     "coverage": null,
     "intent": null,
@@ -474,9 +474,9 @@
   },
   {
     "name": "undispatched-os2-version-1",
-    "font": "7549268837d462da",
+    "font": "126bfa9f7079329b",
     "bold": null,
-    "plan": "2852909e6fc8ccdc",
+    "plan": "1f8223bb39fd3c5b",
     "variation_sequences": [],
     "coverage": null,
     "intent": null,
@@ -486,9 +486,9 @@
   },
   {
     "name": "full-retargeted",
-    "font": "e43f7cc6821a7fc7",
+    "font": "bc3be1b6e05dc40d",
     "bold": null,
-    "plan": "ba404f6322101b32",
+    "plan": "bbb1bb0369a2a511",
     "variation_sequences": [
       [
         65025,
@@ -518,9 +518,9 @@
   },
   {
     "name": "full-two-single-subtables",
-    "font": "8fc1ce8ae86d7f3b",
+    "font": "132904bdeedd0094",
     "bold": null,
-    "plan": "ba404f6322101b32",
+    "plan": "bbb1bb0369a2a511",
     "variation_sequences": [
       [
         65025,
@@ -540,9 +540,9 @@
   },
   {
     "name": "full-two-ligature-subtables",
-    "font": "558efc866d6512fb",
+    "font": "1de96d1f82ed5cde",
     "bold": null,
-    "plan": "ba404f6322101b32",
+    "plan": "bbb1bb0369a2a511",
     "variation_sequences": [
       [
         65025,
@@ -562,9 +562,9 @@
   },
   {
     "name": "full-ligature-prefix-first",
-    "font": "2b50907a29161614",
+    "font": "47d2425e31a72921",
     "bold": null,
-    "plan": "ba404f6322101b32",
+    "plan": "bbb1bb0369a2a511",
     "variation_sequences": [
       [
         65025,
@@ -584,9 +584,9 @@
   },
   {
     "name": "full-guarded-formation-longer",
-    "font": "b345eeb5b848cbfd",
+    "font": "90d57347d646e65c",
     "bold": null,
-    "plan": "ba404f6322101b32",
+    "plan": "bbb1bb0369a2a511",
     "variation_sequences": [
       [
         65025,
@@ -620,9 +620,9 @@
   },
   {
     "name": "full-namer-guard-after-pea",
-    "font": "ac5579928b0d6b2f",
+    "font": "92213b55fb11d85f",
     "bold": null,
-    "plan": "ba404f6322101b32",
+    "plan": "bbb1bb0369a2a511",
     "variation_sequences": [
       [
         65025,
@@ -648,9 +648,9 @@
   },
   {
     "name": "full-kern-split",
-    "font": "c979aa9e3bb69b65",
+    "font": "47e8fbf4cfa64435",
     "bold": null,
-    "plan": "ba404f6322101b32",
+    "plan": "bbb1bb0369a2a511",
     "variation_sequences": [
       [
         65025,
@@ -670,9 +670,9 @@
   },
   {
     "name": "full-calt-split",
-    "font": "fa66476e3ff186c1",
+    "font": "6761b014a12a225e",
     "bold": null,
-    "plan": "ba404f6322101b32",
+    "plan": "bbb1bb0369a2a511",
     "variation_sequences": [
       [
         65025,
@@ -692,9 +692,9 @@
   },
   {
     "name": "full-default-uvs",
-    "font": "4799f2e247b2df15",
+    "font": "4aa47af24fcf1bc2",
     "bold": null,
-    "plan": "ba404f6322101b32",
+    "plan": "bbb1bb0369a2a511",
     "variation_sequences": [
       [
         65025,
@@ -714,9 +714,9 @@
   },
   {
     "name": "full-morx",
-    "font": "00aa47eb2feba2f6",
+    "font": "806157faf73d48be",
     "bold": null,
-    "plan": "ba404f6322101b32",
+    "plan": "bbb1bb0369a2a511",
     "variation_sequences": [
       [
         65025,
@@ -736,9 +736,9 @@
   },
   {
     "name": "full-mort",
-    "font": "abc5e49c4215c494",
+    "font": "6006b0804426d2c3",
     "bold": null,
-    "plan": "ba404f6322101b32",
+    "plan": "bbb1bb0369a2a511",
     "variation_sequences": [
       [
         65025,
@@ -758,9 +758,9 @@
   },
   {
     "name": "full-unknown-table",
-    "font": "251c5d4d9d54d300",
+    "font": "a1ba6a477eeb790d",
     "bold": null,
-    "plan": "ba404f6322101b32",
+    "plan": "bbb1bb0369a2a511",
     "variation_sequences": [
       [
         65025,
@@ -780,9 +780,9 @@
   },
   {
     "name": "full-intent-advance",
-    "font": "256e614905b8373e",
+    "font": "6a460e9db4d1b153",
     "bold": null,
-    "plan": "ba404f6322101b32",
+    "plan": "bbb1bb0369a2a511",
     "variation_sequences": [
       [
         65025,
@@ -813,9 +813,9 @@
   },
   {
     "name": "full-intent-cmap-swapped",
-    "font": "daf8772a8af7c91a",
+    "font": "92ede512f9e5c012",
     "bold": null,
-    "plan": "ba404f6322101b32",
+    "plan": "bbb1bb0369a2a511",
     "variation_sequences": [
       [
         65025,
@@ -847,9 +847,9 @@
   },
   {
     "name": "full-intent-cmap-bmp-added",
-    "font": "a5f4937373436fe5",
+    "font": "6f03e7de3a80c8b3",
     "bold": null,
-    "plan": "ba404f6322101b32",
+    "plan": "bbb1bb0369a2a511",
     "variation_sequences": [
       [
         65025,
@@ -880,9 +880,9 @@
   },
   {
     "name": "full-intent-cmap-bmp-dropped",
-    "font": "64a897ec42b2a575",
+    "font": "0062094b426ca2af",
     "bold": null,
-    "plan": "ba404f6322101b32",
+    "plan": "bbb1bb0369a2a511",
     "variation_sequences": [
       [
         65025,
@@ -913,9 +913,9 @@
   },
   {
     "name": "full-intent-cmap-bmp-remapped",
-    "font": "4d630fbb19c812e5",
+    "font": "666aaa0b297dc4b1",
     "bold": null,
-    "plan": "ba404f6322101b32",
+    "plan": "bbb1bb0369a2a511",
     "variation_sequences": [
       [
         65025,
@@ -946,9 +946,9 @@
   },
   {
     "name": "full-intent-cmap-format-4-alone",
-    "font": "d5e05887ee27de3c",
+    "font": "34870f239dbb2021",
     "bold": null,
-    "plan": "ba404f6322101b32",
+    "plan": "bbb1bb0369a2a511",
     "variation_sequences": [
       [
         65025,
@@ -968,9 +968,9 @@
   },
   {
     "name": "full-intent-cmap-full-added",
-    "font": "48d1e09f6682cbf4",
+    "font": "724dd1724a40b436",
     "bold": null,
-    "plan": "ba404f6322101b32",
+    "plan": "bbb1bb0369a2a511",
     "variation_sequences": [
       [
         65025,
@@ -1001,9 +1001,9 @@
   },
   {
     "name": "full-intent-cmap-full-dropped",
-    "font": "a252870eb3445949",
+    "font": "088ad89133f55013",
     "bold": null,
-    "plan": "ba404f6322101b32",
+    "plan": "bbb1bb0369a2a511",
     "variation_sequences": [
       [
         65025,
@@ -1034,9 +1034,9 @@
   },
   {
     "name": "full-intent-cmap-full-remapped",
-    "font": "a252f1f5a176f7ec",
+    "font": "fc70703259c8c788",
     "bold": null,
-    "plan": "ba404f6322101b32",
+    "plan": "bbb1bb0369a2a511",
     "variation_sequences": [
       [
         65025,
@@ -1067,9 +1067,9 @@
   },
   {
     "name": "undispatched-intent-cmap-bmp-added",
-    "font": "82b8c74d6f0b614a",
+    "font": "b14414e824433619",
     "bold": null,
-    "plan": "2852909e6fc8ccdc",
+    "plan": "1f8223bb39fd3c5b",
     "variation_sequences": [],
     "coverage": null,
     "intent": "112fa8bc30d0365b",
@@ -1090,9 +1090,9 @@
   },
   {
     "name": "full-intent-variation-retargeted",
-    "font": "3b360c36102068d1",
+    "font": "7de3c67b3fb37c15",
     "bold": null,
-    "plan": "ba404f6322101b32",
+    "plan": "bbb1bb0369a2a511",
     "variation_sequences": [
       [
         65025,
@@ -1123,9 +1123,9 @@
   },
   {
     "name": "full-intent-default-sequence",
-    "font": "e5ad3134b8db7c8a",
+    "font": "8dd78796687ef4d7",
     "bold": null,
-    "plan": "ba404f6322101b32",
+    "plan": "bbb1bb0369a2a511",
     "variation_sequences": [
       [
         65025,
@@ -1156,9 +1156,9 @@
   },
   {
     "name": "full-intent-gdef-rune-as-mark",
-    "font": "1c7fd18295c3bbfb",
+    "font": "83943712ab329ee2",
     "bold": null,
-    "plan": "ba404f6322101b32",
+    "plan": "bbb1bb0369a2a511",
     "variation_sequences": [
       [
         65025,
@@ -1189,9 +1189,9 @@
   },
   {
     "name": "full-intent-gdef-mark-unclassed",
-    "font": "31326973d70730b7",
+    "font": "602017c1c8b9ffcf",
     "bold": null,
-    "plan": "ba404f6322101b32",
+    "plan": "bbb1bb0369a2a511",
     "variation_sequences": [
       [
         65025,
@@ -1222,9 +1222,9 @@
   },
   {
     "name": "full-intent-gdef-base-as-mark",
-    "font": "b0a507da766f5355",
+    "font": "801b1f6f1d8eedaf",
     "bold": null,
-    "plan": "ba404f6322101b32",
+    "plan": "bbb1bb0369a2a511",
     "variation_sequences": [
       [
         65025,
@@ -1255,9 +1255,9 @@
   },
   {
     "name": "full-intent-gdef-mark-attachment",
-    "font": "da727ab74f452801",
+    "font": "da465ca472e0e961",
     "bold": null,
-    "plan": "ba404f6322101b32",
+    "plan": "bbb1bb0369a2a511",
     "variation_sequences": [
       [
         65025,
@@ -1288,9 +1288,9 @@
   },
   {
     "name": "full-intent-gdef-mark-set",
-    "font": "628e3f1961e3cdc1",
+    "font": "3be053abdf30499b",
     "bold": null,
-    "plan": "ba404f6322101b32",
+    "plan": "bbb1bb0369a2a511",
     "variation_sequences": [
       [
         65025,
@@ -1321,9 +1321,9 @@
   },
   {
     "name": "full-intent-gdef-dropped",
-    "font": "d71f29afcf040d61",
+    "font": "938077020923200f",
     "bold": null,
-    "plan": "ba404f6322101b32",
+    "plan": "bbb1bb0369a2a511",
     "variation_sequences": [
       [
         65025,
@@ -1354,9 +1354,9 @@
   },
   {
     "name": "full-intent-gdef-carets",
-    "font": "f49b40bc4e0938fa",
+    "font": "e0dec4ce197fbd3d",
     "bold": null,
-    "plan": "ba404f6322101b32",
+    "plan": "bbb1bb0369a2a511",
     "variation_sequences": [
       [
         65025,
@@ -1376,9 +1376,9 @@
   },
   {
     "name": "full-intent-long-metrics",
-    "font": "5b6e56ddb6f56ae6",
+    "font": "c03f170c67884b46",
     "bold": null,
-    "plan": "ba404f6322101b32",
+    "plan": "bbb1bb0369a2a511",
     "variation_sequences": [
       [
         65025,
@@ -1409,9 +1409,9 @@
   },
   {
     "name": "undispatched-plan-retargeted",
-    "font": "6a839e48b40f5111",
+    "font": "274fbfbd9aec3140",
     "bold": null,
-    "plan": "f1bcc92f3a3f3bac",
+    "plan": "0663ce95119e5ee0",
     "variation_sequences": [],
     "coverage": null,
     "intent": null,
@@ -1427,9 +1427,9 @@
   },
   {
     "name": "undispatched-plan-displaced",
-    "font": "6a839e48b40f5111",
+    "font": "274fbfbd9aec3140",
     "bold": null,
-    "plan": "0d0c19e76c595d17",
+    "plan": "8a98c330b90c3741",
     "variation_sequences": [],
     "coverage": null,
     "intent": null,
@@ -1445,9 +1445,9 @@
   },
   {
     "name": "undispatched-plan-unlisted-height",
-    "font": "6a839e48b40f5111",
+    "font": "274fbfbd9aec3140",
     "bold": null,
-    "plan": "021cae5da3b1ac02",
+    "plan": "20771e48449187af",
     "variation_sequences": [],
     "coverage": null,
     "intent": null,
@@ -1463,9 +1463,9 @@
   },
   {
     "name": "undispatched-plan-unknown-stage",
-    "font": "6a839e48b40f5111",
+    "font": "274fbfbd9aec3140",
     "bold": null,
-    "plan": "be68d3ac09fc6c95",
+    "plan": "f0913ba1a7ab52c7",
     "variation_sequences": [],
     "coverage": null,
     "intent": null,
@@ -1482,9 +1482,9 @@
   },
   {
     "name": "full-foreign-contextual",
-    "font": "4ae08e4795cb9c8c",
+    "font": "9135bc5fa17f7c1e",
     "bold": null,
-    "plan": "ba404f6322101b32",
+    "plan": "bbb1bb0369a2a511",
     "variation_sequences": [
       [
         65025,
@@ -1516,9 +1516,9 @@
   },
   {
     "name": "full-foreign-contextual-runes",
-    "font": "8b6fcd819138780d",
+    "font": "78d90d95a2369cf3",
     "bold": null,
-    "plan": "ba404f6322101b32",
+    "plan": "bbb1bb0369a2a511",
     "variation_sequences": [
       [
         65025,
@@ -1555,9 +1555,9 @@
   },
   {
     "name": "full-foreign-ligature-subtable-break",
-    "font": "7f237524fc7250aa",
+    "font": "eeb95e467368c4d7",
     "bold": null,
-    "plan": "ba404f6322101b32",
+    "plan": "bbb1bb0369a2a511",
     "variation_sequences": [
       [
         65025,
@@ -1589,9 +1589,9 @@
   },
   {
     "name": "full-foreign-ligature-extension-split",
-    "font": "e40db1420f1b202b",
+    "font": "264d83159f59bc13",
     "bold": null,
-    "plan": "ba404f6322101b32",
+    "plan": "bbb1bb0369a2a511",
     "variation_sequences": [
       [
         65025,
@@ -1623,9 +1623,9 @@
   },
   {
     "name": "full-foreign-ligature-prefix-across-subtables",
-    "font": "06a203abafc259c6",
+    "font": "de2c309df3478247",
     "bold": null,
-    "plan": "ba404f6322101b32",
+    "plan": "bbb1bb0369a2a511",
     "variation_sequences": [
       [
         65025,
@@ -1645,9 +1645,9 @@
   },
   {
     "name": "full-foreign-subtables-over-the-floor",
-    "font": "30275ffa13c7859e",
+    "font": "983c5270ae2bd3a3",
     "bold": null,
-    "plan": "ba404f6322101b32",
+    "plan": "bbb1bb0369a2a511",
     "variation_sequences": [
       [
         65025,
@@ -1669,11 +1669,11 @@
       "divergences": [],
       "checked": {
         "gsub_budget": {
-          "gsub_bytes": 195110,
+          "gsub_bytes": 195118,
           "lookups": 141,
           "subtables": 6062,
           "lookuplist_offset_headroom": 52153,
-          "subtable_offset_headroom": 16411,
+          "subtable_offset_headroom": 16403,
           "tightest_lookup_index": 103,
           "floor": 16384,
           "largest_group_rule_bytes": 1520,
@@ -1686,9 +1686,9 @@
   },
   {
     "name": "full-foreign-subtables-under-the-floor",
-    "font": "811d02125fe5dd99",
+    "font": "cd0007e8341de7a8",
     "bold": null,
-    "plan": "ba404f6322101b32",
+    "plan": "bbb1bb0369a2a511",
     "variation_sequences": [
       [
         65025,
@@ -1708,15 +1708,15 @@
     "expect": {
       "pass": false,
       "divergences": [
-        "gsub budget: subtable offset headroom 15,931 bytes in lookup 104, under the 16,384-byte floor"
+        "gsub budget: subtable offset headroom 15,923 bytes in lookup 104, under the 16,384-byte floor"
       ],
       "checked": {
         "gsub_budget": {
-          "gsub_bytes": 196224,
+          "gsub_bytes": 196232,
           "lookups": 142,
           "subtables": 6122,
           "lookuplist_offset_headroom": 52023,
-          "subtable_offset_headroom": 15931,
+          "subtable_offset_headroom": 15923,
           "tightest_lookup_index": 104,
           "floor": 16384,
           "largest_group_rule_bytes": 1520,
@@ -1729,9 +1729,9 @@
   },
   {
     "name": "full-foreign-contextual-gpos7",
-    "font": "96302b6369eb96cb",
+    "font": "6c897c746d1069d7",
     "bold": null,
-    "plan": "ba404f6322101b32",
+    "plan": "bbb1bb0369a2a511",
     "variation_sequences": [
       [
         65025,
@@ -1765,7 +1765,7 @@
     "name": "captured-a_clean_build_verifies",
     "font": "c193448dd084374d",
     "bold": null,
-    "plan": "01c77102469b3e87",
+    "plan": "541bc862371a87e8",
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
@@ -1833,7 +1833,7 @@
     "name": "captured-a_bucket_holding_its_rules_out_of_the_plans_order",
     "font": "f4827f7fb5b59ee5",
     "bold": null,
-    "plan": "01c77102469b3e87",
+    "plan": "541bc862371a87e8",
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
@@ -1853,7 +1853,7 @@
     "name": "captured-a_follower_the_plan_names_with_no_bucket",
     "font": "3aa3a3204d09d759",
     "bold": null,
-    "plan": "01c77102469b3e87",
+    "plan": "541bc862371a87e8",
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
@@ -1870,7 +1870,7 @@
     "name": "captured-an_outer_rule_that_is_not_a_dispatch-two-lookahead-slots",
     "font": "99e74b962363416c",
     "bold": null,
-    "plan": "01c77102469b3e87",
+    "plan": "541bc862371a87e8",
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
@@ -1887,7 +1887,7 @@
     "name": "captured-split_pieces_reassemble_only_into_the_rule_they_partition-overlapping-overlaps",
     "font": "14dfafc0a748c12f",
     "bold": null,
-    "plan": "01c77102469b3e87",
+    "plan": "541bc862371a87e8",
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
@@ -1904,7 +1904,7 @@
     "name": "captured-read_back_names_ten_glyphs_whose_dispatch_diverges_and_counts_the_rest",
     "font": "dd212920dcbe693e",
     "bold": null,
-    "plan": "01c77102469b3e87",
+    "plan": "541bc862371a87e8",
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
@@ -1938,7 +1938,7 @@
     "name": "captured-a_lookup_offset_headroom_under_the_floor",
     "font": "24569a4454238461",
     "bold": null,
-    "plan": "01c77102469b3e87",
+    "plan": "541bc862371a87e8",
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
@@ -1970,7 +1970,7 @@
     "name": "captured-a_packed_group_over_the_ceiling_in_a_nested_lookup",
     "font": "cdb7e0d985564789",
     "bold": null,
-    "plan": "01c77102469b3e87",
+    "plan": "541bc862371a87e8",
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
@@ -2002,7 +2002,7 @@
     "name": "captured-a_single_substitution_of_the_zwnj",
     "font": "fed9e86df404faa1",
     "bold": null,
-    "plan": "01c77102469b3e87",
+    "plan": "541bc862371a87e8",
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
@@ -2019,7 +2019,7 @@
     "name": "captured-a_format2_class_zero_lead_admitting_the_zwnj-the-outer-lookup",
     "font": "f9eb8e0d7fe0f21f",
     "bold": null,
-    "plan": "01c77102469b3e87",
+    "plan": "541bc862371a87e8",
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
@@ -2040,7 +2040,7 @@
     "name": "captured-a_copy_in_a_formation_sequence",
     "font": "013e8e8bb78103ef",
     "bold": null,
-    "plan": "01c77102469b3e87",
+    "plan": "541bc862371a87e8",
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
@@ -2057,7 +2057,7 @@
     "name": "captured-a_copy_with_a_cursive_anchor",
     "font": "979fcea9b9acf818",
     "bold": null,
-    "plan": "01c77102469b3e87",
+    "plan": "541bc862371a87e8",
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
@@ -2074,7 +2074,7 @@
     "name": "captured-a_rule_without_exactly_one_input_slot-no-input-slot-in-format-3-a-nested-lookup",
     "font": "2abe6bc1e02a50b2",
     "bold": null,
-    "plan": "01c77102469b3e87",
+    "plan": "541bc862371a87e8",
     "variation_sequences": [],
     "coverage": null,
     "refused": "a chained-context rule has no input glyph",
@@ -2085,7 +2085,7 @@
     "name": "captured-a_rule_without_exactly_one_input_slot-no-input-slot-in-format-3-the-outer-lookup",
     "font": "9e2960a0cacd974f",
     "bold": null,
-    "plan": "01c77102469b3e87",
+    "plan": "541bc862371a87e8",
     "variation_sequences": [],
     "coverage": null,
     "refused": "a chained-context rule has no input glyph",
@@ -2096,7 +2096,7 @@
     "name": "captured-a_corrupted_undispatched_lookup_is_reported-a-dropped-rule",
     "font": "685a5dcebe30e69d",
     "bold": null,
-    "plan": "6d6e2763288583f5",
+    "plan": "f45449bd563b9875",
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
@@ -2120,7 +2120,7 @@
     "name": "captured-a_corrupted_undispatched_lookup_is_reported-a-retargeted-outcome",
     "font": "f8cb5ea909ad06ad",
     "bold": null,
-    "plan": "6d6e2763288583f5",
+    "plan": "f45449bd563b9875",
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
@@ -2144,7 +2144,7 @@
     "name": "captured-a_lookup_that_holds_its_rules_itself_at_the_size_the_build_dispatches-the-minimum",
     "font": "cc6598a03edb9e66",
     "bold": null,
-    "plan": "6d6e2763288583f5",
+    "plan": "f45449bd563b9875",
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
@@ -2171,7 +2171,7 @@
     "name": "captured-a_second_input_slot_in_an_undispatched_lookup",
     "font": "57dd9e64b01c90e2",
     "bold": null,
-    "plan": "6d6e2763288583f5",
+    "plan": "f45449bd563b9875",
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
@@ -2192,7 +2192,7 @@
     "name": "captured-an_undispatched_lookup_with_rules_for_a_glyph_the_plan_does_not_settle",
     "font": "284c595c1c811f17",
     "bold": null,
-    "plan": "6d6e2763288583f5",
+    "plan": "f45449bd563b9875",
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
@@ -2217,7 +2217,7 @@
     "name": "captured-an_undispatched_lookup_without_the_rules_of_a_glyph",
     "font": "00971e781f67424e",
     "bold": null,
-    "plan": "6d6e2763288583f5",
+    "plan": "f45449bd563b9875",
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
@@ -2238,7 +2238,7 @@
     "name": "captured-pieces_of_a_rule_in_an_undispatched_lookup_reassemble",
     "font": "a2dbb3862e98932d",
     "bold": null,
-    "plan": "6d6e2763288583f5",
+    "plan": "f45449bd563b9875",
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
@@ -2263,7 +2263,7 @@
     "name": "captured-a_kerned_build_reads_back_clean_in_both_rule_shapes",
     "font": "092af6b98f841686",
     "bold": null,
-    "plan": "ab19cba60ed9cfd3",
+    "plan": "b35f0fc1cddb916d",
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
@@ -2289,7 +2289,7 @@
     "name": "captured-a_wrong_value_is_reported_for_both_rule_shapes",
     "font": "fe478b74dec3246f",
     "bold": null,
-    "plan": "ab19cba60ed9cfd3",
+    "plan": "b35f0fc1cddb916d",
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
@@ -2307,7 +2307,7 @@
     "name": "captured-read_back_expects_the_kern_feature_exactly_when_the_plan_has_a_rule",
     "font": "c193448dd084374d",
     "bold": null,
-    "plan": "ab19cba60ed9cfd3",
+    "plan": "b35f0fc1cddb916d",
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
@@ -2324,7 +2324,7 @@
     "name": "captured-read_back_expects_the_kern_feature_exactly_when_the_plan_has_a_rule-1",
     "font": "092af6b98f841686",
     "bold": null,
-    "plan": "01c77102469b3e87",
+    "plan": "541bc862371a87e8",
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
@@ -2341,7 +2341,7 @@
     "name": "captured-a_foreign_kern_between_two_rune_glyphs",
     "font": "7fa27b5bcc1a8628",
     "bold": null,
-    "plan": "d241d262fd8383d0",
+    "plan": "b602d40f72cd244e",
     "variation_sequences": [
       [
         65025,
@@ -2368,7 +2368,7 @@
     "name": "captured-a_foreign_lookup_that_substitutes_a_rune_glyph",
     "font": "8f3db435c2b24466",
     "bold": null,
-    "plan": "d241d262fd8383d0",
+    "plan": "b602d40f72cd244e",
     "variation_sequences": [
       [
         65025,
@@ -2395,7 +2395,7 @@
     "name": "captured-a_variation_sequence_the_cmap_does_not_carry",
     "font": "311fda98742addb6",
     "bold": null,
-    "plan": "d241d262fd8383d0",
+    "plan": "b602d40f72cd244e",
     "variation_sequences": [
       [
         65025,
@@ -2422,7 +2422,7 @@
     "name": "captured-a_variation_glyph_settlement_names",
     "font": "d21432863f1e48bd",
     "bold": null,
-    "plan": "a996bd3d69b8eaa1",
+    "plan": "ea0227fd0f936d53",
     "variation_sequences": [
       [
         65025,
@@ -2449,7 +2449,7 @@
     "name": "captured-a_dropped_midword_row_is_a_divergence",
     "font": "d21432863f1e48bd",
     "bold": null,
-    "plan": "cc7f113f35ec9e28",
+    "plan": "27d9f994b2e49321",
     "variation_sequences": [
       [
         65025,
@@ -2476,7 +2476,7 @@
     "name": "captured-read_back_refuses_a_copy_that_moves_the_letters_after_it",
     "font": "483a7111459636e8",
     "bold": null,
-    "plan": "842019fa7d911567",
+    "plan": "b02a8ec1b6e77f6f",
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
@@ -2493,7 +2493,7 @@
     "name": "captured-unregistering_settlement_from_calt",
     "font": "1d3fc3f87f952dda",
     "bold": null,
-    "plan": "01c77102469b3e87",
+    "plan": "541bc862371a87e8",
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
@@ -2510,7 +2510,7 @@
     "name": "captured-permuting_the_calt_stage_order",
     "font": "e775f8d41aeefd14",
     "bold": null,
-    "plan": "01c77102469b3e87",
+    "plan": "541bc862371a87e8",
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
@@ -2527,7 +2527,7 @@
     "name": "captured-a_nonzero_lookup_flag",
     "font": "e115c9a9067b69b1",
     "bold": null,
-    "plan": "01c77102469b3e87",
+    "plan": "541bc862371a87e8",
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
@@ -2544,7 +2544,7 @@
     "name": "captured-retargeting_a_settlement_outcome",
     "font": "c6aa5d7594dd1d6c",
     "bold": null,
-    "plan": "01c77102469b3e87",
+    "plan": "541bc862371a87e8",
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
@@ -2564,7 +2564,7 @@
     "name": "captured-dropping_a_guarded_formation_subtable",
     "font": "40635270e10e7add",
     "bold": null,
-    "plan": "01c77102469b3e87",
+    "plan": "541bc862371a87e8",
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
@@ -2581,7 +2581,7 @@
     "name": "captured-reordering_packed_settlement_rules",
     "font": "61824e8f11bbcaa7",
     "bold": null,
-    "plan": "01c77102469b3e87",
+    "plan": "541bc862371a87e8",
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
@@ -2604,7 +2604,7 @@
     "name": "captured-split_pieces_reassemble_only_into_the_rule_they_partition-consecutive-None",
     "font": "16afaedd615e26b1",
     "bold": null,
-    "plan": "01c77102469b3e87",
+    "plan": "541bc862371a87e8",
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
@@ -2625,7 +2625,7 @@
     "name": "captured-split_pieces_reassemble_only_into_the_rule_they_partition-partial-cover",
     "font": "a8e97355848d8531",
     "bold": null,
-    "plan": "01c77102469b3e87",
+    "plan": "541bc862371a87e8",
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
@@ -2642,7 +2642,7 @@
     "name": "captured-split_pieces_reassemble_only_into_the_rule_they_partition-out-of-order-cover",
     "font": "1bbed56bcb02500d",
     "bold": null,
-    "plan": "01c77102469b3e87",
+    "plan": "541bc862371a87e8",
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
@@ -2659,7 +2659,7 @@
     "name": "captured-the_outer_lookup_rewritten_one_rule_a_bucket_verifies",
     "font": "a0450be9de7f181b",
     "bold": null,
-    "plan": "01c77102469b3e87",
+    "plan": "541bc862371a87e8",
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
@@ -2680,7 +2680,7 @@
     "name": "captured-two_buckets_of_a_glyph_that_share_a_follower",
     "font": "5f134d630e281b7f",
     "bold": null,
-    "plan": "01c77102469b3e87",
+    "plan": "541bc862371a87e8",
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
@@ -2697,7 +2697,7 @@
     "name": "captured-a_bucket_missing_a_rule_its_followers_allow",
     "font": "0b4435375d4b9374",
     "bold": null,
-    "plan": "01c77102469b3e87",
+    "plan": "541bc862371a87e8",
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
@@ -2724,7 +2724,7 @@
     "name": "captured-a_follower_moved_to_a_bucket_whose_followers_allow_other_rules",
     "font": "a5e6576b5293db0e",
     "bold": null,
-    "plan": "01c77102469b3e87",
+    "plan": "541bc862371a87e8",
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
@@ -2741,7 +2741,7 @@
     "name": "captured-a_follower_no_plan_rule_names_in_a_bucket",
     "font": "950dda85e16a0b14",
     "bold": null,
-    "plan": "01c77102469b3e87",
+    "plan": "541bc862371a87e8",
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
@@ -2758,7 +2758,7 @@
     "name": "captured-the_bucket_that_holds_zwnj_after_another",
     "font": "25d204946d4cd712",
     "bold": null,
-    "plan": "01c77102469b3e87",
+    "plan": "541bc862371a87e8",
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
@@ -2775,7 +2775,7 @@
     "name": "captured-the_outer_rule_with_no_lookahead_before_another",
     "font": "891bf56c6304715a",
     "bold": null,
-    "plan": "01c77102469b3e87",
+    "plan": "541bc862371a87e8",
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
@@ -2792,7 +2792,7 @@
     "name": "captured-no_outer_rule_with_no_lookahead_where_the_plan_has_rules_with_none",
     "font": "9580e53c05f90ee1",
     "bold": null,
-    "plan": "01c77102469b3e87",
+    "plan": "541bc862371a87e8",
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
@@ -2809,7 +2809,7 @@
     "name": "captured-one_nested_lookup_named_by_two_outer_rules_of_a_glyph",
     "font": "fb1680c40af496ae",
     "bold": null,
-    "plan": "01c77102469b3e87",
+    "plan": "541bc862371a87e8",
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
@@ -2826,7 +2826,7 @@
     "name": "captured-an_outer_rule_that_is_not_a_dispatch-a-backtrack",
     "font": "f14fbf80c4a727fa",
     "bold": null,
-    "plan": "01c77102469b3e87",
+    "plan": "541bc862371a87e8",
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
@@ -2843,7 +2843,7 @@
     "name": "captured-an_outer_rule_that_is_not_a_dispatch-two-records",
     "font": "e39d8714ae447eeb",
     "bold": null,
-    "plan": "01c77102469b3e87",
+    "plan": "541bc862371a87e8",
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
@@ -2860,7 +2860,7 @@
     "name": "captured-an_outer_rule_that_is_not_a_dispatch-a-single-substitution",
     "font": "d20b97dd83dbd007",
     "bold": null,
-    "plan": "01c77102469b3e87",
+    "plan": "541bc862371a87e8",
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
@@ -2877,7 +2877,7 @@
     "name": "captured-a_nested_lookup_a_feature_registers-ss02",
     "font": "6a2aa3cbecd58064",
     "bold": null,
-    "plan": "01c77102469b3e87",
+    "plan": "541bc862371a87e8",
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
@@ -2894,7 +2894,7 @@
     "name": "captured-a_nested_lookup_a_feature_registers-ccmp",
     "font": "823863a9b95ec97a",
     "bold": null,
-    "plan": "01c77102469b3e87",
+    "plan": "541bc862371a87e8",
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
@@ -2911,7 +2911,7 @@
     "name": "captured-a_nested_lookup_another_lookups_rule_names",
     "font": "ed87da6d91fed998",
     "bold": null,
-    "plan": "01c77102469b3e87",
+    "plan": "541bc862371a87e8",
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
@@ -2928,7 +2928,7 @@
     "name": "captured-a_nested_lookup_holding_rules_for_a_glyph_its_outer_rules_do_not_name",
     "font": "b045d1953e60365b",
     "bold": null,
-    "plan": "01c77102469b3e87",
+    "plan": "541bc862371a87e8",
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
@@ -2945,7 +2945,7 @@
     "name": "captured-a_nested_lookup_no_outer_rule_names",
     "font": "2b798588077caa52",
     "bold": null,
-    "plan": "01c77102469b3e87",
+    "plan": "541bc862371a87e8",
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
@@ -2962,7 +2962,7 @@
     "name": "captured-a_nested_rule_retargeted_to_another_outcome",
     "font": "9d81ecfe2b36f306",
     "bold": null,
-    "plan": "01c77102469b3e87",
+    "plan": "541bc862371a87e8",
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
@@ -2982,7 +2982,7 @@
     "name": "captured-a_nested_rule_whose_input_is_widened_to_two_glyphs",
     "font": "900809c8725e8ce1",
     "bold": null,
-    "plan": "01c77102469b3e87",
+    "plan": "541bc862371a87e8",
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
@@ -2999,7 +2999,7 @@
     "name": "captured-a_nested_rule_that_does_not_carry_one_record_at_sequence_index_0-two-records",
     "font": "429b7222628abccf",
     "bold": null,
-    "plan": "01c77102469b3e87",
+    "plan": "541bc862371a87e8",
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
@@ -3018,7 +3018,7 @@
     "name": "captured-a_nested_rule_that_does_not_carry_one_record_at_sequence_index_0-no-record",
     "font": "f5d31be4ed6b302a",
     "bold": null,
-    "plan": "01c77102469b3e87",
+    "plan": "541bc862371a87e8",
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
@@ -3037,7 +3037,7 @@
     "name": "captured-a_nested_rule_that_does_not_carry_one_record_at_sequence_index_0-a-record-at-sequence-inde",
     "font": "d8403934fc9b2220",
     "bold": null,
-    "plan": "01c77102469b3e87",
+    "plan": "541bc862371a87e8",
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
@@ -3057,7 +3057,7 @@
     "name": "captured-a_nested_rule_whose_record_names_no_substitution_of_its_glyph-a-ligature-lookup",
     "font": "50e78210b58097bf",
     "bold": null,
-    "plan": "01c77102469b3e87",
+    "plan": "541bc862371a87e8",
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
@@ -3076,7 +3076,7 @@
     "name": "captured-a_nested_rule_whose_record_names_no_substitution_of_its_glyph-a-single-substitution-withou",
     "font": "951bfe4f82b8fb48",
     "bold": null,
-    "plan": "01c77102469b3e87",
+    "plan": "541bc862371a87e8",
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
@@ -3095,7 +3095,7 @@
     "name": "captured-a_nested_rule_whose_record_names_no_substitution_of_its_glyph-no-lookup-of-the-list",
     "font": "408501447ae227f2",
     "bold": null,
-    "plan": "01c77102469b3e87",
+    "plan": "541bc862371a87e8",
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
@@ -3114,7 +3114,7 @@
     "name": "captured-a_rule_without_exactly_one_input_slot-a-second-input-slot-in-format-3-the-outer-lookup",
     "font": "b8df0357d3fa9403",
     "bold": null,
-    "plan": "01c77102469b3e87",
+    "plan": "541bc862371a87e8",
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
@@ -3131,7 +3131,7 @@
     "name": "captured-a_rule_without_exactly_one_input_slot-a-second-input-slot-in-format-3-a-nested-lookup",
     "font": "8fd309a9a008b247",
     "bold": null,
-    "plan": "01c77102469b3e87",
+    "plan": "541bc862371a87e8",
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
@@ -3148,7 +3148,7 @@
     "name": "captured-a_rule_without_exactly_one_input_slot-a-second-input-slot-in-format-2-the-outer-lookup",
     "font": "09985ad7019df175",
     "bold": null,
-    "plan": "01c77102469b3e87",
+    "plan": "541bc862371a87e8",
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
@@ -3165,7 +3165,7 @@
     "name": "captured-a_rule_without_exactly_one_input_slot-a-second-input-slot-in-format-2-a-nested-lookup",
     "font": "e2d326899d0483db",
     "bold": null,
-    "plan": "01c77102469b3e87",
+    "plan": "541bc862371a87e8",
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
@@ -3182,7 +3182,7 @@
     "name": "captured-an_outer_rule_for_a_glyph_the_plan_does_not_settle",
     "font": "07b7d942e915e7e1",
     "bold": null,
-    "plan": "01c77102469b3e87",
+    "plan": "541bc862371a87e8",
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
@@ -3202,7 +3202,7 @@
     "name": "captured-a_bucket_of_followers_no_plan_rule_names",
     "font": "efb515747b046382",
     "bold": null,
-    "plan": "01c77102469b3e87",
+    "plan": "541bc862371a87e8",
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
@@ -3220,7 +3220,7 @@
     "name": "captured-a_glyph_the_plan_settles_with_no_outer_rule",
     "font": "e3672ad2852284da",
     "bold": null,
-    "plan": "01c77102469b3e87",
+    "plan": "541bc862371a87e8",
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
@@ -3246,7 +3246,7 @@
     "name": "captured-a_packed_group_over_the_ceiling_is_a_divergence",
     "font": "0488d88b879901cd",
     "bold": null,
-    "plan": "01c77102469b3e87",
+    "plan": "541bc862371a87e8",
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
@@ -3278,7 +3278,7 @@
     "name": "captured-a_settlement_input_class_admitting_space-the-outer-lookup",
     "font": "aeb6b6aaad05d35f",
     "bold": null,
-    "plan": "01c77102469b3e87",
+    "plan": "541bc862371a87e8",
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
@@ -3299,7 +3299,7 @@
     "name": "captured-a_settlement_input_class_admitting_space-a-nested-lookup",
     "font": "b9511a5a9f8ff6da",
     "bold": null,
-    "plan": "01c77102469b3e87",
+    "plan": "541bc862371a87e8",
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
@@ -3317,7 +3317,7 @@
     "name": "captured-a_format2_class_zero_lead_admitting_the_zwnj-a-nested-lookup",
     "font": "4ba033721848068e",
     "bold": null,
-    "plan": "01c77102469b3e87",
+    "plan": "541bc862371a87e8",
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
@@ -3335,7 +3335,7 @@
     "name": "captured-a_zwnj_with_an_advance",
     "font": "d3889cd0251e519a",
     "bold": null,
-    "plan": "01c77102469b3e87",
+    "plan": "541bc862371a87e8",
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
@@ -3352,7 +3352,7 @@
     "name": "captured-an_inked_zwnj",
     "font": "8176d8cba0c195c9",
     "bold": null,
-    "plan": "01c77102469b3e87",
+    "plan": "541bc862371a87e8",
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
@@ -3369,7 +3369,7 @@
     "name": "captured-dropping_the_ss10_feature",
     "font": "40651d6577e1cdb4",
     "bold": null,
-    "plan": "01c77102469b3e87",
+    "plan": "541bc862371a87e8",
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
@@ -3386,7 +3386,7 @@
     "name": "captured-a_letter_the_ss10_input_leaves_in_the_join_pipeline",
     "font": "3103dda64570a7ed",
     "bold": null,
-    "plan": "01c77102469b3e87",
+    "plan": "541bc862371a87e8",
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
@@ -3403,7 +3403,7 @@
     "name": "captured-a_copy_with_a_cmap_entry",
     "font": "4d3c4a88504a45f1",
     "bold": null,
-    "plan": "01c77102469b3e87",
+    "plan": "541bc862371a87e8",
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
@@ -3420,7 +3420,7 @@
     "name": "captured-a_copy_in_a_marker_line",
     "font": "ad5140d045e0aa69",
     "bold": null,
-    "plan": "01c77102469b3e87",
+    "plan": "541bc862371a87e8",
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
@@ -3437,7 +3437,7 @@
     "name": "captured-a_copy_in_the_zwnj_lock_class",
     "font": "9463e5272108d914",
     "bold": null,
-    "plan": "01c77102469b3e87",
+    "plan": "541bc862371a87e8",
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
@@ -3454,7 +3454,7 @@
     "name": "captured-moving_a_cursive_anchor",
     "font": "7ba69f8444ade4e1",
     "bold": null,
-    "plan": "01c77102469b3e87",
+    "plan": "541bc862371a87e8",
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
@@ -3471,7 +3471,7 @@
     "name": "captured-dropping_a_cursive_registration",
     "font": "aa5a51c6389bcb7c",
     "bold": null,
-    "plan": "01c77102469b3e87",
+    "plan": "541bc862371a87e8",
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
@@ -3488,7 +3488,7 @@
     "name": "captured-a_lookup_that_holds_its_rules_itself_at_the_size_the_build_dispatches-one-subtable-under-t",
     "font": "58806260fdf8eddd",
     "bold": null,
-    "plan": "6d6e2763288583f5",
+    "plan": "f45449bd563b9875",
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
@@ -3512,7 +3512,7 @@
     "name": "captured-a_foreign_lookup_after_the_plans_lookups",
     "font": "35f509cce3108351",
     "bold": null,
-    "plan": "d241d262fd8383d0",
+    "plan": "b602d40f72cd244e",
     "variation_sequences": [
       [
         65025,
@@ -3539,7 +3539,7 @@
     "name": "captured-a_bold_whose_layout_is_not_regulars",
     "font": "d21432863f1e48bd",
     "bold": "356532eb744c6db2",
-    "plan": "d241d262fd8383d0",
+    "plan": "b602d40f72cd244e",
     "variation_sequences": [
       [
         65025,
@@ -3566,7 +3566,7 @@
     "name": "captured-read_back_passes_and_checks_the_lookup",
     "font": "de8fa4a587abc05a",
     "bold": null,
-    "plan": "842019fa7d911567",
+    "plan": "b02a8ec1b6e77f6f",
     "variation_sequences": [],
     "coverage": null,
     "refused": null,
@@ -3584,7 +3584,7 @@
     "name": "captured-read_back_refuses_a_plan_whose_lookup_the_font_does_not_hold",
     "font": "de8fa4a587abc05a",
     "bold": null,
-    "plan": "c365e5600b72eaf3",
+    "plan": "6fef8eccae6ef75b",
     "variation_sequences": [],
     "coverage": null,
     "refused": null,

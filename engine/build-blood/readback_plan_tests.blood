@@ -3,7 +3,7 @@ namespace ams_build
 
 /// A plan of a formation of two glyphs, a settlement rule before a class, a cursive entry and a kern rule, with one part of its text replaced.
 priv fn read_plan_text(from: str, to: str) -> str {
-    let text = "{\"format\":\"ams-emit-plan/1\",\"classes\":[[\"b\"]],\"gsub\":{\"rule_count\":1,\"marker_glyphs\":{},\"locked_glyphs\":{\"a.noentry\":\"a\"},\"named_glyphs\":[\"a\"],\"ss10_input\":{},\"formation_guarded_rows\":[],\"formation_plain\":[[[\"a\",\"b\"],\"a_b\"]],\"marker_lines\":{\"ss02\":{\"a\":\"a.ss02\"}},\"settle_rules\":[[\"a\",null,[0],\"a.x\",[[\"default\",3]]]],\"namer_dot_stage\":null,\"namer_midword\":[],\"calt_stages\":[\"qs_settle\"],\"cosmetic_lines\":{}},\"cursive\":[[0,[[\"a\",[1,2],null]]]],\"kern\":[[\"@l\",[\"a\"],\"@f\",[\"b\"],-50]]}"
+    let text = "{\"format\":\"ams-emit-plan/1\",\"classes\":[[\"b\"]],\"gsub\":{\"rule_count\":1,\"marker_glyphs\":{},\"locked_glyphs\":{\"a.noentry\":\"a\"},\"named_glyphs\":[\"a\"],\"ss10_input\":{},\"formation_guarded_rows\":[],\"formation_plain\":[[[\"a\",\"b\"],\"a_b\"]],\"marker_lines\":{\"ss02\":{\"a\":\"a.ss02\"}},\"settle_rules\":[[\"a\",null,[0],\"a.x\",[[\"default\",3]]]],\"namer_dot_stage\":null,\"namer_midword\":[],\"calt_stages\":[\"qs_settle\"],\"cosmetic_lines\":{}},\"cursive\":[[0,[[\"a\",[1,2],null]]]],\"kern\":[[\"@l\",[\"a\"],\"@f\",[\"b\"],-50]],\"labels\":{\"ss02\":\"Two\"}}"
     assert text.contains(from)
     text.replace(from, to)
 }
@@ -25,6 +25,7 @@ test "a plan reads with its glyphs in their places and its classes as sets" {
     let held = plan.cursive[0].registrations[0]
     assert plan.cursive[0].y == 0 && held.glyph == 0 && held.entry == PlanAnchor { held: true, x: 1, y: 2 } && !held.exit.held
     assert plan.kern_values() == [-50] && plan.kern_relation().get(glyph_pair(0, 1)) == .Some(-50) && plan.kern_relation().get(glyph_pair(1, 0)) == .None
+    assert plan.labels == [("ss02", "Two")]
     assert plan.rule_count == 1 && plan.plain.len() == 1 && glyphs.name(plan.plain[0].ligature) == "a_b"
 }
 

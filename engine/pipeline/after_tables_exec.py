@@ -27,7 +27,7 @@ from engine.pipeline import (
     readback,
     readback_exec,
 )
-from engine.pipeline.model import CellId, GlyphRecord, ResolvedSpec
+from engine.pipeline.model import CellId, GlyphRecord, ResolvedSpec, feature_labels
 from engine.tools import console
 from engine.tools.peak_rss import ReapedPeaks
 
@@ -158,6 +158,7 @@ def request_document(
         emit={
             # Null, so the run takes the namer dot's mid-word glyphs from the compile's glyph files.
             "midword": None,
+            "labels": feature_labels(spec),
             "outputs": outputs,
             "answered": ["emitted_order", "plan"] if ship else ["plan"],
             "context": ship,

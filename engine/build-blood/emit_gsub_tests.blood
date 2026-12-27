@@ -303,7 +303,7 @@ priv fn hand_emitted(mut labels: Labels, table: Shipping, midword: [str], copied
     let index = gsub_index(TEA_OY)
     let pool = glyph_pool(index)
     let minted = hand_minted(mut pool, copied)
-    emit_gsub(index, pool, mut labels, table, minted, midword, tea_markers(index))?
+    emit_gsub(index, pool, mut labels, table, minted, midword, tea_markers(index), [])?
 }
 
 /// What the emission of the hand-made table with one more rule is refused with.
@@ -434,7 +434,7 @@ test "the hand-made table over the mini spec emits its golden, and its behavior 
         push_rule(mut labels, mut shipping.rules, "qsIt", ["", "qsMay", "", "", ""], "qsIt.sole.ex-y0", false)
         push_rule(mut labels, mut shipping.rules, "qsMay", ["qsIt.sole.ex-y0", "", "", "", ""], "qsMay.loop.en-y0.ex-y5", true)
         push_rule(mut labels, mut shipping.rules, "qsTea.ss03", ["qsMay.loop.en-y0.ex-y5", "", "", "", ""], "qsTea.half.ex-y5", false)
-        let emitted = emit_gsub(index, pool, mut labels, shipping, minted, [], Markers.new(index))?
+        let emitted = emit_gsub(index, pool, mut labels, shipping, minted, [], Markers.new(index), [])?
         let settled = lookup_rules(emitted.plan.code, "qs_settle")
         let breaks: u64 = 0
         for statement in settled { if statement is .Subtable { breaks += 1 } }
@@ -491,7 +491,7 @@ test "the cosmetic lookups are in the order of their sets, each one's pairs sort
     minted.cosmetic.substitutions = [(pool.intern("ss08"), [pair, earlier]), (pool.intern("ss07"), []), (pool.intern("ss06"), [pair])]
     let labels = Labels.new()
     let table = hand_table(mut labels)
-    let emitted = emit_gsub(index, pool, mut labels, table, minted, [], tea_markers(index))?
+    let emitted = emit_gsub(index, pool, mut labels, table, minted, [], tea_markers(index), [])?
     let code = emitted.plan.code.clone()
     let sets: Vec<str> = []
     for set in emitted.plan.cosmetic { sets.push(set.0.clone()) }
@@ -504,7 +504,7 @@ test "the cosmetic lookups are in the order of their sets, each one's pairs sort
 
 /// What the emission of a table is refused with.
 priv fn emission_refused(index: ams_kernel.Index, pool: ams_kernel.Interner, mut labels: Labels, table: Shipping, minted: Minted) -> str {
-    let _ = emit_gsub(index, pool, mut labels, table, minted, [], tea_markers(index)) catch {
+    let _ = emit_gsub(index, pool, mut labels, table, minted, [], tea_markers(index), []) catch {
         EmitRefusal { message } => { return message.clone() },
         BuildError { message } => { return message.clone() },
     }
@@ -620,6 +620,6 @@ test "the isolated copies' lookup lists its pairs by name" {
     for rune in ["qsTea", "qsOy", "qsIt"] { minted.raw.ss10_copies.push((pool.intern(rune), pool.intern("$rune.ss10"))) }
     let labels = Labels.new()
     let table = hand_table(mut labels)
-    let emitted = emit_gsub(index, pool, mut labels, table, minted, [], tea_markers(index))?
+    let emitted = emit_gsub(index, pool, mut labels, table, minted, [], tea_markers(index), [])?
     assert lookup_rules(emitted.plan.code, "qs_ss10_isolated_input") == fea_pairs([("qsIt", "qsIt.ss10"), ("qsOy", "qsOy.ss10"), ("qsTea", "qsTea.ss10")])
 }

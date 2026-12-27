@@ -113,3 +113,26 @@ test "a font of more glyphs than a layout table can name is refused" {
     assert said == "the font has 65537 glyphs, and a layout table names 65,536 at most"
     let _ = fea_compile(names[..0x10000], [], false)?
 }
+
+test "a stylistic set's label is a name of the font's own, and the set's feature refers to it" {
+    let code = parse_fea_code(r#"[{"feature":"ss10","statements":[{"label":"Ten"},{"sub":["a"],"by":"b"}]},{"feature":"ss03","statements":[{"label":"Three"},{"sub":["b"],"by":"c"}]},{"feature":"ss04","statements":[{"sub":["c"],"by":"d"}]},{"feature":"ss05","statements":[{"label":"Five"}]}]"#, "the test code")?
+    let tables = fea_tables(fea_compile(["a", "b", "c", "d"], code, false)?)
+    let told: Vec<str> = []
+    for name in tables.names { told.push("${name.id} ${name.text}") }
+    assert told == ["256 Three", "257 Ten"]
+    let .Some(gsub) = tables.gsub else { assert false }
+    let params: Vec<str> = []
+    for feature in gsub.features { params.push(if feature.params is .StylisticSet { name } { "$name" } else { "none" }) }
+    assert params == ["256", "none", "257"]
+}
+
+test "a label outside a stylistic set, or a second one, is refused" {
+    for (code, said) in [
+        (r#"[{"label":"One"}]"#, "statement 1: the label \"One\" stands outside a feature's own statements"),
+        (r#"[{"feature":"ss01","statements":[{"lookup":"L","statements":[{"label":"One"}]}]}]"#, "stands outside a feature's own statements"),
+        (r#"[{"feature":"liga","statements":[{"label":"One"}]}]"#, "names a feature that is no stylistic set"),
+        (r#"[{"feature":"ss21","statements":[{"label":"One"}]}]"#, "names a feature that is no stylistic set"),
+        (r#"[{"feature":"ss00","statements":[{"label":"One"}]}]"#, "names a feature that is no stylistic set"),
+        (r#"[{"feature":"ss20","statements":[{"label":"One"},{"label":"Two"}]}]"#, "the label \"Two\" names a feature that has one"),
+    ] { assert fea_said(code, false).contains(said) }
+}

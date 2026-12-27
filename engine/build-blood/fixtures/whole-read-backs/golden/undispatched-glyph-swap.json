@@ -3,7 +3,7 @@
   "font": "target/test-scratch/readback/undispatched-glyph-swap/font.otf",
   "checked": {
     "gsub_budget": {
-      "gsub_bytes": 994,
+      "gsub_bytes": 1002,
       "lookups": 12,
       "subtables": 15,
       "lookuplist_offset_headroom": 65419,

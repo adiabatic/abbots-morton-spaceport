@@ -3,11 +3,11 @@
   "font": "target/test-scratch/readback/full-foreign-subtables-under-the-floor/font.otf",
   "checked": {
     "gsub_budget": {
-      "gsub_bytes": 196224,
+      "gsub_bytes": 196232,
       "lookups": 142,
       "subtables": 6122,
       "lookuplist_offset_headroom": 52023,
-      "subtable_offset_headroom": 15931,
+      "subtable_offset_headroom": 15923,
       "tightest_lookup_index": 104,
       "floor": 16384,
       "largest_group_rule_bytes": 1520,
@@ -81,7 +81,7 @@
     }
   },
   "divergences": [
-    "gsub budget: subtable offset headroom 15,931 bytes in lookup 104, under the 16,384-byte floor"
+    "gsub budget: subtable offset headroom 15,923 bytes in lookup 104, under the 16,384-byte floor"
   ],
   "divergence_count": 1
 }

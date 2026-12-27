@@ -159,19 +159,25 @@ def _load_document(arguments: Sequence[str]) -> dict[str, Any]:
 
 
 def resolved_spec(dump: Any, kern: Any, extras: Any) -> ResolvedSpec:
-    """Return the whole `ResolvedSpec` from the three documents `ams-spec load` writes, each parsed from its JSON: the dump (`kernel_io.spec_of`'s form, with its format marker), the kern payload (`kernel_io.kern_payload`'s) and the extras (`{"cosmetic": {rune: [CosmeticRecord, ...]}, "variation_sequences": [[selector, VariationSelector], ...], "kern_glyphs": [...]}`), every record through the dump's codec. Raises ValueError for a document that is not one of these or names other runes than the dump."""
+    """Return the whole `ResolvedSpec` from the three documents `ams-spec load` writes, each parsed from its JSON: the dump (`kernel_io.spec_of`'s form, with its format marker), the kern payload (`kernel_io.kern_payload`'s) and the extras (`{"cosmetic": {rune: [CosmeticRecord, ...]}, "variation_sequences": [[selector, VariationSelector], ...], "kern_glyphs": [...], "labels": {set: label}}`), every record through the dump's codec. Raises ValueError for a document that is not one of these or names other runes than the dump."""
     if not isinstance(dump, dict) or dump.get("format") != kernel_io.SPEC_FORMAT:
         raise ValueError(f"not an {kernel_io.SPEC_FORMAT} dump")
     spec = kernel_io._decode(ResolvedSpec, {key: item for key, item in dump.items() if key != "format"})
     if not isinstance(kern, dict) or set(kern) != {"narrowed", "runes", "kern_glyphs", "kern_groups"}:
         raise ValueError("a kern payload carries exactly narrowed, runes, kern_glyphs and kern_groups")
-    if not isinstance(extras, dict) or set(extras) != {"cosmetic", "variation_sequences", "kern_glyphs"}:
-        raise ValueError("the extras carry exactly cosmetic, variation_sequences and kern_glyphs")
+    if not isinstance(extras, dict) or set(extras) != {
+        "cosmetic",
+        "variation_sequences",
+        "kern_glyphs",
+        "labels",
+    }:
+        raise ValueError("the extras carry exactly cosmetic, variation_sequences, kern_glyphs and labels")
     blocks = kernel_io._decode(Mapping[str, KernBlock], kern["runes"])
     cosmetic = kernel_io._decode(Mapping[str, tuple[CosmeticRecord, ...]], extras["cosmetic"])
     if list(blocks) != list(spec.runes) or list(cosmetic) != list(spec.runes):
         raise ValueError("the kern payload and the extras name other runes than the dump")
     pairs = kernel_io._decode(tuple[tuple[int, VariationSelector], ...], extras["variation_sequences"])
+    labels = kernel_io._decode(Mapping[str, str], extras["labels"])
     return ResolvedSpec(
         runes={
             name: replace(rune, cosmetic=cosmetic[name], kern=blocks[name])
@@ -179,6 +185,9 @@ def resolved_spec(dump: Any, kern: Any, extras: Any) -> ResolvedSpec:
         },
         registry=replace(
             spec.registry,
+            features={
+                tag: replace(info, label=labels.get(tag)) for tag, info in spec.registry.features.items()
+            },
             variation_sequences=dict(pairs),
             kern_glyphs=kernel_io._decode(tuple[str, ...], extras["kern_glyphs"]),
         ),

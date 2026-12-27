@@ -4,7 +4,7 @@ namespace ams_build
 priv const NO_EMIT_OUTPUTS: str = "{\"substitution\":null,\"cursive\":null,\"kern\":null,\"behavior_classes\":null,\"emitted_order\":null,\"plan\":null}"
 
 /// An `emit` of these fields.
-priv fn emit_field(midword: str, outputs: str, answered: str, context: str) -> str { "{\"midword\":$midword,\"outputs\":$outputs,\"answered\":$answered,\"context\":$context}" }
+priv fn emit_field(midword: str, outputs: str, answered: str, context: str) -> str { "{\"midword\":$midword,\"labels\":{},\"outputs\":$outputs,\"answered\":$answered,\"context\":$context}" }
 
 /// Reads an `emit` beside an output `k` of the chain's.
 priv fn read_emit(text: str) -> Option<EmitRequest> fails { BuildError } {
@@ -17,7 +17,9 @@ test "an emission's request is read whole" {
     let .Some(asked) = read_emit(emit_field("[\"a\",\"zero\"]", NO_EMIT_OUTPUTS.replace("\"substitution\":null", "\"substitution\":\"s.json\""), "[\"cursive\",\"plan\"]", "true"))? else { assert false }
     assert asked.midword == .Some(["a", "zero"]) && asked.outputs[0] == .Some("s.json") && asked.outputs[5].is_none() && asked.answered == ["cursive", "plan"] && asked.context
     let .Some(derived) = read_emit(emit_field("null", NO_EMIT_OUTPUTS, "[]", "false"))? else { assert false }
-    assert derived.midword.is_none() && !derived.context
+    assert derived.midword.is_none() && derived.labels.is_empty() && !derived.context
+    let .Some(labeled) = read_emit(emit_field("null", NO_EMIT_OUTPUTS, "[]", "false").replace("\"labels\":{}", "\"labels\":{\"ss10\":\"Ten\",\"ss03\":\"Three\"}"))? else { assert false }
+    assert labeled.labels == [("ss03", "Three"), ("ss10", "Ten")]
 }
 
 test "an emission's request with a field of another shape is refused" {
@@ -27,6 +29,7 @@ test "an emission's request with a field of another shape is refused" {
         (emit_field("[]", "{\"substitution\":null}", "[]", "false"), "emit.outputs holds the fields"), (emit_field("[]", NO_EMIT_OUTPUTS, "[\"plan\",\"kern\"]", "false"), "emit.answered[1] is \"kern\", where emit.answered lists"),
         (emit_field("[]", NO_EMIT_OUTPUTS, "[\"fonts\"]", "false"), "emit.answered[0] is \"fonts\""), (emit_field("[]", NO_EMIT_OUTPUTS, "[]", "1"), "emit.context is a number, not a boolean"),
         (emit_field("[]", NO_EMIT_OUTPUTS.replace("\"plan\":null", "\"plan\":\"p.json\""), "[\"plan\"]", "false"), "asks for plan in the answer, and emit.outputs.plan names a path for it"),
+        (emit_field("[]", NO_EMIT_OUTPUTS, "[]", "false").replace("\"labels\":{}", "\"labels\":{\"ss03\":3}"), "emit.labels[\"ss03\"] is a number"),
         (emit_field("[]", NO_EMIT_OUTPUTS, "[]", "false").replace("\"context\"", "\"ships\":\"every-set\",\"context\""), "emit holds the fields"),
     ]
     for case in cases {
@@ -56,7 +59,7 @@ test "a class of the plan lists each label once in name order, and two rows that
     let labels = Labels.new()
     let table = short_table(mut labels, [("qsIt", "", "qsTea qsOy qsTea", "qsIt.sole.ex-y0"), ("qsOy", "", "qsOy qsTea", "qsOy.sole")])
     let emitted = hand_emitted(mut labels, table, [], false)?
-    let text = plan_text(pool, labels, emitted, [], [])
+    let text = plan_text(pool, labels, emitted, [], [], [])
     assert text.starts_with("{\"format\":\"ams-emit-plan/1\",\"classes\":[[\"qsOy\",\"qsTea\"]],\"gsub\":")
     assert text.contains("\"settle_rules\":[[\"qsIt\",null,[0],\"qsIt.sole.ex-y0\",[[\"every-set\",0]]],[\"qsOy\",null,[0],\"qsOy.sole\",[[\"every-set\",1]]]]")
 }

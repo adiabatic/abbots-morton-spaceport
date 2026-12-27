@@ -171,7 +171,11 @@ pub fn verify(subject: Subject, intent: Option<ReadIntent>, details: Option<Inte
 priv fn verify_fonts(mut ctx: ReadCtx, subject: Subject, font: ReadFont, plan: ReadPlan, variations: [ReadVariation], intent: Option<PlacedIntent>, details: Option<IntentDetails>, bold: Option<ReadFont>) -> Verdict fails { BuildError } {
     let checked = ReadChecked { names: [], values: [] }
     let figures = SettleFigures.new()
-    if font.has_gsub { figures = verify_gsub(mut ctx, font, plan, mut checked)? } else { ctx.diverge("feature list: the font carries no GSUB table") }
+    let labels: Vec<FaceName> = []
+    if font.has_gsub {
+        figures = verify_gsub(mut ctx, font, plan, mut checked)?
+        labels = check_labels(mut ctx, font.gsub, plan)
+    } else { ctx.diverge("feature list: the font carries no GSUB table") }
     if font.has_gpos {
         let gpos = font.gpos
         check_script_list(mut ctx, gpos, "GPOS")
@@ -193,7 +197,7 @@ priv fn verify_fonts(mut ctx: ReadCtx, subject: Subject, font: ReadFont, plan: R
         if details is .Some(held) {
             let sequences = false
             for variation in variations { sequences = sequences || !variation.bases.is_empty() }
-            check_details(mut ctx, font, bold, plan, held, sequences, mut checked)?
+            check_details(mut ctx, font, bold, plan, held, labels, sequences, mut checked)?
         }
         checked.count("intent_divergences", ctx.divergences.len() - before)
         intent_diverged = ctx.divergences.len() > before

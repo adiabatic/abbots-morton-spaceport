@@ -3,7 +3,7 @@
   "font": "target/test-scratch/readback/full-foreign-contextual-gpos7/font.otf",
   "checked": {
     "gsub_budget": {
-      "gsub_bytes": 20418,
+      "gsub_bytes": 20426,
       "lookups": 44,
       "subtables": 124,
       "lookuplist_offset_headroom": 64961,

@@ -3,6 +3,7 @@
 // **The request**, the `emit` of a glyph chain's request, is null for no emission, or an object of these fields:
 //
 // - `midword`: the glyphs after which a `·` is a mid-word middot and keeps its height, or null for those the glyph files of the request's `compile` give ([`midword_glyphs`]).
+// - `labels`: `{set: label}`, the name each stylistic set shows in the font menus of apps. A set without one has none, and a label of a set the font does not register is left out of it.
 // - `outputs`: `{"substitution", "cursive", "kern", "behavior_classes", "emitted_order", "plan"}`, each the path that text is written at, or null. No two outputs of the whole request are one path.
 // - `answered`: the texts the answer carries, a list of those names in that order, none of them one that `outputs` names a path for.
 // - `context`: whether the answer carries the table's label context.
@@ -13,12 +14,13 @@
 //
 // An emission that refuses its input names the Python exception it stands for: `KernPlanError` for the kern rules, which are planned first, and `EmitError` for the rest.
 //
-// **The plan** is one line of JSON, `{"format", "classes", "gsub", "cursive", "kern"}`. It and its `gsub` have their fields in the order given here, a mapping keyed by glyph or by stylistic set is in key order, and every set of glyphs is a sorted list.
+// **The plan** is one line of JSON, `{"format", "classes", "gsub", "cursive", "kern", "labels"}`. It and its `gsub` have their fields in the order given here, a mapping keyed by glyph or by stylistic set is in key order, and every set of glyphs is a sorted list.
 //
 // - `classes`: each set of glyphs that a slot of a settlement row names, in the order the rows first name them. A row names a class by its place here.
 // - `gsub`: `rule_count`, the settlement rows; `marker_glyphs`, `{marker copy: rune}`; `locked_glyphs`, `{lock output: lock input}`; `named_glyphs`, a set; `ss10_input`, `{cmap glyph: ss10 copy}`; `formation_guarded_rows`, `[[sequence], [lookahead set, …], ligature or null]` in the order they ship; `formation_plain`, `[[components], ligature]` in that order; `marker_lines`, `{set: {glyph: marker copy}}`; `settle_rules`, the rows in the order they ship, each `[input, backtrack class or null, [lookahead class, …], outcome, [[configuration, rule index], …]]`, its lookahead nearest first and its last list the table rules it folds, each named `every-set`; `namer_dot_stage`, `[dot, lowered dot, followers]` or null; `namer_midword`, a set; `calt_stages`, the names of the lookups of `calt` in order; and `cosmetic_lines`, `{set: {glyph: copy}}`.
 // - `cursive`: `[[y, [[glyph, entry, exit], …]], …]`, the heights ascending, `y` in pixels and each anchor `[x, y]` in font units or null.
 // - `kern`: `[[lead class, [glyph, …], follow class, [glyph, …], value], …]` in the order of the kern lookup's rules, the value in font units.
+// - `labels`: `{set: label}`, for each stylistic set the feature code registers and labels.
 namespace ams_build
 
 /// The texts of the emission, in the order a request lists them.
@@ -36,6 +38,8 @@ pub const EMIT_PLAN_FORMAT: str = "ams-emit-plan/1"
 pub struct EmitRequest {
     /// The mid-word glyphs, or None for the ones the compile's glyph files give.
     pub midword: Option<Vec<str>>,
+    /// The label of each stylistic set, in tag order.
+    pub labels: Vec<(str, str)>,
     /// Where each of [`EMITTED_TEXTS`] is written, or None for one that is not.
     pub outputs: Vec<Option<str>>,
     /// The texts the answer carries.
@@ -46,13 +50,26 @@ pub struct EmitRequest {
 /// Reads a request's `emit`, or None for null. `taken` holds the chain's own outputs, whose paths no text of the emission may name.
 pub fn read_emit_request(doc: ams_kernel.Json, node: u32, taken: [(str, Option<str>)]) -> Option<EmitRequest> fails { BuildError } {
     if doc.kind(node) == .Null { return .None }
-    check_fields(doc, node, "emit", ["midword", "outputs", "answered", "context"])?
+    check_fields(doc, node, "emit", ["midword", "labels", "outputs", "answered", "context"])?
     let midword = read_midword(doc, request_field(doc, node, "midword"))?
+    let labels = read_set_labels(doc, request_field(doc, node, "labels"), "emit.labels")?
     let outputs = read_emit_outputs(doc, request_field(doc, node, "outputs"), taken)?
     let answered = read_emit_answered(doc, request_field(doc, node, "answered"), outputs)?
     let context = request_field(doc, node, "context")
     if doc.kind(context) != .True && doc.kind(context) != .False { fail build_failure("emit.context is ${ams_sweep.shape_of(doc, context)}, not a boolean") }
-    .Some(EmitRequest { midword, outputs, answered, context: doc.kind(context) == .True })
+    .Some(EmitRequest { midword, labels, outputs, answered, context: doc.kind(context) == .True })
+}
+
+/// Reads the labels of stylistic sets, `{set: label}`, in tag order.
+pub fn read_set_labels(doc: ams_kernel.Json, node: u32, what: str) -> Vec<(str, str)> fails { BuildError } {
+    check_mapping(doc, node, what)?
+    let out: Vec<(str, str)> = []
+    for at in 0..doc.len(node) {
+        let set = doc.key(node, at).to_owned()
+        out.push((set.clone(), request_text(doc, doc.value(node, at), "$what[${ams_kernel.debug_str(set)}]")?))
+    }
+    out.sort()
+    out
 }
 
 priv fn read_midword(doc: ams_kernel.Json, node: u32) -> Option<Vec<str>> fails { BuildError } {
@@ -121,7 +138,7 @@ pub enum Emission {
 pub fn run_emission(index: ams_kernel.Index, pool: ams_kernel.Interner, mut labels: Labels, request: EmitRequest, table: Shipping, minted: Minted, sides: KernSides, midword: [str], keep_rune: bool) -> Emission fails { BuildError } {
     let kern = kern_plan(sides, kern_ends(pool, minted.cells)) catch { BuildError { message } => { return .Refused("KernPlanError", message.clone()) } }
     let markers = Markers.new(index)
-    let gsub = emit_gsub(index, pool, mut labels, table, minted, midword, markers) catch {
+    let gsub = emit_gsub(index, pool, mut labels, table, minted, midword, markers, request.labels) catch {
         EmitRefusal { message } => { return .Refused("EmitError", message.clone()) },
         BuildError { message } => fail build_failure(message),
     }
@@ -151,7 +168,7 @@ pub fn run_emission(index: ams_kernel.Index, pool: ams_kernel.Interner, mut labe
             KERN_TEXT => fea_code_json(kerning),
             BEHAVIOR_TEXT => behavior_text(classes),
             ORDER_TEXT => emitted_order_tsv(labels, gsub.fold),
-            _ => plan_text(pool, labels, gsub, heights, kern),
+            _ => plan_text(pool, labels, gsub, heights, kern, planned_labels(substitution)),
         })
     }
     let context: Option<str> = if request.context { .Some(emitted_context_tsv(markers, table)) } else { .None }
@@ -216,8 +233,19 @@ priv fn label_set(labels: Labels, members: [u32]) -> Vec<u32> {
     out
 }
 
+/// The label of each feature of the code that has one, in tag order.
+priv fn planned_labels(code: [FeaStatement]) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for statement in code {
+        let .Feature { tag, statements } = statement else { continue }
+        for held in statements { if held is .Label(text) { out.push((tag.clone(), text.clone())) } }
+    }
+    out.sort()
+    out
+}
+
 /// The plan's text.
-pub fn plan_text(pool: ams_kernel.Interner, labels: Labels, gsub: GsubEmission, heights: [CursHeight], kern: [KernPlanRule]) -> str {
+pub fn plan_text(pool: ams_kernel.Interner, labels: Labels, gsub: GsubEmission, heights: [CursHeight], kern: [KernPlanRule], set_labels: [(str, str)]) -> str {
     let plan: view GsubPlan = gsub.plan
     let fold: view GsubFold = gsub.fold
     // The classes stand ahead of the rows that name them. Each row's five slots name a class or none.
@@ -308,6 +336,8 @@ pub fn plan_text(pool: ams_kernel.Interner, labels: Labels, gsub: GsubEmission, 
         pen.end_list()
     }
     pen.end_list()
+    pen.key("labels")
+    pen_pairs(mut pen, set_labels)
     pen.end_map()
     let out = pen.take()
     out.push("\n")

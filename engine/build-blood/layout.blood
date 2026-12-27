@@ -20,10 +20,11 @@ pub struct LayoutTable {
     pub bytes: std.bytes.Bytes
 }
 
-/// A compiled layout: the tables as written, GDEF, GSUB and GPOS where there are any, their `usMaxContext`, what the dispatch wrote, and the stages' times.
+/// A compiled layout: the tables as written, GDEF, GSUB and GPOS where there are any, their `usMaxContext`, the labels their stylistic sets refer to, what the dispatch wrote, and the stages' times.
 pub struct CompiledLayout {
     pub tables: Vec<LayoutTable>
     pub max_context: u16
+    pub names: Vec<LayoutName>
     pub dispatched: Vec<OtDispatched>
     pub stages: LayoutStages
 }
@@ -31,7 +32,7 @@ pub struct CompiledLayout {
 /// Compiles the feature code of a font whose glyphs are `glyph_names`, in glyph order.
 pub fn compile_layout(glyph_names: [str], code: [FeaStatement]) -> CompiledLayout needs { std.sys.Clock } fails { BuildError } {
     let start = std.sys.Clock.now()
-    let FeaTables { gdef, gsub, gpos, .. } = fea_tables(fea_compile(glyph_names, code, false)?)
+    let FeaTables { gdef, gsub, gpos, names } = fea_tables(fea_compile(glyph_names, code, false)?)
     let packing = std.sys.Clock.now()
     let dispatched: Vec<OtDispatched> = []
     let longest: u64 = 0
@@ -53,7 +54,7 @@ pub fn compile_layout(glyph_names: [str], code: [FeaStatement]) -> CompiledLayou
     if written is .Some(table) { tables.push(layout_written("GSUB", table)?) }
     if gpos is .Some(table) { tables.push(layout_written("GPOS", table)?) }
     let stages = LayoutStages { features: packing - start, pack: serializing - packing, serialize: std.sys.Clock.now() - serializing }
-    CompiledLayout { tables, max_context: longest.to_u16(), dispatched, stages }
+    CompiledLayout { tables, max_context: longest.to_u16(), names, dispatched, stages }
 }
 
 fn layout_unwritten(tag: str, message: str) -> BuildError { build_failure("$tag does not serialize: ${message.replace("\n", " ")}") }

@@ -15,7 +15,7 @@ pub struct FontTable { pub tag: str, pub data: Vec<u8> }
 /// A name a feature's parameters refer to, by its name ID.
 pub struct LayoutName { pub id: u16, pub text: str }
 
-/// The layout tables a font takes as they are, GDEF, GSUB and GPOS where there are any, with the `usMaxContext` they give and the names their features refer to. A copied or a compiled layout has no names.
+/// The layout tables a font takes as they are, GDEF, GSUB and GPOS where there are any, with the `usMaxContext` they give and the names their features refer to. A copied layout has no names.
 pub struct Layout { pub tables: Vec<FontTable>, pub max_context: u16, pub names: Vec<LayoutName> }
 
 /// The layout of a font with no layout tables.

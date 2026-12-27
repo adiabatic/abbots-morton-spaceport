@@ -4,7 +4,7 @@ namespace ams_build
 priv const INTENT_CASES: str = "fixtures/intent"
 
 /// The plan that plans nothing, whose checks fail over a font of any glyph and leave the intent's to be read.
-priv const PLANS_NOTHING: str = "{\"format\":\"ams-emit-plan/1\",\"classes\":[],\"gsub\":{\"rule_count\":0,\"marker_glyphs\":{},\"locked_glyphs\":{},\"named_glyphs\":[],\"ss10_input\":{},\"formation_guarded_rows\":[],\"formation_plain\":[],\"marker_lines\":{},\"settle_rules\":[],\"namer_dot_stage\":null,\"namer_midword\":[],\"calt_stages\":[],\"cosmetic_lines\":{}},\"cursive\":[],\"kern\":[]}"
+priv const PLANS_NOTHING: str = "{\"format\":\"ams-emit-plan/1\",\"classes\":[],\"gsub\":{\"rule_count\":0,\"marker_glyphs\":{},\"locked_glyphs\":{},\"named_glyphs\":[],\"ss10_input\":{},\"formation_guarded_rows\":[],\"formation_plain\":[],\"marker_lines\":{},\"settle_rules\":[],\"namer_dot_stage\":null,\"namer_midword\":[],\"calt_stages\":[],\"cosmetic_lines\":{}},\"cursive\":[],\"kern\":[],\"labels\":{}}"
 
 /// The parts of a request that a compile and a read-back of one checkout share.
 priv struct IntentCheckout { root: str, glyphs: str, codepoints: str, files: str, names: str }

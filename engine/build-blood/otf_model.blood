@@ -262,6 +262,8 @@ pub struct OtfScript {
 
 pub struct OtfFeature {
     pub tag: str,
+    /// The name ID of a stylistic set's label, None where the feature has no parameters.
+    pub label: Option<u64>,
     /// Lookup indices, in [`OtfLayout.indices`].
     pub lookups: OtfRun,
 }

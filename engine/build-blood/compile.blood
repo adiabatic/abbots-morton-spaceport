@@ -16,7 +16,7 @@
 // - `glyph_names`: the path of the glyph-name map.
 // - `layout`: where the layout tables come from. Regular and Bold take the same ones. It is one of:
 //   - null, for no layout tables and a `usMaxContext` of 0;
-//   - `{"compile": {"features"}}`, for the tables compiled from the font's feature code, which is the Latin features its glyph data gives and then the Quikscript feature code. `features` is null for no Quikscript code; the path of a file that holds it as a JSON list of statements (`fea_code.blood`); or, for Junior alone, `{"junior": {"letters", "cosmetic", "cosmetic_sets", "isolated_sets", "shorts"}}`, the parts of [`JuniorCode`], with `letters` as `[[glyph, letter], …]` and `cosmetic` as `[[set, [[letter, copy], …]], …]`. A font with no feature code has no layout tables;
+//   - `{"compile": {"features"}}`, for the tables compiled from the font's feature code, which is the Latin features its glyph data gives and then the Quikscript feature code. `features` is null for no Quikscript code; the path of a file that holds it as a JSON list of statements (`fea_code.blood`); or, for Junior alone, `{"junior": {"letters", "cosmetic", "cosmetic_sets", "isolated_sets", "labels", "shorts"}}`, the parts of [`JuniorCode`], with `letters` as `[[glyph, letter], …]` `cosmetic` as `[[set, [[letter, copy], …]], …]` and `labels` as `[[set, label], …]`. A font with no feature code has no layout tables;
 //   - `{"copy": <font>}`, for the GDEF, GSUB and GPOS of the font at that path, as their bytes stand, and its `usMaxContext`;
 //   - `{"departure": <font>}`, which every Mono compile has and no other: the path of Departure Mono, whose glyphs Mono bundles and whose layout tables it takes in its own glyph order (`departure.blood`).
 // - `outputs`: `{"regular": <path>, "bold": <path> or null}`. The two are not one path.
@@ -317,7 +317,7 @@ priv fn compile_feature_files(doc: ams_kernel.Json, node: u32, variant: Variant)
 
 priv fn compile_junior_code(doc: ams_kernel.Json, node: u32) -> JuniorCode fails { BuildError } {
     let what = COMPILE_JUNIOR_PART
-    check_exact_object(doc, node, what, ["cosmetic", "cosmetic_sets", "isolated_sets", "letters", "shorts"])?
+    check_exact_object(doc, node, what, ["cosmetic", "cosmetic_sets", "isolated_sets", "labels", "letters", "shorts"])?
     let sets = compile_field(doc, node, "cosmetic")
     compile_check_list(doc, sets, "$what.cosmetic")?
     let cosmetic: Vec<CosmeticSet> = []
@@ -331,8 +331,9 @@ priv fn compile_junior_code(doc: ams_kernel.Json, node: u32) -> JuniorCode fails
     let letters = compile_text_pairs(doc, compile_field(doc, node, "letters"), "$what.letters")?
     let cosmetic_sets = compile_texts(doc, compile_field(doc, node, "cosmetic_sets"), "$what.cosmetic_sets", "$what.cosmetic_sets")?
     let isolated_sets = compile_texts(doc, compile_field(doc, node, "isolated_sets"), "$what.isolated_sets", "$what.isolated_sets")?
+    let labels = compile_text_pairs(doc, compile_field(doc, node, "labels"), "$what.labels")?
     let shorts = compile_texts(doc, compile_field(doc, node, "shorts"), "$what.shorts", "$what.shorts")?
-    JuniorCode { letters, cosmetic, cosmetic_sets, isolated_sets, shorts }
+    JuniorCode { letters, cosmetic, cosmetic_sets, isolated_sets, labels, shorts }
 }
 
 /// Reads a font file. The failures name the path.
@@ -427,12 +428,13 @@ pub fn compile_from(request: CompileRequest, names: Map<str, u32>, sources: Opti
         if !code.is_empty() {
             let order: Vec<str> = Vec.with_capacity(regular.glyphs.len())
             for glyph in regular.glyphs { order.push(glyph.name.clone()) }
-            let CompiledLayout { tables, max_context, dispatched, stages } = compile_layout(order, code)?
+            let CompiledLayout { tables, max_context, names, dispatched, stages } = compile_layout(order, code)?
             timings.push("compile_features", stages.features, "")
             timings.push("compile_pack", stages.pack, compile_dispatch_tail(dispatched))
             timings.push("compile_layout_write", stages.serialize, "")
             for LayoutTable { tag, bytes } in move tables { layout.tables.push(FontTable { tag, data: std.bytes.Bytes.into_vec(move bytes) }) }
             layout.max_context = max_context
+            layout.names = names
         }
     }
     if bundled is .Some(file) {
