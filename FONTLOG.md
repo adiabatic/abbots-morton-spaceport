@@ -10,6 +10,7 @@ Much of what goes in a FONTLOG file — other than the changelog — is in the R
 - The stylistic sets of Quikscript Senior and Quikscript Junior have names in apps’ font menus, such as “Gapped ·Owe” (ss06) and “No joins or ligatures” (ss10).
 - In Senior and Junior, the ring of Å sits right on the A, as in Mono, so nothing cuts it off at the top.
 - Senior and Junior have an Indian rupee sign (₹), drawn as Mono’s is.
+- No font shows a missing-character box for the invisible line and paragraph separators (U+2028 and U+2029), in apps that draw with one font alone.
 
 ### 18.000
 

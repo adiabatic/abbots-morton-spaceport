@@ -1189,6 +1189,14 @@ glyphs:
       - "#"
       - "#"
 
+  uni2028:  # LINE SEPARATOR
+    advance_width: 0
+    bitmap: []
+
+  uni2029:  # PARAGRAPH SEPARATOR
+    advance_width: 0
+    bitmap: []
+
   uni2032.prop:  # ′ U+2032 (PRIME)
     y_offset: 5
     bitmap:
