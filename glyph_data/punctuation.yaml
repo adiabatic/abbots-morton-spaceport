@@ -895,9 +895,12 @@ glyphs:
     base_y_adjust:
       U: -1
     mark_base_x_adjust:  # overrides for combining mark only
+      dotlessi: -0.5
+      dotlessj: -0.5
+      l: -0.5
       K: -0.5
       k: -0.5
-      iogonek.dotless: 0.5
+      iogonek.dotless: -0.5
 
   uni0301.prop:  # COMBINING ACUTE ACCENT
     advance_width: 0
@@ -926,6 +929,8 @@ glyphs:
     base_y_adjust:
       U: -1
     mark_base_x_adjust:  # overrides for combining mark only
+      dotlessj: 0.5
+      igrave: 1
       uni013C: 1
       K: -0.5
       k: -0.5
@@ -966,6 +971,8 @@ glyphs:
       c: 1
       o: 1
     mark_base_x_adjust:  # overrides for combining mark only
+      dotlessi: 0.5
+      dotlessj: 0.5
       K: -0.5
       k: -0.5
       iogonek.dotless: 0.5
@@ -998,6 +1005,7 @@ glyphs:
       U: -1
       U.narrow: -1
     mark_base_x_adjust:  # overrides for combining mark only
+      igrave: 0.5
       uni013C: 0.5
 
   uni030B.prop:  # COMBINING DOUBLE ACUTE ACCENT
@@ -1011,6 +1019,7 @@ glyphs:
       s: 1
       S: 1
     mark_base_x_adjust:  # overrides for combining mark only
+      igrave: 0.5
       uni013C: 0.5
       K: -0.5
       k: -0.5

@@ -59,8 +59,17 @@ glyphs:
     top: dieresis
 
   igrave.prop:  # ì U+00EC
-    base: dotlessi
-    top: grave
+    top_mark_y: 10
+    bitmap:  # its own, since the grave starts left of the stem that its foot stands over
+      - "# "
+      - " #"
+      - "  "
+      - " #" #
+      - " #"
+      - " #"
+      - " #"
+      - " #"
+      - " #" #
 
   ntilde.prop:  # ñ U+00F1
     base: n

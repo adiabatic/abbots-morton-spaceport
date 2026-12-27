@@ -148,7 +148,7 @@ def ink(glyphs, name: str) -> set[tuple[int, int]]:
 
 @pytest.mark.parametrize("path", PROPORTIONAL_FONTS, ids=lambda path: path.stem)
 def test_an_accented_letter_holds_another_accent(path):
-    """The second accent is over the letter or under it, clear of the letter and its first accent, and on whole pixels. ļ is an even number of pixels wide, where a mark of an odd number is half a pixel off, as on b and d."""
+    """The second accent is over the letter or under it, clear of the letter and its first accent, and on whole pixels. ì and ļ are an even number of pixels wide, where a mark of an odd number is half a pixel off."""
     font = hb.Font(hb.Face(hb.Blob.from_file_path(str(path))))
     file = TTFont(path)
     cmap = file.getBestCmap()
@@ -181,10 +181,43 @@ def test_an_accented_letter_holds_another_accent(path):
             "is beside the letter": {x for x, _ in accent if not -PIXEL <= x < advance + PIXEL},
             "is off the pixels": (
                 {x for x, y in accent if x % PIXEL and (x - PIXEL // 2, y) not in accent}
-                if text[0] != "\u013c"
+                if text[0] not in "\u00ec\u013c"
                 else set()
             ),
         }
         astray += [f"{letter} {mark}: the accent {fault}" for fault, found in faults.items() if found]
     assert held > 1000
     assert not astray, "\n".join(astray)
+
+
+def placed(path: Path, text: str) -> list[tuple[str, set[tuple[int, int]]]]:
+    """Each glyph of a shaped text by its name, with its inked half-pixels where the text has them."""
+    font = hb.Font(hb.Face(hb.Blob.from_file_path(str(path))))
+    drawn = TTFont(path).getGlyphSet()
+    buf = hb.Buffer()
+    buf.add_str(text)
+    buf.guess_segment_properties()
+    hb.shape(font, buf)
+    out, pen = [], 0
+    for info, place in zip(buf.glyph_infos, buf.glyph_positions):
+        name = font.glyph_to_string(info.codepoint)
+        out.append((name, {(x + pen + place.x_offset, y + place.y_offset) for x, y in ink(drawn, name)}))
+        pen += place.x_advance
+    return out
+
+
+def columns(inked: set[tuple[int, int]], row: int) -> set[int]:
+    return {x for x, y in inked if y == row}
+
+
+@pytest.mark.parametrize("path", PROPORTIONAL_FONTS, ids=lambda path: path.stem)
+@pytest.mark.parametrize(
+    "text", ["\u00ec", "\u012f\u0300", "j\u0300", "l\u0300", "\u00ed", "\u012f\u0301", "j\u0301", "\u013a"]
+)
+def test_the_foot_of_a_grave_or_an_acute_stands_over_a_thin_letters_stem(path, text):
+    inked = set().union(*(cells for _, cells in placed(path, text)))
+    rows = sorted({y for _, y in inked})
+    foot = rows[-2]
+    stem = max(y for y in rows if y < foot)
+    assert foot - stem == 2 * PIXEL
+    assert columns(inked, foot) == columns(inked, stem)
