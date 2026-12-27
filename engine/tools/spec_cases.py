@@ -2,7 +2,7 @@
 
 Run as: uv run python -m engine.tools.spec_cases [CASE...]
 
-It writes every case, or the named ones, and prints each answer that is new or changed. For a new case, make its folder without an `expected.json` and run this: the case's name also gets its line in `CASE_NAMES` of `engine/spec-blood/case_tests.blood`. A name that is no case's folder, and a folder that lacks a file it needs, stop the command before it writes anything.
+It writes every case, or the named ones, and prints each answer that is new or changed. For a new case, make its folder without an `expected.json` and run this. A name that is no case's folder, and a folder that lacks a file it needs, stop the command before it writes anything.
 
 The answers come from the package's test that writes them (`TEST`), which reads the names in `VARIABLE`, and not from `ams-spec`: with a ledger the program holds a store to a rune file for every family of its registry, and a case's store has a few of them. So the sources as they stand answer.
 """
@@ -28,7 +28,6 @@ VARIABLE = "AMS_SPEC_WRITE_CASES"
 ANSWER = "expected.json"
 # What `blood test` ends with when it ran no test, as when the sources do not compile.
 NOTHING_RAN = 2
-_LISTED = re.compile(r'(?<=priv const CASE_NAMES: str = """\n)(?:    \w+\n)*(?=    """\n)')
 
 
 class CaseError(RuntimeError):
@@ -106,21 +105,6 @@ def _run_writer(root: Path, names: Sequence[str]) -> None:
         raise CaseError(f"{ran.stdout.rstrip()}\n{outcome}")
 
 
-def list_cases(root: Path, names: Sequence[str]) -> list[str]:
-    """Give each of `names` its line in `CASE_NAMES`, and return the ones that had none."""
-    path = root / TESTS
-    text = path.read_text(encoding="utf-8")
-    found = _LISTED.search(text)
-    if found is None:
-        raise CaseError(f"{TESTS} holds no CASE_NAMES to list the cases in")
-    listed = found[0].split()
-    added = sorted(set(names) - set(listed))
-    if added:
-        lines = "".join(f"    {name}\n" for name in sorted([*listed, *added]))
-        path.write_text(text[: found.start()] + lines + text[found.end() :], encoding="utf-8")
-    return added
-
-
 def write(root: Path, names: Sequence[str]) -> list[str]:
     """Write the answers of the cases `names`, or of every case when there are none, and return the lines that say what is new or changed."""
     names = sorted(set(names)) or case_names(root)
@@ -135,7 +119,6 @@ def write(root: Path, names: Sequence[str]) -> list[str]:
         for name in names
         if after[name] != before[name]
     ]
-    lines += [f"listed in {TESTS}: {name}" for name in list_cases(root, names)]
     return [*lines, f"cases answered: {len(names)}"]
 
 

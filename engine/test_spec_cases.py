@@ -1,4 +1,4 @@
-"""Tests of the writer of the spec loader's case answers (`engine/tools/spec_cases.py`): which folders it refuses, what it reports, and the line a new case gets. The writing test is a stand-in, so none of it needs `blood`; `engine/spec-blood/case_tests.blood` holds what that test writes to the checked-in answers."""
+"""Tests of the writer of the spec loader's case answers (`engine/tools/spec_cases.py`): which folders it refuses, and what it reports. The writing test is a stand-in, so none of it needs `blood`; `engine/spec-blood/case_tests.blood` holds what that test writes to the checked-in answers."""
 
 from __future__ import annotations
 
@@ -10,23 +10,14 @@ import pytest
 from engine.tools import blood_build, blood_harfbuzz, spec_cases
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-TESTS = """/// The name of every case, one a line.
-priv const CASE_NAMES: str = \"\"\"
-    a_case
-    c_case
-    \"\"\"
-
-priv fn after() {}
-"""
 
 
 @pytest.fixture
 def root(tmp_path: Path) -> Path:
-    """A checkout with two answered cases, both of them listed."""
+    """A checkout with two answered cases."""
     for name in ("a_case", "c_case"):
         _case(tmp_path, name)
         (tmp_path / spec_cases.CASES / name / spec_cases.ANSWER).write_text("old\n")
-    (tmp_path / spec_cases.TESTS).write_text(TESTS)
     return tmp_path
 
 
@@ -62,18 +53,15 @@ def test_every_case_is_written_and_each_answer_that_moved_is_named(root, written
         "cases answered: 2",
     ]
     assert written == [["a_case", "c_case"]]
-    assert (root / spec_cases.TESTS).read_text() == TESTS
 
 
-def test_a_new_case_is_answered_and_listed_in_its_place(root, written):
+def test_a_new_case_is_answered(root, written):
     _case(root, "b_case")
     assert spec_cases.write(root, ["b_case"]) == [
         "new: engine/spec-blood/fixtures/cases/b_case/expected.json",
-        "listed in engine/spec-blood/case_tests.blood: b_case",
         "cases answered: 1",
     ]
     assert written == [["b_case"]]
-    assert (root / spec_cases.TESTS).read_text() == TESTS.replace("    c_case\n", "    b_case\n    c_case\n")
 
 
 @pytest.mark.parametrize(
@@ -113,7 +101,6 @@ def test_the_writing_test_is_run_by_name_with_the_cases_in_its_variable(root, mo
     source = (REPO_ROOT / spec_cases.TESTS).read_text(encoding="utf-8")
     assert f'\ntest "{spec_cases.TEST}" {{' in source
     assert f'WRITTEN_VARIABLE: str = "{spec_cases.VARIABLE}"' in source
-    assert spec_cases._LISTED.search(source)
     ran = []
     status = 0
 
