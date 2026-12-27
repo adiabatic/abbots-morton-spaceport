@@ -87,12 +87,16 @@ policy:
 kern:
 - {right: {family: qsPea}, by: -3}
 - {right: {family: qsPea, stance: half, exit: x-height, bitmap: over-next}, by: -2}
+- {right: {family: qsTea, stance: half, exit: x-height}, by: -2}
+- {right: {family: qsTea, stance: half, exit: x-height, bitmap: over-next}, by: 0}
 - {right: {family: qsTea_qsOy}, by: -1}
 - {right: {family: qsThaw}, by: -2}
 - {right: {family: qsSee, stance: straighter}, by: -1}
 - {right: {family: qsSee, stance: straightest}, by: -2}
 - {right: {family: qsYe}, by: -1}
 - {right: {family: qsWay, stance: half}, by: -1}
+- {right: {family: qsHe, stance: half}, by: -2}
+- {right: {family: qsHe, stance: half, exit: x-height, bitmap: over-next}, by: 0}
 - {right: {family: qsNo, stance: loop}, by: -1}
 - {right: {family: qsLlan}, by: -1}
 - {right: {family: qsEt}, by: -1}

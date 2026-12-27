@@ -43,7 +43,12 @@ policy:
   groups: {}
 kern:
 - {right: {family: qsPea, stance: full}, by: -3}
+- {right: {family: qsTea, stance: half, exit: x-height}, by: -1}
+- {right: {family: qsTea, stance: half, exit: x-height, bitmap: over-next}, by: 0}
+- {right: {family: qsTea, stance: half, exit: x-height, bitmap: padded-left-1}, by: 0}
 - {right: {family: qsYe}, by: -1}
+- {right: {family: qsHe, stance: half}, by: -1}
+- {right: {family: qsHe, stance: half, exit: x-height, bitmap: over-next}, by: 0}
 - {right: {family: qsNo, stance: loop}, by: -2}
 - {right: {family: qsLlan}, by: -2}
 - {right: {family: qsUtter, stance: alternate}, by: -1}
