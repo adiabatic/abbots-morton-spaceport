@@ -4411,7 +4411,7 @@ def _run_pass(args: argparse.Namespace, *, recover: bool = True) -> int:
 
 
 def readiness_block(plan: Plan) -> tuple[list[str], str | None]:
-    """Return the checklist `make verdict-ready` prints, so a green pass ends with it, and the summary's line counting the table-diff corpus's unaccepted changes (`verdict_ready.diff_summary_line`), None for another corpus. It reads the cycle summary, so it must run after `_emit_cycle_summary`. A staging pass returns neither, since its corpus is not the served one. When `--recipe-serves` is passed (as `make review-cycle` does), the server row is left out, because the recipe starts the server after the pass when none is up, or reports that it left none running. The diff is a row and a line, never a red gate: a pass whose corpus holds unaccepted changes ends green and READY. The sweep binary computes the rows (`status.compute_status`), building nothing; the pass has built it from the sources on disk and run it by then, so it answers, and were its sources edited during the pass, every row it computes reads not checked, naming `make sweep-build`, the diff line says so, and the checklist ends NOT READY. The engine suite switches this off with `cycle_paths.READINESS_ENABLED`, because it reads the live corpus."""
+    """Return the checklist `make verdict-ready` prints, so a green pass ends with it, and the summary's line counting the table-diff corpus's unaccepted changes (`verdict_ready.diff_summary_line`), None for another corpus. It reads the cycle summary, so it must run after `_emit_cycle_summary`. A staging pass returns neither, since its corpus is not the served one. When `--recipe-serves` is passed (as `make review-cycle` does), the server row is left out, because the recipe starts the server after the pass when none is up, or reports that it left none running. Any other pass shows a server that is not listening as a `!` row naming `make review-serve`, which leaves the checklist READY, since recording verdicts needs a server and finishing the pass does not; a server for another checkout still ends it NOT READY. The diff is a row and a line, never a red gate: a pass whose corpus holds unaccepted changes ends green and READY. The sweep binary computes the rows (`status.compute_status`), building nothing; the pass has built it from the sources on disk and run it by then, so it answers, and were its sources edited during the pass, every row it computes reads not checked, naming `make sweep-build`, the diff line says so, and the checklist ends NOT READY. The engine suite switches this off with `cycle_paths.READINESS_ENABLED`, because it reads the live corpus."""
     if plan.review_out is not None:
         return [], None
     from engine.tools import verdict_ready
@@ -4419,6 +4419,7 @@ def readiness_block(plan: Plan) -> tuple[list[str], str | None]:
     try:
         result, ready = verdict_ready.readiness(
             with_server=not plan.recipe_serves,
+            absent_server_blocks=False,
             repo_root=ROOT,
             review_dir=plan.corpus_dir,
             build_out=cycle_paths.BUILD_OUT,

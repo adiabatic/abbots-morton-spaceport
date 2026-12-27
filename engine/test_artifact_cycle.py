@@ -4066,13 +4066,13 @@ def test_a_green_finish_closes_on_the_readiness_checklist_instead_of_naming_the_
 
 
 def test_the_readiness_block_leaves_the_server_row_to_the_recipe_that_serves(monkeypatch):
-    """`make review-cycle` passes `--recipe-serves` and starts the server after the pass, so that pass's checklist leaves out the server row instead of reporting the server as absent. A plain `make artifact-cycle` includes the row, and a staging pass prints no checklist."""
+    """`make review-cycle` passes `--recipe-serves` and starts the server after the pass, so that pass's checklist leaves out the server row instead of reporting the server as absent. A plain `make artifact-cycle` includes the row, where a server that is not listening does not block READY, and a staging pass prints no checklist."""
     from engine.tools import verdict_ready
 
-    asked: list[bool] = []
+    asked: list[tuple[bool, bool]] = []
 
-    def fake_readiness(*, with_server, **kwargs):
-        asked.append(with_server)
+    def fake_readiness(*, with_server, absent_server_blocks, **kwargs):
+        asked.append((with_server, absent_server_blocks))
         return {"corpus": {"dir": "d", "generated_at": "g", "repo_head": "h"}, "checks": {}}, True
 
     monkeypatch.setattr(verdict_ready, "readiness", fake_readiness)
@@ -4080,9 +4080,9 @@ def test_the_readiness_block_leaves_the_server_row_to_the_recipe_that_serves(mon
     checklist, diff_line = ac.readiness_block(_plan(recipe_serves=True))
     assert checklist[-1].startswith("READY") and diff_line is None
     assert ac.readiness_block(_plan())[0][-1].startswith("READY")
-    assert asked == [False, True]
+    assert asked == [(False, False), (True, False)]
     assert ac.readiness_block(_plan(review_out=Path("/tmp/staged"))) == ([], None)
-    assert asked == [False, True]
+    assert asked == [(False, False), (True, False)]
 
 
 def test_the_readiness_block_reports_a_checklist_it_could_not_compute(monkeypatch):

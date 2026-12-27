@@ -1,6 +1,6 @@
 """Print whether the review corpus is ready to adjudicate now.
 
-It runs `engine.review.status.compute_status` over the production paths, which computes every row but the server's in the sweep binary and builds nothing, so while the binary is missing, stale, being rebuilt or answering what the Python does not read, each of those rows fails as not checked and names the remedy (`status.not_checked`), adds a check that a review server for this checkout is listening on port 7294 (one that names another checkout as its root fails it), and prints a checklist in `CHECK_ORDER`, or the status dict as JSON under `--json`. It exits 0 only when every blocking check passes and this checkout's server is up, so it can serve as a Makefile guard. With no unaccepted change its ready line says so. The artifact cycle calls `readiness` and `checklist` to print the same checklist at the end of every green pass that is not a staging pass, so this CLI is for asking the question between passes, and `diff_summary_line` is the one-line count of the unaccepted changes for the cycle's summary.
+It runs `engine.review.status.compute_status` over the production paths, which computes every row but the server's in the sweep binary and builds nothing, so while the binary is missing, stale, being rebuilt or answering what the Python does not read, each of those rows fails as not checked and names the remedy (`status.not_checked`), adds a check that a review server for this checkout is listening on port 7294 (one that names another checkout as its root fails it), and prints a checklist in `CHECK_ORDER`, or the status dict as JSON under `--json`. It exits 0 only when every blocking check passes and this checkout's server is up, so it can serve as a Makefile guard. With no unaccepted change its ready line says so. The artifact cycle calls `readiness` and `checklist` to print the same checklist at the end of every green pass that is not a staging pass, where a server that is not listening is a warning that keeps its remedy and leaves the ready line alone, so this CLI is for asking the question between passes, and `diff_summary_line` is the one-line count of the unaccepted changes for the cycle's summary.
 """
 
 import argparse
@@ -34,6 +34,7 @@ CHECK_ORDER = (
 def readiness(
     *,
     with_server: bool = True,
+    absent_server_blocks: bool = True,
     repo_root: Path = ROOT,
     review_dir: Path = REVIEW_DIR,
     build_out: Path = BUILD_OUT,
@@ -43,7 +44,7 @@ def readiness(
     other_root: Callable[[Path], str | None] = other_checkout_root,
     recompute_table_diff: Callable | None = None,
 ) -> tuple[dict, bool]:
-    """Return the status dict and whether the whole checklist passes. `with_server=False` leaves out the server row. The artifact cycle passes it at the end of a `make review-cycle` pass, because the recipe starts the server afterwards when none is up, or reports that it left none running, and a row read earlier would report as absent a server that is about to start. `recompute_table_diff` stands in for `status.table_diff_inputs`."""
+    """Return the status dict and whether the whole checklist passes. `with_server=False` leaves out the server row. The artifact cycle passes it at the end of a `make review-cycle` pass, because the recipe starts the server afterwards when none is up, or reports that it left none running, and a row read earlier would report as absent a server that is about to start. `absent_server_blocks=False` makes a server row that finds nothing listening a `warn` that keeps its `make review-serve` remedy and leaves the whole checklist's answer to the other rows; the artifact cycle passes it at the end of every other green pass, which needs no server to finish. A server for another checkout fails the row and the checklist either way. `recompute_table_diff` stands in for `status.table_diff_inputs`."""
     result = status.compute_status(
         repo_root,
         review_dir,
@@ -66,12 +67,12 @@ def readiness(
         server_check = {"level": "ok", "detail": "listening on port 7294", "remedy": None}
     else:
         server_check = {
-            "level": "fail",
+            "level": "fail" if absent_server_blocks else "warn",
             "detail": "not listening on port 7294",
             "remedy": "make review-serve",
         }
     result["checks"]["server"] = server_check
-    return result, bool(result["ready"]) and up and other is None
+    return result, bool(result["ready"]) and (up or not absent_server_blocks) and other is None
 
 
 def checklist(result: dict, overall_ready: bool) -> list[str]:
