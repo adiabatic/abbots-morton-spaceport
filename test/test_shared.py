@@ -134,3 +134,27 @@ def test_readme_lists_the_stylistic_sets_the_font_declares():
     section = readme.split("## Stylistic sets", 1)[1].split("\n## ", 1)[0]
     readme_sets = re.findall(r"^- `(ss\d+)`:", section, re.MULTILINE)
     assert readme_sets == declared
+
+
+def test_the_sans_fonts_name_their_stylistic_sets_as_the_registry_does():
+    """An app shows a set by the name its feature's parameters refer to, which is the set's `label` in glyph_data/script.yaml. Junior draws only two of the sets."""
+    import yaml
+    from fontTools.ttLib import TTFont
+
+    registry = yaml.safe_load((ROOT / "glyph_data" / "script.yaml").read_text(encoding="utf-8"))
+    labels = {tag: info["label"] for tag, info in registry["features"].items() if tag != "interactions"}
+    assert set(labels) == {"ss03", "ss04", "ss05", "ss06", "ss07", "ss10"}
+    for level, sets in (("Senior", set(labels)), ("Junior", {"ss06", "ss10"})):
+        for style in ("Regular", "Bold"):
+            font = TTFont(ROOT / "site" / f"AbbotsMortonSpaceportSans{level}-{style}.otf")
+            records = font[
+                "GSUB"
+            ].table.FeatureList.FeatureRecord  # pyright: ignore[reportAttributeAccessIssue]
+            named = set()
+            for record in records:
+                if record.FeatureTag.startswith("ss"):
+                    name = font["name"].getName(
+                        record.Feature.FeatureParams.UINameID, 3, 1, 0x409
+                    )  # pyright: ignore[reportAttributeAccessIssue]
+                    named.add((record.FeatureTag, str(name)))
+            assert named == {(tag, labels[tag]) for tag in sets}, (level, style)

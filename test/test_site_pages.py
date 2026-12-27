@@ -1,5 +1,6 @@
 """What the pages of `site/` do when a reader uses them. Each page test runs the page's own scripts in node over the stand-in for the DOM in `test/site_page.mjs`; how a page looks takes a browser."""
 
+import asyncio
 import importlib.util
 import json
 import os
@@ -7,6 +8,11 @@ import re
 import subprocess
 import unicodedata
 from pathlib import Path
+
+from tornado.httpclient import AsyncHTTPClient
+from tornado.httpserver import HTTPServer
+from tornado.testing import bind_unused_port
+from tornado.web import Application
 
 ROOT = Path(__file__).resolve().parent.parent
 SITE = ROOT / "site"
@@ -340,27 +346,58 @@ def test_the_local_server_leaves_out_a_woff2_of_an_earlier_build(tmp_path):
     serve = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(serve)
     otf, woff2 = tmp_path / "A.otf", tmp_path / "A.woff2"
-    woff2.touch()
-    assert not serve.of_an_earlier_build(woff2)
-    otf.touch()
-    for otf_time, woff2_time, earlier in ((2, 1, True), (1, 2, False), (1, 1, False)):
+    woff2.write_bytes(b"woff2")
+
+    async def answers() -> dict[str, int]:
+        """The status each file is answered with."""
+        handler = (r"/(.*)", serve.NoCacheStaticHandler, {"path": str(tmp_path)})
+        server = HTTPServer(Application([handler]))
+        socket, port = bind_unused_port()
+        server.add_sockets([socket])
+        out = {}
+        for path in tmp_path.iterdir():
+            response = await AsyncHTTPClient().fetch(
+                f"http://127.0.0.1:{port}/{path.name}", raise_error=False
+            )
+            out[path.name] = response.code
+            if response.code == 200:
+                assert response.body == path.read_bytes()
+                assert response.headers["Cache-Control"] == "no-store"
+        server.stop()
+        return out
+
+    assert asyncio.run(answers()) == {"A.woff2": 200}
+    otf.write_bytes(b"otf")
+    for otf_time, woff2_time, code in ((2, 1, 404), (1, 2, 200), (1, 1, 200)):
         os.utime(otf, (otf_time, otf_time))
         os.utime(woff2, (woff2_time, woff2_time))
-        assert serve.of_an_earlier_build(woff2) is earlier
-        assert not serve.of_an_earlier_build(otf)
+        assert asyncio.run(answers()) == {"A.otf": 200, "A.woff2": code}
+
+
+def test_every_font_is_asked_for_as_woff2_first_and_then_as_otf():
+    """Only `make woff2` writes the WOFF2 files, so without the OTF a page served from a checkout shows none of the fonts."""
+    blocks = re.findall(r"@font-face \{\n(.*?)\n\}", (SITE / "shared.css").read_text(), re.DOTALL)
+    faces: list[tuple[str | None, ...]] = []
+    for block in blocks:
+        face = re.fullmatch(
+            r'\s*font-family: "([^"]+)";\s*src:\s*url\("([^"]+)\.woff2"\) format\("woff2"\),\s*url\("([^"]+)\.otf"\) format\("opentype"\);(?:\s*font-weight: (\d+);)?',
+            block,
+        )
+        assert face is not None, block
+        faces.append(face.groups())
+    expected: list[tuple[str | None, ...]] = [
+        ("Departure Mono", "DepartureMono-Regular", "DepartureMono-Regular", None)
+    ]
+    for family in ("Mono", "Sans Junior", "Sans Senior"):
+        for style, weight in (("Regular", "400"), ("Bold", "700")):
+            stem = f"AbbotsMortonSpaceport{family.replace(' ', '')}-{style}"
+            expected.append((f"Abbots Morton Spaceport {family}", stem, stem, weight))
+    assert sorted(faces, key=str) == sorted(expected, key=str)
 
 
 def test_a_link_to_mono_bold_opens_in_mono_bold():
-    """Every page that names Mono has a Bold face for it and turns the emboldening off where the script says to."""
+    """Every page that names Mono turns the emboldening off where the script says to, since Mono has a Bold of its own."""
     css = (SITE / "shared.css").read_text()
-    faces = re.findall(
-        r'font-family: "Abbots Morton Spaceport Mono";\s*src:\s*url\("([^"]+)"\) format\("woff2"\),\s*url\("([^"]+)"\) format\("opentype"\);\s*font-weight: (\d+);',
-        css,
-    )
-    assert faces == [
-        ("AbbotsMortonSpaceportMono-Regular.woff2", "AbbotsMortonSpaceportMono-Regular.otf", "400"),
-        ("AbbotsMortonSpaceportMono-Bold.woff2", "AbbotsMortonSpaceportMono-Bold.otf", "700"),
-    ]
     assert "font-synthesis-weight: var(--font-synthesis-weight, auto);" in css
     run_in_node(FONTS + """
         for (const page of ['index.html', 'tables.html']) {
