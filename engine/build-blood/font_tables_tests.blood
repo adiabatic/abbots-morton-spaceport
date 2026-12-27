@@ -83,11 +83,11 @@ test "a number is written as Python writes it" {
 test "a name past the reach of its record is refused, and one whose length wraps is written as write-fonts writes it" {
     let long = ""
     for _ in 0..0x10000 { long.push("x") }
-    let past = [LayoutName { id: 10, text: long.clone() }]
+    let past = [LayoutName { id: 10, text: long.clone() }, LayoutName { id: 11, text: "${long}y" }]
     let tried = try tables_name(past)
     let said = if tried is .Err(error) { error.message.clone() } else { "" }
     assert said == "failed to build 'name' table: 'Table packing failed with 1 overflows'"
     // 40,000 characters take 80,000 bytes, and the field holds the low 16 bits of that.
     let wrapped = tables_name([LayoutName { id: 10, text: long[0..40000].clone() }])?
-    assert std.bytes.load_u16_be(wrapped.data, 6 + 12 + 8) == 14464 && wrapped.data.len() == 6 + 24 + 120000
+    assert std.bytes.load_u16_be(wrapped.data, 6 + 8) == 14464 && wrapped.data.len() == 6 + 12 + 80000
 }

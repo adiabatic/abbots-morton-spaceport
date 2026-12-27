@@ -170,7 +170,7 @@ def test_a_refusal_numbers_its_statement_in_the_whole_feature_code(tmp_path):
 
 
 def test_mono_s_stylistic_sets_show_departure_mono_s_labels(tmp_path):
-    """Each label a feature refers to has a name for the Macintosh and for Windows. No other font's features are labeled."""
+    """Each label a feature refers to has a name for Windows, and no font has one for the Macintosh. No other font's features are labeled."""
     mono = Inputs(tmp_path / "mono", "mono", "gold mono, over the whole of Departure Mono")
     assert mono.at("departure.otf").read_bytes() == DEPARTURE.read_bytes()
     mono.compiled()
@@ -196,17 +196,12 @@ def test_mono_s_stylistic_sets_show_departure_mono_s_labels(tmp_path):
                 for record in records
                 if record.Feature.FeatureParams is not None
             }
-            shown = {
-                platform: [
-                    (tag, font["name"].getName(label, platform, encoding).toUnicode())
-                    for tag, label in sorted(labels)
-                ]
-                for platform, encoding in ((1, 0), (3, 1))
-            }
+            assert {record.platformID for record in font["name"].names} == {3}
+            shown = [(tag, font["name"].getName(label, 3, 1).toUnicode()) for tag, label in sorted(labels)]
             expected = (
                 [("ss01", "Classic ampersand"), ("ss02", "Centered asterisk")] if inputs is mono else []
             )
-            assert shown == {1: expected, 3: expected}, (inputs.directory.name, style)
+            assert shown == expected, (inputs.directory.name, style)
 
 
 def test_a_font_and_the_build_s_keys_tell_an_aliased_bitmap_from_one_written_out(

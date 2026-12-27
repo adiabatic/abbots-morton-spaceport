@@ -3,7 +3,7 @@
 // Each table holds what a fontTools build of the same font holds, but where these say otherwise:
 //
 // - `OS/2` is version 4 with `fsSelection` bit 7 (use the typographic metrics) set, the owner's choice: the typographic, `hhea` and Windows metrics are equal in every font, so line spacing does not depend on the bit. Bit 8 is set too, since a family's two faces differ in weight alone. The weight class is 400 in Regular and 700 in Bold, which is how fontconfig tells them apart, and the width class 5 in both. The range bits are those of the blocks that hold a code point the cmap maps, and bit 57 for one past U+FFFF.
-// - `name` has one Windows record for each name and one Macintosh record for each name Mac Roman can encode. A name Mac Roman cannot encode has its Windows record alone, and the font has no `ltag` table.
+// - `name` has one record for each name, for Windows in US English, which macOS reads too.
 // - `OS/2` takes the vendor ID and the strikeout line and `post` the underline from the metadata, each line as the y of its top and its thickness.
 // - `cmap` has format 4 at (0, 3) and (3, 1), format 12 at (0, 4) and (3, 10) when a code point is past U+FFFF, and format 14 at (0, 5) when there is a variation sequence, each selector's sequences non-default. Records that hold the same subtable share it.
 // - `gasp` has one range to 65535 ppem that grid-fits and does not smooth.
@@ -470,37 +470,6 @@ priv fn tables_name_strings(variant: Variant, bold: bool, metadata: Metadata, la
     names
 }
 
-/// The characters Mac Roman writes as the bytes from 128 on.
-priv const MAC_ROMAN: [u16; 128] = [
-    196, 197, 199, 201, 209, 214, 220, 225, 224, 226, 228, 227, 229, 231, 233,
-    232, 234, 235, 237, 236, 238, 239, 241, 243, 242, 244, 246, 245, 250, 249,
-    251, 252, 8224, 176, 162, 163, 167, 8226, 182, 223, 174, 169, 8482, 180,
-    168, 8800, 198, 216, 8734, 177, 8804, 8805, 165, 181, 8706, 8721, 8719,
-    960, 8747, 170, 186, 937, 230, 248, 191, 161, 172, 8730, 402, 8776, 8710,
-    171, 187, 8230, 160, 192, 195, 213, 338, 339, 8211, 8212, 8220, 8221, 8216,
-    8217, 247, 9674, 255, 376, 8260, 8364, 8249, 8250, 64257, 64258, 8225, 183,
-    8218, 8222, 8240, 194, 202, 193, 203, 200, 205, 206, 207, 204, 211, 212,
-    63743, 210, 218, 219, 217, 305, 710, 732, 175, 728, 729, 730, 184, 733,
-    731, 711,
-]
-
-/// A text in Mac Roman, or None when Mac Roman lacks one of its characters.
-priv fn tables_mac_roman(text: str) -> Option<Vec<u8>> {
-    let out: Vec<u8> = Vec.with_capacity(text.len())
-    for ch in text.chars() {
-        if ch < 128 {
-            out.push(ch.to_u8())
-            continue
-        }
-        let held = out.len()
-        for i in 0u64..128 {
-            if MAC_ROMAN[i].to_u32() == ch { out.push((i + 128).to_u8()) }
-        }
-        if out.len() == held { return .None }
-    }
-    .Some(out)
-}
-
 /// A text in big-endian UTF-16.
 priv fn tables_utf16_be(text: str) -> Vec<u8> {
     let out = std.bytes.Bytes.with_capacity(text.len() * 2)
@@ -533,27 +502,23 @@ priv fn tables_name_overflows(records: [NamedString], places: [u64]) -> u64 {
     count
 }
 
-/// A name record: whether it is the Windows one, its name ID, and its string by number.
+/// A name record: its name ID, and its string by number.
 @derive(Copy)
-priv struct NamedString { windows: bool, id: u16, string: u32 }
+priv struct NamedString { id: u16, string: u32 }
 
-/// The `name` table. The Macintosh records come before the Windows records, and records whose strings have the same bytes share them.
+/// The `name` table. Records whose strings have the same bytes share them.
 priv fn tables_name(names: [LayoutName]) -> FontTable fails { BuildError } {
     let records: Vec<NamedString> = []
     let strings: Vec<Vec<u8>> = []
     let known: Map<Vec<u8>, u32> = Map.new()
-    for windows in [false, true] {
-        for name in names {
-            let encoded = tables_mac_roman(name.text)
-            if windows { encoded = .Some(tables_utf16_be(name.text)) }
-            let .Some(bytes) = encoded else { continue }
-            let string = known.get_cloned(bytes) ?? strings.len().to_u32()
-            if string.to_u64() == strings.len() {
-                known.insert(bytes.clone(), string)
-                strings.push(bytes)
-            }
-            records.push(NamedString { windows, id: name.id, string })
+    for name in names {
+        let bytes = tables_utf16_be(name.text)
+        let string = known.get_cloned(bytes) ?? strings.len().to_u32()
+        if string.to_u64() == strings.len() {
+            known.insert(bytes.clone(), string)
+            strings.push(bytes)
         }
+        records.push(NamedString { id: name.id, string })
     }
     let header = 6 + records.len() * 12
     let order: Vec<u32> = []
@@ -577,7 +542,7 @@ priv fn tables_name(names: [LayoutName]) -> FontTable fails { BuildError } {
     tables_push_field(mut out, records.len().to_i64())
     tables_push_field(mut out, header.to_i64())
     for record in records {
-        for value in (if record.windows { [3i64, 1, 0x409] } else { [1i64, 0, 0] }) { tables_push_field(mut out, value) }
+        for value in [3i64, 1, 0x409] { tables_push_field(mut out, value) }
         out.push_u16_be(record.id)
         tables_push_field(mut out, strings[record.string.to_u64()].len().to_i64())
         tables_push_field(mut out, (places[record.string.to_u64()] - header).to_i64())

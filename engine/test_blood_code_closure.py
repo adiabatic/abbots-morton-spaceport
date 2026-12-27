@@ -106,12 +106,12 @@ SHARED_READERS = {
 
 
 def test_read_back_runs_none_of_the_compiles_code(definitions, reached):
-    """Read-back holds the font to an intent it computes by rules it restates, so a fault in the code that made the font cannot hide in the check of it. Of what the glyph chain and its compile run in the build package, read-back uses the package's common files (`SHARED_FILES`) and the table of the Mac Roman character set alone, and of what they run in the other packages the readers in `SHARED_READERS`. A fault in one of those files could hide."""
+    """Read-back holds the font to an intent it computes by rules it restates, so a fault in the code that made the font cannot hide in the check of it. Of what the glyph chain and its compile run in the build package, read-back uses the package's common files (`SHARED_FILES`) alone, and of what they run in the other packages the readers in `SHARED_READERS`. A fault in one of those files could hide."""
     both = reached(*PARTS["read-back"]["entries"]) & reached(*PARTS["glyph-chain"]["entries"])
     allowed = SHARED_FILES | {
         f"{package}/{name}.blood" for package, names in SHARED_READERS.items() for name in names
     }
-    assert {name for name in both if definitions[name] not in allowed} == {"ams_build.MAC_ROMAN"}
+    assert {name for name in both if definitions[name] not in allowed} == set()
 
 
 def test_the_outgoing_check_reaches_none_of_the_fonts_code(definitions, reached):

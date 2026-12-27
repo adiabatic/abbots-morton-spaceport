@@ -178,20 +178,13 @@ priv fn read_names(data: [u8], span: ams_sweep.TableSpan) -> Vec<OtfName> fails 
         let platform = ams_sweep.be16(data, record)
         let encoding = ams_sweep.be16(data, record + 2)
         let id = ams_sweep.be16(data, record + 6)
-        let roman = platform == 1 && encoding == 0
-        if !roman && platform != 0 && !(platform == 3 && (encoding == 0 || encoding == 1 || encoding == 10)) { fail build_failure("its name table holds name $id for platform $platform in the encoding $encoding, which read-back does not read") }
+        if platform != 0 && !(platform == 3 && (encoding == 0 || encoding == 1 || encoding == 10)) { fail build_failure("its name table holds name $id for platform $platform in the encoding $encoding, which read-back does not read") }
         let from = storage + ams_sweep.be16(data, record + 10)
         let to = from + ams_sweep.be16(data, record + 8)
         if to > span.end { fail unread_table("name", "An offset was out of bounds") }
         let held = data[from..to]
-        out.push(OtfName { platform, encoding, language: ams_sweep.be16(data, record + 4), id, text: if roman { mac_roman_text(held) } else { utf16_text(held) } })
+        out.push(OtfName { platform, encoding, language: ams_sweep.be16(data, record + 4), id, text: utf16_text(held) })
     }
-    out
-}
-
-priv fn mac_roman_text(bytes: [u8]) -> str {
-    let out: str = ""
-    for byte in bytes { out.push_scalar(if byte < 128 { byte.to_u32() } else { MAC_ROMAN[byte.to_u64() - 128].to_u32() }) }
     out
 }
 
@@ -221,16 +214,4 @@ priv fn utf16_text(bytes: [u8]) -> str {
 pub fn OtfTables.holds(t: OtfTables, tag: str) -> bool {
     for held in t.held { if held == tag { return true } }
     false
-}
-
-/// Whether Mac Roman holds every character of a text.
-pub fn is_mac_roman(text: str) -> bool {
-    for character in text.chars() {
-        let point: u32 = character
-        if point < 128 { continue }
-        let known = false
-        for held in MAC_ROMAN { known = known || held.to_u32() == point }
-        if !known { return false }
-    }
-    true
 }
