@@ -24,8 +24,8 @@ pub struct Departure {
     pub codepoints: Vec<DepartureCodepoint>,
 }
 
-/// Departure Mono's file and its glyph names in glyph order, which its layout tables are read with.
-pub struct DepartureFile { pub font: ams_sweep.FontFile, pub names: Vec<str> }
+/// Departure Mono's file, and in glyph order its glyph names, which its layout tables are read with, and the ink of each glyph that has some and is no mark.
+pub struct DepartureFile { pub font: ams_sweep.FontFile, pub names: Vec<str>, pub inks: Vec<Option<DepartureInk>> }
 
 /// The contours a glyph draws, each the points of its moves and lines in order.
 pub struct DepartureContours {
@@ -141,6 +141,7 @@ priv fn departure_of(move font: ams_sweep.FontFile, mut place: str) -> (Departur
     let reader = ams_sweep.CharstringReader.new()
     let drawing = ams_sweep.GlyphDrawing.new()
     let glyphs: Vec<DepartureGlyph> = Vec.with_capacity(names.len())
+    let inks: Vec<Option<DepartureInk>> = Vec.filled(names.len(), .None)
     for glyph in 0..names.len() {
         if names[glyph] == ".notdef" { continue }
         if !subrs { font.first_subrs(mut outlines) catch { ams_sweep.FontFault { message } => fail build_failure("CFF: glyph ${names[glyph]}: ${cff_fault_name(message)}") } }
@@ -153,10 +154,11 @@ priv fn departure_of(move font: ams_sweep.FontFile, mut place: str) -> (Departur
             },
         }
         let (rows, y_offset) = sampled
+        if !rows.is_empty() && !marks[glyph] { inks[glyph] = .Some(DepartureInk { bottom: y_offset * DEPARTURE_PIXEL, top: (y_offset + rows.len().to_i64()) * DEPARTURE_PIXEL }) }
         glyphs.push(DepartureGlyph { name: names[glyph].clone(), rows, y_offset, is_mark: marks[glyph] })
     }
     let codepoints = departure_codepoints(font, names)?
-    (Departure { glyphs, codepoints }, DepartureFile { font, names })
+    (Departure { glyphs, codepoints }, DepartureFile { font, names, inks })
 }
 
 /// Sets the glyphs a GDEF classes as marks.
@@ -341,7 +343,7 @@ priv fn departure_utf16(data: [u8]) -> str {
     out
 }
 
-/// Departure Mono's GDEF, GSUB and GPOS in Mono's glyph order, `order`, with the `usMaxContext` they give and the names their stylistic sets' parameters refer to.
+/// Departure Mono's GDEF, GSUB and GPOS in Mono's glyph order, `order`, and with what Mono adds to them (`departure_amend.blood`), with the `usMaxContext` they give and the names their stylistic sets' parameters refer to.
 pub fn departure_layout(file: DepartureFile, order: Map<str, u16>) -> Layout fails { BuildError } {
     let remap = DepartureRemap.new(file.names, order)?
     let ranks = departure_ranks(order)
@@ -368,6 +370,12 @@ pub fn departure_layout(file: DepartureFile, order: Map<str, u16>) -> Layout fai
         let written = std.bytes.Bytes.into_vec(move made)
         let reading = read_departure_form(tag, written, ranks) catch { BuildError { message } => fail departure_unread(tag, message) }
         if reading.first_difference(held) is .Some(part) { fail build_failure("Mono's $tag does not hold what Departure Mono's does: $part differ") }
+        if tag == "GPOS" {
+            table.anchor_inks(remap.inks(file.inks, order.len()))
+            let amended = ot_table_bytes(table) catch { BuildError { message } => fail departure_unwritten(tag, message) }
+            written = std.bytes.Bytes.into_vec(move amended)
+            let _ = read_departure_form(tag, written, ranks) catch { BuildError { message } => fail departure_unread(tag, message) }
+        }
         layout.tables.push(FontTable { tag: tag.clone(), data: written })
         for label in held.labels { labeled.push(label) }
         if tag == "GSUB" { layout.max_context = departure_context(table)? }

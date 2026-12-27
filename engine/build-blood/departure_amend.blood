@@ -1,0 +1,87 @@
+// What Mono's GPOS holds beyond Departure Mono's. The remap writes Departure Mono's tables as they are (`departure_remap.blood`), and is held to them. What stands here is added to the remapped model, which is then written again.
+//
+// Departure Mono anchors its accented letters and a few more, most of them for the marks above alone or for the marks below alone. In Mono each of its glyphs that has ink and is no mark takes both: a mark above goes at the top of the ink, and a mark below at the bottom of the ink or at the baseline, whichever is lower, each in the middle of the cell. An anchor that Departure Mono gives stays.
+namespace ams_build
+
+/// The middle of a cell, in font units.
+priv const DEPARTURE_MIDDLE: i16 = 175
+
+/// The heights at which a glyph's ink starts and ends, in font units.
+@derive(Copy)
+pub struct DepartureInk { pub bottom: i64, pub top: i64 }
+
+/// The ink of each of Mono's `count` glyphs that is one of Departure Mono's with ink and no mark.
+pub fn DepartureRemap.inks(remap: DepartureRemap, inks: [Option<DepartureInk>], count: u64) -> Vec<Option<DepartureInk>> {
+    let out: Vec<Option<DepartureInk>> = Vec.filled(count, .None)
+    for old in 0..inks.len() { out[remap.ids[old]] = inks[old] }
+    out
+}
+
+/// Whether the marks of each class go above a glyph: the first mark of the class is held by a point above the baseline.
+priv fn OtTable.classes_above(table: OtTable, marks: OtRun, classes: u64) -> Vec<bool> {
+    let above: Vec<bool> = Vec.filled(classes, false)
+    let seen: Vec<bool> = Vec.filled(classes, false)
+    for at in marks.start()..marks.end() {
+        let mark = table.marks[at]
+        if seen[mark.class] { continue }
+        seen[mark.class] = true
+        above[mark.class] = table.anchors[mark.anchor].y > 0
+    }
+    above
+}
+
+/// Appends the anchor of a glyph for the marks above it or below it, and answers its index.
+priv fn OtTable.ink_anchor(mut table: OtTable, ink: DepartureInk, above: bool) -> u32 {
+    let height = if above { ink.top } else { std.num.min(ink.bottom, 0) }
+    table.anchors.push(OtAnchor.at(DEPARTURE_MIDDLE, height.to_i16()))
+    ot_index(table.anchors.len() - 1)
+}
+
+/// Gives every glyph with ink an anchor for each class of marks. A glyph that a mark-to-base lookup covers takes the anchors it lacks there. The others go into a subtable of their own at the end of the last such lookup, so that the lookups that attach marks to marks still come after it.
+pub fn OtTable.anchor_inks(mut table: OtTable, inks: [Option<DepartureInk>]) {
+    let covered: Vec<bool> = Vec.filled(inks.len(), false)
+    let last: Option<u64> = .None
+    for index in 0..table.lookups.len() {
+        if table.lookups[index].kind != 4 { continue }
+        let run = table.lookups[index].subtables
+        for at in run.start()..run.end() {
+            let .MarkAttach { base_coverage, classes, marks, anchors, .. } = table.subtables[at] else { continue }
+            last = .Some(index)
+            let above = table.classes_above(marks, classes.to_u64())
+            let bases: Vec<u16> = []
+            table.pool.coverage_glyphs(base_coverage, mut bases)
+            for base in 0..bases.len() {
+                covered[bases[base]] = true
+                let .Some(ink) = inks[bases[base]] else { continue }
+                for class in 0..above.len() {
+                    let place = anchors.start() + base * above.len() + class
+                    if table.anchor_ids[place] == OT_NONE { table.anchor_ids[place] = table.ink_anchor(ink, above[class]) }
+                }
+            }
+        }
+    }
+    let .Some(index) = last else { return }
+    let run = table.lookups[index].subtables
+    let .MarkAttach { mark_coverage, classes, marks, .. } = table.subtables[run.end() - 1] else { return }
+    let above = table.classes_above(marks, classes.to_u64())
+    let bases: Vec<u16> = []
+    let start = table.anchor_ids.len()
+    for id in 0..inks.len() {
+        if covered[id] { continue }
+        let .Some(ink) = inks[id] else { continue }
+        bases.push(id.to_u16())
+        for class in 0..above.len() {
+            let anchor = table.ink_anchor(ink, above[class])
+            table.anchor_ids.push(anchor)
+        }
+    }
+    if bases.is_empty() { return }
+    let first = table.subtables.len()
+    for at in run.start()..run.end() {
+        let held = table.subtables[at]
+        table.subtables.push(held)
+    }
+    let base_coverage = table.pool.add_coverage(bases)
+    table.subtables.push(.MarkAttach { mark_coverage, base_coverage, classes, marks, bases: ot_index(bases.len()), anchors: OtRun.new(start, table.anchor_ids.len() - start) })
+    table.lookups[index].subtables = OtRun.new(first, run.len.to_u64() + 1)
+}

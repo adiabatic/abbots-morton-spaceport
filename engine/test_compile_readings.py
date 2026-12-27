@@ -90,13 +90,65 @@ def _unordered(value: Any) -> Any:
     return " ".join(sorted(value.split(" "))) if isinstance(value, str) and "|" not in value else value
 
 
+def _anchors(font: TTFont, index: int) -> tuple[dict[str, Any], dict[str, Any]]:
+    """What a lookup of the font that attaches marks holds: each mark's class and anchor, and each base's anchors by class, None where it has none. A glyph of two subtables is a base in the first."""
+    marks: dict[str, Any] = {}
+    bases: dict[str, Any] = {}
+    for table in _lookup(font, "GPOS", index).SubTable:
+        base = "Base" if table.LookupType == 4 else "Mark2"
+        mark = "Mark" if table.LookupType == 4 else "Mark1"
+        for name, record in zip(
+            getattr(table, f"{mark}Coverage").glyphs, getattr(table, f"{mark}Array").MarkRecord, strict=True
+        ):
+            marks[name] = (record.Class, record.MarkAnchor.XCoordinate, record.MarkAnchor.YCoordinate)
+        array = getattr(table, f"{base}Array")
+        for name, record in zip(
+            getattr(table, f"{base}Coverage").glyphs, getattr(array, f"{base}Record"), strict=True
+        ):
+            anchors = getattr(record, f"{base}Anchor")
+            bases.setdefault(
+                name, [anchor and (anchor.XCoordinate, anchor.YCoordinate) for anchor in anchors]
+            )
+    return marks, bases
+
+
 @pytest.mark.parametrize("style", readings.STYLES)
 def test_mono_s_layout_is_departure_mono_s(mono, style):
+    """But for the anchors of the glyphs that marks attach to, which the next test reads."""
     with TTFont(readings.DEPARTURE) as departure, TTFont(mono[style]) as font:
         theirs, ours = readings.layout(departure), readings.layout(font)
-    assert list(theirs) == list(readings.LAYOUT)
-    for tag, table in theirs.items():
-        assert _unordered(ours[tag]) == _unordered(table), tag
+        assert list(theirs) == list(readings.LAYOUT)
+        for tag in ("GDEF", "GSUB"):
+            assert _unordered(ours[tag]) == _unordered(theirs[tag]), tag
+        kinds = [
+            [lookup.LookupType for lookup in one["GPOS"].table.LookupList.Lookup] for one in (departure, font)
+        ]
+        assert kinds == [[4, 4, 4, 6, 6, 6]] * 2
+        for index, kind in enumerate(kinds[0]):
+            (marks, bases), (held_marks, held) = (_anchors(one, index) for one in (departure, font))
+            assert held_marks == marks, index
+            assert kind == 4 or held == bases, index
+
+
+@pytest.mark.parametrize("style", readings.STYLES)
+def test_marks_attach_to_every_glyph_of_departure_mono_s_with_ink(mono, style):
+    """Each has an anchor for the marks above it and one for the marks below it: Departure Mono's where that has one, and otherwise the middle of the cell at the top of its ink, or at the bottom of its ink or the baseline, whichever is lower."""
+    with TTFont(readings.DEPARTURE) as departure, TTFont(mono[style]) as font:
+        theirs, ours = ({}, {})
+        for one, held in ((departure, theirs), (font, ours)):
+            for index in (0, 1, 2):
+                for name, anchors in _anchors(one, index)[1].items():
+                    assert name not in held, name
+                    held[name] = anchors
+        marks = {name for name, kind in departure["GDEF"].table.GlyphClassDef.classDefs.items() if kind == 3}
+        expected = {}
+        for name in departure.getGlyphOrder():
+            bounds = _bounds(readings.glyph(departure, name)["contours"])
+            if not bounds or name in marks or name == ".notdef":
+                continue
+            inks = [(175, bounds[3]), (175, min(0, bounds[2]))]
+            expected[name] = [anchor or ink for anchor, ink in zip(theirs.get(name, inks), inks, strict=True)]
+    assert len(expected) > 1000 and ours == expected
 
 
 # What a reading notices.

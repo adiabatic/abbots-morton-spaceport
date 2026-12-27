@@ -3,6 +3,7 @@
 The mono font bundles Departure Mono's glyphs and its GDEF, GSUB, and GPOS tables, and keeps Departure's glyph names. Both fonts have 550 units per em and give every Departure glyph an advance of 350. So the tests compare (glyph name, x advance, x offset, y offset) directly.
 """
 
+import unicodedata
 from pathlib import Path
 
 import pytest
@@ -61,7 +62,7 @@ def test_per_codepoint_glyph_fidelity(departure, mono):
 # One input per feature. Some inputs may not trigger a substitution, but they still shape the glyphs the feature targets, so the comparison is still meaningful.
 FEATURE_CORPUS = [
     ("combining_mark", "é", None),
-    ("stacked_marks", "ậu", None),
+    ("stacked_marks", "ǎ́u", None),
     ("frac", "1⁄4", {"frac": True}),
     ("numr", "123", {"numr": True}),
     ("dnom", "123", {"dnom": True}),
@@ -87,3 +88,36 @@ FEATURE_CORPUS = [
 def test_feature_parity(departure, mono, name, text, features):
     """With each feature on, the shaped sequence is identical through both fonts."""
     assert shape(departure, text, features) == shape(mono, text, features)
+
+
+def _ink(font: hb.Font, text: str) -> list[tuple[int, int, int, int]]:
+    """Where the ink of each shaped glyph is: its left, right, bottom and top."""
+    buf = hb.Buffer()
+    buf.add_str(text)
+    buf.guess_segment_properties()
+    hb.shape(font, buf)
+    pen, out = 0, []
+    for info, pos in zip(buf.glyph_infos, buf.glyph_positions):
+        extents = font.get_glyph_extents(info.codepoint)  # pyright: ignore[reportAttributeAccessIssue]
+        assert extents is not None
+        left, top = pen + pos.x_offset + extents.x_bearing, pos.y_offset + extents.y_bearing
+        out.append((left, left + extents.width, top + extents.height, top))
+        pen += pos.x_advance
+    return out
+
+
+def test_accents_attach_to_every_letter(mono):
+    """An acute above and a dot below each stand in the cell of the letter before them, not in the next one."""
+    cmap = TTFont(DEPARTURE).getBestCmap()
+    assert cmap is not None
+    letters = [
+        chr(codepoint) for codepoint in sorted(cmap) if unicodedata.category(chr(codepoint)) in ("Lu", "Ll")
+    ]
+    assert len(letters) > 600
+    astray = []
+    for letter in letters:
+        for mark in ("\u0301", "\u0323"):
+            placed = _ink(mono, letter + mark)
+            if not all(0 <= left and right <= 350 for left, right, _, _ in placed):
+                astray.append(f"{letter!r} with U+{ord(mark):04X}: {placed}")
+    assert not astray, "\n".join(astray)
