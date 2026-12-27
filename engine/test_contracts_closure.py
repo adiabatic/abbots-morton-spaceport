@@ -13,7 +13,7 @@ import pytest
 
 from engine.pipeline import build_exec, kernel_exec, spec_exec, spec_load
 from engine.tools import artifact_cycle as ac
-from engine.tools import blood_build
+from engine.tools import blood_build, closure_record
 from engine.tools import contracts_closure as cc
 from engine.tools import cycle_paths
 from engine.tools import engine_gate as rg
@@ -1076,7 +1076,7 @@ def shared():
 """
 
 CHILD_TESTS = '''
-"""One test per recorded fact: a plain read, a font mapped through HarfBuzz, a fixture's read credited to two requesters, a hermetic git child, a child named as the kernel is, an ordinary child, a multiprocessing child, and a dynamic import, which `importlib.import_module` performs without the import audit event a statement raises, so the module's source shows up as a read."""
+"""One test per recorded fact: a plain read, a font mapped through HarfBuzz, a fixture's read credited to two requesters, a hermetic git child, a child named as the kernel is, an ordinary child, a multiprocessing child, a dynamic import, which `importlib.import_module` performs without the import audit event a statement raises, so the module's source shows up as a read, and a spec reading an earlier read left in the process, which starts no child and still names the spec loader."""
 
 import multiprocessing
 import subprocess
@@ -1128,6 +1128,13 @@ def test_dynamic_import():
     import importlib
 
     assert importlib.import_module("engine.tools.green_record")
+
+
+def test_reused_spec_reading():
+    from engine.pipeline import spec_load
+
+    spec_load._TEXTS_READ["read-yaml", "a: 1\\n"] = [{{"a": 1}}]
+    assert spec_load.read_yaml(["a: 1\\n"]) == [[{{"a": 1}}]]
 '''
 
 
@@ -1146,7 +1153,7 @@ class TestTheRecorderEndToEnd:
     def test_every_recorded_fact_is_written_to_the_sidecar(self, pytester, monkeypatch, tmp_path, workers):
         sidecar = tmp_path / "closures.json"
         result = _child(pytester, monkeypatch, "-n", workers, "--closure-record", str(sidecar))
-        result.assert_outcomes(passed=9)
+        result.assert_outcomes(passed=10)
         payload = cc.read_sidecar(sidecar)
         assert payload is not None
         tests = payload["tests"]
@@ -1168,6 +1175,11 @@ class TestTheRecorderEndToEnd:
         assert tests["test_child.py::test_ordinary_child"]["untraced_inputs"]
         assert tests["test_child.py::test_multiprocessing_child"]["untraced_inputs"]
         assert "engine/tools/green_record.py" in tests["test_child.py::test_dynamic_import"]["reads"]
+        assert tests["test_child.py::test_reused_spec_reading"]["programs"] == ["ams-spec"]
+        assert not tests["test_child.py::test_reused_spec_reading"]["untraced_inputs"]
+
+    def test_the_spec_loader_and_the_recorder_name_one_event(self):
+        assert spec_load.PROGRAM_EVENT == closure_record.PROGRAM_EVENT
 
     def test_a_selection_file_keeps_its_tests_off_and_they_stay_collected(
         self, pytester, monkeypatch, tmp_path
@@ -1187,7 +1199,7 @@ class TestTheRecorderEndToEnd:
             "--closure-skip",
             str(selection),
         )
-        result.assert_outcomes(passed=7, deselected=2)
+        result.assert_outcomes(passed=8, deselected=2)
         payload = cc.read_sidecar(sidecar)
         assert payload is not None
         assert "test_child.py::test_plain_read" in payload["collected"]
@@ -1195,7 +1207,7 @@ class TestTheRecorderEndToEnd:
 
     def test_without_the_option_no_sidecar_is_written(self, pytester, monkeypatch, tmp_path):
         result = _child(pytester, monkeypatch, "-n", "0")
-        result.assert_outcomes(passed=9)
+        result.assert_outcomes(passed=10)
         assert not list(tmp_path.glob("*.json"))
 
 

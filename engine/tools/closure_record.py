@@ -75,6 +75,10 @@ PROGRAMS = (
 )
 
 
+# The audit event a call raises, with a program's binary name, when what it returns is that program's answer although the call may start no process of it, as `spec_load._read_texts` does for a text an earlier call read; engine/conftest.py names the program on the item, as it does for the program's child. `spec_load.PROGRAM_EVENT` is the same event.
+PROGRAM_EVENT = "ams.program"
+
+
 def hermetic_child(argv: object) -> bool:
     """Whether a spawned command reads nothing from the working tree. The `git` subcommands in `HERMETIC_GIT_SUBCOMMANDS` read only the object store and refs (`cat-file` and `archive` by sha, `rev-parse` by ref or `HEAD:<path>`), so no file edit can change their output and a test that spawns one keeps traced inputs. Any other child leaves the test's inputs untraced: `git status`, `git ls-files`, and `git diff` read the index and the working tree, and a non-git child can read anything."""
     if not isinstance(argv, (list, tuple)) or len(argv) < 2:
