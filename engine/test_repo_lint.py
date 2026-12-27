@@ -449,7 +449,20 @@ def test_a_report_anywhere_and_a_plan_outside_engine_are_found(tmp_path):
 # --- doc-refs ---
 
 
-def test_a_reference_that_names_nothing_is_found_where_it_is_written(tmp_path):
+@pytest.fixture
+def exempt_lists(monkeypatch):
+    """Run doc_refs's check on a thread, so that the exempt lists a test sets reach it, and start both lists empty."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from engine.tools import doc_refs
+
+    monkeypatch.setattr(rl, "ProcessPoolExecutor", ThreadPoolExecutor)
+    monkeypatch.setattr(doc_refs, "UNTRACKED_PATHS", {})
+    monkeypatch.setattr(doc_refs, "EXTERNAL_NAMES", {})
+    return doc_refs
+
+
+def test_a_reference_that_names_nothing_is_found_where_it_is_written(tmp_path, exempt_lists):
     root = _repo(
         tmp_path,
         {
@@ -472,6 +485,22 @@ def test_a_run_over_some_files_resolves_their_references_against_the_whole_check
     root = _repo(tmp_path, {"doc/a.md": "See `doc/b.md`.\n", "doc/b.md": "See `doc/gone.md`.\n"})
     assert rl.lint(rl.Tree(root, ["doc/a.md"]), ["doc-refs"]) == []
     assert _found(rl.Tree(root, ["doc/b.md"]), "doc-refs") == [("doc/b.md", 1)]
+
+
+def test_a_run_over_every_file_reports_an_exempt_list_entry_no_reference_uses(
+    tmp_path, exempt_lists, monkeypatch
+):
+    """A run over some files cannot tell whether the others use an entry, so only a run over every file reports one."""
+    monkeypatch.setattr(
+        exempt_lists, "EXTERNAL_NAMES", {"USED_MACRO": "a test's reason", "GONE_MACRO": "a test's reason"}
+    )
+    root = _repo(tmp_path, {"doc/a.md": "See `USED_MACRO`.\n", "doc/b.md": "Nothing.\n"})
+    found = rl.lint(rl.Tree(root), ["doc-refs"])
+    assert [(violation.path, violation.rule) for violation in found] == [
+        ("engine/tools/doc_refs.py", "doc-refs")
+    ]
+    assert "`GONE_MACRO` exempts no reference" in found[0].message
+    assert rl.lint(rl.Tree(root, ["doc/b.md"]), ["doc-refs"]) == []
 
 
 # --- versions ---

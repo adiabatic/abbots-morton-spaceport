@@ -1,6 +1,6 @@
 """Checks that every reference between prose and code resolves: a path names a tracked file, a section citation names a section of the doc it cites, a code symbol prose names is defined, and a `make` target exists. A doc can then be cut down, or code renamed, without leaving a dangling pointer behind.
 
-Run it from the repository root as `uv run python -m engine.tools.doc_refs` (`make doc-refs`). It reads the files `git ls-files` lists, prints `path:line: message` for each reference that names nothing, then a line counting the references it checked by kind, and exits 1 when it printed a problem. `--unchecked` also lists the section citations that name no doc. It reads no build output. `make lint` runs the same check as its `doc-refs` rule (`engine/tools/repo_lint.py`), over the files the lint reads, and prints no counts.
+Run it from the repository root as `uv run python -m engine.tools.doc_refs` (`make doc-refs`). It reads the files `git ls-files` lists, prints `path:line: message` for each reference that names nothing and for each `UNTRACKED_PATHS` or `EXTERNAL_NAMES` entry that no reference uses (at the entry's line in this module), then a line counting the references it checked by kind, and exits 1 when it printed a problem. `--unchecked` also lists the section citations that name no doc. It reads no build output. `make lint` runs the same check as its `doc-refs` rule (`engine/tools/repo_lint.py`), over the files the lint reads, and prints no counts; it reports unused entries only in a run over every file (`make lint`, not the edit hook's run over one file), since a run over some files cannot tell whether the others use an entry.
 
 What it reads as prose: Markdown outside fenced code blocks, and the whole of every Python, JavaScript, YAML and TOML file, every JSON schema, the Makefile and the workflows, with two exceptions. In a Python test module (`test_*.py`, `conftest.py`, and the fixture trees) only docstrings and comments count, since its other strings are fixtures, and a path its own code also names is a fixture it makes. In JavaScript a backtick opens a template literal, so backticked references count only in comments. A Blood file (`.blood`) is read for its comments alone, `//` and `///`, and what stands inside a string is no comment. `FONTLOG.md` is not read: its released entries are never edited. A line is the unit of context, since no prose here is hard-wrapped.
 
@@ -59,31 +59,23 @@ _GENERATED_SAMPLES = tuple(
     entry.replace("*", "x") + ("x" if entry.endswith("/") else "") for entry in GENERATED
 )
 
-# Paths prose names that are not in the tree, each with the reason the mention stays.
+# Paths prose names that are not in the tree, each with the reason the mention stays. A run over every file reports an entry that no mention uses.
 UNTRACKED_PATHS: dict[str, str] = {
     "glyph_data/quikscript.yaml": "the old font's source, which the prose cites as history",
-    "glyph_data/senior_quikscript_kerning.yaml": "the old font's kerning file, which the prose cites as history",
-    "site/calt-namer-test.html": "the throwaway page the namer-dot investigation used, never checked in",
     "doc/rune-schema-guide.md": "the separate guide the schema-documentation plan rejected",
 }
 
-# Backticked SCREAMING_CASE and _private names that are defined outside this tree, or that prose names on purpose although no code has them.
+# Backticked SCREAMING_CASE and _private names that are defined outside this tree, or that prose names on purpose although no code has them. A run over every file reports an entry that no backticked name uses.
 EXTERNAL_NAMES: dict[str, str] = {
     "EVFILT_PROC": "a constant of macOS's C library",
     "F_DUPFD": "a constant of the C library",
     "GIT_DIR": "git's environment variable",
-    "HAVE_CORETEXT": "HarfBuzz's build macro",
-    "HB_BUFFER_CLUSTER_LEVEL_MONOTONE_CHARACTERS": "HarfBuzz's C API",
-    "HB_BUFFER_CLUSTER_LEVEL_MONOTONE_GRAPHEMES": "HarfBuzz's C API",
-    "HB_NO_MT": "HarfBuzz's build macro, which uharfbuzz passes and the sweep binary's build leaves out",
     "M_ARENA_MAX": "a constant of glibc",
     "NOTE_CRITICAL": "kqueue's timer flag, which fault_kit.py binds as _NOTE_CRITICAL",
     "NOTE_EXIT": "a constant of macOS's C library",
     "PATH_MAX": "a constant of the C library",
     "POSIX_SPAWN_CLOEXEC_DEFAULT": "a constant of macOS's C library",
-    "USE_HARFBUZZ_REPACKER": "fontTools' option",
     "XPC_SERVICE_NAME": "launchd's environment variable",
-    "_exit_noentry_fallback": "the old font's scorer, which the prose cites as history",
 }
 
 # Backticked references that stay in a file although they name nothing, by the file and the reference as written, each with the reason the file is not edited to drop it.
@@ -190,10 +182,12 @@ class Report:
     problems: list[Problem] = field(default_factory=list)
     counts: Counter[str] = field(default_factory=Counter)
     unchecked: list[Problem] = field(default_factory=list)
+    # The `UNTRACKED_PATHS` and `EXTERNAL_NAMES` entries that no reference used, each at its line in this module; only a run over every file finds them.
+    unused: list[Problem] = field(default_factory=list)
 
     def summary(self, seconds: float) -> str:
         kinds = ", ".join(f"{kind} {self.counts[kind]}" for kind in KINDS)
-        return f"doc_refs: {self.counts.total()} references checked ({kinds}); {len(self.unchecked)} bare section citations name no doc and were checked only against every numbered doc; {len(self.problems)} broken; {seconds:.2f}s"
+        return f"doc_refs: {self.counts.total()} references checked ({kinds}); {len(self.unchecked)} bare section citations name no doc and were checked only against every numbered doc; {len(self.problems)} broken; {len(self.unused)} exempt-list entries unused; {seconds:.2f}s"
 
 
 @dataclass(frozen=True)
@@ -712,9 +706,34 @@ class _Checker:
         self.report = Report()
         self.fixture_text: tuple[str, str] | None = None
         self.reported: set[tuple[str, int, str]] = set()
+        # The `UNTRACKED_PATHS` and `EXTERNAL_NAMES` entries some reference used, by the list and the entry.
+        self.used: set[tuple[str, str]] = set()
 
     def problem(self, path: str, line: int, message: str) -> None:
         self.report.problems.append(Problem(path, line, message))
+
+    def use(self, path: str, exempt: str, entry: str) -> None:
+        """Record that a reference in the file at `path` used the `exempt` list's `entry`. This module's own entries, which spell the entries, are no use of them."""
+        if path != _SELF:
+            self.used.add((exempt, entry))
+
+    def report_unused(self) -> None:
+        """Report each exempt-list entry that no reference used, at its line in this module, or at the line that opens its list when the module does not spell it."""
+        source = Path(__file__).read_text(encoding="utf-8").split("\n")
+        for exempt, entries in (("UNTRACKED_PATHS", UNTRACKED_PATHS), ("EXTERNAL_NAMES", EXTERNAL_NAMES)):
+            opening = next((n for n, text in enumerate(source, 1) if text.startswith(f"{exempt}:")), 1)
+            for entry in entries:
+                if (exempt, entry) in self.used:
+                    continue
+                spelled = f'    "{entry}":'
+                line = next((n for n, text in enumerate(source, 1) if text.startswith(spelled)), opening)
+                self.report.unused.append(
+                    Problem(
+                        _SELF,
+                        line,
+                        f"the {exempt} entry `{entry}` exempts no reference; drop the entry",
+                    )
+                )
 
     def run(self) -> Report:
         for path in self.tree.files:
@@ -735,6 +754,8 @@ class _Checker:
                 # A backtick in JavaScript code opens a template literal, so only its comments hold backticked references.
                 if "`" in line and (not path.endswith(".js") or line.lstrip().startswith(("//", "*", "/*"))):
                     self.check_backticks(path, lineno, line)
+        if self.scan is None:
+            self.report_unused()
         return self.report
 
     # --- paths
@@ -755,6 +776,8 @@ class _Checker:
                 if not (self.tree.exists(mention) or _generated(mention)):
                     continue
             self.report.counts["path"] += 1
+            if mention in UNTRACKED_PATHS:
+                self.use(path, "UNTRACKED_PATHS", mention)
             if self.path_resolves(mention) or _held(path, mention):
                 continue
             if self.fixture_text and self.fixture_text[0].count(mention) > self.fixture_text[1].count(
@@ -784,9 +807,12 @@ class _Checker:
         for match in _BARE_FILE_RE.finditer(line):
             name = match.group(1)
             self.report.counts["path"] += 1
-            if name not in tree.basenames and not any(
-                posixpath.basename(untracked) == name for untracked in UNTRACKED_PATHS
-            ):
+            if name in tree.basenames:
+                continue
+            untracked = [entry for entry in UNTRACKED_PATHS if posixpath.basename(entry) == name]
+            for entry in untracked:
+                self.use(path, "UNTRACKED_PATHS", entry)
+            if not untracked:
                 self.problem(
                     path,
                     lineno,
@@ -995,7 +1021,9 @@ class _Checker:
                 continue
             if _SCREAMING_RE.fullmatch(name) or _PRIVATE_RE.fullmatch(name):
                 self.report.counts["name"] += 1
-                if name not in EXTERNAL_NAMES and name not in self.tree.code_words():
+                if name in EXTERNAL_NAMES:
+                    self.use(path, "EXTERNAL_NAMES", name)
+                elif name not in self.tree.code_words():
                     self.reported.add((path, lineno, name))
                     self.problem(
                         path,
@@ -1217,13 +1245,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     started = time.perf_counter()
     report = check(ROOT)
-    for problem in report.problems:
+    for problem in (*report.problems, *report.unused):
         print(problem)
     if args.unchecked:
         for unchecked in report.unchecked:
             print(f"{unchecked} (checked only against every numbered doc)")
     print(report.summary(time.perf_counter() - started), file=sys.stderr)
-    return 1 if report.problems else 0
+    return 1 if report.problems or report.unused else 0
 
 
 if __name__ == "__main__":

@@ -40,10 +40,11 @@ class Violation:
 
 
 class Tree:
-    """The files one run reads, repo-relative: the ones `files` names, or every file of the checkout at `root` (`checkout`). Texts are read once and cached; a file that is not UTF-8 has no text."""
+    """The files one run reads, repo-relative: the ones `files` names, or every file of the checkout at `root` (`checkout`), in which case `whole` is true. Texts are read once and cached; a file that is not UTF-8 has no text."""
 
     def __init__(self, root: Path, files: Iterable[str] | None = None) -> None:
         self.root = root
+        self.whole = files is None
         self._files = sorted(files) if files is not None else None
         self._checkout: list[str] | None = None
         self._texts: dict[str, str | None] = {}
@@ -536,12 +537,14 @@ def rule_note_files(tree: Tree) -> Iterator[Violation]:
 
 
 def rule_doc_refs(tree: Tree) -> Iterator[Violation]:
-    """Every path, section citation, code symbol, name and make target that prose names resolves, as engine/tools/doc_refs.py (`make doc-refs`) checks it: the references written in the files the run reads, against every file of the checkout. The check is CPU-bound Python, so it runs in a process of its own; on a thread it would hold the interpreter lock against the other rules."""
+    """Every path, section citation, code symbol, name and make target that prose names resolves, as engine/tools/doc_refs.py (`make doc-refs`) checks it: the references written in the files the run reads, against every file of the checkout. A run over every file (`Tree.whole`) also reports each `UNTRACKED_PATHS` or `EXTERNAL_NAMES` entry of that module that no reference uses; a run over some files (the hook's) cannot tell, and does not. The check is CPU-bound Python, so it runs in a process of its own; on a thread it would hold the interpreter lock against the other rules."""
     from engine.tools import doc_refs
 
     with ProcessPoolExecutor(max_workers=1) as pool:
-        report = pool.submit(doc_refs.check, tree.root, tree.checkout(), tree.files()).result()
-    for problem in report.problems:
+        report = pool.submit(
+            doc_refs.check, tree.root, tree.checkout(), None if tree.whole else tree.files()
+        ).result()
+    for problem in (*report.problems, *report.unused):
         yield Violation(problem.path, problem.line, "doc-refs", problem.message)
 
 

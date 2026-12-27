@@ -493,6 +493,44 @@ impl Word for Grain {
 # --- names and make targets
 
 
+def test_an_exempt_list_entry_no_reference_uses_is_reported(tmp_path, monkeypatch):
+    """A run over every file reports each `UNTRACKED_PATHS` and `EXTERNAL_NAMES` entry that no reference used, and not one that a reference did; a run over some of the files reports none."""
+    monkeypatch.setattr(
+        doc_refs,
+        "UNTRACKED_PATHS",
+        {"engine/old.yaml": "a test's reason", "doc/gone.html": "a test's reason"},
+    )
+    monkeypatch.setattr(
+        doc_refs, "EXTERNAL_NAMES", {"USED_MACRO": "a test's reason", "GONE_MACRO": "a test's reason"}
+    )
+    files = {"doc/note.md": "The old font read `engine/old.yaml` and `USED_MACRO`.\n"}
+    report = _check(tmp_path, files)
+    assert report.problems == []
+    assert [problem.message for problem in report.unused] == [
+        "the UNTRACKED_PATHS entry `doc/gone.html` exempts no reference; drop the entry",
+        "the EXTERNAL_NAMES entry `GONE_MACRO` exempts no reference; drop the entry",
+    ]
+    assert {problem.path for problem in report.unused} == {"engine/tools/doc_refs.py"}
+    assert doc_refs.check(tmp_path, [*CODE, *files], scan=["doc/note.md"]).unused == []
+
+
+def test_a_bare_file_name_uses_the_untracked_path_it_names(tmp_path, monkeypatch):
+    monkeypatch.setattr(doc_refs, "UNTRACKED_PATHS", {"doc/gone.html": "a test's reason"})
+    monkeypatch.setattr(doc_refs, "EXTERNAL_NAMES", {})
+    report = _check(tmp_path, {"doc/note.md": "gone.html's checker\n"})
+    assert report.problems == [] and report.unused == []
+
+
+def test_this_modules_own_spelling_of_an_entry_is_no_use_of_it(tmp_path, monkeypatch):
+    """The exempt lists in engine/tools/doc_refs.py spell each path they hold, which does not count as a reference to it."""
+    monkeypatch.setattr(doc_refs, "UNTRACKED_PATHS", {"engine/old.yaml": "a test's reason"})
+    monkeypatch.setattr(doc_refs, "EXTERNAL_NAMES", {})
+    files = {"engine/tools/doc_refs.py": 'UNTRACKED_PATHS = {"engine/old.yaml": "a reason"}\n'}
+    assert [problem.message.split(";")[0] for problem in _check(tmp_path, files).unused] == [
+        "the UNTRACKED_PATHS entry `engine/old.yaml` exempts no reference"
+    ]
+
+
 def test_a_backticked_constant_must_occur_in_code(tmp_path):
     assert _one(tmp_path, "`LIMIT_BYTES` and `XPC_SERVICE_NAME` and `make doc-refs`\n") == []
     problems = _one(tmp_path, "`GONE_BYTES` and `_gone_helper()`\n")
@@ -523,16 +561,42 @@ def test_the_command_prints_each_problem_and_fails(tmp_path, monkeypatch, capsys
         (tmp_path / name).write_text(text)
     monkeypatch.setattr(doc_refs, "ROOT", tmp_path)
     monkeypatch.setattr(doc_refs, "tracked_files", lambda root: list(files))
+    monkeypatch.setattr(doc_refs, "UNTRACKED_PATHS", {})
+    monkeypatch.setattr(doc_refs, "EXTERNAL_NAMES", {})
     assert doc_refs.main(["--unchecked"]) == 1
     out, err = capsys.readouterr()
     assert out.splitlines()[0].startswith("doc/note.md:1: `engine/pipeline/gone.py` names no tracked file")
     assert (
         out.splitlines()[-1] == "doc/note.md:1: `§99` names no doc (checked only against every numbered doc)"
     )
-    assert "references checked (path " in err and "; 2 broken;" in err
+    assert "references checked (path " in err and "; 2 broken; 0 exempt-list entries unused;" in err
+
+
+def test_the_command_prints_each_unused_exempt_list_entry_and_fails(tmp_path, monkeypatch, capsys):
+    for name, text in CODE.items():
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text(text)
+    monkeypatch.setattr(doc_refs, "ROOT", tmp_path)
+    monkeypatch.setattr(doc_refs, "tracked_files", lambda root: list(CODE))
+    monkeypatch.setattr(doc_refs, "UNTRACKED_PATHS", {})
+    monkeypatch.setattr(doc_refs, "EXTERNAL_NAMES", {"GONE_MACRO": "a test's reason"})
+    assert doc_refs.main([]) == 1
+    out, err = capsys.readouterr()
+    assert out.splitlines() == [
+        "engine/tools/doc_refs.py:{}: the EXTERNAL_NAMES entry `GONE_MACRO` exempts no reference; drop the entry".format(
+            next(
+                n
+                for n, line in enumerate(Path(doc_refs.__file__).read_text().split("\n"), 1)
+                if line.startswith("EXTERNAL_NAMES:")
+            )
+        )
+    ]
+    assert "; 0 broken; 1 exempt-list entries unused;" in err
 
 
 def test_the_command_passes_a_clean_tree(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(doc_refs, "UNTRACKED_PATHS", {})
+    monkeypatch.setattr(doc_refs, "EXTERNAL_NAMES", {})
     for name, text in CODE.items():
         (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / name).write_text(text)
