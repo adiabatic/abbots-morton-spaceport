@@ -167,6 +167,13 @@ policy:
         then: {family: qsRoe}
   extend: []
   contract: []
+  kern_apart:
+  - stance: half
+    exit: x-height
+    when:
+      right:
+        family:
+        - qsZoo
   resolve: []
   groups: {}
 kern:

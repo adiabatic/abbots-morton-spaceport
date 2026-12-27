@@ -487,6 +487,43 @@ test "a kern that makes unjoined letters touch or pass is an error" {
     assert kern_told(bar, bar, .Some(-1), std.i64.MIN).is_empty() && first_moved([1, 3], std.i64.MAX - 1) == std.i64.MIN + 1
 }
 
+/// Three glyphs, the first apart from the second and the second joined to the third under the third one's anchor, or the first two joined and the third apart, with a kern of `by` at the break. The join is reached under the combinations of `under` and the break under the first.
+priv fn three_told(rows: [[str]; 3], joins_last: bool, by: i64, under: u32) -> Vec<str> {
+    let t = gated(move chain())
+    let cells = [t.chain.cell("qsMay", "loop", "-", "-", []), t.chain.cell("qsNo", "bare", "-", "-", []), t.chain.cell("qsNo", "bare", "b", "-", [])]
+    let names: [str; 3] = ["may", "no", "low"]
+    let joint: u64 = if joins_last { 1 } else { 0 }
+    for i in 0..3 {
+        let width = rows[i][0].len().to_i64()
+        let exit: Option<(i64, i64)> = if i == joint { .Some((width, 0)) } else { .None }
+        let entry: Option<(i64, i64)> = if i == joint + 1 { .Some((1, 0)) } else { .None }
+        t.glyphs.push(t.glyph(cells[i], names[i], rows[i], entry, exit))
+    }
+    t.kern_cells = [cells[0].clone(), cells[1].clone(), cells[2].clone()]
+    t.table(1, [if joins_last { "may no break 0" } else { "no low break 0" }])
+    t.table(under, [if joins_last { "no low baseline 0" } else { "may no baseline 0" }])
+    t.member_values = [if joins_last { MemberValue { left: 0, right: 1, by } } else { MemberValue { left: 1, right: 2, by } }]
+    let report = t.run() catch { BuildError { message } => { return [message.clone()] } }
+    let out: Vec<str> = []
+    for line in contacts(report.errors, true) { if line.starts_with("contact:may:no:low:") { out.push(line.clone()) } }
+    out
+}
+
+test "a kern that carries a joined letter into one two places away is an error" {
+    let foot: [str] = [" ", " ", "#"]
+    let high: [str] = ["#", " ", " "]
+    let low: [str] = ["   ", "   ", "###"]
+    // The third letter reaches back under the second, which stands clear of the first.
+    assert three_told([foot, high, low], true, 0, 1).is_empty()
+    assert three_told([foot, high, low], true, -1, 1) == ["contact:may:no:low:touch:edges1:kern-1: may + no + low: a kern of -1 makes the outer two touch at rows [0], pixel edges shared: 1"]
+    assert three_told([foot, high, low], true, -2, 1) == ["contact:may:no:low:overlap:px1:kern-2: may + no + low: a kern of -2 makes the outer two overlap at [(0, 0)]"]
+    // No text holds both the join and the break when no combination of the sets reaches both.
+    assert three_told([foot, high, low], true, -2, 2).is_empty()
+    // The first letter reaches over the second, which the third is kerned to.
+    assert three_told([["###", "  #", "  #"], [" ", " ", "#"], ["#", " ", " "]], false, 0, 1).is_empty()
+    assert !three_told([["###", "  #", "  #"], [" ", " ", "#"], ["#", " ", " "]], false, -2, 1).is_empty()
+}
+
 test "a cosmetic copy is overlaid at its cell's kerned breaks" {
     let t = two_bars(["#  "], ["  #"])
     t.cosmetic.push(t.glyph(t.kern_cells[0].clone(), "may.ss06", ["###"], .None, .None))

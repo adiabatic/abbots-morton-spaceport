@@ -544,6 +544,11 @@ def facing_scope(lead: str, follow: str) -> Scope:
     return Scope(FACING, leading.rune, own, _follower_keys(follow))
 
 
+def kerned_by_itself(pair: kern.FacingPair) -> bool:
+    """Whether the pair's break has a shape on either side that is kerned by itself for the letter joined to it: one its side names by its drawing, such as a `kern_apart` or `pad_left` record's copy."""
+    return pair.following.bitmap is not None or pair.leading.bitmap is not None
+
+
 def group_scope(name: str, follow: str) -> Scope:
     """Return the scope of the record that kerns every mark of the kern group `name` before the following side `follow`, a whole rune or a mark among them. Raises `ValueError` when `follow` is not a side name."""
     return Scope(GROUP, group_owner(name), (), _follower_keys(follow))

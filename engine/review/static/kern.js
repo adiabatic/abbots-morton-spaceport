@@ -731,6 +731,51 @@ function edgeBlanks(glyph, inkX, leading) {
   return blanks;
 }
 
+const beyondCache = new WeakMap();
+
+// The letters that join a shape kerned by itself, one its side names by its drawing (`bitmap`), such as a `policy.kern_apart` record's, on the side away from the break, by the shape's glyph: `after` for a following shape that stands over the next letter, `before` for a leading one that stands under the last. Each is `{glyph, dx}`, the letter's glyph and how far right of the shape's pen position its own is, from the witness text of the joined group that holds the two. A kern moves such a letter along with the shape, and its ink can be the nearest to the letter across the break.
+function beyondIndex(model) {
+  const held = beyondCache.get(model);
+  if (held) return held;
+  const { doc } = model;
+  const index = { after: new Map(), before: new Map() };
+  for (const side of doc.sides ?? []) {
+    if ((side.bitmap ?? null) === null) continue;
+    const map = side.facing === 'following' ? index.after : index.before;
+    const found = [];
+    for (const cell of side.cells) map.set(cell, found);
+  }
+  for (const group of index.after.size + index.before.size > 0 ? doc.joined : []) {
+    if (group.witness === null) continue;
+    const { x } = doc.texts[group.witness];
+    const [left, right] = group.member;
+    const dx = x[group.at + 1] - x[group.at];
+    index.after.get(left)?.push({ glyph: right, dx });
+    index.before.get(right)?.push({ glyph: left, dx: -dx });
+  }
+  beyondCache.set(model, index);
+  return index;
+}
+
+// The letters beyond a glyph on the far side of a break (`beyondIndex`): past the leading glyph with `leading`, and otherwise past the following one.
+export function beyondOf(model, glyphId, leading) {
+  return beyondIndex(model)[leading ? 'before' : 'after'].get(glyphId) ?? [];
+}
+
+// A glyph's blanks at a break (`edgeBlanks`), the letters beyond it included: on each row, the least blank of any of them.
+export function glyphBlanks(model, glyphId, leading) {
+  const { doc } = model;
+  const inkX = doc.ink_x ?? 1;
+  const blanks = edgeBlanks(doc.glyphs[glyphId], inkX, leading);
+  for (const { glyph, dx } of beyondOf(model, glyphId, leading)) {
+    const other = doc.glyphs[glyph];
+    // A leading edge is measured from the shape's advance and a following one from its pen position.
+    const moved = leading ? doc.glyphs[glyphId].adv - other.adv - dx : dx;
+    for (const [y, blank] of edgeBlanks(other, inkX, leading)) blanks.set(y, Math.min(blanks.get(y) ?? Infinity, blank + moved));
+  }
+  return blanks;
+}
+
 // The (leading, following) drawings a facing pair's junction is measured over: one, or each of those a mixed side takes.
 function junctionDrawings(pair) {
   return Array.isArray(pair.drawings) && pair.drawings.length > 1 ? pair.drawings : [pair.member];
@@ -739,11 +784,10 @@ function junctionDrawings(pair) {
 // A facing pair's junction at a value of 0, as a map from a (leading row, following row) key to the gap between the two sides' ink there; over a pair with a mixed side, the smallest gap among its drawings.
 export function junctionOf(model, pairId) {
   const doc = model.doc;
-  const inkX = doc.ink_x ?? 1;
   const gaps = new Map();
   for (const [lead, follow] of junctionDrawings(doc.pairs[pairId])) {
-    const right = edgeBlanks(doc.glyphs[lead], inkX, true);
-    const left = edgeBlanks(doc.glyphs[follow], inkX, false);
+    const right = glyphBlanks(model, lead, true);
+    const left = glyphBlanks(model, follow, false);
     for (const [leadY, blank] of right) {
       for (const step of [-1, 0, 1]) {
         const other = left.get(leadY + step);
@@ -759,10 +803,9 @@ export function junctionOf(model, pairId) {
 // A facing pair's leading or following side's blanks (`edgeBlanks`) by glyph-space y; over a mixed side, the smallest blank among its drawings on each row.
 export function sideBlanks(model, pairId, leading) {
   const doc = model.doc;
-  const inkX = doc.ink_x ?? 1;
   const blanks = new Map();
   for (const drawing of junctionDrawings(doc.pairs[pairId])) {
-    for (const [y, blank] of edgeBlanks(doc.glyphs[drawing[leading ? 0 : 1]], inkX, leading)) blanks.set(y, Math.min(blanks.get(y) ?? Infinity, blank));
+    for (const [y, blank] of glyphBlanks(model, drawing[leading ? 0 : 1], leading)) blanks.set(y, Math.min(blanks.get(y) ?? Infinity, blank));
   }
   return blanks;
 }
@@ -1041,7 +1084,7 @@ const comparablesCache = new WeakMap();
 // A side's facing edge, from its first cell: the blank pixels on each inked row (`edgeBlanks`).
 export function sideEdge(model, sideId) {
   const side = model.doc.sides[sideId];
-  return edgeBlanks(model.doc.glyphs[side.cells[0]], model.doc.ink_x ?? 1, side.facing === 'leading');
+  return glyphBlanks(model, side.cells[0], side.facing === 'leading');
 }
 
 // How alike two edges are: `offset`, how many pixels further from its boundary `other`'s ink sits than `mine`'s (the median over the rows both ink), and `distance`, the pixels by which the two differ in all once that is taken out, with `MISSING_ROW` for each row only one inks. Null when they ink no row in common.
@@ -1173,4 +1216,12 @@ export function relationWord(relative) {
   const word = { same: 'same', mirror: 'mirror', flip: 'upside down', turn: 'half turn' }[relative.relation] ?? relative.relation;
   if (relative.distance !== undefined) return `near ${word}, ${relative.distance} px`;
   return relative.exact ? word : `≈ ${word}`;
+}
+
+// What to say of an edit the server wrote with these `changes`, or '' when it did as asked: that the file holds no record for the value `by`, and each shape the edit left where it has room.
+export function appliedNote(changes, by) {
+  const notes = [];
+  if (by !== null && changes.some((one) => one.after === null)) notes.push('That value is what the scope takes without a record of its own, so the file holds none.');
+  for (const { scope } of changes.filter((one) => one.hold)) notes.push(`${scope} is looser, since the letter joined to it would bump.`);
+  return notes.join(' ');
 }

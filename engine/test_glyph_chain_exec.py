@@ -173,13 +173,15 @@ def _kerned_breaks_as_the_review_server_checks_them(
     spec: ResolvedSpec, build: Path, chain: glyph_chain_exec.GlyphChain, allow: Collection[str] = ()
 ) -> None:
     """The findings the answer has at kerned breaks are the ones the review server's check gives over the same records and kerned breaks (`defects.check_kerned_breaks`). The binary reports a break that a join row records before the others, so the two are compared sorted."""
-    resolution = fixtures.kern_resolution(spec, chain, _table(build))
+    table = _table(build)
+    resolution = fixtures.kern_resolution(spec, chain, table)
     cells = chain.glyphs["cells"]
     report = defects.check_kerned_breaks(
         frozenset(allow),
         {**resolution.realized, **cells},
         resolution.member_values(),
         defects.cosmetic_glyphs(spec, cells),
+        defects.joined_cells(table[1], cells),
     )
     for answered, checked in ((chain.errors, report.errors), (chain.blessed, report.blessed)):
         kerned = [defect for defect in answered if re.search(r":kern[+-]\d+$", defect.signature)]

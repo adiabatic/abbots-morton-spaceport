@@ -253,6 +253,51 @@ test "pad_left binds a padded copy on the stance's exit" {
     }
 }
 
+/// ·It with a stub that a join at its baseline exit inks, whose copy is refused unless the copy's anchor goes where the row's `x:` is.
+priv fn stubbed(x: str) -> str {
+    let text = with_policy("  kern_apart:\n  - {stance: sole, exit: baseline, when: {right: {family: qsDay}}}\n")
+    text.replace("- \"#\"", "- \"# \"").replace("{x: 1, unjoined: safe}", "{x: $x, unjoined: safe, stub: {cols: [1], inks_when: joined}}")
+}
+
+test "kern_apart binds a copy of the stance's drawing on the side its neighbor joins" {
+    provide { std.sys.Host } {
+        for (side, near, other, name) in [("exit", "right", "entry", "over-next"), ("entry", "left", "exit", "under-last")] {
+            let rune = it(with_policy("  kern_apart:\n  - {stance: sole, $side: baseline, when: {$near: {family: qsDay}}}\n")).spec()?.rune("qsIt")?
+            let stance = rune.sole()?
+            let copy = stance.bitmaps.lookup_str(name) ?? Bitmap { rows: [], y_offset: 9 }
+            assert copy.rows == stance.bitmap.rows && copy.y_offset == stance.bitmap.y_offset
+            let records = rune.policy.records(.Contract)
+            assert records.len() == 1 && records[0].bind == .Some(name.clone()) && records[0].by.is_none()
+            let exits = side == "exit"
+            assert (if exits { records[0].exit } else { records[0].entry }) == .Some("baseline")
+            assert (if exits { records[0].when.self_entry } else { records[0].when.self_exit }) == .Some("none")
+            assert (if exits { records[0].when.self_exit } else { records[0].when.self_entry }).is_none()
+            assert records[0].provenance.path == "policy.kern_apart[0]" && other != side
+        }
+    }
+}
+
+test "kern_apart copies the drawing as the join inks its stub" {
+    provide { std.sys.Host } {
+        let rune = it(stubbed("2")).spec()?.rune("qsIt")?
+        let copy = rune.sole()?.bitmaps.lookup("over-next") ?? Bitmap { rows: [], y_offset: 0 }
+        assert copy.rows[copy.rows.len() - 1] == "##" && copy.rows[0] == "# "
+        assert it(stubbed("1")).only_issue()?.message == "kern_apart re-places 'sole''s exit anchor by convention, at 2, and its row sets x: 1, so the copy would join elsewhere than the shape it copies"
+    }
+}
+
+test "a kern_apart that cannot be told or copied is refused" {
+    provide { std.sys.Host } {
+        for (record, path, message) in [
+            ("{stance: sole, exit: baseline, when: {left: {family: qsDay}}}", "policy.kern_apart[0].when", "kern_apart kerns a shape by itself for the letter that joins its exit, so its when: names that letter under right:"),
+            ("{stance: sole, entry: baseline, when: {left: {family: qsDay}, self: {exit: none}}}", "policy.kern_apart[0].when.self", "kern_apart applies only where the stance's exit joins nothing, since a joined side takes no kern, so its when: takes no self:"),
+            ("{stance: sole, exit: top, when: {right: {family: qsDay}}}", "policy.kern_apart[0].exit", "stance 'sole' declares no exit row at 'top' (unlock rows included)"),
+        ] { check_refused(with_policy("  kern_apart:\n  - $record\n"), path, message)? }
+        let two: str = "  kern_apart:\n  - {stance: sole, exit: baseline, when: {right: {family: qsDay}}}\n  - {stance: sole, exit: x-height, when: {right: {family: qsDay}}}\n"
+        assert it(with_policy(two)).issue("give both records one height")?.path == "policy.kern_apart[1].exit"
+    }
+}
+
 test "pad_left pads at most the most columns" {
     provide { std.sys.Host } {
         let padding: str = with_policy("  pad_left:\n  - {by: BY, when: {right: {family: qsDay}}}\n")
@@ -543,6 +588,7 @@ test "a record decided by two letters takes one then" {
             ("an extend", "policy.extend[0].when.right", with_policy("  extend:\n  - {exit: baseline, by: 1, WHEN}\n")),
             ("a contract", "policy.contract[0].when.right", with_policy("  contract:\n  - {exit: baseline, by: 1, WHEN}\n")),
             ("a pad_left", "policy.pad_left[0].when.right", with_policy("  pad_left:\n  - {by: 1, WHEN}\n")),
+            ("a kern_apart", "policy.kern_apart[0].when.right", with_policy("  kern_apart:\n  - {stance: sole, exit: baseline, WHEN}\n")),
             ("an unlock", "stances.sole.surface.unlocks[0].when.right", with_unlock("{feature: ss04, exit: x-height, WHEN}")),
         ] {
             for carried in [false, true] {

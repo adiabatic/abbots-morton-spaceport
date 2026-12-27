@@ -106,6 +106,8 @@ policy:
   groups: {}
 kern:
 - {right: {family: qsPea}, by: -3}
+- {stance: sole, entry: none, right: {family: qsPea, stance: half, exit: x-height, bitmap: over-next}, by: -2}
+- {stance: sole, entry: x-height, right: {family: qsPea, stance: half, exit: x-height, bitmap: over-next}, by: -2}
 - {stance: sole, entry: none, right: {family: qsTea_qsOy}, by: -1}
 - {stance: sole, entry: none, right: {family: qsThaw}, by: -1}
 - {stance: sole, entry: x-height, right: {family: qsThaw}, by: -1}

@@ -239,6 +239,7 @@ kern:
 - {right: {family: qsLlan}, by: -2}
 - {right: {family: qsExam}, by: -1}
 - {right: {family: qsIt}, by: -1}
+- {right: {family: qsIt, stance: sole, exit: baseline, bitmap: over-next}, by: 0}
 - {right: {family: qsEat}, by: -1}
 - {right: {family: qsEt}, by: -1}
 - {right: {family: qsEight}, by: -2}

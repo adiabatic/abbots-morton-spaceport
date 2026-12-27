@@ -203,6 +203,19 @@ priv fn answer_texts(cells: CellSpace, answers: KernAnswers, count: u64) -> Vec<
     out
 }
 
+test "a shape kerned by itself keeps its joins in a group of their own" {
+    let sketch = world_sketch([], [])
+    sketch.cells.push(swapped(drawn_cell("qsIt", "sole", "", "baseline", ["ex-bind-over-next"], ["# "], "apart"), "\"exit\":null", "\"exit\":[1,0]"))
+    sketch.tables[0].1.push("apart qsNo.loop.en-y0 baseline")
+    sketch.tables[0].1.push("qsNo.loop apart break")
+    let w = world_over(kern_dump(true), sketch)?
+    let joins = Breaks.new()
+    let groups = joined_groups(w.inputs(), w.cells(), mut joins)
+    let labels: Vec<str> = []
+    for group in groups { for (left, right) in group.members { labels.push("${w.resolution.cells.labels[left]} ${w.resolution.cells.labels[right]}") } }
+    assert groups.len() == 2 && labels == ["qsIt.sole.ex-y0 qsNo.loop.en-y0", "qsIt.sole.ex-y0.ex-bind-over-next qsNo.loop.en-y0"]
+}
+
 test "what only a combination of sets reaches is witnessed under one" {
     let w = every_set_world()?
     let cells = w.cells()

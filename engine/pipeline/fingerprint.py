@@ -302,7 +302,7 @@ KERN_KEY = "kern"  # the rune file's kern block, which `rune_file_digest` leaves
 KERN_LINE_SUFFIX = "#kern"  # the suffix of a rune's kern line in the run_build skip key (`kern_lines`)
 
 # Policy record kinds whose records carry an author `why`, which `rune_file_digest` drops.
-POLICY_PROSE_KINDS = ("prefer", "extend", "contract", "pad_left", "resolve", "refuse")
+POLICY_PROSE_KINDS = ("prefer", "extend", "contract", "pad_left", "kern_apart", "resolve", "refuse")
 
 
 def _without_prose(record: object, key: str) -> object:

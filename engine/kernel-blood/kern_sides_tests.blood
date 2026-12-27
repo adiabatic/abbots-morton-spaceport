@@ -103,6 +103,22 @@ test "a side no record can split is mixed, and the states come in the cells' ord
     assert sides_text(request, found, .Following) == "0 qsIt[sole exit=x-height]; 3 qsIt[sole exit=x-height]; 1 qsIt[sole exit=none]; 2 qsIt[sole exit=none]"
 }
 
+test "a copy that is kerned by itself is a side of its own on the face that meets the break" {
+    let request = side_request([
+        drawn_cell("qsTea", "full", "", "", [], ["#", "#"], "a"), drawn_cell("qsTea", "half", "", "", [], ["#", " "], "b"), drawn_cell("qsTea", "half", "", "x-height", [], ["#", " "], "c"),
+        drawn_cell("qsTea", "half", "", "x-height", ["ex-bind-over-next"], ["#", " "], "d"), drawn_cell("qsTea", "half", "", "x-height", ["locked", "ex-bind-over-next"], ["#", " "], "e"),
+        drawn_cell("qsNo", "loop", "baseline", "", [], ["#"], "f"), drawn_cell("qsNo", "loop", "baseline", "", ["en-bind-under-last"], ["#"], "g"),
+    ])?
+    let cells = KernCells.new(kern_index(true)?, request)?
+    let pairs: Vec<(u32, u32)> = []
+    for cell in 0..7 { pairs.push((cell.to_u32(), cell.to_u32())) }
+    let found = find_sides(request, cells, pairs, Set.new())
+    // The half's other cells keep the name they have without the copy.
+    assert sides_text(request, found, .Following) == "0 qsTea[full]; 1 qsTea[half]; 2 qsTea[half]; 3 qsTea[half exit=x-height bitmap=over-next]; 4 qsTea[half exit=x-height bitmap=over-next]; 5 qsNo; 6 qsNo"
+    assert sides_text(request, found, .Leading) == "0 qsTea[full]; 1 qsTea[half]; 2 qsTea[half]; 3 qsTea[half]; 4 qsTea[half]; 5 qsNo; 6 qsNo[loop entry=baseline bitmap=under-last]"
+    for side in found.sides { assert !side.mixed }
+}
+
 test "a listed group is split past its edges" {
     let request = side_request([plain_cell("qsIt", "sole", "", "", "a"), plain_cell("qsIt", "sole", "baseline", "", "b"), drawn_cell("qsIt", "sole", "baseline", "", ["en-bind-low"], ["#"], "c")])?
     let cells = KernCells.new(kern_index(true)?, request)?

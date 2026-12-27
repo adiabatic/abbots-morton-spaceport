@@ -345,7 +345,7 @@ def test_may_tea_jai_keeps_the_narrow_crown(real_labels, lead, features):
         "qsJai.sole.en-y5.en-con-1",
     )
     assert real_labels[("qsTea qsJai", features)] == (
-        "qsTea.half.ex-y5",
+        "qsTea.half.ex-y5.ex-bind-over-next",
         "qsJai.sole.en-y5.en-con-1",
     )
     assert real_labels[("qsMay qsTea qsJai", features)] == (
@@ -435,9 +435,12 @@ def test_half_tea_keeps_nonadjacent_ink_separate(real_spec, real_settled, names,
         )
         >= 2
     )
-    assert tea.cell.adjustments == (
-        ("ex-bind-padded-left-1",) if follower.cell.rune in ("qsJai", "qsJai_qsUtter") else ()
-    )
+    if follower.cell.rune in ("qsJai", "qsJai_qsUtter"):
+        assert tea.cell.adjustments == ("ex-bind-padded-left-1",)
+    elif follower.cell.rune in ("qsZoo", "qsJay", "qsJay_qsUtter", "qsRoe", "qsIt"):
+        assert tea.cell.adjustments == ("ex-bind-over-next",)
+    else:
+        assert tea.cell.adjustments == ()
 
 
 @pytest.mark.parametrize("features", TEA_CLEARANCE_FEATURES)
@@ -446,7 +449,8 @@ def test_half_tea_keeps_the_jai_crown_narrow_in_context(real_spec, real_settled,
     settled = real_settled[(names, features)]
     index = next(i for i, item in enumerate(settled) if item.cell.rune == "qsTea")
     tea, follower = settled[index : index + 2]
-    assert tea.cell == CellId("qsTea", "half", None, "x-height", ("ex-bind-padded-left-1",) if index else ())
+    bound = "ex-bind-padded-left-1" if index else "ex-bind-over-next"
+    assert tea.cell == CellId("qsTea", "half", None, "x-height", (bound,))
     assert follower.cell.rune in ("qsJai", "qsJai_qsUtter")
     assert "en-con-1" in follower.cell.adjustments
     assert tea.junction == follower.cell.entry == "x-height"

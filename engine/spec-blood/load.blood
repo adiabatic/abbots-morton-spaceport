@@ -121,7 +121,7 @@ priv fn load_stages(inputs: Inputs, mut report: Report) -> ResolvedSpec needs { 
     report.stop()?
     let names = Names.gather(t, raw, contexts, rune_names)
     let runes: Map<str, Rune> = []
-    for i in 0..contexts.len() { runes.insert(rune_names[i].clone(), build_rune(t, contexts[i], names, mut report)) }
+    for i in 0..contexts.len() { runes.insert(rune_names[i].clone(), build_rune(t, contexts[i], names, registry.heights, mut report)) }
     report.stop()?
     check_left_stances(t, contexts, runes, names, mut report)
     report.stop()?
@@ -499,10 +499,86 @@ priv fn pad_left_targets(t: Tree, raw: Ref) -> Vec<Pad> {
     pads
 }
 
-/// One rune's model from its file, with its groups resolved.
-priv fn build_rune(t: Tree, c: FileContext, names: Names, mut report: Report) -> Rune {
+/// The copy a `kern_apart` record makes of a stance's drawing, for the letters under it or over it: `OVER_NEXT` for the letter that joins its exit, and `UNDER_LAST` for the one that joins its entry.
+pub struct Apart {
+    pub stance: str
+    /// `exit` or `entry`, the side the letter joins.
+    pub side: str
+    pub height: str
+}
+
+/// The copies' names. The kern stage gives a cell bound to one a side of its own (`engine/kernel-blood/kern_sides.blood`, which names them too).
+pub const OVER_NEXT: str = "over-next"
+pub const UNDER_LAST: str = "under-last"
+
+pub fn apart_of(t: Tree, record: Ref) -> Apart {
+    let side: str = if t.has(record, "exit") { "exit" } else { "entry" }
+    Apart { stance: t.text(t.get(record, "stance")).to_owned(), side: side.clone(), height: t.text(t.get(record, side)).to_owned() }
+}
+
+pub fn Apart.exits(apart: Apart) -> bool { apart.side == "exit" }
+
+/// The neighbor a record's `when:` names: the one that joins the side.
+pub fn Apart.neighbor(apart: Apart) -> str { if apart.exits() { "right" } else { "left" } }
+
+/// The side that joins nothing, across which the shape is kerned.
+pub fn Apart.other(apart: Apart) -> str { if apart.exits() { "entry" } else { "exit" } }
+
+/// The key of the side's rows in a surface.
+pub fn Apart.rows(apart: Apart) -> str { if apart.exits() { "exits" } else { "entries" } }
+
+pub fn Apart.name(apart: Apart) -> str { if apart.exits() { OVER_NEXT } else { UNDER_LAST } }
+
+/// The place in a drawing's rows, listed top to bottom, of the row at a height.
+priv fn height_row(drawing: Bitmap, y: i64) -> Option<u64> {
+    let up = y - drawing.y_offset
+    let count = drawing.rows.len().to_i64()
+    if up < 0 || up >= count { return .None }
+    .Some((count - 1 - up).to_u64())
+}
+
+/// The drawing of a copy: the stance's own, with the row's stub inked or blanked as the join does it.
+pub fn Tree.apart_drawing(t: Tree, apart: Apart, stance: Ref, heights: Ref) -> Bitmap {
+    let drawing = t.bitmap(stance)
+    let stub = t.get(t.get2(t.get(stance, "surface"), apart.rows(), apart.height), "stub")
+    if !t.is_dict(stub) { return drawing }
+    let .Some(at) = height_row(drawing, t.int_or_zero(t.get(heights, apart.height))) else { return drawing }
+    let inked = t.text(t.get(stub, "inks_when")) == "joined"
+    let columns: Vec<i64> = []
+    for column in t.items(t.get(stub, "cols")) { columns.push(t.int_or_zero(column)) }
+    let row: str = ""
+    let column: i64 = 0
+    for pixel in drawing.rows[at].chars() {
+        let ink = if columns.contains(column) { inked } else { pixel == '#' }
+        row.push(if ink { "#" } else { " " })
+        column += 1
+    }
+    drawing.rows[at] = row
+    drawing
+}
+
+/// Where a copy's anchor goes by convention: at the leftmost ink of an entry's row, or one past the rightmost of an exit's. None for a row with no ink.
+pub fn Tree.apart_anchor(t: Tree, apart: Apart, stance: Ref, heights: Ref) -> Option<i64> {
+    let drawing = t.apart_drawing(apart, stance, heights)
+    let .Some(at) = height_row(drawing, t.int_or_zero(t.get(heights, apart.height))) else { return .None }
+    let first: Option<i64> = .None
+    let last: Option<i64> = .None
+    let column: i64 = 0
+    for pixel in drawing.rows[at].chars() {
+        if pixel == '#' {
+            if first.is_none() { first = .Some(column) }
+            last = .Some(column + 1)
+        }
+        column += 1
+    }
+    if apart.exits() { last } else { first }
+}
+
+/// One rune's model from its file, with its groups resolved. `heights` is the registry's heights.
+priv fn build_rune(t: Tree, c: FileContext, names: Names, heights: Ref, mut report: Report) -> Rune {
     let raw = c.data
     let pads = pad_left_targets(t, raw)
+    let copied = t.items(t.get2(raw, "policy", "kern_apart"))
     let stances: Map<str, Stance> = []
     for entry in t.fields(t.get(raw, "stances")) {
         let name = t.text(entry.key).to_owned()
@@ -512,6 +588,10 @@ priv fn build_rune(t: Tree, c: FileContext, names: Names, mut report: Report) ->
         }
         for pad in pads {
             if pad.stance == name { bitmaps.insert(pad.name.clone(), pad.drawing.clone()) }
+        }
+        for record in copied {
+            let apart = apart_of(t, record)
+            if apart.stance == name { bitmaps.insert(apart.name(), t.apart_drawing(apart, entry.value, heights)) }
         }
         let made = Stance {
             name: name.clone(),
@@ -539,6 +619,14 @@ priv fn build_rune(t: Tree, c: FileContext, names: Names, mut report: Report) ->
             bind: .Some(pads[i].name.clone()),
             ..t.policy_record(.Contract, padded[i], c.provenance("policy.pad_left[$i]"))
         })
+    }
+    for i in 0..copied.len() {
+        let apart = apart_of(t, copied[i])
+        let record = t.policy_record(.Contract, copied[i], c.provenance("policy.kern_apart[$i]"))
+        record.bind = .Some(apart.name())
+        // Only a side that joins nothing meets a kern, and a copy of a shape joined on both sides would be one more glyph for no use.
+        if apart.exits() { record.when.self_entry = .Some("none") } else { record.when.self_exit = .Some("none") }
+        policy.add(record)
     }
     let resolves = t.items(t.get2(raw, "policy", "resolve"))
     for i in 0..resolves.len() { policy.add(resolve_record(t, c, resolves[i], "policy.resolve[$i]", mut report)) }

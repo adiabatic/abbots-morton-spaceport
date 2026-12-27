@@ -53,6 +53,7 @@ policy:
   groups: {}
 kern:
 - {right: {family: qsPea}, by: -3}
+- {right: {family: qsPea, stance: half, exit: x-height, bitmap: over-next}, by: -2}
 - {right: {family: qsTea_qsOy}, by: -1}
 - {right: {family: qsThaw}, by: -1}
 - {right: {family: qsSee, stance: straighter}, by: -1}

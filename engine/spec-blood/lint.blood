@@ -7,7 +7,7 @@ pub const FORBIDDEN_ID_PATTERN: str = "(before|after|noentry|noexit|nonjoining|s
 pub const SOLE_NAME: str = "sole"
 /// The most `then:` hops past the immediate right neighbor a prefer or a resolve may take, hops inside `except:` entries among them: `model.RIGHT_WINDOW_SLOTS` less one.
 pub const RIGHT_CHAIN_CAP: u64 = 3
-/// How many letters past the right neighbor an unlock, an extend, a contract or a `pad_left` may read. The kernel decides each of them from the two letters that follow (`Slots.pair` in `engine/kernel-blood/types.blood`), so past those an extend or a contract would never apply and an unlock would grant whatever the letter is.
+/// How many letters past the right neighbor an unlock, an extend, a contract, a `pad_left` or a `kern_apart` may read. The kernel decides each of them from the two letters that follow (`Slots.pair` in `engine/kernel-blood/types.blood`), so past those an extend or a contract would never apply and an unlock would grant whatever the letter is.
 pub const SHORT_CHAIN_CAP: u64 = 1
 /// The most blank columns a `pad_left` record may put before its stance's drawing; a wider pad is refused, so a mistyped `by:` cannot make the loader build an enormous drawing.
 pub const MAX_PAD_LEFT: i64 = 4096
@@ -23,7 +23,7 @@ priv const PREFER_RULE: str = "a prefer favors a stance: or a cell:, and this on
 priv const KERN_LAST_RULE: str = "kern: is the last key of a rune file, so the kern editor can rewrite the block from its first line to the end of the file without touching anything before it"
 
 /// The kinds of `policy:` list a rune file may write.
-pub const POLICY_LISTS: [str; 6] = ["refuse", "prefer", "extend", "contract", "pad_left", "resolve"]
+pub const POLICY_LISTS: [str; 7] = ["refuse", "prefer", "extend", "contract", "pad_left", "kern_apart", "resolve"]
 
 /// The registry facts the lints and checks read.
 pub struct Registry {
@@ -31,6 +31,8 @@ pub struct Registry {
     pub classes: Ref
     pub features: NameSet
     pub cosmetic_features: NameSet
+    /// Each height's y, by its name.
+    pub heights: Ref
     /// Each family's letters' code points, which order a list of families.
     priv order: Map<str, Vec<i64>>
 }
@@ -59,7 +61,7 @@ pub fn Registry.new(t: Tree, raw: Ref) -> Registry {
         if !t.truthy(sequence) { key.push(codes.lookup(t.text(entry.key)) ?? NO_CODEPOINT) }
         order.insert(t.text(entry.key).to_owned(), key)
     }
-    Registry { families, classes: t.get(raw, "predicate_classes"), features, cosmetic_features, order }
+    Registry { families, classes: t.get(raw, "predicate_classes"), features, cosmetic_features, heights: t.get(raw, "heights"), order }
 }
 
 pub fn Registry.has_family(registry: Registry, name: str) -> bool { registry.order.contains_str(name) }
@@ -457,12 +459,13 @@ priv fn short_chain_owner(kind: str) -> str {
         "extend" => "an extend",
         "contract" => "a contract",
         "pad_left" => "a pad_left",
+        "kern_apart" => "a kern_apart",
         _ => "",
     }
 }
 
 priv fn lint_right_chain_depth(t: Tree, c: FileContext, mut report: Report) {
-    for kind in ["prefer", "resolve", "extend", "contract", "pad_left"] {
+    for kind in ["prefer", "resolve", "extend", "contract", "pad_left", "kern_apart"] {
         let owner = short_chain_owner(kind)
         let cap = if owner.is_empty() { RIGHT_CHAIN_CAP } else { SHORT_CHAIN_CAP }
         let records = t.items(t.get2(c.data, "policy", kind))
@@ -690,6 +693,11 @@ priv fn lint_policy(t: Tree, c: FileContext, registry: Registry, rows: Map<str, 
         lint_record(t, c, registry, rows, "pad_left", pads[i], "policy.pad_left[$i]", mut report)
         lint_pad_left(t, c, rows, pads[i], "policy.pad_left[$i]", mut report)
     }
+    let copies = t.items(t.get(policy, "kern_apart"))
+    for i in 0..copies.len() {
+        lint_record(t, c, registry, rows, "kern_apart", copies[i], "policy.kern_apart[$i]", mut report)
+        lint_kern_apart(t, c, registry, copies, i, mut report)
+    }
     let resolves = t.items(t.get(policy, "resolve"))
     for i in 0..resolves.len() {
         let path = "policy.resolve[$i]"
@@ -819,6 +827,40 @@ priv fn lint_pad_left(t: Tree, c: FileContext, rows: Map<str, StanceRows>, recor
     }
     if !keys.is_empty() {
         c.error(mut report, path.clone(), "pad_left re-places $shown's anchors by convention, so its rows may not set ${std.text.join(keys.names, ", ")}")
+    }
+}
+
+/// Holds a `kern_apart` record to a copy that draws and joins as its stance does: it names the neighbor its side joins, it leaves the stance's other side to the loader, one drawing serves the stance's side, and binding the copy, which puts its anchor at the edge of the ink on the joining row, moves nothing.
+priv fn lint_kern_apart(t: Tree, c: FileContext, registry: Registry, records: [Ref], at: u64, mut report: Report) {
+    let record = records[at]
+    let path = "policy.kern_apart[$at]"
+    let apart = apart_of(t, record)
+    let near = apart.neighbor()
+    let when = t.get(record, "when")
+    if !t.has(when, near) {
+        c.error(mut report, "${path}.when", "kern_apart kerns a shape by itself for the letter that joins its ${apart.side}, so its when: names that letter under $near:")
+    }
+    if t.has(when, "self") {
+        c.error(mut report, "${path}.when.self", "kern_apart applies only where the stance's ${apart.other()} joins nothing, since a joined side takes no kern, so its when: takes no self:")
+    }
+    let shown = str_repr(apart.stance)
+    for i in 0..at {
+        let earlier = apart_of(t, records[i])
+        if earlier.stance == apart.stance && earlier.side == apart.side && earlier.height != apart.height {
+            c.error(mut report, "${path}.${apart.side}", "kern_apart makes one copy of $shown for its ${apart.side}, and policy.kern_apart[$i] makes it at ${str_repr(earlier.height)}: give both records one height")
+        }
+    }
+    let drawn = t.get2(c.data, "stances", apart.stance)
+    let row = t.get2(t.get(drawn, "surface"), apart.rows(), apart.height)
+    if !t.is_dict(row) { return }
+    for key in ["joined", "joined_x", "x_off_convention"] {
+        if t.has(row, key) { c.error(mut report, path.clone(), "kern_apart copies $shown's one bitmap and re-places its anchor by convention, so its ${apart.side} row may not set $key") }
+    }
+    let place = t.apart_anchor(apart, drawn, registry.heights)
+    let x = t.get(row, "x")
+    if t.kind(x) == .Int && place != .Some(t.as_int(x)) {
+        let found = if place is .Some(column) { "$column" } else { "no column, since that row has no ink" }
+        c.error(mut report, path.clone(), "kern_apart re-places $shown's ${apart.side} anchor by convention, at $found, and its row sets x: ${t.as_int(x)}, so the copy would join elsewhere than the shape it copies")
     }
 }
 

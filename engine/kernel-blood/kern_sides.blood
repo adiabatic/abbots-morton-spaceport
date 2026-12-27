@@ -2,15 +2,21 @@
 //
 // A rune's leading cells are those on the left of some break, and its following cells those on the right of one. A leading cell's facing edge is, for each bitmap row with ink, the distance from its rightmost ink to its compiled advance; a following cell's is, for each such row, the x of its leftmost ink, left bearing included. One rune's cells on one face split top down, so that the keys of a record can name every side. Where every cell has one edge, the rune is one side. Otherwise each stance whose cells share an edge is a side, then each far-side state of a stance (the entry of a leading cell, the exit of a following one), then each bound drawing of a state (the drawing the cell's last `bind` adjustment names, or none). A side of the last level whose cells still differ is `mixed`: an amount no record can name tells them apart.
 //
+// The copies a `kern_apart` record binds leave their rune's cells before that split, and each stance and far-side state of them is a side, named with the copy, although its edge is the stance's own: a following cell bound to `OVER_NEXT`, whose exit joins a letter that sits under it, and a leading cell bound to `UNDER_LAST`, whose entry joins one that sits over it. The letter across the break can meet that other letter's ink, which the cell's edge does not show, so the cell is kerned by itself. The rune's other sides are what they are without the copies.
+//
 // A small alphabet's cells also split where a record tells them apart, as kern_pairs.blood says.
 //
-// The sides come in a fixed order: each face's runes in the order the merged breaks first meet them, and each rune's cells sorted by name, then grouped by stance, far-side state and bound drawing, each group where its first cell comes. A following face's exits therefore come in the order of the cells' entries.
+// The sides come in a fixed order: each face's runes in the order the merged breaks first meet them, and each rune's cells sorted by name, then grouped by stance, far-side state and bound drawing, each group where its first cell comes, the copies' sides after the rune's others. A following face's exits therefore come in the order of the cells' entries.
 namespace ams_kernel
 
 /// The blank pixels the font compiles on each side of a letter's drawing.
 pub const INK_X_OFFSET: i64 = 1
 /// The pixel the font compile trims from a letter's computed advance.
 pub const SENIOR_TIGHTENING: i64 = 1
+
+/// The drawings a `kern_apart` record binds, as the spec loader names them (`engine/spec-blood/load.blood`).
+pub const OVER_NEXT: str = "over-next"
+pub const UNDER_LAST: str = "under-last"
 
 /// Which face of a cell meets a break.
 @derive(Copy, Eq, Hash)
@@ -229,6 +235,7 @@ pub fn find_sides(request: KernRequest, cells: KernCells, pairs: [(u32, u32)], s
         let edge_of = Vec.filled(count, 0u32)
         let seen = Vec.filled(count, false)
         let slot_of = Vec.filled(request.symbols.len() + 1, 0u32)
+        let copy = request.symbols.find(if facing == .Leading { UNDER_LAST } else { OVER_NEXT })
         let runes: Vec<Vec<u32>> = []
         for (left, right) in pairs {
             let cell = if facing == .Leading { left } else { right }
@@ -247,7 +254,14 @@ pub fn find_sides(request: KernRequest, cells: KernCells, pairs: [(u32, u32)], s
         }
         for cells_of in mut runes {
             cells_of.sort_by() { a, b => name_order(request, cells, a, b) }
-            split_rune(cells, facing, edge_of, cells_of, split, mut found)
+            let rest: Vec<u32> = []
+            let apart: Vec<u32> = []
+            for cell in cells_of { if copy.is_some() && cells.faces[cell].bound == copy { apart.push(cell) } else { rest.push(cell) } }
+            if !rest.is_empty() { split_rune(cells, facing, edge_of, rest, split, mut found) }
+            for group in cells_by(apart, { cell => (cells.faces[cell].stance, cells.faces[cell].far_state(facing)) }) {
+                let face = cells.faces[group[0]]
+                found.give(group, KernSide { rune: face.rune, facing, stance: .Some(face.stance), state: .Some(face.far_state(facing)), bitmap: copy, mixed: !one_edge(edge_of, group) })
+            }
         }
     }
     found

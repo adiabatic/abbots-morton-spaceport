@@ -221,6 +221,13 @@ policy:
         - qsBay
         - qsIng
         - qsNo
+  kern_apart:
+  - stance: grounded-loop
+    exit: baseline
+    when:
+      right:
+        family:
+        - qsThaw
   resolve:
   - against:
       rune: qsMay
@@ -244,7 +251,6 @@ kern:
 - {stance: loop, entry: x-height, right: {family: qsPea, stance: full}, by: -1}
 - {stance: loop, entry: x-height, right: {family: qsPea, stance: half, exit: x-height}, by: -1}
 - {stance: loop, entry: x-height, right: {family: qsPea, stance: half, exit: y6}, by: -1}
-- {stance: loop, entry: x-height, right: {family: qsTea, stance: half, exit: x-height, bitmap: padded-left-1}, by: -2}
 - {stance: loop, entry: x-height, right: {family: qsTea_qsOy}, by: -1}
 - {stance: loop, entry: baseline, right: {family: qsKey}, by: -1}
 - {stance: loop, entry: none, right: {family: qsKey}, by: -1}

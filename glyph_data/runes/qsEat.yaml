@@ -99,6 +99,13 @@ policy:
     when:
       right: {family: qsI}
   contract: []
+  kern_apart:
+  - stance: sole
+    exit: baseline
+    when:
+      right:
+        family:
+        - qsThaw
   resolve: []
   groups: {}
 kern:

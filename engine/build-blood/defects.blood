@@ -11,7 +11,7 @@
 //   - `E-UNREALIZED`: a join whose strokes do not meet, or overlap ([`junction_gap`]). `unrealized:<left glyph>:<right glyph>:<height>:gap<±n>`, or where the gap cannot be read `:unread:gap<±n>`, with the smallest gap of any row ([`nearest_gap`]), or `:unread` alone where there is none.
 //   - `E-EXTENSION-BAND`: an extension that no extend record of the two letters allows. A row does not say which record applied, so any record at the junction's side and height will do. `band:<left cell>:<right cell>:<height>:<n>`. An error where no record is there or the extension is below every band, and otherwise a flag.
 //   - `E-CONTACT`: two glyphs that touch or overlap where they should not. A join is placed by its anchors, and a break at the left glyph's advance and the kern. Ink that both draw is `contact:<left glyph>:<right glyph>:overlap:px<n>`, with `:kern<±n>` after it for a kerned break. On a join, each row other than the junction's where the two stand side by side is `contact:<left glyph>:<right glyph>:y<row>`, which has no size, since the row either touches or does not. At a kerned break, ink that the kern makes touch along pixel edges, and not only at corners, is `…:touch:edges<n>:kern<±n>`, and ink of the right glyph that it carries past the left's, on a row where no kern would leave it clear, is `…:past:px<n>:kern<±n>`. A break without a kern is checked for overlap alone.
-// - `E-CONTACT` again for the kerned breaks that no join row has, and for the cosmetic copies at every kerned break, both in the order of the cells' reprs. A copy takes its cell's place under its set and kerns as its cell does, so it is checked on either side and on both.
+// - `E-CONTACT` again for the kerned breaks that no join row has, then for the letters a kerned break brings together from two places apart, then for the cosmetic copies at every kerned break, each in the order of the cells' reprs. A letter that joins the far side of either glyph moves with the kern too, and it can reach past that glyph: half ·Tea stands over a joined ·Roe, and a kern that suits half ·Tea can push ·Roe into the letter before. So each glyph that joins the right one's exit is overlaid on the left one, and each that joins the left one's entry on the right one, where some combination of the sets reaches both the join and the break. Ink that such a pair shares, or that touches along pixel edges, more than with no kern is `contact:<left glyph>:<middle glyph>:<right glyph>:overlap:px<n>:kern<±n>` or `…:touch:edges<n>:kern<±n>`. A copy takes its cell's place under its set and kerns as its cell does, so it is checked on either side and on both.
 // - The records no settlement fired, which are listed and are no defect. A record that needs a letter the spec does not have is listed apart from the others.
 //
 // The allow-list's signatures that no finding has are listed and are no error: a finding may have gone with an edit to a drawing, or its letters may be outside a narrowed alphabet. They are listed because a later edit that draws the finding again would be blessed unread.
@@ -367,6 +367,13 @@ priv fn repr_ranks(pool: ams_kernel.Interner, cells: [ams_kernel.KernCell]) -> V
 
 /// Checks the join rows, then the kerned breaks. The extra records and the cosmetic copies are added to the settled glyphs' placed ones.
 priv fn DefectReport.check_joins(mut out: DefectReport, g: GateInputs, mut pool: ams_kernel.Interner, mut placed: Vec<Placed>) fails { BuildError } {
+    let after: Vec<Vec<Beyond>> = []
+    let before: Vec<Vec<Beyond>> = []
+    for _ in g.glyphs {
+        after.push([])
+        before.push([])
+    }
+    let break_under: Map<(u64, u64), u32> = Map.new()
     let named: Map<str, u64> = Map.new()
     for at in 0..g.glyphs.len() {
         let glyph: view ChainGlyph = g.glyphs[at]
@@ -392,6 +399,14 @@ priv fn DefectReport.check_joins(mut out: DefectReport, g: GateInputs, mut pool:
             let .Some(left) = named.get_cloned_str(row.left) else { continue }
             let .Some(right) = named.get_cloned_str(row.right) else { continue }
             let height = pool.intern(row.junction)
+            if rest {
+                if row.junction == "break" {
+                    break_under.insert((left, right), (break_under.get_cloned((left, right)) ?? 0) | row.under)
+                } else {
+                    after[left].push(Beyond { glyph: right, under: row.under })
+                    before[right].push(Beyond { glyph: left, under: row.under })
+                }
+            }
             if !seen.insert((left, right, height, row.extension)) { continue }
             let errors = out.errors.len()
             let flags = out.flags.len()
@@ -441,12 +456,107 @@ priv fn DefectReport.check_joins(mut out: DefectReport, g: GateInputs, mut pool:
         !(left < settled && right < settled && checked.contains((left, right)))
     })
     for held in pending { out.check_break(g, pool, placed, drawn[held.left], drawn[held.right], held.by) }
+    for held in ordered_breaks(ranks, kern, |pair| drawn[pair.0].is_some() && drawn[pair.1].is_some()) {
+        let .Some(left) = drawn[held.left] else { continue }
+        let .Some(right) = drawn[held.right] else { continue }
+        // A break no join row has, such as one across a ZWNJ, is met under any combination.
+        let under = break_under.get_cloned((left, right)) ?? 0xFFFF_FFFF
+        let apart = placed[left].advance.wrapping_add(held.by)
+        if right < settled {
+            for next in after[right] {
+                if (next.under & under) == 0 { continue }
+                let .Some(join) = join_shift(placed[right], placed[next.glyph]) else { continue }
+                out.check_through(g, pool, placed, (left, right, next.glyph), (left, next.glyph), apart.wrapping_add(join), held.by)
+            }
+        }
+        if left < settled {
+            for last in before[left] {
+                if (last.under & under) == 0 { continue }
+                let .Some(join) = join_shift(placed[last.glyph], placed[left]) else { continue }
+                out.check_through(g, pool, placed, (last.glyph, left, right), (last.glyph, right), apart.wrapping_add(join), held.by)
+            }
+        }
+    }
     let cosmetic = ordered_breaks(ranks, kern, |pair| redrawn[pair.0].is_some() || redrawn[pair.1].is_some())
     for held in cosmetic {
         out.check_break(g, pool, placed, redrawn[held.left], drawn[held.right], held.by)
         out.check_break(g, pool, placed, drawn[held.left], redrawn[held.right], held.by)
         out.check_break(g, pool, placed, redrawn[held.left], redrawn[held.right], held.by)
     }
+}
+
+/// A glyph that joins another, and the combinations of the sets that reach the join.
+@derive(Copy)
+priv struct Beyond {
+    glyph: u64,
+    under: u32,
+}
+
+/// How far right of the left glyph a glyph that joins it stands, by their anchors.
+priv fn join_shift(left: Placed, right: Placed) -> Option<i64> {
+    let .Some(exit) = left.exit else { return .None }
+    let .Some(entry) = right.entry else { return .None }
+    .Some(exit.0.wrapping_sub(entry.0))
+}
+
+/// Overlays the two outer glyphs of three, `ends`, at `shift`, where the break beside the middle one places them with a kern of `kern`, and reports what the kern adds to the ink they share and to the pixel edges they touch along.
+priv fn DefectReport.check_through(mut out: DefectReport, g: GateInputs, pool: ams_kernel.Interner, placed: Vec<Placed>, all: (u64, u64, u64), ends: (u64, u64), shift: i64, kern: i64) {
+    let left: view Ink = placed[ends.0].ink
+    let right: view Ink = placed[ends.1].ink
+    if kern == 0 || !left.near(right, shift) { return () }
+    let names = "${pool.resolve(placed[all.0].name)}:${pool.resolve(placed[all.1].name)}:${pool.resolve(placed[all.2].name)}"
+    let told = "${pool.resolve(placed[all.0].name)} + ${pool.resolve(placed[all.1].name)} + ${pool.resolve(placed[all.2].name)}"
+    let by = signed(kern)
+    let open = shift.wrapping_sub(kern)
+    let shared = shared_ink(left, right, shift)
+    if shared.len() > shared_ink(left, right, open).len() {
+        out.find(g, "E-CONTACT", "contact:$names:overlap:px${shared.len()}:kern$by", "$told: a kern of $by makes the outer two overlap at ${repr_pairs(shared[..std.num.min(shared.len(), 4)])}", true)
+    }
+    let edges = touching_edges(left, right, shift)
+    if edges.0 > touching_edges(left, right, open).0 {
+        out.find(g, "E-CONTACT", "contact:$names:touch:edges${edges.0}:kern$by", "$told: a kern of $by makes the outer two touch at rows ${rows_told(edges.1)}, pixel edges shared: ${edges.0}", true)
+    }
+}
+
+/// Whether two drawings, the right one `shift` right of the left one, come within a pixel of each other anywhere along the line.
+priv fn Ink.near(left: Ink, right: Ink, shift: i64) -> bool {
+    let last: Option<i64> = .None
+    let first: Option<i64> = .None
+    for x in left.columns { last = .Some(std.num.max(last ?? x, x)) }
+    for x in right.columns { first = .Some(std.num.min(first ?? x, x)) }
+    let .Some(end) = last else { return false }
+    let .Some(start) = first else { return false }
+    start.wrapping_add(shift) <= end.wrapping_add(1)
+}
+
+/// The pixels two drawings share, in order.
+priv fn shared_ink(left: Ink, right: Ink, shift: i64) -> Vec<(i64, i64)> {
+    let out: Vec<(i64, i64)> = []
+    for up in 0..left.height() {
+        let y = left.y_of(up)
+        for x in left.row(y) { if right.holds(x.wrapping_sub(shift), y) { out.push((x, y)) } }
+    }
+    out.sort()
+    out
+}
+
+/// How many pixel edges two drawings touch along, over the ink they do not share, and the rows of the pixels there.
+priv fn touching_edges(left: Ink, right: Ink, shift: i64) -> (i64, Vec<i64>) {
+    let edges: i64 = 0
+    let touching: Vec<i64> = []
+    for up in 0..left.height() {
+        let y = left.y_of(up)
+        for x in left.row(y) {
+            if right.holds(x.wrapping_sub(shift), y) { continue }
+            for beside in [(x + 1, y), (x - 1, y), (x, y.wrapping_add(1)), (x, y.wrapping_sub(1))] {
+                if !right.holds(beside.0.wrapping_sub(shift), beside.1) || left.holds(beside.0, beside.1) { continue }
+                edges += 1
+                touching.push(y)
+                touching.push(beside.1)
+            }
+        }
+    }
+    (edges, touching)
 }
 
 /// Checks a kerned break between two glyphs, if there are both.
@@ -561,8 +671,7 @@ priv fn rows_told(rows: Vec<i64>) -> str {
 
 /// What a kern does to the ink that two unjoined glyphs do not share: it makes them touch along pixel edges, or carries the right one's ink past the left one's on a row where it was not past without the kern.
 priv fn DefectReport.check_kerned_ink(mut out: DefectReport, g: GateInputs, left: Ink, right: Ink, shift: i64, kern: i64, names: str, pair: str) {
-    let edges: i64 = 0
-    let touching: Vec<i64> = []
+    let (edges, touching) = touching_edges(left, right, shift)
     let past: i64 = 0
     let passed: Vec<i64> = []
     for up in 0..left.height() {
@@ -572,12 +681,6 @@ priv fn DefectReport.check_kerned_ink(mut out: DefectReport, g: GateInputs, left
         for x in row {
             if right.holds(x.wrapping_sub(shift), y) { continue }
             last = .Some(x)
-            for beside in [(x + 1, y), (x - 1, y), (x, y.wrapping_add(1)), (x, y.wrapping_sub(1))] {
-                if !right.holds(beside.0.wrapping_sub(shift), beside.1) || left.holds(beside.0, beside.1) { continue }
-                edges += 1
-                touching.push(y)
-                touching.push(beside.1)
-            }
         }
         let .Some(end) = last else { continue }
         let other = right.row(y)

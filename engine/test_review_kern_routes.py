@@ -43,6 +43,7 @@ from engine.test_kern import (
     TEA_FULL,
     TEA_HALF,
     UTTER,
+    cell,
     load,
     roomy_alphabet,
 )
@@ -85,9 +86,15 @@ def glyphs(spec, rows: list) -> dict:
 class Tree:
     """A repository tree under `tmp_path` holding the rune files of the test alphabet with room after ·No (`roomy_alphabet`), with `kerns`, and the routes over it, handed the tables `rows` gives (`ROWS` by default) in place of reading them from disk. The routes' journal and pass lock lie under the tree's `var/`."""
 
-    def __init__(self, tmp_path: Path, kerns: dict | None = None, rows: list | None = None) -> None:
+    def __init__(
+        self,
+        tmp_path: Path,
+        kerns: dict | None = None,
+        rows: list | None = None,
+        alphabet: dict | None = None,
+    ) -> None:
         self.root = tmp_path
-        self.spec = load(tmp_path, kerns, roomy_alphabet())
+        self.spec = load(tmp_path, kerns, alphabet or roomy_alphabet())
         self.build_out = tmp_path / "engine" / "out" / "build"
         self.build_out.mkdir(parents=True)
         self.routes = kern_routes.KernRoutes(
@@ -695,6 +702,49 @@ class TestTheWrites:
             assert (status, reply["status"]) == (422, "refused")
             assert [issue[0] for issue in reply["issues"]] == ["E-CONTACT"]
             assert "contact:qsDay_qsUtter.bare.ss06:qsTea.full:overlap:px6:kern-3" in reply["issues"][0][1]
+
+    def test_an_edit_leaves_a_shape_kerned_by_itself_where_its_letter_has_room(self, tmp_path):
+        """Half ·Tea joins ·Utter at the x-height, and ·Utter reaches back under it toward ·No: a kern of -1 suits the plain half ·Tea and would make ·No and ·Utter touch. An edit that reaches both writes a second record that leaves the one over ·Utter at 0, and an edit of that one itself is refused."""
+        alphabet = roomy_alphabet()
+        alphabet["qsUtter"]["stances"]["sole"]["surface"]["entries"]["x-height"] = {"x": 2}
+        alphabet["qsTea"]["policy"] = {
+            "kern_apart": [
+                {
+                    "stance": "half",
+                    "exit": "x-height",
+                    "when": {"right": {"family": "qsUtter"}},
+                },
+            ]
+        }
+        over = cell("qsTea", "half", None, "x-height", "ex-bind-over-next")
+        rows = [
+            (NO_LOOP, TEA_HALF, "break"),
+            (NO_LOOP, over, "break"),
+            (over, cell("qsUtter", "sole", "x-height"), "x-height"),
+        ]
+        plain = ("qsNo", "qsTea[half]")
+        apart = ("qsNo", "qsTea[half exit=x-height bitmap=over-next]")
+        for name, edit in (
+            ("facing", lambda tree: facing(tree, plain, -1)),
+            ("letters", lambda tree: letters(tree, "qsNo", "qsTea", -1)),
+        ):
+            (tmp_path / name).mkdir()
+            tree = Tree(tmp_path / name, rows=rows, alphabet=alphabet)
+            status, reply = edit(tree)
+            assert (status, reply["status"]) == (200, "applied"), reply
+            values = live(reply)
+            assert (values.get(plain), values.get(apart, 0)) == (-1, 0)
+            assert [change.get("hold", False) for change in reply["changes"]] == [
+                False,
+                True,
+            ], reply["changes"]
+            status, reply = facing(tree, apart, -1)
+            assert (status, reply["status"]) == (422, "refused")
+            assert "contact:qsNo.loop:qsTea.half" in reply["issues"][0][1]
+            assert block(tree).count("over-next") == 1
+            answer = tree.routes.values_payload()
+            assert answer["holds"] == ["|".join(apart)]
+            assert answer["decided"][name] == {"|".join(plain) if name == "facing" else "qsNo|qsTea": -1}
 
     @pytest.mark.parametrize(("by", "found"), [(-2, "touch:edges6"), (-3, "overlap:px6")])
     def test_a_blessed_contact_is_written(self, tmp_path, by, found):

@@ -57,6 +57,7 @@ kern_groups:
     - {right: {family: qsMay, stance: loop}, by: -2}
     - {right: {family: qsLow}, by: -3}
     - {right: {family: qsRoe, stance: sole, exit: x-height}, by: -3}
+    - {right: {family: qsIt, stance: sole, exit: baseline, bitmap: over-next}, by: 0}
     - {right: {family: qsAt}, by: -2}
     - {right: {family: qsAh}, by: -2}
     - {right: {family: qsUtter, stance: alternate}, by: -2}
@@ -100,6 +101,10 @@ glyphs:
       - "#"
       - " " #
       - "#"
+    kern:
+    - {right: {family: qsTea, stance: half, exit: x-height, bitmap: over-next}, by: 0}
+    - {right: {family: qsHe, stance: half, exit: x-height, bitmap: over-next}, by: 0}
+    - {right: {family: qsIt, stance: sole, exit: baseline, bitmap: over-next}, by: 0}
 
   quotedbl.prop:  # " U+0022
     y_offset: 5
@@ -108,6 +113,7 @@ glyphs:
       - "# #"
       - "# #"
     kern:
+    - {right: {family: qsIt, stance: sole, exit: baseline, bitmap: over-next}, by: 0}
     - {right: {glyph: comma}, by: -1}
     - {right: {glyph: period}, by: -1}
     - {right: {glyph: ellipsis}, by: -1}
@@ -169,6 +175,7 @@ glyphs:
       - "#"
       - "#"
     kern:
+    - {right: {family: qsIt, stance: sole, exit: baseline, bitmap: over-next}, by: 0}
     - {right: {glyph: comma}, by: -1}
     - {right: {glyph: period}, by: -1}
     - {right: {glyph: ellipsis}, by: -1}
@@ -187,9 +194,12 @@ glyphs:
       - " # " #
       - "  #"
     kern:
+    - {right: {family: qsTea, stance: half, exit: x-height, bitmap: over-next}, by: 0}
     - {right: {family: qsTea_qsOy}, by: -2}
+    - {right: {family: qsHe, stance: half, exit: x-height, bitmap: over-next}, by: 0}
     - {right: {family: qsNo, stance: loop}, by: -2}
     - {right: {family: qsLlan}, by: -2}
+    - {right: {family: qsIt, stance: sole, exit: baseline, bitmap: over-next}, by: 0}
     - {right: {family: qsEt}, by: -2}
     - {right: {family: qsEight}, by: -2}
     - {right: {family: qsAwe}, by: -2}
@@ -215,6 +225,7 @@ glyphs:
     - {right: {family: qsJai}, by: -2}
     - {right: {family: qsJai_qsUtter}, by: -2}
     - {right: {family: qsWay, stance: half}, by: -2}
+    - {right: {family: qsIt, stance: sole, exit: baseline, bitmap: over-next}, by: 0}
 
   asterisk.prop:  # * U+002A
     y_offset: 2
@@ -309,6 +320,7 @@ glyphs:
     - {right: {family: qsNo, stance: flipped}, by: -2}
     - {right: {family: qsLow}, by: -2}
     - {right: {family: qsRoe, stance: sole, exit: x-height}, by: -2}
+    - {right: {family: qsIt, stance: sole, exit: baseline, bitmap: over-next}, by: 0}
     - {right: {family: qsEat}, by: -2}
     - {right: {family: qsAt}, by: -2}
     - {right: {family: qsAh}, by: -2}
@@ -404,6 +416,7 @@ glyphs:
     - {right: {family: qsNo, stance: flipped}, by: -2}
     - {right: {family: qsLow}, by: -2}
     - {right: {family: qsRoe, stance: sole, exit: x-height}, by: -2}
+    - {right: {family: qsIt, stance: sole, exit: baseline, bitmap: over-next}, by: 0}
     - {right: {family: qsEat}, by: -2}
     - {right: {family: qsAt}, by: -2}
     - {right: {family: qsAh}, by: -2}
@@ -441,9 +454,12 @@ glyphs:
       - "#  " #
       - "###"
     kern:
+    - {right: {family: qsTea, stance: half, exit: x-height, bitmap: over-next}, by: 0}
     - {right: {family: qsTea_qsOy}, by: -2}
+    - {right: {family: qsHe, stance: half, exit: x-height, bitmap: over-next}, by: 0}
     - {right: {family: qsNo, stance: loop}, by: -2}
     - {right: {family: qsLlan}, by: -2}
+    - {right: {family: qsIt, stance: sole, exit: baseline, bitmap: over-next}, by: 0}
     - {right: {family: qsEt}, by: -2}
     - {right: {family: qsEight}, by: -2}
     - {right: {family: qsAwe}, by: -2}
@@ -476,6 +492,10 @@ glyphs:
       - "  #"
       - "  #" #
       - "###"
+    kern:
+    - {right: {family: qsTea, stance: half, exit: x-height, bitmap: over-next}, by: 0}
+    - {right: {family: qsHe, stance: half, exit: x-height, bitmap: over-next}, by: 0}
+    - {right: {family: qsIt, stance: sole, exit: baseline, bitmap: over-next}, by: 0}
 
   asciicircum.prop:  # ^ U+005E
     y_offset: 6
@@ -1322,6 +1342,7 @@ glyphs:
     - {right: {family: qsNo, stance: flipped}, by: -2}
     - {right: {family: qsLow}, by: -2}
     - {right: {family: qsRoe, stance: sole, exit: x-height}, by: -2}
+    - {right: {family: qsIt, stance: sole, exit: baseline, bitmap: over-next}, by: 0}
     - {right: {family: qsEat}, by: -2}
     - {right: {family: qsAt}, by: -2}
     - {right: {family: qsAh}, by: -2}

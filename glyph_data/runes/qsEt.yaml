@@ -70,6 +70,7 @@ kern:
 - {right: {family: qsPea, stance: full}, by: -3}
 - {right: {family: qsPea, stance: half, exit: x-height}, by: -3}
 - {right: {family: qsPea, stance: half, exit: y6}, by: -3}
+- {right: {family: qsPea, stance: half, exit: x-height, bitmap: over-next}, by: -2}
 - {right: {family: qsTea_qsOy}, by: -2}
 - {right: {family: qsThaw}, by: -2}
 - {right: {family: qsSee, stance: straighter}, by: -1}

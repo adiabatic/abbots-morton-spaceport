@@ -54,7 +54,7 @@ pub fn check_kern(contexts: Vec<FileContext>, store: KernStore, mut report: Repo
                 }
             }
             if known && record.bitmap is .Some(bitmap) && !binds(rune, record.stance, bitmap) {
-                c.error(mut report, "kern[$i].bitmap", "bitmap ${str_repr(bitmap)} is not a bound drawing of $owner: name a bitmaps: sibling or a padded-left-N copy a pad_left record makes")
+                c.error(mut report, "kern[$i].bitmap", "bitmap ${str_repr(bitmap)} is not a bound drawing of $owner: name a bitmaps: sibling, a padded-left-N copy a pad_left record makes, or the over-next or under-last copy a kern_apart record makes")
             }
             check_follower(c, record.right, "kern[$i].right", rune, store, all, store.glyphs, mut report)
         }

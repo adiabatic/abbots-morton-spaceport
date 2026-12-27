@@ -10,6 +10,7 @@
 
 import {
   VALUES_FORMAT,
+  appliedNote,
   deltaSet,
   facingScope,
   followsLetters,
@@ -330,8 +331,8 @@ export function createKernWrites({ model, post, on, coalesce = COALESCE_MS, retr
     edit.state = status === 202 ? 'waiting' : 'done';
     if (last && status !== 202) edits.delete(key);
     if (status === 200) {
-      const removed = (reply.changes ?? []).some((one) => one.after === null) && edit.by !== null;
-      on.message(edit.scope, removed ? { level: 'info', text: 'That value is what the scope takes without a record of its own, so the file holds none.' } : null);
+      const text = appliedNote(reply.changes ?? [], edit.by);
+      on.message(edit.scope, text === '' ? null : { level: 'info', text });
     } else if (status === 202) {
       on.message(edit.scope, { level: 'warn', text: reply?.message ?? 'A cycle pass holds the runes; the change is written when it ends.' });
     } else {

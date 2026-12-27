@@ -4,7 +4,14 @@ from dataclasses import replace
 
 from engine.pipeline import defects
 from engine.pipeline.fixtures import mini_spec
-from engine.pipeline.model import Bitmap, CellId, CosmeticRecord, FeatureInfo, GlyphRecord
+from engine.pipeline.model import (
+    Bitmap,
+    CellId,
+    CosmeticRecord,
+    FeatureInfo,
+    GlyphRecord,
+)
+from engine.pipeline.table import TABLE, JoinRow, JoinTable
 
 LEFT = CellId("qsIt", "sole", None, None, ())
 RIGHT = CellId("qsMay", "loop", None, None, ())
@@ -87,6 +94,46 @@ def test_a_kern_that_makes_unjoined_letters_touch_or_pass_names_the_kern_the_row
         assert found(bar, bar, kern=kern, allow=[entry[0]]) == []
         for other in others:
             assert found(bar, bar, kern=kern, allow=[f"contact:l:r:{other}"]) == [entry]
+
+
+def test_a_kern_that_carries_a_joined_letter_into_one_two_places_away_is_found():
+    """The third letter joins the second and reaches back under it, toward the first. The kern between the first two moves it as well, so it meets the first before the second does. A join and a break that no combination of the stylistic sets reaches together are in no text, and the same holds the other way round for a letter that reaches over the second from before it."""
+    beyond = CellId("qsNo", "bare", "baseline", None, ())
+
+    def found(kern, under=1, mirrored=False, joined=True):
+        if mirrored:
+            order = (beyond, LEFT, RIGHT)
+            drawings = (("###", "  #", "  #"), (" ", " ", "#"), ("#", " ", " "))
+        else:
+            order = (LEFT, RIGHT, beyond)
+            drawings = ((" ", " ", "#"), ("#", " ", " "), ("   ", "   ", "###"))
+        glyphs = {
+            cell: GlyphRecord(
+                name=name,
+                bitmap=drawing,
+                y_offset=0,
+                exit=(len(drawing[0]), 0),
+                entry=(1, 0),
+            )
+            for cell, name, drawing in zip(order, "abc", drawings, strict=True)
+        }
+        kerned = order[1:] if mirrored else order[:2]
+        rows = [("a", "b", "baseline", 0, under), ("b", "c", "break", 0, 1)]
+        if not mirrored:
+            rows = [("a", "b", "break", 0, 1), ("b", "c", "baseline", 0, under)]
+        joins = defects.joined_cells(
+            JoinTable(config=TABLE, rows=tuple(JoinRow(*row) for row in rows)), glyphs
+        )
+        report = defects.check_kerned_breaks(
+            frozenset(), glyphs, {kerned: kern}, joined=joins if joined else None
+        )
+        return [one for one in _signatures(report.errors) if one.startswith("contact:a:b:c:")]
+
+    assert found(0) == []
+    assert found(-1) == ["contact:a:b:c:touch:edges1:kern-1"]
+    assert found(-2) == ["contact:a:b:c:overlap:px1:kern-2"]
+    assert found(-2, under=2) == [] and found(-2, joined=False) == []
+    assert found(0, mirrored=True) == [] and found(-2, mirrored=True) != []
 
 
 def test_a_bless_at_one_kern_does_not_cover_a_deeper_one():

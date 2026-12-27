@@ -1,6 +1,6 @@
 // The kerning view's drawing as pure functions: draw lists of pixel squares from the inventory's glyphs and pen positions, and painters that fill a 2D context they are handed. Glyph-space y runs from `STAGE_TOP` at the top row of a stage to `STAGE_BOTTOM` at its bottom row, the Tall and Deep letters' extent.
 
-import { closestInk, shiftedPositions } from './kern.js';
+import { beyondOf, closestInk, glyphBlanks, shiftedPositions } from './kern.js';
 
 export const STAGE_TOP = 8;
 export const STAGE_BOTTOM = -3;
@@ -21,12 +21,15 @@ export function glyphSquares(glyph, originX, inkX) {
   return squares;
 }
 
-// The squares of glyphs at the given pen positions, each in the role the junction at `focusGap` gives it: `lead` left of it, `follow` right of it, `other` elsewhere, and `hit` where two glyphs ink one pixel. Returns the squares, their horizontal extent and the closest ink across the focused junction.
+// The squares of glyphs at the given pen positions, each in the role the junction at `focusGap` gives it: `lead` left of it, `follow` right of it, `other` elsewhere, and `hit` where two glyphs ink one pixel. The ink of a letter that joins a shape kerned by itself (`beyondOf`) counts as that shape's side of the junction. Returns the squares, their horizontal extent and the closest ink across the focused junction.
 function placedSquares(model, glyphIds, positions, focusGap) {
   const inkX = model.doc.ink_x ?? 1;
   const squares = [];
   const owner = new Map();
   const sides = { lead: [], follow: [] };
+  const beyond = (index, leading) => index >= 0 && index < glyphIds.length && beyondOf(model, glyphIds[index], leading).length > 0;
+  const before = focusGap !== null && beyond(focusGap, true) ? focusGap - 1 : null;
+  const after = focusGap !== null && beyond(focusGap + 1, false) ? focusGap + 2 : null;
   for (const [index, glyphId] of glyphIds.entries()) {
     let role = 'other';
     if (focusGap !== null && index === focusGap) role = 'lead';
@@ -42,6 +45,8 @@ function placedSquares(model, glyphIds, positions, focusGap) {
       owner.set(key, { glyph: index, square: placed });
       squares.push(placed);
       if (role === 'lead' || role === 'follow') sides[role].push(square);
+      else if (index === before) sides.lead.push(square);
+      else if (index === after) sides.follow.push(square);
     }
   }
   let minX = Infinity;
@@ -63,9 +68,32 @@ export function textDrawList(model, text, valueOfPair, focusGap = null) {
   return placedSquares(model, text.glyphs, shiftedPositions(text, valueOfPair), focusGap);
 }
 
-// Two glyphs side by side at a break moved by `value`: a facing pair with no witness text, and a grid cell.
+// Of the letters that join a shape kerned by itself, the one that comes nearest the glyph across the break, or null when there is none.
+function nearestBeyond(model, glyphId, facing, leading) {
+  const across = glyphBlanks(model, facing, !leading);
+  let nearest = null;
+  let least = Infinity;
+  for (const one of beyondOf(model, glyphId, leading)) {
+    const squares = glyphSquares(model.doc.glyphs[one.glyph], one.dx, model.doc.ink_x ?? 1);
+    let gap = Infinity;
+    for (const { x, y } of squares) for (const step of [-1, 0, 1]) if (across.has(y + step)) gap = Math.min(gap, (leading ? -x : x) + across.get(y + step));
+    if (nearest === null || gap < least) {
+      nearest = one;
+      least = gap;
+    }
+  }
+  return nearest;
+}
+
+// Two glyphs side by side at a break moved by `value`: a facing pair with no witness text, and a grid cell. A shape kerned by itself is drawn with the letter that joins it, the one that comes nearest across the break.
 export function pairDrawList(model, member, value) {
-  return placedSquares(model, member, [0, model.doc.glyphs[member[0]].adv + value], 0);
+  const [lead, follow] = member;
+  const start = model.doc.glyphs[lead].adv + value;
+  const before = nearestBeyond(model, lead, follow, true);
+  const after = nearestBeyond(model, follow, lead, false);
+  const glyphIds = [...(before ? [before.glyph] : []), lead, follow, ...(after ? [after.glyph] : [])];
+  const positions = [...(before ? [before.dx] : []), 0, start, ...(after ? [start + after.dx] : [])];
+  return placedSquares(model, glyphIds, positions, before ? 1 : 0);
 }
 
 // The two glyphs a grid cell draws: the representative's `rep_member`, the shapes the two letters settle to when written alone, or the representative's own member in an inventory without one.
@@ -96,6 +124,9 @@ export function gridCellPixels(model, listed = []) {
     const rows = model.doc.glyphs[follow].rows;
     const followWidth = Math.max(0, ...rows.map((row) => row.length));
     widest = Math.max(widest, model.doc.glyphs[lead].adv + inkX + followWidth);
+    if (beyondOf(model, lead, true).length === 0 && beyondOf(model, follow, false).length === 0) continue;
+    const draw = pairDrawList(model, [lead, follow], 0);
+    widest = Math.max(widest, draw.maxX + 1 - Math.min(draw.minX, 0));
   }
   return widest;
 }

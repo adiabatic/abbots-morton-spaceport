@@ -154,13 +154,22 @@ policy:
       left:
         family: qsPea
         stance: half
+  kern_apart:
+  - stance: half
+    entry: baseline
+    when:
+      left:
+        family:
+        - qsYe
   resolve: []
   groups: {}
 kern:
 - {right: {family: qsPea}, by: -2}
 - {stance: half, right: {family: qsPea, stance: full}, by: -3}
+- {stance: half, entry: baseline, bitmap: under-last, right: {family: qsPea, stance: full}, by: -2}
 - {stance: full, right: {family: qsTea, stance: half, exit: x-height}, by: -1}
-- {stance: full, right: {family: qsTea, stance: half, exit: x-height, bitmap: padded-left-1}, by: -2}
+- {stance: full, right: {family: qsTea, stance: half, exit: x-height, bitmap: over-next}, by: 0}
+- {stance: full, right: {family: qsTea, stance: half, exit: x-height, bitmap: padded-left-1}, by: 0}
 - {stance: full, right: {family: qsTea_qsOy}, by: -1}
 - {stance: half, right: {family: qsTea_qsOy}, by: -2}
 - {right: {family: qsKey}, by: -1}
@@ -181,6 +190,7 @@ kern:
 - {stance: full, right: {family: qsWay, stance: half}, by: -1}
 - {stance: half, right: {family: qsWay, stance: half}, by: -1}
 - {stance: full, right: {family: qsHe, stance: half}, by: -1}
+- {stance: full, right: {family: qsHe, stance: half, exit: x-height, bitmap: over-next}, by: 0}
 - {stance: full, right: {family: qsNo, stance: loop}, by: -1}
 - {stance: half, right: {family: qsNo, stance: loop}, by: -2}
 - {stance: full, right: {family: qsLoch}, by: -1}

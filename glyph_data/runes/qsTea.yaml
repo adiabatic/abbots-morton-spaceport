@@ -232,6 +232,23 @@ policy:
         family:
         - qsJai
         - qsJai_qsUtter
+      self: {entry: none}
+  kern_apart:
+  - stance: half
+    exit: x-height
+    when:
+      right:
+        family:
+        - qsDay
+        - qsDay_qsEat
+        - qsDay_qsUtter
+        - qsZoo
+        - qsJai
+        - qsJai_qsUtter
+        - qsJay
+        - qsJay_qsUtter
+        - qsRoe
+        - qsIt
   resolve: []
   groups: {}
 kern:

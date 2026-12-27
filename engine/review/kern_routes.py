@@ -10,12 +10,12 @@
   - `apart` (`apart`): the facing pairs the author has marked as kerned apart from their relatives on purpose, from `var/kern/apart.json`, as `lead|follow` keys; the marked keys that name no facing pair of the current build (`stale`); and why the marks cannot be read, when they cannot. The view finds a facing pair's relatives itself, from the inventory's drawings (`static/kern.js`), and leaves a marked pair out of every comparison with them.
   - `decided` (`Decisions`): the value each scope was last set to by hand, folded from the journal: `facing`, by the facing pair's `lead|follow` side names, and `letters`, by the two runes' names. A set of an `applied` event counts unless an `undo` names that event, after which the value set before it counts again; a set whose `by` is null, which drops the scope's record, leaves the scope with none. A set of a kern group's record counts for every facing pair it decided when it was written (the event's `reaches`), and so does every set of an answer (`POST /kern/answer`), all listed under `facing` as values set on the pairs themselves, until a later set of the pair's own scope, of its two letters or of another record that reaches it. When both sides of a facing pair are whole runes, its scope and the letters scope are one record, so the last set of either is the only one listed, under the scope it named. A 0 here was set by hand, where a 0 among the values says nothing of whether anyone chose it. A change made to a rune file outside the editor is not in the journal, so it is not here.
   - `tried`: the other values set by hand on each scope, keyed as `decided` is: for each, the distinct values other than the one `decided` gives, by when each was first set. A value whose set was undone is among them, since the author looked at it and turned it down; a null is not.
-  - `holds`: the `lead|follow` keys of the facing pairs that a record keeps at their value only because an answer moved others (a set with `hold`). A hold is no value the author chose, so it is in neither `decided` nor `tried`, and a pair that was set to the held value by hand is not listed.
+  - `holds`: the `lead|follow` keys of the facing pairs that a record keeps at their value only because an answer moved others (a set with `hold`), or that an edit left behind because it would have made their joined letter bump (`_holds`, an event's `held`). A hold is no value the author chose, so it is in neither `decided` nor `tried`, and a pair that was set to the held value by hand is not listed.
   - `feed` (`feed`): the answers of the kerning feed that keep a facing pair at a value other than the one its similar pairs suggest, from `var/kern/feed.json`: `kept`, each with its `lead` and `follow` sides, the value kept (`by`), the value suggested when it was (`suggested`), and the server's `time`; the `lead|follow` keys that name no facing pair of the current build (`stale`); and why the answers cannot be read, when they cannot (`error`).
   - `journal` (`kern_writer.Journal.summary`): the journal file's `id`, which changes when the file is deleted or replaced and its `seq`s start over, its last `seq`, how many requests wait for a running pass to end (`pending`), and the newest requests dropped when one ended, with why.
   - The staleness the view reports: `tables` (the tables' stamp and whether it is the one the sources on disk give, `run_build.tables_inputs`, recomputed at most every `TABLES_TTL_S` seconds), `inventory` (whether the file is there, its stamp, and whether that stamp names these tables, `tables_current`, and the Manual pages and the glyph-name map on disk, `manual_current`, after the stamp's `manual` key, which holds the digest of both, `kern_inventory.sources_digest`), and `pass` (the pid holding the cycle's pass lock, while a pass runs; the server's own short holds are not one).
 - `live_font` gives the corpus's After font with its rune kern lookups recompiled from the `live` values in the build binary (`with_live_kern`), which `serve.py` serves to the app's preview box, so a kern edit shows there before a cycle pass builds it. While the live values do not resolve or cannot go into the font, it gives the After font as it is, with why.
-- `POST /kern` takes a delta, `{"sets": [...]}`, every set naming one record of one rune file by its scope (`parse_delta`): `{"scope": "letters", "lead": <leading rune>, "follow": <following rune>}`, the record that names only the two families, or `{"scope": "facing", "lead": <leading side>, "follow": <following side>}`, the record whose own-side and `right` keys are exactly the two sides' keys (`kern_writer.facing_scope`), or `{"scope": "group", "lead": <kern group>, "follow": <following side>}`, the record of the group's list whose `right` keys are exactly the following side's (`kern_writer.group_scope`), a whole rune's or a mark's name among them, with `by`, the value, from -`BY_LIMIT` to `BY_LIMIT` pixels as the schema bounds it, or null to drop the record, `base`, the sha256 of the block the client last saw, and an optional `why`, the author's typed note, stored verbatim (an empty one removes the record's note; none leaves it). The record lives in the leading rune's file, a ligature's own included, or, when a kern glyph or a kern group leads, in its entry of the glyph file; a set names a kern glyph, on either side, as it names a rune, and a pair of two kern glyphs is refused. Every rune a set names, leading or following, must be one the loaded spec holds under exactly that name, and the leading rune's file must be named exactly after it (`_check_runes`, `_block`), whatever the set's value, since a case-insensitive file system would otherwise open another rune's file under a misspelled name.
+- `POST /kern` takes a delta, `{"sets": [...]}`, every set naming one record of one rune file by its scope (`parse_delta`): `{"scope": "letters", "lead": <leading rune>, "follow": <following rune>}`, the record that names only the two families, or `{"scope": "facing", "lead": <leading side>, "follow": <following side>}`, the record whose own-side and `right` keys are exactly the two sides' keys (`kern_writer.facing_scope`), or `{"scope": "group", "lead": <kern group>, "follow": <following side>}`, the record of the group's list whose `right` keys are exactly the following side's (`kern_writer.group_scope`), a whole rune's or a mark's name among them, with `by`, the value, from -`BY_LIMIT` to `BY_LIMIT` pixels as the schema bounds it, or null to drop the record, `base`, the sha256 of the block the client last saw, and an optional `why`, the author's typed note, stored verbatim (an empty one removes the record's note; none leaves it). An edit whose only fault is that a shape kerned by itself (`kern_writer.kerned_by_itself`) would carry its joined letter into the one across the break is written with a second record that keeps that shape at the nearest value with room (`_holds`); the reply lists it among `changes` with `hold`. The record lives in the leading rune's file, a ligature's own included, or, when a kern glyph or a kern group leads, in its entry of the glyph file; a set names a kern glyph, on either side, as it names a rune, and a pair of two kern glyphs is refused. Every rune a set names, leading or following, must be one the loaded spec holds under exactly that name, and the leading rune's file must be named exactly after it (`_check_runes`, `_block`), whatever the set's value, since a case-insensitive file system would otherwise open another rune's file under a misspelled name.
 - `POST /kern/apart` (`post_apart`) takes `{"pairs": [{"lead": <leading side>, "follow": <following side>}, ...], "apart": bool}` and marks each facing pair as kerned apart from its relatives on purpose, or takes the marks off, in `var/kern/apart.json`, refusing a pair the current build does not have, and marks it cannot read. A mark changes no rune file and is not journaled.
 - `POST /kern/feed` (`post_feed`) takes `{"pairs": [{"lead": <leading side>, "follow": <following side>, "by": <value>, "suggested": <value>}, ...], "kept": bool}` and records that the author means each facing pair's value `by` where the feed suggests `suggested`, with the server's time, in place of any answer the pair has, or takes the answers off, for which a pair needs only its sides, in `var/kern/feed.json`. It refuses what `POST /kern/apart` refuses, and an answer changes no rune file and is not journaled.
 - `POST /kern/answer` (`post_answer`) takes one answer of the kerning feed whole: `{"id": <a name the client makes>, "pairs": [{"lead": <leading side>, "follow": <following side>, "from": <the value the card showed>, "to": <value>}, ...], "sets": [...], "keep": [...]}`. The sets are those of `POST /kern` with no `base`, of any number of owners, and one with `"hold": true` and a value only keeps a pair where it is; `keep` holds answers as `POST /kern/feed` takes them. See **An answer** below.
@@ -753,6 +753,13 @@ class Decisions:
                 else:
                     spread = dict.fromkeys(reached, one.by)
             choices.append(_Choice(seq, one, spread))
+        held = event.get("held")
+        for one in held if isinstance(held, list) else ():
+            if not isinstance(one, dict):
+                raise DeltaInvalid("held lists objects")
+            kept = _parse_set({"scope": kern_writer.FACING, "hold": True, **one}, "held", based=False)
+            assert kept.by is not None
+            choices.append(_Choice(seq, kept, {_scope_key(kept.scope): kept.by}))
         return choices
 
     def _settle(self) -> None:
@@ -1636,7 +1643,8 @@ class KernRoutes:
         records = {**resolution.realized, **context.glyphs}
         allow = defects.read_allow(self.allow_path) if self.allow_path.is_file() else frozenset()
         copies = defects.cosmetic_glyphs(spec, context.glyphs)
-        report = defects.check_kerned_breaks(allow, records, moved, copies)
+        joined = defects.joined_cells(context.table[1], context.glyphs)
+        report = defects.check_kerned_breaks(allow, records, moved, copies, joined)
         if report.errors:
             stood = {} if context.before is None else _pair_values(context.before)
             raise Refused(
@@ -1649,7 +1657,7 @@ class KernRoutes:
                         (names, pair.by, stood.get(names))
                         for pair in resolution.pairs
                         if (near := {member: moved[member] for member in pair.members if member in moved})
-                        and defects.check_kerned_breaks(allow, records, near, copies).errors
+                        and defects.check_kerned_breaks(allow, records, near, copies, joined).errors
                         and (names := (pair.leading.name, pair.following.name))
                     ),
                 ),
@@ -1796,6 +1804,7 @@ class KernRoutes:
             plain_before = [kern_writer.plain(record) for record in records]
             same = [kern_writer.plain(record) for record in changed] == plain_before
             inherited: list[tuple[EditSet, dict | None]] = []
+            holds: list[EditSet] = []
             for one in sets:
                 index = kern_writer.scope_index(changed, one.scope, file)
                 if one.by is None or index is None:
@@ -1819,7 +1828,17 @@ class KernRoutes:
             else:
                 new_block = kern_writer.render_block(kern_writer.canonical(changed, order), newline)
                 new_text = located.with_block(new_block, file)
-                checked = self._validate(context, rune, new_text)
+                try:
+                    checked = self._validate(context, rune, new_text)
+                except Refused as refusal:
+                    holds = self._holds(context, rune, sets, refusal)
+                    if not holds:
+                        raise
+                    for one in holds:
+                        changed = self._apply_set(changed, one, file)
+                    new_block = kern_writer.render_block(kern_writer.canonical(changed, order), newline)
+                    new_text = located.with_block(new_block, file)
+                    checked = self._validate(context, rune, new_text)
                 values = _pair_values(checked[1])
             redundant = [one for one, without in inherited if without == values]
             if redundant:
@@ -1860,7 +1879,7 @@ class KernRoutes:
         except kern_writer.BlockRefused as refusal:
             raise Refused("refused", str(refusal)) from None
         changes = []
-        for one in sets:
+        for one in [*sets, *holds]:
             before_index = kern_writer.scope_index(records, one.scope, file)
             after_index = kern_writer.scope_index(changed, one.scope, file)
             changes.append(
@@ -1870,8 +1889,16 @@ class KernRoutes:
                         None if before_index is None else kern_writer.record_line(records[before_index])
                     ),
                     "after": None if after_index is None else kern_writer.record_line(changed[after_index]),
+                    **({"hold": True} if one.hold else {}),
                 }
             )
+        held = [
+            {
+                **dict(zip(("lead", "follow"), one.scope.label.split(" | "))),
+                "by": one.by,
+            }
+            for one in holds
+        ]
         event = {
             "event": "applied",
             "rune": rune,
@@ -1881,6 +1908,7 @@ class KernRoutes:
             "before_sha256": sha,
             "after_sha256": kern_writer.block_sha(new_block),
             "delta": delta,
+            **({"held": held} if holds else {}),
             **({} if pending is None else {"pending": pending}),
         }
         if sets[0].scope.group is not None:
@@ -1893,6 +1921,44 @@ class KernRoutes:
             "changes": changes,
             **self._reach_fields(context.spec, checked[1], sets),
         }
+
+    def _holds(self, context: _Context, rune: str, sets: list[EditSet], refusal: Refused) -> list[EditSet]:
+        """Return the sets that let an edit stand which the contact check refuses only for shapes that are kerned by themselves (`kern_writer.kerned_by_itself`), such as half ·Tea over a joined ·Roe: one record of its own for each such facing pair of `rune` that the edit moves without naming it, at the value nearest the edit's that the check takes, and the pair's present value at the farthest. Returns none when the refusal is for anything else, or for a pair the edit names, which is then the author's to settle."""
+        named = {(one.scope.own, one.scope.right) for one in sets}
+        found = [one for one in refusal.pairs or () if one["reason"] == "contact"]
+        if not found or context.before is None:
+            return []
+        joined = defects.joined_cells(context.table[1], context.glyphs)
+        allow = defects.read_allow(self.allow_path) if self.allow_path.is_file() else frozenset()
+        records = {**context.before.realized, **context.glyphs}
+        copies = defects.cosmetic_glyphs(context.spec, context.glyphs)
+        members = {(pair.leading.name, pair.following.name): pair for pair in context.before.pairs}
+        holds: list[EditSet] = []
+        for one in found:
+            pair = members.get((one["lead"], one["follow"]))
+            if pair is None or pair.leading.rune != rune or not kern_writer.kerned_by_itself(pair):
+                return []
+            scope = kern_writer.facing_scope(one["lead"], one["follow"])
+            if (scope.own, scope.right) in named:
+                return []
+            wanted, stood = one["want"], pair.by
+            step = 1 if stood > wanted else -1
+            by = next(
+                (
+                    value
+                    for value in range(wanted + step, stood, step)
+                    if not defects.check_kerned_breaks(
+                        allow,
+                        records,
+                        dict.fromkeys(pair.members, value),
+                        copies,
+                        joined,
+                    ).errors
+                ),
+                stood,
+            )
+            holds.append(EditSet(scope, by, sets[0].base, None, hold=True))
+        return holds
 
     def _group_reach(
         self, spec: ResolvedSpec, resolution: kern.KernResolution, scope: kern_writer.Scope

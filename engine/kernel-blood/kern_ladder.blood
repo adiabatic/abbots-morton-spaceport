@@ -246,7 +246,16 @@ priv struct WitnessSearch {
     gaps: Vec<LetterGap>,
 }
 
-/// The joined groups of a request, in the order of the leading rune's key, its stance, the following rune's key, its stance and the height. The groups that tie keep the order first met, and a group's members come by label.
+/// The drawing that names the side of a cell's face away from a join, or [`NO_NAME`] when none does. Such a shape is kerned by itself for what the join puts beyond it, so its rows form a group of their own.
+priv fn bound_side(l: LadderInputs, facing: Facing, cell: u32) -> u32 {
+    let sides: view Sides = l.resolution.sides
+    for pair in if facing == .Leading { sides.leading.view_of() } else { sides.following.view_of() } {
+        if pair.0 == cell { return if sides.sides[pair.1].bitmap is .Some(bitmap) { bitmap.id } else { NO_NAME.id } }
+    }
+    NO_NAME.id
+}
+
+/// The joined groups of a request, in the order of the leading rune's key, its stance, the following rune's key, its stance and the height, the rows of a cell whose far side a drawing names ([`bound_side`]) apart from the others. The groups that tie keep the order first met, and a group's members come by label.
 priv fn joined_groups(l: LadderInputs, cells: CellSpace, mut joins: Breaks) -> Vec<JoinedGroup> {
     let request: view KernRequest = l.collection.request
     let groups: Vec<JoinedGroup> = []
@@ -264,7 +273,7 @@ priv fn joined_groups(l: LadderInputs, cells: CellSpace, mut joins: Breaks) -> V
             if id == group_of.len() {
                 let lead: view KernCell = request.cells[left].cell
                 let follow: view KernCell = request.cells[right].cell
-                let group = keys.intern([lead.rune.id, lead.stance.id, follow.rune.id, follow.stance.id, row.junction.id]) - 1
+                let group = keys.intern([lead.rune.id, lead.stance.id, follow.rune.id, follow.stance.id, row.junction.id, bound_side(l, .Following, left), bound_side(l, .Leading, right)]) - 1
                 if group.to_u64() == groups.len() {
                     groups.push(JoinedGroup { lead: lead.rune, lead_stance: lead.stance, follow: follow.rune, follow_stance: follow.stance, height: row.junction, configs: [], members: [] })
                 }

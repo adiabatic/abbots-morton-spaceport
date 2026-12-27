@@ -227,7 +227,21 @@ policy:
         - qsCheer
         - qsOwe
   contract: []
+  kern_apart:
+  - stance: sole
+    exit: baseline
+    when:
+      right:
+        family:
+        - qsThaw
+  - stance: sole
+    entry: x-height
+    when:
+      left:
+        family:
+        - qsThey
   resolve: []
   groups: {}
 kern:
 - {right: {family: qsWay, stance: half}, by: -1}
+- {stance: sole, entry: x-height, bitmap: under-last, right: {family: qsWay, stance: half}, by: 0}
