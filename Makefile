@@ -13,7 +13,7 @@ typecheck:
 prettier:
 	uv run black -q .
 
-# Checks that every path, section citation, code symbol and make target that prose names resolves, and that every entry of its exempt lists exempts something, in a second or two (engine/tools/doc_refs.py, whose module docstring gives the rules), and prints how many references of each kind it checked. `make lint` runs the same check, exempt lists included, as its `doc-refs` rule.
+# Checks that every path, section citation, code symbol and make target that prose names resolves, and that every entry of its `UNTRACKED_PATHS` and `EXTERNAL_NAMES` exempt lists exempts something, in a second or two (engine/tools/doc_refs.py, whose module docstring gives the rules), and prints how many references of each kind it checked. `make lint` runs the same check, those two exempt lists included, as its `doc-refs` rule.
 .PHONY: doc-refs
 doc-refs:
 	uv run python -m engine.tools.doc_refs
