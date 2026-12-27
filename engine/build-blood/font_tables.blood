@@ -2,7 +2,8 @@
 //
 // Each table holds what a fontTools build of the same font holds, but where these say otherwise:
 //
-// - `OS/2` is version 4 with `fsSelection` bit 7 (use the typographic metrics) set, the owner's choice: the typographic, `hhea` and Windows metrics are equal in every font, so line spacing does not depend on the bit. Bit 8 is set too, since a family's two faces differ in weight alone. The weight class is 400 in Regular and 700 in Bold, which is how fontconfig tells them apart, and the width class 5 in both. The range bits are those of the blocks that hold a code point the cmap maps, and bit 57 for one past U+FFFF.
+// - `OS/2` is version 4 with `fsSelection` bit 7 (use the typographic metrics) set, the owner's choice: the typographic, `hhea` and Windows metrics are equal in every font, so line spacing does not depend on the bit. Bit 8 is set too, since a family's two faces differ in weight alone. The weight class is 400 in Regular and 700 in Bold, which is how fontconfig tells them apart, and the width class 5 in both. The PANOSE bytes are Departure Mono's in Mono, which say it is monospaced, and all zero in the Sans fonts. The range bits are those of the blocks that hold a code point the cmap maps, and bit 57 for one past U+FFFF.
+// - `hmtx` has a full record, advance and side bearing, for every glyph, so `hhea` counts as many long metrics as there are glyphs.
 // - `name` has one record for each name, for Windows in US English, which macOS reads too.
 // - `OS/2` takes the vendor ID and the strikeout line and `post` the underline from the metadata, each line as the y of its top and its thickness.
 // - `cmap` has format 4 at (0, 3) and (3, 1), format 12 at (0, 4) and (3, 10) when a code point is past U+FFFF, and format 14 at (0, 5) when there is a variation sequence, each selector's sequences non-default. Records that hold the same subtable share it.
