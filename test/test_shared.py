@@ -158,3 +158,16 @@ def test_the_sans_fonts_name_their_stylistic_sets_as_the_registry_does():
                     )  # pyright: ignore[reportAttributeAccessIssue]
                     named.add((record.FeatureTag, str(name)))
             assert named == {(tag, labels[tag]) for tag in sets}, (level, style)
+
+
+def test_mono_alone_says_it_is_monospaced():
+    """In `post`, and in the `CFF ` table, which is the one macOS reads."""
+    from fontTools.ttLib import TTFont
+
+    paths = sorted((ROOT / "site").glob("AbbotsMortonSpaceport*.otf"))
+    assert len(paths) == 6
+    for path in paths:
+        with TTFont(path) as font:
+            pitch = font["post"].isFixedPitch  # pyright: ignore[reportAttributeAccessIssue]
+            said = (font["CFF "].cff.topDictIndex[0].isFixedPitch, pitch)
+        assert said == ((1, 1) if "Mono" in path.stem else (0, 0)), path.stem

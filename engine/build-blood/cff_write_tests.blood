@@ -33,7 +33,7 @@ priv fn cff_charset_hex(sids: [u16]) -> str {
 
 /// The message a font of these glyphs is refused with, or nothing.
 priv fn cff_refused(postscript: str, glyphs: [Glyph]) -> str {
-    let _ = write_cff(CffNames { postscript: postscript.clone(), full: "F", family: "F" }, 1000, glyphs) catch { BuildError { message } => return message }
+    let _ = write_cff(CffNames { postscript: postscript.clone(), full: "F", family: "F" }, false, 1000, glyphs) catch { BuildError { message } => return message }
     ""
 }
 
@@ -105,7 +105,7 @@ test "the charset takes its smallest format" {
 
 test "a table is laid out in one pass" {
     let glyphs = [cff_glyph(".notdef", 350, [(50, 0), (250, 0), (250, 250), (50, 250)]), cff_glyph("space", 100, [])]
-    let table = write_cff(CffNames { postscript: "F-R", full: "Fa R", family: "Fa" }, 1000, glyphs)?
+    let table = write_cff(CffNames { postscript: "F-R", full: "Fa R", family: "Fa" }, false, 1000, glyphs)?
     let expected = [
         // The header, the Name INDEX, and the head of the Top DICT INDEX.
         "01 00 04 01", "00 01 01 01 04 46 2d 52", "00 01 01 01 21",
@@ -116,7 +116,10 @@ test "a table is laid out in one pass" {
         "f7 f2 bd 16 f7 5c f7 8e fb 5c 06 0e", "ef 0e",
     ]
     assert cff_hex(table) == font_data_joined(expected, " ")
-    let scaled = write_cff(CffNames { postscript: "F-R", full: "Fa R", family: "Fa" }, 550, glyphs)?
+    // isFixedPitch goes between FamilyName and FontBBox.
+    let fixed = write_cff(CffNames { postscript: "F-R", full: "Fa R", family: "Fa" }, true, 1000, glyphs)?
+    assert cff_hex(fixed).contains("f8 1b 02 f8 1c 03 8c 0c 01 bd 8b f7 8e f7 8e 05") && !cff_hex(table).contains("8c 0c 01")
+    let scaled = write_cff(CffNames { postscript: "F-R", full: "Fa R", family: "Fa" }, false, 550, glyphs)?
     assert cff_hex(scaled).contains("1e 18 18 18 18 c1 0f 8b 8b 1e 18 18 18 18 c1 0f 8b 8b 0c 07")
 }
 
@@ -216,7 +219,7 @@ priv fn cff_points_told(ops: [CffOp]) -> str {
 
 /// Writes a font of these glyphs and holds what the reader makes of it, the names, the drawings and the advances, to what went in. Answers the charset's format.
 priv fn cff_read_back(glyphs: [Glyph]) -> u8 fails { BuildError } {
-    let table = write_cff(CffNames { postscript: "F-R", full: "F R", family: "F" }, 550, glyphs)?
+    let table = write_cff(CffNames { postscript: "F-R", full: "F R", family: "F" }, false, 550, glyphs)?
     let (cff, names) = read_cff(table, otf_whole(table))?
     assert names.len() == glyphs.len()
     let ops: Vec<CffOp> = []

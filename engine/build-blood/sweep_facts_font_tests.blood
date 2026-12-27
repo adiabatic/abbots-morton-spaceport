@@ -350,5 +350,5 @@ test "what the font compile writes draws its contours" {
         push_charstring(mut written, glyph)?
         std.test.assert_eq_str(glyph.name, facts_drawn(written.view_of()), facts_pen(glyph))
     }
-    assert facts_told(write_cff(CffNames { postscript: "T", full: "T", family: "T" }, 1000, glyphs)?) == ".notdef:0 space:1 qsPea:2 qsTea:3 squares:4 vertical:5 collinear:6 copy:0 "
+    assert facts_told(write_cff(CffNames { postscript: "T", full: "T", family: "T" }, false, 1000, glyphs)?) == ".notdef:0 space:1 qsPea:2 qsTea:3 squares:4 vertical:5 collinear:6 copy:0 "
 }

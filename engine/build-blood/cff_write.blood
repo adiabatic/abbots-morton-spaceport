@@ -19,7 +19,8 @@ priv const CFF_ENDCHAR: u8 = 14
 priv const CFF_RMOVETO: u8 = 21
 priv const CFF_HMOVETO: u8 = 22
 
-/// The Top DICT operators the writer uses. `FontMatrix` is the byte 12 and this one.
+/// The Top DICT operators the writer uses. `isFixedPitch` and `FontMatrix` are the byte 12 and these.
+priv const CFF_FIXED_PITCH: u8 = 1
 priv const CFF_FULL_NAME: u8 = 2
 priv const CFF_FAMILY_NAME: u8 = 3
 priv const CFF_FONT_BBOX: u8 = 5
@@ -272,12 +273,18 @@ pub fn glyphs_bounds(glyphs: [Glyph]) -> Option<Bounds> {
 priv struct CffPlaces { charset: u64, char_strings: u64, private_dict: u64 }
 
 /// The Top DICT.
-priv fn cff_top_dict(full: u16, family: u16, units_per_em: u16, bounds: Option<Bounds>, places: CffPlaces) -> std.bytes.Bytes {
+priv fn cff_top_dict(full: u16, family: u16, fixed_pitch: bool, units_per_em: u16, bounds: Option<Bounds>, places: CffPlaces) -> std.bytes.Bytes {
     let dict = std.bytes.Bytes.new()
     cff_push_integer(mut dict, full.to_i64())
     dict.push_byte(CFF_FULL_NAME)
     cff_push_integer(mut dict, family.to_i64())
     dict.push_byte(CFF_FAMILY_NAME)
+    // macOS takes a CFF font for monospaced by this and not by `post`.
+    if fixed_pitch {
+        cff_push_integer(mut dict, 1)
+        dict.push_byte(12)
+        dict.push_byte(CFF_FIXED_PITCH)
+    }
     // A font of 1000 units per em keeps the default matrix.
     if units_per_em != 1000 {
         for _ in 0..2 {
@@ -317,8 +324,8 @@ priv fn cff_glyph_sids(mut strings: CffStrings, glyphs: [Glyph]) -> Vec<u16> fai
     sids
 }
 
-/// The bytes of a `CFF ` table of glyphs in glyph order, the first `.notdef`.
-pub fn write_cff(names: CffNames, units_per_em: u16, glyphs: [Glyph]) -> Vec<u8> fails { BuildError } {
+/// The bytes of a `CFF ` table of glyphs in glyph order, the first `.notdef`. `fixed_pitch` is whether the font says it is monospaced.
+pub fn write_cff(names: CffNames, fixed_pitch: bool, units_per_em: u16, glyphs: [Glyph]) -> Vec<u8> fails { BuildError } {
     cff_check_name(names.postscript)?
     if glyphs.is_empty() { fail build_failure("a CFF font holds at least `.notdef`") }
     if glyphs[0].name != ".notdef" { fail build_failure("the first glyph is ${ams_kernel.debug_str(glyphs[0].name)}, not .notdef") }
@@ -345,13 +352,13 @@ pub fn write_cff(names: CffNames, units_per_em: u16, glyphs: [Glyph]) -> Vec<u8>
     let header: [u8; 3] = [1, 0, 4]
     let out = std.bytes.Bytes.with_capacity(middle.len() + 512)
     out.push_bytes(header)
-    let unplaced = cff_top_dict(full, family, units_per_em, bounds, CffPlaces { charset: 0, char_strings: 0, private_dict: 0 })
+    let unplaced = cff_top_dict(full, family, fixed_pitch, units_per_em, bounds, CffPlaces { charset: 0, char_strings: 0, private_dict: 0 })
     let start = 4 + cff_single_index_size(names.postscript.len()) + cff_single_index_size(unplaced.len())
     let end = start + middle.len()
     if end > 0xFFFFFFFF { fail build_failure("the table would be $end bytes, past 32-bit offsets") }
     out.push_byte(cff_offset_size(end).to_u8())
     cff_push_index(mut out, cff_item(std.bytes.of_str(names.postscript)))?
-    let dict = cff_top_dict(full, family, units_per_em, bounds, CffPlaces { charset: start + charset_in, char_strings: start + char_strings_in, private_dict: end })
+    let dict = cff_top_dict(full, family, fixed_pitch, units_per_em, bounds, CffPlaces { charset: start + charset_in, char_strings: start + char_strings_in, private_dict: end })
     cff_push_index(mut out, cff_item(dict.view_of()))?
     out.push_bytes(middle.view_of())
     std.bytes.Bytes.into_vec(move out)

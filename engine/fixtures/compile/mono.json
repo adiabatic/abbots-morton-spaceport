@@ -2504,6 +2504,7 @@
    "top": {
     "FullName": "Fixture Mono Regular",
     "FamilyName": "Fixture Mono",
+    "isFixedPitch": 1,
     "FontMatrix": [0.0018181818, 0, 0, 0.0018181818, 0, 0],
     "FontBBox": [-300, -150, 350, 550]
    },
@@ -2662,6 +2663,7 @@
    "top": {
     "FullName": "Fixture Mono Bold",
     "FamilyName": "Fixture Mono",
+    "isFixedPitch": 1,
     "FontMatrix": [0.0018181818, 0, 0, 0.0018181818, 0, 0],
     "FontBBox": [-300, -150, 375, 550]
    },

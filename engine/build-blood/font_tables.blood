@@ -855,7 +855,7 @@ pub fn write_font(variant: Variant, bold: bool, font: Assembled, sequences: [Var
     let units = font.metadata.units_per_em
     if units < 0 || units > 0xFFFF { fail tables_misfit(units, "the units per em") }
     let named = font_names(variant, bold, font.metadata)
-    let cff = write_cff(CffNames { postscript: named.postscript.clone(), full: "${named.family} ${named.style}", family: named.family.clone() }, units.to_u16(), font.glyphs)?
+    let cff = write_cff(CffNames { postscript: named.postscript.clone(), full: "${named.family} ${named.style}", family: named.family.clone() }, variant == .Mono, units.to_u16(), font.glyphs)?
     // The order the tables are made in is the order their refusals are told in.
     let tables: Vec<FontTable> = [tables_hhea(font.metadata, font.glyphs)?, tables_maxp(font.glyphs)?, tables_post(variant, font.metadata)?, tables_head(bold, font.metadata, font.glyphs)?, tables_os2(variant, bold, font, layout.max_context)?, tables_hmtx(font.glyphs), tables_name(tables_name_strings(variant, bold, font.metadata, layout.names)?)?, tables_cmap(font, sequences)?, tables_gasp(), FontTable { tag: "CFF ", data: cff }]
     for table in layout.tables {
