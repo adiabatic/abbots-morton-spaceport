@@ -15,6 +15,7 @@ Much of what goes in a FONTLOG file — other than the changelog — is in the R
 - In Mono, combining accents sit over or under the letter before them, whatever the letter, such as in stressed Russian “а́” and Yoruba “ẹ́”, and over a Quikscript letter too.
 - In Mono, Cyrillic і and ј lose their dot under an accent, as i and j do.
 - Mono has no glyph for the soft hyphen (U+00AD), which only marks where a word may break; apps draw the hyphen there themselves.
+- In Mono, the text cursor can stand between the l and the dot of Catalan “l·l”, in apps that ask the font where.
 
 ### 18.000
 

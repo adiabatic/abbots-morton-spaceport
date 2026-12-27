@@ -126,7 +126,7 @@ def _anchors(font: TTFont, index: int) -> tuple[dict[str, Any], dict[str, Any]]:
 
 @pytest.mark.parametrize("style", readings.STYLES)
 def test_mono_s_layout_is_departure_mono_s(mono, style):
-    """But for the anchors of the glyphs that marks attach to, which the next test reads, for the marks' own anchors, which are a cell to the left as their ink is, and for Cyrillic і and ј, which lose the dot under an accent as i and j do."""
+    """But for the anchors of the glyphs that marks attach to, which the next test reads, for the marks' own anchors, which are a cell to the left as their ink is, and for Cyrillic і and ј, which lose the dot under an accent as i and j do, and for the places of the text cursor inside l· and L·."""
     with TTFont(readings.DEPARTURE) as departure, TTFont(mono[style]) as font:
         theirs, ours = readings.layout(departure), readings.layout(font)
         assert list(theirs) == list(readings.LAYOUT)
@@ -138,6 +138,15 @@ def test_mono_s_layout_is_departure_mono_s(mono, style):
         (dotless,) = _lookup(departure, "GSUB", 24).SubTable
         assert dotless.mapping == {"i": "dotlessi", "j": "uni0237"}
         dotless.mapping |= {"uni0456": "dotlessi", "uni0458": "uni0237"}
+        assert departure["GDEF"].table.LigCaretList is None
+        carets = font["GDEF"].table.LigCaretList
+        held = zip(carets.Coverage.glyphs, carets.LigGlyph, strict=True)
+        assert {name: [caret.Coordinate for caret in ligature.CaretValue] for name, ligature in held} == {
+            "Ldot": [200],
+            "ldot": [225],
+        }
+        font["GDEF"].table.LigCaretList = None
+        ours["GDEF"] = readings.layout(font)["GDEF"]
         for tag, table in {**theirs, "GSUB": readings.layout(departure)["GSUB"]}.items():
             assert tag == "GPOS" or _unordered(ours[tag]) == _unordered(table), tag
         kinds = [

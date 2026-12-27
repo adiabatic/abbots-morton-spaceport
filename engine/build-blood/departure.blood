@@ -366,6 +366,9 @@ pub fn departure_layout(file: DepartureFile, order: Map<str, u16>) -> Layout fai
         let written = std.bytes.Bytes.into_vec(move made)
         let reading = departure_definitions(written, ranks) catch { BuildError { message } => fail departure_unread("GDEF", message) }
         if reading != held { fail build_failure("Mono's GDEF does not hold Departure Mono's glyph classes and mark glyph sets") }
+        gdef.divide_ligatures(order)
+        let amended = ot_gdef_bytes(gdef) catch { BuildError { message } => fail departure_unwritten("GDEF", message) }
+        written = std.bytes.Bytes.into_vec(move amended)
         layout.tables.push(FontTable { tag: "GDEF", data: written })
     }
     for tag in ["GSUB", "GPOS"] {

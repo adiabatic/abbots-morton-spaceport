@@ -5,6 +5,8 @@
 // Departure Mono draws a combining mark in a cell of its own. In Mono a mark takes no room, and its ink and the anchors that hold it are a cell to the left, over the letter before it.
 //
 // Departure Mono takes the dot off its Latin `i` and `j` before a mark above. Mono takes it off the Cyrillic letters of the same drawings too.
+//
+// Departure Mono says nothing of where a text cursor stands inside its Catalan l· and L·, each one glyph of a single cell. Mono puts it between the letter and the dot.
 namespace ams_build
 
 /// The middle of a cell, in font units.
@@ -171,4 +173,22 @@ pub fn OtTable.undot_twins(mut table: OtTable, order: Map<str, u16>) {
             table.subtables[at] = .ChainCoverages { backtrack, input: OtRun.new(first, slots.len()), lookahead, records }
         }
     }
+}
+
+/// The ligatures that a caret divides, and how far right of the start of the cell the caret stands, in font units: between the stem of the letter and its dot.
+priv const DIVIDED_LIGATURES: [(str, i32); 2] = [("Ldot", 200), ("ldot", 225)]
+
+/// Gives each ligature the caret between its two characters.
+pub fn OtGdef.divide_ligatures(mut gdef: OtGdef, order: Map<str, u16>) {
+    let divided: Vec<(u16, i32)> = []
+    for (name, across) in DIVIDED_LIGATURES { if order.get_cloned_str(name) is .Some(id) { divided.push((id, across)) } }
+    if divided.is_empty() { return }
+    divided.sort()
+    let glyphs: Vec<u16> = []
+    for ligature in divided {
+        glyphs.push(ligature.0)
+        gdef.caret_ligatures.push(OtRun.new(gdef.carets.len(), 1))
+        gdef.carets.push(OtCaret { format: 1, value: ligature.1, device: OT_NONE })
+    }
+    gdef.caret_coverage = gdef.pool.add_coverage(glyphs)
 }
