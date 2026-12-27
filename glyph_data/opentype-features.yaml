@@ -69,6 +69,7 @@ kerning:
       - gdotaccent
       - imacron
       - iogonek
+      - iogonek.dotless
       - nacute
       - racute
       - sacute

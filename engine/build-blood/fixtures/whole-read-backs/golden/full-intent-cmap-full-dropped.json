@@ -3,11 +3,11 @@
   "font": "target/test-scratch/readback/full-intent-cmap-full-dropped/font.otf",
   "checked": {
     "gsub_budget": {
-      "gsub_bytes": 30550,
+      "gsub_bytes": 30582,
       "lookups": 41,
       "subtables": 121,
       "lookuplist_offset_headroom": 64991,
-      "subtable_offset_headroom": 63593,
+      "subtable_offset_headroom": 63589,
       "tightest_lookup_index": 27,
       "floor": 16384,
       "largest_group_rule_bytes": 1520,
@@ -18,7 +18,7 @@
     "gsub_features": 7,
     "gsub_lookups_flag_checked": 41,
     "boundary_glyphs": {
-      "substituted_positions": 1962,
+      "substituted_positions": 1963,
       "uni200C": {
         "advance": 0,
         "inked": false
@@ -32,7 +32,7 @@
     "isolation": {
       "cmap_letters": 9,
       "copies": 9,
-      "positions_checked": 1963
+      "positions_checked": 1964
     },
     "marker_substitutions": 8,
     "guarded_rows": 8,
@@ -79,9 +79,9 @@
       "sequences": 1,
       "glyphs": 1
     },
-    "advances": 626,
+    "advances": 627,
     "cmap": 465,
-    "glyph_classes": 45,
+    "glyph_classes": 46,
     "intent_divergences": 1
   },
   "divergences": [

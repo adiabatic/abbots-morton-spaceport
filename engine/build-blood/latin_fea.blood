@@ -3,7 +3,7 @@
 // Everything reads the font's records as the proportional fonts hold them (`proportional_records`), in their order, and a pixel's size in font units.
 //
 // - `kern` is written when the font has a Latin kern rule. Each rule in order writes a lookup `kern_<rule>` that kerns its left glyphs before its right glyphs by `value` pixels, each side a class of glyph names in code point order. The left glyphs are those `left_family` names (every glyph whose name is a listed name or starts with one and a `.`), else those `left_stance` names the same way, else the glyphs `left` lists, else every glyph whose record does not carry the rule's name in its `kerning` list; less those `except_left` names by prefix. The right glyphs are those whose name ends in `.` and `right_group`, else those `right_family` names, else those `right_stance` names, else the glyphs `right` lists; less those `except_right` names, unless the rule has a `right_group`. A rule with no glyph on a side writes no lookup. Refused are a rule that names no right side, a value that does not fit 16 bits in font units, and a name that reaches nothing, but a name of an exception that starts with `qs`: which Quikscript glyphs a font holds depends on the font and on the alphabet it is built from.
-// - `ccmp` is written when the font has a top combining mark (`is_mark` with a `y_offset` that is not negative) and a dotted letter with its dotless form. It substitutes the dotless form before a top mark.
+// - `ccmp` is written when the font has a top combining mark (`is_mark` with a `y_offset` that is not negative) and a dotted letter with its dotless form (`LATIN_DOTTED`). It substitutes the dotless form before a top mark.
 // - `mark` is written when the font has a combining mark and a base glyph with an anchor. A mark's anchor is at x = 0, since its ink is centered on the origin, and at the bottom of its bitmap for a top mark or the top of it for a bottom mark. A base's anchor is at half its advance (its `advance_width`, or its bitmap's width and two pixels), moved by `top_mark_x` or `bottom_mark_x` pixels, at `top_mark_y` or `bottom_mark_y` pixels. A mark with adjustments (`base_x_adjust` and `base_y_adjust`, each overridden base by base by `mark_base_x_adjust` and `mark_base_y_adjust`) has a class and a lookup of its own, in which each base's anchor is moved by the mark's adjustment for it, truncated toward zero to a whole unit; the others share `@mark_top` and `@mark_bottom`.
 namespace ams_build
 
@@ -125,6 +125,9 @@ pub fn latin_kern_fea(kerning: Map<str, KernRule>, glyphs: Map<str, GlyphDef>, p
     .Feature { tag: "kern", statements: lookups }
 }
 
+/// The dotted letters, each with its dotless form and the lookup that substitutes it.
+priv const LATIN_DOTTED: [(str, str, str); 3] = [("i", "dotlessi", "ccmp_i_before_top_marks"), ("iogonek", "iogonek.dotless", "ccmp_i_before_top_marks"), ("j", "dotlessj", "ccmp_j_before_top_marks")]
+
 /// The `ccmp` feature, none when the font has no top mark or no dotted letter with its dotless form.
 pub fn latin_ccmp_fea(glyphs: Map<str, GlyphDef>) -> Option<FeaStatement> {
     let marks: Vec<str> = []
@@ -136,10 +139,14 @@ pub fn latin_ccmp_fea(glyphs: Map<str, GlyphDef>) -> Option<FeaStatement> {
     if marks.is_empty() { return .None }
     marks.sort()
     let lookups: Vec<FeaStatement> = []
-    for base in ["i", "j"] {
-        let dotless = "dotless$base"
-        if !glyphs.contains(base) || !glyphs.contains(dotless) { continue }
-        lookups.push(fea_lookup("ccmp_${base}_before_top_marks", [fea_chain_sub([], [.Glyph(base.clone())], [.Glyphs(marks.clone())], .Some(.Glyph(dotless)))]))
+    let rules: Vec<FeaStatement> = []
+    for at in 0..LATIN_DOTTED.len() {
+        let (base, dotless, lookup) = LATIN_DOTTED[at]
+        if glyphs.contains(base) && glyphs.contains(dotless) { rules.push(fea_chain_sub([], [.Glyph(base.clone())], [.Glyphs(marks.clone())], .Some(.Glyph(dotless.clone())))) }
+        // The next letter goes into another lookup, or there is none.
+        if rules.is_empty() || (at + 1 < LATIN_DOTTED.len() && LATIN_DOTTED[at + 1].2 == lookup) { continue }
+        lookups.push(fea_lookup(lookup, rules))
+        rules = []
     }
     if lookups.is_empty() { return .None }
     .Some(.Feature { tag: "ccmp", statements: lookups })

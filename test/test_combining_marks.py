@@ -57,6 +57,17 @@ def test_lowercase_j_uses_dotless_base_for_top_marks(font, text, mark_name):
     assert (glyphs[1]["x_offset"], glyphs[1]["y_offset"]) != (0, 0)
 
 
+@pytest.mark.parametrize(
+    "mark", ["\u0300", "\u0301", "\u0302", "\u0303", "\u0304", "\u0307", "\u0308", "\u030a", "\u030b"]
+)
+def test_i_with_an_ogonek_loses_its_dot_under_a_top_mark(font, mark):
+    glyphs = shape(font, f"\u012f{mark}")
+
+    assert [glyph["name"] for glyph in glyphs] == ["iogonek.dotless", f"uni{ord(mark):04X}"]
+    assert (glyphs[1]["x_offset"], glyphs[1]["y_offset"]) != (0, 0)
+    assert [glyph["name"] for glyph in shape(font, "\u012f")] == ["iogonek"]
+
+
 @pytest.mark.parametrize("text", ["J\u0302", "\u0134"])
 def test_uppercase_j_top_marks_are_positioned(font, text):
     glyphs = shape(font, text)

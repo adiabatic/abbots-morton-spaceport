@@ -170,6 +170,20 @@ glyphs:
       - "# "
       - " #"
 
+  iogonek.prop.dotless:  # į before an accent above, which takes the place of its dot
+    top_mark_y: 7
+    y_offset: -3
+    bitmap:
+      - " # " #
+      - " # "
+      - " # "
+      - " # "
+      - " # "
+      - " # " #
+      - " # "
+      - "#  "
+      - " # "
+
   lacute.prop:  # ĺ U+013A
     base: l
     top: acute

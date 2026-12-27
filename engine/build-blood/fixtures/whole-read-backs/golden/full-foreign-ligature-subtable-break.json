@@ -3,11 +3,11 @@
   "font": "target/test-scratch/readback/full-foreign-ligature-subtable-break/font.otf",
   "checked": {
     "gsub_budget": {
-      "gsub_bytes": 30606,
+      "gsub_bytes": 30638,
       "lookups": 42,
       "subtables": 123,
       "lookuplist_offset_headroom": 64979,
-      "subtable_offset_headroom": 63567,
+      "subtable_offset_headroom": 63563,
       "tightest_lookup_index": 28,
       "floor": 16384,
       "largest_group_rule_bytes": 1520,
@@ -18,7 +18,7 @@
     "gsub_features": 7,
     "gsub_lookups_flag_checked": 42,
     "boundary_glyphs": {
-      "substituted_positions": 1964,
+      "substituted_positions": 1965,
       "uni200C": {
         "advance": 0,
         "inked": false
@@ -32,7 +32,7 @@
     "isolation": {
       "cmap_letters": 9,
       "copies": 9,
-      "positions_checked": 1965
+      "positions_checked": 1966
     },
     "marker_substitutions": 8,
     "guarded_rows": 8,

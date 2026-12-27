@@ -894,6 +894,8 @@ glyphs:
     bitmap: *GRAVE
     base_y_adjust:
       U: -1
+    mark_base_x_adjust:  # overrides for combining mark only
+      iogonek.dotless: 0.5
 
   uni0301.prop:  # COMBINING ACUTE ACCENT
     advance_width: 0
@@ -921,6 +923,8 @@ glyphs:
       z: 1
     base_y_adjust:
       U: -1
+    mark_base_x_adjust:  # overrides for combining mark only
+      iogonek.dotless: 0.5
 
   uni0302.prop:  # COMBINING CIRCUMFLEX ACCENT
     advance_width: 0
@@ -937,6 +941,7 @@ glyphs:
     mark_base_x_adjust:  # overrides for combining mark only
       dotlessi: -0.5
       dotlessj: -0.5
+      iogonek.dotless: -0.5
       Y: -0.5
       y: -0.5
 
@@ -953,6 +958,8 @@ glyphs:
       a: 1
       c: 1
       o: 1
+    mark_base_x_adjust:  # overrides for combining mark only
+      iogonek.dotless: 0.5
 
   uni0304.prop:  # COMBINING MACRON
     advance_width: 0

@@ -3,11 +3,11 @@
   "font": "target/test-scratch/readback/full-foreign-subtables-under-the-floor/font.otf",
   "checked": {
     "gsub_budget": {
-      "gsub_bytes": 197518,
+      "gsub_bytes": 197550,
       "lookups": 142,
       "subtables": 6122,
       "lookuplist_offset_headroom": 52023,
-      "subtable_offset_headroom": 15923,
+      "subtable_offset_headroom": 15919,
       "tightest_lookup_index": 104,
       "floor": 16384,
       "largest_group_rule_bytes": 1520,
@@ -18,7 +18,7 @@
     "gsub_features": 7,
     "gsub_lookups_flag_checked": 142,
     "boundary_glyphs": {
-      "substituted_positions": 7965,
+      "substituted_positions": 7966,
       "uni200C": {
         "advance": 0,
         "inked": false
@@ -32,7 +32,7 @@
     "isolation": {
       "cmap_letters": 9,
       "copies": 9,
-      "positions_checked": 7966
+      "positions_checked": 7967
     },
     "marker_substitutions": 8,
     "guarded_rows": 8,
@@ -81,7 +81,7 @@
     }
   },
   "divergences": [
-    "gsub budget: subtable offset headroom 15,923 bytes in lookup 104, under the 16,384-byte floor"
+    "gsub budget: subtable offset headroom 15,919 bytes in lookup 104, under the 16,384-byte floor"
   ],
   "divergence_count": 1
 }

@@ -63,6 +63,8 @@ test "a kern value past its field is refused" {
 test "a letter with a dotless form loses its dot before a top mark" {
     let text = LATIN_LETTERS.replace("    kerning: [space-for-j]\n", "")
     assert latin_part(text, "ccmp")? == (["ccmp", "mark"], r#"{"feature":"ccmp","statements":[{"lookup":"ccmp_i_before_top_marks","statements":[{"chain":"sub","before":[],"at":[["i"]],"after":[["uni0300","uni0301"]],"by":"dotlessi"}]}]}"#)
+    let ogonek = "glyphs:\n  iogonek: {bitmap: ['#']}\n  iogonek.dotless: {bitmap: ['#']}\n  uni0301: {bitmap: ['#'], is_mark: true, advance_width: 0}\n"
+    assert latin_part(ogonek, "ccmp")?.1.contains(r#""at":[["iogonek"]],"after":[["uni0301"]],"by":"iogonek.dotless""#)
     assert latin_said("glyphs:\n  i:\n    bitmap: [\"#\"]\n  dotlessi:\n    bitmap: [\"#\"]\n") == NO_CODE
     assert latin_said("glyphs:\n  i:\n    bitmap: [\"#\"]\n  uni0300:\n    is_mark: true\n") == NO_CODE
 }

@@ -131,7 +131,7 @@ pub fn intended_latin(held: SeniorGlyphs, rules: [SourceKern]) -> ReadLatin {
         if is_top_mark(record) { out.top_marks.push(held.glyphs[at].name.clone()) }
         if record.is_mark { out.marks.push(latin_mark(held, at)) }
     }
-    if !out.top_marks.is_empty() { for pair in [("i", "dotlessi"), ("j", "dotlessj")] { if held.find(pair.0).is_some() && held.find(pair.1).is_some() { out.dotless.push((pair.0.clone(), pair.1.clone())) } } }
+    if !out.top_marks.is_empty() { for pair in [("i", "dotlessi"), ("j", "dotlessj"), ("iogonek", "iogonek.dotless")] { if held.find(pair.0).is_some() && held.find(pair.1).is_some() { out.dotless.push((pair.0.clone(), pair.1.clone())) } } }
     out
 }
 

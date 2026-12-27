@@ -3,11 +3,11 @@
   "font": "target/test-scratch/readback/full-foreign-contextual-runes/font.otf",
   "checked": {
     "gsub_budget": {
-      "gsub_bytes": 20414,
+      "gsub_bytes": 20426,
       "lookups": 44,
       "subtables": 124,
       "lookuplist_offset_headroom": 64961,
-      "subtable_offset_headroom": 63541,
+      "subtable_offset_headroom": 63537,
       "tightest_lookup_index": 30,
       "floor": 16384,
       "largest_group_rule_bytes": 1520,
@@ -18,7 +18,7 @@
     "gsub_features": 7,
     "gsub_lookups_flag_checked": 44,
     "boundary_glyphs": {
-      "substituted_positions": 1965,
+      "substituted_positions": 1966,
       "uni200C": {
         "advance": 0,
         "inked": false
@@ -32,7 +32,7 @@
     "isolation": {
       "cmap_letters": 9,
       "copies": 9,
-      "positions_checked": 1967
+      "positions_checked": 1968
     },
     "marker_substitutions": 8,
     "guarded_rows": 8,
