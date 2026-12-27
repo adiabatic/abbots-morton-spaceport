@@ -1295,7 +1295,7 @@ def _accept_places(root: Path, *, older_files: int = 0, accepted: bool = False) 
     home = root / "home"
     if accepted:
         request = root / "first-request.json"
-        request.write_bytes(_accept_request(places))
+        request.write_bytes(_accept_request(places, root))
         first = _run_binary(
             [str(sweep_binary.BINARY), "accept-apply", str(request)], timeout=STOP_WAIT_SECONDS
         )
@@ -1314,9 +1314,12 @@ def _accept_places(root: Path, *, older_files: int = 0, accepted: bool = False) 
     return places
 
 
-def _accept_request(places: dict) -> bytes:
+def _accept_request(places: dict, root: Path) -> bytes:
+    """The request of an accept over `places`, whose take reads a copy of `SPEC_DUMP` this writes under `root`: the binary reads the spec its request names, and the copy puts the dump among the inputs the test reads."""
+    spec = root / SPEC_DUMP.name
+    shutil.copyfile(SPEC_DUMP, spec)
     take = {
-        "spec": str(SPEC_DUMP),
+        "spec": str(spec),
         "source": "build",
         "python": "3.15.2",
     }
@@ -1346,7 +1349,7 @@ def test_an_accept_that_ends_without_its_answer_is_read_from_disk(stop, accepted
     """Whatever ended the accept, what the caller says of it (`accept_written`) is what is on disk, read from the pointer, the store and `current` against what was there before: a stop before the take, while the binary waits for the store's lock, and one during it, while the take waits on a windows head file that is a FIFO, write nothing and exit 3; a SIGKILL after the commit, while the install prunes, leaves the snapshot current with the pointer and the store unwritten; a stop at that moment instead lets the accept finish, exit 0 with its answer; and a whole run writes everything."""
     places = _accept_places(tmp_path, older_files=600 if "after-the-commit" in stop else 0, accepted=accepted)
     request = tmp_path / "request.json"
-    request.write_bytes(_accept_request(places))
+    request.write_bytes(_accept_request(places, tmp_path))
     if stop == "during-the-take":
         head = table_module.windows_head_path(places["tables"])
         head.unlink()
@@ -1446,7 +1449,7 @@ def test_a_save_the_server_makes_meanwhile_is_not_taken_for_the_accept_s(finish,
     """A verdict the review server saves after the caller first reads the checkout and before the binary takes the store's lock is the server's: an accept then stopped before its take wrote nothing, and the caller says the store was changed by another writer, advising nothing; one run to the end keeps the store with the new verdict as found and empties it, and is whole."""
     places = _accept_places(tmp_path, accepted=True)
     request = tmp_path / "request.json"
-    request.write_bytes(_accept_request(places))
+    request.write_bytes(_accept_request(places, tmp_path))
     before = accept.held_now(store=places["store"], home=places["home"], pointer=places["pointer"])
     saved = ACCEPT_STORE.replace(b'"note": ""', b'"note": "edited"', 1)
     with store_lock(places["store"], quiet=True):

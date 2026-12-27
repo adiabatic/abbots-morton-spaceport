@@ -28,7 +28,7 @@ HERMETIC_GIT_SUBCOMMANDS = frozenset(("rev-parse", "cat-file", "archive"))
 
 @dataclass(frozen=True)
 class Program:
-    """A program of the tree whose binary a test may spawn: the binary's name, and what it reads from the tree that its parent names without reading it itself (`reads`: files, and directories that end in `/`). Beyond those it reads the files its argv names, which its parent wrote to a scratch directory or read itself, its standard input, and its own build, which is made from the Blood packages (`blood_build.labels`)."""
+    """A program of the tree whose binary a test may spawn: the binary's name, and what it reads from the tree that its parent names without reading it itself (`reads`: files, and directories that end in `/`). Beyond those it reads the files its argv names, which its parent wrote to a scratch directory or read itself, its standard input, and its own build, which is made from the Blood packages `blood_build.PROGRAMS` names for it (`blood_build.labels`). A file of another package that its parent names is in `reads`, or its parent reads it."""
 
     binary: str
     reads: tuple[str, ...] = ()

@@ -261,10 +261,10 @@ def key_lines(root: Path, *names: str) -> list[str]:
     ]
 
 
-def labels(files: Iterable[str]) -> frozenset[str]:
-    """Which labels of a green record's `files` name what the programs are built from: the labels of `key_lines`, and every other file of the packages."""
-    homes = tuple(f"{(WORKSPACE / package).as_posix()}/" for package in PACKAGES)
-    named = {VERSION_LABEL, *(name.as_posix() for name in WORKSPACE_FILES)}
+def labels(files: Iterable[str], name: str) -> frozenset[str]:
+    """Which labels of a green record's `files` name what the program `name` is built from: the compiler-version label, the workspace's own files, and every file of the packages it is built from (`Program.packages`), a test or a fixture among them."""
+    homes = tuple(f"{(WORKSPACE / package).as_posix()}/" for package in PROGRAMS[name].packages)
+    named = {VERSION_LABEL, *(path.as_posix() for path in WORKSPACE_FILES)}
     return frozenset(label for label in files if label in named or label.startswith(homes))
 
 
