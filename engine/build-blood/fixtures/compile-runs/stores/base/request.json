@@ -1,0 +1,1 @@
+{"format":"ams-compile-request/1","variant":"senior","glyphs":[],"variation_sequences":[],"glyph_files":["@AT@/aaa.yaml","@AT@/kerning.yaml","@AT@/metadata.yaml","@AT@/store.yaml","@AT@/zzz.yaml"],"glyph_names":"@AT@/names.yaml","layout":{"compile":{"features":"@AT@/none.json"}},"outputs":{"regular":"@AT@/R.otf","bold":"@AT@/B.otf"}}

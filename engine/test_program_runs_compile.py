@@ -1,6 +1,6 @@
 """Runs of `ams-build compile` held to what they are for: every run of the case folders under `engine/build-blood/fixtures/compile-runs/` (read by `engine/fixtures/program_runs.py`) and the layouts past 64 KB that `engine/fixtures/large_layouts.py` generates, each run through the release binary and held to its hand-written `expect`.
 
-`expect` holds `status`; `refused`, a phrase of the one line a refusal says on stderr, for every refusal, which also writes no file; `wrote`, the names of the files a run writes; `printed`, phrases of its stdout; `reading`, the case of `engine/fixtures/make_compile_readings.py` that compiles the same run, which `engine/test_compile_readings.py` holds to its fontTools reading; and `tables`, by the name of a font the run writes, facts that fontTools and HarfBuzz read in it, which share no code with the compile (`FACTS`). A success answers one line of JSON that names each font it wrote with its size, its glyph count and its table directory, each of which fontTools reads in the font too.
+`expect` holds `status`; `refused`, a phrase of the one line a refusal says on stderr, for every refusal, which also writes no file; `wrote`, the names of the files a run writes; `printed`, phrases of its stdout, with `@AT@` for the run's folder; `same`, files of the run's folder, each with the bytes of a file that an earlier run of the case writes, named as `made` names one, which holds a kern recompile to the fonts a whole compile of the same code writes; `spliced`, by the name of a font the run writes, the `source` font of the run's folder that it recompiles and `kern`, the font of a whole compile, named as `made` names one, whose rune kern lookups it takes, or null for none, which holds a kern recompile of a source whose layout tables the project's code does not compile to what it keeps and what it replaces (`spliced`); `reading`, the case of `engine/fixtures/make_compile_readings.py` that compiles the same run, which `engine/test_compile_readings.py` holds to its fontTools reading; and `tables`, by the name of a font the run writes, facts that fontTools and HarfBuzz read in it, which share no code with the compile (`FACTS`). A success answers one line of JSON that names each font it wrote, at its path in the run's folder, with its size, its glyph count and its table directory, each of which fontTools reads in the font too.
 
 `shapes` in `tables` are texts HarfBuzz shapes, each given as glyph names that the font's cmap maps, with the features it turns on, and what it gives: each glyph's name, and after it `dx=` for the change to its advance, `ox=` and `oy=` for its offsets, in font units, each left out where it is 0.
 
@@ -10,14 +10,18 @@ The fonts' bytes are no test's: `make blood-compare ARGS=--runs` compares them b
 from __future__ import annotations
 
 import functools
+import io
 import itertools
 import json
 import logging
+import re
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any, cast
 
 import pytest
+from fontTools.misc.testTools import getXML
+from fontTools.otlLib.maxContextCalc import maxCtxFont
 from fontTools.pens.boundsPen import BoundsPen
 from fontTools.ttLib import TTFont
 
@@ -130,11 +134,12 @@ def _cmap(font: TTFont, stated: Mapping[str, str | None]) -> dict[str, str | Non
 
 
 def _sequences(font: TTFont, _stated: Any) -> list[list[str | None]]:
+    """The whole of the cmap subtable of variation sequences, as `[selector, base, glyph]`, a glyph of None for the base's default: the selectors in the order the font lists them, which is the order of their code points in a font a shaper's binary search reads right, and each one's bases in that order."""
     return [
         [f"U+{selector:04X}", f"U+{code:04X}", name]
         for table in cast(Any, font["cmap"]).tables
         if table.format == 14
-        for selector, pairs in sorted(table.uvsDict.items())
+        for selector, pairs in table.uvsDict.items()
         for code, name in sorted(pairs)
     ]
 
@@ -298,6 +303,68 @@ def _base_anchors(font: TTFont, stated: Mapping[str, Any]) -> dict[str, list[lis
     return found
 
 
+def _lookup_types(font: TTFont, stated: Mapping[str, Any]) -> dict[str, list[Any]]:
+    """By table, the type of each of its lookups in order, a lookup of extension subtables as `[<its type>, <the type it extends>]`; a table the font lacks has none."""
+    found: dict[str, list[Any]] = {}
+    for tag in stated:
+        found[tag] = []
+        for lookup in _lookups(font, tag):
+            kind, _subtables, extended = _lookup_kind(lookup)
+            found[tag].append([lookup.LookupType, kind] if extended else kind)
+    return found
+
+
+def _subtable_counts(font: TTFont, stated: Mapping[str, Any]) -> dict[str, list[int]]:
+    """By table, how many subtables each of its lookups holds, in order."""
+    return {tag: [len(lookup.SubTable) for lookup in _lookups(font, tag)] for tag in stated}
+
+
+def _table_features(font: TTFont, stated: Mapping[str, Any]) -> dict[str, dict[str, list[int]]]:
+    """By table, the whole of its feature list: each feature tag with the indices of the lookups it applies. Two records of one tag apply the same lookups."""
+    found = {}
+    for tag in stated:
+        found[tag] = {}
+        if tag in font:
+            for record in cast(Any, font[tag]).table.FeatureList.FeatureRecord:
+                indices = list(record.Feature.LookupListIndex)
+                assert found[tag].setdefault(record.FeatureTag, indices) == indices, record.FeatureTag
+    return found
+
+
+def _classes(font: TTFont, stated: Mapping[str, int]) -> dict[str, int]:
+    """The GDEF glyph class of each named glyph, 0 for one GDEF leaves unclassed."""
+    table = cast(Any, font["GDEF"]).table if "GDEF" in font else None
+    classes = {} if table is None or table.GlyphClassDef is None else table.GlyphClassDef.classDefs
+    return {name: classes.get(name, 0) for name in stated}
+
+
+def _pair(font: TTFont, feature: str, first: str, second: str) -> str:
+    """The value record of `first` in the first pair subtable of `feature` that holds the pair, as `<field>=<value>` joined by spaces, empty for a record of no field, or `none` where no subtable holds it. A subtable of glyph pairs holds the pairs it lists, one of class pairs every pair whose first glyph it covers."""
+    for at in _features(font, "GPOS").get(feature, []):
+        kind, subtables, _extended = _lookup_kind(_lookups(font, "GPOS")[at])
+        for table in subtables if kind == 2 else ():
+            if first not in table.Coverage.glyphs:
+                continue
+            if table.Format == 1:
+                pairs = table.PairSet[table.Coverage.glyphs.index(first)].PairValueRecord
+                held = next((pair.Value1 for pair in pairs if pair.SecondGlyph == second), False)
+                if held is False:
+                    continue
+            else:
+                row = table.Class1Record[table.ClassDef1.classDefs.get(first, 0)]
+                held = row.Class2Record[table.ClassDef2.classDefs.get(second, 0)].Value1
+            return " ".join([] if held is None else [f"{name}={value}" for name, value in vars(held).items()])
+    return "none"
+
+
+def _pairs(font: TTFont, stated: Mapping[str, Mapping[str, str]]) -> dict[str, dict[str, str]]:
+    """By feature tag of GPOS, pairs of glyph names, `<first> <second>`, each with what `_pair` reads of it."""
+    return {
+        feature: {text: _pair(font, feature, *text.split()) for text in pairs}
+        for feature, pairs in stated.items()
+    }
+
+
 def _longer(font: TTFont, _stated: Any) -> list[str]:
     """The tables past what a 16-bit offset reaches."""
     reader = cast(Any, font.reader)
@@ -394,6 +461,11 @@ FACTS: dict[str, Callable[..., Any]] = {
     "feature_lookups": _feature_lookups,
     "contexts": _contexts,
     "lookup_count": _lookup_count,
+    "lookup_types": _lookup_types,
+    "subtables": _subtable_counts,
+    "table_features": _table_features,
+    "classes": _classes,
+    "pairs": _pairs,
     "kern_classes": _kern_classes,
     "pair_formats": _pair_formats,
     "extension": _extension,
@@ -422,6 +494,88 @@ def read_facts(path: Path, stated: Mapping[str, Any]) -> dict[str, Any]:
         }
 
 
+# What a kern recompile keeps of a font and what it replaces.
+
+# Where `head` holds its checksum adjustment and `OS/2` its `usMaxContext`, which a recompile writes anew.
+HEAD_CHECKSUM = slice(8, 12)
+OS2_CONTEXT = slice(94, 96)
+
+
+def _xml(part: Any, font: TTFont) -> str:
+    return "\n".join(getXML(part.toXML, font))
+
+
+def _cut(gpos: Any) -> int:
+    """The index of the first rune kern lookup: the one after the last that the `curs` feature names."""
+    return 1 + max(
+        index
+        for record in gpos.FeatureList.FeatureRecord
+        if record.FeatureTag == "curs"
+        for index in record.Feature.LookupListIndex
+    )
+
+
+def _kern_lookups(font: TTFont) -> tuple[list[str], list[int]]:
+    """The rune kern lookups of a font's GPOS, each as fontTools writes it in XML with every lookup index in it counted from the first of them, and the lookups of them that the `kern` feature names, counted so too, which every `kern` record names after its other lookups."""
+    gpos = cast(Any, font["GPOS"]).table
+    cut = _cut(gpos)
+    lookups = [
+        re.sub(
+            r'<LookupListIndex value="(\d+)"/>',
+            lambda found: f'<LookupListIndex value="{int(found[1]) - cut}"/>',
+            _xml(lookup, font),
+        )
+        for lookup in gpos.LookupList.Lookup[cut:]
+    ]
+    named = [
+        [index - cut for index in record.Feature.LookupListIndex if index >= cut]
+        for record in gpos.FeatureList.FeatureRecord
+        if record.FeatureTag == "kern"
+    ]
+    assert named and all(roots == named[0] for roots in named), named
+    return lookups, named[0]
+
+
+def _table_bytes(font: TTFont, tag: str) -> bytes:
+    data = bytearray(cast(Any, font.reader)[tag])
+    if tag == "head":
+        data[HEAD_CHECKSUM] = bytes(4)
+    if tag == "OS/2":
+        data[OS2_CONTEXT] = bytes(2)
+    return bytes(data)
+
+
+def spliced(out: Path, source: Path, kern: bytes | None) -> None:
+    """Holds the font `out` to what a kern recompile of `source` with the rune kern lookups of the font `kern` (none where it is None) makes, as fontTools reads both: every table but GPOS has the source's bytes, but for the checksum adjustment of `head` and `usMaxContext`, which is what fontTools reckons of the font's layout tables; the GPOS lookups before the cut, the script list and every feature but `kern` read as the source's; the lookups after the cut read as the rune kern lookups of `kern`, moved past the kept ones; and each `kern` record names the source record's lookups before the cut and then the rune kern lookups that the `kern` feature of `kern` names."""
+    with TTFont(out, lazy=False) as made, TTFont(source, lazy=False) as was:
+        assert sorted(cast(Any, made.reader).keys()) == sorted(cast(Any, was.reader).keys())
+        for tag in cast(Any, was.reader).keys():
+            if tag != "GPOS":
+                assert _table_bytes(made, tag) == _table_bytes(was, tag), tag
+        assert cast(Any, made["OS/2"]).usMaxContext == maxCtxFont(made)
+        new, old = cast(Any, made["GPOS"]).table, cast(Any, was["GPOS"]).table
+        cut = _cut(old)
+        assert [_xml(lookup, made) for lookup in new.LookupList.Lookup[:cut]] == [
+            _xml(lookup, was) for lookup in old.LookupList.Lookup[:cut]
+        ]
+        assert _xml(new.ScriptList, made) == _xml(old.ScriptList, was)
+        if kern is None:
+            lookups, roots = [], []
+        else:
+            with TTFont(io.BytesIO(kern), lazy=False) as whole:
+                lookups, roots = _kern_lookups(whole)
+        assert _kern_lookups(made)[0] == lookups and len(new.LookupList.Lookup) == cut + len(lookups)
+        records = list(zip(new.FeatureList.FeatureRecord, old.FeatureList.FeatureRecord, strict=True))
+        assert any(old_record.FeatureTag == "kern" for _new, old_record in records)
+        for new_record, old_record in records:
+            assert new_record.FeatureTag == old_record.FeatureTag
+            if old_record.FeatureTag != "kern":
+                assert _xml(new_record, made) == _xml(old_record, was), old_record.FeatureTag
+                continue
+            kept = [index for index in old_record.Feature.LookupListIndex if index < cut]
+            assert list(new_record.Feature.LookupListIndex) == kept + [root + cut for root in roots]
+
+
 def _directory(path: Path) -> tuple[int, list[list[Any]]]:
     """The font's glyph count, and its table directory as `[tag, length]` pairs in the order the tables come in the file, as the answer states them."""
     with TTFont(path) as font:
@@ -430,7 +584,7 @@ def _directory(path: Path) -> tuple[int, list[list[Any]]]:
         return len(font.getGlyphOrder()), [[tag, entry.length] for tag, entry in entries]
 
 
-def check(run: program_runs.ProgramRun, at: Path, done: Any, laid: frozenset[str]) -> None:
+def check(run: program_runs.ProgramRun, at: Path, done: Any, laid: frozenset[str], root: str) -> None:
     expect = run.expect
     said = done.stderr.decode()
     assert done.returncode == expect["status"], said
@@ -446,16 +600,23 @@ def check(run: program_runs.ProgramRun, at: Path, done: Any, laid: frozenset[str
         assert written == []
         return
     assert done.returncode == 0
-    assert written == sorted(expect["wrote"])
+    assert written == sorted(expect.get("wrote", ()))
     answer = json.loads(done.stdout)
     assert done.stdout.decode().count("\n") == 1 and answer["format"] == "ams-compile/1"
-    assert sorted((Path(font["path"]).name, font["bytes"]) for font in answer["fonts"]) == sorted(
-        (name, (at / name).stat().st_size) for name in written if name.endswith(".otf")
-    )
+    named = [Path(font["path"]) for font in answer["fonts"]]
+    assert all(path.parent == at for path in named), answer
+    assert {path.name for path in named} >= {name for name in written if name.endswith(".otf")}
     for font in answer["fonts"]:
-        assert (font["glyphs"], font["tables"]) == _directory(at / Path(font["path"]).name), font["path"]
+        path = Path(font["path"])
+        assert font["bytes"] == path.stat().st_size, font["path"]
+        assert (font["glyphs"], font["tables"]) == _directory(path), font["path"]
     for phrase in expect.get("printed", ()):
-        assert phrase in done.stdout.decode()
+        assert phrase.replace(program_runs.AT, str(at)) in done.stdout.decode()
+    for file, other in expect.get("same", {}).items():
+        assert (at / file).read_bytes() == _made(run, root, other), f"{file} is not {other}"
+    for file, kept in expect.get("spliced", {}).items():
+        kern = None if kept["kern"] is None else _made(run, root, kept["kern"])
+        spliced(at / file, at / kept["source"], kern)
     if "reading" in expect:
         assert make_compile_readings.CASES[expect["reading"]] == (
             run.case.rpartition("/")[2],
@@ -470,7 +631,7 @@ def test_a_run_does_what_it_is_for(name, root):
     run = RUNS[name]
     assert {"status"} <= set(run.expect) and ("refused" in run.expect) == (run.expect["status"] != 0), name
     at, done, laid = _ran(name, root)
-    check(run, at, done, laid)
+    check(run, at, done, laid, root)
 
 
 def test_every_case_of_the_readings_is_a_run_that_names_it():

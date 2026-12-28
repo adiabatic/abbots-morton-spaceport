@@ -19,7 +19,7 @@ A case is a folder: `base/` holds the files every run starts from, as real files
 - `program` names the program, by default the one of the package whose `fixtures/` holds the case (`ams-build` or `ams-sweep`); `masks` names the keys whose values a run measures or takes from the clock, and `told: false` marks a run whose standard error says what differs from run to run.
 - `expect` states what the run is for. This module does not read it.
 
-`program_runs` gives every case under the folders of `CASES` that exist and every kept case of `KEPT`, the gzipped whole runs that `kept_answers_tests.blood` in each package holds the programs to, as runs of this form. `engine/fixtures/large_layouts.py` gives the compiles of generated layout tables in this form too. The edits that the compile case folders name are those of `engine/fixtures/compile_edits.py`, which `program_runs` imports. `engine/fixtures/output_runs.py` makes runs of this form from the fixtures of other Blood tests.
+`program_runs` gives every case under the folders of `CASES` that exist and every kept case of `KEPT`, the gzipped whole runs of the sweep program that `engine/sweep-blood/kept_answers_tests.blood` holds it to, as runs of this form. `engine/fixtures/large_layouts.py` gives the compiles of generated layout tables in this form too. The edits that the compile case folders name are those of `engine/fixtures/compile_edits.py`, which `program_runs` imports. `engine/fixtures/output_runs.py` makes runs of this form from the fixtures of other Blood tests.
 """
 
 from __future__ import annotations
@@ -46,7 +46,6 @@ CASES = {
 }
 # The folders of gzipped whole runs, with the program each runs.
 KEPT = {
-    ENGINE / "build-blood" / "fixtures" / "kept": "ams-build",
     ENGINE / "sweep-blood" / "fixtures" / "kept": "ams-sweep",
 }
 # The edits that a `made` of the form `edit:<function>:<from>` names, filled by `register_edit` in the modules that define them.
@@ -237,7 +236,7 @@ def read_kept(path: Path, program: str) -> list[ProgramRun]:
             ProgramRun(
                 name=f"{case}/{run['name']}",
                 program=program,
-                arguments=tuple(run.get("arguments", ("compile", f"{AT}/request.json"))),
+                arguments=tuple(run["arguments"]),
                 input=run.get("input", "").encode("latin-1").decode(errors="surrogateescape"),
                 goes_on=goes_on,
                 files=files,

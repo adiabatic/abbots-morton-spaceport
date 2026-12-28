@@ -1,4 +1,4 @@
-// The build's intent computed from its sources, over the small checkouts of `fixtures/intent/cases.json`: a glyph file beside the metadata, or neither for a font of runes alone, a glyph-name map, and rune records. A case's golden is the whole intent (`golden/<case>.json`) or the whole refusal (`golden/<case>.refused`), in which `<root>` stands for the checkout, and is the program's own output (`uv run python -m engine.tools.goldens intent`). The cases are written by hand, each with a `description`: a `store-…` case is a glyph file, and between them they reach every branch of the rules, a `rules-…` case pins one rule, and there is a `refused-…` case for each refusal, which is held to refuse, as the others are held to answer. Every case is compiled too, and so are the seeded stores of `fixtures/kept/stores.json.gz`: the intent of a checkout is the one the font compiled from it holds.
+// The build's intent computed from its sources, over the small checkouts of `fixtures/intent/cases.json`: a glyph file beside the metadata, or neither for a font of runes alone, a glyph-name map, and rune records. A case's golden is the whole intent (`golden/<case>.json`) or the whole refusal (`golden/<case>.refused`), in which `<root>` stands for the checkout, and is the program's own output (`uv run python -m engine.tools.goldens intent`). The cases are written by hand, each with a `description`: a `store-…` case is a glyph file, and between them they reach every branch of the rules, a `rules-…` case pins one rule, and there is a `refused-…` case for each refusal, which is held to refuse, as the others are held to answer. Every case is compiled too, and so are the glyph stores of `fixtures/compile-runs/stores/` that the compile takes: the intent of a checkout is the one the font compiled from it holds.
 //
 // The goldens stay recorded: each is the intent or the refusal of one small checkout written by hand, short enough to read against its case's `description`, and `right_refusal` and `intent_shown` below state by hand what a refusal says and what several of the cases are there to show, so a golden that moves shows which rule moved it.
 namespace ams_build
@@ -231,24 +231,71 @@ priv fn name_codepoints(names: str) -> str {
     "{${std.text.join(out, ",")}}"
 }
 
+/// The case folder of glyph stores, as `engine/fixtures/program_runs.py` describes a case folder.
+priv const STORES: str = "fixtures/compile-runs/stores"
+
+/// The texts of the files of a folder, by name. The folder holds files alone.
+priv fn store_run_base(folder: str) -> Vec<(str, str)> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let names: Vec<str> = []
+    for entry in std.sys.Fs.list(folder)? { names.push(entry.name.clone()) }
+    names.sort()
+    let out: Vec<(str, str)> = []
+    for name in names { out.push((name.clone(), std.sys.Fs.read_text("$folder/$name")?)) }
+    out
+}
+
+/// Puts a file's text in place of the one of that name, or after the others.
+priv fn store_run_put(mut files: Vec<(str, str)>, name: str, text: str) {
+    for at in 0..files.len() {
+        if files[at].0 == name {
+            files[at] = (name.clone(), text.clone())
+            return
+        }
+    }
+    files.push((name.clone(), text.clone()))
+}
+
+/// Lays a run of the stores in the folder `at`: the files of `base/` with the run's `replace` edits and its `files` over them, with `@AT@` as `at`. A run that holds another member of the form fails, saying so, as does an edit whose text does not occur once.
+priv fn store_run_lay(doc: ams_kernel.Json, run: u32, base: [(str, str)], at: str, label: str) needs { std.sys.Fs, std.test.Asserts } fails { std.sys.IoError } {
+    for i in 0..doc.len(run) {
+        let key = doc.key(run, i)
+        let known = false
+        for one in ["name", "replace", "files", "arguments", "expect"] { known = known || key == one }
+        std.test.assert_msg(known, "$label: this reader takes no `$key`")
+    }
+    std.sys.Fs.make_dir_all(at)?
+    let files: Vec<(str, str)> = base.to_vec()
+    if doc.field(run, "replace") is .Some(edits) {
+        for i in 0..doc.len(edits) {
+            let edit = doc.item(edits, i)
+            let file = doc.text(ams_sweep.field_of(doc, edit, "file")).to_owned()
+            let old = doc.text(ams_sweep.field_of(doc, edit, "old")).to_owned()
+            let text: str = ""
+            for (name, held) in files { if name == file { text = held.clone() } }
+            std.test.assert_msg(text.split(old).len() == 2, "$label: what it replaces occurs once in $file")
+            store_run_put(mut files, file, text.replace(old, doc.text(ams_sweep.field_of(doc, edit, "new"))))
+        }
+    }
+    if doc.field(run, "files") is .Some(own) {
+        for i in 0..doc.len(own) { store_run_put(mut files, doc.key(own, i).to_owned(), doc.text(doc.value(own, i)).to_owned()) }
+    }
+    for (file, text) in files { std.sys.Fs.write_atomic("$at/$file", std.bytes.of_str(text.replace("@AT@", at)))? }
+}
+
 test "the fonts compiled from the seeded stores hold the intents of the stores" {
     provide { std.sys.Host, ams_sweep.Posix } {
-        let packed = std.sys.Fs.read(kept_package_file("fixtures/kept/stores.json.gz"))?
-        let doc = ams_kernel.parse_json(std.text.from_utf8(ams_sweep.gunzip(packed)?)?)?
-        let runs = ams_sweep.field_of(doc, doc.root, "runs")
-        let shared = ams_sweep.field_of(doc, doc.root, "files")
-        let codepoints = name_codepoints(doc.text(ams_sweep.field_of(doc, shared, "names.yaml")).to_owned())
+        let folder = package_file(STORES)
+        let doc = ams_kernel.parse_json(std.sys.Fs.read_text("$folder/runs.json")?)?
+        let base = store_run_base("$folder/base")?
+        let codepoints = name_codepoints(std.sys.Fs.read_text("$folder/base/names.yaml")?)
         let scratch = std.r#test.TempDir.with_prefix("ams-build-intent-stores")?
         defer scratch.close()?
         let (fonts, kerned, attached, dotless, alike): (u64, u64, u64, u64, u64) = (0, 0, 0, 0, 0)
-        for at in 0..doc.len(runs) {
-            let run = doc.item(runs, at)
+        for at in 0..doc.len(doc.root) {
+            let run = doc.item(doc.root, at)
             let name = doc.text(ams_sweep.field_of(doc, run, "name")).to_owned()
             let root = "${scratch.path()}/$at"
-            std.sys.Fs.make_dir_all(root)?
-            for files in [shared, ams_sweep.field_of(doc, run, "files")] {
-                for i in 0..doc.len(files) { std.sys.Fs.write_atomic("$root/${doc.key(files, i)}", kept_input(doc.text(doc.value(files, i)).to_owned().replace("@AT@", root)))? }
-            }
+            store_run_lay(doc, run, base, root, name)?
             let request = ams_kernel.parse_json(std.sys.Fs.read_text("$root/request.json")?)?
             let held = IntentCheckout { root, glyphs: ams_sweep.json_line(request, ams_sweep.field_of(request, request.root, "glyphs")), codepoints: codepoints.clone(), files: ams_sweep.json_line(request, ams_sweep.field_of(request, request.root, "glyph_files")), names: ams_sweep.json_line(request, ams_sweep.field_of(request, request.root, "glyph_names")) }
             let refused = checkout_compiled(held)?

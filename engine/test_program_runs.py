@@ -175,15 +175,9 @@ def test_a_kept_case_is_read_as_its_runs_without_their_answers(tmp_path):
     assert first.files == {"f.otf": b"\x00\xff", "page.html": b"@AT@"}
     assert (first.masks, first.told, first.expect) == (("seconds",), True, {})
     assert second.goes_on and second.files == {"more.txt": b"\xe9"} and not second.told
-    built = {"files": {"request.json": "{}"}, "runs": [{"name": "r", "files": {"a": "b"}, "refused": True}]}
-    path = tmp_path / "rules.json.gz"
-    path.write_bytes(gzip.compress(json.dumps(built).encode()))
-    (run,) = program_runs.read_kept(path, "ams-build")
-    assert run.arguments == ("compile", "@AT@/request.json")
-    assert run.files == {"request.json": b"{}", "a": b"b"}
 
 
-def test_the_kept_cases_of_both_packages_are_read():
+def test_the_kept_cases_are_read():
     runs = program_runs.program_runs(program_runs.ENGINE)
     cases = {run.case for run in runs}
     for home in program_runs.KEPT:

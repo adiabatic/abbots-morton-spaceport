@@ -1,0 +1,2663 @@
+[
+ {
+  "name": "the base",
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "glyph_order": [
+      ".notdef",
+      "space",
+      "a",
+      "uni200C"
+     ],
+     "cmap": {
+      "U+0020": "space",
+      "U+0061": "a",
+      "U+0062": null
+     }
+    }
+   }
+  }
+ },
+ {
+  "name": "no metadata",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"@AT@/g.yaml\",\"@AT@/metadata.yaml\"",
+    "new": "\"@AT@/g.yaml\""
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "no glyph file holds the font's metadata"
+  }
+ },
+ {
+  "name": "list",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  space.prop: {advance_width: 4}\n  a.prop: {bitmap: ['##', '# '], top_mark_y: 3}",
+    "new": "  - a"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "`glyphs` is a list, not a mapping"
+  }
+ },
+ {
+  "name": "list, compiled",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"layout\":null",
+    "new": "\"layout\":{\"compile\":{\"features\":null}}"
+   },
+   {
+    "file": "g.yaml",
+    "old": "  space.prop: {advance_width: 4}\n  a.prop: {bitmap: ['##', '# '], top_mark_y: 3}",
+    "new": "  - a"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "`glyphs` is a list, not a mapping"
+  }
+ },
+ {
+  "name": "another key",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "3}\n",
+    "new": "3}\nother: 1\n"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "has top-level keys no build reads: other"
+  }
+ },
+ {
+  "name": "another key, compiled",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"layout\":null",
+    "new": "\"layout\":{\"compile\":{\"features\":null}}"
+   },
+   {
+    "file": "g.yaml",
+    "old": "3}\n",
+    "new": "3}\nother: 1\n"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "has top-level keys no build reads: other"
+  }
+ },
+ {
+  "name": "no space",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  space.prop: {advance_width: 4}\n  a.prop: {bitmap: ['##', '# '], top_mark_y: 3}",
+    "new": "  a.prop: {bitmap: ['#']}"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "glyph_order": [
+      ".notdef",
+      "space",
+      "a",
+      "uni200C"
+     ],
+     "advances": {
+      "space": 350
+     }
+    }
+   }
+  }
+ },
+ {
+  "name": "no space, compiled",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"layout\":null",
+    "new": "\"layout\":{\"compile\":{\"features\":null}}"
+   },
+   {
+    "file": "g.yaml",
+    "old": "  space.prop: {advance_width: 4}\n  a.prop: {bitmap: ['##', '# '], top_mark_y: 3}",
+    "new": "  a.prop: {bitmap: ['#']}"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "glyph_order": [
+      ".notdef",
+      "space",
+      "a",
+      "uni200C"
+     ],
+     "advances": {
+      "space": 350
+     }
+    }
+   }
+  }
+ },
+ {
+  "name": "empty",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "glyphs:\n  space.prop: {advance_width: 4}\n  a.prop: {bitmap: ['##', '# '], top_mark_y: 3}\n",
+    "new": ""
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "glyph_order": [
+      ".notdef",
+      "space",
+      "uni200C"
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "empty, compiled",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"layout\":null",
+    "new": "\"layout\":{\"compile\":{\"features\":null}}"
+   },
+   {
+    "file": "g.yaml",
+    "old": "glyphs:\n  space.prop: {advance_width: 4}\n  a.prop: {bitmap: ['##', '# '], top_mark_y: 3}\n",
+    "new": ""
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "glyph_order": [
+      ".notdef",
+      "space",
+      "uni200C"
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "space of ink",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  space.prop: {advance_width: 4}\n  a.prop: {bitmap: ['##', '# '], top_mark_y: 3}",
+    "new": "  space: {bitmap: ['#'], advance_width: 3}"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "advances": {
+      "space": 350
+     },
+     "bounds": {
+      "space": null
+     }
+    }
+   }
+  }
+ },
+ {
+  "name": "space of ink, compiled",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"layout\":null",
+    "new": "\"layout\":{\"compile\":{\"features\":null}}"
+   },
+   {
+    "file": "g.yaml",
+    "old": "  space.prop: {advance_width: 4}\n  a.prop: {bitmap: ['##', '# '], top_mark_y: 3}",
+    "new": "  space: {bitmap: ['#'], advance_width: 3}"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "advances": {
+      "space": 350
+     },
+     "bounds": {
+      "space": null
+     }
+    }
+   }
+  }
+ },
+ {
+  "name": "b field",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "3}\n",
+    "new": "3}\n  b.prop: {bitmep: ['#']}\n"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "glyph \"b.prop\" has no field \"bitmep\""
+  }
+ },
+ {
+  "name": "b field, compiled",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"layout\":null",
+    "new": "\"layout\":{\"compile\":{\"features\":null}}"
+   },
+   {
+    "file": "g.yaml",
+    "old": "3}\n",
+    "new": "3}\n  b.prop: {bitmep: ['#']}\n"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "glyph \"b.prop\" has no field \"bitmep\""
+  }
+ },
+ {
+  "name": "b ragged",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "3}\n",
+    "new": "3}\n  b.prop: {bitmap: ['##', '#']}\n"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "Glyph 'b' has inconsistent row widths: [2, 1]"
+  }
+ },
+ {
+  "name": "b ragged, compiled",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"layout\":null",
+    "new": "\"layout\":{\"compile\":{\"features\":null}}"
+   },
+   {
+    "file": "g.yaml",
+    "old": "3}\n",
+    "new": "3}\n  b.prop: {bitmap: ['##', '#']}\n"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "Glyph 'b' has inconsistent row widths: [2, 1]"
+  }
+ },
+ {
+  "name": "b ink",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "3}\n",
+    "new": "3}\n  b.prop: {bitmap: ['x']}\n"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "glyph \"b.prop\"'s `bitmap` row 0, \"x\", holds 'x', where a pixel is `#` for ink or a space for blank"
+  }
+ },
+ {
+  "name": "b ink, compiled",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"layout\":null",
+    "new": "\"layout\":{\"compile\":{\"features\":null}}"
+   },
+   {
+    "file": "g.yaml",
+    "old": "3}\n",
+    "new": "3}\n  b.prop: {bitmap: ['x']}\n"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "glyph \"b.prop\"'s `bitmap` row 0, \"x\", holds 'x', where a pixel is `#` for ink or a space for blank"
+  }
+ },
+ {
+  "name": "b text bitmap",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "3}\n",
+    "new": "3}\n  b.prop: {bitmap: '#'}\n"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "glyph \"b.prop\"'s `bitmap` is a string, not a list"
+  }
+ },
+ {
+  "name": "b text bitmap, compiled",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"layout\":null",
+    "new": "\"layout\":{\"compile\":{\"features\":null}}"
+   },
+   {
+    "file": "g.yaml",
+    "old": "3}\n",
+    "new": "3}\n  b.prop: {bitmap: '#'}\n"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "glyph \"b.prop\"'s `bitmap` is a string, not a list"
+  }
+ },
+ {
+  "name": "b advance float",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "3}\n",
+    "new": "3}\n  b.prop: {advance_width: 1.5}\n"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "glyph \"b.prop\"'s `advance_width` is a float, not an integer"
+  }
+ },
+ {
+  "name": "b advance float, compiled",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"layout\":null",
+    "new": "\"layout\":{\"compile\":{\"features\":null}}"
+   },
+   {
+    "file": "g.yaml",
+    "old": "3}\n",
+    "new": "3}\n  b.prop: {advance_width: 1.5}\n"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "glyph \"b.prop\"'s `advance_width` is a float, not an integer"
+  }
+ },
+ {
+  "name": "b advance text",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "3}\n",
+    "new": "3}\n  b.prop: {advance_width: x}\n"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "glyph \"b.prop\"'s `advance_width` is a string, not an integer"
+  }
+ },
+ {
+  "name": "b advance text, compiled",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"layout\":null",
+    "new": "\"layout\":{\"compile\":{\"features\":null}}"
+   },
+   {
+    "file": "g.yaml",
+    "old": "3}\n",
+    "new": "3}\n  b.prop: {advance_width: x}\n"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "glyph \"b.prop\"'s `advance_width` is a string, not an integer"
+  }
+ },
+ {
+  "name": "b advance below",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "3}\n",
+    "new": "3}\n  b.prop: {advance_width: -1}\n"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "glyph 'b': its advance -50 does not fit its table field"
+  }
+ },
+ {
+  "name": "b advance below, compiled",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"layout\":null",
+    "new": "\"layout\":{\"compile\":{\"features\":null}}"
+   },
+   {
+    "file": "g.yaml",
+    "old": "3}\n",
+    "new": "3}\n  b.prop: {advance_width: -1}\n"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "glyph 'b': its advance -50 does not fit its table field"
+  }
+ },
+ {
+  "name": "b offset text",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "3}\n",
+    "new": "3}\n  b.prop: {bitmap: ['#'], y_offset: x}\n"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "glyph \"b.prop\"'s `y_offset` is a string, not an integer"
+  }
+ },
+ {
+  "name": "b offset text, compiled",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"layout\":null",
+    "new": "\"layout\":{\"compile\":{\"features\":null}}"
+   },
+   {
+    "file": "g.yaml",
+    "old": "3}\n",
+    "new": "3}\n  b.prop: {bitmap: ['#'], y_offset: x}\n"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "glyph \"b.prop\"'s `y_offset` is a string, not an integer"
+  }
+ },
+ {
+  "name": "b mark text",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "3}\n",
+    "new": "3}\n  b.prop: {is_mark: x}\n"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "glyph \"b.prop\"'s `is_mark` is a string, not a boolean"
+  }
+ },
+ {
+  "name": "b mark text, compiled",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"layout\":null",
+    "new": "\"layout\":{\"compile\":{\"features\":null}}"
+   },
+   {
+    "file": "g.yaml",
+    "old": "3}\n",
+    "new": "3}\n  b.prop: {is_mark: x}\n"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "glyph \"b.prop\"'s `is_mark` is a string, not a boolean"
+  }
+ },
+ {
+  "name": "b mark wide",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "3}\n",
+    "new": "3}\n  b.prop: {is_mark: true, bitmap: ['#']}\n"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "the combining mark 'b' has an advance of 150 units, where a mark takes none: give its record `advance_width: 0`"
+  }
+ },
+ {
+  "name": "b mark wide, compiled",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"layout\":null",
+    "new": "\"layout\":{\"compile\":{\"features\":null}}"
+   },
+   {
+    "file": "g.yaml",
+    "old": "3}\n",
+    "new": "3}\n  b.prop: {is_mark: true, bitmap: ['#']}\n"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "the combining mark 'b' has an advance of 150 units, where a mark takes none: give its record `advance_width: 0`"
+  }
+ },
+ {
+  "name": "b mark zero",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "3}\n",
+    "new": "3}\n  b.prop: {is_mark: true, advance_width: 0, bitmap: ['#']}\n"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "glyph_order": [
+      ".notdef",
+      "space",
+      "a",
+      "b",
+      "uni200C"
+     ],
+     "advances": {
+      "b": 0
+     }
+    }
+   }
+  }
+ },
+ {
+  "name": "b mark zero, compiled",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"layout\":null",
+    "new": "\"layout\":{\"compile\":{\"features\":null}}"
+   },
+   {
+    "file": "g.yaml",
+    "old": "3}\n",
+    "new": "3}\n  b.prop: {is_mark: true, advance_width: 0, bitmap: ['#']}\n"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "glyph_order": [
+      ".notdef",
+      "space",
+      "a",
+      "b",
+      "uni200C"
+     ],
+     "advances": {
+      "b": 0
+     }
+    }
+   }
+  }
+ },
+ {
+  "name": "b base missing",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "3}\n",
+    "new": "3}\n  b.prop: {base: zz}\n"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "Composite glyph 'b' references base 'zz' which doesn't exist"
+  }
+ },
+ {
+  "name": "b base missing, compiled",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"layout\":null",
+    "new": "\"layout\":{\"compile\":{\"features\":null}}"
+   },
+   {
+    "file": "g.yaml",
+    "old": "3}\n",
+    "new": "3}\n  b.prop: {base: zz}\n"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "Composite glyph 'b' references base 'zz' which doesn't exist"
+  }
+ },
+ {
+  "name": "b top missing",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "3}\n",
+    "new": "3}\n  b.prop: {base: a, top: zz}\n"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "Composite glyph 'b' references top accent 'zz' which doesn't exist"
+  }
+ },
+ {
+  "name": "b top missing, compiled",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"layout\":null",
+    "new": "\"layout\":{\"compile\":{\"features\":null}}"
+   },
+   {
+    "file": "g.yaml",
+    "old": "3}\n",
+    "new": "3}\n  b.prop: {base: a, top: zz}\n"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "Composite glyph 'b' references top accent 'zz' which doesn't exist"
+  }
+ },
+ {
+  "name": "b top alone",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "3}\n",
+    "new": "3}\n  b.prop: {top: a}\n"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "glyph_order": [
+      ".notdef",
+      "space",
+      "a",
+      "b",
+      "uni200C"
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "b top alone, compiled",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"layout\":null",
+    "new": "\"layout\":{\"compile\":{\"features\":null}}"
+   },
+   {
+    "file": "g.yaml",
+    "old": "3}\n",
+    "new": "3}\n  b.prop: {top: a}\n"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "glyph_order": [
+      ".notdef",
+      "space",
+      "a",
+      "b",
+      "uni200C"
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "b composite",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "3}\n",
+    "new": "3}\n  b.prop: {base: a, top: acute}\n"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "Composite glyph 'b' references top accent 'acute' which doesn't exist"
+  }
+ },
+ {
+  "name": "b composite, compiled",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"layout\":null",
+    "new": "\"layout\":{\"compile\":{\"features\":null}}"
+   },
+   {
+    "file": "g.yaml",
+    "old": "3}\n",
+    "new": "3}\n  b.prop: {base: a, top: acute}\n"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "Composite glyph 'b' references top accent 'acute' which doesn't exist"
+  }
+ },
+ {
+  "name": "b base mark",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "3}\n",
+    "new": "3}\n  b.prop: {base: a, is_mark: true}\n"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "the combining mark 'b' has an advance of 200 units, where a mark takes none: give its record `advance_width: 0`"
+  }
+ },
+ {
+  "name": "b base mark, compiled",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"layout\":null",
+    "new": "\"layout\":{\"compile\":{\"features\":null}}"
+   },
+   {
+    "file": "g.yaml",
+    "old": "3}\n",
+    "new": "3}\n  b.prop: {base: a, is_mark: true}\n"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "the combining mark 'b' has an advance of 200 units, where a mark takes none: give its record `advance_width: 0`"
+  }
+ },
+ {
+  "name": "b list",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "3}\n",
+    "new": "3}\n  b.prop: [1]\n"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "glyph \"b.prop\" is a list, not a mapping"
+  }
+ },
+ {
+  "name": "b list, compiled",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"layout\":null",
+    "new": "\"layout\":{\"compile\":{\"features\":null}}"
+   },
+   {
+    "file": "g.yaml",
+    "old": "3}\n",
+    "new": "3}\n  b.prop: [1]\n"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "glyph \"b.prop\" is a list, not a mapping"
+  }
+ },
+ {
+  "name": "b number",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "3}\n",
+    "new": "3}\n  b.prop: 3\n"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "glyph \"b.prop\" is an integer, not a mapping"
+  }
+ },
+ {
+  "name": "b number, compiled",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"layout\":null",
+    "new": "\"layout\":{\"compile\":{\"features\":null}}"
+   },
+   {
+    "file": "g.yaml",
+    "old": "3}\n",
+    "new": "3}\n  b.prop: 3\n"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "glyph \"b.prop\" is an integer, not a mapping"
+  }
+ },
+ {
+  "name": "b null",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "3}\n",
+    "new": "3}\n  b.prop: \n"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "glyph \"b.prop\" is null, not a mapping"
+  }
+ },
+ {
+  "name": "b null, compiled",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"layout\":null",
+    "new": "\"layout\":{\"compile\":{\"features\":null}}"
+   },
+   {
+    "file": "g.yaml",
+    "old": "3}\n",
+    "new": "3}\n  b.prop: \n"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "glyph \"b.prop\" is null, not a mapping"
+  }
+ },
+ {
+  "name": "b diagonal",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "3}\n",
+    "new": "3}\n  b.prop: {bitmap: ['# ', ' #']}\n"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "glyph_order": [
+      ".notdef",
+      "space",
+      "a",
+      "b",
+      "uni200C"
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "b diagonal, compiled",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"layout\":null",
+    "new": "\"layout\":{\"compile\":{\"features\":null}}"
+   },
+   {
+    "file": "g.yaml",
+    "old": "3}\n",
+    "new": "3}\n  b.prop: {bitmap: ['# ', ' #']}\n"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "glyph_order": [
+      ".notdef",
+      "space",
+      "a",
+      "b",
+      "uni200C"
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "b kern missing",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "3}\n",
+    "new": "3}\n  b.prop: {bitmap: ['#'], kerning: [none]}\n"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "glyph_order": [
+      ".notdef",
+      "space",
+      "a",
+      "b",
+      "uni200C"
+     ],
+     "tags": [
+      "CFF ",
+      "OS/2",
+      "cmap",
+      "gasp",
+      "head",
+      "hhea",
+      "hmtx",
+      "maxp",
+      "name",
+      "post"
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "b kern missing, compiled",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"layout\":null",
+    "new": "\"layout\":{\"compile\":{\"features\":null}}"
+   },
+   {
+    "file": "g.yaml",
+    "old": "3}\n",
+    "new": "3}\n  b.prop: {bitmap: ['#'], kerning: [none]}\n"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "the glyph b names none in its `kerning`, and there is no Latin kern rule of that name"
+  }
+ },
+ {
+  "name": "b kern text",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "3}\n",
+    "new": "3}\n  b.prop: {bitmap: ['#'], kerning: none}\n"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "glyph \"b.prop\"'s `kerning` is a string, not a list"
+  }
+ },
+ {
+  "name": "b kern text, compiled",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"layout\":null",
+    "new": "\"layout\":{\"compile\":{\"features\":null}}"
+   },
+   {
+    "file": "g.yaml",
+    "old": "3}\n",
+    "new": "3}\n  b.prop: {bitmap: ['#'], kerning: none}\n"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "glyph \"b.prop\"'s `kerning` is a string, not a list"
+  }
+ },
+ {
+  "name": "b anchor text",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "3}\n",
+    "new": "3}\n  b.prop: {bitmap: ['#'], top_mark_y: x}\n"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "glyph \"b.prop\"'s `top_mark_y` is a string, not an integer"
+  }
+ },
+ {
+  "name": "b anchor text, compiled",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"layout\":null",
+    "new": "\"layout\":{\"compile\":{\"features\":null}}"
+   },
+   {
+    "file": "g.yaml",
+    "old": "3}\n",
+    "new": "3}\n  b.prop: {bitmap: ['#'], top_mark_y: x}\n"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "glyph \"b.prop\"'s `top_mark_y` is a string, not an integer"
+  }
+ },
+ {
+  "name": "b adjust list",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "3}\n",
+    "new": "3}\n  b.prop: {bitmap: ['#'], is_mark: true, advance_width: 0, base_x_adjust: [a]}\n"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "glyph \"b.prop\"'s `base_x_adjust` is a list, not a mapping"
+  }
+ },
+ {
+  "name": "b adjust list, compiled",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"layout\":null",
+    "new": "\"layout\":{\"compile\":{\"features\":null}}"
+   },
+   {
+    "file": "g.yaml",
+    "old": "3}\n",
+    "new": "3}\n  b.prop: {bitmap: ['#'], is_mark: true, advance_width: 0, base_x_adjust: [a]}\n"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "glyph \"b.prop\"'s `base_x_adjust` is a list, not a mapping"
+  }
+ },
+ {
+  "name": "b adjust missing",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "3}\n",
+    "new": "3}\n  b.prop: {bitmap: ['#'], is_mark: true, advance_width: 0, y_offset: 6, top_mark_y: 6, base_x_adjust: {zz: 1}}\n"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "Glyph 'b' adjusts for the base 'zz' in its `base_x_adjust`, and the font has no glyph of that name"
+  }
+ },
+ {
+  "name": "b adjust missing, compiled",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"layout\":null",
+    "new": "\"layout\":{\"compile\":{\"features\":null}}"
+   },
+   {
+    "file": "g.yaml",
+    "old": "3}\n",
+    "new": "3}\n  b.prop: {bitmap: ['#'], is_mark: true, advance_width: 0, y_offset: 6, top_mark_y: 6, base_x_adjust: {zz: 1}}\n"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "Glyph 'b' adjusts for the base 'zz' in its `base_x_adjust`, and the font has no glyph of that name"
+  }
+ },
+ {
+  "name": "b adjust text",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "3}\n",
+    "new": "3}\n  b.prop: {bitmap: ['#'], is_mark: true, advance_width: 0, base_x_adjust: {a: x}}\n"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "glyph \"b.prop\"'s `base_x_adjust`[\"a\"] is a string, not an integer"
+  }
+ },
+ {
+  "name": "b adjust text, compiled",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"layout\":null",
+    "new": "\"layout\":{\"compile\":{\"features\":null}}"
+   },
+   {
+    "file": "g.yaml",
+    "old": "3}\n",
+    "new": "3}\n  b.prop: {bitmap: ['#'], is_mark: true, advance_width: 0, base_x_adjust: {a: x}}\n"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "glyph \"b.prop\"'s `base_x_adjust`[\"a\"] is a string, not an integer"
+  }
+ },
+ {
+  "name": "composite of composite",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "3}\n",
+    "new": "3}\n  acute.prop: {bitmap: ['#'], y_offset: 6}\n  uni00E1.prop: {base: a, top: acute}\n  uni00E2.prop: {base: uni00E1, top: acute}\n"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "Composite glyph 'uni00E2' has the composite 'uni00E1' as its base, and a composite is laid out from glyphs with bitmaps of their own: give 'uni00E1' a bitmap, or name another base"
+  }
+ },
+ {
+  "name": "composite of composite, compiled",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"layout\":null",
+    "new": "\"layout\":{\"compile\":{\"features\":null}}"
+   },
+   {
+    "file": "g.yaml",
+    "old": "3}\n",
+    "new": "3}\n  acute.prop: {bitmap: ['#'], y_offset: 6}\n  uni00E1.prop: {base: a, top: acute}\n  uni00E2.prop: {base: uni00E1, top: acute}\n"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "Composite glyph 'uni00E2' has the composite 'uni00E1' as its base, and a composite is laid out from glyphs with bitmaps of their own: give 'uni00E1' a bitmap, or name another base"
+  }
+ },
+ {
+  "name": "code point twice",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "3}\n",
+    "new": "3}\n  uni0061.prop: {bitmap: ['#']}\n"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "the glyphs 'a' and 'uni0061' both stand for U+0061, and the cmap maps a code point to one glyph: leave one out, or correct the code point postscript_glyph_names.yaml gives its name"
+  }
+ },
+ {
+  "name": "code point twice, compiled",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"layout\":null",
+    "new": "\"layout\":{\"compile\":{\"features\":null}}"
+   },
+   {
+    "file": "g.yaml",
+    "old": "3}\n",
+    "new": "3}\n  uni0061.prop: {bitmap: ['#']}\n"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "the glyphs 'a' and 'uni0061' both stand for U+0061, and the cmap maps a code point to one glyph: leave one out, or correct the code point postscript_glyph_names.yaml gives its name"
+  }
+ },
+ {
+  "name": "no code point",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "3}\n",
+    "new": "3}\n  nameless.prop: {bitmap: ['#']}\n"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "g.yaml: the glyph names nameless.prop reach no code point: each name, less `.prop` and any other suffix, is `uniXXXX`, `uXXXXX`, one character, or a name postscript_glyph_names.yaml maps to its code point, so add the name there or rename the glyph `uniXXXX`"
+  }
+ },
+ {
+  "name": "no code point, compiled",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"layout\":null",
+    "new": "\"layout\":{\"compile\":{\"features\":null}}"
+   },
+   {
+    "file": "g.yaml",
+    "old": "3}\n",
+    "new": "3}\n  nameless.prop: {bitmap: ['#']}\n"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "g.yaml: the glyph names nameless.prop reach no code point: each name, less `.prop` and any other suffix, is `uniXXXX`, `uXXXXX`, one character, or a name postscript_glyph_names.yaml maps to its code point, so add the name there or rename the glyph `uniXXXX`"
+  }
+ },
+ {
+  "name": "name twice",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "3}\n",
+    "new": "3}\n  a: {bitmap: ['#']}\n  a.alt: {bitmap: ['#']}\n  a.alt.prop: {bitmap: ['#']}\n"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "glyph_order": [
+      ".notdef",
+      "space",
+      "a",
+      "a.alt",
+      "uni200C"
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "name twice, compiled",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"layout\":null",
+    "new": "\"layout\":{\"compile\":{\"features\":null}}"
+   },
+   {
+    "file": "g.yaml",
+    "old": "3}\n",
+    "new": "3}\n  a: {bitmap: ['#']}\n  a.alt: {bitmap: ['#']}\n  a.alt.prop: {bitmap: ['#']}\n"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "glyph_order": [
+      ".notdef",
+      "space",
+      "a",
+      "a.alt",
+      "uni200C"
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "key twice",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "3}\n",
+    "new": "3}\n  a.prop: {bitmap: ['#']}\n"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "the key \"a.prop\" is already in `glyphs`, at line 3"
+  }
+ },
+ {
+  "name": "key twice, compiled",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"layout\":null",
+    "new": "\"layout\":{\"compile\":{\"features\":null}}"
+   },
+   {
+    "file": "g.yaml",
+    "old": "3}\n",
+    "new": "3}\n  a.prop: {bitmap: ['#']}\n"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "the key \"a.prop\" is already in `glyphs`, at line 3"
+  }
+ },
+ {
+  "name": "not a scalar name",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "3}\n",
+    "new": "3}\n  uniD800.prop: {bitmap: ['#']}\n"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "U+D800 is no Unicode scalar value"
+  }
+ },
+ {
+  "name": "not a scalar name, compiled",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"layout\":null",
+    "new": "\"layout\":{\"compile\":{\"features\":null}}"
+   },
+   {
+    "file": "g.yaml",
+    "old": "3}\n",
+    "new": "3}\n  uniD800.prop: {bitmap: ['#']}\n"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "U+D800 is no Unicode scalar value"
+  }
+ },
+ {
+  "name": "long name",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "3}\n",
+    "new": "3}\n  xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.prop: {bitmap: ['#']}\n"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "g.yaml: the glyph names xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.prop reach no code point: each name, less `.prop` and any other suffix, is `uniXXXX`, `uXXXXX`, one character, or a name postscript_glyph_names.yaml maps to its code point, so add the name there or rename the glyph `uniXXXX`"
+  }
+ },
+ {
+  "name": "long name, compiled",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"layout\":null",
+    "new": "\"layout\":{\"compile\":{\"features\":null}}"
+   },
+   {
+    "file": "g.yaml",
+    "old": "3}\n",
+    "new": "3}\n  xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.prop: {bitmap: ['#']}\n"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "g.yaml: the glyph names xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.prop reach no code point: each name, less `.prop` and any other suffix, is `uniXXXX`, `uXXXXX`, one character, or a name postscript_glyph_names.yaml maps to its code point, so add the name there or rename the glyph `uniXXXX`"
+  }
+ },
+ {
+  "name": "odd name",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "3}\n",
+    "new": "3}\n  'b c.prop': {bitmap: ['#']}\n"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "g.yaml: the glyph names b c.prop reach no code point: each name, less `.prop` and any other suffix, is `uniXXXX`, `uXXXXX`, one character, or a name postscript_glyph_names.yaml maps to its code point, so add the name there or rename the glyph `uniXXXX`"
+  }
+ },
+ {
+  "name": "odd name, compiled",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"layout\":null",
+    "new": "\"layout\":{\"compile\":{\"features\":null}}"
+   },
+   {
+    "file": "g.yaml",
+    "old": "3}\n",
+    "new": "3}\n  'b c.prop': {bitmap: ['#']}\n"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "g.yaml: the glyph names b c.prop reach no code point: each name, less `.prop` and any other suffix, is `uniXXXX`, `uXXXXX`, one character, or a name postscript_glyph_names.yaml maps to its code point, so add the name there or rename the glyph `uniXXXX`"
+  }
+ },
+ {
+  "name": "name of an accent",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "3}\n",
+    "new": "3}\n  b-c.prop: {bitmap: ['#']}\n"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "g.yaml: the glyph names b-c.prop reach no code point: each name, less `.prop` and any other suffix, is `uniXXXX`, `uXXXXX`, one character, or a name postscript_glyph_names.yaml maps to its code point, so add the name there or rename the glyph `uniXXXX`"
+  }
+ },
+ {
+  "name": "name of an accent, compiled",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"layout\":null",
+    "new": "\"layout\":{\"compile\":{\"features\":null}}"
+   },
+   {
+    "file": "g.yaml",
+    "old": "3}\n",
+    "new": "3}\n  b-c.prop: {bitmap: ['#']}\n"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "g.yaml: the glyph names b-c.prop reach no code point: each name, less `.prop` and any other suffix, is `uniXXXX`, `uXXXXX`, one character, or a name postscript_glyph_names.yaml maps to its code point, so add the name there or rename the glyph `uniXXXX`"
+  }
+ },
+ {
+  "name": "kerning no left",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "3}\n",
+    "new": "3}\nkerning:\n  k: {right: [a], value: -1}\n"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "tags": [
+      "CFF ",
+      "OS/2",
+      "cmap",
+      "gasp",
+      "head",
+      "hhea",
+      "hmtx",
+      "maxp",
+      "name",
+      "post"
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "kerning no left, compiled",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"layout\":null",
+    "new": "\"layout\":{\"compile\":{\"features\":null}}"
+   },
+   {
+    "file": "g.yaml",
+    "old": "3}\n",
+    "new": "3}\nkerning:\n  k: {right: [a], value: -1}\n"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "pairs": {
+      "kern": {
+       "a a": "XAdvance=-50"
+      }
+     },
+     "shapes": [
+      {
+       "text": "a a",
+       "features": {
+        "kern": true
+       },
+       "gives": [
+        "a dx=-50",
+        "a"
+       ]
+      }
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "kerning no right",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "3}\n",
+    "new": "3}\nkerning:\n  k: {left: [a], value: -1}\n"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "tags": [
+      "CFF ",
+      "OS/2",
+      "cmap",
+      "gasp",
+      "head",
+      "hhea",
+      "hmtx",
+      "maxp",
+      "name",
+      "post"
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "kerning no right, compiled",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"layout\":null",
+    "new": "\"layout\":{\"compile\":{\"features\":null}}"
+   },
+   {
+    "file": "g.yaml",
+    "old": "3}\n",
+    "new": "3}\nkerning:\n  k: {left: [a], value: -1}\n"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "the Latin kern rule k names no right side: it holds none of `right_group`, `right_family`, `right_stance` and `right`"
+  }
+ },
+ {
+  "name": "kerning no value",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "3}\n",
+    "new": "3}\nkerning:\n  k: {left: [a], right: [a]}\n"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "kern rule \"k\" has no `value`"
+  }
+ },
+ {
+  "name": "kerning no value, compiled",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"layout\":null",
+    "new": "\"layout\":{\"compile\":{\"features\":null}}"
+   },
+   {
+    "file": "g.yaml",
+    "old": "3}\n",
+    "new": "3}\nkerning:\n  k: {left: [a], right: [a]}\n"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "kern rule \"k\" has no `value`"
+  }
+ },
+ {
+  "name": "kerning value float",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "3}\n",
+    "new": "3}\nkerning:\n  k: {left: [a], right: [a], value: 1.5}\n"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "kern rule \"k\"'s `value` is a float, not an integer"
+  }
+ },
+ {
+  "name": "kerning value float, compiled",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"layout\":null",
+    "new": "\"layout\":{\"compile\":{\"features\":null}}"
+   },
+   {
+    "file": "g.yaml",
+    "old": "3}\n",
+    "new": "3}\nkerning:\n  k: {left: [a], right: [a], value: 1.5}\n"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "kern rule \"k\"'s `value` is a float, not an integer"
+  }
+ },
+ {
+  "name": "kerning value text",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "3}\n",
+    "new": "3}\nkerning:\n  k: {left: [a], right: [a], value: x}\n"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "kern rule \"k\"'s `value` is a string, not an integer"
+  }
+ },
+ {
+  "name": "kerning value text, compiled",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"layout\":null",
+    "new": "\"layout\":{\"compile\":{\"features\":null}}"
+   },
+   {
+    "file": "g.yaml",
+    "old": "3}\n",
+    "new": "3}\nkerning:\n  k: {left: [a], right: [a], value: x}\n"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "kern rule \"k\"'s `value` is a string, not an integer"
+  }
+ },
+ {
+  "name": "kerning field",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "3}\n",
+    "new": "3}\nkerning:\n  k: {left: [a], right: [a], value: 1, other: 2}\n"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "kern rule \"k\" has no field \"other\""
+  }
+ },
+ {
+  "name": "kerning field, compiled",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"layout\":null",
+    "new": "\"layout\":{\"compile\":{\"features\":null}}"
+   },
+   {
+    "file": "g.yaml",
+    "old": "3}\n",
+    "new": "3}\nkerning:\n  k: {left: [a], right: [a], value: 1, other: 2}\n"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "kern rule \"k\" has no field \"other\""
+  }
+ },
+ {
+  "name": "kerning missing",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "3}\n",
+    "new": "3}\nkerning:\n  k: {left: [zz], right: [a], value: 1}\n"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "tags": [
+      "CFF ",
+      "OS/2",
+      "cmap",
+      "gasp",
+      "head",
+      "hhea",
+      "hmtx",
+      "maxp",
+      "name",
+      "post"
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "kerning missing, compiled",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"layout\":null",
+    "new": "\"layout\":{\"compile\":{\"features\":null}}"
+   },
+   {
+    "file": "g.yaml",
+    "old": "3}\n",
+    "new": "3}\nkerning:\n  k: {left: [zz], right: [a], value: 1}\n"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "the Latin kern rule k names the glyph zz in its `left`, and the font has no glyph of that name"
+  }
+ },
+ {
+  "name": "kerning group",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "3}\n",
+    "new": "3}\nkerning:\n  k: {left: [a], right_group: sc, value: 1}\n"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "tags": [
+      "CFF ",
+      "OS/2",
+      "cmap",
+      "gasp",
+      "head",
+      "hhea",
+      "hmtx",
+      "maxp",
+      "name",
+      "post"
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "kerning group, compiled",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"layout\":null",
+    "new": "\"layout\":{\"compile\":{\"features\":null}}"
+   },
+   {
+    "file": "g.yaml",
+    "old": "3}\n",
+    "new": "3}\nkerning:\n  k: {left: [a], right_group: sc, value: 1}\n"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "the Latin kern rule k names the `right_group` sc, and no glyph of the font has a name that ends in .sc"
+  }
+ },
+ {
+  "name": "kerning quik",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "3}\n",
+    "new": "3}\nkerning:\n  k: {left: [a], right: [qsPea], value: 1}\n"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "the Latin kern rules k name a Quikscript glyph; the runes' `kern:` blocks own every kern between rune glyphs"
+  }
+ },
+ {
+  "name": "kerning quik, compiled",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"layout\":null",
+    "new": "\"layout\":{\"compile\":{\"features\":null}}"
+   },
+   {
+    "file": "g.yaml",
+    "old": "3}\n",
+    "new": "3}\nkerning:\n  k: {left: [a], right: [qsPea], value: 1}\n"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "the Latin kern rules k name a Quikscript glyph; the runes' `kern:` blocks own every kern between rune glyphs"
+  }
+ },
+ {
+  "name": "kerning list",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "3}\n",
+    "new": "3}\nkerning:\n  k: [1]\n"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "kern rule \"k\" is a list, not a mapping"
+  }
+ },
+ {
+  "name": "kerning list, compiled",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"layout\":null",
+    "new": "\"layout\":{\"compile\":{\"features\":null}}"
+   },
+   {
+    "file": "g.yaml",
+    "old": "3}\n",
+    "new": "3}\nkerning:\n  k: [1]\n"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "kern rule \"k\" is a list, not a mapping"
+  }
+ },
+ {
+  "name": "kerning number",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "3}\n",
+    "new": "3}\nkerning:\n  k: 3\n"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "kern rule \"k\" is an integer, not a mapping"
+  }
+ },
+ {
+  "name": "kerning number, compiled",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"layout\":null",
+    "new": "\"layout\":{\"compile\":{\"features\":null}}"
+   },
+   {
+    "file": "g.yaml",
+    "old": "3}\n",
+    "new": "3}\nkerning:\n  k: 3\n"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "kern rule \"k\" is an integer, not a mapping"
+  }
+ },
+ {
+  "name": "kerning family",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "3}\n",
+    "new": "3}\nkerning:\n  k: {left_family: [a], right_stance: [a], value: 2}\n"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "tags": [
+      "CFF ",
+      "OS/2",
+      "cmap",
+      "gasp",
+      "head",
+      "hhea",
+      "hmtx",
+      "maxp",
+      "name",
+      "post"
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "kerning family, compiled",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"layout\":null",
+    "new": "\"layout\":{\"compile\":{\"features\":null}}"
+   },
+   {
+    "file": "g.yaml",
+    "old": "3}\n",
+    "new": "3}\nkerning:\n  k: {left_family: [a], right_stance: [a], value: 2}\n"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "pairs": {
+      "kern": {
+       "a a": "XAdvance=100"
+      }
+     },
+     "shapes": [
+      {
+       "text": "a a",
+       "features": {
+        "kern": true
+       },
+       "gives": [
+        "a dx=100",
+        "a"
+       ]
+      }
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "kerning empty",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "3}\n",
+    "new": "3}\nkerning:\n  k: {left: [], right: [], value: 2}\n"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "tags": [
+      "CFF ",
+      "OS/2",
+      "cmap",
+      "gasp",
+      "head",
+      "hhea",
+      "hmtx",
+      "maxp",
+      "name",
+      "post"
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "kerning empty, compiled",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"layout\":null",
+    "new": "\"layout\":{\"compile\":{\"features\":null}}"
+   },
+   {
+    "file": "g.yaml",
+    "old": "3}\n",
+    "new": "3}\nkerning:\n  k: {left: [], right: [], value: 2}\n"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "pairs": {
+      "kern": {
+       "a a": "none"
+      }
+     }
+    }
+   }
+  }
+ },
+ {
+  "name": "kerning text",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "3}\n",
+    "new": "3}\nkerning:\n  k: {left: a, right: [a], value: 2}\n"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "kern rule \"k\"'s `left` is a string, not a list"
+  }
+ },
+ {
+  "name": "kerning text, compiled",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"layout\":null",
+    "new": "\"layout\":{\"compile\":{\"features\":null}}"
+   },
+   {
+    "file": "g.yaml",
+    "old": "3}\n",
+    "new": "3}\nkerning:\n  k: {left: a, right: [a], value: 2}\n"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "kern rule \"k\"'s `left` is a string, not a list"
+  }
+ }
+]

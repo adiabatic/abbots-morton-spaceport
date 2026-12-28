@@ -1,0 +1,3078 @@
+[
+ {
+  "name": "font_name without",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  font_name: Fixture\n  version: 2.010",
+    "new": "  version: 2.010"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "`metadata` has no `font_name`"
+  }
+ },
+ {
+  "name": "font_name null",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  font_name: Fixture",
+    "new": "  font_name: null"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "`metadata.font_name` is null, not a string"
+  }
+ },
+ {
+  "name": "font_name list",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  font_name: Fixture",
+    "new": "  font_name: [1]"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "`metadata.font_name` is a list, not a string"
+  }
+ },
+ {
+  "name": "font_name number",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  font_name: Fixture",
+    "new": "  font_name: 7"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "`metadata.font_name` is an integer, not a string"
+  }
+ },
+ {
+  "name": "font_name text",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  font_name: Fixture",
+    "new": "  font_name: words"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "names": {
+      "1": "words Sans Senior",
+      "4": "words Sans Senior Regular",
+      "6": "wordsSansSenior-Regular"
+     }
+    }
+   }
+  }
+ },
+ {
+  "name": "version without",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  version: 2.010\n  copyright: © The Fixture, with glyphs © 2022 Someone Else",
+    "new": "  copyright: © The Fixture, with glyphs © 2022 Someone Else"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "`metadata` has no `version`"
+  }
+ },
+ {
+  "name": "version null",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  version: 2.010",
+    "new": "  version: null"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "`metadata.version` is null, not a float"
+  }
+ },
+ {
+  "name": "version list",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  version: 2.010",
+    "new": "  version: [1]"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "`metadata.version` is a list, not a float"
+  }
+ },
+ {
+  "name": "version number",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  version: 2.010",
+    "new": "  version: 7"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "`metadata.version` is an integer, not a float"
+  }
+ },
+ {
+  "name": "version text",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  version: 2.010",
+    "new": "  version: words"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "`metadata.version` is a string, not a float"
+  }
+ },
+ {
+  "name": "copyright without",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  copyright: © The Fixture, with glyphs © 2022 Someone Else\n  copyright_year: 2026",
+    "new": "  copyright_year: 2026"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "`metadata.copyright_year` names a year for no `© ` in `metadata.copyright`"
+  }
+ },
+ {
+  "name": "copyright null",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  copyright: © The Fixture, with glyphs © 2022 Someone Else",
+    "new": "  copyright: null"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "`metadata.copyright` is null, not a string"
+  }
+ },
+ {
+  "name": "copyright list",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  copyright: © The Fixture, with glyphs © 2022 Someone Else",
+    "new": "  copyright: [1]"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "`metadata.copyright` is a list, not a string"
+  }
+ },
+ {
+  "name": "copyright number",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  copyright: © The Fixture, with glyphs © 2022 Someone Else",
+    "new": "  copyright: 7"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "`metadata.copyright` is an integer, not a string"
+  }
+ },
+ {
+  "name": "copyright_year without",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  copyright_year: 2026\n  license: A License",
+    "new": "  license: A License"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "`metadata.copyright` holds `© `, which the year goes after, and `metadata` has no `copyright_year`"
+  }
+ },
+ {
+  "name": "copyright_year null",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  copyright_year: 2026",
+    "new": "  copyright_year: null"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "`metadata.copyright_year` is null, not an integer"
+  }
+ },
+ {
+  "name": "copyright_year list",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  copyright_year: 2026",
+    "new": "  copyright_year: [1]"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "`metadata.copyright_year` is a list, not an integer"
+  }
+ },
+ {
+  "name": "copyright_year number",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  copyright_year: 2026",
+    "new": "  copyright_year: 7"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "names": {
+      "0": "© 7 The Fixture, with glyphs © 2022 Someone Else"
+     }
+    }
+   }
+  }
+ },
+ {
+  "name": "copyright_year text",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  copyright_year: 2026",
+    "new": "  copyright_year: words"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "`metadata.copyright_year` is a string, not an integer"
+  }
+ },
+ {
+  "name": "copyright_year negative",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  copyright_year: 2026",
+    "new": "  copyright_year: -3"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "names": {
+      "0": "© -3 The Fixture, with glyphs © 2022 Someone Else"
+     }
+    }
+   }
+  }
+ },
+ {
+  "name": "copyright_year zero",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  copyright_year: 2026",
+    "new": "  copyright_year: 0"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "names": {
+      "0": "© 0 The Fixture, with glyphs © 2022 Someone Else"
+     }
+    }
+   }
+  }
+ },
+ {
+  "name": "license without",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  license: A License\n  license_url: https://example.org/license",
+    "new": "  license_url: https://example.org/license"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "names": {
+      "13": null,
+      "14": "https://example.org/license"
+     }
+    }
+   }
+  }
+ },
+ {
+  "name": "license null",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  license: A License",
+    "new": "  license: null"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "`metadata.license` is null, not a string"
+  }
+ },
+ {
+  "name": "license list",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  license: A License",
+    "new": "  license: [1]"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "`metadata.license` is a list, not a string"
+  }
+ },
+ {
+  "name": "license number",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  license: A License",
+    "new": "  license: 7"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "`metadata.license` is an integer, not a string"
+  }
+ },
+ {
+  "name": "license text",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  license: A License",
+    "new": "  license: words"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "names": {
+      "13": "words"
+     }
+    }
+   }
+  }
+ },
+ {
+  "name": "license_url without",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  license_url: https://example.org/license\n  designer: A Designer",
+    "new": "  designer: A Designer"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "names": {
+      "13": "A License",
+      "14": null
+     }
+    }
+   }
+  }
+ },
+ {
+  "name": "license_url null",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  license_url: https://example.org/license",
+    "new": "  license_url: null"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "`metadata.license_url` is null, not a string"
+  }
+ },
+ {
+  "name": "license_url list",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  license_url: https://example.org/license",
+    "new": "  license_url: [1]"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "`metadata.license_url` is a list, not a string"
+  }
+ },
+ {
+  "name": "license_url number",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  license_url: https://example.org/license",
+    "new": "  license_url: 7"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "`metadata.license_url` is an integer, not a string"
+  }
+ },
+ {
+  "name": "license_url text",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  license_url: https://example.org/license",
+    "new": "  license_url: words"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "names": {
+      "14": "words"
+     }
+    }
+   }
+  }
+ },
+ {
+  "name": "designer without",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  designer: A Designer\n  manufacturer: A Manufacturer",
+    "new": "  manufacturer: A Manufacturer"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "names": {
+      "9": null,
+      "8": "A Manufacturer"
+     }
+    }
+   }
+  }
+ },
+ {
+  "name": "designer null",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  designer: A Designer",
+    "new": "  designer: null"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "`metadata.designer` is null, not a string"
+  }
+ },
+ {
+  "name": "designer list",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  designer: A Designer",
+    "new": "  designer: [1]"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "`metadata.designer` is a list, not a string"
+  }
+ },
+ {
+  "name": "designer number",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  designer: A Designer",
+    "new": "  designer: 7"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "`metadata.designer` is an integer, not a string"
+  }
+ },
+ {
+  "name": "designer text",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  designer: A Designer",
+    "new": "  designer: words"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "names": {
+      "9": "words"
+     }
+    }
+   }
+  }
+ },
+ {
+  "name": "manufacturer without",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  manufacturer: A Manufacturer\n  vendor_url: https://example.org/",
+    "new": "  vendor_url: https://example.org/"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "names": {
+      "8": null,
+      "9": "A Designer"
+     }
+    }
+   }
+  }
+ },
+ {
+  "name": "manufacturer null",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  manufacturer: A Manufacturer",
+    "new": "  manufacturer: null"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "`metadata.manufacturer` is null, not a string"
+  }
+ },
+ {
+  "name": "manufacturer list",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  manufacturer: A Manufacturer",
+    "new": "  manufacturer: [1]"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "`metadata.manufacturer` is a list, not a string"
+  }
+ },
+ {
+  "name": "manufacturer number",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  manufacturer: A Manufacturer",
+    "new": "  manufacturer: 7"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "`metadata.manufacturer` is an integer, not a string"
+  }
+ },
+ {
+  "name": "manufacturer text",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  manufacturer: A Manufacturer",
+    "new": "  manufacturer: words"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "names": {
+      "8": "words"
+     }
+    }
+   }
+  }
+ },
+ {
+  "name": "vendor_url without",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  vendor_url: https://example.org/\n  description: \"A fixture\\u2019s description.\"",
+    "new": "  description: \"A fixture\\u2019s description.\""
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "names": {
+      "11": null,
+      "10": "A fixture’s description."
+     }
+    }
+   }
+  }
+ },
+ {
+  "name": "vendor_url null",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  vendor_url: https://example.org/",
+    "new": "  vendor_url: null"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "`metadata.vendor_url` is null, not a string"
+  }
+ },
+ {
+  "name": "vendor_url list",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  vendor_url: https://example.org/",
+    "new": "  vendor_url: [1]"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "`metadata.vendor_url` is a list, not a string"
+  }
+ },
+ {
+  "name": "vendor_url number",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  vendor_url: https://example.org/",
+    "new": "  vendor_url: 7"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "`metadata.vendor_url` is an integer, not a string"
+  }
+ },
+ {
+  "name": "vendor_url text",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  vendor_url: https://example.org/",
+    "new": "  vendor_url: words"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "names": {
+      "11": "words"
+     }
+    }
+   }
+  }
+ },
+ {
+  "name": "description without",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  description: \"A fixture\\u2019s description.\"\n  units_per_em: 550",
+    "new": "  units_per_em: 550"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "names": {
+      "10": null,
+      "11": "https://example.org/"
+     }
+    }
+   }
+  }
+ },
+ {
+  "name": "description null",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  description: \"A fixture\\u2019s description.\"",
+    "new": "  description: null"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "`metadata.description` is null, not a string"
+  }
+ },
+ {
+  "name": "description list",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  description: \"A fixture\\u2019s description.\"",
+    "new": "  description: [1]"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "`metadata.description` is a list, not a string"
+  }
+ },
+ {
+  "name": "description number",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  description: \"A fixture\\u2019s description.\"",
+    "new": "  description: 7"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "`metadata.description` is an integer, not a string"
+  }
+ },
+ {
+  "name": "description text",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  description: \"A fixture\\u2019s description.\"",
+    "new": "  description: words"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "names": {
+      "10": "words"
+     }
+    }
+   }
+  }
+ },
+ {
+  "name": "units_per_em without",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  units_per_em: 550\n  pixel_size: 50",
+    "new": "  pixel_size: 50"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "`metadata` has no `units_per_em`"
+  }
+ },
+ {
+  "name": "units_per_em null",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  units_per_em: 550",
+    "new": "  units_per_em: null"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "`metadata.units_per_em` is null, not an integer"
+  }
+ },
+ {
+  "name": "units_per_em list",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  units_per_em: 550",
+    "new": "  units_per_em: [1]"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "`metadata.units_per_em` is a list, not an integer"
+  }
+ },
+ {
+  "name": "units_per_em number",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  units_per_em: 550",
+    "new": "  units_per_em: 7"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "`metadata.units_per_em` is 7, and a font has 16 to 16,384 units per em"
+  }
+ },
+ {
+  "name": "units_per_em text",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  units_per_em: 550",
+    "new": "  units_per_em: words"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "`metadata.units_per_em` is a string, not an integer"
+  }
+ },
+ {
+  "name": "units_per_em negative",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  units_per_em: 550",
+    "new": "  units_per_em: -3"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "`metadata.units_per_em` is -3, and a font has 16 to 16,384 units per em"
+  }
+ },
+ {
+  "name": "units_per_em zero",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  units_per_em: 550",
+    "new": "  units_per_em: 0"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "`metadata.units_per_em` is 0, and a font has 16 to 16,384 units per em"
+  }
+ },
+ {
+  "name": "pixel_size without",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  pixel_size: 50\n  ascender: 550",
+    "new": "  ascender: 550"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "`metadata` has no `pixel_size`"
+  }
+ },
+ {
+  "name": "pixel_size null",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  pixel_size: 50",
+    "new": "  pixel_size: null"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "`metadata.pixel_size` is null, not an integer"
+  }
+ },
+ {
+  "name": "pixel_size list",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  pixel_size: 50",
+    "new": "  pixel_size: [1]"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "`metadata.pixel_size` is a list, not an integer"
+  }
+ },
+ {
+  "name": "pixel_size number",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  pixel_size: 50",
+    "new": "  pixel_size: 7"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "advances": {
+      ".notdef": 49
+     }
+    }
+   }
+  }
+ },
+ {
+  "name": "pixel_size text",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  pixel_size: 50",
+    "new": "  pixel_size: words"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "`metadata.pixel_size` is a string, not an integer"
+  }
+ },
+ {
+  "name": "pixel_size negative",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  pixel_size: 50",
+    "new": "  pixel_size: -3"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "`metadata.pixel_size` is -3, and a pixel is at least one unit wide"
+  }
+ },
+ {
+  "name": "pixel_size zero",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  pixel_size: 50",
+    "new": "  pixel_size: 0"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "`metadata.pixel_size` is 0, and a pixel is at least one unit wide"
+  }
+ },
+ {
+  "name": "ascender without",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  ascender: 550\n  descender: -150",
+    "new": "  descender: -150"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "`metadata` has no `ascender`"
+  }
+ },
+ {
+  "name": "ascender null",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  ascender: 550",
+    "new": "  ascender: null"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "`metadata.ascender` is null, not an integer"
+  }
+ },
+ {
+  "name": "ascender list",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  ascender: 550",
+    "new": "  ascender: [1]"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "`metadata.ascender` is a list, not an integer"
+  }
+ },
+ {
+  "name": "ascender number",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  ascender: 550",
+    "new": "  ascender: 7"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "fields": {
+      "hhea.ascent": 7,
+      "OS/2.sTypoAscender": 7,
+      "OS/2.usWinAscent": 7
+     }
+    }
+   }
+  }
+ },
+ {
+  "name": "ascender text",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  ascender: 550",
+    "new": "  ascender: words"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "`metadata.ascender` is a string, not an integer"
+  }
+ },
+ {
+  "name": "ascender negative",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  ascender: 550",
+    "new": "  ascender: -3"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "the ascender -3 does not fit its table field"
+  }
+ },
+ {
+  "name": "ascender zero",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  ascender: 550",
+    "new": "  ascender: 0"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "fields": {
+      "hhea.ascent": 0,
+      "OS/2.sTypoAscender": 0,
+      "OS/2.usWinAscent": 0
+     }
+    }
+   }
+  }
+ },
+ {
+  "name": "descender without",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  descender: -150\n  cap_height: 400",
+    "new": "  cap_height: 400"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "`metadata` has no `descender`"
+  }
+ },
+ {
+  "name": "descender null",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  descender: -150",
+    "new": "  descender: null"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "`metadata.descender` is null, not an integer"
+  }
+ },
+ {
+  "name": "descender list",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  descender: -150",
+    "new": "  descender: [1]"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "`metadata.descender` is a list, not an integer"
+  }
+ },
+ {
+  "name": "descender number",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  descender: -150",
+    "new": "  descender: 7"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "fields": {
+      "hhea.descent": 7,
+      "OS/2.sTypoDescender": 7,
+      "OS/2.usWinDescent": 7
+     }
+    }
+   }
+  }
+ },
+ {
+  "name": "descender text",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  descender: -150",
+    "new": "  descender: words"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "`metadata.descender` is a string, not an integer"
+  }
+ },
+ {
+  "name": "descender negative",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  descender: -150",
+    "new": "  descender: -3"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "fields": {
+      "hhea.descent": -3,
+      "OS/2.sTypoDescender": -3,
+      "OS/2.usWinDescent": 3
+     }
+    }
+   }
+  }
+ },
+ {
+  "name": "descender zero",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  descender: -150",
+    "new": "  descender: 0"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "fields": {
+      "hhea.descent": 0,
+      "OS/2.sTypoDescender": 0,
+      "OS/2.usWinDescent": 0
+     }
+    }
+   }
+  }
+ },
+ {
+  "name": "cap_height without",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  cap_height: 400\n  x_height: 300",
+    "new": "  x_height: 300"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "`metadata` has no `cap_height`"
+  }
+ },
+ {
+  "name": "cap_height null",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  cap_height: 400",
+    "new": "  cap_height: null"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "`metadata.cap_height` is null, not an integer"
+  }
+ },
+ {
+  "name": "cap_height list",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  cap_height: 400",
+    "new": "  cap_height: [1]"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "`metadata.cap_height` is a list, not an integer"
+  }
+ },
+ {
+  "name": "cap_height number",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  cap_height: 400",
+    "new": "  cap_height: 7"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "fields": {
+      "OS/2.sCapHeight": 7
+     }
+    }
+   }
+  }
+ },
+ {
+  "name": "cap_height text",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  cap_height: 400",
+    "new": "  cap_height: words"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "`metadata.cap_height` is a string, not an integer"
+  }
+ },
+ {
+  "name": "cap_height negative",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  cap_height: 400",
+    "new": "  cap_height: -3"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "fields": {
+      "OS/2.sCapHeight": -3
+     }
+    }
+   }
+  }
+ },
+ {
+  "name": "cap_height zero",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  cap_height: 400",
+    "new": "  cap_height: 0"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "fields": {
+      "OS/2.sCapHeight": 0
+     }
+    }
+   }
+  }
+ },
+ {
+  "name": "x_height without",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  x_height: 300\n  strikeout_position: 200",
+    "new": "  strikeout_position: 200"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "`metadata` has no `x_height`"
+  }
+ },
+ {
+  "name": "x_height null",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  x_height: 300",
+    "new": "  x_height: null"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "`metadata.x_height` is null, not an integer"
+  }
+ },
+ {
+  "name": "x_height list",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  x_height: 300",
+    "new": "  x_height: [1]"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "`metadata.x_height` is a list, not an integer"
+  }
+ },
+ {
+  "name": "x_height number",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  x_height: 300",
+    "new": "  x_height: 7"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "fields": {
+      "OS/2.sxHeight": 7
+     }
+    }
+   }
+  }
+ },
+ {
+  "name": "x_height text",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  x_height: 300",
+    "new": "  x_height: words"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "`metadata.x_height` is a string, not an integer"
+  }
+ },
+ {
+  "name": "x_height negative",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  x_height: 300",
+    "new": "  x_height: -3"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "fields": {
+      "OS/2.sxHeight": -3
+     }
+    }
+   }
+  }
+ },
+ {
+  "name": "x_height zero",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  x_height: 300",
+    "new": "  x_height: 0"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "fields": {
+      "OS/2.sxHeight": 0
+     }
+    }
+   }
+  }
+ },
+ {
+  "name": "strikeout_position without",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  strikeout_position: 200\n  strikeout_thickness: 50",
+    "new": "  strikeout_thickness: 50"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "`metadata` has no `strikeout_position`"
+  }
+ },
+ {
+  "name": "strikeout_position null",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  strikeout_position: 200",
+    "new": "  strikeout_position: null"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "`metadata.strikeout_position` is null, not an integer"
+  }
+ },
+ {
+  "name": "strikeout_position list",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  strikeout_position: 200",
+    "new": "  strikeout_position: [1]"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "`metadata.strikeout_position` is a list, not an integer"
+  }
+ },
+ {
+  "name": "strikeout_position number",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  strikeout_position: 200",
+    "new": "  strikeout_position: 7"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "fields": {
+      "OS/2.yStrikeoutPosition": 7
+     }
+    }
+   }
+  }
+ },
+ {
+  "name": "strikeout_position text",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  strikeout_position: 200",
+    "new": "  strikeout_position: words"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "`metadata.strikeout_position` is a string, not an integer"
+  }
+ },
+ {
+  "name": "strikeout_position negative",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  strikeout_position: 200",
+    "new": "  strikeout_position: -3"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "fields": {
+      "OS/2.yStrikeoutPosition": -3
+     }
+    }
+   }
+  }
+ },
+ {
+  "name": "strikeout_position zero",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  strikeout_position: 200",
+    "new": "  strikeout_position: 0"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "fields": {
+      "OS/2.yStrikeoutPosition": 0
+     }
+    }
+   }
+  }
+ },
+ {
+  "name": "strikeout_thickness without",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  strikeout_thickness: 50\n  underline_position: -100",
+    "new": "  underline_position: -100"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "`metadata` has no `strikeout_thickness`"
+  }
+ },
+ {
+  "name": "strikeout_thickness null",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  strikeout_thickness: 50",
+    "new": "  strikeout_thickness: null"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "`metadata.strikeout_thickness` is null, not an integer"
+  }
+ },
+ {
+  "name": "strikeout_thickness list",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  strikeout_thickness: 50",
+    "new": "  strikeout_thickness: [1]"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "`metadata.strikeout_thickness` is a list, not an integer"
+  }
+ },
+ {
+  "name": "strikeout_thickness number",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  strikeout_thickness: 50",
+    "new": "  strikeout_thickness: 7"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "fields": {
+      "OS/2.yStrikeoutSize": 7
+     }
+    }
+   }
+  }
+ },
+ {
+  "name": "strikeout_thickness text",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  strikeout_thickness: 50",
+    "new": "  strikeout_thickness: words"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "`metadata.strikeout_thickness` is a string, not an integer"
+  }
+ },
+ {
+  "name": "strikeout_thickness negative",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  strikeout_thickness: 50",
+    "new": "  strikeout_thickness: -3"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "`metadata.strikeout_thickness` is -3, and a line is at least one unit thick"
+  }
+ },
+ {
+  "name": "strikeout_thickness zero",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  strikeout_thickness: 50",
+    "new": "  strikeout_thickness: 0"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "`metadata.strikeout_thickness` is 0, and a line is at least one unit thick"
+  }
+ },
+ {
+  "name": "underline_position without",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  underline_position: -100\n  underline_thickness: 50",
+    "new": "  underline_thickness: 50"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "`metadata` has no `underline_position`"
+  }
+ },
+ {
+  "name": "underline_position null",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  underline_position: -100",
+    "new": "  underline_position: null"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "`metadata.underline_position` is null, not an integer"
+  }
+ },
+ {
+  "name": "underline_position list",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  underline_position: -100",
+    "new": "  underline_position: [1]"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "`metadata.underline_position` is a list, not an integer"
+  }
+ },
+ {
+  "name": "underline_position number",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  underline_position: -100",
+    "new": "  underline_position: 7"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "fields": {
+      "post.underlinePosition": 7
+     }
+    }
+   }
+  }
+ },
+ {
+  "name": "underline_position text",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  underline_position: -100",
+    "new": "  underline_position: words"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "`metadata.underline_position` is a string, not an integer"
+  }
+ },
+ {
+  "name": "underline_position negative",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  underline_position: -100",
+    "new": "  underline_position: -3"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "fields": {
+      "post.underlinePosition": -3
+     }
+    }
+   }
+  }
+ },
+ {
+  "name": "underline_position zero",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  underline_position: -100",
+    "new": "  underline_position: 0"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "fields": {
+      "post.underlinePosition": 0
+     }
+    }
+   }
+  }
+ },
+ {
+  "name": "underline_thickness without",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  underline_thickness: 50\n  sample_text: \"\\uE650\\uE652 A\"",
+    "new": "  sample_text: \"\\uE650\\uE652 A\""
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "`metadata` has no `underline_thickness`"
+  }
+ },
+ {
+  "name": "underline_thickness null",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  underline_thickness: 50",
+    "new": "  underline_thickness: null"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "`metadata.underline_thickness` is null, not an integer"
+  }
+ },
+ {
+  "name": "underline_thickness list",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  underline_thickness: 50",
+    "new": "  underline_thickness: [1]"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "`metadata.underline_thickness` is a list, not an integer"
+  }
+ },
+ {
+  "name": "underline_thickness number",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  underline_thickness: 50",
+    "new": "  underline_thickness: 7"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "fields": {
+      "post.underlineThickness": 7
+     }
+    }
+   }
+  }
+ },
+ {
+  "name": "underline_thickness text",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  underline_thickness: 50",
+    "new": "  underline_thickness: words"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "`metadata.underline_thickness` is a string, not an integer"
+  }
+ },
+ {
+  "name": "underline_thickness negative",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  underline_thickness: 50",
+    "new": "  underline_thickness: -3"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "`metadata.underline_thickness` is -3, and a line is at least one unit thick"
+  }
+ },
+ {
+  "name": "underline_thickness zero",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  underline_thickness: 50",
+    "new": "  underline_thickness: 0"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "`metadata.underline_thickness` is 0, and a line is at least one unit thick"
+  }
+ },
+ {
+  "name": "sample_text without",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  sample_text: \"\\uE650\\uE652 A\"\nglyphs:",
+    "new": "glyphs:"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "names": {
+      "19": null
+     }
+    }
+   }
+  }
+ },
+ {
+  "name": "sample_text null",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  sample_text: \"\\uE650\\uE652 A\"",
+    "new": "  sample_text: null"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "`metadata.sample_text` is null, not a string"
+  }
+ },
+ {
+  "name": "sample_text list",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  sample_text: \"\\uE650\\uE652 A\"",
+    "new": "  sample_text: [1]"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "`metadata.sample_text` is a list, not a string"
+  }
+ },
+ {
+  "name": "sample_text number",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  sample_text: \"\\uE650\\uE652 A\"",
+    "new": "  sample_text: 7"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "`metadata.sample_text` is an integer, not a string"
+  }
+ },
+ {
+  "name": "sample_text text",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  sample_text: \"\\uE650\\uE652 A\"",
+    "new": "  sample_text: words"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "names": {
+      "19": "words"
+     }
+    }
+   }
+  }
+ },
+ {
+  "name": "twice",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"@AT@/g.yaml\"",
+    "new": "\"@AT@/g.yaml\",\"@AT@/metadata.yaml\""
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "names": {
+      "0": "© 2026 The Fixture, with glyphs © 2022 Someone Else",
+      "1": "Fixture Sans Senior",
+      "8": "A Manufacturer",
+      "9": "A Designer",
+      "10": "A fixture’s description.",
+      "11": "https://example.org/",
+      "13": "A License",
+      "14": "https://example.org/license",
+      "19": " A"
+     },
+     "fields": {
+      "head.unitsPerEm": 550,
+      "hhea.ascent": 550,
+      "OS/2.sTypoAscender": 550,
+      "OS/2.usWinAscent": 550,
+      "hhea.descent": -150,
+      "OS/2.sTypoDescender": -150,
+      "OS/2.usWinDescent": 150,
+      "OS/2.sCapHeight": 400,
+      "OS/2.sxHeight": 300,
+      "OS/2.yStrikeoutPosition": 200,
+      "OS/2.yStrikeoutSize": 50,
+      "post.underlinePosition": -100,
+      "post.underlineThickness": 50
+     },
+     "advances": {
+      ".notdef": 350
+     }
+    }
+   }
+  }
+ },
+ {
+  "name": "more",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "glyphs:",
+    "new": "  other: 1\nglyphs:"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "`metadata` has no field \"other\""
+  }
+ },
+ {
+  "name": "font_name 'Ünï'",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  font_name: Fixture",
+    "new": "  font_name: 'Ünï'"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "the PostScript name \"ÜnïSansSenior-Regular\" is not 1 to 127 printable ASCII characters outside [](){}<>/%"
+  }
+ },
+ {
+  "name": "font_name ''",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  font_name: Fixture",
+    "new": "  font_name: ''"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "names": {
+      "1": " Sans Senior",
+      "4": " Sans Senior Regular",
+      "6": "SansSenior-Regular"
+     }
+    }
+   }
+  }
+ },
+ {
+  "name": "font_name 'A  B-C'",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  font_name: Fixture",
+    "new": "  font_name: 'A  B-C'"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "names": {
+      "1": "A  B-C Sans Senior",
+      "4": "A  B-C Sans Senior Regular",
+      "6": "AB-CSansSenior-Regular"
+     }
+    }
+   }
+  }
+ },
+ {
+  "name": "version 1.0",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  version: 2.010",
+    "new": "  version: 1.0"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "`metadata.version` is written 1.0, not in the X.YYY form engine/tools/bump_version.py writes (`17.009`)"
+  }
+ },
+ {
+  "name": "version 1.0005",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  version: 2.010",
+    "new": "  version: 1.0005"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "`metadata.version` is written 1.0005, not in the X.YYY form engine/tools/bump_version.py writes (`17.009`)"
+  }
+ },
+ {
+  "name": "units_per_em 15",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  units_per_em: 550",
+    "new": "  units_per_em: 15"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "`metadata.units_per_em` is 15, and a font has 16 to 16,384 units per em"
+  }
+ },
+ {
+  "name": "units_per_em 16385",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  units_per_em: 550",
+    "new": "  units_per_em: 16385"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "`metadata.units_per_em` is 16385, and a font has 16 to 16,384 units per em"
+  }
+ },
+ {
+  "name": "units_per_em 1000",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  units_per_em: 550",
+    "new": "  units_per_em: 1000"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "fields": {
+      "head.unitsPerEm": 1000
+     }
+    }
+   }
+  }
+ },
+ {
+  "name": "pixel_size 51",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  pixel_size: 50",
+    "new": "  pixel_size: 51"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "advances": {
+      ".notdef": 357
+     }
+    }
+   }
+  }
+ },
+ {
+  "name": "ascender 40000",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  ascender: 550",
+    "new": "  ascender: 40000"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "the ascender 40000 does not fit its table field"
+  }
+ },
+ {
+  "name": "descender 150",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  descender: -150",
+    "new": "  descender: 150"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "fields": {
+      "hhea.descent": 150,
+      "OS/2.sTypoDescender": 150,
+      "OS/2.usWinDescent": 150
+     }
+    }
+   }
+  }
+ },
+ {
+  "name": "copyright_year 1999",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  copyright_year: 2026",
+    "new": "  copyright_year: 1999"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "names": {
+      "0": "© 1999 The Fixture, with glyphs © 2022 Someone Else"
+     }
+    }
+   }
+  }
+ },
+ {
+  "name": "sample_text '𐑐'",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  sample_text: \"\\uE650\\uE652 A\"",
+    "new": "  sample_text: '𐑐'"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "names": {
+      "19": "𐑐"
+     }
+    }
+   }
+  }
+ },
+ {
+  "name": "description ''",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  description: \"A fixture\\u2019s description.\"",
+    "new": "  description: ''"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "names": {
+      "10": ""
+     }
+    }
+   }
+  }
+ }
+]
