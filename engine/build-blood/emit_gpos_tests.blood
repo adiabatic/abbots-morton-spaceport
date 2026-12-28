@@ -46,7 +46,7 @@ test "leading sides with one row share a class, and each value is its own rule" 
         r#"{"class":"@qs_kern_lead_0","glyphs":["qsIt.sole","qsTea.full","qsTea.ss10"]}"#,
         r#"{"class":"@qs_kern_follow_0_0","glyphs":["qsNo.bare"]}"#,
         r#"{"class":"@qs_kern_follow_0_1","glyphs":["qsMay.loop"]}"#,
-        r#"{"feature":"kern","statements":[{"lookup":"qs_kern","statements":[{"chain":"pos","before":[],"at":[["@qs_kern_lead_0","qs_kern_value_m100"]],"after":["@qs_kern_follow_0_0"]},{"chain":"pos","before":[],"at":[["@qs_kern_lead_0","qs_kern_value_m100"]],"after":["uni200C","@qs_kern_follow_0_0"]},{"chain":"pos","before":[],"at":[["@qs_kern_lead_0","qs_kern_value_m50"]],"after":["@qs_kern_follow_0_1"]},{"chain":"pos","before":[],"at":[["@qs_kern_lead_0","qs_kern_value_m50"]],"after":["uni200C","@qs_kern_follow_0_1"]}]}]}"#,
+        r#"{"feature":"kern","statements":[{"lookup":"qs_kern","skips_marks":true,"statements":[{"chain":"pos","before":[],"at":[["@qs_kern_lead_0","qs_kern_value_m100"]],"after":["@qs_kern_follow_0_0"]},{"chain":"pos","before":[],"at":[["@qs_kern_lead_0","qs_kern_value_m100"]],"after":["uni200C","@qs_kern_follow_0_0"]},{"chain":"pos","before":[],"at":[["@qs_kern_lead_0","qs_kern_value_m50"]],"after":["@qs_kern_follow_0_1"]},{"chain":"pos","before":[],"at":[["@qs_kern_lead_0","qs_kern_value_m50"]],"after":["uni200C","@qs_kern_follow_0_1"]}]}]}"#,
     ]
     assert emit_kern([]).is_empty() && kern_value_lookup(150) == "qs_kern_value_p150"
 }

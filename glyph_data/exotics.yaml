@@ -362,6 +362,7 @@ glyphs:
       - "  #  "
 
   pi.prop:  # π Greek small letter pi
+    top_mark_y: 7
     bitmap:
       - "######" #
       - " #  # "

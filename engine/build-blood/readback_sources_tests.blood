@@ -42,13 +42,13 @@ test "only a number sign is ink and adjacent pixels are one run" {
 
 test "mark fields, kern rules and metadata read as they are given" {
     let files = files_of([
-        ("a.yaml", "metadata: {pixel_size: 50, font_name: F, version: 1.5, copyright_year: 2026, strikeout_position: 1, strikeout_thickness: 2, underline_position: -3, underline_thickness: 4, sample_text: S, other: [1]}\nglyphs:\n  a: {top_mark_x: 1, bottom_mark_x: -1, kerning: [k, l]}\n  m: {base_x_adjust: {a: 2}, mark_base_x_adjust: {a: 0.5, b: 1}, mark_base_y_adjust: {a: -0.5}}\nkerning:\n  k: {left: [a], right: [b], value: 1, note: x}\n  l: {right_group: sc, value: 2}\n"),
+        ("a.yaml", "metadata: {pixel_size: 50, font_name: F, version: 1.5, copyright_year: 2026, strikeout_position: 1, strikeout_thickness: 2, underline_position: -3, underline_thickness: 4, sample_text: S, other: [1]}\nglyphs:\n  a: {top_mark_x: 1, bottom_mark_x: -1, kerning: [k, l], kerns_as: m}\n  m: {base_x_adjust: {a: 2}, mark_base_x_adjust: {a: 3, b: 1}, mark_base_y_adjust: {a: -1}}\nkerning:\n  k: {left: [a], right: [b], value: 1, note: x}\n  l: {right_group: sc, value: 2}\n"),
         ("b.yaml", "kerning:\n  k: {left_family: [a], except_left: [b], right_family: [c], except_right: [d], value: -3}\n---\nkerning:\n"),
     ])?
     let base = record_of(files, "a")
-    assert base.top_mark_x == .Some(1) && base.bottom_mark_x == .Some(-1) && base.kerning == ["k", "l"]
+    assert base.top_mark_x == .Some(1) && base.bottom_mark_x == .Some(-1) && base.kerning == ["k", "l"] && base.kerns_as == .Some("m")
     let mark = record_of(files, "m")
-    assert mark.base_x_adjust == .Some([("a", 2)]) && mark.mark_base_x_adjust == .Some([("a", 0.5), ("b", 1.0)]) && mark.mark_base_y_adjust == .Some([("a", -0.5)])
+    assert mark.base_x_adjust == .Some([("a", 2)]) && mark.mark_base_x_adjust == .Some([("a", 3), ("b", 1)]) && mark.mark_base_y_adjust == .Some([("a", -1)]) && mark.kerns_as.is_none()
     // The later file's rule replaces the earlier one's in its place.
     let rules = files.kerning.values_view()
     assert rules.len() == 2 && rules[0].name == "k" && rules[0].left == .None && rules[0].left_family == .Some(["a"]) && rules[0].except_left == .Some(["b"]) && rules[0].right_family == .Some(["c"]) && rules[0].except_right == .Some(["d"]) && rules[0].value == -3
@@ -113,8 +113,10 @@ test "what no glyph file writes is refused with its line" {
         ("glyphs:\n  a: {base: 1}\n", ":2: glyph \"a\"'s `base` is an integer, not a string"),
         ("glyphs:\n  a: {is_mark: 1}\n", ":2: glyph \"a\"'s `is_mark` is an integer, not a boolean"),
         ("glyphs:\n  a: {base_y_adjust: {o: 1.5}}\n", ":2: glyph \"a\"'s `base_y_adjust`[\"o\"] is a float, not an integer"),
-        ("glyphs:\n  a: {mark_base_x_adjust: {o: far}}\n", ":2: glyph \"a\"'s `mark_base_x_adjust`[\"o\"] is a string, not a number"),
+        ("glyphs:\n  a: {mark_base_x_adjust: {o: far}}\n", ":2: glyph \"a\"'s `mark_base_x_adjust`[\"o\"] is a string, not an integer"),
+        ("glyphs:\n  a: {mark_base_x_adjust: {o: 0.5}}\n", ":2: glyph \"a\"'s `mark_base_x_adjust`[\"o\"] is a float, not an integer"),
         ("glyphs:\n  a: {kerning: k}\n", ":2: glyph \"a\"'s `kerning` is a string, not a list"),
+        ("glyphs:\n  a: {kerns_as: [k]}\n", ":2: glyph \"a\"'s `kerns_as` is a list, not a string"),
         ("kerning: [k]\n", ":1: `kerning` is a list, not a mapping"),
         ("kerning:\n  k: {left: [a]}\n", ":2: kern rule \"k\" has no `value`"),
         ("kerning:\n  k: {left: a, value: 1}\n", ":2: kern rule \"k\"'s `left` is a string, not a list"),

@@ -161,10 +161,12 @@ pub fn FeaSubtable.new() -> FeaSubtable { FeaSubtable { rows: [], pairs: [], cla
 pub struct FeaLookup {
     pub kind: u16
     pub extension: bool
+    /// Whether its rules pass over the combining marks among the glyphs they match.
+    pub skips_marks: bool
     pub subtables: Vec<FeaSubtable>
 }
 
-pub fn FeaLookup.new(kind: u16) -> FeaLookup { FeaLookup { kind, extension: false, subtables: [FeaSubtable.new()] } }
+pub fn FeaLookup.new(kind: u16) -> FeaLookup { FeaLookup { kind, extension: false, skips_marks: false, subtables: [FeaSubtable.new()] } }
 
 /// Every lookup of the feature code, and the vectors their rows point into.
 pub struct FeaLookups {
@@ -244,10 +246,11 @@ fn FeaLookups.last(l: FeaLookups) -> u64 { l.open[0].subtables.len() - 1 }
 pub fn FeaLookups.is_open(l: FeaLookups, kind: u16) -> bool { !l.open.is_empty() && l.open[0].kind == kind }
 
 /// Closes the open lookup, and answers its id, or none when no lookup is open.
-pub fn FeaLookups.close(mut l: FeaLookups, extension: bool) -> Option<u32> {
+pub fn FeaLookups.close(mut l: FeaLookups, extension: bool, skips_marks: bool) -> Option<u32> {
     if l.open.is_empty() { return .None }
     let lookup = l.open.pop() catch { NotFound => return .None }
     lookup.extension = extension
+    lookup.skips_marks = skips_marks
     if lookup.kind == FEA_CHAIN {
         let chained = false
         for subtable in lookup.subtables {
@@ -268,6 +271,7 @@ pub fn FeaLookups.close(mut l: FeaLookups, extension: bool) -> Option<u32> {
     while !inner.is_empty() {
         let one = inner.pop() catch { NotFound => break }
         one.extension = extension
+        one.skips_marks = skips_marks
         l.gsub.push(one)
     }
     .Some(id)
@@ -276,7 +280,7 @@ pub fn FeaLookups.close(mut l: FeaLookups, extension: bool) -> Option<u32> {
 /// Opens a lookup of this type for the next rule when the open one is of another type. Answers the id of the lookup this closes.
 pub fn FeaLookups.ensure(mut l: FeaLookups, kind: u16) -> Option<u32> {
     if l.is_open(kind) { return .None }
-    let closed = l.close(false)
+    let closed = l.close(false, false)
     l.open.push(FeaLookup.new(kind))
     closed
 }

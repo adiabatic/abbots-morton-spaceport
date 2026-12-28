@@ -2,6 +2,8 @@
 //
 // Departure Mono anchors its accented letters and a few more, most of them for the marks above alone or for the marks below alone. In Mono each of its glyphs that has ink and is no mark takes both: a mark above goes at the top of the ink, and a mark below at the bottom of the ink or at the baseline, whichever is lower, each in the middle of the cell. An anchor that Departure Mono gives stays.
 //
+// Departure Mono sets the ring of `Å` and `Ǻ` on the apex of the A, and holds its combining ring a pixel lower than its other accents. In Mono the ring is a pixel higher in each, so a blank row parts it from the letter, as in Departure Mono's `å`. Departure Mono also holds a further accent on `ΐ` and `ΰ` inside the tonos they have, and Mono holds it at the top of the ink.
+//
 // Departure Mono draws a combining mark in a cell of its own. In Mono a mark takes no room, and its ink and the anchors that hold it are a cell to the left, over the letter before it.
 //
 // Departure Mono takes the dot off its Latin `i` and `j` before a mark above. Mono takes it off the Cyrillic letters of the same drawings too.
@@ -21,6 +23,57 @@ pub fn DepartureRemap.inks(remap: DepartureRemap, inks: [Option<DepartureInk>], 
     let out: Vec<Option<DepartureInk>> = Vec.filled(count, .None)
     for old in 0..inks.len() { if remap.ids[old] != DEPARTURE_NO_GLYPH { out[remap.ids[old]] = inks[old] } }
     out
+}
+
+/// Departure Mono's letters whose ring touches them.
+priv const RINGED_LETTERS: [str; 2] = ["Aring", "Aringacute"]
+
+/// The letters that Departure Mono holds a mark above too low on for Mono, and how many pixels higher Mono holds it.
+priv const RAISED_LETTERS: [(str, i64); 4] = [("Aring", 1), ("Aringacute", 1), ("iotadieresistonos", 2), ("upsilondieresistonos", 2)]
+
+/// Departure Mono's combining rings, over a small letter and over a capital.
+priv const RING_MARKS: [str; 2] = ["uni030A", "uni030A.case"]
+
+/// How many rows a ring is tall.
+priv const RING_ROWS: u64 = 3
+
+/// The rows of a glyph, top first, with a blank row under the ring of a letter that it touches.
+pub fn departure_part_ring(name: str, rows: [str]) -> Vec<str> {
+    let out: Vec<str> = []
+    let touched = for letter in RINGED_LETTERS { if letter == name { break true } } else { false }
+    for at in 0..rows.len() {
+        if touched && at == RING_ROWS { out.push(std.text.repeat(" ", DEPARTURE_CELLS.to_u64())) }
+        out.push(rows[at].clone())
+    }
+    out
+}
+
+/// Holds each combining ring a pixel higher over what is under it, and the marks above each of the raised letters higher.
+pub fn OtTable.raise_marks(mut table: OtTable, order: Map<str, u16>) {
+    let rings: Vec<u16> = []
+    for name in RING_MARKS { if order.get_cloned_str(name) is .Some(id) { rings.push(id) } }
+    let raised: Map<u16, i64> = Map.new()
+    for (name, pixels) in RAISED_LETTERS { if order.get_cloned_str(name) is .Some(id) { raised.insert(id, pixels) } }
+    for index in 0..table.lookups.len() {
+        let run = table.lookups[index].subtables
+        for at in run.start()..run.end() {
+            let .MarkAttach { mark_coverage, base_coverage, classes, marks, anchors, .. } = table.subtables[at] else { continue }
+            let held: Vec<u16> = []
+            table.pool.coverage_glyphs(mark_coverage, mut held)
+            for place in 0..held.len() { if rings.contains(held[place]) { table.anchors[table.marks[marks.start() + place].anchor].y -= DEPARTURE_PIXEL.to_i16() } }
+            if table.lookups[index].kind != 4 { continue }
+            let above = table.classes_above(marks, classes.to_u64())
+            let bases: Vec<u16> = []
+            table.pool.coverage_glyphs(base_coverage, mut bases)
+            for base in 0..bases.len() {
+                let .Some(pixels) = raised.lookup(bases[base]) else { continue }
+                for class in 0..above.len() {
+                    let anchor = table.anchor_ids[anchors.start() + base * above.len() + class]
+                    if above[class] && anchor != OT_NONE { table.anchors[anchor].y += (pixels * DEPARTURE_PIXEL).to_i16() }
+                }
+            }
+        }
+    }
 }
 
 /// Moves the anchor that each mark is held by a cell to the left, and so the anchor on it that another mark attaches to.

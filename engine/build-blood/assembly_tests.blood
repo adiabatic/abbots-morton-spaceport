@@ -120,11 +120,11 @@ test "an accent moved past the letter is refused with what moved it" {
 }
 
 test "an adjustment for no glyph of the font is refused" {
-    let marked = "  A.prop: {bitmap: ['#']}\n  uni0301.prop: {bitmap: ['#'], is_mark: true, advance_width: 0, mark_base_x_adjust: {A: 0.5, "
-    assert assembly_refused("${marked}AA: 0.5}}\n") == "Glyph 'uni0301' adjusts for the base 'AA' in its `mark_base_x_adjust`, and the font has no glyph of that name"
+    let marked = "  A.prop: {bitmap: ['#']}\n  uni0301.prop: {bitmap: ['#'], is_mark: true, advance_width: 0, mark_base_x_adjust: {A: 1, "
+    assert assembly_refused("${marked}AA: 1}}\n") == "Glyph 'uni0301' adjusts for the base 'AA' in its `mark_base_x_adjust`, and the font has no glyph of that name"
     // A record's key is not its glyph's name.
-    assert assembly_refused("${marked}A.prop: 0.5}}\n").contains("'A.prop'")
-    assert assembly_refused("${marked}space: 0.5}}\n") == ""
+    assert assembly_refused("${marked}A.prop: 1}}\n").contains("'A.prop'")
+    assert assembly_refused("${marked}space: 1}}\n") == ""
 }
 
 test "what the compile cannot draw is refused by name" {
@@ -243,7 +243,7 @@ test "a mark takes no advance in Mono or in Junior, and Mono draws it in the cel
     let prop = "  uni0313.prop: {bitmap: ['##'], is_mark: true, advance_width: 0}\n"
     let plain = "  uni0313: {bitmap: ['# #'], is_mark: true, advance_width: 0}\n"
     assert assembly_mark_advance(.Mono, plain)? == "0" && assembly_mark_advance(.Junior, plain)? == "0"
-    for (variant, left) in [(Variant.Mono, -250i64), (Variant.Junior, -75i64)] {
+    for (variant, left) in [(Variant.Mono, -250i64), (Variant.Junior, -100i64)] {
         let bundled: Option<Departure> = if variant == .Mono { .Some(Departure { glyphs: [], codepoints: [] }) } else { .None }
         let font = assemble(variant, [], assembly_sources("  space: {advance_width: 7}\n$plain")?, assembly_names(), false, bundled)?
         let least: i64 = 0
@@ -268,7 +268,7 @@ test "each thing that can move an accent past the letter is named, and a bitmap 
 }
 
 test "each field that adjusts for a base is held to the font's glyphs, and in Mono only for a record that is a glyph" {
-    for (field, by) in [("base_x_adjust", "1"), ("base_y_adjust", "1"), ("mark_base_x_adjust", "0.5"), ("mark_base_y_adjust", "0.5")] {
+    for (field, by) in [("base_x_adjust", "1"), ("base_y_adjust", "1"), ("mark_base_x_adjust", "1"), ("mark_base_y_adjust", "1")] {
         let body = "  A.prop: {bitmap: ['#']}\n  uni0301.prop: {bitmap: ['#'], is_mark: true, advance_width: 0, $field: {A: $by, AA: $by}}\n"
         assert assembly_refused(body) == "Glyph 'uni0301' adjusts for the base 'AA' in its `$field`, and the font has no glyph of that name"
         assert assembly_mark_advance(.Mono, body)? == "none"

@@ -757,6 +757,14 @@
         }
       ],
       "rune_codepoints": {}
+    },
+    {
+      "name": "rules-kerning",
+      "description": "Latin kern rules reach a composite by its base, a glyph by the one its `kerns_as` names, plain or proportional, and a composite of such a glyph by both, and leave out what a record's `kerning` or an exception does; a composite that names itself is taken by its own name alone, and a mark by nothing",
+      "store": "glyphs:\n  a: {bitmap: [\"#\"], top_mark_y: 2}\n  g.prop: {bitmap: [\"#\"], top_mark_y: 2, kerning: [apart]}\n  i.prop: {bitmap: [\"#\", \" \", \"#\"]}\n  dotlessi.prop: {bitmap: [\"#\"], top_mark_y: 2, kerns_as: i.prop}\n  acute: {bitmap: [\"#\"]}\n  aacute: {base: a, top: acute}\n  oacute: {base: a, top: acute, kerns_as: oacute}\n  uacute: {bitmap: [\"#\"], base: a, kerns_as: g}\n  uni00ED: {base: dotlessi.prop, top: acute}\n  uni0121: {base: g.prop, top: acute}\n  uni0301: {is_mark: true, bitmap: [\"#\"], advance_width: 0, y_offset: 2}\nkerning:\n  apart: {right: [i], value: -1}\n  together: {left: [a, g], right_family: [a, dotlessi], except_right: [oacute], value: 2}\n",
+      "names": null,
+      "glyphs": [],
+      "rune_codepoints": {}
     }
   ]
 }

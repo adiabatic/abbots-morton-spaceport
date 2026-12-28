@@ -1590,7 +1590,7 @@ def live_kern(lead: str = "a") -> list[Any]:
     rule = {"chain": "pos", "before": [], "at": [[lead, "qs_kern_value_m100"]], "after": ["b"]}
     return [
         {"lookup": "qs_kern_value_m100", "statements": [{"pos": ["a"], "value": [0, 0, -100, 0]}]},
-        {"feature": "kern", "statements": [{"lookup": "qs_kern", "statements": [rule]}]},
+        {"feature": "kern", "statements": [{"lookup": "qs_kern", "skips_marks": True, "statements": [rule]}]},
     ]
 
 

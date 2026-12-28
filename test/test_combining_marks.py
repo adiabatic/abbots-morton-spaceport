@@ -4,6 +4,7 @@ from typing import TypedDict
 
 import pytest
 import uharfbuzz as hb
+from fontTools.pens.boundsPen import BoundsPen
 from fontTools.pens.recordingPen import RecordingPen
 from fontTools.ttLib import TTFont
 
@@ -13,6 +14,8 @@ PROPORTIONAL_FONTS = [
     ROOT / "site" / "AbbotsMortonSpaceportSansJunior-Regular.otf",
     ROOT / "site" / "AbbotsMortonSpaceportSansSenior-Regular.otf",
 ]
+PIXEL = 50
+MONO = ROOT / "site" / "AbbotsMortonSpaceportMono-Regular.otf"
 
 
 class ShapedGlyph(TypedDict):
@@ -86,35 +89,126 @@ def test_precomposed_u_with_accent_is_encoded(font, text, glyph_name):
     assert [glyph["name"] for glyph in shape(font, text)] == [glyph_name]
 
 
-@pytest.mark.parametrize("path", PROPORTIONAL_FONTS, ids=lambda path: path.stem)
-def test_an_accented_letter_kerns_after_f_and_before_j_as_its_base_does(path):
-    """The rules for f and for j are lists of glyph names, so a new accented letter is spaced differently from its base until it joins them."""
-    font = hb.Font(hb.Face(hb.Blob.from_file_path(str(path))))
-    advance_of = font.get_glyph_h_advance  # pyright: ignore[reportAttributeAccessIssue]
+QUIKSCRIPT = range(0xE650, 0xE680)
+# The dotless letters, which stand for i and j before an accent above, each with the letter it kerns as.
+DOTLESS = {"\u0131": "i", "\u0237": "j"}
 
-    def kern(text: str) -> int:
+
+class Spacing:
+    """The kerning of a font's texts, and where their marks sit."""
+
+    def __init__(self, path: Path):
+        self.font = hb.Font(hb.Face(hb.Blob.from_file_path(str(path))))
+        cmap = TTFont(path).getBestCmap()
+        assert cmap is not None
+        self.characters = [chr(one) for one in sorted(cmap)]
+        self.marks = [one for one in self.characters if unicodedata.combining(one)]
+        self.mark_glyphs = {cmap[ord(one)] for one in self.marks}
+        latin = [
+            one
+            for one in self.characters
+            if one.isalpha() and ord(one) not in QUIKSCRIPT and one not in DOTLESS
+        ]
+        self.plain = [one for one in latin if len(unicodedata.normalize("NFD", one)) == 1]
+        self.accented = {one: unicodedata.normalize("NFD", one)[0] for one in latin if one not in self.plain}
+
+    def shape(self, text: str, kerned: bool) -> tuple[int, list[int], bool]:
+        """The advance of a text, how far right of the origin of the letter before it each mark sits, and whether every mark is attached, to a letter or to a mark that is. The font attaches none to a Quikscript letter, nor a cedilla to a B: such a mark stands where the letter's advance ends."""
         buf = hb.Buffer()
         buf.add_str(text)
         buf.guess_segment_properties()
-        hb.shape(font, buf)
-        assert len(buf.glyph_infos) == 2, text
-        return buf.glyph_positions[0].x_advance - advance_of(buf.glyph_infos[0].codepoint)
+        hb.shape(self.font, buf, {"kern": kerned})
+        pen = letter = 0
+        marks, attached = [], True
+        for info, place in zip(buf.glyph_infos, buf.glyph_positions):
+            if self.font.glyph_to_string(info.codepoint) in self.mark_glyphs:
+                marks.append(pen + place.x_offset - letter)
+                attached = attached and (place.x_offset, place.y_offset) != (0, 0)
+            else:
+                letter = pen
+            pen += place.x_advance
+        return pen, marks, attached
 
-    cmap = TTFont(path).getBestCmap()
-    assert cmap is not None
-    pairs = [(chr(codepoint), unicodedata.normalize("NFD", chr(codepoint))) for codepoint in sorted(cmap)]
-    accented = [(letter, parts[0]) for letter, parts in pairs if len(parts) > 1 and parts[0].isalpha()]
-    assert len(accented) > 100
+    def kern(self, text: str) -> int:
+        """How far kerning moves the end of a text. The marks attached to letters have to sit as they do without it."""
+        end, marks, _ = self.shape(text, True)
+        loose, unmoved, attached = self.shape(text, False)
+        assert marks == unmoved or not attached, f"{text!r}: kerning moves a mark from its letter"
+        return end - loose
+
+    def neighbors(self) -> tuple[list[str], list[str]]:
+        """Characters that stand for all the others before a plain letter, and after one: one for each way there is to kern with every plain letter."""
+        before: dict[tuple[int, ...], str] = {}
+        after: dict[tuple[int, ...], str] = {}
+        for one in self.characters:
+            if unicodedata.combining(one) or one in self.accented:
+                continue
+            before.setdefault(tuple(self.kern(one + letter) for letter in self.plain), one)
+            after.setdefault(tuple(self.kern(letter + one) for letter in self.plain), one)
+        return list(before.values()), list(after.values())
+
+
+@pytest.fixture(scope="module", params=PROPORTIONAL_FONTS, ids=lambda path: path.stem)
+def spacing(request: pytest.FixtureRequest) -> Spacing:
+    return Spacing(request.param)
+
+
+def test_an_accented_letter_kerns_as_the_letter_without_its_accents(spacing):
+    """On both sides, whether the font draws it as one glyph or a letter with one or two combining marks, and whatever letter of the font it is. The dotless letters kern as the letters they stand for."""
+    before, after = spacing.neighbors()
+    assert len(before) > 1 and len(after) > 1
+    texts = [(letter + mark, letter) for letter in spacing.plain for mark in spacing.marks]
+    texts += [(letter + "\u0304\u0301", letter) for letter in spacing.plain]
+    texts += [(letter, base) for letter, base in spacing.accented.items()]
+    texts += [(letter + mark, base) for letter, base in spacing.accented.items() for mark in spacing.marks]
+    texts += DOTLESS.items()
+    assert len(spacing.accented) > 100 and len(texts) > 2000
     astray = [
         f"{text!r} is not kerned as {plain!r}"
-        for letter, base in accented
-        for text, plain in ((f"f{letter}", f"f{base}"), (f"{letter}j", f"{base}j"))
-        if kern(text) != kern(plain)
+        for accented, letter in texts
+        for text, plain in [(one + accented, one + letter) for one in before]
+        + [(accented + one, letter + one) for one in after]
+        if spacing.kern(text) != spacing.kern(plain)
     ]
     assert not astray, "\n".join(astray)
 
 
-PIXEL = 50
+def test_a_pair_kerns_with_an_accent_on_either_letter():
+    """The advances of a few pairs by number, so that the comparison above cannot pass by finding no kerning."""
+    spacing = Spacing(PROPORTIONAL_FONTS[0])
+    for text in [
+        "Aj",
+        "A\u0304\u0301j",
+        "Aj\u0302",
+        "x\u0308j",
+        "fe",
+        "f\u0301e",
+        "fe\u0301",
+        "f\u0113",
+        "f\u00ec",
+        "\u013cj",
+    ]:
+        assert spacing.kern(text) == -PIXEL, text
+    for text in ["gj", "g\u0301j", "\u0121j", "\u0123j", "qj", "q\u0304j", "fl", "f\u0301l", "f\u013c"]:
+        assert spacing.kern(text) == 0, text
+
+
+def test_quikscript_letters_kern_across_an_accent_as_across_a_break():
+    """An accent on the first of two Quikscript letters keeps them from joining, as a ZWNJ between them does, and they kern as they do there. Letters that do not join without it kern as they do then."""
+    spacing = Spacing(PROPORTIONAL_FONTS[1])
+    letters = [one for one in spacing.characters if ord(one) in QUIKSCRIPT]
+    pairs = [(first, second) for first in letters for second in letters]
+    kerns = {pair: spacing.kern("\u200c".join(pair)) for pair in pairs}
+    assert kerns["\ue668", "\ue650"] == spacing.kern("\ue668\ue650") == -2 * PIXEL
+    astray = [
+        f"{ord(first):04X} {ord(second):04X}"
+        for (first, second), kern in kerns.items()
+        for mark in ("\u0301", "\u0304\u0301", "\u0327")
+        if spacing.kern(first + mark + second) != kern
+    ]
+    assert not astray, "\n".join(astray)
+
+
 TOP_MARKS = "\u0300\u0301\u0302\u0303\u0304\u0307\u0308\u030a\u030b"
 
 
@@ -190,6 +284,71 @@ def test_an_accented_letter_holds_another_accent(path):
     assert not astray, "\n".join(astray)
 
 
+def neighbors(cells: set[tuple[int, int]]) -> set[tuple[int, int]]:
+    """The half-pixels of some ink and those beside it, corners included."""
+    return {(x + across, y + up) for x, y in cells for across in (-25, 0, 25) for up in (-PIXEL, 0, PIXEL)}
+
+
+def pieces(cells: set[tuple[int, int]]) -> list[set[tuple[int, int]]]:
+    """Ink divided into the parts that do not touch, not even at a corner."""
+    left, out = set(cells), []
+    while left:
+        part = edge = {left.pop()}
+        while edge := neighbors(edge) & left:
+            left -= edge
+            part = part | edge
+        out.append(part)
+    return out
+
+
+# Mono's letters whose accent above touches them as Departure Mono draws it: the caron of ď is an apostrophe beside the stem, the tonos of a Greek capital meets its corner, and ẛ is drawn without a dot.
+MONO_TOUCHING = "\u010f\u0388\u0389\u038a\u038e\u1e9b"
+
+
+@pytest.mark.parametrize("path", [*PROPORTIONAL_FONTS, MONO], ids=lambda path: path.stem)
+def test_no_accent_above_touches_its_letter(path):
+    """Neither in a letter drawn with its accent, whose ink then has a part that is all above the letter without it, nor where a combining mark, or two, follow a letter. The letterlike symbols, such as ℓ, are not letters here. Departure Mono holds a mark to the left on a Greek capital with a tonos, over the tonos, so only the proportional fonts are held to keep it over the letter."""
+    file = TTFont(path)
+    cmap = file.getBestCmap()
+    assert cmap is not None
+    drawn = file.getGlyphSet()
+    font = hb.Font(hb.Face(hb.Blob.from_file_path(str(path))))
+    inked = {name: ink(drawn, name) for name in file.getGlyphOrder() if not name.startswith("qs")}
+    allowed = MONO_TOUCHING if path == MONO else ""
+    marks = [mark for mark in TOP_MARKS + "\u0306\u030c" if ord(mark) in cmap]
+    letters = [
+        chr(one)
+        for one in sorted(cmap)
+        if unicodedata.category(chr(one)) in ("Lu", "Ll") and not 0x2100 <= one < 0x2150
+    ]
+    astray, read = [], 0
+    for letter in letters:
+        parts = unicodedata.normalize("NFD", letter)
+        if len(parts) > 1 and unicodedata.combining(parts[1]) == 230 and letter not in allowed:
+            read += 1
+            if len(pieces(inked[cmap[ord(letter)]])) == 1:
+                astray.append(f"{letter} is one piece with its accent")
+        for text in [letter + mark for mark in marks] + [letter + mark + "\u0301" for mark in marks]:
+            buf = hb.Buffer()
+            buf.add_str(text)
+            buf.guess_segment_properties()
+            hb.shape(font, buf)
+            pen, under = 0, set()
+            for info, place in zip(buf.glyph_infos, buf.glyph_positions):
+                cells = inked[font.glyph_to_string(info.codepoint)]
+                cells = {(x + pen + place.x_offset, y + place.y_offset) for x, y in cells}
+                pen += place.x_advance
+                if under:
+                    read += 1
+                    if neighbors(cells) & under:
+                        astray.append(f"{text!r} touches")
+                    if path != MONO and not all(-PIXEL <= x < pen + PIXEL for x, _ in cells):
+                        astray.append(f"{text!r} has its accent beside it")
+                under |= cells
+    assert read > 2000
+    assert not astray, "\n".join(astray)
+
+
 def placed(path: Path, text: str) -> list[tuple[str, set[tuple[int, int]]]]:
     """Each glyph of a shaped text by its name, with its inked half-pixels where the text has them."""
     font = hb.Font(hb.Face(hb.Blob.from_file_path(str(path))))
@@ -236,3 +395,49 @@ def test_an_accent_sits_on_the_accent_before_it(path, letter, lower):
         assert min(y for _, y in over) - max(y for _, y in under) == 2 * PIXEL, (lower, upper)
         assert min(over)[0] <= max(under)[0] and min(under)[0] <= max(over)[0], (lower, upper)
         assert not [x for x, y in over if x % PIXEL and (x - PIXEL // 2, y) not in over], (lower, upper)
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        path.with_name(path.name.replace("Regular", weight))
+        for path in (*PROPORTIONAL_FONTS, MONO)
+        for weight in ("Regular", "Bold")
+    ],
+    ids=lambda path: path.stem,
+)
+def test_every_accent_keeps_to_the_pixel_grid(path):
+    """Over and under every character, one accent or two, the left and bottom edges of all ink stand on whole pixels."""
+    font = hb.Font(hb.Face(hb.Blob.from_file_path(str(path))))
+    drawn = TTFont(path)
+    glyphs, names, characters = drawn.getGlyphSet(), drawn.getGlyphOrder(), drawn.getBestCmap() or {}
+    corners: dict[str, tuple[float, float] | None] = {}
+    for name in names:
+        pen = BoundsPen(glyphs)
+        glyphs[name].draw(pen)
+        corners[name] = (pen.bounds[0], pen.bounds[1]) if pen.bounds else None
+    marks = [chr(code) for code in characters if unicodedata.combining(chr(code))]
+    astray, read = [], 0
+    assert marks
+    for code in characters:
+        for one in marks:
+            # Two accents take the same places over a symbol as one after the other over nothing.
+            for text in [
+                chr(code) + one,
+                *(chr(code) + one + two for two in marks if chr(code).isalpha() and code < 0x2000),
+            ]:
+                buf = hb.Buffer()
+                buf.add_str(text)
+                buf.guess_segment_properties()
+                hb.shape(font, buf)
+                read += 1
+                along = 0
+                for info, place in zip(buf.glyph_infos, buf.glyph_positions):
+                    corner = corners[names[info.codepoint]]
+                    if corner and (
+                        (along + place.x_offset + corner[0]) % PIXEL or (place.y_offset + corner[1]) % PIXEL
+                    ):
+                        astray.append(f"{text!r}: {names[info.codepoint]}")
+                    along += place.x_advance
+    assert read > 5000
+    assert not astray, f"{len(astray)} off the grid: {astray[:20]}"

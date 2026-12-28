@@ -2,7 +2,7 @@
 //
 // **Cursive registrations.** Each glyph registers at every height of [`CURS_HEIGHT_YS`] where it has an entry or an exit; an entry that only the `curs` lookups cover counts where the glyph has no live one there. Of two glyphs with one name the later one's anchors hold. A locked cell, which follows a ZWNJ and enters nowhere, registers with no anchor at each height where one of its rune's stances declares an entry, unless it has anchors there. A registry height or an anchor at any other height is refused, since no lookup would hold it.
 //
-// **The kern lookup** is a chained-context lookup. HarfBuzz skips a ZWNJ in a positioning rule's input and CoreText does not, so a pair lookup would kern a pair across a ZWNJ in one of them alone. Here every kerned case has a rule for the two glyphs side by side and one with a ZWNJ between them, and the first rule that matches applies, so both shapers kern the pair once: a break at a ZWNJ is to look like any other break between the same two shapes, which is the author's ruling. A rule calls a lookup that moves the first glyph's advance by one value. The font's `kern` feature also holds the Latin kern lookups (`latin_fea.blood`), which come before every `curs` lookup where these come after them; read-back tells the two apart by that.
+// **The kern lookup** is a chained-context lookup. HarfBuzz skips a ZWNJ in a positioning rule's input and CoreText does not, so a pair lookup would kern a pair across a ZWNJ in one of them alone. Here every kerned case has a rule for the two glyphs side by side and one with a ZWNJ between them, and the first rule that matches applies, so both shapers kern the pair once: a break at a ZWNJ is to look like any other break between the same two shapes, which is the author's ruling. The lookup passes over combining marks, so an accent on the first letter leaves the kern as it is. A rule calls a lookup that moves the first glyph's advance by one value. The font's `kern` feature also holds the Latin kern lookups (`latin_fea.blood`), which come before every `curs` lookup where these come after them; read-back tells the two apart by that.
 //
 // Leading sides that take the same values before the same following sides form one group, and a group has one rule for each value, in value order, from all its glyphs to all the glyphs that take the value. A rule that would move a join is refused: its first glyph may have no exit, and its second no entry.
 namespace ams_build
@@ -366,6 +366,6 @@ pub fn emit_kern(rules: [KernPlanRule]) -> Vec<FeaStatement> {
             kerns.push(.Chain(FeaChain { positions: true, before: [], at: [lead], after, by: .None }))
         }
     }
-    out.push(.Feature { tag: "kern", statements: [fea_lookup(KERN_LOOKUP, kerns)] })
+    out.push(.Feature { tag: "kern", statements: [fea_lookup_past_marks(KERN_LOOKUP, kerns)] })
     out
 }

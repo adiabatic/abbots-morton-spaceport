@@ -193,6 +193,15 @@ def _lookup_flag(font, plan: Plan) -> None:
     font["GSUB"].table.LookupList.Lookup[_stage(font, plan, "qs_settle")].LookupFlag = 8
 
 
+def _kern_reads_marks(font, plan: Plan) -> None:
+    """Set LookupFlag 0 on every lookup of the kern feature, so that a combining mark ends a pair."""
+    gpos = font["GPOS"].table
+    for record in gpos.FeatureList.FeatureRecord:
+        if record.FeatureTag == "kern":
+            for index in record.Feature.LookupListIndex:
+                gpos.LookupList.Lookup[index].LookupFlag = 0
+
+
 def _zwnj_advance(font, _plan: Plan) -> None:
     """Give uni200C an advance of 100."""
     font["hmtx"]["uni200C"] = (100, 0)
@@ -620,6 +629,7 @@ FONT_CORRUPTIONS: tuple[Corruption, ...] = (
     Corruption(
         "undispatched-os2-version-1", "undispatched", _os2_version_1, "its OS/2 table is of version 1"
     ),
+    Corruption("full-kern-reads-marks", "full", _kern_reads_marks),
     Corruption("full-retargeted", "full", _retargeted_nested),
     Corruption(
         "full-two-single-subtables", "full", _two_single_subtables, "subtables 0 and 1 both cover qsPea"
@@ -781,10 +791,16 @@ def _contextual(
             "feature": "kern",
             "statements": [
                 {
-                    "chain": "pos",
-                    "before": [],
-                    "at": [[kerned[0], "readback_fixture_kern"], [kerned[1]]],
-                    "after": [],
+                    "lookup": "readback_fixture_chain",
+                    "skips_marks": True,
+                    "statements": [
+                        {
+                            "chain": "pos",
+                            "before": [],
+                            "at": [[kerned[0], "readback_fixture_kern"], [kerned[1]]],
+                            "after": [],
+                        }
+                    ],
                 }
             ],
         },

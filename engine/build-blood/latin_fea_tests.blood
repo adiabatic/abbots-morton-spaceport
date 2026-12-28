@@ -1,7 +1,7 @@
 // The tests of the Latin features.
 namespace ams_build
 
-priv const LATIN_LETTERS: str = "glyphs:\n  a:\n    bitmap: [\"###\"]\n    top_mark_y: 6\n    bottom_mark_y: -1\n  f:\n    bitmap: [\"##\"]\n  f.alt:\n    bitmap: [\"##\"]\n  i:\n    bitmap: [\"#\"]\n    top_mark_y: 7\n    top_mark_x: 1\n  j:\n    kerning: [space-for-j]\n    bitmap: [\"##\"]\n  j.sc:\n    bitmap: [\"##\"]\n  dotlessi:\n    bitmap: [\"#\"]\n  o.sc:\n    advance_width: 5\n    bottom_mark_y: -2\n    bottom_mark_x: -1\n  uni0300:\n    is_mark: true\n    y_offset: 7\n    bitmap: [\"#\", \"#\"]\n  uni0301:\n    is_mark: true\n    y_offset: 7\n    bitmap: [\"#\"]\n    base_y_adjust:\n      a: 1\n    mark_base_x_adjust:\n      i: -0.5\n      a: 0.25\n  uni0323:\n    is_mark: true\n    y_offset: -3\n    bitmap: [\"#\", \"#\"]\n"
+priv const LATIN_LETTERS: str = "glyphs:\n  a:\n    bitmap: [\"###\"]\n    top_mark_y: 6\n    bottom_mark_y: -1\n  f:\n    bitmap: [\"##\"]\n  f.alt:\n    bitmap: [\"##\"]\n  i:\n    bitmap: [\"#\"]\n    top_mark_y: 7\n    top_mark_x: 1\n  j:\n    kerning: [space-for-j]\n    bitmap: [\"##\"]\n  j.sc:\n    bitmap: [\"##\"]\n  dotlessi:\n    bitmap: [\"#\"]\n  o.sc:\n    advance_width: 5\n    bottom_mark_y: -2\n    bottom_mark_x: -1\n  uni0300:\n    is_mark: true\n    y_offset: 7\n    bitmap: [\"#\", \"#\"]\n  uni0301:\n    is_mark: true\n    y_offset: 7\n    bitmap: [\"#\"]\n    base_y_adjust:\n      a: 1\n    mark_base_x_adjust:\n      i: -1\n      a: 2\n  uni0323:\n    is_mark: true\n    y_offset: -3\n    bitmap: [\"#\", \"#\"]\n"
 
 /// A list of statements, each as its JSON.
 priv fn code_texts(code: [FeaStatement]) -> Vec<str> {
@@ -35,7 +35,35 @@ priv fn latin_part(text: str, tag: str) -> (Vec<str>, str) fails { BuildError } 
 
 test "a kern rule writes one lookup of two sorted classes" {
     let rules = "kerning:\n  space-for-j:\n    right: [j]\n    value: -1\n  f-family:\n    left_family: [f]\n    right_group: sc\n    except_right: [j]\n    value: 2\n  stance:\n    left_stance: [j, a]\n    except_left: [j.sc]\n    right_family: [j, f]\n    except_right: [f.alt]\n    value: -3\n  none-left:\n    left: []\n    right: [a]\n    value: 1\n  none-right:\n    left: [a]\n    right_family: [f]\n    except_right: [f]\n    value: 1\n"
-    assert latin_part("$LATIN_LETTERS$rules", "kern")?.1 == r#"{"feature":"kern","statements":[{"lookup":"kern_space-for-j","statements":[{"pos":[["a","dotlessi","f","f.alt","i","j.sc","o.sc","uni0300","uni0301","uni0323"],["j"]],"value":[0,0,-50,0]}]},{"lookup":"kern_f-family","statements":[{"pos":[["f","f.alt"],["j.sc","o.sc"]],"value":[0,0,100,0]}]},{"lookup":"kern_stance","statements":[{"pos":[["a","j"],["f","j","j.sc"]],"value":[0,0,-150,0]}]}]}"#
+    assert latin_part("$LATIN_LETTERS$rules", "kern")?.1 == r#"{"feature":"kern","statements":[{"lookup":"kern_space-for-j","skips_marks":true,"statements":[{"pos":[["a","dotlessi","f","f.alt","i","j.sc","o.sc"],["j"]],"value":[0,0,-50,0]}]},{"lookup":"kern_f-family","skips_marks":true,"statements":[{"pos":[["f","f.alt"],["j.sc","o.sc"]],"value":[0,0,100,0]}]},{"lookup":"kern_stance","skips_marks":true,"statements":[{"pos":[["a","j"],["f","j","j.sc"]],"value":[0,0,-150,0]}]}]}"#
+}
+
+/// The two sides of the one kern rule of a glyph file.
+priv fn latin_kern_sides(text: str) -> str fails { BuildError } {
+    let said = latin_part(text, "kern")?.1
+    let from = said.find("\"pos\":") ?? 0
+    let to = said.find(",\"value\"") ?? said.len()
+    if from >= to { said } else { said[from + 6..to].clone() }
+}
+
+test "a kern rule takes a glyph with the one it kerns as" {
+    let letters = "glyphs:\n  a: {bitmap: ['#']}\n  g: {bitmap: ['#'], kerning: [k]}\n  i: {bitmap: ['#']}\n  acute: {bitmap: ['#']}\n  uni0301: {bitmap: ['#'], is_mark: true}\n  dotless: {bitmap: ['#'], kerns_as: i}\n  iacute: {base: dotless, top: acute}\n  iacutetwo: {base: iacute, top: acute}\n  gacute: {base: g, top: acute}\n  aacute: {base: a, top: acute}\n"
+    // By a record's `kerning` on the left and a listed name on the right, through a composite, a `kerns_as` and both.
+    assert latin_kern_sides("${letters}kerning: {k: {right: [i], value: -1}}\n")? == r#"[["a","aacute","acute","dotless","i","iacute","iacutetwo"],["dotless","i","iacute","iacutetwo"]]"#
+    // By a family, a stance, a group and an exception.
+    assert latin_kern_sides("${letters}kerning: {k: {left_family: [g], right_stance: [i, a], except_right: [i], value: -1}}\n".replace("kerning: [k]", "kerning: []"))? == r#"[["g","gacute"],["a","aacute"]]"#
+    assert latin_kern_sides("glyphs:\n  a.sc: {bitmap: ['#']}\n  aacute: {base: a.sc}\n  b: {bitmap: ['#']}\nkerning: {k: {left: [b], right_group: sc, value: -1}}\n")? == r#"[["b"],["a.sc","aacute"]]"#
+    // A composite that names itself is taken by its own name alone, and a rule may list an accented letter whose base it leaves out.
+    let own = letters.replace("gacute: {base: g,", "gacute: {kerns_as: gacute, base: g,")
+    assert latin_kern_sides("${own}kerning: {k: {right: [g, aacute], value: -1}}\n")? == r#"[["a","aacute","acute","dotless","gacute","i","iacute","iacutetwo"],["aacute","g"]]"#
+    // A glyph with a bitmap is no composite, whatever `base` it has.
+    assert latin_kern_sides("glyphs:\n  a: {bitmap: ['#']}\n  b: {bitmap: ['#'], base: a}\nkerning: {k: {left: [a], right: [a], value: -1}}\n")? == r#"[["a"],["a"]]"#
+}
+
+test "a glyph that kerns as no glyph, or as itself by way of another, is refused" {
+    let rule = "kerning: {k: {left: [a], right: [a], value: -1}}\n"
+    assert latin_said("glyphs:\n  a: {bitmap: ['#'], kerns_as: b}\n$rule") == "the glyph a kerns as b, and the font has no glyph of that name"
+    assert latin_said("glyphs:\n  a: {bitmap: ['#'], kerns_as: b}\n  b: {bitmap: ['#'], kerns_as: a}\n$rule") == "the glyph b kerns as a, which kerns as b in turn"
 }
 
 test "a kern rule that names nothing the font holds is refused" {
@@ -71,7 +99,7 @@ test "a letter with a dotless form loses its dot before a top mark" {
 
 test "marks attach at their bases' anchors" {
     let text = LATIN_LETTERS.replace("    kerning: [space-for-j]\n", "")
-    assert latin_part(text, "mark")?.1 == r#"{"feature":"mark","statements":[{"mark_class":"@mark_top","glyphs":"uni0300","anchor":[0,350]},{"mark_class":"@mark_bottom","glyphs":"uni0323","anchor":[0,-50]},{"mark_class":"@mark_uni0301","glyphs":"uni0301","anchor":[0,350]},{"lookup":"mark_top","statements":[{"base":"a","anchors":[[125,300,"@mark_top"]]},{"base":"i","anchors":[[125,350,"@mark_top"]]}]},{"lookup":"mark_bottom","statements":[{"base":"a","anchors":[[125,-50,"@mark_bottom"]]},{"base":"o.sc","anchors":[[75,-100,"@mark_bottom"]]}]},{"lookup":"mark_uni0301","statements":[{"base":"a","anchors":[[137,350,"@mark_uni0301"]]},{"base":"i","anchors":[[100,350,"@mark_uni0301"]]}]}]}"#
+    assert latin_part(text, "mark")?.1 == r#"{"feature":"mark","statements":[{"mark_class":"@mark_top","glyphs":"uni0300","anchor":[0,350]},{"mark_class":"@mark_bottom","glyphs":"uni0323","anchor":[0,-50]},{"mark_class":"@mark_uni0301","glyphs":"uni0301","anchor":[0,350]},{"lookup":"mark_top","statements":[{"base":"a","anchors":[[150,300,"@mark_top"]]},{"base":"i","anchors":[[150,350,"@mark_top"]]}]},{"lookup":"mark_bottom","statements":[{"base":"a","anchors":[[150,-50,"@mark_bottom"]]},{"base":"o.sc","anchors":[[100,-100,"@mark_bottom"]]}]},{"lookup":"mark_uni0301","statements":[{"base":"a","anchors":[[250,350,"@mark_uni0301"]]},{"base":"i","anchors":[[100,350,"@mark_uni0301"]]}]}]}"#
     assert latin_said("glyphs:\n  a:\n    bitmap: [\"#\"]\n    top_mark_y: 6\n") == NO_CODE
 }
 
@@ -82,10 +110,22 @@ test "an anchor past the ends of a 64-bit number wraps, and its field refuses it
     assert latin_half(-9223372036854775807 - 1) == -4611686018427387904 && latin_half(-3) == -2 && latin_half(3) == 1
 }
 
-test "a mark moves over each base by the number the base has in the finer list, or else in the other" {
-    let font = "glyphs:\n  a: &BASE\n    bitmap: ['##']\n    top_mark_y: 6\n  b: *BASE\n  c: *BASE\n  uni0301:\n    is_mark: true\n    bitmap: ['#']\n    advance_width: 0\n    base_x_adjust: {a: 1, b: 2}\n    mark_base_x_adjust: {b: 0.5}\n    base_y_adjust: {c: -1}\n"
+test "a mark moves over each base by the number the base has in the list for combining marks alone, or else in the other" {
+    let font = "glyphs:\n  a: &BASE\n    bitmap: ['##']\n    top_mark_y: 6\n  b: *BASE\n  c: *BASE\n  uni0301:\n    is_mark: true\n    bitmap: ['#']\n    advance_width: 0\n    base_x_adjust: {a: 1, b: 2}\n    mark_base_x_adjust: {b: 0}\n    base_y_adjust: {c: -1}\n"
     let said = latin_said(font)
-    assert said.contains(r#"{"base":"a","anchors":[[150,300,"@mark_uni0301"]]}"#) && said.contains(r#"{"base":"b","anchors":[[125,300,"@mark_uni0301"]]}"#) && said.contains(r#"{"base":"c","anchors":[[100,250,"@mark_uni0301"]]}"#)
+    assert said.contains(r#"{"base":"a","anchors":[[150,300,"@mark_uni0301"]]}"#) && said.contains(r#"{"base":"b","anchors":[[100,300,"@mark_uni0301"]]}"#) && said.contains(r#"{"base":"c","anchors":[[100,250,"@mark_uni0301"]]}"#)
+}
+
+test "marks of odd and of even widths each keep to the pixel grid over bases of either" {
+    let font = "glyphs:\n  a: {bitmap: ['##'], top_mark_y: 6}\n  b: {bitmap: ['###'], top_mark_y: 6}\n  uni0301: {is_mark: true, bitmap: ['##'], advance_width: 0}\n  uni0304: {is_mark: true, bitmap: ['###'], advance_width: 0}\n"
+    let said = latin_said(font)
+    // The ink of a mark two wide starts a pixel left of its anchor, and that of one three wide two pixels.
+    for line in [
+        r#"{"base":"a","anchors":[[100,300,"@mark_top"]]}"#,
+        r#"{"base":"b","anchors":[[100,300,"@mark_top"]]}"#,
+        r#"{"base":"a","anchors":[[100,300,"@mark_uni0304"]]}"#,
+        r#"{"base":"b","anchors":[[150,300,"@mark_uni0304"]]}"#,
+    ] { std.test.assert_eq_str(line, if said.contains(line) { line } else { said }, line) }
 }
 
 test "the Latin features are the kerning, the dotless forms and the marks, in that order" {
@@ -101,16 +141,16 @@ test "a mark on an accented letter sits as on its base, or a blank row past the 
     for line in [
         r#"{"base":"oacute","anchors":[[100,450,"@mark_top"]]}"#,
         r#"{"base":"oogonek","anchors":[[100,300,"@mark_top"]]}"#,
-        r#"{"base":"oacute","anchors":[[125,450,"@mark_uni0304"]]}"#,
-        r#"{"base":"oogonek","anchors":[[125,300,"@mark_uni0304"]]}"#,
-        r#"{"base":"oacute","anchors":[[125,-50,"@mark_bottom"]]}"#,
-        r#"{"base":"oogonek","anchors":[[125,-200,"@mark_bottom"]]}"#,
+        r#"{"base":"oacute","anchors":[[150,450,"@mark_uni0304"]]}"#,
+        r#"{"base":"oogonek","anchors":[[150,300,"@mark_uni0304"]]}"#,
+        r#"{"base":"oacute","anchors":[[150,-50,"@mark_bottom"]]}"#,
+        r#"{"base":"oogonek","anchors":[[150,-200,"@mark_bottom"]]}"#,
     ] { std.test.assert_eq_str(line, if said.contains(line) { line } else { said }, line) }
     assert !said.contains("oboth")
 }
 
 test "a top mark sits on a mark that has a place for it, in the column where a composite of the two would have it" {
     let font = "glyphs:\n  dot: {is_mark: true, bitmap: ['#'], y_offset: 7, top_mark_y: 9, advance_width: 0}\n  grave: {is_mark: true, bitmap: ['# ', ' #'], y_offset: 7, advance_width: 0, base_x_adjust: {dot: -1}}\n  low: {is_mark: true, bitmap: ['#'], y_offset: -1, top_mark_y: 9, advance_width: 0}\n"
-    assert latin_part(font, "mkmk")? == (["mkmk"], r#"{"feature":"mkmk","statements":[{"mark_class":"@mkmk_dot","glyphs":"dot","anchor":[0,350]},{"mark_class":"@mkmk_grave","glyphs":"grave","anchor":[0,350]},{"lookup":"mark_on_mark","statements":[{"mark":"dot","anchors":[[0,450,"@mkmk_dot"],[-25,450,"@mkmk_grave"]]}]}]}"#)
+    assert latin_part(font, "mkmk")? == (["mkmk"], r#"{"feature":"mkmk","statements":[{"mark_class":"@mkmk_dot","glyphs":"dot","anchor":[0,350]},{"mark_class":"@mkmk_grave","glyphs":"grave","anchor":[0,350]},{"lookup":"mark_on_mark","statements":[{"mark":"dot","anchors":[[0,450,"@mkmk_dot"],[-50,450,"@mkmk_grave"]]}]}]}"#)
     assert latin_said(font.replace("top_mark_y: 9, ", "")) == NO_CODE
 }

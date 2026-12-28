@@ -10,7 +10,7 @@
 //
 // # Outlines and metrics
 //
-// A glyph draws its bitmap's filled pixels. A composite, which has a `base` and no bitmap, draws its base's bitmap with its `top` and then its `bottom` accent laid over it at the base's anchors, each accent moved as the `mark` feature moves the combining mark whose bitmap is the accent's. An advance is the record's, or the bitmap's width and two pixels (seven pixels in Mono), less one in Senior for a Quikscript glyph, whose ink keeps its place. The ink is centered in the advance before that pixel is taken, and on the origin when the advance is 0. A combining mark in Mono, which advances nothing either, has its ink where it would be in the cell before it. Bold widens every pixel to the right by half a pixel before the union, and changes no advance, bearing or anchor.
+// A glyph draws its bitmap's filled pixels. A composite, which has a `base` and no bitmap, draws its base's bitmap with its `top` and then its `bottom` accent laid over it at the base's anchors, each accent moved as the `mark` feature moves the combining mark whose bitmap is the accent's. An advance is the record's, or the bitmap's width and two pixels (seven pixels in Mono), less one in Senior for a Quikscript glyph, whose ink keeps its place. The ink is centered in the advance before that pixel is taken, and on the origin when the advance is 0, with an odd pixel to the left of it, so that it keeps to the pixel grid. A combining mark in Mono, which advances nothing either, has its ink where it would be in the cell before it. Bold widens every pixel to the right by half a pixel before the union, and changes no advance, bearing or anchor.
 //
 // # What it refuses
 //
@@ -145,7 +145,7 @@ pub fn compiled_names(glyphs: Map<str, GlyphDef>) -> Vec<CompiledName> {
     out
 }
 
-/// The proportional fonts' records: each `.prop` record under its base name, every other record whose name no `.prop` record takes, and each composite's `base` renamed to the name its base's record has.
+/// The proportional fonts' records: each `.prop` record under its base name, every other record whose name no `.prop` record takes, and each `base` and `kerns_as` renamed to the name the record it names has.
 pub fn proportional_records(move glyphs: Map<str, GlyphDef>) -> Map<str, GlyphDef> {
     let renamed: Set<str> = Set.new()
     let taken: Set<str> = Set.new()
@@ -160,6 +160,7 @@ pub fn proportional_records(move glyphs: Map<str, GlyphDef>) -> Map<str, GlyphDe
         let glyph = held
         let name = if renamed.contains(key) { base_glyph_name(key) } else if taken.contains(key) { continue } else { key }
         if glyph.base is .Some(base) && renamed.contains(base) { glyph.base = .Some(base_glyph_name(base)) }
+        if glyph.kerns_as is .Some(other) && renamed.contains(other) { glyph.kerns_as = .Some(base_glyph_name(other)) }
         prepared.insert(name, glyph)
     }
     prepared
@@ -237,21 +238,13 @@ priv fn assembly_bases(adjustments: Option<Vec<Adjustment>>) -> Vec<str> {
     out
 }
 
-priv fn assembly_fine_bases(adjustments: Option<Vec<FineAdjustment>>) -> Vec<str> {
-    let out: Vec<str> = []
-    if adjustments is .Some(held) {
-        for adjustment in held { out.push(adjustment.base.clone()) }
-    }
-    out
-}
-
 /// Refuses an adjustment keyed by a name the font has no glyph of, which would move nothing.
 priv fn assembly_check_adjustments(glyphs: Map<str, GlyphDef>, mono: bool) fails { BuildError } {
     let keys = glyphs.keys_view()
     let held = glyphs.values_view()
     for i in 0..keys.len() {
         if mono && is_proportional_glyph(keys[i]) { continue }
-        let fields: [(str, Vec<str>); 4] = [("base_x_adjust", assembly_bases(held[i].base_x_adjust)), ("base_y_adjust", assembly_bases(held[i].base_y_adjust)), ("mark_base_x_adjust", assembly_fine_bases(held[i].mark_base_x_adjust)), ("mark_base_y_adjust", assembly_fine_bases(held[i].mark_base_y_adjust))]
+        let fields: [(str, Vec<str>); 4] = [("base_x_adjust", assembly_bases(held[i].base_x_adjust)), ("base_y_adjust", assembly_bases(held[i].base_y_adjust)), ("mark_base_x_adjust", assembly_bases(held[i].mark_base_x_adjust)), ("mark_base_y_adjust", assembly_bases(held[i].mark_base_y_adjust))]
         for field in fields {
             if assembly_unknown_base(glyphs, field.1, mono) is .Some(base) { fail build_failure("Glyph '${keys[i]}' adjusts for the base '$base' in its `${field.0}`, and the font has no glyph of that name") }
         }
@@ -460,7 +453,7 @@ priv fn assembly_draw(name: str, glyph: GlyphDef, glyphs: Map<str, GlyphDef>, ma
     let ink = drawn.grid.width() * pen.pixel
     let advance = if glyph.advance_width is .Some(width) { width * pen.pixel } else if mono { 7 * pen.pixel } else { ink + 2 * pen.pixel }
     let cell = DEPARTURE_CELLS * pen.pixel
-    let x_offset = if mono && glyph.is_mark { assembly_half(cell - ink) - cell } else if advance == 0 { 0 - assembly_half(ink) } else { assembly_half(advance - ink) }
+    let x_offset = if mono && glyph.is_mark { assembly_half(cell - ink) - cell } else if advance == 0 { assembly_half(0 - drawn.grid.width()) * pen.pixel } else { assembly_half(advance - ink) }
     // The pixel comes off the right side bearing after the centering, so the ink keeps its place on the pixel grid and only the advance shrinks.
     if pen.variant == .Senior && glyph.advance_width.is_none() && assembly_is_quikscript(name) { advance -= pen.pixel }
     let lsb: i64 = 0

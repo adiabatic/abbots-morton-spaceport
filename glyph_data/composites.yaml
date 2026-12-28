@@ -59,6 +59,7 @@ glyphs:
     top: dieresis
 
   igrave.prop:  # ì U+00EC
+    kerns_as: i
     top_mark_y: 10
     bitmap:  # its own, since the grave starts left of the stem that its foot stands over
       - "# "
@@ -156,7 +157,6 @@ glyphs:
     bottom: ogonek
 
   gdotaccent.prop:  # ġ U+0121
-    kerning: [leave-space-for-j]
     base: g
     top: dotaccent
 
@@ -165,6 +165,7 @@ glyphs:
     top: macron
 
   iogonek.prop:  # į U+012F
+    kerns_as: i
     y_offset: -3
     bitmap:
       - " #"
@@ -180,6 +181,7 @@ glyphs:
       - " #"
 
   iogonek.prop.dotless:  # į before an accent above, which takes the place of its dot
+    kerns_as: i
     top_mark_y: 7
     y_offset: -3
     bitmap:
@@ -258,7 +260,6 @@ glyphs:
     top: dotaccent
 
   uni0123.prop:  # ģ U+0123
-    kerning: [leave-space-for-j]
     base: g
     top: acute
 
@@ -267,6 +268,7 @@ glyphs:
     bottom: acute
 
   uni013C.prop:  # ļ U+013C
+    kerns_as: l
     top_mark_y: 9
     y_offset: -3
     bitmap:

@@ -84,11 +84,11 @@
     "Lookup": [
      {
       "LookupType": 2,
-      "LookupFlag": 0,
+      "LookupFlag": 8,
       "SubTable": [
        {
         "Format": 2,
-        "Coverage": "A",
+        "Coverage": "A Aacute",
         "ValueFormat1": 4,
         "ValueFormat2": 0,
         "ClassDef1": {},
@@ -110,7 +110,7 @@
         },
         "BaseArray": {
          "BaseRecord": {
-          "A": {"BaseAnchor": [{"Format": 1, "XCoordinate": 175, "YCoordinate": 300}]},
+          "A": {"BaseAnchor": [{"Format": 1, "XCoordinate": 150, "YCoordinate": 300}]},
           "Aacute": {"BaseAnchor": [{"Format": 1, "XCoordinate": 150, "YCoordinate": 450}]}
          }
         }

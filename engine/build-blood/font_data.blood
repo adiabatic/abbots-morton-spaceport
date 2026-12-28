@@ -24,10 +24,7 @@ pub struct Bitmap { pub id: BitmapId, pub rows: Vec<str> }
 /// How far an accent or a mark moves, in pixels, on the base glyph of a name.
 pub struct Adjustment { pub base: str, pub by: i64 }
 
-/// An adjustment by a number of pixels that need not be whole.
-pub struct FineAdjustment { pub base: str, pub by: f64 }
-
-/// One glyph record: a key the record leaves out is None, false for `is_mark` and empty for `kerning`. The glyph assembly reads what a glyph draws and a composite's anchors; the Latin `mark` and `kern` features read the rest beside them.
+/// One glyph record: a key the record leaves out is None, false for `is_mark` and empty for `kerning`. The glyph assembly reads what a glyph draws and a composite's anchors; the Latin `mark` and `kern` features read the rest beside them. `kerns_as` names the glyph that a glyph which is no composite is kerned as.
 pub struct GlyphDef {
     pub bitmap: Option<Bitmap> = .None,
     pub y_offset: Option<i64> = .None,
@@ -42,9 +39,10 @@ pub struct GlyphDef {
     pub is_mark: bool = false,
     pub base_x_adjust: Option<Vec<Adjustment>> = .None,
     pub base_y_adjust: Option<Vec<Adjustment>> = .None,
-    pub mark_base_x_adjust: Option<Vec<FineAdjustment>> = .None,
-    pub mark_base_y_adjust: Option<Vec<FineAdjustment>> = .None,
+    pub mark_base_x_adjust: Option<Vec<Adjustment>> = .None,
+    pub mark_base_y_adjust: Option<Vec<Adjustment>> = .None,
     pub kerning: Vec<str> = [],
+    pub kerns_as: Option<str> = .None,
 }
 
 /// The record's bitmap rows, empty when it has none.
@@ -345,15 +343,6 @@ priv fn font_data_integer(doc: ams_spec.Composed, id: u32, what: str) -> i64 fai
     node.int
 }
 
-priv fn font_data_number(doc: ams_spec.Composed, id: u32, what: str) -> f64 fails { BuildError } {
-    let node = doc.node(id)
-    match node.kind {
-        .Int => node.int.to_f64(),
-        .Float => node.float,
-        _ => fail font_data_at(doc, id, "$what is ${font_data_kind(doc, id)}, not a number"),
-    }
-}
-
 priv fn font_data_boolean(doc: ams_spec.Composed, id: u32, what: str) -> bool fails { BuildError } {
     let node = doc.node(id)
     if node.kind != .Bool { fail font_data_at(doc, id, "$what is ${font_data_kind(doc, id)}, not a boolean") }
@@ -454,16 +443,6 @@ priv fn font_data_adjustments(doc: ams_spec.Composed, id: u32, what: str) -> Vec
     out
 }
 
-/// A mapping of base glyph names to numbers of pixels.
-priv fn font_data_fine_adjustments(doc: ams_spec.Composed, id: u32, what: str) -> Vec<FineAdjustment> fails { BuildError } {
-    let out: Vec<FineAdjustment> = []
-    for entry in font_data_pairs(doc, id, what)? {
-        let base = doc.text(doc.node(entry.key))
-        out.push(FineAdjustment { base: base.to_owned(), by: font_data_number(doc, entry.value, "$what[${ams_kernel.debug_str(base)}]")? })
-    }
-    out
-}
-
 /// A glyph record's `bitmap`, from the file of an index.
 priv fn font_data_bitmap(doc: ams_spec.Composed, id: u32, file: u32, what: str) -> Bitmap fails { BuildError } {
     let rows = font_data_strings(doc, id, what)?
@@ -493,9 +472,10 @@ priv fn font_data_glyph(doc: ams_spec.Composed, id: u32, file: u32, name: str) -
             "is_mark" => { glyph.is_mark = font_data_boolean(doc, value, what)? },
             "base_x_adjust" => { glyph.base_x_adjust = .Some(font_data_adjustments(doc, value, what)?) },
             "base_y_adjust" => { glyph.base_y_adjust = .Some(font_data_adjustments(doc, value, what)?) },
-            "mark_base_x_adjust" => { glyph.mark_base_x_adjust = .Some(font_data_fine_adjustments(doc, value, what)?) },
-            "mark_base_y_adjust" => { glyph.mark_base_y_adjust = .Some(font_data_fine_adjustments(doc, value, what)?) },
+            "mark_base_x_adjust" => { glyph.mark_base_x_adjust = .Some(font_data_adjustments(doc, value, what)?) },
+            "mark_base_y_adjust" => { glyph.mark_base_y_adjust = .Some(font_data_adjustments(doc, value, what)?) },
             "kerning" => { glyph.kerning = font_data_strings(doc, value, what)? },
+            "kerns_as" => { glyph.kerns_as = .Some(font_data_string(doc, value, what)?) },
             "kern" => {},
             _ => fail font_data_at(doc, value, "glyph $named has no field ${ams_kernel.debug_str(key)}"),
         }

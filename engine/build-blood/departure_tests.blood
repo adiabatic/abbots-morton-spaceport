@@ -339,3 +339,9 @@ test "the soft hyphen is left out, and a table that names it is refused" {
     } }
     assert told.ends_with(" names the glyph uni00AD, which Mono leaves out")
 }
+
+test "a blank row parts the ring of an A from the letter" {
+    let rows: Vec<str> = ["  #    ", " # #   ", "  #    ", "  #    ", " # #   "]
+    assert departure_part_ring("Aring", rows) == ["  #    ", " # #   ", "  #    ", "       ", "  #    ", " # #   "]
+    assert departure_part_ring("aring", rows) == rows
+}

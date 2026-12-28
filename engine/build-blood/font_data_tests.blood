@@ -31,7 +31,7 @@ test "a base name drops the proportional suffix" {
 }
 
 test "a glyph file decodes into typed records and an alias shares its anchor's bitmap" {
-    let file = parse_glyph_file("glyphs:\n  grave.prop:\n    y_offset: 7\n    bitmap: &GRAVE\n      - \"# \"\n      - \" #\"\n  uni0300.prop:\n    is_mark: true\n    bitmap: *GRAVE\n    base_y_adjust:\n      U: -1\n    mark_base_x_adjust:\n      Y: -0.5\n  agrave.prop:\n    base: a\n    bitmap: [\"#\"]\nkerning:\n  f-before-short:\n    left: [f]\n    value: -1\nkern_groups:\n  anything: [goes, here]\n", 3)?
+    let file = parse_glyph_file("glyphs:\n  grave.prop:\n    y_offset: 7\n    bitmap: &GRAVE\n      - \"# \"\n      - \" #\"\n  uni0300.prop:\n    is_mark: true\n    bitmap: *GRAVE\n    base_y_adjust:\n      U: -1\n    mark_base_x_adjust:\n      Y: -1\n  agrave.prop:\n    base: a\n    bitmap: [\"#\"]\nkerning:\n  f-before-short:\n    left: [f]\n    value: -1\nkern_groups:\n  anything: [goes, here]\n", 3)?
     let glyphs = file.glyphs.values_view()
     assert glyphs.len() == 3 && glyphs[0].y_offset == .Some(7)
     assert glyphs[0].rows().len() == 2 && glyphs[0].rows()[1] == " #"
@@ -43,7 +43,7 @@ test "a glyph file decodes into typed records and an alias shares its anchor's b
     let .Some(raised) = glyphs[1].base_y_adjust else { assert false }
     assert raised.len() == 1 && raised[0].base == "U" && raised[0].by == -1
     let .Some(moved) = glyphs[1].mark_base_x_adjust else { assert false }
-    assert moved[0].by == -0.5
+    assert moved[0].by == -1
     let rule = file.kerning.values_view()
     assert rule.len() == 1 && rule[0].value == -1 && rule[0].right.is_none()
 }
@@ -53,6 +53,7 @@ test "what no glyph file writes is refused at its line" {
     assert font_data_refused("glyphs:\n  a:\n    bitmap: [\"#\"]\n  a:\n    bitmap: [\"#\"]\n") == "4: the key \"a\" is already in `glyphs`, at line 2"
     assert font_data_refused("glyphs:\n  a:\n    y_offset: yes\n") == "3: glyph \"a\"'s `y_offset` is a string, not an integer"
     assert font_data_refused("glyphs:\n  a:\n    y_offset: true\n") == "3: glyph \"a\"'s `y_offset` is a boolean, not an integer"
+    for axis in ["x", "y"] { assert font_data_refused("glyphs:\n  a:\n    mark_base_${axis}_adjust: {o: 0.5}\n") == "3: glyph \"a\"'s `mark_base_${axis}_adjust`[\"o\"] is a float, not an integer" }
     assert font_data_refused("glyphs:\n  a:\n    bitmap: [\"#\", 11]\n") == "3: an item of glyph \"a\"'s `bitmap` is an integer, not a string"
     assert font_data_refused("glyphs:\n  a:\n    bitmap:\n      - \"##\"\n      - \"#1\"\n") == "5: glyph \"a\"'s `bitmap` row 1, \"#1\", holds '1', where a pixel is `#` for ink or a space for blank"
     assert font_data_refused("glyphs:\n  a:\n    shape: round\n") == "3: glyph \"a\" has no field \"shape\""
@@ -139,6 +140,15 @@ test "a code point outside Unicode is refused" {
         assert told.starts_with("1: ") && told.ends_with(" is not a code point")
     }
     assert parse_glyph_names("")?.is_empty()
+}
+
+test "a record names the glyph it kerns as, by its plain name in the proportional fonts" {
+    let text = "glyphs:\n  i.prop: {bitmap: ['#']}\n  j: {bitmap: ['#']}\n  dotlessi.prop: {bitmap: ['#'], kerns_as: i.prop}\n  dotlessj: {bitmap: ['#'], kerns_as: j}\n"
+    let file = parse_glyph_file(text, 0)?
+    let records = proportional_records(move file.glyphs)
+    let held = records.values_view()
+    assert held[0].kerns_as.is_none() && held[2].kerns_as == .Some("i") && held[3].kerns_as == .Some("j")
+    assert font_data_refused("glyphs:\n  a:\n    kerns_as: [i]\n") == "3: glyph \"a\"'s `kerns_as` is a list, not a string"
 }
 
 test "a composite reads its parts, a mark its advance and a kern rule its sides" {

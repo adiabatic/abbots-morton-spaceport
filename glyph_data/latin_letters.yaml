@@ -15,6 +15,7 @@ glyphs:
       - "#   #" #
 
   B.prop:  # B U+0042
+    top_mark_y: 9
     bitmap:
       - "#### "
       - "#   #"
@@ -39,6 +40,7 @@ glyphs:
       - "  ###" #
 
   D.prop:  # D U+0044
+    top_mark_y: 9
     bitmap:
       - "###  "
       - "#  # "
@@ -63,6 +65,7 @@ glyphs:
       - "#####" #
 
   F.prop:  # F U+0046
+    top_mark_y: 9
     bitmap:
       - "#####"
       - "#    "
@@ -87,6 +90,7 @@ glyphs:
       - " #### " #
 
   H.prop:  # H U+0048
+    top_mark_y: 9
     bitmap:
       - "#    #"
       - "#    #"
@@ -150,6 +154,7 @@ glyphs:
       - "######" #
 
   M.prop:  # M U+004D
+    top_mark_y: 9
     bitmap:
       - "#     #"
       - "##   ##"
@@ -187,6 +192,7 @@ glyphs:
       - "  ###  " #
 
   P.prop:  # P U+0050
+    top_mark_y: 9
     bitmap:
       - "#### "
       - "#   #"
@@ -198,6 +204,7 @@ glyphs:
       - "#    " #
 
   Q.prop:  # Q U+0051
+    top_mark_y: 9
     bitmap:
       - "  ###  "
       - " #   # "
@@ -234,6 +241,7 @@ glyphs:
       - "#### " #
 
   T.prop:  # T U+0054
+    top_mark_y: 9
     bitmap:
       - "#####"
       - "  #  "
@@ -258,6 +266,7 @@ glyphs:
       - " #### " #
 
   U.prop.narrow:  # Narrow U for 3px-wide accents
+    kerns_as: U
     top_mark_y: 9
     bottom_mark_y: 0
     bitmap:
@@ -271,6 +280,7 @@ glyphs:
       - " ### " #
 
   V.prop:  # V U+0056
+    top_mark_y: 9
     bitmap:
       - "#     #"
       - "#     #"
@@ -294,6 +304,7 @@ glyphs:
       - "#     #" #
 
   X.prop:  # X U+0058
+    top_mark_y: 9
     bitmap:
       - "#   #"
       - "#   #"
@@ -349,6 +360,7 @@ glyphs:
       - " ### #" #
 
   b.prop:  # b U+0062
+    top_mark_y: 9
     bitmap:
       - "#    "
       - "#    "
@@ -371,6 +383,7 @@ glyphs:
       - " ####" #
 
   d.prop:  # d U+0064
+    top_mark_y: 9
     bitmap:
       - "    #"
       - "    #"
@@ -393,6 +406,7 @@ glyphs:
       - " ####" #
 
   f.prop:  # f U+0066
+    top_mark_y: 9
     bitmap:
       - "  ###"
       - " #   "
@@ -419,6 +433,7 @@ glyphs:
       - " ### "
 
   h.prop:  # h U+0068
+    top_mark_y: 9
     bitmap:
       - "#    "
       - "#    "
@@ -481,6 +496,7 @@ glyphs:
       - "#" #
 
   m.prop:  # m U+006D
+    top_mark_y: 7
     bitmap:
       - " ## ## " #
       - "#  #  #"
@@ -512,6 +528,7 @@ glyphs:
       - " ### " #
 
   p.prop:  # p U+0070
+    top_mark_y: 7
     y_offset: -3
     bitmap:
       - "#### " #
@@ -525,6 +542,7 @@ glyphs:
       - "#    "
 
   q.prop:  # q U+0071
+    top_mark_y: 7
     kerning: [leave-space-for-j]
     y_offset: -3
     bitmap:
@@ -560,6 +578,7 @@ glyphs:
       - "#### " #
 
   t.prop:  # t U+0074
+    top_mark_y: 9
     bitmap:
       - " # "
       - " # "
@@ -582,6 +601,7 @@ glyphs:
       - " ### " #
 
   v.prop:  # v U+0076
+    top_mark_y: 7
     bitmap:
       - "#   #" #
       - "#   #"
@@ -601,6 +621,7 @@ glyphs:
       - " #   # " #
 
   x.prop:  # x U+0078
+    top_mark_y: 7
     bitmap:
       - "#   #" #
       - " # # "
@@ -634,6 +655,7 @@ glyphs:
       - "#####" #
 
   mu.prop:  # µ U+00B5
+    top_mark_y: 7
     y_offset: -3
     bitmap:
       - "#   # " #
@@ -647,6 +669,7 @@ glyphs:
       - "#     "
 
   AE.prop:  # Æ U+00C6
+    top_mark_y: 9
     bitmap:
       - "  #######"
       - " #  #    "
@@ -658,6 +681,7 @@ glyphs:
       - "#   #####" #
 
   Eth.prop:  # Ð U+00D0
+    top_mark_y: 9
     bitmap:
       - " ###  "
       - " #  # "
@@ -669,6 +693,7 @@ glyphs:
       - " ###  " #
 
   Oslash.prop:  # Ø U+00D8
+    top_mark_y: 9
     bitmap:
       - "  ### #"
       - " #   # "
@@ -680,6 +705,7 @@ glyphs:
       - "# ###  " #
 
   Thorn.prop:  # Þ U+00DE
+    top_mark_y: 9
     bitmap:
       - "#     "
       - "##### "
@@ -691,6 +717,7 @@ glyphs:
       - "#     " #
 
   germandbls.prop:  # ß U+00DF
+    top_mark_y: 9
     bitmap: # yes, I know it is ugly, but gosh darnit, it is mine
       - " ###  "
       - "#   # "
@@ -702,6 +729,7 @@ glyphs:
       - "# ### " #
 
   ae.prop:  # æ U+00E6
+    top_mark_y: 7
     bitmap:
       - " ### ### " #
       - "    #   #"
@@ -711,6 +739,7 @@ glyphs:
       - " ### ####" #
 
   eth.prop:  # ð U+00F0
+    top_mark_y: 10
     bitmap:
       - "  # #"
       - "   # "
@@ -723,6 +752,7 @@ glyphs:
       - " ### " #
 
   oslash.prop:  # ø U+00F8
+    top_mark_y: 7
     bitmap:
       - "  ###  " #
       - " #   ##"
@@ -732,6 +762,7 @@ glyphs:
       - "  ###  " #
 
   thorn.prop:  # þ U+00FE
+    top_mark_y: 9
     y_offset: -3
     bitmap:
       - "#    "
@@ -747,6 +778,7 @@ glyphs:
       - "     "
 
   dotlessi.prop:  # ı U+0131 (dotless i, base for accented i)
+    kerns_as: i
     top_mark_y: 7
     bitmap:
       - "#" #
@@ -757,6 +789,7 @@ glyphs:
       - "#" #
 
   dotlessj.prop:  # ȷ U+0237 (dotless j, base for accented j)
+    kerns_as: j  # it stands for a j before an accent above
     top_mark_y: 7
     top_mark_x: 1
     y_offset: -3
@@ -774,6 +807,7 @@ glyphs:
       - "   "
 
   Germandbls.prop:  # ẞ U+1E9E
+    top_mark_y: 9
     bitmap:
       - "  ####"
       - " #  # "

@@ -2423,7 +2423,7 @@
    "xMin": -300,
    "yMin": -150,
    "xMax": 350,
-   "yMax": 550,
+   "yMax": 600,
    "macStyle": 0,
    "lowestRecPPEM": 3,
    "fontDirectionHint": 2,
@@ -2506,7 +2506,7 @@
     "FamilyName": "Fixture Mono",
     "isFixedPitch": 1,
     "FontMatrix": [0.0018181818, 0, 0, 0.0018181818, 0, 0],
-    "FontBBox": [-300, -150, 350, 550]
+    "FontBBox": [-300, -150, 350, 600]
    },
    "private": {}
   }
@@ -2582,7 +2582,7 @@
    "xMin": -300,
    "yMin": -150,
    "xMax": 375,
-   "yMax": 550,
+   "yMax": 600,
    "macStyle": 1,
    "lowestRecPPEM": 3,
    "fontDirectionHint": 2,
@@ -2665,7 +2665,7 @@
     "FamilyName": "Fixture Mono",
     "isFixedPitch": 1,
     "FontMatrix": [0.0018181818, 0, 0, 0.0018181818, 0, 0],
-    "FontBBox": [-300, -150, 375, 550]
+    "FontBBox": [-300, -150, 375, 600]
    },
    "private": {}
   }

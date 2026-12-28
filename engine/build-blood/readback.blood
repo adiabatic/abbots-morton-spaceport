@@ -180,7 +180,7 @@ priv fn verify_fonts(mut ctx: ReadCtx, subject: Subject, font: ReadFont, plan: R
         let gpos = font.gpos
         check_script_list(mut ctx, gpos, "GPOS")
         checked.count("gpos_features", gpos.features.len())
-        checked.count("gpos_lookups_flag_checked", check_lookup_flags(mut ctx, gpos, "GPOS"))
+        checked.count("gpos_lookups_flag_checked", check_lookup_flags(mut ctx, gpos, "GPOS", ReadIndices.of(gpos).get("kern")))
         check_cursive(mut ctx, gpos, plan, mut checked)
         check_kern(mut ctx, gpos, plan, mut checked)
         if !plan.ss10_input.is_empty() { checked.count("anchorless_copies", check_anchorless_copies(mut ctx, gpos, plan.ss10_input)) }

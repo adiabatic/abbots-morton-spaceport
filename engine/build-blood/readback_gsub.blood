@@ -36,11 +36,16 @@ pub fn check_script_list(mut ctx: ReadCtx, table: OtfLayout, label: str) {
     ctx.diverge("script list ($label): DefaultLangSys registers features ${repr_indices(registered)}, but the feature list holds ${repr_ints(listed)}")
 }
 
-/// Every lookup's flag is 0, and none names a mark filtering set. Answers how many lookups there are.
-pub fn check_lookup_flags(mut ctx: ReadCtx, table: OtfLayout, label: str) -> u64 {
+/// The lookup flag that has a lookup pass over marks.
+pub const PAST_MARKS_FLAG: u16 = 8
+
+/// Every lookup of `past_marks` has the flag that passes over marks alone, every other's flag is 0, and none names a mark filtering set. Answers how many lookups there are.
+pub fn check_lookup_flags(mut ctx: ReadCtx, table: OtfLayout, label: str, past_marks: [u16]) -> u64 {
     for index in 0..table.lookups.len() {
         let lookup = table.lookups[index]
-        if lookup.flag != 0 { ctx.diverge("lookupFlag: $label lookup $index carries LookupFlag ${lookup.flag}, expected 0") }
+        let wanted: u16 = 0
+        for held in past_marks { if held.to_u64() == index { wanted = PAST_MARKS_FLAG } }
+        if lookup.flag != wanted { ctx.diverge("lookupFlag: $label lookup $index carries LookupFlag ${lookup.flag}, expected $wanted") }
         if lookup.mark_filtering_set is .Some(set) { if set != 0 { ctx.diverge("lookupFlag: $label lookup $index carries MarkFilteringSet $set, expected none") } }
     }
     table.lookups.len()
@@ -673,7 +678,7 @@ pub fn verify_gsub(mut ctx: ReadCtx, font: ReadFont, plan: ReadPlan, mut checked
     checked.put("gsub_budget", "")
     check_script_list(mut ctx, gsub, "GSUB")
     checked.count("gsub_features", gsub.features.len())
-    checked.count("gsub_lookups_flag_checked", check_lookup_flags(mut ctx, gsub, "GSUB"))
+    checked.count("gsub_lookups_flag_checked", check_lookup_flags(mut ctx, gsub, "GSUB", []))
     check_boundary_glyphs(mut ctx, font, mut checked)?
     let figures = SettleFigures.new()
     let indices = ReadIndices.of(gsub)

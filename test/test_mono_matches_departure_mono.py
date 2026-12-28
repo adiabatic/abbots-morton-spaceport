@@ -132,7 +132,7 @@ def test_small_caps_leave_an_accented_cyrillic_letter_small(mono):
 
 
 def test_accents_attach_to_every_letter(mono):
-    """An acute above and a dot below each stand in the cell of the letter before them, not in the next one, the acute clear above the letter's ink and the dot clear below it. Departure Mono's own anchors set an acute lower on ΐ and ΰ, which have accents already."""
+    """An acute above and a dot below each stand in the cell of the letter before them, not in the next one, the acute clear above the letter's ink and the dot clear below it."""
     cmap = TTFont(DEPARTURE).getBestCmap()
     assert cmap is not None
     letters = [
@@ -147,7 +147,7 @@ def test_accents_attach_to_every_letter(mono):
                 astray.append(f"{letter!r} with U+{ord(mark):04X}: {placed}")
             *inks, (_, _, bottom, top) = placed
             last = shape(mono, letter + mark)[-1][0]
-            if last == "acutecomb" and letter not in "\u0390\u03b0":
+            if last == "acutecomb":
                 clear = bottom >= max(ink[3] for ink in inks)
             elif last == "dotbelowcomb":
                 clear = top <= min(0, *(ink[2] for ink in inks))

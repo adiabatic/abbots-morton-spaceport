@@ -8,7 +8,7 @@ Much of what goes in a FONTLOG file — other than the changelog — is in the R
 
 - Bold says it’s bold in the number that Linux and Mac apps go by: on Linux, asking for Regular gets Regular, and on a Mac, an app that asks the system for the bold of Regular gets Bold.
 - The stylistic sets of Quikscript Senior and Quikscript Junior have names in apps’ font menus, such as “Gapped ·Owe” (ss06) and “No joins or ligatures” (ss10).
-- In Senior and Junior, the ring of Å sits right on the A, as in Mono, so nothing cuts it off at the top.
+- In Mono, the ring of Å and Ǻ stands clear of the A, as it does in Senior and Junior.
 - Senior and Junior have an Indian rupee sign (₹), drawn as Mono’s is.
 - No font shows a missing-character box for the invisible line and paragraph separators (U+2028 and U+2029), in apps that draw with one font alone.
 - Senior and Junior have 61 more accented letters, most of them for Central and Eastern European languages, such as Ą ą Ć ć Ę ę Ń ń Ś ś Ź ź Ż ż for Polish (which still lacks Ł ł), Ā ā Ē ē Ī ī Ū ū Ģ ģ Ķ ķ Ļ ļ Ņ ņ for Latvian, and Ů ů for Czech. The rest include Ŵ ŵ Ŷ ŷ for Welsh.
@@ -21,6 +21,9 @@ Much of what goes in a FONTLOG file — other than the changelog — is in the R
 - In Senior and Junior, an accented letter takes another accent in its proper place: ą́, ė̃, ū́ and the rest. K and k take accents above too.
 - In Senior and Junior, the grave on ì, į̀, j̀ and l̀ starts left of the stem, so its foot stands over the stem, as the acute’s does on í; ì’s stem is a pixel farther from the letter before it. The acute on j and the tilde on i and j are centered on the stem too.
 - In Senior and Junior, two accents above a letter stack, as in Lithuanian i̇́ and į̇́, which keep their dot.
+- In Senior and Junior, every Latin letter takes accents above, clear of the letter: ḃ, ḋ, ḟ, ḣ, ṁ, ṗ, ṫ, ẍ, ǿ, ǣ and the rest.
+- In Senior and Junior, an accent typed as a separate character always keeps to the pixel grid; on some letters and most symbols it stood half a pixel to the side.
+- In Senior and Junior, an accent doesn’t change how far a letter stands from the letters beside it, even one typed as a separate character: aj̃ and x̃j are spaced as aj and xj, and f̃a as fa. ȷ stands a pixel closer to the letter before it, as j does.
 
 ### 18.000
 

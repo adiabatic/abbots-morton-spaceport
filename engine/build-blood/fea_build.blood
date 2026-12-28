@@ -90,7 +90,7 @@ priv fn FeaBuild.table(mut b: FeaBuild, mut c: FeaCompile, gpos: bool) -> Option
         let at = t.subtables.len()
         let lookup: view FeaLookup = if gpos { c.lookups.gpos[i] } else { c.lookups.gsub[i] }
         for subtable in lookup.subtables { b.subtable(mut t, c.lookups, lookup.kind, subtable) }
-        t.lookups.push(OtLookup { kind: lookup.kind & 0xFF, extension: lookup.extension, flag: 0, mark_filtering_set: .None, subtables: OtRun.new(at, t.subtables.len() - at) })
+        t.lookups.push(OtLookup { kind: lookup.kind & 0xFF, extension: lookup.extension, flag: if lookup.skips_marks { OT_IGNORE_MARKS } else { 0 }, mark_filtering_set: .None, subtables: OtRun.new(at, t.subtables.len() - at) })
     }
     .Some(t)
 }

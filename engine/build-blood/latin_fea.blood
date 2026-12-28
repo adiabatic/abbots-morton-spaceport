@@ -2,9 +2,9 @@
 //
 // Everything reads the font's records as the proportional fonts hold them (`proportional_records`), in their order, and a pixel's size in font units.
 //
-// - `kern` is written when the font has a Latin kern rule. Each rule in order writes a lookup `kern_<rule>` that kerns its left glyphs before its right glyphs by `value` pixels, each side a class of glyph names in code point order. The left glyphs are those `left_family` names (every glyph whose name is a listed name or starts with one and a `.`), else those `left_stance` names the same way, else the glyphs `left` lists, else every glyph whose record does not carry the rule's name in its `kerning` list; less those `except_left` names by prefix. The right glyphs are those whose name ends in `.` and `right_group`, else those `right_family` names, else those `right_stance` names, else the glyphs `right` lists; less those `except_right` names, unless the rule has a `right_group`. A rule with no glyph on a side writes no lookup. Refused are a rule that names no right side, a value that does not fit 16 bits in font units, and a name that reaches nothing, but a name of an exception that starts with `qs`: which Quikscript glyphs a font holds depends on the font and on the alphabet it is built from.
+// - `kern` is written when the font has a Latin kern rule. Each rule in order writes a lookup `kern_<rule>` that kerns its left glyphs before its right glyphs by `value` pixels, each side a class of glyph names in code point order. The left glyphs are those `left_family` names (every glyph whose name is a listed name or starts with one and a `.`), else those `left_stance` names the same way, else the glyphs `left` lists, else every glyph whose record does not carry the rule's name in its `kerning` list; less those `except_left` names by prefix. The right glyphs are those whose name ends in `.` and `right_group`, else those `right_family` names, else those `right_stance` names, else the glyphs `right` lists; less those `except_right` names, unless the rule has a `right_group`. A rule takes or leaves out a glyph with the glyph that it kerns as, whether by name or by a record's `kerning`: an accented letter that is a composite kerns as its `base`, and a glyph with a `kerns_as` as the one that names, which for its own name is itself alone. The lookups pass over combining marks, which are on no side, so a letter with a mark kerns as the letter without it. A rule with no glyph on a side writes no lookup. Refused are a rule that names no right side, a value that does not fit 16 bits in font units, a glyph that kerns as one the font lacks or as itself by way of another, and a name that reaches nothing, but a name of an exception that starts with `qs`: which Quikscript glyphs a font holds depends on the font and on the alphabet it is built from.
 // - `ccmp` is written when the font has a top combining mark (`is_mark` with a `y_offset` that is not negative) and a dotted letter with its dotless form (`LATIN_DOTTED`). It substitutes the dotless form before a top mark.
-// - `mark` is written when the font has a combining mark and a base glyph with an anchor. A mark's anchor is at x = 0, since its ink is centered on the origin, and at the bottom of its bitmap for a top mark or the top of it for a bottom mark. A base's anchor is at half its advance (its `advance_width`, or its bitmap's width and two pixels), moved by `top_mark_x` or `bottom_mark_x` pixels, at `top_mark_y` or `bottom_mark_y` pixels. A mark with adjustments (`base_x_adjust` and `base_y_adjust`, each overridden base by base by `mark_base_x_adjust` and `mark_base_y_adjust`) has a class and a lookup of its own, in which each base's anchor is moved by the mark's adjustment for it, truncated toward zero to a whole unit; the others share `@mark_top` and `@mark_bottom`. A composite with one accent needs no anchor of its own: a mark sits over or under its base where a composite of the base and that mark alone would draw it (by `base_x_adjust` and `base_y_adjust`, so on whole pixels), or, on a side where the composite has an accent, a blank row past that accent. A mark for which that comes to another anchor than for the marks it would share a class with has a class of its own too.
+// - `mark` is written when the font has a combining mark and a base glyph with an anchor. A mark's anchor is at x = 0, since its ink is centered on the origin (with an odd pixel to the left of it), and at the bottom of its bitmap for a top mark or the top of it for a bottom mark. A base's anchor centers the mark's ink in its advance (its `advance_width`, or its bitmap's width and two pixels), with an odd pixel to the right, so that every mark keeps to the pixel grid, moved by `top_mark_x` or `bottom_mark_x` pixels, at `top_mark_y` or `bottom_mark_y` pixels. A mark with adjustments (`base_x_adjust` and `base_y_adjust`, each overridden base by base by `mark_base_x_adjust` and `mark_base_y_adjust`) has a class and a lookup of its own, in which each base's anchor is moved by the mark's adjustment for it; the others share `@mark_top` and `@mark_bottom`, but a mark whose width is odd where the first one's is even, or the other way around, has a class of its own. A composite with one accent needs no anchor of its own: a mark sits over or under its base where a composite of the base and that mark alone would draw it (by `base_x_adjust` and `base_y_adjust`, so on whole pixels), or, on a side where the composite has an accent, a blank row past that accent. A mark for which that comes to another anchor than for the marks it would share a class with has a class of its own too.
 // - `mkmk` is written when a top mark has a `top_mark_y`, so that a second top mark sits on it and not on the letter under it. The second is placed over the first as a composite of the two would draw it, `base_x_adjust` naming the first, with its foot at that `top_mark_y`.
 namespace ams_build
 
@@ -57,51 +57,72 @@ fn latin_ending(glyphs: Map<str, GlyphDef>, group: str) -> Vec<str> {
     found
 }
 
-/// The glyphs one of the names reaches.
-fn latin_expand(glyphs: Map<str, GlyphDef>, prefixes: [str]) -> Vec<str> {
-    let found: Vec<str> = []
-    for glyph in glyphs.keys_view() {
-        if latin_matches_any(glyph, prefixes) { found.push(glyph.clone()) }
-    }
-    found
+/// A glyph with what the kern rules take it by: its own name and those of the glyphs it kerns as, and the rules that their records name in `kerning`.
+struct LatinKerned {
+    glyph: str,
+    names: Vec<str>,
+    tags: Vec<str>,
 }
 
-/// The glyphs without those an exception's names reach.
-fn latin_except(move glyphs: Vec<str>, excepted: Option<Vec<str>>) -> Vec<str> {
-    let .Some(prefixes) = excepted else { return glyphs }
-    let kept: Vec<str> = []
-    for glyph in glyphs {
-        if !latin_matches_any(glyph, prefixes) { kept.push(glyph.clone()) }
-    }
-    kept
-}
-
-fn latin_left(tag: str, rule: KernRule, glyphs: Map<str, GlyphDef>) -> Vec<str> {
-    if rule.left_family is .Some(families) { return latin_expand(glyphs, families) }
-    if rule.left_stance is .Some(stances) { return latin_expand(glyphs, stances) }
-    if rule.left is .Some(names) { return names.clone() }
-    let free: Vec<str> = []
-    let names = glyphs.keys_view()
+/// Every glyph but the combining marks, with the glyphs it kerns as: the one its `kerns_as` names, or else a composite's base, and the ones that glyph kerns as in turn. A glyph whose `kerns_as` is its own name kerns as itself alone.
+fn latin_kerned(glyphs: Map<str, GlyphDef>) -> Vec<LatinKerned> fails { BuildError } {
+    let out: Vec<LatinKerned> = Vec.with_capacity(glyphs.len())
+    let keys = glyphs.keys_view()
     let records = glyphs.values_view()
-    for i in 0..names.len() {
-        if !latin_carries(records[i], tag) { free.push(names[i].clone()) }
+    for i in 0..keys.len() {
+        if records[i].is_mark { continue }
+        let names: Vec<str> = [keys[i].clone()]
+        let tags = records[i].kerning.clone()
+        let at = i
+        while true {
+            let named = records[at].kerns_as.clone()
+            let given = named.is_some()
+            if !given && records[at].rows().is_empty() { named = records[at].base.clone() }
+            let .Some(next) = named else { break }
+            // A base the font lacks is for the drawing of the composite to refuse.
+            if next == keys[at] || (!given && !glyphs.contains(next)) { break }
+            let .Some(place) = glyphs.index_of_str_opt(next) else { fail build_failure("the glyph ${keys[at]} kerns as $next, and the font has no glyph of that name") }
+            if names.contains(next) { fail build_failure("the glyph ${keys[at]} kerns as $next, which kerns as ${keys[at]} in turn") }
+            for tag in records[place].kerning { tags.push(tag.clone()) }
+            names.push(next)
+            at = place
+        }
+        out.push(LatinKerned { glyph: keys[i].clone(), names, tags })
     }
-    free
+    out
 }
 
-fn latin_carries(record: GlyphDef, tag: str) -> bool {
-    for name in record.kerning {
-        if name == tag { return true }
-    }
+/// Whether one of the names reaches a glyph or one that it kerns as.
+fn LatinKerned.reached(kerned: LatinKerned, prefixes: [str]) -> bool {
+    for name in kerned.names { if latin_matches_any(name, prefixes) { return true } }
     false
 }
 
-fn latin_right(tag: str, rule: KernRule, glyphs: Map<str, GlyphDef>) -> Vec<str> fails { BuildError } {
-    if rule.right_group is .Some(group) { return latin_ending(glyphs, group) }
-    if rule.right_family is .Some(families) { return latin_except(latin_expand(glyphs, families), rule.except_right) }
-    if rule.right_stance is .Some(stances) { return latin_except(latin_expand(glyphs, stances), rule.except_right) }
-    if rule.right is .Some(names) { return latin_except(names.clone(), rule.except_right) }
-    fail build_failure("the Latin kern rule $tag names no right side: it holds none of `right_group`, `right_family`, `right_stance` and `right`")
+/// Whether a list holds a glyph or one that it kerns as.
+fn LatinKerned.listed(kerned: LatinKerned, names: [str]) -> bool {
+    for name in names { if kerned.names.contains(name) { return true } }
+    false
+}
+
+fn latin_takes_left(tag: str, rule: KernRule, kerned: LatinKerned) -> bool {
+    if rule.except_left is .Some(names) { if kerned.reached(names) { return false } }
+    if rule.left_family is .Some(families) { return kerned.reached(families) }
+    if rule.left_stance is .Some(stances) { return kerned.reached(stances) }
+    if rule.left is .Some(names) { return kerned.listed(names) }
+    !kerned.tags.contains(tag)
+}
+
+fn latin_takes_right(rule: KernRule, kerned: LatinKerned) -> bool {
+    if rule.right_group is .Some(group) {
+        let suffix = ".$group"
+        for name in kerned.names { if name.ends_with(suffix) { return true } }
+        return false
+    }
+    if rule.except_right is .Some(names) { if kerned.reached(names) { return false } }
+    if rule.right_family is .Some(families) { return kerned.reached(families) }
+    if rule.right_stance is .Some(stances) { return kerned.reached(stances) }
+    if rule.right is .Some(names) { return kerned.listed(names) }
+    false
 }
 
 /// The `kern` feature.
@@ -109,19 +130,24 @@ pub fn latin_kern_fea(kerning: Map<str, KernRule>, glyphs: Map<str, GlyphDef>, p
     let lookups: Vec<FeaStatement> = []
     let tags = kerning.keys_view()
     let rules = kerning.values_view()
+    let kerned = latin_kerned(glyphs)?
     for i in 0..tags.len() {
         let tag = tags[i].clone()
         latin_check_rule(tag, rules[i], glyphs)?
-        let left = latin_except(latin_left(tag, rules[i], glyphs), rules[i].except_left)
-        if left.is_empty() { continue }
-        let right = latin_right(tag, rules[i], glyphs)?
-        if right.is_empty() { continue }
+        if rules[i].right_group.is_none() && rules[i].right_family.is_none() && rules[i].right_stance.is_none() && rules[i].right.is_none() { fail build_failure("the Latin kern rule $tag names no right side: it holds none of `right_group`, `right_family`, `right_stance` and `right`") }
+        let left: Vec<str> = []
+        let right: Vec<str> = []
+        for glyph in kerned {
+            if latin_takes_left(tag, rules[i], glyph) { left.push(glyph.glyph.clone()) }
+            if latin_takes_right(rules[i], glyph) { right.push(glyph.glyph.clone()) }
+        }
+        if left.is_empty() || right.is_empty() { continue }
         left.sort()
         right.sort()
         let pixels = rules[i].value
         let value: i64 = if pixel == 0 { 0 } else if pixels > 0x7FFF || pixels < -0x8000 { 0x8000 } else { pixels * pixel }
         if value > 0x7FFF || value < -0x8000 { fail build_failure("the Latin kern rule $tag kerns by $pixels pixels of $pixel units, past the 16-bit field a kern value goes in") }
-        lookups.push(fea_lookup("kern_$tag", [.Position { glyphs: [.Glyphs(left), .Glyphs(right)], value: [0, 0, value, 0] }]))
+        lookups.push(fea_lookup_past_marks("kern_$tag", [.Position { glyphs: [.Glyphs(left), .Glyphs(right)], value: [0, 0, value, 0] }]))
     }
     .Feature { tag: "kern", statements: lookups }
 }
@@ -164,12 +190,27 @@ struct LatinAnchor {
 /// Half of a number, rounded down.
 fn latin_half(number: i64) -> i64 { if number >= 0 || number % 2 == 0 { number / 2 } else { number / 2 - 1 } }
 
-/// The advance of a base glyph in font units, in 64 bits that wrap: its `advance_width`, or its bitmap's width and two pixels, or none.
+/// The advance of a base glyph in pixels, in 64 bits that wrap: its `advance_width`, or its bitmap's width and two pixels, or none.
 @overflow(wrap)
-fn latin_advance(record: GlyphDef, pixel: i64) -> Option<i64> {
-    if record.advance_width is .Some(width) { return .Some(width * pixel) }
+fn latin_advance(record: GlyphDef) -> Option<i64> {
+    if record.advance_width is .Some(width) { return .Some(width) }
     if record.rows().is_empty() { return .None }
-    .Some((latin_columns(record) + 2) * pixel)
+    .Some(latin_columns(record) + 2)
+}
+
+/// The anchors of the bases for the marks on one side whose ink is an odd or an even number of pixels wide, in the order of the names. Each is where the origin of a mark goes that is centered in the advance, or that has the odd pixel at its right.
+@overflow(wrap)
+fn latin_bases(records: [GlyphDef], order: [(str, u64)], on_top: bool, odd: bool, pixel: i64) -> Vec<LatinAnchor> {
+    let out: Vec<LatinAnchor> = []
+    for (_, record) in order {
+        if records[record].is_mark { continue }
+        let .Some(advance) = latin_advance(records[record]) else { continue }
+        let .Some(y) = if on_top { records[record].top_mark_y } else { records[record].bottom_mark_y } else { continue }
+        let aside = (if on_top { records[record].top_mark_x } else { records[record].bottom_mark_x }) ?? 0
+        let middle = latin_half(if odd { advance + 1 } else { advance })
+        out.push(LatinAnchor { record, x: (middle + aside) * pixel, y: y * pixel })
+    }
+    out
 }
 
 /// How many pixels wide a record's bitmap is, 0 for none.
@@ -224,8 +265,11 @@ fn latin_seat(glyphs: Map<str, GlyphDef>, record: u64, mark: u64, pixel: i64) ->
         held = wider
     }
     let bearing = if records[record].advance_width is .Some(width) { latin_half((width - held) * pixel) } else { pixel }
-    .Some(LatinAnchor { record, x: bearing + left * pixel + latin_half(latin_columns(records[mark]) * pixel), y: y * pixel })
+    .Some(LatinAnchor { record, x: bearing + (left + latin_reach(records[mark])) * pixel, y: y * pixel })
 }
+
+/// How many pixels a combining mark's ink reaches left of the origin.
+fn latin_reach(mark: GlyphDef) -> i64 { 0 - latin_half(0 - latin_columns(mark)) }
 
 /// How many pixels right of a base's left edge a composite of the base and a mark has the mark's.
 @overflow(wrap)
@@ -265,13 +309,13 @@ fn latin_adjusts(record: GlyphDef) -> bool {
     held
 }
 
-/// A mark's adjustments in pixels by the base they are for: the last one `fine` gives a base, else the last one `whole` gives it.
-fn latin_adjustments(whole: Option<Vec<Adjustment>>, fine: Option<Vec<FineAdjustment>>) -> std.Map<str, f64> {
-    let pixels = std.Map.new<str, f64>()
+/// A mark's adjustments in pixels by the base they are for: the last one `over` gives a base, else the last one `whole` gives it.
+fn latin_adjustments(whole: Option<Vec<Adjustment>>, over: Option<Vec<Adjustment>>) -> std.Map<str, i64> {
+    let pixels = std.Map.new<str, i64>()
     if whole is .Some(list) {
-        for i in 0..list.len() { pixels.insert(list[i].base.clone(), list[i].by.to_f64()) }
+        for i in 0..list.len() { pixels.insert(list[i].base.clone(), list[i].by) }
     }
-    if fine is .Some(list) {
+    if over is .Some(list) {
         for i in 0..list.len() { pixels.insert(list[i].base.clone(), list[i].by) }
     }
     pixels
@@ -282,8 +326,8 @@ fn latin_mark_lookup(class: str, bases: [LatinAnchor], seats: [LatinAnchor], gly
     let rules: Vec<FeaStatement> = []
     let names = glyphs.keys_view()
     let records = glyphs.values_view()
-    let across = std.Map.new<str, f64>()
-    let up = std.Map.new<str, f64>()
+    let across = std.Map.new<str, i64>()
+    let up = std.Map.new<str, i64>()
     if mark is .Some(at) {
         across = latin_adjustments(records[at].base_x_adjust, records[at].mark_base_x_adjust)
         up = latin_adjustments(records[at].base_y_adjust, records[at].mark_base_y_adjust)
@@ -297,8 +341,8 @@ fn latin_mark_lookup(class: str, bases: [LatinAnchor], seats: [LatinAnchor], gly
         let x = base.x
         let y = base.y
         if mark.is_some() {
-            x = latin_moved(x, across.get_cloned(name) ?? 0.0, pixel)
-            y = latin_moved(y, up.get_cloned(name) ?? 0.0, pixel)
+            x += (across.get_cloned(name) ?? 0) * pixel
+            y += (up.get_cloned(name) ?? 0) * pixel
         }
         rules.push(.MarkToBase { glyphs: .Glyph(name), anchors: [((x, y), "@$class")] })
     }
@@ -308,8 +352,6 @@ fn latin_mark_lookup(class: str, bases: [LatinAnchor], seats: [LatinAnchor], gly
 
 /// The mark `name` as a member of a mark class.
 fn latin_class_mark(name: str, mark: LatinAnchor, class: str) -> FeaStatement { .MarkClass { name: "@$class", glyphs: .Glyph(name.clone()), anchor: (mark.x, mark.y) } }
-
-fn latin_moved(at: i64, pixels: f64, pixel: i64) -> i64 { (at.to_f64() + pixels * pixel.to_f64()).trunc().to_i64() }
 
 /// The `mark` feature, its places worked out in 64 bits that wrap; none when the font has no combining mark or no base with an anchor.
 @overflow(wrap)
@@ -322,8 +364,9 @@ pub fn latin_mark_fea(glyphs: Map<str, GlyphDef>, pixel: i64) -> Option<FeaState
     let top_marks: Vec<LatinAnchor> = []
     let bottom_marks: Vec<LatinAnchor> = []
     let adjusted: Vec<LatinAnchor> = []
-    let top_bases: Vec<LatinAnchor> = []
-    let bottom_bases: Vec<LatinAnchor> = []
+    // Whether the marks of the shared classes are an odd number of pixels wide.
+    let top_odd: Option<bool> = .None
+    let bottom_odd: Option<bool> = .None
     let top_seats: Option<Vec<LatinAnchor>> = .None
     let bottom_seats: Option<Vec<LatinAnchor>> = .None
     for (_, record) in order {
@@ -333,24 +376,25 @@ pub fn latin_mark_fea(glyphs: Map<str, GlyphDef>, pixel: i64) -> Option<FeaState
             let anchor = LatinAnchor { record, x: 0, y: (y_offset + rows) * pixel }
             let seats = latin_seats(glyphs, order, record, pixel)
             let shared = if y_offset >= 0 { top_seats.clone() } else { bottom_seats.clone() }
-            if latin_adjusts(records[record]) || (shared is .Some(held) && held != seats) {
+            let odd = latin_columns(records[record]) % 2 != 0
+            let shared_odd = (if y_offset >= 0 { top_odd } else { bottom_odd }) ?? odd
+            if latin_adjusts(records[record]) || odd != shared_odd || (shared is .Some(held) && held != seats) {
                 adjusted.push(anchor)
                 continue
             }
             if y_offset >= 0 {
                 top_seats = .Some(seats)
+                top_odd = .Some(odd)
                 top_marks.push(anchor)
             } else {
                 bottom_seats = .Some(seats)
+                bottom_odd = .Some(odd)
                 bottom_marks.push(anchor)
             }
-            continue
         }
-        let .Some(advance) = latin_advance(records[record], pixel) else { continue }
-        let center = latin_half(advance)
-        if records[record].top_mark_y is .Some(y) { top_bases.push(LatinAnchor { record, x: center + (records[record].top_mark_x ?? 0) * pixel, y: y * pixel }) }
-        if records[record].bottom_mark_y is .Some(y) { bottom_bases.push(LatinAnchor { record, x: center + (records[record].bottom_mark_x ?? 0) * pixel, y: y * pixel }) }
     }
+    let top_bases = latin_bases(records, order, true, top_odd ?? false, pixel)
+    let bottom_bases = latin_bases(records, order, false, bottom_odd ?? false, pixel)
     if top_marks.is_empty() && bottom_marks.is_empty() && adjusted.is_empty() { return .None }
     if top_bases.is_empty() && bottom_bases.is_empty() { return .None }
     let out: Vec<FeaStatement> = []
@@ -362,8 +406,8 @@ pub fn latin_mark_fea(glyphs: Map<str, GlyphDef>, pixel: i64) -> Option<FeaState
     for mark in adjusted {
         let top = (records[mark.record].y_offset ?? 0) >= 0
         let class = "mark_${names[mark.record]}"
-        if top && !top_bases.is_empty() { out.push(latin_mark_lookup(class, top_bases, latin_seats(glyphs, order, mark.record, pixel), glyphs, .Some(mark.record), pixel)) }
-        if !top && !bottom_bases.is_empty() { out.push(latin_mark_lookup(class, bottom_bases, latin_seats(glyphs, order, mark.record, pixel), glyphs, .Some(mark.record), pixel)) }
+        let bases = latin_bases(records, order, top, latin_columns(records[mark.record]) % 2 != 0, pixel)
+        if !bases.is_empty() { out.push(latin_mark_lookup(class, bases, latin_seats(glyphs, order, mark.record, pixel), glyphs, .Some(mark.record), pixel)) }
     }
     .Some(.Feature { tag: "mark", statements: out })
 }
@@ -384,7 +428,7 @@ pub fn latin_mkmk_fea(glyphs: Map<str, GlyphDef>, pixel: i64) -> Option<FeaState
         let anchors: Vec<((i64, i64), str)> = []
         for (upper, mark) in tops {
             // A combining mark's ink is centered on the origin.
-            let x = latin_column(records[under], name, records[mark], true) * pixel - latin_half(latin_columns(records[under]) * pixel) + latin_half(latin_columns(records[mark]) * pixel)
+            let x = (latin_column(records[under], name, records[mark], true) - latin_reach(records[under]) + latin_reach(records[mark])) * pixel
             anchors.push(((x, y * pixel), "@mkmk_$upper"))
         }
         rules.push(.MarkToMark { glyphs: .Glyph(name.clone()), anchors })

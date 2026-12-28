@@ -70,9 +70,10 @@ pub struct SourceRecord {
     pub is_mark: bool = false,
     pub base_x_adjust: Option<Vec<(str, i64)>> = .None,
     pub base_y_adjust: Option<Vec<(str, i64)>> = .None,
-    pub mark_base_x_adjust: Option<Vec<(str, f64)>> = .None,
-    pub mark_base_y_adjust: Option<Vec<(str, f64)>> = .None,
+    pub mark_base_x_adjust: Option<Vec<(str, i64)>> = .None,
+    pub mark_base_y_adjust: Option<Vec<(str, i64)>> = .None,
     pub kerning: Vec<str> = [],
+    pub kerns_as: Option<str> = .None,
 }
 
 /// How many rows a record's bitmap has, 0 for a record with none.
@@ -352,14 +353,6 @@ priv fn node_integer(doc: ams_spec.Composed, id: u32, what: str) -> i64 fails { 
     node.int
 }
 
-/// A number of pixels, whole or not.
-priv fn node_number(doc: ams_spec.Composed, id: u32, what: str) -> f64 fails { BuildError } {
-    let node = doc.node(id)
-    if node.kind == .Int { return node.int.to_f64() }
-    if node.kind != .Float { fail at_node(node, "$what is ${node_kind(node)}, not a number") }
-    node.float
-}
-
 priv fn node_texts(doc: ams_spec.Composed, id: u32, what: str) -> Vec<str> fails { BuildError } {
     let node = doc.node(id)
     if node.kind != .List { fail at_node(node, "$what is ${node_kind(node)}, not a list") }
@@ -374,17 +367,6 @@ priv fn whole_by_base(doc: ams_spec.Composed, id: u32, what: str) -> Vec<(str, i
     for pair in source_pairs(doc, id, what)? {
         let base = doc.text(doc.node(pair.key)).to_owned()
         let pixels = node_integer(doc, pair.value, "$what[${ams_kernel.debug_str(base)}]")?
-        out.push((base, pixels))
-    }
-    out
-}
-
-/// A mapping of the names of base glyphs to numbers of pixels, whole or not.
-priv fn number_by_base(doc: ams_spec.Composed, id: u32, what: str) -> Vec<(str, f64)> fails { BuildError } {
-    let out: Vec<(str, f64)> = []
-    for pair in source_pairs(doc, id, what)? {
-        let base = doc.text(doc.node(pair.key)).to_owned()
-        let pixels = node_number(doc, pair.value, "$what[${ams_kernel.debug_str(base)}]")?
         out.push((base, pixels))
     }
     out
@@ -428,9 +410,10 @@ priv fn source_record(doc: ams_spec.Composed, id: u32, file: u32, name: str) -> 
             out.is_mark = node.int != 0
         } else if key == "base_x_adjust" { out.base_x_adjust = .Some(whole_by_base(doc, pair.value, what)?)
         } else if key == "base_y_adjust" { out.base_y_adjust = .Some(whole_by_base(doc, pair.value, what)?)
-        } else if key == "mark_base_x_adjust" { out.mark_base_x_adjust = .Some(number_by_base(doc, pair.value, what)?)
-        } else if key == "mark_base_y_adjust" { out.mark_base_y_adjust = .Some(number_by_base(doc, pair.value, what)?)
-        } else if key == "kerning" { out.kerning = node_texts(doc, pair.value, what)? }
+        } else if key == "mark_base_x_adjust" { out.mark_base_x_adjust = .Some(whole_by_base(doc, pair.value, what)?)
+        } else if key == "mark_base_y_adjust" { out.mark_base_y_adjust = .Some(whole_by_base(doc, pair.value, what)?)
+        } else if key == "kerning" { out.kerning = node_texts(doc, pair.value, what)?
+        } else if key == "kerns_as" { out.kerns_as = .Some(node_text(doc, pair.value, what)?) }
     }
     out
 }

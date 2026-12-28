@@ -5,7 +5,7 @@
 // - `{"class": name, "glyphs": [glyph, …]}`
 // - `{"mark_class": name, "glyphs": slot, "anchor": anchor}`, which adds marks to a mark class
 // - `{"feature": tag, "statements": […]}`
-// - `{"lookup": name, "statements": […]}`, with `"extension": true` where its subtables take extension offsets
+// - `{"lookup": name, "statements": […]}`, with `"extension": true` where its subtables take extension offsets, and `"skips_marks": true` where its rules pass over the combining marks among the glyphs they match
 // - `{"label": text}`, which names the feature around it, a stylistic set, for the font menus of apps
 // - `{"use": lookup}`, which adds a lookup to the feature around it
 // - `{"sub": [slot, …], "by": slot}`: a single substitution for one slot, a ligature for more
@@ -46,7 +46,7 @@ pub enum FeaStatement {
     Class { name: str, glyphs: Vec<str> },
     MarkClass { name: str, glyphs: FeaSlot, anchor: (i64, i64) },
     Feature { tag: str, statements: Vec<FeaStatement> },
-    Lookup { name: str, extension: bool, statements: Vec<FeaStatement> },
+    Lookup { name: str, extension: bool, skips_marks: bool, statements: Vec<FeaStatement> },
     /// The name of the stylistic set around it.
     Label(str),
     Use(str),
@@ -70,7 +70,10 @@ pub fn fea_slots(names: [str]) -> Vec<FeaSlot> {
     out
 }
 
-pub fn fea_lookup(name: str, move statements: Vec<FeaStatement>) -> FeaStatement { .Lookup { name: name.clone(), extension: false, statements: move statements } }
+pub fn fea_lookup(name: str, move statements: Vec<FeaStatement>) -> FeaStatement { .Lookup { name: name.clone(), extension: false, skips_marks: false, statements: move statements } }
+
+/// A lookup whose rules pass over the combining marks among the glyphs they match.
+pub fn fea_lookup_past_marks(name: str, move statements: Vec<FeaStatement>) -> FeaStatement { .Lookup { name: name.clone(), extension: false, skips_marks: true, statements: move statements } }
 
 /// A feature of one lookup, defined before it, with the label its set has among `labels`, if any.
 pub fn fea_labeled_feature(tag: str, lookup: str, labels: [(str, str)]) -> FeaStatement {
@@ -170,10 +173,14 @@ priv fn pen_statement(mut pen: ams_sweep.JsonPen, statement: FeaStatement) {
             pen.key("statements")
             pen_statements(mut pen, statements)
         },
-        .Lookup { name, extension, statements } => {
+        .Lookup { name, extension, skips_marks, statements } => {
             pen_named(mut pen, "lookup", name)
             if extension {
                 pen.key("extension")
+                pen.bool(true)
+            }
+            if skips_marks {
+                pen.key("skips_marks")
                 pen.bool(true)
             }
             pen.key("statements")
@@ -317,13 +324,20 @@ priv fn fea_form_of(doc: ams_kernel.Json, node: u32, what: str) -> u64 fails { B
         if doc.field(node, FEA_FORMS[at].0).is_none() { continue }
         let fields: Vec<str> = [FEA_FORMS[at].0.clone()]
         for field in FEA_FORMS[at].1 { if field != "" { fields.push(field.clone()) } }
-        for optional in [("lookup", "extension"), ("chain", "by")] {
+        for optional in [("lookup", "extension"), ("lookup", "skips_marks"), ("chain", "by")] {
             if FEA_FORMS[at].0 == optional.0 && doc.field(node, optional.1).is_some() { fields.push(optional.1.clone()) }
         }
         check_fields(doc, node, what, fields)?
         return at
     }
     fail build_failure("$what is no statement: it has none of the fields that tell one")
+}
+
+/// Whether an object holds true under a key, false where it lacks the key.
+priv fn fea_told(doc: ams_kernel.Json, node: u32, what: str, key: str) -> bool fails { BuildError } {
+    let .Some(told) = doc.field(node, key) else { return false }
+    if doc.kind(told) != .True && doc.kind(told) != .False { fail build_failure("$what.$key is ${ams_sweep.shape_of(doc, told)}, not a boolean") }
+    doc.kind(told) == .True
 }
 
 priv fn fea_statement_of(doc: ams_kernel.Json, node: u32, what: str) -> FeaStatement fails { BuildError } {
@@ -339,12 +353,9 @@ priv fn fea_statement_of(doc: ams_kernel.Json, node: u32, what: str) -> FeaState
         },
         "feature" => .Feature { tag: request_text(doc, first, own)?, statements: fea_statements_of(doc, request_field(doc, node, "statements"), "$what.statements")? },
         "lookup" => {
-            let extension = false
-            if doc.field(node, "extension") is .Some(told) {
-                if doc.kind(told) != .True && doc.kind(told) != .False { fail build_failure("$what.extension is ${ams_sweep.shape_of(doc, told)}, not a boolean") }
-                extension = doc.kind(told) == .True
-            }
-            .Lookup { name: request_text(doc, first, own)?, extension, statements: fea_statements_of(doc, request_field(doc, node, "statements"), "$what.statements")? }
+            let extension = fea_told(doc, node, what, "extension")?
+            let skips_marks = fea_told(doc, node, what, "skips_marks")?
+            .Lookup { name: request_text(doc, first, own)?, extension, skips_marks, statements: fea_statements_of(doc, request_field(doc, node, "statements"), "$what.statements")? }
         },
         "label" => .Label(request_text(doc, first, own)?),
         "use" => .Use(request_text(doc, first, own)?),

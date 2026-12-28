@@ -65,18 +65,18 @@ priv fn FeaCompile.block(mut c: FeaCompile, code: [FeaStatement], within: str, k
                 if tag.is_empty() || tag.len() > 4 { fail build_failure("statement ${at + 1}$within: the feature `$tag` has no tag of one to four letters") }
                 c.open_feature(tag)
                 c.block(statements, " of the feature `$tag`$within", kern_alone)?
-                let closed = c.lookups.close(false)
+                let closed = c.lookups.close(false, false)
                 c.add(closed)
                 c.feature = .None
             },
-            .Lookup { name, extension, statements } => {
+            .Lookup { name, extension, skips_marks, statements } => {
                 if c.in_lookup || c.named.contains(name) { fail build_failure("statement ${at + 1}$within: the lookup `$name` ${if c.in_lookup { "stands in another lookup" } else { "is defined a second time" }}") }
-                let before = c.lookups.close(false)
+                let before = c.lookups.close(false, false)
                 c.add(before)
                 c.in_lookup = true
                 c.block(statements, " of the lookup `$name`$within", kern_alone)?
                 c.in_lookup = false
-                let closed = c.lookups.close(extension)
+                let closed = c.lookups.close(extension, skips_marks)
                 c.add(closed)
                 c.named.insert(name.clone(), closed ?? FEA_EMPTY_ID)
             },

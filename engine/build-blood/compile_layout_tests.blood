@@ -56,6 +56,14 @@ priv fn layout_marks_said(text: str) -> str {
     out
 }
 
+test "a lookup that skips marks has the flag that does, and no other lookup" {
+    let kern = r#"{"lookup":"L","skips_marks":true,"statements":[{"pos":["a","b"],"value":[0,0,-50,0]}]}"#
+    let flagged = layout_hex(LAYOUT_LATIN, "[{\"feature\":\"kern\",\"statements\":[$kern]}]", "GPOS")?
+    let plain = layout_hex(LAYOUT_LATIN, "[{\"feature\":\"kern\",\"statements\":[${kern.replace("\"skips_marks\":true,", "")}]}]", "GPOS")?
+    // The lookup's type and flag, and its one subtable.
+    assert flagged.contains("0002000800010008") && plain == flagged.replace("0002000800010008", "0002000000010008")
+}
+
 test "the longest context of each kind of lookup is the one fontTools computes" {
     let mark = r#"{"feature":"mark","statements":[{"mark_class":"@top","glyphs":"acute","anchor":[0,300]},{"base":"a","anchors":[[100,300,"@top"]]}]}"#
     let liga = r#"{"feature":"liga","statements":[{"sub":["a","b"],"by":"f_i"}]},{"feature":"calt","statements":[{"chain":"sub","before":[],"at":[["a"]],"after":["b","c"],"by":"b"}]}"#
@@ -131,8 +139,8 @@ test "the JSON form of code with every kind of statement reads back as that code
         .Class { name: "@x", glyphs: ["a", "b"] },
         .MarkClass { name: "@top", glyphs: .Glyph("uni0300"), anchor: (0, -500) },
         .MarkClass { name: "@top", glyphs: .Glyphs(["acute"]), anchor: (10, 600) },
-        .Lookup { name: "L", extension: false, statements: [.Substitute { glyphs: [.Glyph("a")], by: .Glyph("b") }, .Subtable, .Substitute { glyphs: [.Class("@x")], by: .Glyphs(["c", "d"]) }] },
-        .Lookup { name: "P", extension: true, statements: [.Position { glyphs: [.Glyph("a")], value: [1, -2, 3, -4] }] },
+        .Lookup { name: "L", extension: false, skips_marks: false, statements: [.Substitute { glyphs: [.Glyph("a")], by: .Glyph("b") }, .Subtable, .Substitute { glyphs: [.Class("@x")], by: .Glyphs(["c", "d"]) }] },
+        .Lookup { name: "P", extension: true, skips_marks: true, statements: [.Position { glyphs: [.Glyph("a")], value: [1, -2, 3, -4] }] },
         .Feature { tag: "liga", statements: [
             .Use("L"),
             .Substitute { glyphs: [.Glyph("f"), .Glyphs(["i", "j"])], by: .Glyph("f_i") },
@@ -172,6 +180,7 @@ test "the JSON form of code is refused where it is no statement of a kind it nam
         (r#"[{"class":"@x","glyphs":["a",null]}]"#, "the test code[0].glyphs[1] is null, not a string"),
         (r#"[{"feature":"ss01","statements":{}}]"#, "the test code[0].statements is an object, not a list"),
         (r#"[{"feature":"ss01","statements":[{"lookup":"L","extension":1,"statements":[]}]}]"#, "the test code[0].statements[0].extension is a number, not a boolean"),
+        (r#"[{"lookup":"L","skips_marks":"yes","statements":[]}]"#, "the test code[0].skips_marks is a string, not a boolean"),
         (r#"[{"sub":[],"by":"b"}]"#, "the test code[0].sub is empty, where a substitution has a glyph to replace"),
         (r#"[{"sub":["a",5],"by":"b"}]"#, "the test code[0].sub[1] is a number, not a string"),
         (r#"[{"sub":["a"],"by":{}}]"#, "the test code[0].by is an object, not a string"),

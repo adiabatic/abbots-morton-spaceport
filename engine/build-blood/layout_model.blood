@@ -253,6 +253,9 @@ pub struct OtFeature {
     pub lookups: OtRun
 }
 
+/// The lookup flag's bit that has a lookup pass over the glyphs GDEF classes as marks.
+pub const OT_IGNORE_MARKS: u16 = 0x0008
+
 /// The lookup flag's bit that says a mark filtering set follows.
 pub const OT_USE_MARK_FILTERING_SET: u16 = 0x0010
 

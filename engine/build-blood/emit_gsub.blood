@@ -824,7 +824,7 @@ pub fn emit_gsub(index: ams_kernel.Index, pool: ams_kernel.Interner, mut labels:
     for set in sets { code.push(fea_lookup("qs_${set.0}_marker", fea_pairs(marker_lookups.sets[set.1].pairs))) }
     code.push(fea_lookup("qs_zwnj", [fea_chain_sub([.Glyph(FEA_ZWNJ.clone())], [.Glyphs(inputs.clone())], [], .Some(.Glyphs(outputs.clone())))]))
     for number in 0..outcomes.pairs.len() { code.push(fea_lookup(outcome_lookup_name(number), fea_pairs(outcomes.pairs[number]))) }
-    code.push(.Lookup { name: "qs_settle", extension: true, statements: settled })
+    code.push(.Lookup { name: "qs_settle", extension: true, skips_marks: false, statements: settled })
 
     stages.push("qs_zwnj")
     stages.push("qs_settle")

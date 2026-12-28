@@ -447,7 +447,7 @@ def test_resolved_kern_records_write_the_font_their_statements_do(recompile):
         {"lookup": "qs_kern_value_m50", "statements": [{"pos": [["qsPea"]], "value": [0, 0, -50, 0]}]},
         {"class": lead, "glyphs": ["qsPea"]},
         {"class": follow, "glyphs": ["qsTea"]},
-        {"feature": "kern", "statements": [{"lookup": "qs_kern", "statements": rules}]},
+        {"feature": "kern", "statements": [{"lookup": "qs_kern", "skips_marks": True, "statements": rules}]},
     ]
     text.write_text(json.dumps(code))
     records = {

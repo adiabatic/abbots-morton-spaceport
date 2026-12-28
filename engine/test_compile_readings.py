@@ -57,6 +57,29 @@ def _marks(font: TTFont) -> set[str]:
     return {name for name, kind in font["GDEF"].table.GlyphClassDef.classDefs.items() if kind == 3}
 
 
+# Where Mono parts from Departure Mono above a letter: the letters whose ring is a pixel higher, the combining rings, which are too, and how much higher than in Departure Mono a mark is held above each letter that Departure Mono holds it too low on.
+RINGED = ("Aring", "Aringacute")
+RINGS = ("uni030A", "uni030A.case")
+RAISED = {"Aring": 50, "Aringacute": 50, "iotadieresistonos": 100, "upsilondieresistonos": 100}
+
+
+def _pixels(contours: list[list[list[int]]]) -> set[tuple[int, int]]:
+    """The pixels that a glyph of level and upright lines fills, each by its left edge and its bottom."""
+    uprights = [
+        (x, min(y, to), max(y, to), 1 if to > y else -1)
+        for contour in contours
+        for (x, y), (_, to) in zip(contour, contour[1:] + contour[:1], strict=True)
+        if y != to
+    ]
+    least_x, most_x, least_y, most_y = _bounds(contours)
+    return {
+        (x, y)
+        for x in range(least_x, most_x, 50)
+        for y in range(least_y, most_y, 50)
+        if sum(way for at, low, high, way in uprights if at > x and low <= y < high)
+    }
+
+
 def _bounds(contours: list[list[list[int]]]) -> list[int]:
     """The least and greatest x, then the least and greatest y, or nothing for a blank glyph."""
     return [
@@ -68,7 +91,7 @@ def _bounds(contours: list[list[list[int]]]) -> list[int]:
 
 
 def test_mono_draws_departure_mono_s_glyphs(mono):
-    """Regular draws each as Departure Mono does, but for the combining marks, which take no room and are drawn a cell to the left, and the soft hyphen, which Mono leaves out. Bold has the same metrics and draws each half a pixel wider."""
+    """Regular draws each as Departure Mono does, but for the combining marks, which take no room and are drawn a cell to the left, the ring of Å and Ǻ, which is a pixel higher, and the soft hyphen, which Mono leaves out. Bold has the same metrics and draws each half a pixel wider."""
     with (
         TTFont(readings.DEPARTURE) as departure,
         TTFont(mono["Regular"]) as regular,
@@ -87,8 +110,13 @@ def test_mono_draws_departure_mono_s_glyphs(mono):
                 theirs = {**theirs, "advance": 0, "width": 0, "lsb": theirs["lsb"] - 350}
                 contours = [[[x - 350, y] for x, y in contour] for contour in contours]
             assert theirs == plain == wide, name
-            assert _drawn(drawn) == _drawn(contours), name
             bounds = _bounds(contours)
+            if name in RINGED:
+                # The ring stands on the A, which is 400 tall.
+                assert _pixels(drawn) == {(x, y + 50 * (y >= 400)) for x, y in _pixels(contours)}, name
+                bounds[3] += 50
+            else:
+                assert _drawn(drawn) == _drawn(contours), name
             if bounds:
                 bounds[1] += 25
             assert _bounds(widened) == bounds, name
@@ -127,7 +155,7 @@ def _anchors(font: TTFont, index: int) -> tuple[dict[str, Any], dict[str, Any]]:
 
 @pytest.mark.parametrize("style", readings.STYLES)
 def test_mono_s_layout_is_departure_mono_s(mono, style):
-    """But for the anchors of the glyphs that marks attach to, which the next test reads, for the marks' own anchors, which are a cell to the left as their ink is, and for Cyrillic і and ј, which lose the dot under an accent as i and j do, and for the places of the text cursor inside l· and L·."""
+    """But for the anchors of the glyphs that marks attach to, which the next test reads, for the marks' own anchors, which are a cell to the left as their ink is and, for a ring, a pixel lower, and for Cyrillic і and ј, which lose the dot under an accent as i and j do, and for the places of the text cursor inside l· and L·."""
     with TTFont(readings.DEPARTURE) as departure, TTFont(mono[style]) as font:
         theirs, ours = readings.layout(departure), readings.layout(font)
         assert list(theirs) == list(readings.LAYOUT)
@@ -166,7 +194,9 @@ def test_mono_s_layout_is_departure_mono_s(mono, style):
         assert kinds == [[4, 4, 4, 6, 6, 6]] * 2
         for index, kind in enumerate(kinds[0]):
             (marks, bases), (held_marks, held) = (_anchors(one, index) for one in (departure, font))
-            assert held_marks == {name: (part, x - 350, y) for name, (part, x, y) in marks.items()}, index
+            assert held_marks == {
+                name: (part, x - 350, y - 50 * (name in RINGS)) for name, (part, x, y) in marks.items()
+            }, index
             assert kind == 4 or held == {
                 name: [(x - 350, y) for x, y in on] for name, on in bases.items()
             }, index
@@ -174,7 +204,7 @@ def test_mono_s_layout_is_departure_mono_s(mono, style):
 
 @pytest.mark.parametrize("style", readings.STYLES)
 def test_marks_attach_to_every_glyph_of_departure_mono_s_with_ink(mono, style):
-    """Each has an anchor for the marks above it and one for the marks below it: Departure Mono's where that has one, and otherwise the middle of the cell at the top of its ink, or at the bottom of its ink or the baseline, whichever is lower."""
+    """Each has an anchor for the marks above it and one for the marks below it: Departure Mono's where that has one, higher for the letters of `RAISED`, and otherwise the middle of the cell at the top of its ink, or at the bottom of its ink or the baseline, whichever is lower."""
     with TTFont(readings.DEPARTURE) as departure, TTFont(mono[style]) as font:
         theirs, ours = ({}, {})
         for one, held in ((departure, theirs), (font, ours)):
@@ -190,6 +220,9 @@ def test_marks_attach_to_every_glyph_of_departure_mono_s_with_ink(mono, style):
                 continue
             inks = [(175, bounds[3]), (175, min(0, bounds[2]))]
             expected[name] = [anchor or ink for anchor, ink in zip(theirs.get(name, inks), inks, strict=True)]
+            if name in RAISED:
+                (x, y), below = expected[name]
+                expected[name] = [(x, y + RAISED[name]), below]
     assert len(expected) > 1000 and ours == expected
 
 
