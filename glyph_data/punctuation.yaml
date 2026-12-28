@@ -1001,11 +1001,25 @@ glyphs:
     base_x_adjust:
       A: 1
       C: 1
+      E: 1
+      I: 1
+      J: 1
+      K: 1
       N: 1
       O: 1
+      R: 1
+      S: 1
       c: 1
+      e: 1
+      g: 1
+      k: 1
       n: 1
       o: 1
+      s: 1
+      u: 1
+      w: 1
+      y: 1
+      z: 1
     mark_base_x_adjust:  # overrides for combining mark only
       igrave: 1
       uni013C: 1
@@ -1048,6 +1062,7 @@ glyphs:
     top_mark_y: 9
     bitmap: *MACRON
     mark_base_x_adjust:  # overrides for combining mark only
+      igrave: 1
       Eth: 1
       Germandbls: 1
 
@@ -1058,6 +1073,7 @@ glyphs:
     top_mark_y: 9
     bitmap: *DOTACCENT
     mark_base_x_adjust:  # overrides for combining mark only
+      igrave: 1
       Eth: 1
       Germandbls: 1
 
@@ -1068,6 +1084,7 @@ glyphs:
     top_mark_y: 9
     bitmap: *DIERESIS
     mark_base_x_adjust:  # overrides for combining mark only
+      igrave: 1
       Eth: 1
       Germandbls: 1
 
