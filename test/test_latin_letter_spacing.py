@@ -1,6 +1,6 @@
 """How far apart Latin letters stand in Senior and Junior: a pixel in Regular, two in Bold.
 
-The letters are the ones the fonts map, so a letter that is added to a font and to no kern rule of glyph_data/opentype-features.yaml fails here. Kerning is all that differs between the weights, whose advances are the same.
+The letters are the ones the fonts map that are neither Quikscript nor Shavian, µ, π, Ω, ℓ, ª and º among them, so a letter that is added to a font and to no kern rule of glyph_data/opentype-features.yaml fails here. Kerning is all that differs between the weights, whose advances are the same.
 """
 
 import unicodedata
@@ -22,16 +22,18 @@ CLEAR_OF_J = "gq"
 # The letters whose ogonek or cedilla the tail of a j would touch if it came a pixel closer.
 UNDERHUNG = "\u0104\u0105\u0118\u0119\u012f\u013c"
 # The letters whose left edge is as high as an accent on a dotless j, which some accent would touch if they came a pixel closer.
-TALL = "BDEFGHIJKLMNPRSTUVWXYZbhijklt\u00d0\u00de\u00df\u00fe"
+TALL = "BDEFGHIJKLMNPRSTUVWXYZbhijklt\u00d0\u00de\u00df\u00fe\u00aa\u00ba"
 # The plain letters, each with an accent that is wider than it, that touch a neighbor in Regular where they would not as far apart as Bold's: the font has no glyph for the two together, and kerning passes over the accent. The accent of an i sits on an ı, which Turkish has as a letter.
 WIDE_ACCENTS = {"C\u030b", "S\u030b", "c\u030b", "s\u030b", "r\u030b"}
-WIDE_ACCENTS |= {letter + mark for letter in "it" for mark in "\u0303\u030b"} | {"i\u030a"}
+WIDE_ACCENTS |= {"t\u0303", "t\u030b", "i\u030a", "i\u030b"}
 WIDE_ACCENTS |= {letter + mark for letter in "jl" for mark in "\u0302\u0303\u0304\u0308\u030a\u030b"} | {
     "j\u0301"
 }
 WIDE_ACCENTS |= {"K\u030b", "k\u030b", "l\u0300"} | {"L" + mark for mark in "\u0303\u0304\u0308\u030a\u030b"}
+# The letters that are written without accents: ª, º and ℓ.
+UNACCENTED = "\u00aa\u00ba\u2113"
 # The letters that Bold's f leans over.
-SHORT = "acegimnopqrsuvwxyz\u00e6\u00f8"
+SHORT = "acegimnopqrsuvwxyz\u00b5\u00e6\u00f8"
 
 
 def plain(letter: str) -> str:
@@ -67,7 +69,7 @@ class Font:
         self.letters = [
             one
             for one in characters
-            if unicodedata.category(one)[0] == "L" and unicodedata.name(one).startswith("LATIN ")
+            if unicodedata.category(one)[0] == "L" and not unicodedata.name(one).startswith("SHAVIAN ")
         ]
         # The characters with a place of their own beside a letter: no mark, and nothing invisible that a shaper passes over.
         self.others = [
@@ -176,12 +178,13 @@ def family(request: pytest.FixtureRequest) -> dict[str, Font]:
     return {weight: Font(request.param, weight) for weight in ("Regular", "Bold")}
 
 
-def test_the_letters_are_those_of_latin_text(family):
+def test_the_letters_are_all_but_quikscript_and_shavian(family):
     letters = family["Regular"].letters
     assert letters == family["Bold"].letters and len(letters) > 150
-    assert set("AZaz\u00c6\u00df\u00f0\u00fe\u0131\u0237\u1e9e") <= set(letters)
-    assert not set("\u00aa\u00ba\u00b5\u2113\u03c0\u03a9") & set(letters)
-    assert set("\u00aa\u00ba\u00b5 1.-$\u00a0\ue650") <= set(family["Regular"].others)
+    assert set(
+        "AZaz\u00c6\u00df\u00f0\u00fe\u0129\u0131\u0237\u1e9e\u00aa\u00ba\u00b5\u03c0\u2113\u2126"
+    ) <= set(letters)
+    assert set(" 1.-$\u00a0\ue650\U00010450") <= set(family["Regular"].others)
 
 
 def test_regular_kerns_every_pair_of_letters_a_pixel_closer(family):
@@ -222,16 +225,15 @@ def test_the_weights_differ_in_kerning_alone(family):
 
 
 def test_a_letter_keeps_its_distance_from_all_that_is_no_letter(family):
-    """From a space, a digit, a mark, a symbol and a Quikscript letter, in both orders and both weights, but for an f before a µ, which Bold's f leans over."""
+    """From a space, a digit, a mark, a symbol and a Quikscript letter, in both orders and both weights."""
     regular, bold = family["Regular"], family["Bold"]
     assert regular.others == bold.others and len(regular.others) > 150
     astray = []
     for letter in regular.letters:
         light, heavy = regular.beside(letter, regular.others), bold.beside(letter, bold.others)
         for pair, kern in heavy.items():
-            leans = plain(letter) == "f" and pair == letter + "\u00b5"
-            wanted = -1 if leans or (pair[1] == letter and plain(letter) == "j") else 0
-            if kern != wanted or light[pair] != (0 if leans else wanted):
+            wanted = -1 if pair[1] == letter and plain(letter) == "j" else 0
+            if not kern == light[pair] == wanted:
                 astray.append(pair)
     assert not astray, f"{len(astray)} pairs: {astray[:40]}"
 
@@ -248,7 +250,9 @@ def test_regular_letters_stand_a_pixel_apart(family):
     wide = {pair for pair in gaps if pair[0] == "\u00ee" or pair[0] == "\u0237" and plain(pair[1]) in TALL}
     astray = [pair for pair, held in gaps.items() if held != (2 if pair in wide else 1)]
     assert not astray, f"{len(astray)} pairs: {astray[:40]}"
-    assert len(gaps) > 20000 and all(gaps[pair] == 1 for pair in ("fi", "fl", "ff", "AV", "rn"))
+    assert len(gaps) > 20000 and all(
+        gaps[pair] == 1 for pair in ("fi", "fl", "ff", "AV", "rn", "f\u00b5", "\u00b5m", "d\u0129", "\u0129t")
+    )
 
 
 def test_no_two_regular_letters_touch(family):
@@ -263,14 +267,14 @@ def test_no_two_regular_letters_touch(family):
 
 
 def test_an_accent_typed_over_a_letter_touches_no_neighbor_that_bold_s_spacing_clears(family):
-    """Every plain letter with one accent above, beside every letter, but for `WIDE_ACCENTS`. Regular's ink is compared at both weights' kerning. No accent of a j is on the list for a letter without an accent after it."""
+    """Every plain letter that takes accents with one above, beside every letter, but for `WIDE_ACCENTS`. Regular's ink is compared at both weights' kerning. No accent of a j is on the list for a letter without an accent after it."""
     font, looser = family["Regular"], family["Bold"]
     letter_of = {name: chr(code) for code, name in font.cmap.items()}
     accents = [chr(code) for code in font.cmap if 0x300 <= code < 0x323]
     assert len(accents) > 8
     touching: set[tuple[str, str]] = set()
     for letter in font.letters:
-        for accent in accents if plain(letter) == letter else []:
+        for accent in accents if plain(letter) == letter and letter not in UNACCENTED else []:
             typed = letter + accent
             (ink,), held = font.text_rows(typed), letter_of[font.shape(typed)[0][0]]
             for other in font.letters:
@@ -293,6 +297,8 @@ def test_a_letter_typed_with_marks_is_spaced_as_its_plain_letter(family):
         ("a\u0304\u0301n", -1, 0),
         ("f\u0301i", -1, -1),
         ("i\u0301n", -1, 0),
+        ("di\u0303", -1, 0),
+        ("i\u0303t", -1, 0),
         ("\u012f\u0301n", -1, 0),
         ("\u012f\u0301j", -1, -1),
         ("\u0105\u0301j", -1, -1),
@@ -316,6 +322,8 @@ def test_a_letter_typed_with_marks_is_spaced_as_its_plain_letter(family):
         "x\u0304\u0301n",
         "\u0135i",
         "\u0135o",
+        "di\u0303",
+        "i\u0303t",
     ):
         first, second = family["Regular"].text_rows(text)
         assert clearance(first, second, 0) >= 1, text

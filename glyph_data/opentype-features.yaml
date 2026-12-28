@@ -5,7 +5,7 @@ kerning:
   leave-space-for-j:
     right: [j]
     value: -1
-  # Regular's letters stand a pixel apart. The letters are those of Latin text, so no ª º µ ℓ π Ω.
+  # Regular's letters stand a pixel apart: every letter that is neither Quikscript nor Shavian, µ, π and Ω among them.
   letters-a-pixel-apart:
     weights: [regular]
     left: &latin_letters
@@ -14,6 +14,7 @@ kerning:
         a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t, u, v, w, x, y, z,
         AE, Eth, Germandbls, Oslash, Thorn,
         ae, eth, germandbls, oslash, thorn,
+        ordfeminine, ordmasculine, mu, uni2113, pi, Ohm,
       ]
     right: *latin_letters
     value: -1
@@ -23,7 +24,7 @@ kerning:
     left_family: [Aogonek, Eogonek, aogonek, eogonek, iogonek, uni013C]
     right: [j]
     value: 1
-  # A wide accent on a j, as on ĵ, would touch a letter whose left edge is as high as the accent is. The rule moves a bare ȷ too, but nothing moves a j without an accent above it. An ĩ would need the same, but it is an ı to the font until its accent is attached, and Turkish ı is to stay a pixel from its neighbors.
+  # A wide accent on a j, as on ĵ, would touch a letter whose left edge is as high as the accent is. The rule moves a bare ȷ too, but nothing moves a j without an accent above it.
   accented-j-clear-of-tall-letters:
     weights: [regular]
     left: [dotlessj]
@@ -33,6 +34,7 @@ kerning:
         b, h, i, j, k, l, t,
         Eth, Thorn,
         germandbls, thorn,
+        ordfeminine, ordmasculine,
       ]
     value: 1
   f-before-short:

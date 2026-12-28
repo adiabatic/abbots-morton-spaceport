@@ -11,7 +11,7 @@ Much of what goes in a FONTLOG file — other than the changelog — is in the R
 - In Mono, the ring of Å and Ǻ stands clear of the A, as it does in Senior and Junior.
 - Senior and Junior have an Indian rupee sign (₹), drawn as Mono’s is.
 - No font shows a missing-character box for the invisible line and paragraph separators (U+2028 and U+2029), in apps that draw with one font alone.
-- Senior and Junior have 61 more accented letters, most of them for Central and Eastern European languages, such as Ą ą Ć ć Ę ę Ń ń Ś ś Ź ź Ż ż for Polish (which still lacks Ł ł), Ā ā Ē ē Ī ī Ū ū Ģ ģ Ķ ķ Ļ ļ Ņ ņ for Latvian, and Ů ů for Czech. The rest include Ŵ ŵ Ŷ ŷ for Welsh.
+- Senior and Junior have 62 more accented letters, most of them for Central and Eastern European languages, such as Ą ą Ć ć Ę ę Ń ń Ś ś Ź ź Ż ż for Polish (which still lacks Ł ł), Ā ā Ē ē Ī ī Ū ū Ģ ģ Ķ ķ Ļ ļ Ņ ņ for Latvian, and Ů ů for Czech. The rest include Ŵ ŵ Ŷ ŷ for Welsh.
 - In Mono, combining accents sit over or under the letter before them, such as in stressed Russian “а́” and Yoruba “ẹ́”. On a Quikscript letter they sit at the height that suits a Short one, so they can run into a Tall or Deep letter.
 - In Mono, Cyrillic і and ј lose their dot under an accent, as i and j do.
 - Mono has no glyph for the soft hyphen (U+00AD), which only marks where a word may break; apps draw the hyphen there themselves.
@@ -29,7 +29,7 @@ Much of what goes in a FONTLOG file — other than the changelog — is in the R
 - In Senior and Junior, a space is four pixels wide, not seven, in Quikscript and Latin text alike. So is a no-break space.
 - In Senior and Junior, the other spaces are sized to the fonts’ 11-pixel em: an em space is 11 pixels wide and not seven, an en space six and not five, a third of an em four, a quarter of an em three, a sixth of an em two, and a thin space two. A figure space is as wide as a digit, and a punctuation space as wide as a period.
 - Senior and Junior have a narrow no-break space (U+202F), two pixels wide.
-- In Senior and Junior Regular, Latin letters stand one pixel apart, not two. A letter before j or ȷ comes a pixel closer still, with the j’s tail under it, but g and q don’t, nor do Ą, ą, Ę, ę, į and ļ, whose tails it would touch. An f and a short letter after it, as in “fi” and “fe”, stay a pixel apart. A j with an accent above it, as in Esperanto ĵ, stays two pixels from a tall letter after it, as in “ĵi”, so that the accent doesn’t touch it. Other accents wider than their letters can touch a neighbor when the font has no single glyph for the accented letter, as ĩ’s does in “dĩ”. Latin letters are as far as before from spaces, digits, punctuation and Quikscript letters, and Bold’s letters from one another.
+- In Senior and Junior Regular, Latin letters stand one pixel apart, not two. A letter before j or ȷ comes a pixel closer still, with the j’s tail under it, but g and q don’t, nor do Ą, ą, Ę, ę, į and ļ, whose tails it would touch. An f and a short letter after it, as in “fi” and “fe”, stay a pixel apart. A j with an accent above it, as in Esperanto ĵ, stays two pixels from a tall letter after it, as in “ĵi”, so that the accent doesn’t touch it. Some accents that are wider than their letters can touch a neighbor when the font has no single glyph for the accented letter, as in “i̊t”. µ, π, Ω, ℓ, ª and º are spaced as Latin letters are. All of these are as far as before from spaces, digits, punctuation and Quikscript letters, and Bold’s letters from one another.
 
 ### 18.000
 

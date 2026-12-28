@@ -50,7 +50,7 @@
     },
     "namer_rows": 4,
     "gpos_features": 4,
-    "gpos_lookups_flag_checked": 22,
+    "gpos_lookups_flag_checked": 21,
     "cursive_anchors": {
       "y0": 93,
       "y5": 85,
@@ -71,8 +71,8 @@
     "foreign_lookups": {
       "gsub_lookups": 7,
       "ccmp": 4,
-      "gpos_lookups": 16,
-      "kern": 3,
+      "gpos_lookups": 15,
+      "kern": 2,
       "mark": 11,
       "mkmk": 1
     },
@@ -84,7 +84,7 @@
   "divergences": [
     "foreign lookups: GSUB lookup 4 substitutes rune-owned glyphs ['qsPea', 'qsTea'], which only the plan's lookups may",
     "foreign lookups: GSUB lookup 5 substitutes rune-owned glyphs ['qsPea', 'qsTea'], which only the plan's lookups may",
-    "foreign lookups: GPOS lookup 15 rule 0 moves rune-owned glyphs ['qsPea'] before rune-owned glyphs ['qsTea']"
+    "foreign lookups: GPOS lookup 14 rule 0 moves rune-owned glyphs ['qsPea'] before rune-owned glyphs ['qsTea']"
   ],
   "divergence_count": 3
 }

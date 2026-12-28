@@ -160,6 +160,10 @@ glyphs:
     base: g
     top: dotaccent
 
+  itilde.prop:  # ĩ U+0129
+    base: dotlessi
+    top: tilde
+
   imacron.prop:  # ī U+012B
     base: dotlessi
     top: macron
