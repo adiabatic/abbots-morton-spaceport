@@ -263,13 +263,13 @@ pub fn field_lines(tag: str, before: [u8], after: [u8], redrawn: bool) -> Option
 
 /// GDEF as it is compared: each glyph's class and mark attachment class, by glyph, the mark sets, each sorted, and whether it holds attachment points, ligature carets or a version that is not read.
 @derive(Eq)
-priv struct GlyphDefinitions {
-    classes: Vec<Vec<u32>>,
-    sets: Vec<Vec<u32>>,
-    unread: bool,
+pub struct GlyphDefinitions {
+    pub classes: Vec<Vec<u32>>,
+    pub sets: Vec<Vec<u32>>,
+    pub unread: bool,
 }
 
-priv fn read_definitions(table: [u8], g: GlyphRanks, side: u64) -> GlyphDefinitions fails { SweepError } {
+pub fn read_definitions(table: [u8], g: GlyphRanks, side: u64) -> GlyphDefinitions fails { SweepError } {
     let out = GlyphDefinitions { classes: [], sets: [], unread: false }
     for at in [4u64, 10] {
         let offset = raw16(table, at)?
@@ -287,6 +287,9 @@ priv fn read_definitions(table: [u8], g: GlyphRanks, side: u64) -> GlyphDefiniti
     }
     out
 }
+
+/// The definitions of a font with no GDEF table, which puts no glyph in a class.
+pub fn no_definitions(g: GlyphRanks) -> GlyphDefinitions { GlyphDefinitions { classes: [Vec.filled(g.texts.len(), 0), Vec.filled(g.texts.len(), 0)], sets: [], unread: false } }
 
 /// A GDEF glyph class as a line has it.
 priv fn definition_class(class: u32) -> str {

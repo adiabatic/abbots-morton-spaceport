@@ -41,36 +41,75 @@ priv fn test_pairs(mut b: RuleBook, classes: bool, rows: [str]) -> PairTable {
 }
 
 /// A font whose `kern` has one lookup of some subtables.
-priv fn kern_layout(flag: str, digest: str, move pairs: Vec<PairTable>) -> FontLayout {
-    FontLayout { lookups: [FontLookup { flag: flag.clone(), digest: digest.clone(), contextual: .None, rules: [], pairs }], features: [FontFeature { tag: "kern", lookups: [0], label: "" }], scripts: [], unread: [] }
+priv fn kern_layout(flag: u64, digest: str, move pairs: Vec<PairTable>) -> FontLayout {
+    FontLayout { lookups: [FontLookup { flag: LookupFlag { bits: flag, mark_set: 0 }, digest: digest.clone(), contextual: .None, rules: [], pairs }], features: [FontFeature { tag: "kern", lookups: [0], label: "" }], scripts: [], unread: [] }
 }
 
-/// How many pairs the class table `f j` before `a b` and another lookup do not move alike, and what a line says of them.
-priv fn pair_reading(flag: str, tables: [(bool, str)]) -> str {
-    let book = RuleBook.new(test_ranks("a b f j"))
-    let old = kern_layout("flag 0", "old", [test_pairs(mut book, true, ["f j|a b|advance -50"])])
+/// How many pairs the class table `f j` before `a b` and another lookup do not move alike, what a line says of them, and the lines of their flags. `m` and `n` are marks, of attachment classes 1 and 2, `m` alone is in mark set 0, and the letters are bases.
+priv fn pair_reading(flags: [u64; 2], tables: [(bool, str)]) -> str { pairs_reading(flags, "f j|a b|advance -50", tables) }
+
+/// The same against a class table of any row.
+priv fn pairs_reading(flags: [u64; 2], row: str, tables: [(bool, str)]) -> str {
+    let book = RuleBook.new(test_ranks("a b f j m n"))
+    let old = kern_layout(flags[0], "old", [test_pairs(mut book, true, [row.clone()])])
     let pairs: Vec<PairTable> = []
     for (classes, rows) in tables { pairs.push(test_pairs(mut book, classes, rows.split("; "))) }
-    let new = kern_layout(flag, "new", move pairs)
-    let rest = Rest { book: move book, tables: [], names: [], substitutions: [], positions: [move old, move new] }
+    let new = kern_layout(flags[1], "new", move pairs)
+    let old_gdef = GlyphDefinitions { classes: [[1, 1, 1, 1, 3, 3], [0, 0, 0, 0, 1, 2]], sets: [[4]], unread: false }
+    let new_gdef = old_gdef.clone()
+    let rest = Rest { book: move book, tables: [], names: [], substitutions: [], positions: [move old, move new], definitions: [move old_gdef, move new_gdef] }
     let found = rest.pair_changes(true, "kern")
     let (count, said) = rest.unshown_pairs(mut found, ams_kernel.WordMap.new(false))
+    for line in rest.flag_lines(true, "kern", mut found) { said.push("| $line") }
     "$count: ${std.text.join(said, "; ")}"
 }
 
 test "a pair is compared by what moves it and not by what holds it" {
-    assert pair_reading("flag 0", [(true, "f j|a b|advance -50")]) == "0: "
-    assert pair_reading("flag 0", [(false, "f|a b|advance -50; j|a b|advance -50")]) == "0: "
+    assert pair_reading([0, 0], [(true, "f j|a b|advance -50")]) == "0: "
+    assert pair_reading([0, 0], [(false, "f|a b|advance -50; j|a b|advance -50")]) == "0: "
     // A covered first glyph's row ends the lookup, so what stands behind it moves nothing.
-    assert pair_reading("flag 0", [(true, "f j|a b|advance -50"), (true, "f|j|advance -9")]) == "0: "
-    assert pair_reading("flag 0", [(false, "f|a|nothing"), (true, "f j|a b|advance -50")]) == "1: f before a, advance -50 -> no kerning"
-    assert pair_reading("flag 8", [(true, "f j|a b|advance -50")]) == "4: f, j before a, b, advance -50 -> advance -50 (under lookup flag 8)"
+    assert pair_reading([0, 0], [(true, "f j|a b|advance -50"), (true, "f|j|advance -9")]) == "0: "
+    assert pair_reading([0, 0], [(false, "f|a|nothing"), (true, "f j|a b|advance -50")]) == "1: f before a, advance -50 -> no kerning"
+}
+
+test "a changed flag is one line, and a changed pair only where it skips a glyph of the pair" {
+    let pairs = "they adjust 4 pairs of glyphs (f, j before a, b)"
+    let past = "0: | GPOS kern: lookups that skip nothing (flag 0) in the accepted build skip marks (flag 8), so they take two glyphs with a mark between them as if they were side by side: $pairs"
+    assert pair_reading([0, 8], [(true, "f j|a b|advance -50")]) == past
+    assert pair_reading([8, 0], [(true, "f j|a b|advance -50")]) == "0: | GPOS kern: lookups that skip marks (flag 8) in the accepted build skip nothing (flag 0), so a mark between two glyphs keeps them apart: $pairs"
+    assert pair_reading([8, 8], [(true, "f j|a b|advance -50")]) == "0: "
+    // The flag that reads from right to left moves no pair, and is said all the same.
+    assert pair_reading([0, 1], [(true, "f j|a b|advance -50")]) == "0: | GPOS kern: lookups that skip nothing (flag 0) in the accepted build skip nothing (flag 1): $pairs"
+    // A flag that skips the bases undoes every pair of them.
+    assert pair_reading([0, 2], [(true, "f j|a b|advance -50")]) == "4: f, j before a, b, advance -50 -> no kerning"
+    // A pair whose value moved is said beside the flag's line, which counts it.
+    let one = pair_reading([0, 8], [(false, "f|a|advance -9"), (true, "f j|a b|advance -50")])
+    assert one.starts_with("1: f before a, advance -50 -> advance -9; | GPOS kern: ") && one.contains("they adjust 4 pairs of glyphs")
+}
+
+test "a pair of a mark follows the marks that a flag skips" {
+    let same: [(bool, str); 1] = [(true, "f m|n|advance -50")]
+    let gone = "2: f, m before n, advance -50 -> no kerning"
+    assert pairs_reading([0, 8], "f m|n|advance -50", same) == gone
+    // The marks outside a mark set, or outside an attachment class, by the high byte.
+    assert pairs_reading([0, 0x10], "f m|n|advance -50", same) == gone && pairs_reading([0, 0x100], "f m|n|advance -50", same) == gone
+    assert pairs_reading([0, 0x200], "f m|n|advance -50", same).starts_with("1: m before n, advance -50 -> no kerning; | GPOS kern: lookups that skip nothing (flag 0) in the accepted build skip the marks outside attachment class 2 (flag 512): they adjust 1 pair of glyphs (f before n)")
+    // A mark's row of a lookup that skips it is as good as absent.
+    assert pairs_reading([8, 8], "f m|n|advance -50", [(true, "f m|n|advance -9")]) == "0: "
+}
+
+test "a pair that comes under a flag that nothing else says has the flag beside it" {
+    let came = "f before b, no kerning -> advance -9"
+    assert pairs_reading([8, 8], "f|a|advance -50", [(false, "f|a|advance -50"), (false, "f|b|advance -9")]) == "1: $came"
+    let both = pairs_reading([0, 8], "f|a|advance -50", [(false, "f|a|advance -50"), (false, "f|b|advance -9")])
+    assert both.starts_with("1: $came; | GPOS kern: lookups that skip nothing (flag 0)")
+    assert pairs_reading([0, 8], "f|a|advance -50", [(false, "f|b|advance -9")]).contains("$came by lookups that skip marks (flag 8)")
 }
 
 test "a line names the pairs that no unit shows" {
-    let rest = Rest { book: RuleBook.new(test_ranks("a b c j k")), tables: [], names: [], substitutions: [], positions: [] }
+    let rest = Rest { book: RuleBook.new(test_ranks("a b c j k")), tables: [], names: [], substitutions: [], positions: [], definitions: [] }
     for (shown, line) in [("03 04 13 14 23 24", "0: "), ("03 04 14", "3: b before j, no kerning -> advance -50; c before j, k, no kerning -> advance -50")] {
-        let found = PairChanges { changes: [], glyphs: ams_kernel.ListPool.new(), values: ams_kernel.ListPool.new() }
+        let found = PairChanges { changes: [], reflagged: [], flags: [], glyphs: ams_kernel.ListPool.new(), values: ams_kernel.ListPool.new() }
         let word = rest.book.words.intern("advance -50").id
         found.changes.push(PairChange { old: found.values.intern([]), new: found.values.intern([word]), firsts: found.glyphs.intern([0, 1, 2]), seconds: found.glyphs.intern([3, 4]) })
         let pairs: ams_kernel.WordMap<bool> = ams_kernel.WordMap.new(false)
@@ -105,7 +144,7 @@ test "a difference's units show a sample of its texts" {
 priv fn label_shown(name: str) -> str {
     let layouts: Vec<FontLayout> = []
     for label in ["the old name", name.clone()] { layouts.push(FontLayout { lookups: [], features: [FontFeature { tag: "ss11", lookups: [], label: label.clone() }], scripts: [], unread: [] }) }
-    let rest = Rest { book: RuleBook.new(test_ranks("a")), tables: [], names: [], substitutions: move layouts, positions: [] }
+    let rest = Rest { book: RuleBook.new(test_ranks("a")), tables: [], names: [], substitutions: move layouts, positions: [], definitions: [] }
     let shown: str = rest.label("ss11").clone()
     shown
 }
@@ -125,6 +164,25 @@ test "a font's tables are named and found by its directory's first record of a t
     whole.put_u32_be(12 + 16 + 8, 0x7000_0000)
     assert refusal_of(try font_tables(FontFile.open(whole.clone())?)) == "its post table is past its end"
     assert shown_tag(0x4146_7E20) == "AF~ " && shown_tag(0x4107_7FE9) == "A{0x07}{0x7F}{0xE9}"
+}
+
+test "a machine check may approve an added code point, and nothing removed and no variation sequence that came or went" {
+    let letter: [u32; 1] = [0x100]
+    let sequence: [u32; 2] = [0x41, 0xFE00]
+    assert !judged_whatever_it_draws("added", letter) && judged_whatever_it_draws("removed", letter)
+    assert judged_whatever_it_draws("added", sequence) && judged_whatever_it_draws("removed", sequence)
+    assert !judged_whatever_it_draws("changed", letter) && !judged_whatever_it_draws("changed", sequence)
+    provide { std.sys.Host, Harfbuzz } {
+        let few = ink_font(["a 100 0-50"], [])
+        let more = ink_font(["a 100 0-50", "b 100 0-50"], [])
+        for (old, new, unattributed, added) in [(few.clone(), more.clone(), false, Option.Some(0xE002u32)), (more.clone(), few.clone(), true, .None)] {
+            let fonts = open_ink_fonts(old, new)?
+            let book = ReviewBook.over(fonts.names)
+            let units = code_units(mut book, fonts)?
+            assert units.len() == 1 && units[0].unattributed == unattributed && book.added_character(units[0]) == added
+            fonts.close()
+        }
+    }
 }
 
 /// A font of a space, a Hebrew letter and a ZWNJ, of which the last two are what `ss11` alone makes one glyph.

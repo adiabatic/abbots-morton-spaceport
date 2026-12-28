@@ -1,6 +1,6 @@
 // A review unit's fragment: the record of it that a shard of the corpus holds and the review app reads. [`UnitWriter.write`] shapes the unit's text under each of its configurations in both fonts and records both runs, where in the text the change is, whether a machine check approves the unit, and the words of `review_words.blood`.
 //
-// Machine checks: a unit is `ink_identical` where both fonts put the same ink in the same places under every configuration, and `picture_identical` where what they draw is the same picture all the same. Neither approves a unit with no text or an unattributed one.
+// Machine checks: a unit is `ink_identical` where both fonts put the same ink in the same places under every configuration, and `picture_identical` where what they draw is the same picture all the same. Neither approves a unit with no text or an unattributed one, whose change is one the owner judges however it draws: a letter that draws differently with every glyph name alike, a character that is gone, a variation sequence that came or went, or a pair or a context that a rule outside the letters' settling draws differently. Nor does either approve an added character that either font shapes with `.notdef` ([`UnitWriter.adds_missing_glyph`]). The words of an approved unit of an added character say what the accepted build draws it with ([`UnitWriter.same_picture_words`]).
 //
 // Identity: a unit's content key is a SHA-256 of what a reviewer judges, so that a verdict holds for as long as that is the same: its configurations, its text and a digest of the picture each font draws under each of them. A quiet or provenance unit adds its letter, a unit that shows a few of many texts all of them, and a unit with no text its members and their glyphs' facts. The unit's id is the key's first 64 bits.
 //
@@ -305,6 +305,15 @@ priv struct UnitLook {
     positions: Vec<u64>,
 }
 
+/// Whether the unit is of an added character that either font shapes with glyph 0, `.notdef`, under any of its configurations. `runs` holds the runs of each configuration.
+priv fn UnitWriter.adds_missing_glyph(w: UnitWriter, unit: ReviewUnit, runs: [RunPair]) -> bool {
+    let added = false
+    for at in 0..unit.part_count() { added = added || w.book.added_character(w.book.part(unit, at)).is_some() }
+    if !added { return false }
+    for pair in runs { for side in 0..2 { for glyph in w.fonts.run(pair, side) { if glyph.id == 0 { return true } } } }
+    false
+}
+
 /// Shapes a unit's text and finds what its configurations show.
 priv fn UnitWriter.look(mut w: UnitWriter, unit: ReviewUnit, runs: [RunPair]) -> UnitLook needs { Harfbuzz } fails { SweepError } {
     let configs = w.book.names_of(unit.configs)
@@ -334,7 +343,7 @@ priv fn UnitWriter.look(mut w: UnitWriter, unit: ReviewUnit, runs: [RunPair]) ->
     let found: Vec<u64> = []
     for change in shown_substitutions(text.len(), before, after, 0) { found.push(change.glyph.to_u64()) }
     if !found.is_empty() { out.positions = found }
-    if unit.kind != .Provenance && !unit.unattributed {
+    if unit.kind != .Provenance && !unit.unattributed && !w.adds_missing_glyph(unit, runs) {
         out.ink_identical = w.fonts.ink_identical(text, configs, kerning)?
         out.picture_identical = !out.ink_identical && w.fonts.picture_identical(text, configs, kerning)?
     }
@@ -352,6 +361,27 @@ priv fn UnitWriter.look(mut w: UnitWriter, unit: ReviewUnit, runs: [RunPair]) ->
     }
     out.cluster = .Some(cluster_id(move digests)?)
     out
+}
+
+/// Why a character that the new font alone has draws as in the accepted build, for a unit of one that a machine check approves, or None for any other unit. The glyphs named are those of the unit's first configuration.
+priv fn UnitWriter.same_picture_words(w: UnitWriter, unit: ReviewUnit, shown: UnitLook, runs: [RunPair]) -> Option<str> {
+    if !shown.ink_identical && !shown.picture_identical { return .None }
+    for at in 0..unit.part_count() {
+        let .Some(code) = w.book.added_character(w.book.part(unit, at)) else { continue }
+        let out = "the accepted build has no U+${std.text.fmt_hex_u64_upper(code.to_u64(), 4)} and draws "
+        let before = w.fonts.run(runs[0], 0)
+        if before.is_empty() {
+            out.push("nothing for it, as the new font does")
+            return .Some(out)
+        }
+        out.push(if before.len() == 1 { "the same picture with " } else { "the same picture from its parts, " })
+        for place in 0..before.len() {
+            if place > 0 { out.push(" + ") }
+            out.push(w.fonts.name(before[place].name))
+        }
+        return .Some(out)
+    }
+    .None
 }
 
 /// Adds a list of a run's glyph names under a key.
@@ -543,10 +573,16 @@ pub fn UnitWriter.write(mut w: UnitWriter, unit: ReviewUnit, mut doc: JsonDoc) n
     let _ = doc.begin_list()
     if has_text { add_marks(mut doc, text, w.fonts.run(runs[0], 1))? }
     doc.end_list()
+    let summary = w.book.summary(unit)
+    let explain = w.book.explain(w.rows, unit)
+    if w.same_picture_words(unit, shown, runs) is .Some(words) {
+        summary.push("; $words")
+        explain.push("\nmachine-approved: $words")
+    }
     doc.key("summary")
-    let _ = doc.add_text(w.book.summary(unit))
+    let _ = doc.add_text(summary)
     doc.key("explain")
-    let _ = doc.add_text(w.book.explain(w.rows, unit))
+    let _ = doc.add_text(explain)
     doc.key("provenance")
     let _ = doc.add_texts(w.book.provenance(w.rows, unit))
     doc.end_map()

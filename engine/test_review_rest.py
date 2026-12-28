@@ -48,13 +48,18 @@ LATIN = (
 )
 
 
+def _is_mark(name: str) -> bool:
+    return name == MARK or name.startswith("uni03")
+
+
 @dataclasses.dataclass(frozen=True)
 class Font:
-    """What a build of the mini alphabet's font is given beside its letters. `leaves_space_for_j` picks the glyphs of the class that kerns before a `j`, which as in the shipped font is every glyph, and `midword` the ones the namer dot keeps its height after."""
+    """What a build of the mini alphabet's font is given beside its letters. `leaves_space_for_j` picks the glyphs of the class that kerns before a `j`, which as in the shipped font is every glyph but the marks, `skips_marks` is whether the `kern` lookups pass over marks, as the shipped font's do, and `midword` the ones the namer dot keeps its height after."""
 
     glyphs: tuple[GlyphRecord, ...] = LATIN
     against_f: tuple[str, ...] = ("a",)
-    leaves_space_for_j: Callable[[str], bool] = lambda name: True
+    leaves_space_for_j: Callable[[str], bool] = lambda name: not _is_mark(name)
+    skips_marks: bool = True
     by_f: int = -50
     overlay_kern: int = -50
     letters_kern: int = -50
@@ -70,7 +75,7 @@ class Font:
 
     def glyph_classes(self) -> dict[str, int]:
         """The GDEF class of each glyph that has one: 3 for the marks, 1 for the space, the dot and the letters."""
-        latin = {glyph.name: 3 if glyph.name.startswith("uni03") else 1 for glyph in self.glyphs}
+        latin = {glyph.name: 3 if _is_mark(glyph.name) else 1 for glyph in self.glyphs}
         return {"space": 1, DOT: 1, MARK: 3, **latin}
 
     def features(self, names: list[str]) -> list[Any]:
@@ -79,6 +84,9 @@ class Font:
 
         def kern(value: int) -> list[int]:
             return [0, 0, value, 0]
+
+        def lookup(name: str, *statements: Any) -> dict[str, Any]:
+            return {"lookup": name, "skips_marks": self.skips_marks, "statements": list(statements)}
 
         return [
             {"mark_class": "@ABOVE", "glyphs": MARK, "anchor": [0, 0]},
@@ -115,40 +123,34 @@ class Font:
             {
                 "feature": "kern",
                 "statements": [
-                    {
-                        "lookup": "pairs",
-                        "statements": [
-                            {"pos": [DOT, DOT], "value": kern(-50)},
-                            {"pos": [["f"], list(self.against_f)], "value": kern(self.by_f)},
-                        ],
-                    },
-                    {"lookup": "before_j", "statements": [{"pos": [spaced, ["j"]], "value": kern(-50)}]},
-                    {
-                        "lookup": "overlay",
-                        "statements": [
-                            {
-                                "pos": [["qsPea.ss10", "qsTea.ss10"], ["qsPea.ss10"]],
-                                "value": kern(self.overlay_kern),
-                            }
-                        ],
-                    },
-                    {
-                        "lookup": "letters",
-                        "statements": [
-                            {
-                                "chain": "pos",
-                                "before": [],
-                                "at": [["qsPea.full", "by_letter"]],
-                                "after": ["qsMay.loop"],
-                            },
-                            {
-                                "chain": "pos",
-                                "before": [],
-                                "at": [["five", "by_letter"]],
-                                "after": ["qsPea.full"],
-                            },
-                        ],
-                    },
+                    lookup(
+                        "pairs",
+                        {"pos": [DOT, DOT], "value": kern(-50)},
+                        {"pos": [["f"], list(self.against_f)], "value": kern(self.by_f)},
+                    ),
+                    lookup("before_j", {"pos": [spaced, ["j"]], "value": kern(-50)}),
+                    lookup(
+                        "overlay",
+                        {
+                            "pos": [["qsPea.ss10", "qsTea.ss10"], ["qsPea.ss10"]],
+                            "value": kern(self.overlay_kern),
+                        },
+                    ),
+                    lookup(
+                        "letters",
+                        {
+                            "chain": "pos",
+                            "before": [],
+                            "at": [["qsPea.full", "by_letter"]],
+                            "after": ["qsMay.loop"],
+                        },
+                        {
+                            "chain": "pos",
+                            "before": [],
+                            "at": [["five", "by_letter"]],
+                            "after": ["qsPea.full"],
+                        },
+                    ),
                 ],
             },
             {
@@ -468,7 +470,10 @@ def _calt(font: TTFont) -> None:
 
 
 def _flag(font: TTFont) -> None:
-    _lookups(font, "GPOS", "kern")[0].LookupFlag = 8
+    """The first kern lookup no longer passes over marks."""
+    first, *_others = _lookups(font, "GPOS", "kern")
+    assert first.LookupFlag == 8
+    first.LookupFlag = 0
 
 
 def _cursive(font: TTFont) -> None:
@@ -524,7 +529,7 @@ UNITS = {
     "no kerning": (
         _no_kern,
         "glyph pairs U+00B7+00B7: the first's advance -1 -> unadjusted",
-        "GPOS kern: 170 pairs of glyphs no unit shows: 165 glyphs of 9 Quikscript letters, b.alt, periodcentered.lowered, uni0301 before j, advance -1 -> no kerning; qsPea.ss10, qsTea.ss10 before qsPea.ss10, advance -1 -> no kerning",
+        "GPOS kern: 168 pairs of glyphs no unit shows: 165 glyphs of 9 Quikscript letters, b.alt before j, advance -1 -> no kerning; qsPea.ss10, qsTea.ss10 before qsPea.ss10, advance -1 -> no kerning",
         "GPOS kern: its contextual rules differ, with no changed row in the kern table",
     ),
     "a mark's attachment": (_mark, "glyph pairs U+00B7+0307: "),
@@ -578,7 +583,7 @@ LINES = {
     ),
     "a lookup's flag": (
         _flag,
-        "GPOS kern: 2 pairs of glyphs no unit shows: f before a, advance -1 -> advance -1 (under lookup flag 8); periodcentered before periodcentered, advance -1 -> advance -1 (under lookup flag 8)",
+        "GPOS kern: lookups that skip marks (flag 8) in the accepted build skip nothing (flag 0), so a mark between two glyphs keeps them apart: they adjust 2 pairs of glyphs (f before a; periodcentered before periodcentered)",
     ),
     "a kern lookup split in two": (
         _regrouped,
@@ -597,6 +602,86 @@ def test_a_change_beside_the_tables_and_the_letters_is_a_unit_the_owner_judges(w
     assert unit in corpus.human, unit["row_key"]
     assert unit["class"] == "glyphs"
     assert corpus.unshown == lines
+
+
+def _with_a_acute(accent: str = "   ##") -> Font:
+    """The accepted font with a glyph for á, as wide as the `a` and drawn over its whole advance, with `accent` as its top row. The default is where the font without the glyph attaches the accent to the `a`."""
+    rows = (accent, *["     "] * 9, " ### ", " # # ", " ### ")
+    return _font(glyphs=(*LATIN, GlyphRecord(name="aacute", bitmap=rows, advance_width=5)))
+
+
+def _machine_approved(corpus: Corpus, unit: dict) -> bool:
+    """Whether a machine check approves the unit, with what the manifest says of it held to that: an approved one is counted in its class and is no human unit, and any other is one."""
+    approved = unit["ink_identical"] or unit["picture_identical"]
+    assert (unit in corpus.human) is not approved
+    (meta,) = [meta for meta in corpus.manifest["classes"] if meta["id"] == unit["class"]]
+    assert meta["unit_count"] == len(corpus.units)
+    assert meta["machine_approved_count"] == len(corpus.units) - len(corpus.human)
+    return approved
+
+
+def test_an_added_character_that_draws_as_its_parts_did_is_machine_approved(world, tmp_path):
+    corpus = _against(world, _built(tmp_path / "new", "fp-new", font=_with_a_acute()))
+    unit = corpus.one("glyph at U+00E1: none -> aacute")
+    assert unit["row_key"].startswith("glyph aacute: added; ")
+    assert _machine_approved(corpus, unit)
+    why = "the accepted build has no U+00E1 and draws the same picture from its parts, a + uni0301"
+    assert unit["summary"].endswith(f"; {why}")
+    assert unit["explain"].endswith(f"\nmachine-approved: {why}")
+
+
+def test_an_added_character_that_draws_otherwise_than_its_parts_is_judged(world, tmp_path):
+    corpus = _against(world, _built(tmp_path / "new", "fp-new", font=_with_a_acute("  ## ")))
+    unit = corpus.one("glyph at U+00E1: none -> aacute")
+    assert not _machine_approved(corpus, unit)
+    assert "same picture" not in unit["summary"] + unit["explain"]
+
+
+def test_an_added_character_that_draws_the_missing_glyph_box_is_judged(world, tmp_path):
+    """The new map gives U+2022 to `.notdef`, the box that the accepted font draws for a character it lacks."""
+
+    def edit(font: TTFont) -> None:
+        for table in _table(font, "cmap").tables:
+            if table.format != 14:
+                table.cmap[0x2022] = ".notdef"
+
+    corpus = _edited(world, tmp_path, edit)
+    unit = corpus.one("glyph at U+2022: none -> .notdef")
+    assert not _machine_approved(corpus, unit)
+    assert (unit["before"]["glyphs"], unit["after"]["cells"]) == ([".notdef"], [".notdef"])
+
+
+def test_an_added_character_drawn_as_the_missing_glyph_box_is_judged(world, tmp_path):
+    """U+2022 has a glyph of its own with the box's picture, so only the accepted font shapes it with `.notdef`."""
+    box = GlyphRecord(name="bullet", bitmap=(" ####  ",) * 5, advance_width=7)
+    corpus = _against(world, _built(tmp_path / "new", "fp-new", font=_font(glyphs=(*LATIN, box))))
+    unit = corpus.one("glyph at U+2022: none -> bullet")
+    assert not _machine_approved(corpus, unit)
+    assert (unit["before"]["glyphs"], unit["after"]["cells"]) == ([".notdef"], ["bullet"])
+
+
+def test_a_character_gone_is_judged_though_its_parts_draw_the_same_picture(world, tmp_path):
+    """The runs draw alike, as the added character's do in the other direction, and the font has a character less."""
+    _root, without, _taken = world
+    accepted = _built(tmp_path / "accepted", "fp-accepted", font=_with_a_acute())
+    taken = snapshot.take(accepted, tmp_path / "home", spec=kernable_spec())
+    corpus = _against((tmp_path, accepted, taken), _copy(without, tmp_path / "new"))
+    unit = corpus.one("glyph at U+00E1: aacute -> none")
+    assert unit["row_key"].startswith("glyph aacute: removed; ")
+    assert not _machine_approved(corpus, unit)
+    assert (unit["before"]["glyphs"], unit["after"]["cells"]) == (["aacute"], ["a", "uni0301"])
+
+
+def test_an_added_variation_sequence_that_draws_its_base_is_judged(world, tmp_path):
+    """The accepted font shapes a selector it has no sequence for as a space of no width, so both fonts draw the `a` alone."""
+
+    def edit(font: TTFont) -> None:
+        _sequences(font, {VS1: [(ord("a"), None), (TEA, "qsTea.full"), (SEE, None)]})
+
+    corpus = _edited(world, tmp_path, edit)
+    unit = corpus.one("glyph at U+0061 U+FE00: none -> its base's glyph")
+    assert not _machine_approved(corpus, unit)
+    assert (unit["before"]["glyphs"], unit["after"]["cells"]) == (["a", "space"], ["a"])
 
 
 @pytest.mark.parametrize("name", LINES)
@@ -1008,16 +1093,77 @@ def test_a_part_of_a_layout_table_this_does_not_read_is_said_beside_a_new_glyph(
 
 
 def test_a_flag_changed_beside_changed_rules_is_said(world, tmp_path):
-    """The pairs a flag governs are said under it, whatever else of the feature differs."""
+    """The flag has its own line with the pairs it governs, whatever else of the feature differs."""
 
     def edit(font: TTFont) -> None:
         _kern_class(font)
         _flag(font)
 
     corpus = _edited(world, tmp_path, edit)
-    (line,) = corpus.unshown
-    assert "f before a, advance -1 -> advance -1 (under lookup flag 8)" in line
-    assert "qsSee.ss10 before qsPea.ss10, no kerning -> advance -1" in line
+    assert corpus.unshown == [
+        "GPOS kern: 1 pair of glyphs no unit shows: qsSee.ss10 before qsPea.ss10, no kerning -> advance -1 by lookups that skip marks (flag 8)",
+        LINES["a lookup's flag"][1],
+    ]
+
+
+@pytest.fixture(scope="module")
+def stopped_by_marks(tmp_path_factory):
+    """An accepted build whose `kern` lookups skip nothing, with the marks in the class that kerns before a `j`."""
+    root = tmp_path_factory.mktemp("stopped")
+    font = _font(skips_marks=False, leaves_space_for_j=lambda name: True)
+    accepted = _built(root / "accepted", "fp-accepted", font=font)
+    return root, accepted, snapshot.take(accepted, root / "home", spec=kernable_spec())
+
+
+PAST_MARKS = "GPOS kern: lookups that skip nothing (flag 0) in the accepted build skip marks (flag 8), so they take two glyphs with a mark between them as if they were side by side: they adjust "
+MARKS_BEFORE_J = "GPOS kern: 2 pairs of glyphs no unit shows: periodcentered.lowered, uni0301 before j, advance -1 -> no kerning"
+
+
+def test_kern_lookups_that_come_to_skip_marks_are_one_line_and_change_no_pair_but_a_mark_s(
+    stopped_by_marks, tmp_path
+):
+    """The marks stay in the class, so the fonts differ in the lookups' flags alone: every other pair is kerned as it was, by the pair lookups and by the contextual one, and a pair that a mark leads is not kerned."""
+    _root, accepted, _taken = stopped_by_marks
+    new = _copy(accepted, tmp_path / "new")
+    font = _opened(new / "Senior-Regular.otf")
+    for lookup in _lookups(font, "GPOS", "kern"):
+        assert lookup.LookupFlag == 0
+        lookup.LookupFlag = 8
+    font.save(new / "Senior-Regular.otf")
+    corpus = _against(stopped_by_marks, new)
+    assert corpus.units == []
+    marks, flags = corpus.unshown
+    assert marks == MARKS_BEFORE_J
+    assert flags.startswith(PAST_MARKS) and flags.endswith(") and hold contextual rules")
+
+
+def test_a_pair_kerned_otherwise_by_lookups_that_come_to_skip_marks_is_a_unit(stopped_by_marks, tmp_path):
+    corpus = _against(stopped_by_marks, _built(tmp_path / "new", "fp-new", font=_font(by_f=-100)))
+    assert [unit["row_key"] for unit in corpus.human] == [
+        "glyph pairs U+0066+0061: the first's advance -1 -> the first's advance -2"
+    ]
+    marks, flags = corpus.unshown
+    assert marks == MARKS_BEFORE_J and flags.startswith(PAST_MARKS)
+
+
+@pytest.mark.parametrize("flag", [1, 2, 4, 0x10, 0x100])
+def test_a_kern_lookup_s_flag_alone_is_never_silent(world, tmp_path, flag):
+    """Whatever bit of the flag changes, the pairs that it stops are units or lines, and the ones it leaves are the flag's own line."""
+
+    def edit(font: TTFont) -> None:
+        first = _lookups(font, "GPOS", "kern")[0]
+        first.LookupFlag, first.MarkFilteringSet = flag, 0
+
+    corpus = _edited(world, tmp_path, edit)
+    kern = [line for line in corpus.unshown if line.startswith("GPOS kern: ")]
+    if flag == 2:
+        # The bases are skipped, and both glyphs of each pair are bases.
+        (unit,) = corpus.human
+        assert unit["row_key"] == "glyph pairs U+0066+0061 U+00B7+00B7: the first's advance -1 -> unadjusted"
+        assert kern == []
+    else:
+        assert corpus.units == []
+        assert len(kern) == 1 and "they adjust 2 pairs of glyphs" in kern[0]
 
 
 def test_a_mark_lookups_flag_changed_beside_a_changed_rule_is_said(world, tmp_path):

@@ -197,12 +197,60 @@ pub fn PairTable.class(t: PairTable, row: PairRow, second: u32) -> Option<u32> {
     if row.others { .Some(0) } else { .None }
 }
 
+/// A lookup's flag: its bits, and the GDEF mark set it names, 0 for one that names none.
+@derive(Copy, Eq)
+pub struct LookupFlag {
+    pub bits: u64,
+    pub mark_set: u64,
+}
+
+/// The bits of a lookup's flag: those that skip the glyphs of a GDEF class, and those that skip the marks outside a mark set or a mark attachment class, whose number is the high byte.
+priv const SKIPS_BASES: u64 = 0x2
+priv const SKIPS_LIGATURES: u64 = 0x4
+pub const SKIPS_MARKS: u64 = 0x8
+priv const FILTERS_BY_SET: u64 = 0x10
+
+/// The flag as a digest has it.
+pub fn LookupFlag.text(flag: LookupFlag) -> str { if flag.bits & FILTERS_BY_SET != 0 { "flag ${flag.bits}, mark set ${flag.mark_set}" } else { "flag ${flag.bits}" } }
+
+/// What a lookup with the flag does, as a line says it, with the flag itself, since two flags can skip the same glyphs.
+pub fn LookupFlag.words(flag: LookupFlag) -> str {
+    let skipped: Vec<str> = []
+    if flag.bits & SKIPS_BASES != 0 { skipped.push("bases") }
+    if flag.bits & SKIPS_LIGATURES != 0 { skipped.push("ligatures") }
+    if flag.bits & SKIPS_MARKS != 0 {
+        skipped.push("marks")
+    } else if flag.bits & FILTERS_BY_SET != 0 {
+        skipped.push("the marks outside mark set ${flag.mark_set}")
+    } else if flag.bits >> 8 != 0 {
+        skipped.push("the marks outside attachment class ${flag.bits >> 8}")
+    }
+    "skip ${if skipped.is_empty() { "nothing" } else { std.text.join(skipped, " and ") }} (${flag.text()})"
+}
+
+/// Whether the flag skips any mark.
+pub fn LookupFlag.filters_marks(flag: LookupFlag) -> bool { flag.bits & (SKIPS_MARKS | FILTERS_BY_SET) != 0 || flag.bits >> 8 != 0 }
+
+/// Whether a lookup with the flag passes over a glyph, as OpenType has it: by the glyph's class, and for a mark by the mark set where the flag names one and else by the mark attachment class.
+pub fn LookupFlag.skips(flag: LookupFlag, definitions: GlyphDefinitions, name: u32) -> bool {
+    match definitions.classes[0][name] {
+        1 => flag.bits & SKIPS_BASES != 0,
+        2 => flag.bits & SKIPS_LIGATURES != 0,
+        3 => {
+            if flag.bits & SKIPS_MARKS != 0 { return true }
+            if flag.bits & FILTERS_BY_SET != 0 { return flag.mark_set >= definitions.sets.len() || !holds_id(definitions.sets[flag.mark_set], name) }
+            flag.bits >> 8 != 0 && definitions.classes[1][name].to_u64() != flag.bits >> 8
+        }
+        _ => false,
+    }
+}
+
 /// One lookup by what it holds.
 pub struct FontLookup {
-    pub flag: str,
+    pub flag: LookupFlag,
     /// A digest of all of it.
     pub digest: str,
-    /// A digest of the contextual rules that are not spelled out, if it has any.
+    /// A digest of the contextual rules that are not spelled out, whatever the lookup's flag, if it has any.
     pub contextual: Option<str>,
     pub rules: Vec<FontRule>,
     pub pairs: Vec<PairTable>,
@@ -320,7 +368,7 @@ priv struct LayoutReader {
 
 priv fn LayoutReader.new(positions: bool, names: [u32], lookups: u64) -> LayoutReader {
     let r = LayoutReader { positions, names: names.to_vec(), lookups: [], read: Vec.filled(lookups, false), coverages: ams_kernel.WordMap.new(0), lists: ams_kernel.ListPool.new(), classed: ams_kernel.WordMap.new(0), classes: [], kept: ams_kernel.WordMap.new(0), unread: [] }
-    for _ in 0..lookups { r.lookups.push(FontLookup { flag: "", digest: "", contextual: .None, rules: [], pairs: [] }) }
+    for _ in 0..lookups { r.lookups.push(FontLookup { flag: LookupFlag { bits: 0, mark_set: 0 }, digest: "", contextual: .None, rules: [], pairs: [] }) }
     r
 }
 
@@ -463,16 +511,15 @@ priv fn LayoutReader.lookup(mut r: LayoutReader, mut b: RuleBook, table: [u8], i
     let at = list + raw16(table, list + 2 + 2 * index)?
     let kind = raw16(table, at)?
     let extended = kind == (if r.positions { 9 } else { 7 })
-    let flag = raw16(table, at + 2)?
+    let flag = LookupFlag { bits: raw16(table, at + 2)?, mark_set: 0 }
     let count = raw16(table, at + 4)?
-    let flags = "flag $flag"
-    if flag & 0x10 != 0 { flags.push(", mark set ${raw16(table, at + 6 + 2 * count)?}") }
+    if flag.bits & FILTERS_BY_SET != 0 { flag.mark_set = raw16(table, at + 6 + 2 * count)? }
     // What a rule that applies its own lookup finds.
     r.read[index] = true
-    r.lookups[index].flag = flags.clone()
+    r.lookups[index].flag = flag
     r.lookups[index].digest = "the lookup this rule is in"
     let found = FoundRules { rules: [], pairs: [], contextual: "", here: "" }
-    let said = flags.clone()
+    let said = flag.text()
     for subtable in 0..count {
         let from = at + raw16(table, at + 6 + 2 * subtable)?
         if extended {
@@ -488,8 +535,8 @@ priv fn LayoutReader.lookup(mut r: LayoutReader, mut b: RuleBook, table: [u8], i
         // A subtable with nothing on a glyph both fonts have is as good as absent.
         if !found.here.is_empty() { said.push("\nsubtable of type $kind${found.here}") }
     }
-    let contextual: Option<str> = if found.contextual.is_empty() { .None } else { .Some(ams_kernel.sha256_hex("$flags${found.contextual}")) }
-    r.lookups[index] = FontLookup { flag: flags, digest: ams_kernel.sha256_hex(said), contextual, rules: std.mem.take(mut found.rules), pairs: std.mem.take(mut found.pairs) }
+    let contextual: Option<str> = if found.contextual.is_empty() { .None } else { .Some(ams_kernel.sha256_hex(found.contextual)) }
+    r.lookups[index] = FontLookup { flag, digest: ams_kernel.sha256_hex(said), contextual, rules: std.mem.take(mut found.rules), pairs: std.mem.take(mut found.pairs) }
 }
 
 /// What the subtables of a lookup hold: its rules and pair tables, the digests of its other contextual rules, and what the subtable being read says, each saying after a line break.

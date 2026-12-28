@@ -245,6 +245,14 @@ pub fn ReviewUnit.part_count(unit: ReviewUnit) -> u64 { std.num.max((unit.member
 /// One of the units this one shows.
 pub fn ReviewBook.part(b: ReviewBook, unit: ReviewUnit, at: u64) -> ReviewUnit { if unit.members_end == unit.members_from { unit } else { b.members[unit.members_from.to_u64() + at] } }
 
+/// The code point that a unit is of where the new font's character map alone has it, or None for any other unit. A variation sequence is no such unit.
+pub fn ReviewBook.added_character(b: ReviewBook, unit: ReviewUnit) -> Option<u32> {
+    match unit.subject {
+        .Shown { at } => if b.joined(unit.kinds, " ") == "added" && b.texts.get(unit.text).len() == 1 { .Some(b.shown[at].lead) } else { .None },
+        _ => .None,
+    }
+}
+
 /// Whether the unit is shaped, compared and drawn with kerning on.
 pub fn ReviewBook.is_kerned(b: ReviewBook, unit: ReviewUnit) -> bool {
     if unit.kind == .Kern { return true }
