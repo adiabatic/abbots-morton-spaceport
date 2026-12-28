@@ -141,10 +141,7 @@ priv fn composite_seat(held: SeniorGlyphs, place: u64, mark: SourceRecord, up: M
         row = if on_top { row.saturating_add(reach + 1) } else { row.saturating_sub(reach + 1) }
     } else { row = row.saturating_add(mark_move(.None, mark.base_y_adjust, named)) }
     let width = held.records[below].width()
-    let shared = mark_move(.None, mark.base_x_adjust, named)
-    // A move for the composite itself stands in for its base's.
-    let own = mark_move(mark.mark_base_x_adjust, .Some([(held.glyphs[place].name.clone(), shared)]), held.glyphs[place].name)
-    let column = paired_column(held.records[below], named, mark).saturating_add(own.saturating_sub(shared))
+    let column = paired_column(held.records[below], named, mark)
     for part in [record.top.clone(), record.bottom.clone()] {
         let .Some(accent) = held.part(part ?? "") else { continue }
         let wider = std.num.max(width, held.records[held.glyphs[accent].record].width())

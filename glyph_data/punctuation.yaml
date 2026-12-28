@@ -914,6 +914,8 @@ glyphs:
       uni030B: 1
       A: 1
       E: 1
+      I: 1
+      O: 1
       e: 1
       o: 1
       u: 1
@@ -1001,12 +1003,12 @@ glyphs:
       C: 1
       N: 1
       O: 1
-      a: 1
       c: 1
       n: 1
       o: 1
     mark_base_x_adjust:  # overrides for combining mark only
-      aring: 0
+      igrave: 1
+      uni013C: 1
       W: 1
       Y: 1
       dotlessi: 1
@@ -1022,6 +1024,7 @@ glyphs:
       F: 1
       f: 1
       h: 1
+      l: 1
       M: 1
       m: 1
       Oslash: 1
@@ -1091,6 +1094,7 @@ glyphs:
     bitmap: *HUNGARUMLAUT
     base_x_adjust:
       C: 1
+      G: 1
       c: 1
       s: 1
       S: 1
