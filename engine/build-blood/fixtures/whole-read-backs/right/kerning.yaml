@@ -1,0 +1,8 @@
+kerning:
+  all-before-j:
+    right: [j]
+    value: -1
+  f-before-short:
+    left_family: [f]
+    right: [a, dotlessi, j]
+    value: -2

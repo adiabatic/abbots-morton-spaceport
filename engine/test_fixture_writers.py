@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import dataclasses
 import gzip
-import hashlib
 import json
 import shutil
 from pathlib import Path
@@ -62,18 +61,9 @@ def test_the_emission_tables_are_what_their_writer_writes(name, tmp_path):
 
 
 def test_the_read_back_cases_are_what_their_writer_writes(tmp_path, monkeypatch):
-    """Every case: the built cases' entries as `BUILT_CASES` states them, with their `expect`, and the captured cases as they are; and the store holds the files the captured cases name and no other, each under its content's hash."""
+    """Every case's entry as `BUILT_CASES` states it, with its `expect`."""
     text = make_readback_fixtures.CASES.read_bytes()
-    held = json.loads(text)
-    store = _files(make_readback_fixtures.STORE)
-    assert set(store) == make_readback_fixtures._named_files(held)
-    assert {name.split(".")[0] for name in store} == {
-        hashlib.sha256(data).hexdigest()[:16] for data in store.values()
-    }
     shutil.copyfile(make_readback_fixtures.CASES, tmp_path / "cases.json")
-    shutil.copytree(make_readback_fixtures.STORE, tmp_path / "store")
     monkeypatch.setattr(make_readback_fixtures, "CASES", tmp_path / "cases.json")
-    monkeypatch.setattr(make_readback_fixtures, "STORE", tmp_path / "store")
     make_readback_fixtures.write_fixtures()
     assert (tmp_path / "cases.json").read_bytes() == text
-    assert _files(tmp_path / "store") == store

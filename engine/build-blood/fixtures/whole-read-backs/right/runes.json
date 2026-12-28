@@ -1,0 +1,31 @@
+[
+  {
+    "name": "qsPea",
+    "bitmap": [
+      "#  ",
+      "#  ",
+      "## ",
+      "# #",
+      "# #",
+      "###"
+    ],
+    "y_offset": 0,
+    "advance_width": null
+  },
+  {
+    "name": "qsTea",
+    "bitmap": [
+      "#",
+      "#",
+      "#",
+      "#",
+      "#",
+      "#",
+      "#",
+      "#",
+      "#"
+    ],
+    "y_offset": -3,
+    "advance_width": null
+  }
+]

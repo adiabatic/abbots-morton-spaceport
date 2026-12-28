@@ -1,6 +1,6 @@
 """Tests of `ams-build readback` and `ams-build glyph-chain` through their command lines: what a usage mistake or a refused request exits with and says, and what `--timings` adds.
 
-What the two commands answer over whole builds is in the package's own tests, `whole_read_backs_tests.blood` and `glyph_chain_build_tests.blood` among them, and in `engine/test_program_runs_readback.py`, whose build of the read-back case `undispatched` the read-back here reads.
+What the two commands answer over whole builds is in the package's own tests, `glyph_chain_build_tests.blood` among them, in `engine/test_program_runs_readback.py`, whose build of the read-back case `undispatched` the read-back here reads, and in `engine/test_program_runs_readback_sources.py`.
 """
 
 import json

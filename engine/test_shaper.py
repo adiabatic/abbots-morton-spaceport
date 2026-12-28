@@ -7,23 +7,22 @@ The test here holds the font half of the facts the build binary writes (`ams-bui
 
 from __future__ import annotations
 
-import gzip
 import json
 from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
 
+from engine.fixtures import sweep_cases
 from engine.test_program_runs_sweep import sweep_mini, sweep_mini_fonts  # noqa: F401 (both are fixtures)
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-# The directories whose checked-in fonts the font half is compared over, and the packed store of the captured read-back cases.
+# The directories whose checked-in fonts the font half is compared over.
 FONT_ROOTS = (
     REPO_ROOT / "engine" / "fixtures",
     REPO_ROOT / "engine" / "review" / "fixtures",
     REPO_ROOT / "reference",
 )
-PACKED_FONTS = (REPO_ROOT / "engine" / "build-blood" / "fixtures" / "whole-read-backs" / "store",)
 # Every font there that the font compile did not write and the binary refuses, by its path under the repository, with the refusal the binary gives it after the font's path: Departure Mono, whose Top DICT holds operators the compile does not write (`version`, 0, first), and the review corpus's outline fixtures, each written with a local subroutine in its Private DICT.
 NOT_EMPTY = "its CFF Private DICT is not empty, where the font compile writes it empty"
 REFUSED_FONTS = {
@@ -128,15 +127,9 @@ def one_facts(tmp_path_factory, request) -> Iterator[None]:
             yield
 
 
-def _checked_in_fonts(scratch: Path, built: Path) -> list[Path]:
-    """Every font under `FONT_ROOTS` and under `built`, the packed stores' unpacked into `scratch`."""
-    fonts = sorted(path for root in (*FONT_ROOTS, built) for path in root.rglob("*.otf"))
-    for store in PACKED_FONTS:
-        for packed in sorted(store.glob("*.otf.gz")):
-            unpacked = scratch / packed.name.removesuffix(".gz")
-            unpacked.write_bytes(gzip.decompress(packed.read_bytes()))
-            fonts.append(unpacked)
-    return fonts
+def _checked_in_fonts(built: Path) -> list[Path]:
+    """Every font under `FONT_ROOTS` and under `built`."""
+    return sorted(path for root in (*FONT_ROOTS, built) for path in root.rglob("*.otf"))
 
 
 def font_half_refusals(fonts: list[Path], scratch: Path) -> dict[str, str]:
@@ -161,8 +154,10 @@ def font_half_refusals(fonts: list[Path], scratch: Path) -> dict[str, str]:
 
 
 @pytest.mark.usefixtures("one_facts")
-def test_the_facts_font_half_of_every_checked_in_font_is_what_fonttools_reads(tmp_path, sweep_mini_fonts):
+def test_the_facts_font_half_of_every_checked_in_font_is_what_fonttools_reads(sweep_mini_fonts, tmp_path):
     """Over each font alone, no table and no kern assignment, the binary gives the glyph order, advances and outline classes `Shaper` reads for every checked-in font the font compile wrote and every font of the sweeps' session build, and refuses each of the others, which fontTools reads, as `REFUSED_FONTS` states."""
-    fonts = _checked_in_fonts(tmp_path, sweep_mini_fonts)
-    assert len(fonts) > 100
+    fonts = _checked_in_fonts(sweep_mini_fonts)
+    built = [font for font in fonts if font.is_relative_to(sweep_mini_fonts)]
+    assert len(built) == len(sweep_cases.FONTS) + len(sweep_cases.LEAKY_FONTS)
+    assert len(fonts) > len(REFUSED_FONTS)
     assert font_half_refusals(fonts, tmp_path) == REFUSED_FONTS

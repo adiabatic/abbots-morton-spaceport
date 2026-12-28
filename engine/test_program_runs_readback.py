@@ -1,6 +1,6 @@
-"""The built read-back cases, read back by the build binary (`ams-build readback`): each of `make_readback_fixtures.BUILT_CASES` over the fonts its writer builds when the tests run, held to its entry in `engine/build-blood/fixtures/whole-read-backs/cases.json` and to its golden there. The build package's tests (`engine/build-blood/whole_read_backs_tests.blood`) read the captured cases of that file back over the files of `store/` there.
+"""The read-back cases of whole fonts, read back by the build binary (`ams-build readback`): each of `make_readback_fixtures.BUILT_CASES` over the fonts its writer builds when the tests run, held to its entry in `engine/build-blood/fixtures/whole-read-backs/cases.json` and, where it has one, to its golden there.
 
-`read_back_full` and `read_back_undispatched` build the two bases and every file their cases read (`make_readback_fixtures.build`) once a run, two fixtures so that two workers build them at once. The facts' font half of every font they build is what `Shaper` reads of it (`engine/test_shaper.py`'s `font_half_refusals`), and no font of theirs is refused there. A case is refused as its entry's `refused` says, with that phrase, or else its report holds what its entry's `expect` says (`unmet`) and is its golden, the summary with the case's folder written as `LAID` and the coverage check's message. With `--leave-goldens`, which `uv run python -m engine.tools.goldens whole-read-backs` passes, the test leaves the summary and the message as the goldens (`engine/tools/goldens.py`) instead of holding them to the ones there.
+`read_back_full`, `read_back_undispatched` and `read_back_cosmetic` build the three bases and every file their cases read (`make_readback_fixtures.build`) once a run, a fixture each so that workers build them at once. The facts' font half of every font they build is what `Shaper` reads of it (`engine/test_shaper.py`'s `font_half_refusals`), and no font of theirs is refused there. A case is refused as its entry's `refused` says, with that phrase, or else its report holds what its entry's `expect` says (`unmet`) and, for a case of `golden/`, is its golden, the summary with the case's folder written as `LAID` and the coverage check's message. With `--leave-goldens`, which `uv run python -m engine.tools.goldens whole-read-backs` passes, the test leaves the summary and the message of each case of `golden/` as its goldens (`engine/tools/goldens.py`) instead of holding them to the ones there.
 """
 
 from __future__ import annotations
@@ -39,12 +39,19 @@ def read_back_undispatched(build_once) -> Path:
     )
 
 
+@pytest.fixture(scope="session")
+def read_back_cosmetic(build_once) -> Path:
+    return build_once(
+        "read-back-cosmetic", lambda directory: make_readback_fixtures.build("cosmetic", directory)
+    )
+
+
 def _entries() -> dict[str, dict[str, Any]]:
     return {entry["name"]: entry for entry in json.loads(CASES.read_text())}
 
 
 def unmet(expect: dict[str, Any] | None, report: dict[str, Any]) -> list[str]:
-    """What `expect`, a case's `expect`, says of `report` and the report does not hold, as `make_readback_fixtures`' module docstring states its members. A case with no `expect`, or with an `expect` that has no `pass` or that holds a member of a kind not known here, is at fault too, and so is a report whose listed divergences do not agree with its count."""
+    """What `expect`, a case's `expect`, says of `report` and the report does not hold, as `make_readback_fixtures`' module docstring states its members. A case with no `expect`, or with an `expect` that has no `pass`, that has neither `divergences` nor `count`, or that holds a member of a kind not known here, is at fault too, and so is a report whose listed divergences do not agree with its count."""
     listed = report["divergences"]
     count = report["divergence_count"]
     faults = []
@@ -56,10 +63,15 @@ def unmet(expect: dict[str, Any] | None, report: dict[str, Any]) -> list[str]:
         return [*faults, "it has no `expect`"]
     if "pass" not in expect:
         faults.append("its `expect` has no `pass`")
+    if "divergences" not in expect and "count" not in expect:
+        faults.append("its `expect` has neither `divergences` nor `count`")
     for key, want in expect.items():
         if key in ("pass", "divergences"):
             if report.get(key) != want:
                 faults.append(f"{key} is {json.dumps(report.get(key))}, not {json.dumps(want)}")
+        elif key == "count":
+            if count != want:
+                faults.append(f"it counts {count} divergences, not {json.dumps(want)}")
         elif key == "checked" and isinstance(want, dict):
             for name, value in want.items():
                 if report["checked"].get(name) != value:
@@ -113,9 +125,11 @@ def test_a_built_case_reads_back_as_its_case_says(case, request, tmp_path, pytes
     ), f"it is reported, and `refused` in {CASES.name} says it is refused with {entry['refused']!r}"
     faults = unmet(entry.get("expect"), answer.report)
     assert not faults, "what `expect` says does not hold:\n" + "\n".join(faults)
-    summary = answer.summary.replace(str(tmp_path), f"{LAID}/{case.name}")
     if case.coverage is None:
         assert answer.coverage is None
+    if not (GOLDEN / f"{case.name}.json").exists():
+        return
+    summary = answer.summary.replace(str(tmp_path), f"{LAID}/{case.name}")
     files = {f"{case.name}.json": summary}
     if case.coverage is not None:
         files[f"{case.name}.coverage"] = json.dumps(answer.coverage, ensure_ascii=False) + "\n"
@@ -124,27 +138,21 @@ def test_a_built_case_reads_back_as_its_case_says(case, request, tmp_path, pytes
             assert text == (GOLDEN / name).read_text(), name
 
 
-def test_the_entries_of_the_built_cases_are_the_built_cases_in_their_order():
-    """`cases.json` lists the built cases first, by the names of `BUILT_CASES` in their order, each with the writer as its source and its refusal as `BUILT_CASES` states it, and every other case is captured, which the build package's tests read back."""
+def test_the_entries_are_the_built_cases_in_their_order():
+    """`cases.json` lists the cases by the names of `BUILT_CASES` in their order, each with its refusal as `BUILT_CASES` states it."""
     entries = json.loads(CASES.read_text())
-    built = [entry for entry in entries if entry["source"] == make_readback_fixtures.SOURCE]
-    assert [(entry["name"], entry["refused"]) for entry in built] == [
+    assert [(entry["name"], entry["refused"]) for entry in entries] == [
         (case.name, case.refused) for case in make_readback_fixtures.BUILT_CASES
     ]
-    assert entries[: len(built)] == built
-    assert all(entry["source"] == make_readback_fixtures.CAPTURED for entry in entries[len(built) :])
 
 
-def test_the_goldens_of_whole_read_backs_are_those_of_the_cases_that_are_not_refused():
-    """`golden/` holds `<case>.json` for every case that is not refused, `<case>.coverage` for each of those that asks for the coverage check, and nothing else."""
+def test_the_goldens_of_whole_read_backs_are_of_cases_that_are_not_refused():
+    """`golden/` holds `<case>.json` only for cases that are not refused, and beside it `<case>.coverage` exactly for each of those that asks for the coverage check."""
     covered = {case.name for case in make_readback_fixtures.BUILT_CASES if case.coverage is not None}
-    wanted = set()
-    for entry in json.loads(CASES.read_text()):
-        if entry["refused"] is not None:
-            continue
-        wanted.add(f"{entry['name']}.json")
-        if entry["name"] in covered or entry.get("coverage") is not None:
-            wanted.add(f"{entry['name']}.coverage")
+    reported = {case.name for case in make_readback_fixtures.BUILT_CASES if case.refused is None}
+    held = {path.stem for path in GOLDEN.glob("*.json")}
+    assert held <= reported
+    wanted = {f"{name}.json" for name in held} | {f"{name}.coverage" for name in held & covered}
     assert {path.name for path in GOLDEN.iterdir()} == wanted
 
 
@@ -233,7 +241,7 @@ def test_a_font_that_a_shaper_reads_otherwise_than_the_compile_wrote_it_is_refus
 
 
 def test_the_runs_for_blood_compare_read_back_each_built_case_as_its_case_says(
-    read_back_full, read_back_undispatched, monkeypatch, tmp_path
+    read_back_full, read_back_undispatched, read_back_cosmetic, monkeypatch, tmp_path
 ):
     """`program_runs`, the runs `make blood-compare ARGS=--runs` compares, gives one `ams-build readback` run for each built case, by its name, whose files are made from the bases' builds; laid and run, a case read-back refuses exits 1 with its phrase, and one it reports exits 0 with the verdict its `expect` states."""
     import shutil
@@ -242,7 +250,7 @@ def test_the_runs_for_blood_compare_read_back_each_built_case_as_its_case_says(
     from engine.fixtures import program_runs
     from engine.pipeline import build_exec
 
-    builds = {"full": read_back_full, "undispatched": read_back_undispatched}
+    builds = {"full": read_back_full, "undispatched": read_back_undispatched, "cosmetic": read_back_cosmetic}
     monkeypatch.setattr(
         make_readback_fixtures,
         "build",
@@ -278,9 +286,13 @@ def test_the_runs_for_blood_compare_read_back_each_built_case_as_its_case_says(
 
 @pytest.mark.usefixtures("one_facts")
 def test_the_facts_font_half_of_every_font_the_built_cases_read_is_what_fonttools_reads(
-    read_back_full, read_back_undispatched, tmp_path
+    read_back_full, read_back_undispatched, read_back_cosmetic, tmp_path
 ):
-    """Over each font the two bases' builds hold alone, the binary gives the glyph order, advances and outline classes `Shaper` reads, and refuses none of them."""
-    fonts = sorted(read_back_full.glob("*.otf")) + sorted(read_back_undispatched.glob("*.otf"))
+    """Over each font the bases' builds hold alone, the binary gives the glyph order, advances and outline classes `Shaper` reads, and refuses none of them."""
+    fonts = [
+        font
+        for build in (read_back_full, read_back_undispatched, read_back_cosmetic)
+        for font in sorted(build.glob("*.otf"))
+    ]
     assert len(fonts) > 50
     assert font_half_refusals(fonts, tmp_path) == {}

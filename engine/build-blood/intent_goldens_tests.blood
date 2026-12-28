@@ -3,6 +3,12 @@
 // The goldens stay recorded: each is the intent or the refusal of one small checkout written by hand, short enough to read against its case's `description`, and `right_refusal` and `intent_shown` below state by hand what a refusal says and what several of the cases are there to show, so a golden that moves shows which rule moved it.
 namespace ams_build
 
+/// The answer to a request, or `refused: ` and the refusal.
+priv fn request_told(request: str) -> str needs { std.sys.Fs } {
+    let answer = answered_request(request) catch { BuildError { message } => { return "refused: $message" } }
+    answer_text(answer)
+}
+
 priv const INTENT_CASES: str = "fixtures/intent"
 
 /// The plan that plans nothing, whose checks fail over a font of any glyph and leave the intent's to be read.
