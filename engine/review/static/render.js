@@ -99,6 +99,12 @@ export function namerDotStandInEntities(entities) {
   return entities.replace(/&#x0*b7;/giu, '&#xF8FF;');
 }
 
+// Whether the unit's text starts with a combining accent, which has no letter to stand on and so draws to the left of where the text starts.
+export function startsWithAccent(unit) {
+  const first = /^&#x([0-9a-f]+);/iu.exec(unit?.text_entities ?? '');
+  return first !== null && /^\p{M}/u.test(String.fromCodePoint(Number.parseInt(first[1], 16)));
+}
+
 // What San Francisco can show the usual form of in a unit's text, or null: of a unit of characters outside Quikscript, the words that draw something and whose accents all compose with their letters. San Francisco has no place for the accent of a letter that Unicode has no single character for, such as H̄, and draws it at the letter's right edge. Quikscript's letters are private-use code points, which it lacks or gives pictures of its own.
 export function referenceText(unit) {
   if (unit?.group !== 'non-quikscript' || typeof unit.text_entities !== 'string') return null;

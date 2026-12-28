@@ -1637,6 +1637,19 @@ details.group {
   }
 }
 
+/* A text that starts with an accent draws it to the left of the text's start, where the samples' scrolling boxes would cut it off (`startsWithAccent` in static/render.js). San Francisco's can also reach past the text's end. */
+.sample.leading-accent {
+  .qs,
+  .qs-plain,
+  .reference {
+    padding-left: 0.5em;
+  }
+
+  .reference {
+    padding-right: 0.5em;
+  }
+}
+
 /* The run without marks at a middle size, and at one font pixel per CSS pixel, the size it reads at unmagnified. The middle size is two font pixels per CSS pixel, except on a screen with exactly two device pixels per CSS pixel, where 16.5px gives three device pixels per font pixel. */
 .qs-plain {
   &.middle {
