@@ -1621,6 +1621,22 @@ details.group {
   }
 }
 
+/* The unit's text in the Mac's system font (`withReference` in static/app.js), at the size of the magnified samples and without the stylistic sets of the sample it stands in. */
+.reference {
+  flex: 0 1 auto;
+  min-width: 0;
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  font-size: var(--font-size);
+  font-feature-settings: normal;
+  line-height: 1.4;
+  white-space: pre;
+  overflow-x: auto;
+
+  &.several {
+    font-size: 22px;
+  }
+}
+
 /* The run without marks at a middle size, and at one font pixel per CSS pixel, the size it reads at unmagnified. The middle size is two font pixels per CSS pixel, except on a screen with exactly two device pixels per CSS pixel, where 16.5px gives three device pixels per font pixel. */
 .qs-plain {
   &.middle {

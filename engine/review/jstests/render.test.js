@@ -56,6 +56,7 @@ import {
   searchHaystack,
   searchUnits,
   drawnWithKerning,
+  referenceText,
 } from '../static/render.js';
 
 const fixtureDir = new URL('../fixtures/', import.meta.url);
@@ -530,6 +531,21 @@ test('triageOrder reads a row\'s place in the manifest index and puts a record w
   const rows = [{ id: 'b', order: 2, group: 'x' }, { id: 'a', group: 'x' }, { id: 'c', order: 0, group: 'y' }];
   assert.deepEqual(orderWorklist(rows, null).map((row) => row.id), ['c', 'b', 'a']);
   assert.deepEqual(orderWorklist(rows, 'given').map((row) => row.id), ['b', 'a', 'c']);
+});
+
+test('referenceText gives what San Francisco can show of a unit outside Quikscript', () => {
+  const unit = { group: 'non-quikscript', text_entities: '&#x0105;' };
+  const shown = (text_entities) => referenceText({ ...unit, text_entities });
+  assert.equal(referenceText(unit), '\u0105');
+  assert.equal(shown('&#x0061;&#x0328;&#x0020;&#x0065;'), '\u0105 e', 'an accent composes with its letter');
+  assert.equal(shown('&#x0048;&#x0304;&#x0020;&#x0048;&#x0307;'), '\u1E22', 'a word whose accent has no place in San Francisco is left out');
+  assert.equal(shown('&#x0048;&#x0304;'), null);
+  assert.equal(shown('&#xE650;'), null, 'San Francisco has no Quikscript letters');
+  assert.equal(shown('&#x2028;'), null, 'a separator draws nothing');
+  assert.equal(shown('&#x0020;&#x200C;'), null);
+  assert.equal(shown(null), null, 'a unit of a glyph no text draws');
+  assert.equal(referenceText({ ...unit, group: 'qsPea:qsTea' }), null);
+  assert.equal(referenceText(null), null);
 });
 
 test('drawnWithKerning is true only on a unit that says it shows a kern value', () => {

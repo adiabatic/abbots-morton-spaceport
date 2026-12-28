@@ -90,6 +90,7 @@ import {
   tokenSeparators,
   searchUnits,
   drawnWithKerning,
+  referenceText,
 } from './render.js';
 import { deepLinkMove, emptyCorpus, indexCorpus, machineFolds, unitsInView, worklistUnits } from './corpus.js';
 import {
@@ -358,6 +359,19 @@ function buildSample(unit, side, featureSettings) {
   return sample;
 }
 
+// Puts the unit's text in San Francisco, which shows where an accent usually goes, at the right of its after sample, unless San Francisco says nothing of the unit (`referenceText`).
+function withReference(sample, unit) {
+  const text = referenceText(unit);
+  if (text === null) return sample;
+  const reference = el('div', 'reference', text);
+  reference.title = 'San Francisco';
+  // A text of several words goes under the small runs at their size, so that it takes no width from the magnified cell.
+  const several = sample.querySelector('.run').textContent.includes(' ');
+  reference.classList.toggle('several', several);
+  (several ? sample.querySelector('.plain-stack') : sample).append(reference);
+  return sample;
+}
+
 function appendMarkedTokens(node, tokens, separators, unit) {
   for (const run of tokenMarkRuns(tokens, separators, unit.pair_codepoints)) {
     node.append(run.pair ? el('span', 'pair-mark', run.text) : document.createTextNode(run.text));
@@ -463,7 +477,7 @@ function buildRow(unit) {
   noteArea.append(note, el('time', 'verdict-at'));
 
   const groups = renderGroupsOf(unit);
-  row.append(label, buildSample(unit, 'before', groups[0].featureSettings), buildSample(unit, 'after', groups[0].featureSettings));
+  row.append(label, buildSample(unit, 'before', groups[0].featureSettings), withReference(buildSample(unit, 'after', groups[0].featureSettings), unit));
   for (const group of groups) {
     if (group.primary) continue;
     const extra = el('div', 'render-group');
@@ -1100,7 +1114,8 @@ function buildClusterCard(cluster, position) {
     const pair = el('div', 'render-pair');
     pair.append(el('div', 'config-label', group.label));
     pair.append(buildSample(cluster.exemplar, 'before', group.featureSettings));
-    pair.append(buildSample(cluster.exemplar, 'after', group.featureSettings));
+    const after = buildSample(cluster.exemplar, 'after', group.featureSettings);
+    pair.append(group.primary ? withReference(after, cluster.exemplar) : after);
     card.append(pair);
   }
   const judge = el('p', 'representatives');
