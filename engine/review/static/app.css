@@ -1637,18 +1637,18 @@ details.group {
   }
 }
 
-/* Room for the accents that reach past a line's box, where the samples' scrolling boxes would cut them off (`accentClasses` in static/render.js). One accent on a letter reaches a fraction of a pixel past it, a second above up to 0.4em, and a second below up to 0.3em. San Francisco's accent alone also reaches past the text's end. */
+/* Room for the accents that reach past a line's box, where the samples' scrolling boxes would cut them off (`accentClasses` in static/render.js). One accent on a letter reaches a fraction of a pixel past it, a second above up to 0.4em, and a second below up to 0.3em. The room above is whole pixels of the font, and the rest half ones, so that the magnified text and its grid land on the same screen pixels. San Francisco's accent alone also reaches past the text's end. */
 .sample.accented {
-  --above: 0.05em;
-  --below: 0.05em;
-  --before: 0.05em;
+  --above: calc(1em / 11);
+  --below: calc(1em / 22);
+  --before: calc(1em / 22);
 
   &.stacked-above {
-    --above: 0.4em;
+    --above: calc(5em / 11);
   }
 
   &.stacked-below {
-    --below: 0.31em;
+    --below: calc(7em / 22);
   }
 
   &.leading-accent {
@@ -1695,6 +1695,8 @@ details.group {
       var(--grid-color) 75%
     ),
     linear-gradient(45deg, var(--grid-color) 25%, transparent 25%, transparent 75%, var(--grid-color) 75%);
+  /* The grid starts where the text does, whatever room `.sample.accented` puts around it. */
+  background-origin: content-box;
   background-size: 16px 16px;
   background-position:
     0 5.6px,
