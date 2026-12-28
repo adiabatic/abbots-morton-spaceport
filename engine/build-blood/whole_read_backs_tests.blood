@@ -1,8 +1,8 @@
-// Read-backs of whole fonts, whose cases are in `fixtures/whole-read-backs/cases.json`, which `engine/fixtures/make_readback_fixtures.py` writes: a font, the Bold beside it, a plan, a glyph-facts sidecar and the build's intent, each a file of `store/` named by its hash, and whether the read-back is refused. `golden/` holds the report of every case that is not, and the message of the coverage check where the case asks for one. `wrong-fonts.json.gz` holds fonts compiled otherwise than the sources of their request say, or edited since: the files, the runs over them with `@AT@` for the run's folder, and the answer to each.
+// Read-backs of whole fonts, whose cases are in `fixtures/whole-read-backs/cases.json`, which `engine/fixtures/make_readback_fixtures.py` writes. The captured cases are read back here: a font, the Bold beside it, a plan, a glyph-facts sidecar and the build's intent, each a file of `store/` named by its hash, and whether the read-back is refused. The built cases, whose fonts the writer builds when the tests run, are read back by `engine/test_program_runs_readback.py`, which also holds `golden/` to the cases. `golden/` holds the report of every case that is not refused, and the message of the coverage check where the case asks for one. `wrong-fonts.json.gz` holds fonts compiled otherwise than the sources of their request say, or edited since: the files, the runs over them with `@AT@` for the run's folder, and the answer to each.
 //
 // `wrong-fonts.json.gz` is one JSON object, edited by hand: unpack it, change it and pack it again. `files` are those every run starts from: a request, a plan that plans nothing, the glyph files under `right/`, and the Regular and the Bold compiled from them. Each run has a `name` that says what is wrong with it (`right-fonts` has nothing wrong), its own `files`, which stand over the shared ones, `ok`, whether the report says no more than that the plan plans nothing (`NOTHING_PLANNED`), and `printed`. A file is a string with one character for each byte. In the runs before `bearing-of-bold` the fonts and the glyph files say something else than the shared ones, but for `metadata-left-out`, whose glyph files alone do; in it and those after, the fonts alone are changed. A changed font has to be made with a compile or a font editor, since nothing in the repository makes these again.
 //
-// The reports, `printed` among them, are the read-back's own (`uv run python -m engine.tools.goldens whole-read-backs`), and `refused` in `cases.json`, a phrase the refusal holds, and a run's `ok` are written by hand.
+// The reports, `printed` among them, are the read-back's own (`uv run python -m engine.tools.goldens whole-read-backs`, which writes the built cases' goldens through `engine/test_program_runs_readback.py` too), and `refused` in `cases.json`, a phrase the refusal holds, and a run's `ok` are written by hand.
 //
 // So is `expect` there, which says what a case is for, and which every case that is not refused has: `pass`; `divergences`, the whole list of the report's lines; `lines`, each a part of one line, or a list of parts that one line holds in order; `named`, for a part the whole list of the lines that hold it; and `checked`, some of the report's `checked` values. The tests that write the goldens hold the read-back's own report to it, so a report that breaks it becomes no golden. Edit an `expect` only where a change means to move what it holds.
 namespace ams_build
@@ -188,40 +188,19 @@ priv fn assert_read_back(start: str) needs { std.sys.Env, std.sys.Fs, std.test.A
 }
 
 @tag("golden", "golden-whole-read-backs")
-test "a whole Senior and each corruption of it are reported as their goldens say" { provide { std.sys.Host } { assert_read_back("full")? } }
-
-@tag("golden", "golden-whole-read-backs")
-test "a font whose settlement lookup holds its rules itself and each corruption of it are reported as their goldens say" { provide { std.sys.Host } { assert_read_back("undispatched")? } }
-
-@tag("golden", "golden-whole-read-backs")
 test "each font and plan kept from a fault is reported as its golden says" { provide { std.sys.Host } { assert_read_back("captured")? } }
 
 @tag("golden", "golden-whole-read-backs")
-test "each case of a whole read-back is run by a test" {
+test "each captured case of a whole read-back is run by a test" {
     provide { std.sys.Host } {
-        let kinds: [str; 3] = ["full", "undispatched", "captured"]
+        let kinds: [str; 1] = ["captured"]
         assert run_by_none(kinds, "whole_read_backs_tests.blood", "assert_read_back(") == ""
         let doc = ams_kernel.parse_json(whole_text("$WHOLE_CASES/cases.json"))?
         for at in 0..doc.len(doc.root) {
-            let name = text_at(doc, doc.item(doc.root, at), "name")
-            let run = false
-            for kind in kinds { run = run || name.starts_with(kind) }
-            if !run { std.test.fail_msg("no test runs the case `$name` of $WHOLE_CASES/cases.json: a test takes those whose names start with `full`, `undispatched` or `captured`") }
-        }
-    }
-}
-
-test "the goldens of whole read-backs are those of the cases that are not refused" {
-    provide { std.sys.Host } {
-        let doc = ams_kernel.parse_json(whole_text("$WHOLE_CASES/cases.json"))?
-        let wanted: Vec<str> = []
-        for at in 0..doc.len(doc.root) {
             let case = doc.item(doc.root, at)
-            if doc.kind(at_key(doc, case, "refused")) == .String { continue }
-            wanted.push("${text_at(doc, case, "name")}.json")
-            if doc.kind(at_key(doc, case, "coverage")) != .Null { wanted.push("${text_at(doc, case, "name")}.coverage") }
+            let name = text_at(doc, case, "name")
+            if text_at(doc, case, "source") == "captured" && !name.starts_with("captured") { std.test.fail_msg("no test runs the case `$name` of $WHOLE_CASES/cases.json: the test here takes the captured cases whose names start with `captured`, and engine/test_program_runs_readback.py the built ones") }
         }
-        assert goldens_apart("$WHOLE_CASES/golden", wanted)? == ""
     }
 }
 
@@ -264,75 +243,6 @@ test "a font compiled otherwise than its sources say, or edited since, diverges 
             hold_verdict("the run `${text_at(doc, run, "name")}`", wrong_font_verdict(answers[at])?, value_at(doc, run, "ok"), "`ok` in wrong-fonts.json.gz")
             if leave_members("$WHOLE_CASES/wrong-fonts.json.gz", ["runs", "$at"], [("printed", .Some(ams_kernel.json_str(answers[at])))]) { continue }
             assert_kept_text(doc.text(ams_sweep.field_of(doc, run, "name")).to_owned(), answers[at], doc.text(ams_sweep.field_of(doc, run, "printed")).to_owned())
-        }
-    }
-}
-
-/// A font's 16-bit number at a byte.
-priv fn font_word(font: [u8], at: u64) -> u64 { std.bytes.load_u16_be(font, at).to_u64() }
-
-/// Where a font's directory names a table, and where the table is.
-priv fn font_table(font: [u8], tag: str) -> (u64, u64) {
-    for index in 0..font_word(font, 4) {
-        let record = 12 + 16 * index
-        if font[record..record + 4] == std.bytes.of_str(tag)[..] { return (record, std.bytes.load_u32_be(font, record + 8).to_u64()) }
-    }
-    (0, 0)
-}
-
-/// What a read-back of the font whose settlement lookup holds its rules itself says once some of its bytes are others, or once its file or its plan's is another.
-priv fn altered_told(files: [(str, Vec<u8>)], name: str, bytes: [u8]) -> str fails { std.sys.IoError } {
-    provide { std.sys.MemFs } {
-        for (file, held) in files { if name != file || bytes.len() > 0 { std.sys.Fs.write_atomic(file, if name == file { bytes.to_vec() } else { held.clone() })? } }
-        request_told("{\"format\":\"ams-readback/2\",\"font\":\"font.otf\",\"bold\":null,\"plan\":\"plan.json\",\"variation_sequences\":[],\"coverage\":null,\"intent\":null}")
-    }
-}
-
-test "a font that a shaper reads otherwise than the compile wrote it is refused, and so is a file that is no font or no plan" {
-    provide { std.sys.Host } {
-        let folder = package_file(WHOLE_CASES)
-        let doc = ams_kernel.parse_json(std.sys.Fs.read_text("$folder/cases.json")?)?
-        let files: Vec<(str, Vec<u8>)> = []
-        for at in 0..doc.len(doc.root) {
-            let case = doc.item(doc.root, at)
-            if doc.text(ams_sweep.field_of(doc, case, "name")) != "undispatched" { continue }
-            files.push(("font.otf", stored(folder, doc, doc.field(case, "font"), "otf")? ?? []))
-            files.push(("plan.json", stored(folder, doc, doc.field(case, "plan"), "json")? ?? []))
-        }
-        assert files.len() == 2 && !altered_told(files, "", [])?.starts_with("refused: ")
-        let font = files[0].1.clone()
-        let gsub = font_table(font, "GSUB").1
-        let features = gsub + font_word(font, gsub + 6)
-        let calt: u64 = 0
-        for index in 0..font_word(font, features) {
-            let record = features + 2 + 6 * index
-            if font[record..record + 4] == std.bytes.of_str("calt")[..] { calt = features + font_word(font, record + 4) }
-        }
-        let lookups = gsub + font_word(font, gsub + 8)
-        // An extension lookup of more than one subtable, whose second takes another type than its first.
-        let second: u64 = 0
-        for index in 0..font_word(font, lookups) {
-            let lookup = lookups + font_word(font, lookups + 2 + 2 * index)
-            if second == 0 && font_word(font, lookup) == 7 && font_word(font, lookup + 4) > 1 { second = lookup + font_word(font, lookup + 8) }
-        }
-        assert calt > 0 && second > 0
-        let edits: [(u64, [u8], str); 6] = [
-            (font_table(font, "maxp").1, [0, 1], "its maxp is of version 0x00015000"),
-            (font_table(font, "hhea").1, [0, 2], "its hhea is of version 2.0"),
-            (font_table(font, "cmap").1, [0, 1], "its cmap is of version 1"),
-            (calt, [0, 4], "its calt feature holds params"),
-            (second + 2, [0, 1], "subtables are of two types"),
-            (font_table(font, "OS/2").0 + 8, [0, 0, 0, 0], "its OS/2 table starts inside the table directory"),
-        ]
-        for (at, bytes, part) in edits {
-            let edited = font.clone()
-            for i in 0..bytes.len() { edited[at + i] = bytes[i] }
-            let told = altered_told(files, "font.otf", edited)?
-            assert told.starts_with("refused: font.otf: ") && told.contains(part)
-        }
-        for (name, bytes, part) in [("font.otf", font[..600].to_vec(), "past"), ("font.otf", std.bytes.of_str("\0\u{1}\0\0 a TrueType header"), "not a CFF-flavored OpenType font"), ("font.otf", [], "No such file"), ("plan.json", std.bytes.of_str("[]"), "not an object")] {
-            let told = altered_told(files, name, bytes)?
-            assert told.starts_with("refused: $name: ") && told.contains(part)
         }
     }
 }

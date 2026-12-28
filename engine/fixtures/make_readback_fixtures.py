@@ -1,30 +1,28 @@
-"""Write the cases of read-back's whole fonts (`engine/build-blood/whole_read_backs_tests.blood`) into `engine/build-blood/fixtures/whole-read-backs/`: small compiled fonts, their plans and the cases over them.
+"""The read-back cases of whole fonts, in `engine/build-blood/fixtures/whole-read-backs/`: the built cases, whose fonts and plans `build` makes when the tests run, and the captured ones, whose fonts and plans are kept there. `engine/test_program_runs_readback.py` reads the built cases back, and `engine/build-blood/whole_read_backs_tests.blood` the captured ones.
 
-Every font, plan and glyph-facts sidecar is kept once, gzipped, under `store/` there, named by its sha256; `cases.json` names each case's files by their hashes. A case's `source` is one of two:
+`cases.json` there lists every case. A case's `source` is one of two:
 
-- This writer (`make_readback_fixtures.py`), which builds the case through the emit and compile path `engine/test_mini_fonts.py` takes (`compiled`: the build binary's emission and its compile), over the pipeline's mini fixture under `default` and `ss03`: `full`, the mini fixture with two kern records and a variation sequence, compiled as `run_build` compiles the shipped font (with the glyph files, `compile_exec.font_data`: the Latin features, the namer dot's mid-word glyphs, the variation glyphs) with Bold beside it, whose settlement lookup is dispatched and which carries the foreign lookups; `undispatched`, the mini fixture narrowed to `UNDISPATCHED_ALPHABET`, whose settlement lookup holds its rules itself; corruptions of them, each a font (`FONT_CORRUPTIONS`) or a plan (`PLAN_CORRUPTIONS`), with the coverage check's sidecars; corruptions of them read back against the build's intent for them, which the binary's own read-back computes (`_intent`) and the store keeps as JSON, of the font's glyphs, advances, cmap and GDEF (`INTENT_CORRUPTIONS`, and `BYTE_CORRUPTIONS` for an edit fontTools would undo as it saves); and `full` compiled again with Latin features of lookup types glyph_data/'s Latin features do not use, or that pad its GSUB to either side of read-back's subtable offset floor (`FOREIGN_FEATURES`), two of them with a single substitution rewritten as a multiple one (`FOREIGN_SEQUENCES`) and one of those also with its contextual positioning rewritten as GPOS type 7 (`CONTEXTUAL_CASE`). The plans are the ones the emission writes, and a plan's corruption edits one. Only the cases whose name holds `intent` carry an intent; the others read back without one. Since the binary computes that intent, those cases show that a font which departs from it is refused, and not that the intent is right, which `engine/build-blood/intent_goldens_tests.blood` checks.
-- `captured`: a font and a plan this writer keeps as they are and does not build.
+- This writer (`make_readback_fixtures.py`): a built case (`BUILT_CASES`), whose entry holds its name, refusal, source, description and `expect`, and whose files `build` makes into a folder for its base, through the emit and compile path `engine/test_mini_fonts.py` takes (`compiled`: the build binary's emission and its compile), over the pipeline's mini fixture under `default` and `ss03`: `full`, the mini fixture with two kern records and a variation sequence, compiled as `run_build` compiles the shipped font (with the glyph files, `compile_exec.font_data`: the Latin features, the namer dot's mid-word glyphs, the variation glyphs) with Bold beside it, whose settlement lookup is dispatched and which carries the foreign lookups; `undispatched`, the mini fixture narrowed to `UNDISPATCHED_ALPHABET`, whose settlement lookup holds its rules itself; corruptions of them, each a font (`FONT_CORRUPTIONS`) or a plan (`PLAN_CORRUPTIONS`), with the coverage check's sidecars; corruptions of them read back against the build's intent for them, which the binary's own read-back computes (`_intent`) and `build` writes as JSON, of the font's glyphs, advances, cmap and GDEF (`INTENT_CORRUPTIONS`, and `BYTE_CORRUPTIONS` for an edit fontTools would undo as it saves); and `full` compiled again with Latin features of lookup types glyph_data/'s Latin features do not use, or that pad its GSUB to either side of read-back's subtable offset floor (`FOREIGN_FEATURES`), two of them with a single substitution rewritten as a multiple one (`FOREIGN_SEQUENCES`) and one of those also with its contextual positioning rewritten as GPOS type 7 (`CONTEXTUAL_CASE`). The plans are the ones the emission writes, and a plan's corruption edits one. Only the cases whose name holds `intent` carry an intent; the others read back without one. Since the binary computes that intent, those cases show that a font which departs from it is refused, and not that the intent is right, which `engine/build-blood/intent_goldens_tests.blood` checks. `request` lays a case's files from its base's folder and gives its read-back request.
+- `captured`: a font, a plan and the rest of its request that this writer keeps as they are and does not build. Each file is kept once, gzipped, under `store/` there, named by its sha256, and the entry names it by that hash.
 
-Each case carries a `description`, what it is in plain words, and, unless read-back refuses it, an `expect`, what its report must hold: `pass`; `lines`, each a substring, or a list of substrings in order, of one divergence line; `named`, for a substring, the whole list of the divergence lines that hold it; `divergences`, the whole list; and `checked`, values of the report's `checked`. A case it refuses names in `refused` the phrase its refusal holds. The writer writes a built case's description and keeps every case's `expect`; a new case's `expect` is written by hand. The goldens under `golden/` there are not this writer's: `<case>.json`, the summary text, and, for a case that asks for the coverage check, `<case>.coverage`, its message as JSON, or `null`. Nor is `wrong-fonts.json.gz`.
+Each case carries a `description`, what it is in plain words, and, unless read-back refuses it, an `expect`, what its report must hold: `pass`; `lines`, each a substring, or a list of substrings in order, of one divergence line; `named`, for a substring, the whole list of the divergence lines that hold it; `divergences`, the whole list; and `checked`, values of the report's `checked`. A case it refuses names in `refused` the phrase its refusal holds. The writer writes a built case's entry from `BUILT_CASES` and keeps every case's `expect`; a new case's `expect` is written by hand. The goldens under `golden/` there are not this writer's: `<case>.json`, the summary text, and, for a case that asks for the coverage check, `<case>.coverage`, its message as JSON, or `null`. Nor is `wrong-fonts.json.gz`.
 
-Run it from the repository root: `uv run python -m engine.fixtures.make_readback_fixtures` builds the built cases again (the fonts are the build binary's output, so they move with it, and the corruptions fontTools' edits of them), keeps the captured ones, and drops the files no case names. A case whose font or plan moves can move its golden too: write the goldens next with `uv run python -m engine.tools.goldens whole-read-backs`, and read every changed line against the change.
+Run it from the repository root: `uv run python -m engine.fixtures.make_readback_fixtures` writes the built cases' entries again, keeps the captured ones, and drops the files of the store that no captured case names. A change to the build binary, to the corruptions or to glyph_data/'s Latin part can move a built case's report and its golden: write the goldens next with `uv run python -m engine.tools.goldens whole-read-backs`, and read every changed line against the change.
 
-`engine/test_fixture_writers.py` holds the cases, plans, intents and sidecars to what this writes, and leaves out the fonts, because a font carries the metadata it is compiled with: its version, the version's texts in `name` and the checksum in `head` move with `glyph_data/metadata.yaml`.
+`engine/test_fixture_writers.py` holds `cases.json` and the store to what this writes. `program_runs` gives the built cases' read-backs to `make blood-compare ARGS=--runs`.
 """
 
 from __future__ import annotations
 
 import copy
 import dataclasses
-import gzip
-import hashlib
 import json
 import struct
-import tempfile
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, NamedTuple
 
+from engine.fixtures.program_runs import AT, ProgramRun
 from engine.pipeline import compile_exec, glyph_facts, readback_exec
 from engine.tools import gsub_rules
 
@@ -43,40 +41,6 @@ Plan = dict[str, Any]
 def plan_bytes(plan: Plan) -> bytes:
     """The plan written as the build binary writes one."""
     return (json.dumps(plan, separators=(",", ":")) + "\n").encode()
-
-
-def store(data: bytes, kind: str) -> str:
-    """Keep `data` in the store, gzipped with no timestamp, and return its hash."""
-    digest = hashlib.sha256(data).hexdigest()[:16]
-    STORE.mkdir(parents=True, exist_ok=True)
-    path = STORE / f"{digest}.{kind}.gz"
-    if not path.exists():
-        path.write_bytes(gzip.compress(data, compresslevel=9, mtime=0))
-    return digest
-
-
-def build_full(directory: Path) -> tuple[Plan, dict[str, Any]]:
-    """`engine/test_mini_fonts.py`'s `full` fixture, written under `directory`: Regular, Bold and the plan, with the variation sequences, the runes and the build's intent; and Regular compiled again with each of `FOREIGN_FEATURES`' Latin features, as `<name>.otf`."""
-    from engine.test_mini_fonts import compiled, kerned_spec
-
-    build = compiled(kerned_spec(variation=True), directory, "font.otf", whole=True)
-    build.bold.rename(directory / "bold.otf")
-    emission = build.emission
-    sequences = emission.chain.variation_sequences
-    for name, extra, _description, _refused in FOREIGN_FEATURES:
-        # The compile takes the Latin features ahead of the Quikscript feature code, so statements written ahead of the rune statements follow the Latin features where glyph_data/'s own would.
-        compile_exec.build_font(
-            emission.glyphs,
-            [*extra, *emission.code()],
-            directory / f"{name}.otf",
-            glyph_files=compile_exec.font_data()[0],
-            variation_sequences=sequences,
-        )
-    for name, replaced in FOREIGN_SEQUENCES.items():
-        gsub_rules.write_sequences(directory / f"{name}.otf", replaced)
-    _as_contextual_positioning(directory / f"{CONTEXTUAL_SOURCE}.otf", directory / f"{CONTEXTUAL_CASE}.otf")
-    intent = _intent(build.font, emission.plan, build.sources)
-    return emission.plan, {"variation": sequences, "runes": list(build.spec.runes), "intent": intent}
 
 
 def _intent(font: Path, plan: Plan, sources: readback_exec.IntentSources) -> dict[str, Any]:
@@ -121,14 +85,6 @@ def _as_contextual_positioning(source: Path, target: Path) -> None:
         font.save(str(target))
     finally:
         font.close()
-
-
-def build_undispatched(directory: Path) -> tuple[Plan, Any]:
-    """`engine/test_mini_fonts.py`'s `undispatched` fixture, written under `directory`: the font, with its plan and the build's intent."""
-    from engine.test_mini_fonts import compiled, undispatched_spec
-
-    build = compiled(undispatched_spec(), directory, "font.otf")
-    return build.emission.plan, _intent(build.font, build.emission.plan, build.sources)
 
 
 def _feature(font, table: str, tag: str):
@@ -791,7 +747,7 @@ def _contextual(
     ]
 
 
-# The Latin features `build_full` compiles `full` again with: each case, its feature statements, its description, and the phrase read-back's refusal holds when it refuses the font. The first two hold a GSUB substitution of one glyph, which `FOREIGN_SEQUENCES` makes a multiple one, a GSUB contextual lookup and a GPOS contextual lookup, each over a context of no backtrack and no lookahead, the first over Latin glyphs alone and the second over rune glyphs; the next hold ligature lookups of several subtables that cover one first glyph, which a shaper tries in subtable order; the last two pad the GSUB to either side of read-back's subtable offset floor (`_offset_padding`).
+# The Latin features `build` compiles `full` again with: each case, its feature statements, its description, and the phrase read-back's refusal holds when it refuses the font. The first two hold a GSUB substitution of one glyph, which `FOREIGN_SEQUENCES` makes a multiple one, a GSUB contextual lookup and a GPOS contextual lookup, each over a context of no backtrack and no lookahead, the first over Latin glyphs alone and the second over rune glyphs; the next hold ligature lookups of several subtables that cover one first glyph, which a shaper tries in subtable order; the last two pad the GSUB to either side of read-back's subtable offset floor (`_offset_padding`).
 FOREIGN_FEATURES: tuple[tuple[str, list[Any], str, str | None], ...] = (
     (
         "full-foreign-contextual",
@@ -912,196 +868,227 @@ PLAN_CORRUPTIONS = (
 )
 
 
-def built_cases(directory: Path) -> list[dict[str, Any]]:
-    """Build both fonts and every corruption under `directory`, keep them in the store, and return their cases."""
-    from fontTools.ttLib import TTFont
+class Case(NamedTuple):
+    """A built case: its name, the base whose build holds its files (`build`), its description, the files of that build it reads back (`<font>.otf`, `<plan>.json`, its Bold `<bold>.otf` or none, its glyph-facts sidecar `<coverage>.json` or none), whether it gives the build's variation sequences and the build's intent, and the phrase read-back's refusal holds when it refuses the case."""
 
-    full_dir, undispatched_dir = directory / "full", directory / "undispatched"
-    full_plan, full = build_full(full_dir)
-    undispatched_plan, undispatched_intent = build_undispatched(undispatched_dir)
-    plans = {"full": full_plan, "undispatched": undispatched_plan}
-    intents = {"full": full["intent"], "undispatched": undispatched_intent}
-    fonts: dict[str, str] = {}
-    for base, held in (("full", full_dir), ("undispatched", undispatched_dir)):
-        fonts[f"{base}/font"] = store((held / "font.otf").read_bytes(), "otf")
-        fonts[f"{base}/plan"] = store(plan_bytes(plans[base]), "json")
-        fonts[f"{base}/intent"] = store((json.dumps(intents[base]) + "\n").encode(), "json")
-    fonts["full/bold"] = store((full_dir / "bold.otf").read_bytes(), "otf")
-    for name, base, corrupt, _refused in FONT_CORRUPTIONS + INTENT_CORRUPTIONS:
-        held = directory / base
-        font = TTFont(str(held / "font.otf"), recalcTimestamp=False)
-        try:
-            corrupt(font, plans[base])
-            out = held / f"{name}.otf"
-            font.save(str(out))
-        finally:
-            font.close()
-        fonts[name] = store(out.read_bytes(), "otf")
-    for name, base, edit in BYTE_CORRUPTIONS:
-        fonts[name] = store(edit((directory / base / "font.otf").read_bytes()), "otf")
-    for name, corrupt in PLAN_CORRUPTIONS:
-        plan = copy.deepcopy(plans["undispatched"])
-        corrupt(plan)
-        fonts[name] = store(plan_bytes(plan), "json")
-    for name, _extra, _description, _refused in FOREIGN_FEATURES:
-        fonts[name] = store((full_dir / f"{name}.otf").read_bytes(), "otf")
-    fonts[CONTEXTUAL_CASE] = store((full_dir / f"{CONTEXTUAL_CASE}.otf").read_bytes(), "otf")
-    facts = sorted(
-        name for name in TTFont(str(full_dir / "font.otf")).getGlyphOrder() if name.startswith("qs")
-    )
-    sidecar = {"format": glyph_facts.GLYPH_FACTS_FORMAT, "glyphs": {name: {} for name in facts}}
-    short = {**sidecar, "glyphs": {name: {} for name in facts[1:]} | {"qsGone": {}}}
-    whole = store((json.dumps(sidecar, indent=2) + "\n").encode(), "json")
-    shortened = store((json.dumps(short, indent=2) + "\n").encode(), "json")
-    variation = [
-        [selector, [[base, glyph] for base, glyph in mapping.items()]]
-        for selector, mapping in full["variation"].items()
-    ]
+    name: str
+    base: str
+    description: str
+    font: str = "font"
+    plan: str = "plan"
+    bold: str | None = None
+    variation: bool = False
+    coverage: str | None = None
+    intent: bool = False
+    refused: str | None = None
 
-    def case(
-        name,
-        description,
-        font,
-        plan,
-        bold=None,
-        variation_sequences=(),
-        coverage=None,
-        refused=None,
-        intent=None,
-    ):
-        return {
-            "name": name,
-            "font": font,
-            "bold": bold,
-            "plan": plan,
-            "variation_sequences": list(variation_sequences),
-            "coverage": None if coverage is None else {"facts": coverage, "runes": full["runes"]},
-            "intent": intent,
-            "refused": refused,
-            "source": SOURCE,
-            "description": description,
-        }
 
+def _built_cases() -> tuple[Case, ...]:
     cases = [
-        case(
+        Case(
+            "full",
             "full",
             "The mini fixture with two kern records and a variation sequence, compiled as the shipped Senior Regular is, with Bold beside it, read back with the glyph-facts sidecar's coverage check: it passes, and records the foreign lookups.",
-            fonts["full/font"],
-            fonts["full/plan"],
-            bold=fonts["full/bold"],
-            variation_sequences=variation,
-            coverage=whole,
+            bold="bold",
+            variation=True,
+            coverage="facts",
         ),
-        case(
+        Case(
             "full-coverage-short",
+            "full",
             "full, with a glyph-facts sidecar that lacks the first rune glyph and names one the font does not hold.",
-            fonts["full/font"],
-            fonts["full/plan"],
-            variation_sequences=variation,
-            coverage=shortened,
+            variation=True,
+            coverage="facts-short",
         ),
-        case(
+        Case(
             "full-no-variation",
+            "full",
             "full and its Bold, read back with a request that names no variation sequence.",
-            fonts["full/font"],
-            fonts["full/plan"],
-            bold=fonts["full/bold"],
+            bold="bold",
         ),
-        case(
+        Case(
             "full-bold-is-regular",
+            "full",
             "full, with full-retargeted given as its Bold, so Bold's layout and outlines are not Regular's, past the fifty divergences the report lists.",
-            fonts["full/font"],
-            fonts["full/plan"],
-            bold=fonts["full-retargeted"],
-            variation_sequences=variation,
+            bold="full-retargeted",
+            variation=True,
         ),
-        case(
+        Case(
+            "undispatched",
             "undispatched",
             "The mini fixture narrowed to ·Tea, ·Oy and their ligature, whose settlement lookup holds its rules itself: it passes, read whole.",
-            fonts["undispatched/font"],
-            fonts["undispatched/plan"],
         ),
-        case(
+        Case(
             "full-intent",
+            "full",
             "full, with Bold and the sidecar as `full` reads them, read back against the build's intent too: every glyph and its advance, every code point of the Latin, Shavian and rune glyphs, and GDEF's Latin marks and bases; it passes.",
-            fonts["full/font"],
-            fonts["full/plan"],
-            bold=fonts["full/bold"],
-            variation_sequences=variation,
-            coverage=whole,
-            intent=fonts["full/intent"],
+            bold="bold",
+            variation=True,
+            coverage="facts",
+            intent=True,
         ),
-        case(
+        Case(
             "undispatched-intent",
+            "undispatched",
             "undispatched read back against the build's intent for a font of runes alone, which classes no glyph in GDEF and writes none: it passes.",
-            fonts["undispatched/font"],
-            fonts["undispatched/plan"],
-            intent=fonts["undispatched/intent"],
+            intent=True,
         ),
     ]
     for name, base, corrupt, refused in FONT_CORRUPTIONS:
-        extra = {"variation_sequences": variation} if base == "full" else {}
-        description = f"{base}: {corrupt.__doc__}"
-        cases.append(case(name, description, fonts[name], fonts[f"{base}/plan"], refused=refused, **extra))
-    for name, base, corrupt, refused in INTENT_CORRUPTIONS:
-        extra = {"variation_sequences": variation} if base == "full" else {}
         cases.append(
-            case(
+            Case(
+                name, base, f"{base}: {corrupt.__doc__}", font=name, variation=base == "full", refused=refused
+            )
+        )
+    for name, base, corrupt, refused in INTENT_CORRUPTIONS:
+        cases.append(
+            Case(
                 name,
+                base,
                 f"{base} against the build's intent: {corrupt.__doc__}",
-                fonts[name],
-                fonts[f"{base}/plan"],
+                font=name,
+                variation=base == "full",
+                intent=True,
                 refused=refused,
-                intent=fonts[f"{base}/intent"],
-                **extra,
             )
         )
     for name, base, edit in BYTE_CORRUPTIONS:
         cases.append(
-            case(
+            Case(
                 name,
+                base,
                 f"{base} against the build's intent: {edit.__doc__}",
-                fonts[name],
-                fonts[f"{base}/plan"],
-                variation_sequences=variation,
-                intent=fonts[f"{base}/intent"],
+                font=name,
+                variation=True,
+                intent=True,
             )
         )
     for name, corrupt in PLAN_CORRUPTIONS:
-        cases.append(
-            case(
-                name,
-                f"undispatched against a plan: {corrupt.__doc__}",
-                fonts["undispatched/font"],
-                fonts[name],
-            )
-        )
+        cases.append(Case(name, "undispatched", f"undispatched against a plan: {corrupt.__doc__}", plan=name))
     for name, _extra, description, refused in FOREIGN_FEATURES:
-        cases.append(
-            case(
-                name,
-                description,
-                fonts[name],
-                fonts["full/plan"],
-                variation_sequences=variation,
-                refused=refused,
-            )
-        )
+        cases.append(Case(name, "full", description, font=name, variation=True, refused=refused))
     cases.append(
-        case(
+        Case(
             CONTEXTUAL_CASE,
+            "full",
             f"{CONTEXTUAL_SOURCE} with its GPOS contextual lookup, which the feature compiler writes as chained-context (type 8) for a rule of no backtrack and no lookahead, rewritten as contextual positioning (type 7): it reads as the chained lookup does.",
-            fonts[CONTEXTUAL_CASE],
-            fonts["full/plan"],
-            variation_sequences=variation,
+            font=CONTEXTUAL_CASE,
+            variation=True,
         )
     )
-    return cases
+    return tuple(cases)
+
+
+# Every built case, in the order `cases.json` lists them.
+BUILT_CASES = _built_cases()
+# The two bases, each with the name of its session build (`engine/test_program_runs_readback.py`), which `program_runs` gives the folders it builds them into.
+BASES = {"full": "read-back-full", "undispatched": "read-back-undispatched"}
+
+
+def build(base: str, directory: Path) -> None:
+    """Build `base` and every file a built case of it reads into `directory`: the font as `font.otf`, its plan as the emission writes it as `plan.json`, the build's intent for the font as `intent.json`, each corruption of the base as `<case>.otf` or `<case>.json`, and `build.json`, the runes, the glyphs minted, the settlement rules the emission counts, the variation sequences in the request's form, and what the binary computes the intent from (`readback_exec.IntentSources.document`). `full` adds Bold as `bold.otf`, the font compiled again with each of `FOREIGN_FEATURES`' Latin features, and the glyph-facts sidecars `facts.json`, which names every rune glyph of the font, and `facts-short.json`, which lacks the first and names one the font does not hold."""
+    from fontTools.ttLib import TTFont
+
+    from engine.test_mini_fonts import compiled, kerned_spec, undispatched_spec
+
+    if base == "full":
+        built = compiled(kerned_spec(variation=True), directory, "font.otf", whole=True)
+        built.bold.rename(directory / "bold.otf")
+    else:
+        built = compiled(undispatched_spec(), directory, "font.otf")
+    emission = built.emission
+    plan = emission.plan
+    (directory / "plan.json").write_bytes(plan_bytes(plan))
+    intent = _intent(built.font, plan, built.sources)
+    (directory / "intent.json").write_text(json.dumps(intent) + "\n")
+    sequences = emission.chain.variation_sequences
+    record = {
+        "runes": list(built.spec.runes),
+        "minted": sorted(built.minted),
+        "gsub_rule_count": emission.gsub_rule_count,
+        "variation": [
+            [selector, [[code, glyph] for code, glyph in mapping.items()]]
+            for selector, mapping in sequences.items()
+        ],
+        "sources": built.sources.document(),
+    }
+    (directory / "build.json").write_text(json.dumps(record) + "\n")
+    for name, of, corrupt, _refused in FONT_CORRUPTIONS + INTENT_CORRUPTIONS:
+        if of != base:
+            continue
+        font = TTFont(str(built.font), recalcTimestamp=False)
+        try:
+            corrupt(font, plan)
+            font.save(str(directory / f"{name}.otf"))
+        finally:
+            font.close()
+    for name, of, edit in BYTE_CORRUPTIONS:
+        if of == base:
+            (directory / f"{name}.otf").write_bytes(edit(built.font.read_bytes()))
+    if base == "undispatched":
+        for name, corrupt in PLAN_CORRUPTIONS:
+            corrupted = copy.deepcopy(plan)
+            corrupt(corrupted)
+            (directory / f"{name}.json").write_bytes(plan_bytes(corrupted))
+        return
+    for name, extra, _description, _refused in FOREIGN_FEATURES:
+        # The compile takes the Latin features ahead of the Quikscript feature code, so statements written ahead of the rune statements follow the Latin features where glyph_data/'s own would.
+        compile_exec.build_font(
+            emission.glyphs,
+            [*extra, *emission.code()],
+            directory / f"{name}.otf",
+            glyph_files=compile_exec.font_data()[0],
+            variation_sequences=sequences,
+        )
+    for name, replaced in FOREIGN_SEQUENCES.items():
+        gsub_rules.write_sequences(directory / f"{name}.otf", replaced)
+    _as_contextual_positioning(directory / f"{CONTEXTUAL_SOURCE}.otf", directory / f"{CONTEXTUAL_CASE}.otf")
+    facts = sorted(name for name in TTFont(str(built.font)).getGlyphOrder() if name.startswith("qs"))
+    sidecar = {"format": glyph_facts.GLYPH_FACTS_FORMAT, "glyphs": {name: {} for name in facts}}
+    short = {**sidecar, "glyphs": {name: {} for name in facts[1:]} | {"qsGone": {}}}
+    (directory / "facts.json").write_text(json.dumps(sidecar, indent=2) + "\n")
+    (directory / "facts-short.json").write_text(json.dumps(short, indent=2) + "\n")
+
+
+def laid_files(case: Case) -> dict[str, str]:
+    """The files a read-back of `case` lays, each by the name it is laid under, with the file of its base's build that it is: its font as `font.otf`, its plan as `plan.json`, and its Bold, where it has one, as `bold.otf`."""
+    laid = {"font.otf": f"{case.font}.otf", "plan.json": f"{case.plan}.json"}
+    if case.bold is not None:
+        laid["bold.otf"] = f"{case.bold}.otf"
+    return laid
+
+
+def request_at(case: Case, built: Path, place: str) -> dict[str, Any]:
+    """The read-back request of `case` over `built`, the folder `build` wrote its base into, with its files (`laid_files`) laid in the folder `place`."""
+    record = json.loads((built / "build.json").read_text())
+    coverage = None
+    if case.coverage is not None:
+        coverage = {"facts": (built / f"{case.coverage}.json").read_text(), "runes": record["runes"]}
+    return {
+        "format": readback_exec.FORMAT,
+        "font": f"{place}/font.otf",
+        "bold": None if case.bold is None else f"{place}/bold.otf",
+        "plan": f"{place}/plan.json",
+        "variation_sequences": record["variation"] if case.variation else [],
+        "coverage": coverage,
+        "intent": json.loads((built / "intent.json").read_text()) if case.intent else None,
+    }
+
+
+def request(case: Case, built: Path, at: Path) -> dict[str, Any]:
+    """The read-back request of `case` over `built`, the folder `build` wrote its base into, with its files laid in `at`, each a link to the build's file, so the report names the files as laid."""
+    at.mkdir(parents=True, exist_ok=True)
+    for name, file in laid_files(case).items():
+        (at / name).symlink_to(built / file)
+    return request_at(case, built, str(at))
 
 
 def _named_files(cases: list[dict[str, Any]]) -> set[str]:
+    """The files of the store that the captured cases name."""
     named = set()
     for case in cases:
+        if case["source"] != CAPTURED:
+            continue
         for key, kind in (("font", "otf"), ("bold", "otf"), ("plan", "json")):
             if case[key] is not None:
                 named.add(f"{case[key]}.{kind}.gz")
@@ -1113,20 +1100,51 @@ def _named_files(cases: list[dict[str, Any]]) -> set[str]:
 
 
 def write_fixtures() -> None:
-    """Build the built cases again, keep the captured ones and each case's `expect`, write `cases.json`, and drop the files no case names from the store."""
+    """Write `cases.json`: an entry for each built case, its name, refusal, source and description, with the `expect` it holds, and the captured cases as they are; and drop the files no captured case names from the store."""
     kept = json.loads(CASES.read_text()) if CASES.exists() else []
     held = {case["name"]: case for case in kept}
-    with tempfile.TemporaryDirectory() as scratch:
-        built = built_cases(Path(scratch) / "built")
-    for case in built:
-        if "expect" in held.get(case["name"], {}):
-            case["expect"] = held[case["name"]]["expect"]
-    cases = built + [case for case in kept if case["source"] == CAPTURED]
+    cases: list[dict[str, Any]] = []
+    for case in BUILT_CASES:
+        entry: dict[str, Any] = {
+            "name": case.name,
+            "refused": case.refused,
+            "source": SOURCE,
+            "description": case.description,
+        }
+        if "expect" in held.get(case.name, {}):
+            entry["expect"] = held[case.name]["expect"]
+        cases.append(entry)
+    cases += [case for case in kept if case["source"] == CAPTURED]
     CASES.write_text(json.dumps(cases, indent=2) + "\n")
     named = _named_files(cases)
     for path in STORE.iterdir():
         if path.name not in named:
             path.unlink()
+
+
+def program_runs(scratch: Path) -> list[ProgramRun]:
+    """The read-back of every built case as a run of `ams-build readback` for `make blood-compare ARGS=--runs` (`engine/tools/blood_compare.py`): both bases built into `scratch` by this tree's programs (`build`), as the session builds `read-back-full` and `read-back-undispatched`, and each case's request, with its files made from them. Both sides read back the same fonts, so the runs compare the read-back alone; the compile's bytes are compared by the compile runs."""
+    for base in BASES:
+        (scratch / BASES[base]).mkdir(parents=True, exist_ok=True)
+        build(base, scratch / BASES[base])
+    runs = []
+    for case in BUILT_CASES:
+        built = scratch / BASES[case.base]
+        asked = request_at(case, built, AT)
+        made = {name: f"{BASES[case.base]}:{file}" for name, file in laid_files(case).items()}
+        runs.append(
+            ProgramRun(
+                name=f"whole-read-backs/{case.name}",
+                program="ams-build",
+                arguments=("readback", f"{AT}/request.json"),
+                input="",
+                goes_on=False,
+                files={"request.json": (json.dumps(asked) + "\n").encode()},
+                made=made,
+                expect={},
+            )
+        )
+    return runs
 
 
 if __name__ == "__main__":

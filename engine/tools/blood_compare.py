@@ -59,7 +59,7 @@ PACKAGES = (
     *(path.as_posix() for path in blood_build.WORKSPACE_FILES),
     *((blood_build.WORKSPACE / package).as_posix() for package in blood_build.PACKAGES),
 )
-# The modules whose `program_runs(scratch: Path) -> list[ProgramRun]` gives the runs that `--runs` compares (`engine/fixtures/program_runs.py`). `program_runs` gives the kept compile and sweep runs of its `KEPT` and the case folders of its `CASES` that exist; `output_runs` gives the runs of glyph-chain, the emission, kern-inventory, explain, probe, check-pins and the spec loader over the fixtures of their Blood tests. `make_readback_fixtures` is to give the read-back cases' fonts and `sweep_cases` the sweep runs over the session builds: one that has no `program_runs`, or does not exist, gives no runs, and a line of the report names it. An output that no run of these makes has no byte check.
+# The modules whose `program_runs(scratch: Path) -> list[ProgramRun]` gives the runs that `--runs` compares (`engine/fixtures/program_runs.py`). `program_runs` gives the kept compile and sweep runs of its `KEPT` and the case folders of its `CASES` that exist; `output_runs` gives the runs of glyph-chain, the emission, kern-inventory, explain, probe, check-pins and the spec loader over the fixtures of their Blood tests. `make_readback_fixtures` gives the read-back of each built read-back case over fonts that this tree's programs build, the same fonts for both sides, and `sweep_cases` is to give the sweep runs over the session builds: one that has no `program_runs`, or does not exist, gives no runs, and a line of the report names it. An output that no run of these makes has no byte check.
 RUN_SOURCES = (
     "engine.fixtures.program_runs",
     "engine.fixtures.output_runs",

@@ -6,7 +6,7 @@ It writes every group, or the named ones, and prints each file that is new, chan
 
 Whether a case passes or is refused is written by hand, in its file of cases or in its test, and the goldens hold only what is said of it. A test whose case comes to another verdict fails, so nothing is written, and it names the case and the place to change the verdict in where the change is meant.
 
-A test that writes goldens has two tags, `@tag("golden", "golden-<group>")`. With `VARIABLE` naming an empty folder, such a test leaves there what it would hold to its golden (`engine/build-blood/golden_files_tests.blood`), and this module puts it in place only once every one of them has compiled and passed. A file in a folder of goldens (`_FOLDER`) that no test of the group left is one whose case is gone, and it is deleted. Then the same tests run again without the variable, against what is written. A few other tests read some of the goldens too, and `make blood-check` runs those. The group `mini-build` comes from a Python test, whose goldens are of the whole program `ams-build` and which gets the folder as `--leave-goldens`. All of it runs the Blood sources as they stand.
+A test that writes goldens has two tags, `@tag("golden", "golden-<group>")`. With `VARIABLE` naming an empty folder, such a test leaves there what it would hold to its golden (`engine/build-blood/golden_files_tests.blood`), and this module puts it in place only once every one of them has compiled and passed. A file in a folder of goldens (`_FOLDER`) that no test of the group left is one whose case is gone, and it is deleted. Then the same tests run again without the variable, against what is written. A few other tests read some of the goldens too, and `make blood-check` runs those. A Python test of `PYTHON_GROUPS` gets the folder as `--leave-goldens`: the group `mini-build` comes from one, whose goldens are of the whole program `ams-build`, and `whole-read-backs` from one and its Blood tests, the Python test writing the goldens of the read-back cases whose fonts are built when the tests run. All of it runs the Blood sources as they stand.
 
 What is left is one JSON object to a file. `file` is the golden, by its path from `engine/`, and its `text` is the whole of it, unpacked where the golden's name ends in `.gz`. A file of cases holds answers among its inputs, so an answer names the object at `at`, a path of keys and list positions, and either the members to `set` there and the ones it is to be `without`, or a member, `edits`, that holds `text` as edits of the golden `base`. Such a file cannot be made anew when it is gone, because the inputs are nobody's answer.
 
@@ -38,9 +38,10 @@ VARIABLE = "AMS_LEAVE_GOLDENS"
 # The tag of every test that writes goldens. Each has another, `<TAG>-<group>`.
 TAG = "golden"
 _TAGGED = re.compile(rf'^@tag\("{TAG}", "{TAG}-([a-z0-9-]+)"\)$', re.MULTILINE)
-# The groups that a Python test writes, each with its test.
+# The groups that a Python test writes, each with its test. A group may have Blood tests too, and then both write it.
 PYTHON_GROUPS = {
-    "mini-build": "engine/test_after_tables_cli.py::test_a_run_writes_what_its_parts_write_in_processes_of_their_own"
+    "mini-build": "engine/test_after_tables_cli.py::test_a_run_writes_what_its_parts_write_in_processes_of_their_own",
+    "whole-read-backs": "engine/test_program_runs_readback.py::test_a_built_case_reads_back_as_its_case_says",
 }
 _PLACES = re.compile(r"(?:build|sweep)-blood/fixtures/(?!.*\.\.)[^\0]+")
 # The folder of goldens that a file is in, which holds nothing else.
@@ -235,7 +236,10 @@ def run_tests(root: Path, names: Sequence[str], folder: Path | None) -> None:
     environment = {key: value for key, value in os.environ.items() if key != VARIABLE}
     if folder is not None:
         environment[VARIABLE] = str(folder)
-    if blood := [name for name in names if name not in PYTHON_GROUPS]:
+    known = groups(root)
+    if blood := [
+        name for name in names if any(file.endswith(blood_build.TEST_SUFFIX) for file in known.get(name, ()))
+    ]:
         command = blood_build.find_compiler(root)
         settings = blood_build.build_environment(environment, blood_build.pinned_version(root))
         # A verdict kept from another run would leave nothing.
@@ -244,7 +248,7 @@ def run_tests(root: Path, names: Sequence[str], folder: Path | None) -> None:
             blood_build._ensure_packages(command, root)
             blood_harfbuzz.ensure_package_source(root)
             # Several tags on one command pick the tests that have them all, so it takes a command for each group unless every group is named.
-            whole = set(groups(root)) == {*blood, *PYTHON_GROUPS}
+            whole = set(known) <= set(names)
             for tag in [TAG] if whole else [f"{TAG}-{name}" for name in blood]:
                 _ran([command, "test", "--all-reaching", "--tag", tag], root / HOME, settings)
     if tests := [PYTHON_GROUPS[name] for name in names if name in PYTHON_GROUPS]:

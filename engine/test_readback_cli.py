@@ -1,9 +1,8 @@
 """Tests of `ams-build readback` and `ams-build glyph-chain` through their command lines: what a usage mistake or a refused request exits with and says, and what `--timings` adds.
 
-What the two commands answer over whole builds is in the package's own tests, `whole_read_backs_tests.blood` and `glyph_chain_build_tests.blood` among them.
+What the two commands answer over whole builds is in the package's own tests, `whole_read_backs_tests.blood` and `glyph_chain_build_tests.blood` among them, and in `engine/test_program_runs_readback.py`, whose build of the read-back case `undispatched` the read-back here reads.
 """
 
-import gzip
 import json
 import shutil
 import subprocess
@@ -14,6 +13,9 @@ from typing import Any
 import pytest
 
 from engine.pipeline import build_exec
+from engine.test_program_runs_readback import (
+    read_back_undispatched,
+)  # noqa: F401 (`read_back_undispatched` is a fixture)
 
 FIXTURES = Path(__file__).resolve().parent / "build-blood" / "fixtures"
 READ_BACKS = FIXTURES / "whole-read-backs"
@@ -59,19 +61,16 @@ def test_a_malformed_command_line_is_a_usage_mistake(arguments, line):
 
 
 @pytest.fixture
-def read_back(tmp_path) -> dict[str, Any]:
-    """A request over a font and its plan, which the read-back passes."""
-    cases = json.loads((READ_BACKS / "cases.json").read_text())
-    (case,) = (case for case in cases if case["name"] == "undispatched")
-    for file, kind in (("font", "otf"), ("plan", "json")):
-        held = READ_BACKS / "store" / f"{case[file]}.{kind}.gz"
-        (tmp_path / f"{file}.{kind}").write_bytes(gzip.decompress(held.read_bytes()))
+def read_back(tmp_path, read_back_undispatched) -> dict[str, Any]:
+    """A request over the read-back case `undispatched`'s font and its plan, which the read-back passes, copied into `tmp_path`."""
+    for file in ("font.otf", "plan.json"):
+        shutil.copyfile(read_back_undispatched / file, tmp_path / file)
     return {
         "format": "ams-readback/2",
         "font": str(tmp_path / "font.otf"),
         "bold": None,
         "plan": str(tmp_path / "plan.json"),
-        "variation_sequences": case["variation_sequences"],
+        "variation_sequences": [],
         "coverage": None,
         "intent": None,
     }

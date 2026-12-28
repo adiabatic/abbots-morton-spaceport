@@ -62,19 +62,18 @@ def test_the_emission_tables_are_what_their_writer_writes(name, tmp_path):
 
 
 def test_the_read_back_cases_are_what_their_writer_writes(tmp_path, monkeypatch):
-    """Every case, with the plan, intent and sidecar it names by their content's hash, but not its fonts, as the writer's module docstring says; and the store holds the files the cases name and no other, each under its content's hash."""
-    held = json.loads(make_readback_fixtures.CASES.read_text())
+    """Every case: the built cases' entries as `BUILT_CASES` states them, with their `expect`, and the captured cases as they are; and the store holds the files the captured cases name and no other, each under its content's hash."""
+    text = make_readback_fixtures.CASES.read_bytes()
+    held = json.loads(text)
     store = _files(make_readback_fixtures.STORE)
     assert set(store) == make_readback_fixtures._named_files(held)
     assert {name.split(".")[0] for name in store} == {
         hashlib.sha256(data).hexdigest()[:16] for data in store.values()
     }
     shutil.copyfile(make_readback_fixtures.CASES, tmp_path / "cases.json")
+    shutil.copytree(make_readback_fixtures.STORE, tmp_path / "store")
     monkeypatch.setattr(make_readback_fixtures, "CASES", tmp_path / "cases.json")
     monkeypatch.setattr(make_readback_fixtures, "STORE", tmp_path / "store")
     make_readback_fixtures.write_fixtures()
-    written = json.loads((tmp_path / "cases.json").read_text())
-    for case in (*held, *written):
-        del case["font"]
-        case["bold"] = case["bold"] is not None
-    assert written == held
+    assert (tmp_path / "cases.json").read_bytes() == text
+    assert _files(tmp_path / "store") == store
