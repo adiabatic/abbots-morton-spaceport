@@ -6,7 +6,7 @@ It writes every group, or the named ones, and prints each file that is new, chan
 
 Whether a case passes or is refused is written by hand, in its file of cases or in its test, and the goldens hold only what is said of it. A test whose case comes to another verdict fails, so nothing is written, and it names the case and the place to change the verdict in where the change is meant.
 
-A test that writes goldens has two tags, `@tag("golden", "golden-<group>")`. With `VARIABLE` naming an empty folder, such a test leaves there what it would hold to its golden (`engine/build-blood/golden_files_tests.blood`), and this module puts it in place only once every one of them has compiled and passed. A file in a folder of goldens (`_FOLDER`) that no test of the group left is one whose case is gone, and it is deleted. Then the same tests run again without the variable, against what is written. A few other tests read some of the goldens too, and `make blood-check` runs those. A Python test of `PYTHON_GROUPS` gets the folder as `--leave-goldens`, and no group comes from one. All of it runs the Blood sources as they stand.
+A test that writes goldens has two tags, `@tag("golden", "golden-<group>")`. With `VARIABLE` naming an empty folder, such a test leaves there what it would hold to its golden (`engine/build-blood/golden_files_tests.blood`), and this module puts it in place only once every one of them has compiled and passed. A file in a folder of goldens (`_FOLDER`) that no test of the group left is one whose case is gone, and it is deleted. Then the same tests run again without the variable, against what is written. A few other tests read some of the goldens too, and `make blood-check` runs those. All of it runs the Blood sources as they stand.
 
 What is left is one JSON object to a file. `file` is the golden, by its path from `engine/`, and its `text` is the whole of it, unpacked where the golden's name ends in `.gz`. A file of cases holds answers among its inputs, so an answer names the object at `at`, a path of keys and list positions, and either the members to `set` there and the ones it is to be `without`, or a member, `edits`, that holds `text` as edits of the golden `base`. Such a file cannot be made anew when it is gone, because the inputs are nobody's answer.
 
@@ -18,7 +18,6 @@ from __future__ import annotations
 import argparse
 import difflib
 import gzip
-import hashlib
 import json
 import os
 import re
@@ -38,8 +37,6 @@ VARIABLE = "AMS_LEAVE_GOLDENS"
 # The tag of every test that writes goldens. Each has another, `<TAG>-<group>`.
 TAG = "golden"
 _TAGGED = re.compile(rf'^@tag\("{TAG}", "{TAG}-([a-z0-9-]+)"\)$', re.MULTILINE)
-# The groups that a Python test writes, each with its test. A group may have Blood tests too, and then both write it.
-PYTHON_GROUPS: dict[str, str] = {}
 _PLACES = re.compile(r"(?:build|sweep)-blood/fixtures/(?!.*\.\.)[^\0]+")
 # The folder of goldens that a file is in, which holds nothing else.
 _FOLDER = re.compile(r"((?:[^/]+/)+?golden)/")
@@ -53,20 +50,11 @@ class GoldenError(RuntimeError):
 
 def groups(root: Path) -> dict[str, list[str]]:
     """Each group, with the test files that write it, by their paths from `root`."""
-    found: dict[str, set[str]] = {name: {test.split("::")[0]} for name, test in PYTHON_GROUPS.items()}
+    found: dict[str, set[str]] = {}
     for path in sorted((root / blood_build.WORKSPACE).glob(f"*-blood/*{blood_build.TEST_SUFFIX}")):
         for name in _TAGGED.findall(path.read_text(encoding="utf-8")):
             found.setdefault(name, set()).add(path.relative_to(root).as_posix())
     return {name: sorted(files) for name, files in sorted(found.items())}
-
-
-def leave(folder: str | None, file: str, text: str) -> bool:
-    """Leave `text` in `folder` as the whole of the golden `file`, by its path from `engine/`, for a Python test, and answer whether goldens are asked for, which they are when there is a folder."""
-    if folder is None:
-        return False
-    name = hashlib.sha256(file.encode()).hexdigest()
-    (Path(folder) / f"{name}.json").write_text(json.dumps({"file": file, "text": text}), encoding="utf-8")
-    return True
 
 
 def _written(value: Mapping[str, Any], by_line: bool) -> str:
@@ -248,9 +236,6 @@ def run_tests(root: Path, names: Sequence[str], folder: Path | None) -> None:
             whole = set(known) <= set(names)
             for tag in [TAG] if whole else [f"{TAG}-{name}" for name in blood]:
                 _ran([command, "test", "--all-reaching", "--tag", tag], root / HOME, settings)
-    if tests := [PYTHON_GROUPS[name] for name in names if name in PYTHON_GROUPS]:
-        leaving = [] if folder is None else [f"--leave-goldens={folder}"]
-        _ran([sys.executable, "-m", "pytest", "-q", *leaving, *tests], root, environment)
 
 
 def write(root: Path, names: Sequence[str]) -> list[str]:

@@ -329,13 +329,6 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         metavar="PATH",
         help="Deselect the items this selection file names as shown unaffected by the diff since the suite's last green run.",
     )
-    parser.addoption(
-        "--leave-goldens",
-        action="store",
-        default=None,
-        metavar="FOLDER",
-        help="Leave in this folder what a test would hold to a golden of the Blood packages, instead of comparing (engine.tools.goldens passes it).",
-    )
 
 
 def pytest_configure(config: pytest.Config) -> None:

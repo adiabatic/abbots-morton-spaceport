@@ -81,9 +81,6 @@ def test_the_checked_in_groups_have_their_tests():
     for path in (REPO_ROOT / "engine").glob("*-blood/*_tests.blood"):
         text = path.read_text(encoding="utf-8")
         assert text.count('"golden-') == len(goldens._TAGGED.findall(text)), path.name
-    for test in goldens.PYTHON_GROUPS.values():
-        file, name = test.split("::")
-        assert f"def {name}(" in (REPO_ROOT / file).read_text()
 
 
 def test_only_a_golden_that_is_another_is_written_and_named(root, runs):
@@ -239,13 +236,6 @@ def test_a_test_that_fails_with_the_written_goldens_is_no_success(root, runs):
     assert (root / "engine" / WHOLE).read_text() == "another"
 
 
-def test_a_python_test_leaves_its_golden_only_where_it_is_asked(tmp_path, monkeypatch):
-    monkeypatch.setenv(goldens.VARIABLE, str(tmp_path))
-    assert not goldens.leave(None, WHOLE, "a")
-    assert goldens.leave(str(tmp_path), WHOLE, "a")
-    assert [json.loads(path.read_text()) for path in tmp_path.iterdir()] == [{"file": WHOLE, "text": "a"}]
-
-
 def test_every_file_of_cases_is_in_a_form_the_tool_writes():
     home = REPO_ROOT / "engine" / "build-blood"
     named: set[str] = set()
@@ -286,26 +276,14 @@ def test_a_run_is_the_tagged_tests_uncached_in_blood(root, monkeypatch, tmp_path
     monkeypatch.setattr(blood_build, "pinned_version", lambda root: "0.0.0")
     monkeypatch.setattr(blood_build, "_ensure_packages", lambda command, root: None)
     monkeypatch.setattr(blood_harfbuzz, "ensure_package_source", lambda root: None)
-    monkeypatch.setitem(goldens.PYTHON_GROUPS, "python-only", "engine/test_python_only.py::test_python_only")
     folder = tmp_path_factory.mktemp("left")
     for given in (folder, None):
-        goldens.run_tests(root, ["some", "python-only"], given)
-        left = None if given is None else str(given)
-        leaving = [] if given is None else [f"--leave-goldens={given}"]
+        goldens.run_tests(root, ["some"], given)
         assert ran == [
-            (["test", "--all-reaching", "--tag", "golden-some"], left),
-            (["-m", "pytest", "-q", *leaving, goldens.PYTHON_GROUPS["python-only"]], left),
+            (["test", "--all-reaching", "--tag", "golden-some"], None if given is None else str(given))
         ]
         ran.clear()
     goldens.run_tests(root, list(goldens.groups(root)), None)
-    (blood, _), _python = ran
-    assert blood == ["test", "--all-reaching", "--tag", "golden"]
-    ran.clear()
-    monkeypatch.setitem(goldens.PYTHON_GROUPS, "some", "engine/test_some.py::test_some")
-    goldens.run_tests(root, ["some"], folder)
-    assert ran == [
-        (["test", "--all-reaching", "--tag", "golden-some"], str(folder)),
-        (["-m", "pytest", "-q", f"--leave-goldens={folder}", "engine/test_some.py::test_some"], str(folder)),
-    ], "a group with Blood tests and a Python test runs both"
+    assert ran == [(["test", "--all-reaching", "--tag", "golden"], None)]
     with pytest.raises(goldens.GoldenError, match="^what it said$"):
         goldens.run_tests(root, ["other"], folder)

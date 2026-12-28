@@ -1,4 +1,4 @@
-// Where the tests of this package find its `fixtures/`, how they write files of their own, how they read a text whose characters stand for bytes, and how they show where a text leaves the one they expect.
+// Where the tests of this package find its `fixtures/`, how they write files of their own, and how they show where a text leaves the one they expect.
 namespace ams_build
 
 /// Where a file of this package is, by its path from the package's folder. A test runs in the folder of whichever package of the workspace asked for it, or in the workspace's own.
@@ -9,13 +9,6 @@ priv fn package_file(path: str) -> str needs { std.sys.Fs } {
 
 /// Writes a test's own file whole under its name, as `std.sys.write_text` does, but without the wait for the disk, which would take longer than most of what the tests do between two files. A stand-in for the kernel is written over by `std.sys.write_text` itself, which keeps it a program that can be run.
 pub fn put_text(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } { if path.ends_with("/kernel.sh") { std.sys.write_text(path, text)? } else { std.sys.Fs.write_atomic(path, std.bytes.of_str(text))? } }
-
-/// The bytes of a kept string, whose characters stand for one byte each.
-priv fn kept_input(text: str) -> Vec<u8> {
-    let out: Vec<u8> = Vec.with_capacity(text.len())
-    for point in text.chars() { out.push(point.to_u8()) }
-    out
-}
 
 /// The part of a text around a byte.
 priv fn kept_part(text: str, at: u64) -> str {

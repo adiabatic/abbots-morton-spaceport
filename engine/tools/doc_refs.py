@@ -79,13 +79,7 @@ EXTERNAL_NAMES: dict[str, str] = {
 }
 
 # References, backticked or quoted, that stay in a file although they name nothing, by the file and the reference as written, each with the reason the file is not edited to drop it.
-HELD_REFERENCES: dict[tuple[str, str], str] = {
-    (
-        path,
-        "engine/test_program_runs_*.py",
-    ): "the pytest step of `make blood-check` and the paths it is owed for name the glob of the modules that run the programs over readable cases, which matches no file until the first such module lands (#708); drop these entries then"
-    for path in (".github/workflows/blood.yml", "engine/tools/blood_check.py", "engine/tools/owed_gates.py")
-}
+HELD_REFERENCES: dict[tuple[str, str], str] = {}
 
 KINDS = ("path", "section", "symbol", "name", "make")
 # This module's own path, whose `HELD_REFERENCES` entries spell the paths they hold.
