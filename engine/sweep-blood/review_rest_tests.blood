@@ -211,3 +211,24 @@ test "a text that cannot be shaped without a set is refused though the fonts agr
         fonts.close()
     }
 }
+
+test "each text of a difference has one unit whose verdict is for it" {
+    let texts: Vec<Vec<u32>> = []
+    for lead in 0x41u32..0x4B { for accent in [0x300u32, 0x301] { texts.push([lead, accent]) } }
+    let sample = sampled(texts)
+    let shares = shared_out(texts, sample)
+    assert sample.len() == 11 && shares.len() == 2
+    let held: Set<Vec<u32>> = Set.new()
+    for at in 0..shares.len() {
+        // A unit answers for what it shows, first.
+        for place in 0..std.num.min(TEXTS_A_UNIT, sample.len() - at * TEXTS_A_UNIT) { assert shares[at][place] == sample[at * TEXTS_A_UNIT + place] }
+        for text in shares[at] { assert held.insert(text.clone()) }
+    }
+    assert held.len() == texts.len()
+    // A text that no unit shows goes with its accent, and one that joins moves no other.
+    assert shares[0].contains([0x4A, 0x301]) && !shares[1].contains([0x4A, 0x301])
+    let more = texts.clone()
+    more.push([0x4A, 0x302])
+    let wider = shared_out(more, sampled(more))
+    assert wider[0] == shares[0]
+}

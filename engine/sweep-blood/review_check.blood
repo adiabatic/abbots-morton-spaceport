@@ -286,6 +286,7 @@ priv fn UnitFaults.check_text(mut f: UnitFaults, doc: JsonDoc, unit: u32) {
     if kinds is .Some(list) { known = doc.names_kinds(list) }
     f.need(known && doc.has_nonempty_list(unit, "kinds"), "kinds must be a nonempty list of the row buckets, context and the glyph kinds ($UNIT_KIND_LIST)")
     f.need(doc.list_under(unit, "provenance").is_some(), "provenance must be a list")
+    f.need(doc.get(unit, "stands_for").is_none() || doc.has_nonempty_list(unit, "stands_for"), "stands_for must be a nonempty list where a unit has it")
     let marks = doc.list_under(unit, "boundary_marks")
     f.need(marks.is_some(), "boundary_marks must be a list")
     if marks is .Some(list) {

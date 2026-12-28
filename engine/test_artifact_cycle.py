@@ -2170,6 +2170,9 @@ def test_the_land_row_says_whether_the_land_carried_the_store_and_what_it_kept_a
     assert ac.land_detail({**landed, "carried": True, "orphaned": 3, "skips_dropped": 1500}) == (
         "carried 1,200 verdicts onto B, 3 orphaned, 1,500 skips dropped, store locked 0.4 s"
     )
+    assert ac.land_detail(
+        {**landed, "carried": True, "orphaned": 3, "skips_dropped": 0, "approved_alike": 2}
+    ) == ("carried 1,200 verdicts onto B, 3 orphaned, 2 approved as they were, store locked 0.4 s")
     assert ac.land_detail({**landed, "carried": False, "orphaned": 0, "skips_dropped": 0}) == (
         "landed B, the store's 1,200 verdicts as they were, store locked 0.4 s"
     )

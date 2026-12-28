@@ -4,10 +4,15 @@
 //
 // Identity: a unit's content key is a SHA-256 of what a reviewer judges, so that a verdict holds for as long as that is the same: its configurations, its text and a digest of the picture each font draws under each of them. A quiet or provenance unit adds its letter, a unit that shows a few of many texts all of them, and a unit with no text its members and their glyphs' facts. The unit's id is the key's first 64 bits.
 //
+// Standing: a unit that shows a few of many texts lists in `stands_for` a digest of each text its verdict is for, made of the text and of the picture each font draws of it, so that a land can tell which of its texts were approved in another unit (`VerdictStore.approve_alike`).
+//
 // Cluster: units with the same cluster are one card in the review app's queue. It is a digest of the distinct ink deltas of a unit's configurations. A delta that is the identity counts with how much wider the new run is, and as the unit's own where it is as wide. A unit with no text has a digest of what kind of change it is.
 namespace ams_sweep
 
 priv const IDENTITY_FORMAT: str = "table-diff/2"
+
+/// How many hexadecimal digits a digest of `stands_for` keeps.
+priv const STANDING_DIGITS: u64 = 16
 
 /// Two places of a text or a run, both included.
 @derive(Copy, Eq)
@@ -518,6 +523,24 @@ pub fn UnitWriter.badge_over(w: UnitWriter, configs: [str]) -> ConfigBadge {
     config_badge(configs, universe)
 }
 
+/// The digests of the texts that a unit's verdict is for, or none for a unit that is of anything beside such texts.
+priv fn UnitWriter.standing(mut w: UnitWriter, unit: ReviewUnit) -> Vec<str> needs { Harfbuzz } fails { SweepError } {
+    let out: Vec<str> = []
+    for at in 0..unit.part_count() {
+        let .Shown { at: place } = w.book.part(unit, at).subject else { return [] }
+        let kerned = w.book.shown[place].kerned
+        let texts = w.book.shown[place].own.clone()
+        if texts.is_empty() { return [] }
+        for text in texts {
+            let runs = w.fonts.runs(text, "default", kerned)?
+            let said: str = "${codepoints_text(text)} $kerned"
+            for side in 0..2 { said.push(" ${w.fonts.picture_digest(side, w.fonts.run(runs, side))}") }
+            out.push(ams_kernel.sha256_hex(said)[0..STANDING_DIGITS].clone())
+        }
+    }
+    out
+}
+
 /// Puts a unit's fragment in `doc`, in place of what it holds.
 pub fn UnitWriter.write(mut w: UnitWriter, unit: ReviewUnit, mut doc: JsonDoc) needs { Harfbuzz } fails { SweepError } {
     doc.clear()
@@ -599,5 +622,10 @@ pub fn UnitWriter.write(mut w: UnitWriter, unit: ReviewUnit, mut doc: JsonDoc) n
     let _ = doc.add_text(explain)
     doc.key("provenance")
     let _ = doc.add_texts(w.book.provenance(w.rows, unit))
+    let standing = w.standing(unit)?
+    if !standing.is_empty() {
+        doc.key("stands_for")
+        let _ = doc.add_texts(standing)
+    }
     doc.end_map()
 }

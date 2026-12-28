@@ -110,8 +110,10 @@ pub struct ShownChange {
     pub sentence: str,
     /// The code point whose family the unit's group is.
     pub lead: u32,
-    /// Every text the unit stands for, where it shows a few of many.
+    /// Every text of the difference, where the unit shows a few of many.
     pub texts: Option<str>,
+    /// Of those, the texts its verdict is for: the ones it shows, and the ones that no unit shows and that share a character with one of its own. Empty for a unit of one text.
+    pub own: Vec<Vec<u32>>,
     /// Whether it is shaped with kerning on, as a unit of pairs outside Quikscript is.
     pub kerned: bool,
 }

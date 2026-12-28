@@ -434,6 +434,7 @@ priv fn ReviewBook.push_part_facts(b: ReviewBook, mut out: str, part: ReviewUnit
             let shown: view ShownChange = b.shown[at]
             out.push("\n  before: ${shown.old}\n  after:  ${shown.new}")
             if shown.texts is .Some(texts) { out.push("\n  every ${if shown.kerned { "pair" } else { "text" }}: $texts") }
+            if !shown.own.is_empty() { out.push("\n  the verdict is for: ${spelled_texts(shown.own)}") }
         }
         .Kern { at } => {
             out.push("\n  before: ")

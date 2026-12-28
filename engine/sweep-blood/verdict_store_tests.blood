@@ -255,3 +255,43 @@ test "a store that cannot be replaced stays as it was" {
         assert unread
     }
 }
+
+/// Writes a corpus of one shard, of units as `id` or `id digest digest`.
+priv fn write_standing(at: str, units: [str]) needs { std.sys.Fs, Posix } fails { std.sys.IoError, std.os.Errno } {
+    make_directories("$at/units")?
+    std.sys.write_text("$at/manifest.json", r#"{"classes": [{"shards": ["units/glyphs.json"]}]}"#)?
+    let fragments: Vec<str> = []
+    for unit in units {
+        let parts = unit.split(" ")
+        let digests: Vec<str> = []
+        for digest in parts[1..] { digests.push("\"$digest\"") }
+        fragments.push(if digests.is_empty() { "{\"id\": \"${parts[0]}\"}" } else { "{\"id\": \"${parts[0]}\", \"stands_for\": [${std.text.join(digests, ", ")}]}" })
+    }
+    std.sys.write_text("$at/units/glyphs.json", "[${std.text.join(fragments, ", ")}]")?
+}
+
+test "a unit whose texts were all approved as they are is approved after a carry" {
+    provide { std.sys.Host, Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-sweep-alike")?
+        defer scratch.close()?
+        let at = scratch.path().clone()
+        write_standing("$at/old", ["u-a 1 2 3", "u-b 4 5", "u-kept 6", "u-no 7", "u-noted 8", "u-either 9", "u-blank 10", "u-plain"])?
+        // One lost a text, one is made of two units' texts, and the others hold a text that is new, refused, approved with a note, called either, never judged, or cleared or skipped where they stand.
+        let new = ["u-part 1 2", "u-both 3 4 6", "u-kept 6", "u-new 5 11", "u-from-no 7", "u-from-noted 8", "u-from-either 9", "u-from-blank 10", "u-gone 5", "u-cleared 5", "u-machine 5", "u-plain"]
+        write_standing("$at/new", new)?
+        let rows: Vec<str> = []
+        for (unit, verdict, note, day) in [("u-a", "approve", "", 1u32), ("u-b", "approve", "", 3), ("u-kept", "approve", "", 2), ("u-no", "reject", "", 1), ("u-noted", "approve", "but look", 1), ("u-either", "either", "", 1)] {
+            rows.push("{\"unit\": \"$unit\", \"verdict\": \"$verdict\", \"note\": \"$note\", \"at\": \"2026-12-0${day}T00:00:00Z\"}")
+        }
+        let store = store_of("{\"format\": \"ams-review-verdicts/1\", \"manifest_generated_at\": \"A\", \"exported_at\": \"\", \"verdicts\": [${std.text.join(rows, ", ")}], \"cleared\": [{\"unit\": \"u-cleared\", \"at\": \"2026-12-04T00:00:00Z\"}]}")?
+        let human: Vec<str> = []
+        for unit in new { if !unit.starts_with("u-machine") { human.push(unit.split(" ")[0].clone()) } }
+        human.sort()
+        let carried = store.carry(human, .Some("2026-12-05T00:00:00Z"))
+        assert store.approve_alike(carried, "$at/old", "$at/new", human)? == 3
+        assert store.told() == "u-both approve [] 2026-12-03T00:00:00Z\nu-gone approve [] 2026-12-03T00:00:00Z\nu-kept approve [] 2026-12-02T00:00:00Z\nu-part approve [] 2026-12-01T00:00:00Z\ncleared u-cleared 2026-12-04T00:00:00Z\n"
+        // A corpus from before units said what they stand for passes nothing on.
+        write_standing("$at/older", ["u-a", "u-b"])?
+        assert store.approve_alike(carried, "$at/older", "$at/new", human)? == 0
+    }
+}

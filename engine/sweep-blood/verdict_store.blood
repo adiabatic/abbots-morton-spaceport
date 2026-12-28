@@ -464,6 +464,72 @@ pub fn Carried.say_what_they_showed(mut carried: Carried, store: VerdictStore, c
     carried.shown = move shown
 }
 
+/// A unit of a corpus that shows a few of many texts, with the digests of the texts its verdict is for.
+priv struct StandingUnit {
+    id: str,
+    digests: Vec<str>,
+}
+
+/// The units of the corpus in a directory that say in `stands_for` what their verdicts are for.
+priv fn standing_units(corpus: str) -> Vec<StandingUnit> needs { Posix, std.sys.Fs } fails { SweepError } {
+    let out: Vec<StandingUnit> = []
+    let manifest = read_corpus_file(path_in(corpus, "manifest.json"))?
+    for shard in shards_of(manifest) {
+        let fragments = read_corpus_file(path_in(corpus, shard))?
+        if !fragments.is_list(0) { continue }
+        let at = fragments.first(0)
+        while at < fragments.after(0) {
+            let fragment = at
+            at = fragments.after(at)
+            let .Some(id) = fragments.text_under(fragment, "id") else { continue }
+            let .Some(list) = fragments.list_under(fragment, "stands_for") else { continue }
+            let digests: Vec<str> = []
+            for item in list + 1..fragments.after(list) { if fragments.is_text(item) { digests.push(fragments.text(item).to_owned()) } }
+            if !digests.is_empty() { out.push(StandingUnit { id, digests }) }
+        }
+    }
+    out
+}
+
+/// Approves each human unit of the new corpus that has no verdict and shows a few of many texts, where every text its verdict is for looks as it did in the old corpus and was approved there, and answers how many it approves. So a letter that moves asks again only for the units it leaves or joins. `carried` is what the carry took out of the store. The approval has no note, and the time of the latest one it rests on. An approval with a note approves nothing else, since the note may be of what its unit showed, and neither does any other verdict. A unit that was cleared or skipped stays as it is.
+pub fn VerdictStore.approve_alike(mut store: VerdictStore, carried: Carried, old: str, new: str, human: [str]) -> u64 needs { Posix, std.sys.Fs } fails { SweepError } {
+    // By digest, when it was approved.
+    let approved: Map<str, u32> = Map.new()
+    for unit in standing_units(old)? {
+        let record = store.record_of(unit.id)
+        if record.is_none() { if carried.find(store, unit.id) is .Some(at) { if !carried.orphans[at].skip { record = .Some(carried.orphans[at].record) } } }
+        let .Some(held) = record else { continue }
+        if store.text(held.verdict) != "approve" || !store.text(held.note).is_empty() { continue }
+        for digest in unit.digests { approved.insert(digest.clone(), held.at) }
+    }
+    if approved.is_empty() { return 0 }
+    let added: Vec<StoreRecord> = []
+    for unit in standing_units(new)? {
+        if !holds_unit(human, unit.id) || store.record_of(unit.id).is_some() { continue }
+        let cleared = false
+        for tombstone in store.cleared { cleared = cleared || store.text(tombstone.unit) == unit.id }
+        if cleared { continue }
+        let latest: Option<u32> = .None
+        let whole = true
+        for digest in unit.digests {
+            let .Some(at) = approved.lookup(digest) else {
+                whole = false
+                break
+            }
+            if latest is .Some(so_far) { if store.text(at) <= store.text(so_far) { continue } }
+            latest = .Some(at)
+        }
+        if !whole { continue }
+        added.push(StoreRecord { unit: store.doc.add_text(unit.id), verdict: store.doc.add_text("approve"), note: store.doc.add_text(""), at: latest ?? NO_TEXT })
+    }
+    let count = added.len()
+    let records = std.mem.take(mut store.records)
+    records.append_copy(added)
+    records.sort_by() { a, b => store.text(a.unit).cmp(store.text(b.unit)) }
+    store.records = move records
+    count
+}
+
 /// The names of the shards that a manifest's classes list, in order, passing over what is no name.
 priv fn shards_of(manifest: JsonDoc) -> Vec<str> {
     let names: Vec<str> = []

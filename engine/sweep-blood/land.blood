@@ -1,6 +1,6 @@
 // The land, `ams-sweep land`: it moves a pass's corpus into place and carries the verdict store onto it. The artifact cycle runs it as its land step (`engine/review/landing.py`).
 //
-// It holds the store's lock from its read of the store to its write, and holds the stop signals back as long, so no save of the review server and no Ctrl-C falls between the two. A store on another stamp than the new corpus is carried onto it by unit id, and what the corpus has no unit for goes to the orphan document of the old stamp. Everything that can refuse is read before anything moves. Then the trees are swapped, the orphan document is written, and last the store, so what the store loses is kept before it is gone. A land that is killed between the swap and the store's write leaves the store on its old stamp beside the new corpus, and the next save or land carries it.
+// It holds the store's lock from its read of the store to its write, and holds the stop signals back as long, so no save of the review server and no Ctrl-C falls between the two. A store on another stamp than the new corpus is carried onto it by unit id, and what the corpus has no unit for goes to the orphan document of the old stamp. A unit that shows a few of many texts, and whose texts were all approved in the old corpus and look the same, is approved too. Everything that can refuse is read before anything moves. Then the trees are swapped, the orphan document is written, and last the store, so what the store loses is kept before it is gone. A land that is killed between the swap and the store's write leaves the store on its old stamp beside the new corpus, and the next save or land carries it.
 //
 // Under the lock a tree is only renamed. The tree that was swapped out is deleted after the lock is let go, or left for a caller that asks for it.
 //
@@ -8,7 +8,7 @@
 //
 // **The arguments.** `--autosave` is the verdict store, `--corpus` the corpus that is landed, and `--run-dir` where the report goes. `--staged` and `--live` are the two trees that change places; without them the store alone is carried. `--keep-discard` leaves the tree that was swapped out, and `--now=` fixes the time that is stamped, for a test.
 //
-// **The report**, `land-report.json`: `landed`; `reason`, why the land refused, or an empty text; `old_stamp` and `new_stamp`, the store's stamp as it was found and the corpus's, each null where there is none; `carried`, whether the store moved to another stamp; `records`, how many verdicts it holds after; `orphaned`, how many went to the orphan document because their units are gone; `skips_dropped`; `discard`, where the tree that was swapped out is left, or null; and `locked_s`, how many seconds the section took. A refusal has null stamps and counts of 0.
+// **The report**, `land-report.json`: `landed`; `reason`, why the land refused, or an empty text; `old_stamp` and `new_stamp`, the store's stamp as it was found and the corpus's, each null where there is none; `carried`, whether the store moved to another stamp; `records`, how many verdicts it holds after; `orphaned`, how many went to the orphan document because their units are gone; `skips_dropped`; `approved_alike`, how many units of the new corpus took an approval from units that showed the same; `discard`, where the tree that was swapped out is left, or null; and `locked_s`, how many seconds the section took. A refusal has null stamps and counts of 0.
 namespace ams_sweep
 
 /// The report's name under the run directory.
@@ -130,13 +130,15 @@ priv struct LandResult {
     /// How many verdicts went to the orphan document because their units are gone.
     orphaned: u64,
     skips_dropped: u64,
+    /// How many units took an approval from units that showed the same (`VerdictStore.approve_alike`).
+    alike: u64,
     /// The tree that was swapped out, where it is left for the caller.
     discard: Option<str>,
     /// How long the section took.
     locked_s: f64,
 }
 
-priv fn land_aborted(reason: str) -> LandResult { LandResult { landed: false, reason: reason.clone(), old_stamp: .None, new_stamp: .None, carried: false, records: 0, orphaned: 0, skips_dropped: 0, discard: .None, locked_s: 0.0 } }
+priv fn land_aborted(reason: str) -> LandResult { LandResult { landed: false, reason: reason.clone(), old_stamp: .None, new_stamp: .None, carried: false, records: 0, orphaned: 0, skips_dropped: 0, alike: 0, discard: .None, locked_s: 0.0 } }
 
 /// The report's text.
 priv fn land_report(result: LandResult) -> str {
@@ -158,6 +160,8 @@ priv fn land_report(result: LandResult) -> str {
     pen.count(result.orphaned)
     pen.key("skips_dropped")
     pen.count(result.skips_dropped)
+    pen.key("approved_alike")
+    pen.count(result.alike)
     pen.key("discard")
     pen.opt_text(result.discard)
     pen.key("locked_s")
@@ -265,6 +269,13 @@ priv fn land_section(plan: LandPlan, corpus: NewCorpus) -> LandResult needs { Po
                     if shown is .Err(error) { write_err("ams-sweep: land: ${error.message}; the verdicts this land sets aside name their units alone\n") }
                 }
             }
+            if plan.swap is .Some(swap) {
+                let alike = try store.approve_alike(moved, swap.live, plan.corpus, corpus.human)
+                match alike {
+                    .Ok(count) => { result.alike = count },
+                    .Err(error) => write_err("ams-sweep: land: ${error.message}; no approval passes to a unit that shows the same\n"),
+                }
+            }
             result.carried = true
             result.orphaned = moved.gone()
             result.skips_dropped = moved.dropped
@@ -319,7 +330,7 @@ priv fn LandResult.told(result: LandResult, plan: LandPlan) -> str {
     let what = if plan.swap.is_some() { "the corpus" } else { "nothing" }
     let stamp = result.new_stamp ?? ""
     let out = if result.carried {
-        "landed $what and carried the store onto $stamp: ${result.records} verdicts, ${result.orphaned} orphaned, ${result.skips_dropped} skips dropped\n"
+        "landed $what and carried the store onto $stamp: ${result.records} verdicts, ${result.orphaned} orphaned, ${result.skips_dropped} skips dropped, ${result.alike} approved as they were\n"
     } else {
         "landed $what on $stamp; the store's ${result.records} verdicts stay as they are\n"
     }

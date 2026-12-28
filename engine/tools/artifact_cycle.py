@@ -2803,13 +2803,17 @@ def _land_report(plan: Plan) -> dict | None:
 
 
 def land_detail(data: dict) -> str:
-    """Return the land row's detail from the report the land wrote: the stamp it landed and the verdicts the store holds after it, whether it carried the store onto that stamp with what it orphaned and dropped, and how long it held the store's lock."""
+    """Return the land row's detail from the report the land wrote: the stamp it landed and the verdicts the store holds after it, whether it carried the store onto that stamp with what it orphaned and dropped and how many units took an approval from units that showed the same, and how long it held the store's lock."""
     records = console.fmt_count(data.get("records") or 0)
     if data.get("carried"):
         parts = [f"carried {records} verdicts onto {data.get('new_stamp')}"]
     else:
         parts = [f"landed {data.get('new_stamp')}, the store's {records} verdicts as they were"]
-    for key, label in (("orphaned", "orphaned"), ("skips_dropped", "skips dropped")):
+    for key, label in (
+        ("orphaned", "orphaned"),
+        ("skips_dropped", "skips dropped"),
+        ("approved_alike", "approved as they were"),
+    ):
         if data.get(key):
             parts.append(f"{console.fmt_count(data[key])} {label}")
     if data.get("locked_s") is not None:
