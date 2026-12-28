@@ -159,7 +159,7 @@ priv fn departure_of(move font: ams_sweep.FontFile, mut place: str) -> (Departur
             },
         }
         let (drawn, y_offset) = sampled
-        let rows = departure_part_ring(names[glyph], drawn)
+        let rows = departure_part_ring(names[glyph], departure_hang_ogonek(names[glyph], drawn))
         if !rows.is_empty() && !marks[glyph] { inks[glyph] = .Some(DepartureInk { bottom: y_offset * DEPARTURE_PIXEL, top: (y_offset + rows.len().to_i64()) * DEPARTURE_PIXEL }) }
         glyphs.push(DepartureGlyph { name: names[glyph].clone(), rows, y_offset, is_mark: marks[glyph] })
     }
