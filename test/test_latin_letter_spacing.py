@@ -1,4 +1,4 @@
-"""How far apart Latin letters stand in Senior and Junior: a pixel in Regular, two in Bold.
+"""How far apart Latin letters stand in Senior and Junior, and Shavian ones: a pixel in Regular, two in Bold.
 
 The letters are the ones the fonts map that are neither Quikscript nor Shavian, µ, π, Ω, ℓ, ª and º among them, so a letter that is added to a font and to no kern rule of glyph_data/opentype-features.yaml fails here. Kerning is all that differs between the weights, whose advances are the same.
 """
@@ -327,3 +327,21 @@ def test_a_letter_typed_with_marks_is_spaced_as_its_plain_letter(family):
     ):
         first, second = family["Regular"].text_rows(text)
         assert clearance(first, second, 0) >= 1, text
+
+
+def test_shavian_letters_stand_a_pixel_apart_in_regular_and_two_in_bold(family):
+    """Between the boxes around their ink, so that no two touch; and each is as far as Bold's from a letter of another script, a space, a digit and a mark."""
+    shavian = [chr(code) for code in range(0x10450, 0x10480)]
+    for weight, apart in (("Regular", 1), ("Bold", 2)):
+        font = family[weight]
+        # Bold's advances are Regular's, and so is the ink that this measures.
+        rows = {letter: family["Regular"].inked(font.cmap[ord(letter)]) for letter in shavian}
+        for letter in shavian:
+            advance = font.shape(letter, kern=False)[0][1] / PIXEL
+            for pair, kern in font.beside(letter, shavian).items():
+                if pair[0] == letter:
+                    assert gap(rows[letter], rows[pair[1]], advance + kern) == apart, (weight, pair)
+    others = [one for one in family["Regular"].letters + family["Regular"].others if one not in shavian]
+    for letter in shavian:
+        light, heavy = (family[weight].beside(letter, others) for weight in ("Regular", "Bold"))
+        assert light == heavy, letter

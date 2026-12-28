@@ -18,6 +18,18 @@ kerning:
       ]
     right: *latin_letters
     value: -1
+  # And so do its Shavian letters, from one another.
+  shavian-letters-a-pixel-apart:
+    weights: [regular]
+    left: &shavian_letters
+      [
+        u10450, u10451, u10452, u10453, u10454, u10455, u10456, u10457, u10458, u10459, u1045A, u1045B,
+        u1045C, u1045D, u1045E, u1045F, u10460, u10461, u10462, u10463, u10464, u10465, u10466, u10467,
+        u10468, u10469, u1046A, u1046B, u1046C, u1046D, u1046E, u1046F, u10470, u10471, u10472, u10473,
+        u10474, u10475, u10476, u10477, u10478, u10479, u1047A, u1047B, u1047C, u1047D, u1047E, u1047F,
+      ]
+    right: *shavian_letters
+    value: -1
   # The tail of a j would touch the ogonek or cedilla of these letters if it came as far under them as under the others.
   clear-of-the-tail-of-j:
     weights: [regular]
