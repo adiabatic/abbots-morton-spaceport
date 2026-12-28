@@ -491,7 +491,8 @@ def _sources_of_runs() -> tuple[list[tuple[str, Callable[[Path], list]]], list[s
 
 def _made_by(scratch: Path, earlier: Mapping[str, bytes] | None = None) -> Callable[[str, str], bytes]:
     """What resolves a `made` string (`engine/fixtures/program_runs.py`): `<fixture>:<path>` as a file of a session build under `scratch`, `edit:<function>:<from>` through the edit registered under that name, `checkout:<path>` as the checkout's file (`program_runs.checkout_file`), and, given `earlier`, the files earlier runs wrote, by `<case>/<run>/<file>`, `compile:<run>/<file>` of the case `case`."""
-    from engine.fixtures import program_runs
+    # `compile_edits` registers the edits that the compile case folders name. A side's child lays those runs without reading the folders, so it needs the module here.
+    from engine.fixtures import compile_edits, program_runs  # noqa: F401
 
     def resolve(made: str, case: str) -> bytes:
         kind, _, rest = made.partition(":")

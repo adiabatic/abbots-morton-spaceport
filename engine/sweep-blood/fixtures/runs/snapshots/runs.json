@@ -156,6 +156,7 @@
  },
  {
   "name": "sweep again, which the record answers",
+  "told": false,
   "goes_on": true,
   "arguments": [
    "accept-sweep",
