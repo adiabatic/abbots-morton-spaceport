@@ -74,7 +74,8 @@ def test_the_owed_gates_follow_the_changed_paths():
             ("make review-accept", [path]),
         ]
     assert owed_gates.owed(["engine/review/accept_sweep.py", "engine/review/snapshot_exec.py"]) == [
-        ("make review-accept", ["engine/review/accept_sweep.py", "engine/review/snapshot_exec.py"])
+        ("make blood-check", ["engine/review/snapshot_exec.py"]),
+        ("make review-accept", ["engine/review/accept_sweep.py", "engine/review/snapshot_exec.py"]),
     ]
     assert owed_gates.owed(
         ["engine/review/accept.py", "engine/tools/build_fonts.py", "engine/tools/nested_lookup_kit.ps1"]

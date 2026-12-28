@@ -38,10 +38,13 @@ on:
       - 'engine/tools/sweep_binary.py'
       - 'engine/tools/sweep_facts_exec.py'
       - 'engine/tools/sweep_run_exec.py'
+      - 'engine/review/snapshot.py'
+      - 'engine/review/snapshot_exec.py'
       - 'engine/test_sweep_boundary.py'
       - 'engine/test_kern_inventory.py'
       - 'engine/test_shaper.py'
       - 'engine/tools/deep_sweep.py'
+      - 'engine/test_review_snapshot.py'
       - 'uv.lock'
       - '.github/workflows/blood.yml'
   pull_request:
@@ -78,10 +81,13 @@ on:
       - 'engine/tools/sweep_binary.py'
       - 'engine/tools/sweep_facts_exec.py'
       - 'engine/tools/sweep_run_exec.py'
+      - 'engine/review/snapshot.py'
+      - 'engine/review/snapshot_exec.py'
       - 'engine/test_sweep_boundary.py'
       - 'engine/test_kern_inventory.py'
       - 'engine/test_shaper.py'
       - 'engine/tools/deep_sweep.py'
+      - 'engine/test_review_snapshot.py'
       - 'uv.lock'
       - '.github/workflows/blood.yml'
 
@@ -93,7 +99,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # The gate of the four Blood packages (`make blood-check`), on each platform the fleet builds on. The tests read the schemas, the glyph-name map, the letter table of doc/glyph-names.md, Departure Mono and a few of the review app's fixtures beside the packages, and two of the programs compile the HarfBuzz source that uv.lock pins, so a change to any of those runs it too. Its last step runs the pytest modules that start the release programs over readable cases (`PYTEST_MODULES` in engine/tools/blood_check.py), so a change to those modules, to the fixtures and writers under engine/fixtures/, to the two conftest files, to the modules that build and start the programs, or to engine/test_sweep_boundary.py, engine/test_kern_inventory.py, engine/test_shaper.py and engine/tools/deep_sweep.py, whose builders, shaper and targeted rules make and check the sweeps' session build, runs it as well; engine/tools/owed_gates.py says why those modules are named one by one.
+  # The gate of the four Blood packages (`make blood-check`), on each platform the fleet builds on. The tests read the schemas, the glyph-name map, the letter table of doc/glyph-names.md, Departure Mono and a few of the review app's fixtures beside the packages, and two of the programs compile the HarfBuzz source that uv.lock pins, so a change to any of those runs it too. Its last step runs the pytest modules that start the release programs over readable cases (`PYTEST_MODULES` in engine/tools/blood_check.py), so a change to those modules, to the fixtures and writers under engine/fixtures/, to the two conftest files, to the modules that build and start the programs, or to engine/test_sweep_boundary.py, engine/test_kern_inventory.py, engine/test_shaper.py, engine/tools/deep_sweep.py and engine/test_review_snapshot.py, whose builders, shaper, targeted rules and snapshot digests make and check the sweeps' session builds, runs it as well; engine/tools/owed_gates.py says why those modules are named one by one.
   gate:
     strategy:
       fail-fast: false

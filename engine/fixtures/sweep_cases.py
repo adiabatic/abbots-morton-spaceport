@@ -3,7 +3,7 @@
 `build_into(directory)` writes the build into `directory`, from `engine/test_sweep_boundary.py`'s `build_mini` and `build_leaky`, whose docstrings say what each font holds:
 
 - `mini/spec.json`, the spec's dump (`kernel_io.write_spec`); `mini/<font>.otf` for each font of `FONTS` (`built`, `doubled`, `swapped`, `uncosmetic`); `mini/<font>.json` for each font a run sweeps, the facts the build binary writes for it over the build's tables and its kern assignment (`sweep_facts_exec.sweep_facts`); and `mini/heads/`, the targeted mode's build directory: the windows head and head file holding the head line's rules and certificates (`rules_head_line`) of the table the build binary builds for the mini spec.
-- `leaky/<font>.otf` for each font of `LEAKY_FONTS`, and `leaky/leak.json`, the leak `_misordered` finds: its configuration, the glyph the row's input settles to before the ZWNJ (`settled`) and the glyph the misordered row gives it (`leaked`), the ligature's letters, and the texts that reach it.
+- `leaky/spec.json`, the leaky spec's dump; `leaky/<font>.otf` for each font of `LEAKY_FONTS`, and for each of `LEAKY_FACTS` `leaky/<font>.json`, its facts over the build's tables with no kern assignment; and `leaky/leak.json`, the leak `_misordered` finds: its configuration, the glyph the row's input settles to before the ZWNJ (`settled`) and the glyph the misordered row gives it (`leaked`), the ligature's letters, and the texts that reach it.
 
 `runs(build)` gives the driver's runs over a build that `build_into` wrote, one for each perturbation of each mode of `MODES`, as runs of `engine/fixtures/program_runs.py`'s form, `sweep-mini/<mode>-<perturbation>`: `request.json` is the request, and the run's `made` names its spec, font, facts and heads as files of the session build (`sweep-mini:<path>`). The modes: `conform`, gate:conform's sweep of every text up to three symbols; `deep`, the deep sweep with ss03 shaping only the texts that name ·Tea, the rune it renames, and every walk releasing its memos every seven windows; and `targeted`, the targeted mode over the build's heads, cut into units of at least 60 texts. `built` is the build as built, and every other perturbation edits its facts (`PERTURBED`, through the edits registered as `sweep-<perturbation>`) or sweeps another of its fonts (`doubled`, `swapped`), so its units diverge. The conform and deep modes sweep the acceptance configurations and the targeted mode every combination of the table's sets (`swept`). `program_runs(scratch)` builds into `scratch/sweep-mini` and gives those runs.
 """
@@ -40,6 +40,8 @@ LEAKY_FONTS = {
     "misordered_unlocked": "misordered_unlocked",
     "misordered_unlocked_whole": "misordered_unlocked_whole",
 }
+# The leaky fonts that `sweep-font` sweeps in `engine/sweep-blood/fixtures/runs/sweep-leak/`, each with the facts the build binary writes for it.
+LEAKY_FACTS = ("misordered", "misordered_unlocked_whole")
 # What the driver measures or takes from the clock, kept as 0 where `make blood-compare` compares two answers.
 MASKS = ("peaks", "driver_peak", "total_seconds", "seconds")
 
@@ -139,6 +141,7 @@ def rules_head_line(decision: DecisionTable, stamp: str) -> str:
 def build_into(directory: Path) -> None:
     """Write the session build into `directory`, as the module docstring says."""
     from engine.test_kern_inventory import write_head, write_tables
+    from engine.test_sweep_boundary import STAMP as BOUNDARY_STAMP
     from engine.test_sweep_boundary import build_leaky, build_mini
 
     with tempfile.TemporaryDirectory(prefix="ams-sweep-mini-", dir=directory) as scratch:
@@ -159,8 +162,14 @@ def build_into(directory: Path) -> None:
         write_head(out / "heads", rules_head_line(decision, STAMP), STAMP)
         out = directory / "leaky"
         out.mkdir()
+        kernel_io.write_spec(leaky.spec, out / "spec.json")
         for name, attribute in LEAKY_FONTS.items():
             (out / f"{name}.otf").write_bytes(getattr(leaky, attribute).read_bytes())
+            if name in LEAKY_FACTS:
+                tables = Path(scratch) / "leaky" / "tables"
+                sweep_facts_exec.sweep_facts(
+                    out / f"{name}.json", out / f"{name}.otf", leaky.spec, tables, BOUNDARY_STAMP, None
+                )
         leak = leaky.leak
         fields = {
             "config": leak.config,

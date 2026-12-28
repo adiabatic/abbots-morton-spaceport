@@ -1,0 +1,900 @@
+[
+ {
+  "name": "as built",
+  "arguments": [
+   "sweep-font",
+   "@AT@/spec.json",
+   "@AT@/built.json",
+   "@AT@/built.otf",
+   "--config=default",
+   "--max-length=2",
+   "--progress"
+  ],
+  "expect": {
+   "status": 0,
+   "answer": {
+    "config": "default",
+    "sequences": 156,
+    "shaping_runs": 156
+   },
+   "keys": {
+    "divergences_by_kind": [],
+    "first_seen": []
+   },
+   "told": [
+    "[p] shaped 12\n",
+    "[p] shaped 156\n"
+   ]
+  }
+ },
+ {
+  "name": "one last letter and triggers",
+  "goes_on": true,
+  "arguments": [
+   "sweep-font",
+   "@AT@/spec.json",
+   "@AT@/built.json",
+   "@AT@/built.otf",
+   "--config=ss03",
+   "--features=ss03",
+   "--settle-features=ss03",
+   "--max-length=3",
+   "--last=U+E652",
+   "--triggers=U+E652,U+E665",
+   "--triggers=U+E67A",
+   "--memo-windows=5"
+  ],
+  "expect": {
+   "status": 0,
+   "answer": {
+    "config": "ss03",
+    "sequences": 24,
+    "shaping_runs": 24
+   },
+   "keys": {
+    "divergences_by_kind": [],
+    "first_seen": []
+   }
+  }
+ },
+ {
+  "name": "a list",
+  "goes_on": true,
+  "arguments": [
+   "sweep-font",
+   "@AT@/spec.json",
+   "@AT@/built.json",
+   "@AT@/built.otf",
+   "--config=ss05",
+   "--features=ss05",
+   "--settle-features=ss05",
+   "--texts=-",
+   "--memo-windows=2",
+   "--progress"
+  ],
+  "input": "E670 E652 E679\nE653 E67A E667\nE679 E679 E65A E653 200C E653\nE653 E665 0020 0020 E679\nE653 E67A 00B7\nE67A E679 E679 0020 200C\n0020\nE67A E665\nE650 E65A 0020 E653 0020\nE667 0020\nE650 E667\nE670 E652\nE652 E679 E653\nE650 0020\nE67A 0020\n0020 200C\nE650 E667 00B7 E665 200C\n200C E653\nE665 200C 200C\nE653 200C E653 E650 E667 E65A E667\n00B7 E665\nE665 E67A E667 E670 E667\nE652 E667 E650 200C E670 200C\nE652 E667 00B7 E65A\nE679 0020 E652 E652 E650 E652\nE67A E653 E67A\nE65A E67A 00B7 200C E679 E67A\nE652 E679 E670\nE650 E665 E652 200C\nE653 E67A E67A\n0020 E65A\nE653 E67A\nE665 E67A E652\nE653 E67A E665\n00B7 00B7\nE667 00B7 E650 E667 0020 E653\nE652 E67A E670\nE665 E67A E667 0020 00B7 0020\nE65A E65A\nE653 E67A 0020\nE665\nE670 E67A E670 E670 E670\nE652 E670\nE652 E65A E67A E665 E679 E670\nE679 E652\n200C E67A\nE667 E670 E653 00B7 E679\n200C E650 00B7 E670 E65A E653 E67A\nE67A 200C\n00B7 E653 E665\nE650 E652 E67A 00B7\nE665 200C E665 E679\nE653 E653 E670\nE653 E67A 200C E653 E67A\nE650 E65A E665 E65A 200C\nE652 E679 E667\nE679 E667 200C E653 E652 E665\nE670 E650\nE650 00B7 E679 200C E667\nE670 E670 0020\nE652 00B7 E67A E65A\n200C 00B7 00B7 0020 E65A E667\n0020 E650 E667 E667 E653\n200C 00B7 E652 E650 0020\nE679 E652 E652 E650 200C E652 E652 E679 E67A\nE653 00B7 E670 E653 E679 E65A E667 E650 200C\nE665 E652 00B7 E667\nE652 0020 E652 E670 E67A E652 E667 E650 E65A\nE670 E652 E65A E665 200C E650\nE652 0020 00B7 0020 E665\nE652 E667 E667 E679 E665 E67A E653 200C\nE650 00B7 E65A E650 E679 E679 E665 E652\nE653 E65A E67A E670\nE679 E667 E650 E653 00B7\n0020 E67A E650 E652 E670 E670 E650 00B7 E653\nE652 E665 0020 0020\nE67A 00B7 E652 E67A E679\n0020 E653 E652 E653 200C\nE679 E65A E670 E679 00B7 E652 E670 E650 E665\n200C E652 E65A E670 200C\nE670 0020 E653 0020 E665\nE653 E653 E652 E670\nE665 E650 E65A\n00B7 0020 0020 0020\n200C E670 E679 200C E670 0020 E667 E665\nE650 E653 0020 00B7 E667 E652 E65A\nE650 E665 E650 E650 E665 E65A E665 0020\nE65A E665 E650 E679\nE650 E665 E650 0020 0020 E652\nE650 E667 E650 E650 E65A\nE652 200C E653 0020 E653 E670 00B7 E670 E65A\nE679 E67A E67A 0020 E665 E65A 00B7 E65A\nE670 200C E653 E652\nE665 E679 E653 E65A E667 E650 E679 E679\nE652 E653 E65A E665 00B7 E652 E679 E679 E650\nE65A E670 200C\nE652 E679 0020 200C E67A E679 E665 E670 E665\nE65A E65A E650 0020 E650 200C 0020 E670\n00B7 E65A E65A E650 E667\nE650 200C E679\nE653 E667 E665 E667 E665 0020 00B7\nE67A E670 00B7\nE667 E652 E670 200C 0020 E653\nE667 0020 E652\nE653 00B7 00B7 E667 E665 E65A E650 E652 E65A\nE665 E65A 00B7 00B7\nE670 E653 E667\nE65A E67A E665 00B7 E679 E650\nE652 E665 E65A 00B7 E667 200C E653 200C\nE67A 200C E653 E665\nE653 E652 E667 0020 E67A 200C 0020 E679 E652\nE667 00B7 E665\nE67A E670 E665 E667 00B7 E667 E650 E65A E652\nE650 200C E679 0020 E679\nE670 E653 E667\nE670 E652 E667 E665 E670 E670\nE65A 200C E652 E670 E653 E679\n200C E65A 00B7 E670 200C\nE670 200C E652 E653 E650 E670 E653 E679\n00B7 00B7 E65A E679 200C E653 E679\nE653 200C E652 0020 E670\nE667 00B7 E653\n00B7 200C 200C E670 E665 E679 E670 00B7 00B7\nE679 E665 E679 E67A\nE670 E679 E652 E67A\nE670 E650 E665 E67A E650 E652\nE650 E67A E653 E667 E679\nE665 E65A E667 E65A E653 E652 E665\nE670 0020 E652 200C E667 E665\nE667 E670 E653 E65A E65A E670 0020 200C\n00B7 E665 E679 E653 E670 E652 00B7\nE652 E665 E650 E679 E665 E670 00B7 200C E650\nE652 200C 0020\nE65A E670 E679 E670\nE67A E667 E652 0020 E667 E650 200C\n00B7 E650 0020 E653 00B7 00B7 E652 0020 E679\nE670 E679 E67A 200C E67A\nE679 E65A 200C E67A\n00B7 E667 E653 E67A 0020 E67A E667 200C\nE65A 200C E650 E652 E665 E667 00B7\n200C 200C E652 E667 E65A E667\nE652 E65A E653 200C E65A 0020 E65A 0020\nE679 0020 E652 200C 00B7\n00B7 E670 0020 E650\nE667 0020 E665 E67A\n200C E665 E67A E67A E679 E67A E65A\n200C E667 E670 E650 00B7\nE670 E653 E652 E679 E65A E670\n0020 E679 E650 E652 E670 E679 E670 E652\nE665 E679 E653 00B7 E650 E653 00B7 E679 E67A\nE670 E653 E667\nE653 00B7 200C E67A 0020 E665\nE667 E670 E67A E650 0020 E650 E679\nE653 E670 200C\nE652 00B7 E667 E667 0020 00B7 E650 E670\nE670 0020 E67A 0020 0020\nE67A 200C E650 E653 E650 E67A\nE653 E652 E65A E679 E670 E65A 0020 200C\nE665 00B7 E667 E667 E652 E667\nE652 E650 E67A E67A E65A E653 200C E650\nE665 E65A E652\nE65A E679 E65A E653 E670\nE652 E652 E667 00B7\nE65A E652 E670\nE679 E679 200C E670 E653\n200C E670 00B7\nE650 E652 E679 E650 E679 E665 00B7 E679\n0020 E665 E670 E650 200C\nE650 E667 00B7\nE653 E652 E670\nE679 200C E67A 00B7 E679 200C E67A\n0020 200C E679 E650 E652 0020 E670 E653\nE653 E67A E670 E653 200C 200C E650 0020\n200C E679 0020\nE652 E67A E679 E679 E665 00B7 E650 200C\nE665 E670 E667 E665 E667 E653\nE65A E67A E65A 0020 0020\n200C E653 E650 E652\nE653 E670 E650 E670\nE653 E65A E653 E667 E67A 00B7 E650 E650\n",
+  "expect": {
+   "status": 0,
+   "answer": {
+    "config": "ss05",
+    "sequences": 180,
+    "shaping_runs": 180
+   },
+   "keys": {
+    "divergences_by_kind": [],
+    "first_seen": []
+   },
+   "told": [
+    "[p] shaped 180\n"
+   ]
+  }
+ },
+ {
+  "name": "a list from a file",
+  "goes_on": true,
+  "files": {
+   "t.txt": "E652 00B7 E67A E65A\n200C 00B7 00B7 0020 E65A E667\n0020 E650 E667 E667 E653\n200C 00B7 E652 E650 0020\nE679 E652 E652 E650 200C E652 E652 E679 E67A\nE653 00B7 E670 E653 E679 E65A E667 E650 200C\nE665 E652 00B7 E667\nE652 0020 E652 E670 E67A E652 E667 E650 E65A\nE670 E652 E65A E665 200C E650\nE652 0020 00B7 0020 E665\nE652 E667 E667 E679 E665 E67A E653 200C\nE650 00B7 E65A E650 E679 E679 E665 E652\nE653 E65A E67A E670\nE679 E667 E650 E653 00B7\n0020 E67A E650 E652 E670 E670 E650 00B7 E653\nE652 E665 0020 0020\nE67A 00B7 E652 E67A E679\n0020 E653 E652 E653 200C\nE679 E65A E670 E679 00B7 E652 E670 E650 E665\n200C E652 E65A E670 200C\nE670 0020 E653 0020 E665\nE653 E653 E652 E670\nE665 E650 E65A\n00B7 0020 0020 0020\n200C E670 E679 200C E670 0020 E667 E665\nE650 E653 0020 00B7 E667 E652 E65A\nE650 E665 E650 E650 E665 E65A E665 0020\nE65A E665 E650 E679\nE650 E665 E650 0020 0020 E652\nE650 E667 E650 E650 E65A\nE652 200C E653 0020 E653 E670 00B7 E670 E65A\nE679 E67A E67A 0020 E665 E65A 00B7 E65A\nE670 200C E653 E652\nE665 E679 E653 E65A E667 E650 E679 E679\nE652 E653 E65A E665 00B7 E652 E679 E679 E650\nE65A E670 200C\nE652 E679 0020 200C E67A E679 E665 E670 E665\nE65A E65A E650 0020 E650 200C 0020 E670\n00B7 E65A E65A E650 E667\nE650 200C E679\nE653 E667 E665 E667 E665 0020 00B7\nE67A E670 00B7\nE667 E652 E670 200C 0020 E653\nE667 0020 E652\nE653 00B7 00B7 E667 E665 E65A E650 E652 E65A\nE665 E65A 00B7 00B7\nE670 E653 E667\nE65A E67A E665 00B7 E679 E650\nE652 E665 E65A 00B7 E667 200C E653 200C\nE67A 200C E653 E665\nE653 E652 E667 0020 E67A 200C 0020 E679 E652\nE667 00B7 E665\nE67A E670 E665 E667 00B7 E667 E650 E65A E652\nE650 200C E679 0020 E679\nE670 E653 E667\nE670 E652 E667 E665 E670 E670\nE65A 200C E652 E670 E653 E679\n200C E65A 00B7 E670 200C\nE670 200C E652 E653 E650 E670 E653 E679\n00B7 00B7 E65A E679 200C E653 E679\nE653 200C E652 0020 E670\nE667 00B7 E653\n00B7 200C 200C E670 E665 E679 E670 00B7 00B7\nE679 E665 E679 E67A\nE670 E679 E652 E67A\nE670 E650 E665 E67A E650 E652\nE650 E67A E653 E667 E679\nE665 E65A E667 E65A E653 E652 E665\nE670 0020 E652 200C E667 E665\nE667 E670 E653 E65A E65A E670 0020 200C\n00B7 E665 E679 E653 E670 E652 00B7\nE652 E665 E650 E679 E665 E670 00B7 200C E650\nE652 200C 0020\nE65A E670 E679 E670\nE67A E667 E652 0020 E667 E650 200C\n00B7 E650 0020 E653 00B7 00B7 E652 0020 E679\nE670 E679 E67A 200C E67A\nE679 E65A 200C E67A\n00B7 E667 E653 E67A 0020 E67A E667 200C\nE65A 200C E650 E652 E665 E667 00B7\n200C 200C E652 E667 E65A E667\nE652 E65A E653 200C E65A 0020 E65A 0020\nE679 0020 E652 200C 00B7\n00B7 E670 0020 E650\nE667 0020 E665 E67A\n200C E665 E67A E67A E679 E67A E65A\n200C E667 E670 E650 00B7\nE670 E653 E652 E679 E65A E670\n0020 E679 E650 E652 E670 E679 E670 E652\nE665 E679 E653 00B7 E650 E653 00B7 E679 E67A\nE670 E653 E667\nE653 00B7 200C E67A 0020 E665\nE667 E670 E67A E650 0020 E650 E679\nE653 E670 200C\nE652 00B7 E667 E667 0020 00B7 E650 E670\nE670 0020 E67A 0020 0020\nE67A 200C E650 E653 E650 E67A\nE653 E652 E65A E679 E670 E65A 0020 200C\nE665 00B7 E667 E667 E652 E667\nE652 E650 E67A E67A E65A E653 200C E650\nE665 E65A E652\nE65A E679 E65A E653 E670\nE652 E652 E667 00B7\nE65A E652 E670\nE679 E679 200C E670 E653\n200C E670 00B7\nE650 E652 E679 E650 E679 E665 00B7 E679\n0020 E665 E670 E650 200C\nE650 E667 00B7\nE653 E652 E670\nE679 200C E67A 00B7 E679 200C E67A\n0020 200C E679 E650 E652 0020 E670 E653\nE653 E67A E670 E653 200C 200C E650 0020\n200C E679 0020\nE652 E67A E679 E679 E665 00B7 E650 200C\nE665 E670 E667 E665 E667 E653\nE65A E67A E65A 0020 0020\n200C E653 E650 E652\nE653 E670 E650 E670\nE653 E65A E653 E667 E67A 00B7 E650 E650\n"
+  },
+  "arguments": [
+   "sweep-font",
+   "@AT@/spec.json",
+   "@AT@/built.json",
+   "@AT@/built.otf",
+   "--config=ss07",
+   "--features=ss07",
+   "--settle-features=ss07",
+   "--texts=@AT@/t.txt"
+  ],
+  "expect": {
+   "status": 0,
+   "answer": {
+    "config": "ss07",
+    "sequences": 120,
+    "shaping_runs": 120
+   },
+   "keys": {
+    "divergences_by_kind": [],
+    "first_seen": []
+   }
+  }
+ },
+ {
+  "name": "misnamed, a list, default",
+  "goes_on": true,
+  "arguments": [
+   "sweep-font",
+   "@AT@/spec.json",
+   "@AT@/misnamed.json",
+   "@AT@/built.otf",
+   "--config=default",
+   "--texts=-"
+  ],
+  "input": "E652 00B7 E67A E65A\n200C 00B7 00B7 0020 E65A E667\n0020 E650 E667 E667 E653\n200C 00B7 E652 E650 0020\nE679 E652 E652 E650 200C E652 E652 E679 E67A\nE653 00B7 E670 E653 E679 E65A E667 E650 200C\nE665 E652 00B7 E667\nE652 0020 E652 E670 E67A E652 E667 E650 E65A\nE670 E652 E65A E665 200C E650\nE652 0020 00B7 0020 E665\nE652 E667 E667 E679 E665 E67A E653 200C\nE650 00B7 E65A E650 E679 E679 E665 E652\nE653 E65A E67A E670\nE679 E667 E650 E653 00B7\n0020 E67A E650 E652 E670 E670 E650 00B7 E653\nE652 E665 0020 0020\nE67A 00B7 E652 E67A E679\n0020 E653 E652 E653 200C\nE679 E65A E670 E679 00B7 E652 E670 E650 E665\n200C E652 E65A E670 200C\nE670 0020 E653 0020 E665\nE653 E653 E652 E670\nE665 E650 E65A\n00B7 0020 0020 0020\n200C E670 E679 200C E670 0020 E667 E665\nE650 E653 0020 00B7 E667 E652 E65A\nE650 E665 E650 E650 E665 E65A E665 0020\nE65A E665 E650 E679\nE650 E665 E650 0020 0020 E652\nE650 E667 E650 E650 E65A\nE652 200C E653 0020 E653 E670 00B7 E670 E65A\nE679 E67A E67A 0020 E665 E65A 00B7 E65A\nE670 200C E653 E652\nE665 E679 E653 E65A E667 E650 E679 E679\nE652 E653 E65A E665 00B7 E652 E679 E679 E650\nE65A E670 200C\nE652 E679 0020 200C E67A E679 E665 E670 E665\nE65A E65A E650 0020 E650 200C 0020 E670\n00B7 E65A E65A E650 E667\nE650 200C E679\nE653 E667 E665 E667 E665 0020 00B7\nE67A E670 00B7\nE667 E652 E670 200C 0020 E653\nE667 0020 E652\nE653 00B7 00B7 E667 E665 E65A E650 E652 E65A\nE665 E65A 00B7 00B7\nE670 E653 E667\nE65A E67A E665 00B7 E679 E650\nE652 E665 E65A 00B7 E667 200C E653 200C\nE67A 200C E653 E665\n",
+  "expect": {
+   "status": 0,
+   "answer": {
+    "config": "default",
+    "sequences": 50,
+    "shaping_runs": 50,
+    "exemplars/0/expected": "qsTea.misnamed",
+    "exemplars/0/kind": "name"
+   },
+   "keys": {
+    "divergences_by_kind": [
+     "name"
+    ],
+    "first_seen": [
+     "name"
+    ]
+   }
+  }
+ },
+ {
+  "name": "misnamed, ss10",
+  "goes_on": true,
+  "arguments": [
+   "sweep-font",
+   "@AT@/spec.json",
+   "@AT@/misnamed.json",
+   "@AT@/built.otf",
+   "--config=ss10",
+   "--features=ss10",
+   "--max-length=2"
+  ],
+  "expect": {
+   "status": 0,
+   "answer": {
+    "config": "ss10",
+    "sequences": 156,
+    "shaping_runs": 156
+   },
+   "keys": {
+    "divergences_by_kind": [],
+    "first_seen": []
+   }
+  }
+ },
+ {
+  "name": "misnamed, ss06+ss07",
+  "goes_on": true,
+  "arguments": [
+   "sweep-font",
+   "@AT@/spec.json",
+   "@AT@/misnamed.json",
+   "@AT@/built.otf",
+   "--config=ss06+ss07",
+   "--features=ss06,ss07",
+   "--settle-features=ss07",
+   "--max-length=2"
+  ],
+  "expect": {
+   "status": 0,
+   "answer": {
+    "config": "ss06+ss07",
+    "sequences": 156,
+    "shaping_runs": 156,
+    "exemplars/0/expected": "qsTea.misnamed"
+   },
+   "keys": {
+    "divergences_by_kind": [
+     "name"
+    ],
+    "first_seen": [
+     "name"
+    ]
+   }
+  }
+ },
+ {
+  "name": "shifted, ss03",
+  "goes_on": true,
+  "arguments": [
+   "sweep-font",
+   "@AT@/spec.json",
+   "@AT@/shifted.json",
+   "@AT@/built.otf",
+   "--config=ss03",
+   "--features=ss03",
+   "--settle-features=ss03",
+   "--max-length=2"
+  ],
+  "expect": {
+   "status": 0,
+   "answer": {
+    "config": "ss03",
+    "sequences": 156,
+    "shaping_runs": 156,
+    "exemplars/0/text": "",
+    "exemplars/0/kind": "gap"
+   },
+   "keys": {
+    "divergences_by_kind": [
+     "gap"
+    ],
+    "first_seen": [
+     "gap"
+    ]
+   }
+  }
+ },
+ {
+  "name": "shifted, ss10",
+  "goes_on": true,
+  "arguments": [
+   "sweep-font",
+   "@AT@/spec.json",
+   "@AT@/shifted.json",
+   "@AT@/built.otf",
+   "--config=ss10",
+   "--features=ss10",
+   "--max-length=2"
+  ],
+  "expect": {
+   "status": 0,
+   "answer": {
+    "config": "ss10",
+    "sequences": 156,
+    "shaping_runs": 156
+   },
+   "keys": {
+    "divergences_by_kind": [],
+    "first_seen": []
+   }
+  }
+ },
+ {
+  "name": "shifted, ss06",
+  "goes_on": true,
+  "arguments": [
+   "sweep-font",
+   "@AT@/spec.json",
+   "@AT@/shifted.json",
+   "@AT@/built.otf",
+   "--config=ss06",
+   "--features=ss06",
+   "--max-length=2"
+  ],
+  "expect": {
+   "status": 0,
+   "answer": {
+    "config": "ss06",
+    "sequences": 156,
+    "shaping_runs": 156
+   },
+   "keys": {
+    "divergences_by_kind": [
+     "gap"
+    ],
+    "first_seen": [
+     "gap"
+    ]
+   }
+  }
+ },
+ {
+  "name": "zeroed, ss04",
+  "goes_on": true,
+  "arguments": [
+   "sweep-font",
+   "@AT@/spec.json",
+   "@AT@/zeroed.json",
+   "@AT@/built.otf",
+   "--config=ss04",
+   "--features=ss04",
+   "--settle-features=ss04",
+   "--max-length=2"
+  ],
+  "expect": {
+   "status": 0,
+   "answer": {
+    "config": "ss04",
+    "sequences": 156,
+    "shaping_runs": 156,
+    "divergences_by_kind/kern": 1,
+    "exemplars/0/text": "",
+    "exemplars/0/expected": "advance 100 (qsIt.sole: hmtx plus kern 0)",
+    "exemplars/0/got": "advance 50"
+   },
+   "keys": {
+    "divergences_by_kind": [
+     "kern"
+    ],
+    "first_seen": [
+     "kern"
+    ]
+   }
+  }
+ },
+ {
+  "name": "zeroed, ss10",
+  "goes_on": true,
+  "arguments": [
+   "sweep-font",
+   "@AT@/spec.json",
+   "@AT@/zeroed.json",
+   "@AT@/built.otf",
+   "--config=ss10",
+   "--features=ss10",
+   "--max-length=2"
+  ],
+  "expect": {
+   "status": 0,
+   "answer": {
+    "config": "ss10",
+    "sequences": 156,
+    "shaping_runs": 156
+   },
+   "keys": {
+    "divergences_by_kind": [
+     "overlay-position"
+    ],
+    "first_seen": [
+     "overlay-position"
+    ]
+   }
+  }
+ },
+ {
+  "name": "zeroed, ss06+ss07",
+  "goes_on": true,
+  "arguments": [
+   "sweep-font",
+   "@AT@/spec.json",
+   "@AT@/zeroed.json",
+   "@AT@/built.otf",
+   "--config=ss06+ss07",
+   "--features=ss06,ss07",
+   "--settle-features=ss07",
+   "--max-length=2"
+  ],
+  "expect": {
+   "status": 0,
+   "answer": {
+    "config": "ss06+ss07",
+    "sequences": 156,
+    "shaping_runs": 156,
+    "divergences_by_kind/kern": 1
+   },
+   "keys": {
+    "divergences_by_kind": [
+     "kern"
+    ],
+    "first_seen": [
+     "kern"
+    ]
+   }
+  }
+ },
+ {
+  "name": "unled, a list, ss05",
+  "goes_on": true,
+  "arguments": [
+   "sweep-font",
+   "@AT@/spec.json",
+   "@AT@/unled.json",
+   "@AT@/built.otf",
+   "--config=ss05",
+   "--features=ss05",
+   "--settle-features=ss05",
+   "--texts=-"
+  ],
+  "input": "E652 00B7 E67A E65A\n200C 00B7 00B7 0020 E65A E667\n0020 E650 E667 E667 E653\n200C 00B7 E652 E650 0020\nE679 E652 E652 E650 200C E652 E652 E679 E67A\nE653 00B7 E670 E653 E679 E65A E667 E650 200C\nE665 E652 00B7 E667\nE652 0020 E652 E670 E67A E652 E667 E650 E65A\nE670 E652 E65A E665 200C E650\nE652 0020 00B7 0020 E665\nE652 E667 E667 E679 E665 E67A E653 200C\nE650 00B7 E65A E650 E679 E679 E665 E652\nE653 E65A E67A E670\nE679 E667 E650 E653 00B7\n0020 E67A E650 E652 E670 E670 E650 00B7 E653\nE652 E665 0020 0020\nE67A 00B7 E652 E67A E679\n0020 E653 E652 E653 200C\nE679 E65A E670 E679 00B7 E652 E670 E650 E665\n200C E652 E65A E670 200C\nE670 0020 E653 0020 E665\nE653 E653 E652 E670\nE665 E650 E65A\n00B7 0020 0020 0020\n200C E670 E679 200C E670 0020 E667 E665\nE650 E653 0020 00B7 E667 E652 E65A\nE650 E665 E650 E650 E665 E65A E665 0020\nE65A E665 E650 E679\nE650 E665 E650 0020 0020 E652\nE650 E667 E650 E650 E65A\nE652 200C E653 0020 E653 E670 00B7 E670 E65A\nE679 E67A E67A 0020 E665 E65A 00B7 E65A\nE670 200C E653 E652\nE665 E679 E653 E65A E667 E650 E679 E679\nE652 E653 E65A E665 00B7 E652 E679 E679 E650\nE65A E670 200C\nE652 E679 0020 200C E67A E679 E665 E670 E665\nE65A E65A E650 0020 E650 200C 0020 E670\n00B7 E65A E65A E650 E667\nE650 200C E679\nE653 E667 E665 E667 E665 0020 00B7\nE67A E670 00B7\nE667 E652 E670 200C 0020 E653\nE667 0020 E652\nE653 00B7 00B7 E667 E665 E65A E650 E652 E65A\nE665 E65A 00B7 00B7\nE670 E653 E667\nE65A E67A E665 00B7 E679 E650\nE652 E665 E65A 00B7 E667 200C E653 200C\nE67A 200C E653 E665\n",
+  "expect": {
+   "status": 0,
+   "answer": {
+    "config": "ss05",
+    "sequences": 50,
+    "shaping_runs": 50,
+    "exemplars/0/got": "no facing pair of their sides"
+   },
+   "keys": {
+    "divergences_by_kind": [
+     "kern-side"
+    ],
+    "first_seen": [
+     "kern-side"
+    ]
+   }
+  }
+ },
+ {
+  "name": "unled, ss10",
+  "goes_on": true,
+  "arguments": [
+   "sweep-font",
+   "@AT@/spec.json",
+   "@AT@/unled.json",
+   "@AT@/built.otf",
+   "--config=ss10",
+   "--features=ss10",
+   "--max-length=2"
+  ],
+  "expect": {
+   "status": 0,
+   "answer": {
+    "config": "ss10",
+    "sequences": 156,
+    "shaping_runs": 156
+   },
+   "keys": {
+    "divergences_by_kind": [
+     "kern-side"
+    ],
+    "first_seen": [
+     "kern-side"
+    ]
+   }
+  }
+ },
+ {
+  "name": "unled, ss06",
+  "goes_on": true,
+  "arguments": [
+   "sweep-font",
+   "@AT@/spec.json",
+   "@AT@/unled.json",
+   "@AT@/built.otf",
+   "--config=ss06",
+   "--features=ss06",
+   "--max-length=2"
+  ],
+  "expect": {
+   "status": 0,
+   "answer": {
+    "config": "ss06",
+    "sequences": 156,
+    "shaping_runs": 156
+   },
+   "keys": {
+    "divergences_by_kind": [
+     "kern-side"
+    ],
+    "first_seen": [
+     "kern-side"
+    ]
+   }
+  }
+ },
+ {
+  "name": "unkerned, ss03+ss05",
+  "goes_on": true,
+  "arguments": [
+   "sweep-font",
+   "@AT@/spec.json",
+   "@AT@/unkerned.json",
+   "@AT@/built.otf",
+   "--config=ss03+ss05",
+   "--features=ss03,ss05",
+   "--settle-features=ss03,ss05",
+   "--max-length=2"
+  ],
+  "expect": {
+   "status": 0,
+   "answer": {
+    "config": "ss03+ss05",
+    "sequences": 156,
+    "shaping_runs": 156
+   },
+   "keys": {
+    "divergences_by_kind": [],
+    "first_seen": []
+   }
+  }
+ },
+ {
+  "name": "unkerned, ss10",
+  "goes_on": true,
+  "arguments": [
+   "sweep-font",
+   "@AT@/spec.json",
+   "@AT@/unkerned.json",
+   "@AT@/built.otf",
+   "--config=ss10",
+   "--features=ss10",
+   "--max-length=2"
+  ],
+  "expect": {
+   "status": 0,
+   "answer": {
+    "config": "ss10",
+    "sequences": 156,
+    "shaping_runs": 156
+   },
+   "keys": {
+    "divergences_by_kind": [
+     "overlay-position"
+    ],
+    "first_seen": [
+     "overlay-position"
+    ]
+   }
+  }
+ },
+ {
+  "name": "unkerned, ss06+ss07",
+  "goes_on": true,
+  "arguments": [
+   "sweep-font",
+   "@AT@/spec.json",
+   "@AT@/unkerned.json",
+   "@AT@/built.otf",
+   "--config=ss06+ss07",
+   "--features=ss06,ss07",
+   "--settle-features=ss07",
+   "--max-length=2"
+  ],
+  "expect": {
+   "status": 0,
+   "answer": {
+    "config": "ss06+ss07",
+    "sequences": 156,
+    "shaping_runs": 156
+   },
+   "keys": {
+    "divergences_by_kind": [],
+    "first_seen": []
+   }
+  }
+ },
+ {
+  "name": "doubled, ss07",
+  "goes_on": true,
+  "arguments": [
+   "sweep-font",
+   "@AT@/spec.json",
+   "@AT@/doubled.json",
+   "@AT@/doubled.otf",
+   "--config=ss07",
+   "--features=ss07",
+   "--settle-features=ss07",
+   "--max-length=2"
+  ],
+  "expect": {
+   "status": 0,
+   "answer": {
+    "config": "ss07",
+    "sequences": 156,
+    "shaping_runs": 156,
+    "exemplars/0/kind": "split-length",
+    "exemplars/0/position": -1,
+    "exemplars/0/expected": "1 glyphs (split)",
+    "exemplars/0/got": "2 glyphs (full)"
+   },
+   "keys": {
+    "divergences_by_kind": [
+     "split-length",
+     "length"
+    ],
+    "first_seen": [
+     "split-length",
+     "length"
+    ]
+   }
+  }
+ },
+ {
+  "name": "doubled, ss10",
+  "goes_on": true,
+  "arguments": [
+   "sweep-font",
+   "@AT@/spec.json",
+   "@AT@/doubled.json",
+   "@AT@/doubled.otf",
+   "--config=ss10",
+   "--features=ss10",
+   "--max-length=2"
+  ],
+  "expect": {
+   "status": 0,
+   "answer": {
+    "config": "ss10",
+    "sequences": 156,
+    "shaping_runs": 156
+   },
+   "keys": {
+    "divergences_by_kind": [
+     "split-length",
+     "length"
+    ],
+    "first_seen": [
+     "split-length",
+     "length"
+    ]
+   }
+  }
+ },
+ {
+  "name": "doubled, ss06",
+  "goes_on": true,
+  "arguments": [
+   "sweep-font",
+   "@AT@/spec.json",
+   "@AT@/doubled.json",
+   "@AT@/doubled.otf",
+   "--config=ss06",
+   "--features=ss06",
+   "--max-length=2"
+  ],
+  "expect": {
+   "status": 0,
+   "answer": {
+    "config": "ss06",
+    "sequences": 156,
+    "shaping_runs": 156
+   },
+   "keys": {
+    "divergences_by_kind": [
+     "split-length",
+     "length"
+    ],
+    "first_seen": [
+     "split-length",
+     "length"
+    ]
+   }
+  }
+ },
+ {
+  "name": "swapped, a list, default",
+  "goes_on": true,
+  "arguments": [
+   "sweep-font",
+   "@AT@/spec.json",
+   "@AT@/swapped.json",
+   "@AT@/swapped.otf",
+   "--config=default",
+   "--texts=-"
+  ],
+  "input": "E652 00B7 E67A E65A\n200C 00B7 00B7 0020 E65A E667\n0020 E650 E667 E667 E653\n200C 00B7 E652 E650 0020\nE679 E652 E652 E650 200C E652 E652 E679 E67A\nE653 00B7 E670 E653 E679 E65A E667 E650 200C\nE665 E652 00B7 E667\nE652 0020 E652 E670 E67A E652 E667 E650 E65A\nE670 E652 E65A E665 200C E650\nE652 0020 00B7 0020 E665\nE652 E667 E667 E679 E665 E67A E653 200C\nE650 00B7 E65A E650 E679 E679 E665 E652\nE653 E65A E67A E670\nE679 E667 E650 E653 00B7\n0020 E67A E650 E652 E670 E670 E650 00B7 E653\nE652 E665 0020 0020\nE67A 00B7 E652 E67A E679\n0020 E653 E652 E653 200C\nE679 E65A E670 E679 00B7 E652 E670 E650 E665\n200C E652 E65A E670 200C\nE670 0020 E653 0020 E665\nE653 E653 E652 E670\nE665 E650 E65A\n00B7 0020 0020 0020\n200C E670 E679 200C E670 0020 E667 E665\nE650 E653 0020 00B7 E667 E652 E65A\nE650 E665 E650 E650 E665 E65A E665 0020\nE65A E665 E650 E679\nE650 E665 E650 0020 0020 E652\nE650 E667 E650 E650 E65A\nE652 200C E653 0020 E653 E670 00B7 E670 E65A\nE679 E67A E67A 0020 E665 E65A 00B7 E65A\nE670 200C E653 E652\nE665 E679 E653 E65A E667 E650 E679 E679\nE652 E653 E65A E665 00B7 E652 E679 E679 E650\nE65A E670 200C\nE652 E679 0020 200C E67A E679 E665 E670 E665\nE65A E65A E650 0020 E650 200C 0020 E670\n00B7 E65A E65A E650 E667\nE650 200C E679\nE653 E667 E665 E667 E665 0020 00B7\nE67A E670 00B7\nE667 E652 E670 200C 0020 E653\nE667 0020 E652\nE653 00B7 00B7 E667 E665 E65A E650 E652 E65A\nE665 E65A 00B7 00B7\nE670 E653 E667\nE65A E67A E665 00B7 E679 E650\nE652 E665 E65A 00B7 E667 200C E653 200C\nE67A 200C E653 E665\n",
+  "expect": {
+   "status": 0,
+   "answer": {
+    "config": "default",
+    "sequences": 50,
+    "shaping_runs": 50
+   },
+   "keys": {
+    "divergences_by_kind": [],
+    "first_seen": []
+   }
+  }
+ },
+ {
+  "name": "swapped, ss10",
+  "goes_on": true,
+  "arguments": [
+   "sweep-font",
+   "@AT@/spec.json",
+   "@AT@/swapped.json",
+   "@AT@/swapped.otf",
+   "--config=ss10",
+   "--features=ss10",
+   "--max-length=2"
+  ],
+  "expect": {
+   "status": 0,
+   "answer": {
+    "config": "ss10",
+    "sequences": 156,
+    "shaping_runs": 156,
+    "divergences_by_kind/split": 1,
+    "divergences_by_kind/name": 1,
+    "exemplars/0/text": " ",
+    "exemplars/1/expected": "qsPea.ss10",
+    "exemplars/1/got": "qsTea.ss10"
+   },
+   "keys": {
+    "divergences_by_kind": [
+     "split",
+     "name"
+    ],
+    "first_seen": [
+     "split",
+     "name"
+    ]
+   }
+  }
+ },
+ {
+  "name": "swapped, ss06+ss07",
+  "goes_on": true,
+  "arguments": [
+   "sweep-font",
+   "@AT@/spec.json",
+   "@AT@/swapped.json",
+   "@AT@/swapped.otf",
+   "--config=ss06+ss07",
+   "--features=ss06,ss07",
+   "--settle-features=ss07",
+   "--max-length=2"
+  ],
+  "expect": {
+   "status": 0,
+   "answer": {
+    "config": "ss06+ss07",
+    "sequences": 156,
+    "shaping_runs": 156
+   },
+   "keys": {
+    "divergences_by_kind": [],
+    "first_seen": []
+   }
+  }
+ },
+ {
+  "name": "renamed, ss03",
+  "goes_on": true,
+  "arguments": [
+   "sweep-font",
+   "@AT@/spec.json",
+   "@AT@/renamed.json",
+   "@AT@/built.otf",
+   "--config=ss03",
+   "--features=ss03",
+   "--settle-features=ss03",
+   "--max-length=2"
+  ],
+  "expect": {
+   "status": 0,
+   "answer": {
+    "config": "ss03",
+    "sequences": 156,
+    "shaping_runs": 156
+   },
+   "keys": {
+    "divergences_by_kind": [],
+    "first_seen": []
+   }
+  }
+ },
+ {
+  "name": "renamed, ss10",
+  "goes_on": true,
+  "arguments": [
+   "sweep-font",
+   "@AT@/spec.json",
+   "@AT@/renamed.json",
+   "@AT@/built.otf",
+   "--config=ss10",
+   "--features=ss10",
+   "--max-length=2"
+  ],
+  "expect": {
+   "status": 0,
+   "answer": {
+    "config": "ss10",
+    "sequences": 156,
+    "shaping_runs": 156
+   },
+   "keys": {
+    "divergences_by_kind": [],
+    "first_seen": []
+   }
+  }
+ },
+ {
+  "name": "renamed, ss06",
+  "goes_on": true,
+  "arguments": [
+   "sweep-font",
+   "@AT@/spec.json",
+   "@AT@/renamed.json",
+   "@AT@/built.otf",
+   "--config=ss06",
+   "--features=ss06",
+   "--max-length=2"
+  ],
+  "expect": {
+   "status": 0,
+   "answer": {
+    "config": "ss06",
+    "sequences": 156,
+    "shaping_runs": 156,
+    "exemplars/0/expected": "qsDay.full.ss06.wrong",
+    "exemplars/0/got": "qsDay.full.ss06"
+   },
+   "keys": {
+    "divergences_by_kind": [
+     "name"
+    ],
+    "first_seen": [
+     "name"
+    ]
+   }
+  }
+ },
+ {
+  "name": "a feature the settlement lacks",
+  "goes_on": true,
+  "arguments": [
+   "sweep-font",
+   "@AT@/spec.json",
+   "@AT@/built.json",
+   "@AT@/built.otf",
+   "--config=ss03",
+   "--features=ss03,ss07",
+   "--settle-features=ss03",
+   "--max-length=1"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "ams-sweep: the facts give no cosmetic renames for the features ss03,ss07"
+  }
+ },
+ {
+  "name": "a text outside the alphabet",
+  "goes_on": true,
+  "arguments": [
+   "sweep-font",
+   "@AT@/spec.json",
+   "@AT@/built.json",
+   "@AT@/built.otf",
+   "--config=default",
+   "--texts=-"
+  ],
+  "input": "0041\n",
+  "expect": {
+   "status": 1,
+   "refused": "ams-sweep: -: line 1: U+0041 is not a symbol of the facts' alphabet"
+  }
+ },
+ {
+  "name": "facts of another font",
+  "goes_on": true,
+  "arguments": [
+   "sweep-font",
+   "@AT@/spec.json",
+   "@AT@/built.json",
+   "@AT@/doubled.otf",
+   "--config=default",
+   "--max-length=1"
+  ],
+  "expect": {
+   "status": 0,
+   "answer": {
+    "config": "default",
+    "sequences": 12,
+    "shaping_runs": 12
+   },
+   "keys": {
+    "divergences_by_kind": [],
+    "first_seen": []
+   }
+  }
+ },
+ {
+  "name": "no length",
+  "goes_on": true,
+  "arguments": [
+   "sweep-font",
+   "@AT@/spec.json",
+   "@AT@/built.json",
+   "@AT@/built.otf",
+   "--config=default"
+  ],
+  "expect": {
+   "status": 2,
+   "refused": "usage: ams-sweep shape <font> <texts>"
+  }
+ }
+]

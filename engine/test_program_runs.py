@@ -82,6 +82,7 @@ def test_a_case_folder_under_a_package_runs_its_program(tmp_path, monkeypatch):
     home = tmp_path / "sweep-blood" / "fixtures" / "runs"
     monkeypatch.setattr(program_runs, "ENGINE", tmp_path)
     monkeypatch.setattr(program_runs, "CASES", {home: "ams-sweep"})
+    monkeypatch.setattr(program_runs, "LAID_HERE", (home,))
     monkeypatch.setattr(program_runs, "KEPT", {})
     write_case(home / "land", [{"name": "carry", "arguments": ["land"]}], {"a.txt": "a"})
     (run,) = program_runs.program_runs(tmp_path / "scratch")

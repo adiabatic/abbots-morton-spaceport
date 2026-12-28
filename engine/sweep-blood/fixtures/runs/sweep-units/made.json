@@ -1,0 +1,15 @@
+{
+ "spec.json": "sweep-mini:mini/spec.json",
+ "built.otf": "sweep-mini:mini/built.otf",
+ "built.json": "sweep-mini:mini/built.json",
+ "doubled.otf": "sweep-mini:mini/doubled.otf",
+ "doubled.json": "sweep-mini:mini/doubled.json",
+ "swapped.otf": "sweep-mini:mini/swapped.otf",
+ "swapped.json": "sweep-mini:mini/swapped.json",
+ "misnamed.json": "edit:sweep-misnamed:sweep-mini:mini/built.json",
+ "shifted.json": "edit:sweep-shifted:sweep-mini:mini/built.json",
+ "zeroed.json": "edit:sweep-zeroed:sweep-mini:mini/built.json",
+ "unled.json": "edit:sweep-unled:sweep-mini:mini/built.json",
+ "unkerned.json": "edit:sweep-unkerned:sweep-mini:mini/built.json",
+ "renamed.json": "edit:sweep-renamed:sweep-mini:mini/built.json"
+}

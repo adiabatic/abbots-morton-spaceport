@@ -89,6 +89,8 @@ FOUR = (
 FEATURE = "feature curs {\n    lookup y0;\n    lookup y5;\n    lookup y6;\n    lookup y8;\n} curs;\n"
 # The font has a GSUB table too.
 SS01 = "feature ss01 {\n    sub qsB by qsB.alt;\n} ss01;\n"
+# The `calt` of `write_font`'s `breaking` font.
+BREAKING = "lookup alternates {\n    sub qsB by qsB.alt;\n    sub qsC by qsC.alt;\n    sub qsD by qsD.alt;\n} alternates;\nfeature calt {\n    sub qsA [qsB qsC qsD]' lookup alternates;\n} calt;\n"
 MOVED = "lookup moved {\n    pos cursive qsA <anchor 0 250> <anchor 500 250>;\n    pos cursive qsB <anchor 0 300> <anchor NULL>;\n} moved;\n"
 
 
@@ -100,8 +102,8 @@ def _save(builder: FontBuilder, path: Path) -> None:
     builder.save(str(path))
 
 
-def write_font(path: Path, taller: bool) -> None:
-    """Write the snapshot's font at `path`, or with `taller` the new build's."""
+def write_font(path: Path, taller: bool, breaking: bool = False) -> None:
+    """Write the snapshot's font at `path`, or with `taller` the new build's. With `breaking` it has a `calt` as well that turns ·B, ·C and ·D after ·A into their copies (`BREAKING`), for the pins of `engine/sweep-blood/fixtures/runs/checks/`."""
     letters = [
         (name, point, (50, 0, 300, 300) if taller and name == "qsC" else box) for name, point, box in LETTERS
     ]
@@ -126,6 +128,8 @@ def write_font(path: Path, taller: bool) -> None:
     fea = FOUR + FEATURE + SS01
     if taller:
         fea = FOUR + MOVED + FEATURE.replace("lookup y8;", "lookup moved;") + SS01
+    if breaking:
+        fea += BREAKING
     addOpenTypeFeaturesFromString(builder.font, fea)
     _save(builder, path)
 

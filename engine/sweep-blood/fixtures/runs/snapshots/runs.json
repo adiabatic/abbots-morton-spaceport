@@ -1,0 +1,627 @@
+[
+ {
+  "name": "take a snapshot",
+  "arguments": [
+   "snapshot-take",
+   "-"
+  ],
+  "input": "{\"format\": \"ams-snapshot-take-request/2\", \"tables\": \"@AT@/before\", \"home\": \"@AT@/home\", \"spec\": \"@AT@/spec.json\", \"source\": \"before\", \"python\": \"3.15.2\"}",
+  "masks": [
+   "taken_at",
+   "ran_at",
+   "seconds",
+   "diff_seconds",
+   "peak_diff_bytes",
+   "peak_scan_bytes",
+   "locked_s",
+   "exported_at_now"
+  ],
+  "expect": {
+   "status": 0,
+   "answer": {
+    "format": "ams-snapshot-take/2",
+    "directory": "@AT@/home/@ID:sweep-commands:taken/before.json@",
+    "record/digest": "@DIGEST:sweep-commands:taken/before.json@",
+    "record/format": "ams-review-snapshot/8",
+    "record/tables_stamp": "fp-fixture",
+    "record/source": "before",
+    "record/python": "3.15.2",
+    "record/files/Senior-Regular.otf/sha256": "@SHA256:sweep-commands:snapshot/before/Senior-Regular.otf@"
+   },
+   "wrote": [
+    "home/current",
+    "home/@ID:sweep-commands:taken/before.json@/Senior-Regular.otf",
+    "home/@ID:sweep-commands:taken/before.json@/certificates-every-set.ndjson.gz",
+    "home/@ID:sweep-commands:taken/before.json@/joins-every-set.tsv.gz",
+    "home/@ID:sweep-commands:taken/before.json@/kern.tsv.gz",
+    "home/@ID:sweep-commands:taken/before.json@/settlement-every-set.tsv.gz",
+    "home/@ID:sweep-commands:taken/before.json@/snapshot.json",
+    "home/@ID:sweep-commands:taken/before.json@/windows/windows-every-set.head.json.gz",
+    "home/@ID:sweep-commands:taken/before.json@/windows/windows-every-set.tsv.gz.1.base",
+    "home/@ID:sweep-commands:taken/before.json@/windows/windows-every-set.tsv.gz.head"
+   ],
+   "texts": {
+    "home/current": [
+     "@ID:sweep-commands:taken/before.json@"
+    ]
+   },
+   "same": {
+    "home/@ID:sweep-commands:taken/before.json@/Senior-Regular.otf": "before/Senior-Regular.otf",
+    "home/@ID:sweep-commands:taken/before.json@/windows/windows-every-set.tsv.gz.1.base": "before/windows-every-set.tsv.gz.1.base",
+    "home/@ID:sweep-commands:taken/before.json@/windows/windows-every-set.head.json.gz": "before/windows-every-set.head.json.gz"
+   }
+  }
+ },
+ {
+  "name": "load it",
+  "goes_on": true,
+  "arguments": [
+   "snapshot-load",
+   "@AT@/home/@ID:sweep-commands:taken/before.json@"
+  ],
+  "masks": [
+   "taken_at",
+   "ran_at",
+   "seconds",
+   "diff_seconds",
+   "peak_diff_bytes",
+   "peak_scan_bytes",
+   "locked_s",
+   "exported_at_now"
+  ],
+  "expect": {
+   "status": 0,
+   "answer": {
+    "format": "ams-snapshot-load/2",
+    "record/digest": "@DIGEST:sweep-commands:taken/before.json@",
+    "record/source": "before"
+   }
+  }
+ },
+ {
+  "name": "sweep, without running",
+  "goes_on": true,
+  "arguments": [
+   "accept-sweep",
+   "-",
+   "--threads=1"
+  ],
+  "input": "{\"format\": \"ams-accept-sweep-request/1\", \"home\": \"@AT@/home\", \"tables\": \"@AT@/after\", \"record\": \"@AT@/var/review/accept-sweep.json\", \"run\": false, \"context\": 0, \"spec\": \"@AT@/spec.json\"}",
+  "masks": [
+   "taken_at",
+   "ran_at",
+   "seconds",
+   "diff_seconds",
+   "peak_diff_bytes",
+   "peak_scan_bytes",
+   "locked_s",
+   "exported_at_now"
+  ],
+  "expect": {
+   "status": 0,
+   "answer": {
+    "format": "ams-accept-sweep/1",
+    "state": "answered",
+    "swept": false,
+    "record": null
+   }
+  }
+ },
+ {
+  "name": "sweep",
+  "goes_on": true,
+  "arguments": [
+   "accept-sweep",
+   "-",
+   "--threads=2"
+  ],
+  "input": "{\"format\": \"ams-accept-sweep-request/1\", \"home\": \"@AT@/home\", \"tables\": \"@AT@/after\", \"record\": \"@AT@/var/review/accept-sweep.json\", \"run\": true, \"context\": 1, \"spec\": \"@AT@/spec.json\"}",
+  "masks": [
+   "taken_at",
+   "ran_at",
+   "seconds",
+   "diff_seconds",
+   "peak_diff_bytes",
+   "peak_scan_bytes",
+   "locked_s",
+   "exported_at_now"
+  ],
+  "expect": {
+   "status": 0,
+   "told": [
+    "accept sweep: found nothing the corpus build's candidates do not show"
+   ],
+   "answer": {
+    "swept": true,
+    "record/format": "ams-review-accept-sweep/3",
+    "record/key/snapshot": "@DIGEST:sweep-commands:taken/before.json@",
+    "record/key/font": "@SHA256:sweep-commands:snapshot/after/Senior-Regular.otf@",
+    "record/key/tables": "fp-fixture",
+    "record/key/ordinary_context": 1,
+    "record/changes": [],
+    "record/unwitnessed/0/change": "settlement qsTea: qsTea.full -> qsTea.half",
+    "record/unwitnessed/0/config": "default",
+    "record/cost/threads_asked": 2
+   },
+   "wrote": [
+    "var/review/accept-sweep.json"
+   ],
+   "files": {
+    "var/review/accept-sweep.json": {
+     "key/snapshot": "@DIGEST:sweep-commands:taken/before.json@",
+     "changes": []
+    }
+   }
+  }
+ },
+ {
+  "name": "sweep again, which the record answers",
+  "goes_on": true,
+  "arguments": [
+   "accept-sweep",
+   "-"
+  ],
+  "input": "{\"format\": \"ams-accept-sweep-request/1\", \"home\": \"@AT@/home\", \"tables\": \"@AT@/after\", \"record\": \"@AT@/var/review/accept-sweep.json\", \"run\": true, \"context\": 1, \"spec\": \"@AT@/spec.json\"}",
+  "masks": [
+   "taken_at",
+   "ran_at",
+   "seconds",
+   "diff_seconds",
+   "peak_diff_bytes",
+   "peak_scan_bytes",
+   "locked_s",
+   "exported_at_now"
+  ],
+  "expect": {
+   "status": 0,
+   "told": [
+    "holds the sweep of these inputs",
+    "no text shows settlement qsTea: qsTea.full -> qsTea.half under default"
+   ],
+   "answer": {
+    "swept": false,
+    "record/key/snapshot": "@DIGEST:sweep-commands:taken/before.json@"
+   }
+  }
+ },
+ {
+  "name": "plan the accept",
+  "goes_on": true,
+  "files": {
+   "verdicts-autosave.json": "{\"format\": \"ams-review-verdicts/1\", \"manifest_generated_at\": \"S\", \"exported_at\": \"S\", \"verdicts\": [\n{\"unit\": \"u-1\", \"verdict\": \"approve\", \"note\": \"é\\u2028\", \"at\": \"1\"},\n{\"unit\": \"u-2\", \"verdict\": \"approve\", \"note\": \"\", \"at\": \"1\"}\n]}\n",
+   "engine/out/review/manifest.json": "{\"generated_at\": \"S\", \"human_unit_ids\": [\"u-1\", \"u-2\"], \"totals\": {\"units\": 2}, \"fonts\": {\"after\": {\"sha256\": \"@SHA256:sweep-commands:snapshot/after/Senior-Regular.otf@\"}}, \"inputs_fingerprint\": {\"tables\": \"fp-fixture\"}}"
+  },
+  "arguments": [
+   "accept-apply",
+   "-",
+   "--now=2026-12-17T12:00:00Z"
+  ],
+  "input": "{\"format\": \"ams-accept-apply-request/2\", \"mode\": \"plan\", \"store\": \"@AT@/verdicts-autosave.json\", \"corpus\": \"@AT@/engine/out/review\", \"tables\": \"@AT@/after\", \"home\": \"@AT@/home\", \"pointer\": \"@AT@/engine/review-snapshot.json\", \"retake\": false, \"checked\": null, \"git\": {\"commit\": null, \"digest\": null}, \"sweep\": null, \"take\": null}",
+  "masks": [
+   "taken_at",
+   "ran_at",
+   "seconds",
+   "diff_seconds",
+   "peak_diff_bytes",
+   "peak_scan_bytes",
+   "locked_s",
+   "exported_at_now"
+  ],
+  "expect": {
+   "status": 0,
+   "answer": {
+    "format": "ams-accept-plan/1",
+    "refusal": null,
+    "span": null,
+    "lines/1": "take a snapshot of @AT@/after (tables fp-fixture) into @AT@/home, make it current, and keep @ID:sweep-commands:taken/before.json@ as the previous one",
+    "lines/4": "write an empty verdicts-autosave.json stamped for the corpus S, dropping its 2 verdicts on the corpus's human units"
+   }
+  }
+ },
+ {
+  "name": "plan the accept with its snapshot",
+  "goes_on": true,
+  "arguments": [
+   "accept-apply",
+   "-",
+   "--now=2026-12-17T12:00:00Z"
+  ],
+  "input": "{\"format\": \"ams-accept-apply-request/2\", \"mode\": \"plan\", \"store\": \"@AT@/verdicts-autosave.json\", \"corpus\": \"@AT@/engine/out/review\", \"tables\": \"@AT@/after\", \"home\": \"@AT@/home\", \"pointer\": \"@AT@/engine/review-snapshot.json\", \"retake\": false, \"checked\": null, \"git\": {\"commit\": null, \"digest\": null}, \"sweep\": null, \"take\": {\"spec\": \"@AT@/spec.json\", \"source\": \"after\", \"python\": \"3.15.2\"}}",
+  "masks": [
+   "taken_at",
+   "ran_at",
+   "seconds",
+   "diff_seconds",
+   "peak_diff_bytes",
+   "peak_scan_bytes",
+   "locked_s",
+   "exported_at_now"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "ams-sweep: -: `take` is given for `apply` and for nothing else"
+  }
+ },
+ {
+  "name": "a verdict is missing",
+  "goes_on": true,
+  "files": {
+   "verdicts-autosave.json": "{\"format\": \"ams-review-verdicts/1\", \"manifest_generated_at\": \"S\", \"exported_at\": \"S\", \"verdicts\": [\n{\"unit\": \"u-1\", \"verdict\": \"approve\", \"note\": \"é\\u2028\", \"at\": \"1\"},\n{\"unit\": \"u-3\", \"verdict\": \"approve\", \"note\": \"\", \"at\": \"1\"}\n]}\n"
+  },
+  "arguments": [
+   "accept-apply",
+   "-",
+   "--now=2026-12-17T12:00:00Z"
+  ],
+  "input": "{\"format\": \"ams-accept-apply-request/2\", \"mode\": \"apply\", \"store\": \"@AT@/verdicts-autosave.json\", \"corpus\": \"@AT@/engine/out/review\", \"tables\": \"@AT@/after\", \"home\": \"@AT@/home\", \"pointer\": \"@AT@/engine/review-snapshot.json\", \"retake\": false, \"checked\": null, \"git\": {\"commit\": null, \"digest\": null}, \"sweep\": null, \"take\": {\"spec\": \"@AT@/spec.json\", \"source\": \"after\", \"python\": \"3.15.2\"}}",
+  "masks": [
+   "taken_at",
+   "ran_at",
+   "seconds",
+   "diff_seconds",
+   "peak_diff_bytes",
+   "peak_scan_bytes",
+   "locked_s",
+   "exported_at_now"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "ams-sweep: of the corpus's 2 human units, 1 blank: verdict every unit, approving, finding either fine or calling identical, before the accept",
+   "wrote": [
+    "verdicts-autosave.json.lock"
+   ]
+  }
+ },
+ {
+  "name": "a verdict rejects",
+  "goes_on": true,
+  "files": {
+   "verdicts-autosave.json": "{\"format\": \"ams-review-verdicts/1\", \"manifest_generated_at\": \"S\", \"exported_at\": \"S\", \"verdicts\": [\n{\"unit\": \"u-1\", \"verdict\": \"approve\", \"note\": \"é\\u2028\", \"at\": \"1\"},\n{\"unit\": \"u-2\", \"verdict\": \"reject\", \"note\": \"no\", \"at\": \"1\"}\n]}\n"
+  },
+  "arguments": [
+   "accept-apply",
+   "-",
+   "--now=2026-12-17T12:00:00Z"
+  ],
+  "input": "{\"format\": \"ams-accept-apply-request/2\", \"mode\": \"apply\", \"store\": \"@AT@/verdicts-autosave.json\", \"corpus\": \"@AT@/engine/out/review\", \"tables\": \"@AT@/after\", \"home\": \"@AT@/home\", \"pointer\": \"@AT@/engine/review-snapshot.json\", \"retake\": false, \"checked\": null, \"git\": {\"commit\": null, \"digest\": null}, \"sweep\": null, \"take\": {\"spec\": \"@AT@/spec.json\", \"source\": \"after\", \"python\": \"3.15.2\"}}",
+  "masks": [
+   "taken_at",
+   "ran_at",
+   "seconds",
+   "diff_seconds",
+   "peak_diff_bytes",
+   "peak_scan_bytes",
+   "locked_s",
+   "exported_at_now"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "ams-sweep: of the corpus's 2 human units, 1 reject: verdict every unit, approving, finding either fine or calling identical, before the accept"
+  }
+ },
+ {
+  "name": "accept",
+  "goes_on": true,
+  "files": {
+   "verdicts-autosave.json": "{\"format\": \"ams-review-verdicts/1\", \"manifest_generated_at\": \"S\", \"exported_at\": \"S\", \"verdicts\": [\n{\"unit\": \"u-1\", \"verdict\": \"approve\", \"note\": \"é\\u2028\", \"at\": \"1\"},\n{\"unit\": \"u-2\", \"verdict\": \"approve\", \"note\": \"\", \"at\": \"1\"}\n]}\n",
+   "engine/out/review/manifest.json": "{\"generated_at\": \"S\", \"human_unit_ids\": [\"u-1\", \"u-2\"], \"totals\": {\"units\": 2}, \"fonts\": {\"after\": {\"sha256\": \"@SHA256:sweep-commands:snapshot/after/Senior-Regular.otf@\"}}, \"inputs_fingerprint\": {\"tables\": \"fp-fixture\"}}",
+   "home/000000000001/f": "x",
+   "home/000000000002/f": "x",
+   "home/000000000003/f": "x"
+  },
+  "arguments": [
+   "accept-apply",
+   "-",
+   "--now=2026-12-17T12:00:00Z"
+  ],
+  "input": "{\"format\": \"ams-accept-apply-request/2\", \"mode\": \"apply\", \"store\": \"@AT@/verdicts-autosave.json\", \"corpus\": \"@AT@/engine/out/review\", \"tables\": \"@AT@/after\", \"home\": \"@AT@/home\", \"pointer\": \"@AT@/engine/review-snapshot.json\", \"retake\": false, \"checked\": null, \"git\": {\"commit\": null, \"digest\": null}, \"sweep\": null, \"take\": {\"spec\": \"@AT@/spec.json\", \"source\": \"after\", \"python\": \"3.15.2\"}}",
+  "masks": [
+   "taken_at",
+   "ran_at",
+   "seconds",
+   "diff_seconds",
+   "peak_diff_bytes",
+   "peak_scan_bytes",
+   "locked_s",
+   "exported_at_now"
+  ],
+  "expect": {
+   "status": 0,
+   "told": [
+    "keep @ID:sweep-commands:taken/before.json@ as the previous one"
+   ],
+   "answer": {
+    "format": "ams-accept-apply/1",
+    "state": "accepted",
+    "digest": "@DIGEST:sweep-commands:taken/after.json@",
+    "message": null
+   },
+   "wrote": [
+    "engine/review-snapshot.json",
+    "home/current",
+    "home/@ID:sweep-commands:taken/after.json@/Senior-Regular.otf",
+    "home/@ID:sweep-commands:taken/after.json@/certificates-every-set.ndjson.gz",
+    "home/@ID:sweep-commands:taken/after.json@/joins-every-set.tsv.gz",
+    "home/@ID:sweep-commands:taken/after.json@/kern.tsv.gz",
+    "home/@ID:sweep-commands:taken/after.json@/settlement-every-set.tsv.gz",
+    "home/@ID:sweep-commands:taken/after.json@/snapshot.json",
+    "home/@ID:sweep-commands:taken/after.json@/windows/windows-every-set.head.json.gz",
+    "home/@ID:sweep-commands:taken/after.json@/windows/windows-every-set.tsv.gz.1.base",
+    "home/@ID:sweep-commands:taken/after.json@/windows/windows-every-set.tsv.gz.1.1.delta",
+    "home/@ID:sweep-commands:taken/after.json@/windows/windows-every-set.tsv.gz.head",
+    "var/keep/review-accept/store.json.gz",
+    "verdicts-autosave.json"
+   ],
+   "gone": [
+    "home/000000000001/f",
+    "home/000000000002/f",
+    "home/000000000003/f"
+   ],
+   "texts": {
+    "home/current": [
+     "@ID:sweep-commands:taken/after.json@"
+    ]
+   },
+   "files": {
+    "engine/review-snapshot.json": {
+     "digest": "@DIGEST:sweep-commands:taken/after.json@",
+     "snapshot_format": "ams-review-snapshot/8"
+    },
+    "verdicts-autosave.json": {
+     "manifest_generated_at": "S",
+     "verdicts": []
+    }
+   }
+  }
+ },
+ {
+  "name": "plan another accept without the verdicts",
+  "goes_on": true,
+  "files": {
+   "verdicts-autosave.json": "{\"format\": \"ams-review-verdicts/1\", \"manifest_generated_at\": \"S\", \"exported_at\": \"S\", \"verdicts\": [\n{\"unit\": \"u-1\", \"verdict\": \"approve\", \"note\": \"é\\u2028\", \"at\": \"1\"},\n{\"unit\": \"u-2\", \"verdict\": \"approve\", \"note\": \"\", \"at\": \"1\"}\n]}\n"
+  },
+  "arguments": [
+   "accept-apply",
+   "-",
+   "--now=2026-12-17T12:00:00Z"
+  ],
+  "input": "{\"format\": \"ams-accept-apply-request/2\", \"mode\": \"plan\", \"store\": \"@AT@/verdicts-autosave.json\", \"corpus\": \"@AT@/engine/out/review\", \"tables\": \"@AT@/after\", \"home\": \"@AT@/home\", \"pointer\": \"@AT@/engine/review-snapshot.json\", \"retake\": true, \"checked\": null, \"git\": {\"commit\": null, \"digest\": null}, \"sweep\": null, \"take\": null}",
+  "masks": [
+   "taken_at",
+   "ran_at",
+   "seconds",
+   "diff_seconds",
+   "peak_diff_bytes",
+   "peak_scan_bytes",
+   "locked_s",
+   "exported_at_now"
+  ],
+  "expect": {
+   "status": 0,
+   "answer": {
+    "span": "--retake accepts unreviewed every change since no snapshot: the corpus lists 2 changes, 2 of them human units, 0 not accepted",
+    "lines/0": "skip the accept's sweep, as --retake skips the verdict checks"
+   }
+  }
+ },
+ {
+  "name": "accept once more",
+  "goes_on": true,
+  "files": {
+   "verdicts-autosave.json": "{\"format\": \"ams-review-verdicts/1\", \"manifest_generated_at\": \"S\", \"exported_at\": \"S\", \"verdicts\": [\n{\"unit\": \"u-1\", \"verdict\": \"approve\", \"note\": \"é\\u2028\", \"at\": \"1\"},\n{\"unit\": \"u-2\", \"verdict\": \"approve\", \"note\": \"\", \"at\": \"1\"}\n]}\n"
+  },
+  "arguments": [
+   "accept-apply",
+   "-",
+   "--now=2026-12-17T12:00:00Z"
+  ],
+  "input": "{\"format\": \"ams-accept-apply-request/2\", \"mode\": \"apply\", \"store\": \"@AT@/verdicts-autosave.json\", \"corpus\": \"@AT@/engine/out/review\", \"tables\": \"@AT@/after\", \"home\": \"@AT@/home\", \"pointer\": \"@AT@/engine/review-snapshot.json\", \"retake\": true, \"checked\": {\"font\": \"@SHA256:sweep-commands:snapshot/after/Senior-Regular.otf@\", \"tables\": \"fp-fixture\"}, \"git\": {\"commit\": null, \"digest\": null}, \"sweep\": null, \"take\": {\"spec\": \"@AT@/spec.json\", \"source\": \"after\", \"python\": \"3.15.2\"}}",
+  "masks": [
+   "taken_at",
+   "ran_at",
+   "seconds",
+   "diff_seconds",
+   "peak_diff_bytes",
+   "peak_scan_bytes",
+   "locked_s",
+   "exported_at_now"
+  ],
+  "expect": {
+   "status": 0,
+   "told": [
+    "--retake accepts unreviewed every change since no snapshot"
+   ],
+   "answer": {
+    "state": "accepted",
+    "digest": "@DIGEST:sweep-commands:taken/after.json@"
+   },
+   "wrote": [
+    "verdicts-autosave.json"
+   ],
+   "gone": [
+    "home/@ID:sweep-commands:taken/before.json@/*",
+    "home/@ID:sweep-commands:taken/before.json@/windows/*"
+   ]
+  }
+ },
+ {
+  "name": "take the other build into another home",
+  "goes_on": true,
+  "arguments": [
+   "snapshot-take",
+   "-"
+  ],
+  "input": "{\"format\": \"ams-snapshot-take-request/2\", \"tables\": \"@AT@/before\", \"home\": \"@AT@/other\", \"spec\": \"@AT@/spec.json\", \"source\": \"before\", \"python\": \"3.15.2\"}",
+  "masks": [
+   "taken_at",
+   "ran_at",
+   "seconds",
+   "diff_seconds",
+   "peak_diff_bytes",
+   "peak_scan_bytes",
+   "locked_s",
+   "exported_at_now"
+  ],
+  "expect": {
+   "status": 0,
+   "answer": {
+    "directory": "@AT@/other/@ID:sweep-commands:taken/before.json@",
+    "record/digest": "@DIGEST:sweep-commands:taken/before.json@"
+   },
+   "wrote": [
+    "other/current",
+    "other/@ID:sweep-commands:taken/before.json@/Senior-Regular.otf",
+    "other/@ID:sweep-commands:taken/before.json@/certificates-every-set.ndjson.gz",
+    "other/@ID:sweep-commands:taken/before.json@/joins-every-set.tsv.gz",
+    "other/@ID:sweep-commands:taken/before.json@/kern.tsv.gz",
+    "other/@ID:sweep-commands:taken/before.json@/settlement-every-set.tsv.gz",
+    "other/@ID:sweep-commands:taken/before.json@/snapshot.json",
+    "other/@ID:sweep-commands:taken/before.json@/windows/windows-every-set.head.json.gz",
+    "other/@ID:sweep-commands:taken/before.json@/windows/windows-every-set.tsv.gz.1.base",
+    "other/@ID:sweep-commands:taken/before.json@/windows/windows-every-set.tsv.gz.head"
+   ]
+  }
+ },
+ {
+  "name": "install it",
+  "goes_on": true,
+  "arguments": [
+   "snapshot-install",
+   "@AT@/other/@ID:sweep-commands:taken/before.json@",
+   "@AT@/home"
+  ],
+  "masks": [
+   "taken_at",
+   "ran_at",
+   "seconds",
+   "diff_seconds",
+   "peak_diff_bytes",
+   "peak_scan_bytes",
+   "locked_s",
+   "exported_at_now"
+  ],
+  "expect": {
+   "status": 0,
+   "answer": {
+    "format": "ams-snapshot-install/2",
+    "directory": "@AT@/home/@ID:sweep-commands:taken/before.json@",
+    "record/digest": "@DIGEST:sweep-commands:taken/before.json@"
+   },
+   "wrote": [
+    "home/current",
+    "home/@ID:sweep-commands:taken/before.json@/Senior-Regular.otf",
+    "home/@ID:sweep-commands:taken/before.json@/certificates-every-set.ndjson.gz",
+    "home/@ID:sweep-commands:taken/before.json@/joins-every-set.tsv.gz",
+    "home/@ID:sweep-commands:taken/before.json@/kern.tsv.gz",
+    "home/@ID:sweep-commands:taken/before.json@/settlement-every-set.tsv.gz",
+    "home/@ID:sweep-commands:taken/before.json@/snapshot.json",
+    "home/@ID:sweep-commands:taken/before.json@/windows/windows-every-set.head.json.gz",
+    "home/@ID:sweep-commands:taken/before.json@/windows/windows-every-set.tsv.gz.1.base",
+    "home/@ID:sweep-commands:taken/before.json@/windows/windows-every-set.tsv.gz.head"
+   ],
+   "gone": [
+    "other/@ID:sweep-commands:taken/before.json@/*",
+    "other/@ID:sweep-commands:taken/before.json@/windows/*"
+   ],
+   "texts": {
+    "home/current": [
+     "@ID:sweep-commands:taken/before.json@"
+    ]
+   },
+   "same": {
+    "home/@ID:sweep-commands:taken/before.json@/snapshot.json": "other/@ID:sweep-commands:taken/before.json@/snapshot.json"
+   }
+  }
+ },
+ {
+  "name": "sweep a folder that has a font and no tables",
+  "goes_on": true,
+  "arguments": [
+   "accept-sweep",
+   "-"
+  ],
+  "input": "{\"format\": \"ams-accept-sweep-request/1\", \"home\": \"@AT@/home\", \"tables\": \"@AT@/font alone\", \"record\": \"@AT@/var/review/accept-sweep.json\", \"run\": true, \"context\": 0, \"spec\": \"@AT@/spec.json\"}",
+  "masks": [
+   "taken_at",
+   "ran_at",
+   "seconds",
+   "diff_seconds",
+   "peak_diff_bytes",
+   "peak_scan_bytes",
+   "locked_s",
+   "exported_at_now"
+  ],
+  "expect": {
+   "status": 0,
+   "told": [
+    "@AT@/font alone holds no font or no tables of one stamp, so there is nothing to sweep"
+   ],
+   "answer": {
+    "swept": false,
+    "record": null
+   }
+  },
+  "made": {
+   "font alone/Senior-Regular.otf": "sweep-commands:snapshot/before/Senior-Regular.otf"
+  }
+ },
+ {
+  "name": "sweep of a build against itself",
+  "goes_on": true,
+  "arguments": [
+   "accept-sweep",
+   "-",
+   "--threads=1"
+  ],
+  "input": "{\"format\": \"ams-accept-sweep-request/1\", \"home\": \"@AT@/home\", \"tables\": \"@AT@/before\", \"record\": \"@AT@/var/review/accept-sweep.json\", \"run\": true, \"context\": 0, \"spec\": \"@AT@/spec.json\"}",
+  "masks": [
+   "taken_at",
+   "ran_at",
+   "seconds",
+   "diff_seconds",
+   "peak_diff_bytes",
+   "peak_scan_bytes",
+   "locked_s",
+   "exported_at_now"
+  ],
+  "expect": {
+   "status": 0,
+   "told": [
+    "no letter's rules changed since the accepted snapshot, so there is nothing to sweep"
+   ],
+   "answer": {
+    "swept": true,
+    "record/key/font": "@SHA256:sweep-commands:snapshot/before/Senior-Regular.otf@",
+    "record/key/snapshot": "@DIGEST:sweep-commands:taken/before.json@",
+    "record/cost/texts": 0,
+    "record/changes": [],
+    "record/unwitnessed": []
+   },
+   "wrote": [
+    "var/review/accept-sweep.json"
+   ]
+  }
+ },
+ {
+  "name": "load what is no snapshot",
+  "goes_on": true,
+  "arguments": [
+   "snapshot-load",
+   "@AT@/before"
+  ],
+  "masks": [
+   "taken_at",
+   "ran_at",
+   "seconds",
+   "diff_seconds",
+   "peak_diff_bytes",
+   "peak_scan_bytes",
+   "locked_s",
+   "exported_at_now"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "ams-sweep: @AT@/before/snapshot.json does not read: No such file or directory"
+  }
+ }
+]

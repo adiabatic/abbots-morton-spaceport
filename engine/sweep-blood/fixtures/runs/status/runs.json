@@ -1,0 +1,2112 @@
+[
+ {
+  "name": "ready",
+  "arguments": [
+   "review-status",
+   "-"
+  ],
+  "input": "{\"format\": \"ams-review-status-request/1\", \"repo_root\": \"@AT@\", \"review_dir\": \"@AT@/engine/out/review\", \"build_out\": \"@AT@/engine/out/build\", \"autosave\": \"@AT@/verdicts-autosave.json\", \"cycle_summary\": \"@AT@/engine/out/cycle_summary.json\", \"pointer\": \"@AT@/engine/review-snapshot.json\", \"snapshot_home\": \"@AT@/home\", \"human_ids\": null, \"components\": {\"snapshot\": \"s\", \"tables\": \"t\", \"font_inputs\": \"f\", \"review_code\": \"r\", \"static\": \"x\", \"accept_sweep\": \"a\"}, \"git\": {\"commit\": null, \"digest\": null}}",
+  "expect": {
+   "status": 0,
+   "answer": {
+    "status/ready": true,
+    "status/checks/corpus/level": "ok",
+    "status/checks/freshness/level": "ok",
+    "status/checks/gates/level": "ok",
+    "status/checks/snapshot/level": "ok",
+    "status/checks/verdict_store/level": "ok",
+    "status/checks/blanks/level": "ok",
+    "status/checks/diff/level": "warn",
+    "status/checks/diff/count": 7,
+    "status/checks/diff/human": 3,
+    "status/checks/diff/machine": 2,
+    "status/checks/diff/none": 2,
+    "status/checks/diff/unshown": 1,
+    "status/checks/diff/since": "the snapshot taken at 2026-11-26T00:00:00Z",
+    "status/checks/diff/remedy": "make review-accept ARGS=--apply",
+    "status/corpus/repo_head": "abc1234",
+    "status/orphans/count": 0
+   },
+   "printed": [
+    "The current snapshot is the accepted one the pointer names, @ID:sweep-commands:review-corpus/snapshot/snapshot.json@, taken at 2026-12-01T00:00:00Z.",
+    "holds 3 effective verdicts",
+    "0 blanks remaining."
+   ]
+  }
+ },
+ {
+  "name": "stale tables and review code",
+  "goes_on": true,
+  "arguments": [
+   "review-status",
+   "-"
+  ],
+  "input": "{\"format\": \"ams-review-status-request/1\", \"repo_root\": \"@AT@\", \"review_dir\": \"@AT@/engine/out/review\", \"build_out\": \"@AT@/engine/out/build\", \"autosave\": \"@AT@/verdicts-autosave.json\", \"cycle_summary\": \"@AT@/engine/out/cycle_summary.json\", \"pointer\": \"@AT@/engine/review-snapshot.json\", \"snapshot_home\": \"@AT@/home\", \"human_ids\": null, \"components\": {\"snapshot\": \"s\", \"tables\": \"t2\", \"font_inputs\": \"f\", \"review_code\": \"r2\", \"static\": \"x\", \"accept_sweep\": \"a\"}, \"git\": {\"commit\": null, \"digest\": null}}",
+  "expect": {
+   "status": 0,
+   "answer": {
+    "status/ready": false,
+    "status/checks/freshness/level": "fail",
+    "status/checks/freshness/components/tables": "stale",
+    "status/checks/freshness/components/review_code": "stale",
+    "status/checks/freshness/components/snapshot": "fresh"
+   },
+   "printed": [
+    "The build inputs changed since the corpus was generated: tables, review_code."
+   ]
+  }
+ },
+ {
+  "name": "both without a static digest",
+  "goes_on": true,
+  "set": [
+   {
+    "file": "engine/out/review/manifest.json",
+    "path": [
+     "inputs_fingerprint",
+     "static"
+    ]
+   }
+  ],
+  "arguments": [
+   "review-status",
+   "-"
+  ],
+  "input": "{\"format\": \"ams-review-status-request/1\", \"repo_root\": \"@AT@\", \"review_dir\": \"@AT@/engine/out/review\", \"build_out\": \"@AT@/engine/out/build\", \"autosave\": \"@AT@/verdicts-autosave.json\", \"cycle_summary\": \"@AT@/engine/out/cycle_summary.json\", \"pointer\": \"@AT@/engine/review-snapshot.json\", \"snapshot_home\": \"@AT@/home\", \"human_ids\": null, \"components\": {\"snapshot\": \"s\", \"tables\": \"t\", \"font_inputs\": \"f\", \"review_code\": \"r\", \"static\": null, \"accept_sweep\": \"a\"}, \"git\": {\"commit\": null, \"digest\": null}}",
+  "expect": {
+   "status": 0,
+   "answer": {
+    "status/ready": false,
+    "status/checks/freshness/level": "warn",
+    "status/checks/freshness/components/static": "unknown",
+    "status/checks/freshness/remedy": "make artifact-cycle"
+   },
+   "printed": [
+    "Only the review UI assets changed since the corpus was generated"
+   ]
+  }
+ },
+ {
+  "name": "both without a snapshot",
+  "goes_on": true,
+  "set": [
+   {
+    "file": "engine/out/review/manifest.json",
+    "path": [
+     "inputs_fingerprint",
+     "snapshot"
+    ]
+   }
+  ],
+  "arguments": [
+   "review-status",
+   "-"
+  ],
+  "input": "{\"format\": \"ams-review-status-request/1\", \"repo_root\": \"@AT@\", \"review_dir\": \"@AT@/engine/out/review\", \"build_out\": \"@AT@/engine/out/build\", \"autosave\": \"@AT@/verdicts-autosave.json\", \"cycle_summary\": \"@AT@/engine/out/cycle_summary.json\", \"pointer\": \"@AT@/engine/review-snapshot.json\", \"snapshot_home\": \"@AT@/home\", \"human_ids\": null, \"components\": {\"snapshot\": null, \"tables\": \"t\", \"font_inputs\": \"f\", \"review_code\": \"r\", \"static\": \"x\", \"accept_sweep\": \"a\"}, \"git\": {\"commit\": null, \"digest\": null}}",
+  "expect": {
+   "status": 0,
+   "answer": {
+    "status/ready": false,
+    "status/checks/freshness/level": "ok",
+    "status/checks/gates/level": "fail",
+    "status/checks/freshness/components/snapshot": "fresh"
+   },
+   "printed": [
+    "The recorded cycle is for a different corpus than the one being served."
+   ]
+  }
+ },
+ {
+  "name": "one without a snapshot",
+  "goes_on": true,
+  "set": [
+   {
+    "file": "engine/out/review/manifest.json",
+    "path": [
+     "inputs_fingerprint",
+     "snapshot"
+    ]
+   }
+  ],
+  "arguments": [
+   "review-status",
+   "-"
+  ],
+  "input": "{\"format\": \"ams-review-status-request/1\", \"repo_root\": \"@AT@\", \"review_dir\": \"@AT@/engine/out/review\", \"build_out\": \"@AT@/engine/out/build\", \"autosave\": \"@AT@/verdicts-autosave.json\", \"cycle_summary\": \"@AT@/engine/out/cycle_summary.json\", \"pointer\": \"@AT@/engine/review-snapshot.json\", \"snapshot_home\": \"@AT@/home\", \"human_ids\": null, \"components\": {\"snapshot\": \"s\", \"tables\": \"t\", \"font_inputs\": \"f\", \"review_code\": \"r\", \"static\": \"x\", \"accept_sweep\": \"a\"}, \"git\": {\"commit\": null, \"digest\": null}}",
+  "expect": {
+   "status": 0,
+   "answer": {
+    "status/ready": false,
+    "status/checks/freshness/level": "fail",
+    "status/checks/freshness/components/snapshot": "unknown"
+   },
+   "printed": [
+    "These components cannot be verified until the next build records them: snapshot."
+   ]
+  }
+ },
+ {
+  "name": "one without it",
+  "goes_on": true,
+  "set": [
+   {
+    "file": "engine/out/review/manifest.json",
+    "path": [
+     "inputs_fingerprint",
+     "static"
+    ],
+    "value": null
+   }
+  ],
+  "arguments": [
+   "review-status",
+   "-"
+  ],
+  "input": "{\"format\": \"ams-review-status-request/1\", \"repo_root\": \"@AT@\", \"review_dir\": \"@AT@/engine/out/review\", \"build_out\": \"@AT@/engine/out/build\", \"autosave\": \"@AT@/verdicts-autosave.json\", \"cycle_summary\": \"@AT@/engine/out/cycle_summary.json\", \"pointer\": \"@AT@/engine/review-snapshot.json\", \"snapshot_home\": \"@AT@/home\", \"human_ids\": null, \"components\": {\"snapshot\": \"s\", \"tables\": \"t\", \"font_inputs\": \"f\", \"review_code\": \"r\", \"static\": \"x\", \"accept_sweep\": \"a\"}, \"git\": {\"commit\": null, \"digest\": null}}",
+  "expect": {
+   "status": 0,
+   "answer": {
+    "status/ready": false,
+    "status/checks/freshness/level": "warn",
+    "status/checks/freshness/components/static": "unknown"
+   }
+  }
+ },
+ {
+  "name": "a verdict of each kind",
+  "goes_on": true,
+  "set": [
+   {
+    "file": "engine/out/review/manifest.json",
+    "path": [
+     "followed"
+    ],
+    "value": [
+     {
+      "config": "ss04",
+      "count": 1408,
+      "complete": false,
+      "letter": "·Ah",
+      "text": "·She·It·May·Ah"
+     }
+    ]
+   },
+   {
+    "file": "verdicts-autosave.json",
+    "path": [
+     "verdicts"
+    ],
+    "value": [
+     {
+      "unit": "u-1",
+      "verdict": "reject",
+      "note": "no",
+      "at": "2026-07-17T21:00:00Z"
+     },
+     {
+      "unit": "u-2",
+      "verdict": "skip",
+      "note": "",
+      "at": "2026-07-17T21:00:00Z"
+     },
+     {
+      "unit": "u-9",
+      "verdict": "approve",
+      "note": "",
+      "at": "2026-07-17T21:00:00Z"
+     }
+    ]
+   }
+  ],
+  "arguments": [
+   "review-status",
+   "-"
+  ],
+  "input": "{\"format\": \"ams-review-status-request/1\", \"repo_root\": \"@AT@\", \"review_dir\": \"@AT@/engine/out/review\", \"build_out\": \"@AT@/engine/out/build\", \"autosave\": \"@AT@/verdicts-autosave.json\", \"cycle_summary\": \"@AT@/engine/out/cycle_summary.json\", \"pointer\": \"@AT@/engine/review-snapshot.json\", \"snapshot_home\": \"@AT@/home\", \"human_ids\": null, \"components\": {\"snapshot\": \"s\", \"tables\": \"t\", \"font_inputs\": \"f\", \"review_code\": \"r\", \"static\": \"x\", \"accept_sweep\": \"a\"}, \"git\": {\"commit\": null, \"digest\": null}}",
+  "expect": {
+   "status": 0,
+   "answer": {
+    "status/ready": true,
+    "status/checks/blanks/count": 2,
+    "status/checks/diff/rejected": 1,
+    "status/checks/diff/level": "ok",
+    "status/checks/diff/blank": 2,
+    "status/checks/diff/count": 7,
+    "status/checks/diff/human": 3,
+    "status/checks/diff/machine": 2,
+    "status/checks/diff/none": 2,
+    "status/checks/diff/unshown": 1,
+    "status/checks/diff/since": "the snapshot taken at 2026-11-26T00:00:00Z"
+   },
+   "printed": [
+    "holds 2 effective verdicts",
+    "2 blanks remaining.",
+    "At least 1,408 knock-on changes under ss04 have no unit of their own"
+   ]
+  }
+ },
+ {
+  "name": "a verdict of another corpus",
+  "goes_on": true,
+  "set": [
+   {
+    "file": "verdicts-autosave.json",
+    "path": [
+     "manifest_generated_at"
+    ],
+    "value": "other"
+   },
+   {
+    "file": "verdicts-autosave.json",
+    "path": [
+     "exported_at"
+    ],
+    "value": "other"
+   }
+  ],
+  "arguments": [
+   "review-status",
+   "-"
+  ],
+  "input": "{\"format\": \"ams-review-status-request/1\", \"repo_root\": \"@AT@\", \"review_dir\": \"@AT@/engine/out/review\", \"build_out\": \"@AT@/engine/out/build\", \"autosave\": \"@AT@/verdicts-autosave.json\", \"cycle_summary\": \"@AT@/engine/out/cycle_summary.json\", \"pointer\": \"@AT@/engine/review-snapshot.json\", \"snapshot_home\": \"@AT@/home\", \"human_ids\": null, \"components\": {\"snapshot\": \"s\", \"tables\": \"t\", \"font_inputs\": \"f\", \"review_code\": \"r\", \"static\": \"x\", \"accept_sweep\": \"a\"}, \"git\": {\"commit\": null, \"digest\": null}}",
+  "expect": {
+   "status": 0,
+   "answer": {
+    "status/ready": false,
+    "status/checks/verdict_store/level": "fail",
+    "status/checks/blanks/count": null,
+    "status/checks/verdict_store/remedy": "make artifact-cycle",
+    "status/checks/blanks/level": "ok",
+    "status/checks/blanks/detail": "The blank count needs an autosave aligned with this corpus."
+   },
+   "printed": [
+    "The autosave is stamped for a different corpus (other) than the one being served."
+   ]
+  }
+ },
+ {
+  "name": "neither and fine",
+  "goes_on": true,
+  "set": [
+   {
+    "file": "verdicts-autosave.json",
+    "path": [
+     "verdicts"
+    ],
+    "value": [
+     {
+      "unit": "u-1",
+      "verdict": "neither",
+      "note": "",
+      "at": "2026-07-17T21:00:00Z"
+     },
+     {
+      "unit": "u-2",
+      "verdict": "identical",
+      "note": "",
+      "at": "2026-07-17T21:00:00Z"
+     },
+     {
+      "unit": "u-3",
+      "verdict": "fine",
+      "note": "",
+      "at": "2026-07-17T21:00:00Z"
+     }
+    ]
+   }
+  ],
+  "arguments": [
+   "review-status",
+   "-"
+  ],
+  "input": "{\"format\": \"ams-review-status-request/1\", \"repo_root\": \"@AT@\", \"review_dir\": \"@AT@/engine/out/review\", \"build_out\": \"@AT@/engine/out/build\", \"autosave\": \"@AT@/verdicts-autosave.json\", \"cycle_summary\": \"@AT@/engine/out/cycle_summary.json\", \"pointer\": \"@AT@/engine/review-snapshot.json\", \"snapshot_home\": \"@AT@/home\", \"human_ids\": null, \"components\": {\"snapshot\": \"s\", \"tables\": \"t\", \"font_inputs\": \"f\", \"review_code\": \"r\", \"static\": \"x\", \"accept_sweep\": \"a\"}, \"git\": {\"commit\": null, \"digest\": null}}",
+  "expect": {
+   "status": 0,
+   "answer": {
+    "status/ready": true
+   },
+   "printed": [
+    "holds 3 effective verdicts",
+    "0 blanks remaining."
+   ]
+  }
+ },
+ {
+  "name": "a unit twice",
+  "goes_on": true,
+  "set": [
+   {
+    "file": "verdicts-autosave.json",
+    "path": [
+     "verdicts"
+    ],
+    "value": [
+     {
+      "unit": "u-1",
+      "verdict": "reject",
+      "note": "",
+      "at": "1"
+     },
+     {
+      "unit": "u-1",
+      "verdict": "approve",
+      "note": "",
+      "at": "2"
+     },
+     {
+      "unit": "u-2",
+      "verdict": "approve",
+      "note": "",
+      "at": "2026-07-17T21:00:00Z"
+     },
+     {
+      "unit": "u-3",
+      "verdict": "approve",
+      "note": "",
+      "at": "2026-07-17T21:00:00Z"
+     }
+    ]
+   }
+  ],
+  "arguments": [
+   "review-status",
+   "-"
+  ],
+  "input": "{\"format\": \"ams-review-status-request/1\", \"repo_root\": \"@AT@\", \"review_dir\": \"@AT@/engine/out/review\", \"build_out\": \"@AT@/engine/out/build\", \"autosave\": \"@AT@/verdicts-autosave.json\", \"cycle_summary\": \"@AT@/engine/out/cycle_summary.json\", \"pointer\": \"@AT@/engine/review-snapshot.json\", \"snapshot_home\": \"@AT@/home\", \"human_ids\": null, \"components\": {\"snapshot\": \"s\", \"tables\": \"t\", \"font_inputs\": \"f\", \"review_code\": \"r\", \"static\": \"x\", \"accept_sweep\": \"a\"}, \"git\": {\"commit\": null, \"digest\": null}}",
+  "expect": {
+   "status": 0,
+   "answer": {
+    "status/ready": true,
+    "status/checks/diff/rejected": 0,
+    "status/checks/blanks/count": 0
+   },
+   "printed": [
+    "holds 3 effective verdicts"
+   ]
+  }
+ },
+ {
+  "name": "the ids of the request",
+  "goes_on": true,
+  "files": {
+   "verdicts-autosave.json": "{\"format\": \"ams-review-verdicts/1\", \"manifest_generated_at\": \"2026-07-17T20:24:44Z\", \"exported_at\": \"2026-07-17T20:24:44Z\", \"verdicts\": [{\"unit\": \"u-1\", \"verdict\": \"approve\", \"note\": \"\", \"at\": \"2026-07-17T21:00:00Z\"}, {\"unit\": \"u-2\", \"verdict\": \"approve\", \"note\": \"\", \"at\": \"2026-07-17T21:00:00Z\"}, {\"unit\": \"u-3\", \"verdict\": \"approve\", \"note\": \"\", \"at\": \"2026-07-17T21:00:00Z\"}]}"
+  },
+  "arguments": [
+   "review-status",
+   "-"
+  ],
+  "input": "{\"format\": \"ams-review-status-request/1\", \"repo_root\": \"@AT@\", \"review_dir\": \"@AT@/engine/out/review\", \"build_out\": \"@AT@/engine/out/build\", \"autosave\": \"@AT@/verdicts-autosave.json\", \"cycle_summary\": \"@AT@/engine/out/cycle_summary.json\", \"pointer\": \"@AT@/engine/review-snapshot.json\", \"snapshot_home\": \"@AT@/home\", \"human_ids\": [\"u-1\", \"u-2\"], \"components\": {\"snapshot\": \"s\", \"tables\": \"t\", \"font_inputs\": \"f\", \"review_code\": \"r\", \"static\": \"x\", \"accept_sweep\": \"a\"}, \"git\": {\"commit\": null, \"digest\": null}}",
+  "expect": {
+   "status": 0,
+   "answer": {
+    "status/ready": true,
+    "status/checks/diff/human": 2,
+    "status/checks/diff/machine": 3
+   }
+  }
+ },
+ {
+  "name": "a shard is missing",
+  "goes_on": true,
+  "set": [
+   {
+    "file": "engine/out/review/manifest.json",
+    "path": [
+     "classes"
+    ],
+    "value": [
+     {
+      "id": "joins",
+      "shards": [
+       "units/joins.json",
+       "units/gone.json"
+      ],
+      "no_verdict": false,
+      "unit_count": 5
+     }
+    ]
+   }
+  ],
+  "arguments": [
+   "review-status",
+   "-"
+  ],
+  "input": "{\"format\": \"ams-review-status-request/1\", \"repo_root\": \"@AT@\", \"review_dir\": \"@AT@/engine/out/review\", \"build_out\": \"@AT@/engine/out/build\", \"autosave\": \"@AT@/verdicts-autosave.json\", \"cycle_summary\": \"@AT@/engine/out/cycle_summary.json\", \"pointer\": \"@AT@/engine/review-snapshot.json\", \"snapshot_home\": \"@AT@/home\", \"human_ids\": null, \"components\": {\"snapshot\": \"s\", \"tables\": \"t\", \"font_inputs\": \"f\", \"review_code\": \"r\", \"static\": \"x\", \"accept_sweep\": \"a\"}, \"git\": {\"commit\": null, \"digest\": null}}",
+  "expect": {
+   "status": 0,
+   "answer": {
+    "status/ready": false,
+    "status/checks/freshness/level": "fail",
+    "status/checks/diff/machine": 4,
+    "status/checks/diff/none": 0
+   },
+   "printed": [
+    "These shards the manifest lists are missing: units/gone.json."
+   ]
+  }
+ },
+ {
+  "name": "another font",
+  "goes_on": true,
+  "files": {
+   "engine/out/review/manifest.json": "{\"format\": \"ams-review-manifest/3\", \"mode\": \"table-diff\", \"generated_at\": \"2026-07-17T20:24:44Z\", \"repo_head\": \"abc1234\", \"classes\": [{\"id\": \"joins\", \"shards\": [\"units/joins.json\"], \"no_verdict\": false, \"unit_count\": 5}, {\"id\": \"kerning\", \"shards\": [\"units/kerning.json\"], \"no_verdict\": true, \"unit_count\": 2}], \"human_unit_ids\": [\"u-1\", \"u-2\", \"u-3\"], \"totals\": {\"units\": 7}, \"baseline\": {\"commit\": null, \"taken_at\": \"2026-11-26T00:00:00Z\", \"digest\": \"@DIGEST:sweep-commands:review-corpus/snapshot/snapshot.json@\", \"present\": true}, \"inputs_fingerprint\": {\"snapshot\": \"s\", \"tables\": \"t\", \"font_inputs\": \"f\", \"review_code\": \"r\", \"static\": \"x\", \"accept_sweep\": \"a\"}, \"fonts\": {\"after\": {\"sha256\": \"@SHA256:sweep-commands:review-corpus/new/Senior-Regular.otf@\"}}, \"font_changes\": {\"unshown\": [\"x\"]}}"
+  },
+  "arguments": [
+   "review-status",
+   "-"
+  ],
+  "input": "{\"format\": \"ams-review-status-request/1\", \"repo_root\": \"@AT@\", \"review_dir\": \"@AT@/engine/out/review\", \"build_out\": \"@AT@/engine/out/build\", \"autosave\": \"@AT@/verdicts-autosave.json\", \"cycle_summary\": \"@AT@/engine/out/cycle_summary.json\", \"pointer\": \"@AT@/engine/review-snapshot.json\", \"snapshot_home\": \"@AT@/home\", \"human_ids\": null, \"components\": {\"snapshot\": \"s\", \"tables\": \"t\", \"font_inputs\": \"f\", \"review_code\": \"r\", \"static\": \"x\", \"accept_sweep\": \"a\"}, \"git\": {\"commit\": null, \"digest\": null}}",
+  "expect": {
+   "status": 0,
+   "answer": {
+    "status/ready": false,
+    "status/checks/freshness/level": "fail",
+    "status/checks/freshness/components": {
+     "snapshot": "fresh",
+     "tables": "fresh",
+     "font_inputs": "fresh",
+     "review_code": "fresh",
+     "static": "fresh",
+     "accept_sweep": "fresh"
+    }
+   },
+   "printed": [
+    "The corpus's after font is not the built font on disk: engine/out/build/Senior-Regular.otf"
+   ]
+  },
+  "made": {
+   "engine/out/build/Senior-Regular.otf": "sweep-commands:review-corpus/snapshot/Senior-Regular.otf"
+  }
+ },
+ {
+  "name": "a red gate",
+  "goes_on": true,
+  "set": [
+   {
+    "file": "engine/out/cycle_summary.json",
+    "path": [
+     "exit"
+    ],
+    "value": "failed"
+   },
+   {
+    "file": "engine/out/cycle_summary.json",
+    "path": [
+     "gates",
+     "conform",
+     "status"
+    ],
+    "value": "failed"
+   },
+   {
+    "file": "engine/out/cycle_summary.json",
+    "path": [
+     "gates",
+     "conform",
+     "green"
+    ],
+    "value": false
+   },
+   {
+    "file": "engine/out/cycle_summary.json",
+    "path": [
+     "gates",
+     "make_test",
+     "status"
+    ],
+    "value": "skipped"
+   },
+   {
+    "file": "engine/out/cycle_summary.json",
+    "path": [
+     "gates",
+     "make_test",
+     "green"
+    ],
+    "value": false
+   },
+   {
+    "file": "engine/out/cycle_summary.json",
+    "path": [
+     "gates",
+     "make_test",
+     "skip"
+    ],
+    "value": "asked"
+   }
+  ],
+  "arguments": [
+   "review-status",
+   "-"
+  ],
+  "input": "{\"format\": \"ams-review-status-request/1\", \"repo_root\": \"@AT@\", \"review_dir\": \"@AT@/engine/out/review\", \"build_out\": \"@AT@/engine/out/build\", \"autosave\": \"@AT@/verdicts-autosave.json\", \"cycle_summary\": \"@AT@/engine/out/cycle_summary.json\", \"pointer\": \"@AT@/engine/review-snapshot.json\", \"snapshot_home\": \"@AT@/home\", \"human_ids\": null, \"components\": {\"snapshot\": \"s\", \"tables\": \"t\", \"font_inputs\": \"f\", \"review_code\": \"r\", \"static\": \"x\", \"accept_sweep\": \"a\"}, \"git\": {\"commit\": null, \"digest\": null}}",
+  "expect": {
+   "status": 0,
+   "answer": {
+    "status/ready": false,
+    "status/checks/gates/level": "fail",
+    "status/checks/freshness/level": "ok"
+   },
+   "printed": [
+    "The last artifact cycle failed with failing gates: conform."
+   ]
+  },
+  "made": {
+   "engine/out/build/Senior-Regular.otf": "sweep-commands:review-corpus/new/Senior-Regular.otf"
+  }
+ },
+ {
+  "name": "a cycle of another corpus",
+  "goes_on": true,
+  "set": [
+   {
+    "file": "engine/out/cycle_summary.json",
+    "path": [
+     "corpus",
+     "generated_at"
+    ],
+    "value": "other"
+   },
+   {
+    "file": "engine/out/cycle_summary.json",
+    "path": [
+     "corpus",
+     "inputs_fingerprint",
+     "tables"
+    ],
+    "value": "u"
+   }
+  ],
+  "arguments": [
+   "review-status",
+   "-"
+  ],
+  "input": "{\"format\": \"ams-review-status-request/1\", \"repo_root\": \"@AT@\", \"review_dir\": \"@AT@/engine/out/review\", \"build_out\": \"@AT@/engine/out/build\", \"autosave\": \"@AT@/verdicts-autosave.json\", \"cycle_summary\": \"@AT@/engine/out/cycle_summary.json\", \"pointer\": \"@AT@/engine/review-snapshot.json\", \"snapshot_home\": \"@AT@/home\", \"human_ids\": null, \"components\": {\"snapshot\": \"s\", \"tables\": \"t\", \"font_inputs\": \"f\", \"review_code\": \"r\", \"static\": \"x\", \"accept_sweep\": \"a\"}, \"git\": {\"commit\": null, \"digest\": null}}",
+  "expect": {
+   "status": 0,
+   "answer": {
+    "status/ready": false,
+    "status/checks/gates/level": "fail"
+   },
+   "printed": [
+    "The recorded cycle is for a different corpus than the one being served."
+   ]
+  }
+ },
+ {
+  "name": "another snapshot pointed to",
+  "goes_on": true,
+  "set": [
+   {
+    "file": "engine/review-snapshot.json",
+    "path": [
+     "digest"
+    ],
+    "value": "0000000000000000000000000000000000000000000000000000000000000000"
+   }
+  ],
+  "files": {
+   "engine/out/cycle_summary.json": "{\"format\": \"ams-cycle-summary/1\", \"finished_at\": \"2026-07-17T21:30:00Z\", \"exit\": \"ok\", \"gates\": {\"js\": {\"status\": \"passed\", \"green\": true, \"skip\": null}, \"conform\": {\"status\": \"passed\", \"green\": true, \"skip\": null}, \"make_test\": {\"status\": \"passed\", \"green\": true, \"skip\": null}}, \"corpus\": {\"generated_at\": \"2026-07-17T20:24:44Z\", \"inputs_fingerprint\": {\"snapshot\": \"s\", \"tables\": \"t\", \"font_inputs\": \"f\", \"review_code\": \"r\", \"static\": \"x\", \"accept_sweep\": \"a\"}}}"
+  },
+  "arguments": [
+   "review-status",
+   "-"
+  ],
+  "input": "{\"format\": \"ams-review-status-request/1\", \"repo_root\": \"@AT@\", \"review_dir\": \"@AT@/engine/out/review\", \"build_out\": \"@AT@/engine/out/build\", \"autosave\": \"@AT@/verdicts-autosave.json\", \"cycle_summary\": \"@AT@/engine/out/cycle_summary.json\", \"pointer\": \"@AT@/engine/review-snapshot.json\", \"snapshot_home\": \"@AT@/home\", \"human_ids\": null, \"components\": {\"snapshot\": \"s\", \"tables\": \"t\", \"font_inputs\": \"f\", \"review_code\": \"r\", \"static\": \"x\", \"accept_sweep\": \"a\"}, \"git\": {\"commit\": null, \"digest\": null}}",
+  "expect": {
+   "status": 0,
+   "answer": {
+    "status/ready": false,
+    "status/checks/snapshot/level": "fail",
+    "status/checks/gates/level": "ok",
+    "status/checks/snapshot/remedy": "make review-snapshot-remake"
+   },
+   "printed": [
+    "The current snapshot, @ID:sweep-commands:review-corpus/snapshot/snapshot.json@, is not the accepted one the pointer names, 000000000000."
+   ]
+  }
+ },
+ {
+  "name": "a commit",
+  "goes_on": true,
+  "set": [
+   {
+    "file": "engine/out/review/manifest.json",
+    "path": [
+     "baseline",
+     "commit"
+    ],
+    "value": "0123456789abcdef0123456789abcdef01234567"
+   }
+  ],
+  "files": {
+   "engine/review-snapshot.json": "{\"format\": \"ams-review-snapshot-pointer/1\", \"snapshot_format\": \"ams-review-snapshot/8\", \"digest\": \"@DIGEST:sweep-commands:review-corpus/snapshot/snapshot.json@\", \"taken_at\": \"2026-11-26T00:00:00Z\"}"
+  },
+  "arguments": [
+   "review-status",
+   "-"
+  ],
+  "input": "{\"format\": \"ams-review-status-request/1\", \"repo_root\": \"@AT@\", \"review_dir\": \"@AT@/engine/out/review\", \"build_out\": \"@AT@/engine/out/build\", \"autosave\": \"@AT@/verdicts-autosave.json\", \"cycle_summary\": \"@AT@/engine/out/cycle_summary.json\", \"pointer\": \"@AT@/engine/review-snapshot.json\", \"snapshot_home\": \"@AT@/home\", \"human_ids\": null, \"components\": {\"snapshot\": \"s\", \"tables\": \"t\", \"font_inputs\": \"f\", \"review_code\": \"r\", \"static\": \"x\", \"accept_sweep\": \"a\"}, \"git\": {\"commit\": \"0123456789abcdef0123456789abcdef01234567\", \"digest\": \"@DIGEST:sweep-commands:review-corpus/snapshot/snapshot.json@\"}}",
+  "expect": {
+   "status": 0,
+   "answer": {
+    "status/ready": true,
+    "status/checks/diff/since": "0123456789ab",
+    "status/checks/snapshot/level": "ok"
+   },
+   "printed": [
+    "7 unaccepted changes since 0123456789ab:"
+   ]
+  }
+ },
+ {
+  "name": "a pointer newer in git",
+  "goes_on": true,
+  "files": {
+   "engine/out/review/manifest.json": "{\"format\": \"ams-review-manifest/3\", \"mode\": \"table-diff\", \"generated_at\": \"2026-07-17T20:24:44Z\", \"repo_head\": \"abc1234\", \"classes\": [{\"id\": \"joins\", \"shards\": [\"units/joins.json\"], \"no_verdict\": false, \"unit_count\": 5}, {\"id\": \"kerning\", \"shards\": [\"units/kerning.json\"], \"no_verdict\": true, \"unit_count\": 2}], \"human_unit_ids\": [\"u-1\", \"u-2\", \"u-3\"], \"totals\": {\"units\": 7}, \"baseline\": {\"commit\": null, \"taken_at\": \"2026-11-26T00:00:00Z\", \"digest\": \"@DIGEST:sweep-commands:review-corpus/snapshot/snapshot.json@\", \"present\": true}, \"inputs_fingerprint\": {\"snapshot\": \"s\", \"tables\": \"t\", \"font_inputs\": \"f\", \"review_code\": \"r\", \"static\": \"x\", \"accept_sweep\": \"a\"}, \"fonts\": {\"after\": {\"sha256\": \"@SHA256:sweep-commands:review-corpus/new/Senior-Regular.otf@\"}}, \"font_changes\": {\"unshown\": [\"x\"]}}"
+  },
+  "arguments": [
+   "review-status",
+   "-"
+  ],
+  "input": "{\"format\": \"ams-review-status-request/1\", \"repo_root\": \"@AT@\", \"review_dir\": \"@AT@/engine/out/review\", \"build_out\": \"@AT@/engine/out/build\", \"autosave\": \"@AT@/verdicts-autosave.json\", \"cycle_summary\": \"@AT@/engine/out/cycle_summary.json\", \"pointer\": \"@AT@/engine/review-snapshot.json\", \"snapshot_home\": \"@AT@/home\", \"human_ids\": null, \"components\": {\"snapshot\": \"s\", \"tables\": \"t\", \"font_inputs\": \"f\", \"review_code\": \"r\", \"static\": \"x\", \"accept_sweep\": \"a\"}, \"git\": {\"commit\": \"fedcba9876543210fedcba9876543210fedcba98\", \"digest\": \"1111111111111111111111111111111111111111111111111111111111111111\"}}",
+  "expect": {
+   "status": 0,
+   "answer": {
+    "status/ready": true,
+    "status/checks/snapshot/level": "ok"
+   }
+  }
+ },
+ {
+  "name": "no baseline",
+  "goes_on": true,
+  "set": [
+   {
+    "file": "engine/out/review/manifest.json",
+    "path": [
+     "baseline",
+     "taken_at"
+    ],
+    "value": null
+   },
+   {
+    "file": "engine/out/review/manifest.json",
+    "path": [
+     "baseline",
+     "digest"
+    ],
+    "value": null
+   },
+   {
+    "file": "engine/out/review/manifest.json",
+    "path": [
+     "baseline",
+     "present"
+    ],
+    "value": false
+   }
+  ],
+  "arguments": [
+   "review-status",
+   "-"
+  ],
+  "input": "{\"format\": \"ams-review-status-request/1\", \"repo_root\": \"@AT@\", \"review_dir\": \"@AT@/engine/out/review\", \"build_out\": \"@AT@/engine/out/build\", \"autosave\": \"@AT@/verdicts-autosave.json\", \"cycle_summary\": \"@AT@/engine/out/cycle_summary.json\", \"pointer\": \"@AT@/engine/review-snapshot.json\", \"snapshot_home\": \"@AT@/home\", \"human_ids\": null, \"components\": {\"snapshot\": \"s\", \"tables\": \"t\", \"font_inputs\": \"f\", \"review_code\": \"r\", \"static\": \"x\", \"accept_sweep\": \"a\"}, \"git\": {\"commit\": null, \"digest\": null}}",
+  "expect": {
+   "status": 0,
+   "answer": {
+    "status/ready": true,
+    "status/checks/diff/since": "no snapshot"
+   },
+   "printed": [
+    "7 unaccepted changes since no snapshot:"
+   ]
+  }
+ },
+ {
+  "name": "no unit to verdict",
+  "goes_on": true,
+  "set": [
+   {
+    "file": "engine/out/review/manifest.json",
+    "path": [
+     "classes"
+    ],
+    "value": []
+   },
+   {
+    "file": "engine/out/review/manifest.json",
+    "path": [
+     "human_unit_ids"
+    ],
+    "value": []
+   },
+   {
+    "file": "engine/out/review/manifest.json",
+    "path": [
+     "totals",
+     "units"
+    ],
+    "value": 0
+   }
+  ],
+  "arguments": [
+   "review-status",
+   "-"
+  ],
+  "input": "{\"format\": \"ams-review-status-request/1\", \"repo_root\": \"@AT@\", \"review_dir\": \"@AT@/engine/out/review\", \"build_out\": \"@AT@/engine/out/build\", \"autosave\": \"@AT@/verdicts-autosave.json\", \"cycle_summary\": \"@AT@/engine/out/cycle_summary.json\", \"pointer\": \"@AT@/engine/review-snapshot.json\", \"snapshot_home\": \"@AT@/home\", \"human_ids\": null, \"components\": {\"snapshot\": \"s\", \"tables\": \"t\", \"font_inputs\": \"f\", \"review_code\": \"r\", \"static\": \"x\", \"accept_sweep\": \"a\"}, \"git\": {\"commit\": null, \"digest\": null}}",
+  "expect": {
+   "status": 0,
+   "answer": {
+    "status/ready": true,
+    "status/checks/diff/level": "ok",
+    "status/checks/blanks/count": 0
+   },
+   "printed": [
+    "0 blanks remaining."
+   ]
+  }
+ },
+ {
+  "name": "a corpus of another kind",
+  "goes_on": true,
+  "set": [
+   {
+    "file": "engine/out/review/manifest.json",
+    "path": [
+     "mode"
+    ],
+    "value": "other"
+   }
+  ],
+  "arguments": [
+   "review-status",
+   "-"
+  ],
+  "input": "{\"format\": \"ams-review-status-request/1\", \"repo_root\": \"@AT@\", \"review_dir\": \"@AT@/engine/out/review\", \"build_out\": \"@AT@/engine/out/build\", \"autosave\": \"@AT@/verdicts-autosave.json\", \"cycle_summary\": \"@AT@/engine/out/cycle_summary.json\", \"pointer\": \"@AT@/engine/review-snapshot.json\", \"snapshot_home\": \"@AT@/home\", \"human_ids\": null, \"components\": {\"snapshot\": \"s\", \"tables\": \"t\", \"font_inputs\": \"f\", \"review_code\": \"r\", \"static\": \"x\", \"accept_sweep\": \"a\"}, \"git\": {\"commit\": null, \"digest\": null}}",
+  "expect": {
+   "status": 0,
+   "answer": {
+    "status/ready": true,
+    "status/corpus/mode": "other"
+   }
+  }
+ },
+ {
+  "name": "no home",
+  "goes_on": true,
+  "files": {
+   "engine/out/review/manifest.json": "{\"format\": \"ams-review-manifest/3\", \"mode\": \"table-diff\", \"generated_at\": \"2026-07-17T20:24:44Z\", \"repo_head\": \"abc1234\", \"classes\": [{\"id\": \"joins\", \"shards\": [\"units/joins.json\"], \"no_verdict\": false, \"unit_count\": 5}, {\"id\": \"kerning\", \"shards\": [\"units/kerning.json\"], \"no_verdict\": true, \"unit_count\": 2}], \"human_unit_ids\": [\"u-1\", \"u-2\", \"u-3\"], \"totals\": {\"units\": 7}, \"baseline\": {\"commit\": null, \"taken_at\": \"2026-11-26T00:00:00Z\", \"digest\": \"@DIGEST:sweep-commands:review-corpus/snapshot/snapshot.json@\", \"present\": true}, \"inputs_fingerprint\": {\"snapshot\": \"s\", \"tables\": \"t\", \"font_inputs\": \"f\", \"review_code\": \"r\", \"static\": \"x\", \"accept_sweep\": \"a\"}, \"fonts\": {\"after\": {\"sha256\": \"@SHA256:sweep-commands:review-corpus/new/Senior-Regular.otf@\"}}, \"font_changes\": {\"unshown\": [\"x\"]}}"
+  },
+  "arguments": [
+   "review-status",
+   "-"
+  ],
+  "input": "{\"format\": \"ams-review-status-request/1\", \"repo_root\": \"@AT@\", \"review_dir\": \"@AT@/engine/out/review\", \"build_out\": \"@AT@/engine/out/build\", \"autosave\": \"@AT@/verdicts-autosave.json\", \"cycle_summary\": \"@AT@/engine/out/cycle_summary.json\", \"pointer\": \"@AT@/engine/review-snapshot.json\", \"snapshot_home\": \"@AT@/nohome\", \"human_ids\": null, \"components\": {\"snapshot\": \"s\", \"tables\": \"t\", \"font_inputs\": \"f\", \"review_code\": \"r\", \"static\": \"x\", \"accept_sweep\": \"a\"}, \"git\": {\"commit\": null, \"digest\": null}}",
+  "expect": {
+   "status": 0,
+   "answer": {
+    "status/ready": false,
+    "status/checks/snapshot/level": "fail",
+    "status/checks/snapshot/remedy": "make review-snapshot-remake"
+   },
+   "printed": [
+    "No snapshot is current on this machine; the pointer names @ID:sweep-commands:review-corpus/snapshot/snapshot.json@."
+   ]
+  }
+ },
+ {
+  "name": "no store, summary or pointer",
+  "goes_on": true,
+  "arguments": [
+   "review-status",
+   "-"
+  ],
+  "input": "{\"format\": \"ams-review-status-request/1\", \"repo_root\": \"@AT@\", \"review_dir\": \"@AT@/engine/out/review\", \"build_out\": \"@AT@/engine/out/build\", \"autosave\": \"@AT@/a\", \"cycle_summary\": \"@AT@/b\", \"pointer\": \"@AT@/c\", \"snapshot_home\": \"@AT@/home\", \"human_ids\": null, \"components\": {\"snapshot\": \"s\", \"tables\": \"t\", \"font_inputs\": \"f\", \"review_code\": \"r\", \"static\": \"x\", \"accept_sweep\": \"a\"}, \"git\": {\"commit\": null, \"digest\": null}}",
+  "expect": {
+   "status": 0,
+   "answer": {
+    "status/ready": false,
+    "status/checks/gates/level": "fail",
+    "status/checks/snapshot/level": "fail",
+    "status/checks/verdict_store/level": "warn",
+    "status/checks/snapshot/remedy": "make review-accept ARGS='--apply --retake'",
+    "status/checks/gates/remedy": "make artifact-cycle",
+    "status/checks/blanks/count": null,
+    "status/checks/blanks/level": "ok",
+    "status/checks/blanks/detail": "The blank count needs an autosave aligned with this corpus."
+   },
+   "printed": [
+    "There is no recorded artifact cycle for this corpus.",
+    "c is missing, so no snapshot is the accepted one.",
+    "There is no autosave yet"
+   ]
+  }
+ },
+ {
+  "name": "no corpus",
+  "goes_on": true,
+  "arguments": [
+   "review-status",
+   "-"
+  ],
+  "input": "{\"format\": \"ams-review-status-request/1\", \"repo_root\": \"@AT@\", \"review_dir\": \"@AT@/none\", \"build_out\": \"@AT@/engine/out/build\", \"autosave\": \"@AT@/verdicts-autosave.json\", \"cycle_summary\": \"@AT@/engine/out/cycle_summary.json\", \"pointer\": \"@AT@/engine/review-snapshot.json\", \"snapshot_home\": \"@AT@/home\", \"human_ids\": null, \"components\": {\"snapshot\": \"s\", \"tables\": \"t\", \"font_inputs\": \"f\", \"review_code\": \"r\", \"static\": \"x\", \"accept_sweep\": \"a\"}, \"git\": {\"commit\": null, \"digest\": null}}",
+  "expect": {
+   "status": 0,
+   "answer": {
+    "status/ready": false,
+    "status/checks/corpus/level": "fail",
+    "status/corpus/dir": "@AT@/none",
+    "status/corpus/generated_at": null,
+    "status/corpus/repo_head": null,
+    "status/corpus/mode": null,
+    "status/checks/blanks/count": null
+   },
+   "printed": [
+    "The review corpus has no readable manifest.json."
+   ]
+  }
+ },
+ {
+  "name": "a field too many",
+  "goes_on": true,
+  "arguments": [
+   "review-status",
+   "-"
+  ],
+  "input": "{\"format\": \"ams-review-status-request/1\", \"repo_root\": \"@AT@\", \"review_dir\": \"@AT@/engine/out/review\", \"build_out\": \"@AT@/engine/out/build\", \"autosave\": \"@AT@/verdicts-autosave.json\", \"cycle_summary\": \"@AT@/engine/out/cycle_summary.json\", \"pointer\": \"@AT@/engine/review-snapshot.json\", \"snapshot_home\": \"@AT@/home\", \"human_ids\": null, \"components\": {\"snapshot\": \"s\", \"tables\": \"t\", \"font_inputs\": \"f\", \"review_code\": \"r\", \"static\": \"x\", \"accept_sweep\": \"a\"}, \"git\": {\"commit\": null, \"digest\": null}, \"more\": 1}",
+  "expect": {
+   "status": 1,
+   "refused": "ams-sweep: -: the request's fields are [\"autosave\", \"build_out\", \"components\", \"cycle_summary\", \"format\", \"git\", \"human_ids\", \"more\","
+  }
+ },
+ {
+  "name": "no request",
+  "goes_on": true,
+  "arguments": [
+   "review-status"
+  ],
+  "expect": {
+   "status": 2,
+   "refused": "usage: ams-sweep shape <font> <texts>"
+  }
+ },
+ {
+  "name": "orphans",
+  "goes_on": true,
+  "files": {
+   "var/verdict-orphans/A.json": "{\"format\": \"ams-review-verdicts/1\", \"manifest_generated_at\": \"A\", \"verdicts\": [{\"unit\": \"u-8\", \"verdict\": \"approve\", \"note\": \"\", \"at\": \"2026-07-17T21:00:00Z\", \"reason\": \"orphan\", \"recorded_at\": \"2026-12-01T00:00:00Z\"}, {\"unit\": \"u-1\", \"verdict\": \"reject\", \"note\": \"\", \"at\": \"2026-07-17T21:00:00Z\", \"reason\": \"conflict\", \"recorded_at\": \"2026-12-02T00:00:00Z\"}]}"
+  },
+  "arguments": [
+   "review-status",
+   "-"
+  ],
+  "input": "{\"format\": \"ams-review-status-request/1\", \"repo_root\": \"@AT@\", \"review_dir\": \"@AT@/engine/out/review\", \"build_out\": \"@AT@/engine/out/build\", \"autosave\": \"@AT@/verdicts-autosave.json\", \"cycle_summary\": \"@AT@/engine/out/cycle_summary.json\", \"pointer\": \"@AT@/engine/review-snapshot.json\", \"snapshot_home\": \"@AT@/home\", \"human_ids\": null, \"components\": {\"snapshot\": \"s\", \"tables\": \"t\", \"font_inputs\": \"f\", \"review_code\": \"r\", \"static\": \"x\", \"accept_sweep\": \"a\"}, \"git\": {\"commit\": null, \"digest\": null}}",
+  "expect": {
+   "status": 0,
+   "answer": {
+    "status/ready": true,
+    "status/orphans/count": 1,
+    "status/orphans/newest_at": "2026-12-01T00:00:00Z",
+    "status/orphans/file": "var/verdict-orphans/A.json",
+    "status/conflicts/count": 1,
+    "status/conflicts/newest_at": "2026-12-02T00:00:00Z",
+    "status/orphans/recent": [
+     [
+      "2026-12-01T00:00:00Z",
+      1
+     ]
+    ],
+    "status/conflicts/recent": [
+     [
+      "2026-12-02T00:00:00Z",
+      1
+     ]
+    ],
+    "status/conflicts/file": "var/verdict-orphans/A.json"
+   }
+  }
+ },
+ {
+  "name": "a manifest without a fingerprint",
+  "set": [
+   {
+    "file": "engine/out/review/manifest.json",
+    "path": [
+     "inputs_fingerprint"
+    ]
+   }
+  ],
+  "arguments": [
+   "review-status",
+   "-"
+  ],
+  "input": "{\"format\": \"ams-review-status-request/1\", \"repo_root\": \"@AT@\", \"review_dir\": \"@AT@/engine/out/review\", \"build_out\": \"@AT@/engine/out/build\", \"autosave\": \"@AT@/verdicts-autosave.json\", \"cycle_summary\": \"@AT@/engine/out/cycle_summary.json\", \"pointer\": \"@AT@/engine/review-snapshot.json\", \"snapshot_home\": \"@AT@/home\", \"human_ids\": null, \"components\": {\"snapshot\": \"s\", \"tables\": \"t\", \"font_inputs\": \"f\", \"review_code\": \"r\", \"static\": \"x\", \"accept_sweep\": \"a\"}, \"git\": {\"commit\": null, \"digest\": null}}",
+  "expect": {
+   "status": 0,
+   "answer": {
+    "status/ready": false,
+    "status/checks/freshness/level": "fail",
+    "status/checks/freshness/components/tables": "unknown",
+    "status/checks/freshness/remedy": "make artifact-cycle",
+    "status/checks/freshness/components": {
+     "snapshot": "unknown",
+     "tables": "unknown",
+     "font_inputs": "unknown",
+     "review_code": "unknown",
+     "static": "unknown",
+     "accept_sweep": "unknown"
+    }
+   },
+   "printed": [
+    "The corpus manifest records no input fingerprint"
+   ]
+  }
+ },
+ {
+  "name": "inputs that are not known",
+  "arguments": [
+   "review-status",
+   "-"
+  ],
+  "input": "{\"format\": \"ams-review-status-request/1\", \"repo_root\": \"@AT@\", \"review_dir\": \"@AT@/engine/out/review\", \"build_out\": \"@AT@/engine/out/build\", \"autosave\": \"@AT@/verdicts-autosave.json\", \"cycle_summary\": \"@AT@/engine/out/cycle_summary.json\", \"pointer\": \"@AT@/engine/review-snapshot.json\", \"snapshot_home\": \"@AT@/home\", \"human_ids\": null, \"components\": null, \"git\": {\"commit\": null, \"digest\": null}}",
+  "expect": {
+   "status": 0,
+   "answer": {
+    "status/ready": false,
+    "status/checks/freshness/level": "fail",
+    "status/checks/freshness/remedy": "make artifact-cycle",
+    "status/checks/freshness/components": {
+     "snapshot": "unknown",
+     "tables": "unknown",
+     "font_inputs": "unknown",
+     "review_code": "unknown",
+     "static": "unknown",
+     "accept_sweep": "unknown"
+    }
+   },
+   "printed": [
+    "The current build inputs could not be recomputed"
+   ]
+  }
+ },
+ {
+  "name": "a component moved",
+  "arguments": [
+   "review-status",
+   "-"
+  ],
+  "input": "{\"format\": \"ams-review-status-request/1\", \"repo_root\": \"@AT@\", \"review_dir\": \"@AT@/engine/out/review\", \"build_out\": \"@AT@/engine/out/build\", \"autosave\": \"@AT@/verdicts-autosave.json\", \"cycle_summary\": \"@AT@/engine/out/cycle_summary.json\", \"pointer\": \"@AT@/engine/review-snapshot.json\", \"snapshot_home\": \"@AT@/home\", \"human_ids\": null, \"components\": {\"snapshot\": \"s\", \"tables\": \"t\", \"font_inputs\": \"kern edit\", \"review_code\": \"r\", \"static\": \"x\", \"accept_sweep\": \"a\"}, \"git\": {\"commit\": null, \"digest\": null}}",
+  "expect": {
+   "status": 0,
+   "answer": {
+    "status/ready": false,
+    "status/checks/freshness/components/font_inputs": "stale"
+   },
+   "printed": [
+    "The build inputs changed since the corpus was generated: font_inputs."
+   ]
+  }
+ },
+ {
+  "name": "a component the corpus does not know",
+  "set": [
+   {
+    "file": "engine/out/review/manifest.json",
+    "path": [
+     "inputs_fingerprint",
+     "font_inputs"
+    ],
+    "value": null
+   }
+  ],
+  "arguments": [
+   "review-status",
+   "-"
+  ],
+  "input": "{\"format\": \"ams-review-status-request/1\", \"repo_root\": \"@AT@\", \"review_dir\": \"@AT@/engine/out/review\", \"build_out\": \"@AT@/engine/out/build\", \"autosave\": \"@AT@/verdicts-autosave.json\", \"cycle_summary\": \"@AT@/engine/out/cycle_summary.json\", \"pointer\": \"@AT@/engine/review-snapshot.json\", \"snapshot_home\": \"@AT@/home\", \"human_ids\": null, \"components\": {\"snapshot\": \"s\", \"tables\": \"t\", \"font_inputs\": \"f\", \"review_code\": \"r\", \"static\": \"x\", \"accept_sweep\": \"a\"}, \"git\": {\"commit\": null, \"digest\": null}}",
+  "expect": {
+   "status": 0,
+   "answer": {
+    "status/ready": false,
+    "status/checks/freshness/components/font_inputs": "unknown"
+   },
+   "printed": [
+    "These components cannot be verified until the next build records them: font_inputs."
+   ]
+  }
+ },
+ {
+  "name": "an accept sweep that no longer applies",
+  "arguments": [
+   "review-status",
+   "-"
+  ],
+  "input": "{\"format\": \"ams-review-status-request/1\", \"repo_root\": \"@AT@\", \"review_dir\": \"@AT@/engine/out/review\", \"build_out\": \"@AT@/engine/out/build\", \"autosave\": \"@AT@/verdicts-autosave.json\", \"cycle_summary\": \"@AT@/engine/out/cycle_summary.json\", \"pointer\": \"@AT@/engine/review-snapshot.json\", \"snapshot_home\": \"@AT@/home\", \"human_ids\": null, \"components\": {\"snapshot\": \"s\", \"tables\": \"t\", \"font_inputs\": \"f\", \"review_code\": \"r\", \"static\": \"x\", \"accept_sweep\": \"9e14762eeb3bdcf52df5a9ba5f31013088f5638e4583bd193facecb0dada3e3d\"}, \"git\": {\"commit\": null, \"digest\": null}}",
+  "expect": {
+   "status": 0,
+   "answer": {
+    "status/ready": false,
+    "status/checks/freshness/components/accept_sweep": "stale"
+   },
+   "printed": [
+    "The corpus was built with an accept-sweep record that no longer applies."
+   ]
+  }
+ },
+ {
+  "name": "an accept sweep that found more",
+  "arguments": [
+   "review-status",
+   "-"
+  ],
+  "input": "{\"format\": \"ams-review-status-request/1\", \"repo_root\": \"@AT@\", \"review_dir\": \"@AT@/engine/out/review\", \"build_out\": \"@AT@/engine/out/build\", \"autosave\": \"@AT@/verdicts-autosave.json\", \"cycle_summary\": \"@AT@/engine/out/cycle_summary.json\", \"pointer\": \"@AT@/engine/review-snapshot.json\", \"snapshot_home\": \"@AT@/home\", \"human_ids\": null, \"components\": {\"snapshot\": \"s\", \"tables\": \"t\", \"font_inputs\": \"f\", \"review_code\": \"r\", \"static\": \"x\", \"accept_sweep\": \"e\"}, \"git\": {\"commit\": null, \"digest\": null}}",
+  "expect": {
+   "status": 0,
+   "answer": {
+    "status/ready": false,
+    "status/checks/freshness/components/accept_sweep": "stale"
+   },
+   "printed": [
+    "The accept's sweep found changes this corpus does not show"
+   ]
+  }
+ },
+ {
+  "name": "a component too many",
+  "arguments": [
+   "review-status",
+   "-"
+  ],
+  "input": "{\"format\": \"ams-review-status-request/1\", \"repo_root\": \"@AT@\", \"review_dir\": \"@AT@/engine/out/review\", \"build_out\": \"@AT@/engine/out/build\", \"autosave\": \"@AT@/verdicts-autosave.json\", \"cycle_summary\": \"@AT@/engine/out/cycle_summary.json\", \"pointer\": \"@AT@/engine/review-snapshot.json\", \"snapshot_home\": \"@AT@/home\", \"human_ids\": null, \"components\": {\"snapshot\": \"s\", \"tables\": \"t\", \"font_inputs\": \"f\", \"review_code\": \"r\", \"static\": \"x\", \"accept_sweep\": \"a\", \"shaper\": \"s\"}, \"git\": {\"commit\": null, \"digest\": null}}",
+  "expect": {
+   "status": 0,
+   "answer": {
+    "status/ready": false,
+    "status/checks/freshness/level": "fail"
+   },
+   "printed": [
+    "The corpus freshness cannot be checked: the current build inputs name shaper, which this check does not compare.",
+    "when the process asking predates a change to fingerprint.TABLE_DIFF_COMPONENTS, start it again"
+   ]
+  }
+ },
+ {
+  "name": "a component in place of another",
+  "arguments": [
+   "review-status",
+   "-"
+  ],
+  "input": "{\"format\": \"ams-review-status-request/1\", \"repo_root\": \"@AT@\", \"review_dir\": \"@AT@/engine/out/review\", \"build_out\": \"@AT@/engine/out/build\", \"autosave\": \"@AT@/verdicts-autosave.json\", \"cycle_summary\": \"@AT@/engine/out/cycle_summary.json\", \"pointer\": \"@AT@/engine/review-snapshot.json\", \"snapshot_home\": \"@AT@/home\", \"human_ids\": null, \"components\": {\"snapshot\": \"s\", \"font_inputs\": \"f\", \"review_code\": \"r\", \"static\": \"x\", \"accept_sweep\": \"a\", \"shaper\": \"s\"}, \"git\": {\"commit\": null, \"digest\": null}}",
+  "expect": {
+   "status": 0,
+   "answer": {
+    "status/ready": false,
+    "status/checks/freshness/level": "fail"
+   },
+   "printed": [
+    "The corpus freshness cannot be checked: the current build inputs name shaper, which this check does not compare, and lack tables, which it compares."
+   ]
+  }
+ },
+ {
+  "name": "a component too few beside a corpus without it",
+  "set": [
+   {
+    "file": "engine/out/review/manifest.json",
+    "path": [
+     "inputs_fingerprint",
+     "snapshot"
+    ],
+    "value": null
+   }
+  ],
+  "arguments": [
+   "review-status",
+   "-"
+  ],
+  "input": "{\"format\": \"ams-review-status-request/1\", \"repo_root\": \"@AT@\", \"review_dir\": \"@AT@/engine/out/review\", \"build_out\": \"@AT@/engine/out/build\", \"autosave\": \"@AT@/verdicts-autosave.json\", \"cycle_summary\": \"@AT@/engine/out/cycle_summary.json\", \"pointer\": \"@AT@/engine/review-snapshot.json\", \"snapshot_home\": \"@AT@/home\", \"human_ids\": null, \"components\": {\"tables\": \"t\", \"font_inputs\": \"f\", \"review_code\": \"r\", \"static\": \"x\", \"accept_sweep\": \"a\"}, \"git\": {\"commit\": null, \"digest\": null}}",
+  "expect": {
+   "status": 0,
+   "answer": {
+    "status/ready": false,
+    "status/checks/freshness/level": "fail"
+   },
+   "printed": [
+    "The corpus freshness cannot be checked: the current build inputs lack snapshot, which this check compares."
+   ]
+  }
+ },
+ {
+  "name": "a corpus with a component too many",
+  "set": [
+   {
+    "file": "engine/out/review/manifest.json",
+    "path": [
+     "inputs_fingerprint",
+     "shaper"
+    ],
+    "value": "s"
+   }
+  ],
+  "arguments": [
+   "review-status",
+   "-"
+  ],
+  "input": "{\"format\": \"ams-review-status-request/1\", \"repo_root\": \"@AT@\", \"review_dir\": \"@AT@/engine/out/review\", \"build_out\": \"@AT@/engine/out/build\", \"autosave\": \"@AT@/verdicts-autosave.json\", \"cycle_summary\": \"@AT@/engine/out/cycle_summary.json\", \"pointer\": \"@AT@/engine/review-snapshot.json\", \"snapshot_home\": \"@AT@/home\", \"human_ids\": null, \"components\": {\"snapshot\": \"s\", \"tables\": \"t\", \"font_inputs\": \"f\", \"review_code\": \"r\", \"static\": \"x\", \"accept_sweep\": \"a\"}, \"git\": {\"commit\": null, \"digest\": null}}",
+  "expect": {
+   "status": 0,
+   "answer": {
+    "status/ready": false,
+    "status/checks/freshness/level": "fail",
+    "status/checks/freshness/remedy": "make artifact-cycle"
+   },
+   "printed": [
+    "The corpus manifest records components this check does not compare: shaper."
+   ]
+  }
+ },
+ {
+  "name": "a corpus without its fonts",
+  "set": [
+   {
+    "file": "engine/out/review/manifest.json",
+    "path": [
+     "fonts"
+    ]
+   }
+  ],
+  "arguments": [
+   "review-status",
+   "-"
+  ],
+  "input": "{\"format\": \"ams-review-status-request/1\", \"repo_root\": \"@AT@\", \"review_dir\": \"@AT@/engine/out/review\", \"build_out\": \"@AT@/engine/out/build\", \"autosave\": \"@AT@/verdicts-autosave.json\", \"cycle_summary\": \"@AT@/engine/out/cycle_summary.json\", \"pointer\": \"@AT@/engine/review-snapshot.json\", \"snapshot_home\": \"@AT@/home\", \"human_ids\": null, \"components\": {\"snapshot\": \"s\", \"tables\": \"t\", \"font_inputs\": \"f\", \"review_code\": \"r\", \"static\": \"x\", \"accept_sweep\": \"a\"}, \"git\": {\"commit\": null, \"digest\": null}}",
+  "expect": {
+   "status": 0,
+   "answer": {
+    "status/ready": false,
+    "status/checks/freshness/level": "fail"
+   },
+   "printed": [
+    "The corpus's after font is not the built font on disk"
+   ]
+  }
+ },
+ {
+  "name": "no gate was run",
+  "set": [
+   {
+    "file": "engine/out/cycle_summary.json",
+    "path": [
+     "gates",
+     "js",
+     "status"
+    ],
+    "value": "not run"
+   },
+   {
+    "file": "engine/out/cycle_summary.json",
+    "path": [
+     "gates",
+     "js",
+     "green"
+    ],
+    "value": false
+   },
+   {
+    "file": "engine/out/cycle_summary.json",
+    "path": [
+     "gates",
+     "conform",
+     "status"
+    ],
+    "value": "not run"
+   },
+   {
+    "file": "engine/out/cycle_summary.json",
+    "path": [
+     "gates",
+     "conform",
+     "green"
+    ],
+    "value": false
+   },
+   {
+    "file": "engine/out/cycle_summary.json",
+    "path": [
+     "gates",
+     "make_test",
+     "status"
+    ],
+    "value": "not run"
+   },
+   {
+    "file": "engine/out/cycle_summary.json",
+    "path": [
+     "gates",
+     "make_test",
+     "green"
+    ],
+    "value": false
+   }
+  ],
+  "arguments": [
+   "review-status",
+   "-"
+  ],
+  "input": "{\"format\": \"ams-review-status-request/1\", \"repo_root\": \"@AT@\", \"review_dir\": \"@AT@/engine/out/review\", \"build_out\": \"@AT@/engine/out/build\", \"autosave\": \"@AT@/verdicts-autosave.json\", \"cycle_summary\": \"@AT@/engine/out/cycle_summary.json\", \"pointer\": \"@AT@/engine/review-snapshot.json\", \"snapshot_home\": \"@AT@/home\", \"human_ids\": null, \"components\": {\"snapshot\": \"s\", \"tables\": \"t\", \"font_inputs\": \"f\", \"review_code\": \"r\", \"static\": \"x\", \"accept_sweep\": \"a\"}, \"git\": {\"commit\": null, \"digest\": null}}",
+  "expect": {
+   "status": 0,
+   "answer": {
+    "status/ready": false,
+    "status/checks/gates/level": "fail"
+   },
+   "printed": [
+    "The last artifact cycle left gates unverified: conform, js, make_test."
+   ]
+  }
+ },
+ {
+  "name": "a gate skipped without a reason beside a forced one",
+  "set": [
+   {
+    "file": "engine/out/cycle_summary.json",
+    "path": [
+     "gates",
+     "js"
+    ]
+   },
+   {
+    "file": "engine/out/cycle_summary.json",
+    "path": [
+     "gates",
+     "conform"
+    ]
+   },
+   {
+    "file": "engine/out/cycle_summary.json",
+    "path": [
+     "gates",
+     "make_test"
+    ]
+   },
+   {
+    "file": "engine/out/cycle_summary.json",
+    "path": [
+     "gates",
+     "b"
+    ],
+    "value": {
+     "status": "skipped",
+     "green": false,
+     "skip": "forced"
+    }
+   },
+   {
+    "file": "engine/out/cycle_summary.json",
+    "path": [
+     "gates",
+     "a"
+    ],
+    "value": {
+     "status": "skipped (x)",
+     "green": false,
+     "skip": null
+    }
+   }
+  ],
+  "arguments": [
+   "review-status",
+   "-"
+  ],
+  "input": "{\"format\": \"ams-review-status-request/1\", \"repo_root\": \"@AT@\", \"review_dir\": \"@AT@/engine/out/review\", \"build_out\": \"@AT@/engine/out/build\", \"autosave\": \"@AT@/verdicts-autosave.json\", \"cycle_summary\": \"@AT@/engine/out/cycle_summary.json\", \"pointer\": \"@AT@/engine/review-snapshot.json\", \"snapshot_home\": \"@AT@/home\", \"human_ids\": null, \"components\": {\"snapshot\": \"s\", \"tables\": \"t\", \"font_inputs\": \"f\", \"review_code\": \"r\", \"static\": \"x\", \"accept_sweep\": \"a\"}, \"git\": {\"commit\": null, \"digest\": null}}",
+  "expect": {
+   "status": 0,
+   "answer": {
+    "status/ready": false,
+    "status/checks/gates/level": "fail"
+   },
+   "printed": [
+    "The last artifact cycle left gates unverified: a, b."
+   ]
+  }
+ },
+ {
+  "name": "a cycle of other inputs",
+  "set": [
+   {
+    "file": "engine/out/cycle_summary.json",
+    "path": [
+     "corpus",
+     "inputs_fingerprint",
+     "tables"
+    ],
+    "value": "X"
+   }
+  ],
+  "arguments": [
+   "review-status",
+   "-"
+  ],
+  "input": "{\"format\": \"ams-review-status-request/1\", \"repo_root\": \"@AT@\", \"review_dir\": \"@AT@/engine/out/review\", \"build_out\": \"@AT@/engine/out/build\", \"autosave\": \"@AT@/verdicts-autosave.json\", \"cycle_summary\": \"@AT@/engine/out/cycle_summary.json\", \"pointer\": \"@AT@/engine/review-snapshot.json\", \"snapshot_home\": \"@AT@/home\", \"human_ids\": null, \"components\": {\"snapshot\": \"s\", \"tables\": \"t\", \"font_inputs\": \"f\", \"review_code\": \"r\", \"static\": \"x\", \"accept_sweep\": \"a\"}, \"git\": {\"commit\": null, \"digest\": null}}",
+  "expect": {
+   "status": 0,
+   "answer": {
+    "status/ready": false,
+    "status/checks/gates/level": "fail"
+   },
+   "printed": [
+    "The recorded cycle is for a different corpus than the one being served."
+   ]
+  }
+ },
+ {
+  "name": "a summary without its format",
+  "set": [
+   {
+    "file": "engine/out/cycle_summary.json",
+    "path": [
+     "format"
+    ]
+   }
+  ],
+  "arguments": [
+   "review-status",
+   "-"
+  ],
+  "input": "{\"format\": \"ams-review-status-request/1\", \"repo_root\": \"@AT@\", \"review_dir\": \"@AT@/engine/out/review\", \"build_out\": \"@AT@/engine/out/build\", \"autosave\": \"@AT@/verdicts-autosave.json\", \"cycle_summary\": \"@AT@/engine/out/cycle_summary.json\", \"pointer\": \"@AT@/engine/review-snapshot.json\", \"snapshot_home\": \"@AT@/home\", \"human_ids\": null, \"components\": {\"snapshot\": \"s\", \"tables\": \"t\", \"font_inputs\": \"f\", \"review_code\": \"r\", \"static\": \"x\", \"accept_sweep\": \"a\"}, \"git\": {\"commit\": null, \"digest\": null}}",
+  "expect": {
+   "status": 0,
+   "answer": {
+    "status/ready": false,
+    "status/checks/gates/level": "fail"
+   },
+   "printed": [
+    "(its `format` is not ams-cycle-summary/1), so the gates it records cannot be read."
+   ]
+  }
+ },
+ {
+  "name": "a summary whose corpus is a list",
+  "set": [
+   {
+    "file": "engine/out/cycle_summary.json",
+    "path": [
+     "corpus"
+    ],
+    "value": []
+   }
+  ],
+  "arguments": [
+   "review-status",
+   "-"
+  ],
+  "input": "{\"format\": \"ams-review-status-request/1\", \"repo_root\": \"@AT@\", \"review_dir\": \"@AT@/engine/out/review\", \"build_out\": \"@AT@/engine/out/build\", \"autosave\": \"@AT@/verdicts-autosave.json\", \"cycle_summary\": \"@AT@/engine/out/cycle_summary.json\", \"pointer\": \"@AT@/engine/review-snapshot.json\", \"snapshot_home\": \"@AT@/home\", \"human_ids\": null, \"components\": {\"snapshot\": \"s\", \"tables\": \"t\", \"font_inputs\": \"f\", \"review_code\": \"r\", \"static\": \"x\", \"accept_sweep\": \"a\"}, \"git\": {\"commit\": null, \"digest\": null}}",
+  "expect": {
+   "status": 0,
+   "answer": {
+    "status/ready": false,
+    "status/checks/gates/level": "fail"
+   },
+   "printed": [
+    "(its `corpus` is not a mapping of a `generated_at` and an `inputs_fingerprint`)"
+   ]
+  }
+ },
+ {
+  "name": "a manifest without its stamp",
+  "set": [
+   {
+    "file": "engine/out/review/manifest.json",
+    "path": [
+     "generated_at"
+    ]
+   }
+  ],
+  "arguments": [
+   "review-status",
+   "-"
+  ],
+  "input": "{\"format\": \"ams-review-status-request/1\", \"repo_root\": \"@AT@\", \"review_dir\": \"@AT@/engine/out/review\", \"build_out\": \"@AT@/engine/out/build\", \"autosave\": \"@AT@/verdicts-autosave.json\", \"cycle_summary\": \"@AT@/engine/out/cycle_summary.json\", \"pointer\": \"@AT@/engine/review-snapshot.json\", \"snapshot_home\": \"@AT@/home\", \"human_ids\": null, \"components\": {\"snapshot\": \"s\", \"tables\": \"t\", \"font_inputs\": \"f\", \"review_code\": \"r\", \"static\": \"x\", \"accept_sweep\": \"a\"}, \"git\": {\"commit\": null, \"digest\": null}}",
+  "expect": {
+   "status": 0,
+   "answer": {
+    "status/ready": false,
+    "status/checks/corpus/level": "fail",
+    "status/checks/verdict_store/level": "fail"
+   },
+   "printed": [
+    "is not in the form a corpus build writes: its `generated_at` is not a string."
+   ]
+  }
+ },
+ {
+  "name": "a manifest whose count of units is true",
+  "set": [
+   {
+    "file": "engine/out/review/manifest.json",
+    "path": [
+     "totals",
+     "units"
+    ],
+    "value": true
+   }
+  ],
+  "arguments": [
+   "review-status",
+   "-"
+  ],
+  "input": "{\"format\": \"ams-review-status-request/1\", \"repo_root\": \"@AT@\", \"review_dir\": \"@AT@/engine/out/review\", \"build_out\": \"@AT@/engine/out/build\", \"autosave\": \"@AT@/verdicts-autosave.json\", \"cycle_summary\": \"@AT@/engine/out/cycle_summary.json\", \"pointer\": \"@AT@/engine/review-snapshot.json\", \"snapshot_home\": \"@AT@/home\", \"human_ids\": null, \"components\": {\"snapshot\": \"s\", \"tables\": \"t\", \"font_inputs\": \"f\", \"review_code\": \"r\", \"static\": \"x\", \"accept_sweep\": \"a\"}, \"git\": {\"commit\": null, \"digest\": null}}",
+  "expect": {
+   "status": 0,
+   "answer": {
+    "status/ready": false,
+    "status/checks/corpus/level": "fail"
+   },
+   "printed": [
+    "its `totals.units` is not an integer."
+   ]
+  }
+ },
+ {
+  "name": "a manifest with an id of another kind",
+  "set": [
+   {
+    "file": "engine/out/review/manifest.json",
+    "path": [
+     "human_unit_ids"
+    ],
+    "value": [
+     "u-1",
+     "u-2",
+     "u-3",
+     "x-1"
+    ]
+   }
+  ],
+  "arguments": [
+   "review-status",
+   "-"
+  ],
+  "input": "{\"format\": \"ams-review-status-request/1\", \"repo_root\": \"@AT@\", \"review_dir\": \"@AT@/engine/out/review\", \"build_out\": \"@AT@/engine/out/build\", \"autosave\": \"@AT@/verdicts-autosave.json\", \"cycle_summary\": \"@AT@/engine/out/cycle_summary.json\", \"pointer\": \"@AT@/engine/review-snapshot.json\", \"snapshot_home\": \"@AT@/home\", \"human_ids\": null, \"components\": {\"snapshot\": \"s\", \"tables\": \"t\", \"font_inputs\": \"f\", \"review_code\": \"r\", \"static\": \"x\", \"accept_sweep\": \"a\"}, \"git\": {\"commit\": null, \"digest\": null}}",
+  "expect": {
+   "status": 0,
+   "answer": {
+    "status/ready": false,
+    "status/checks/corpus/level": "fail",
+    "status/checks/blanks/count": null,
+    "status/checks/diff/human": 0
+   },
+   "printed": [
+    "its `human_unit_ids` holds an id that is not a `u-` string.",
+    "The corpus manifest's human unit ids could not be read"
+   ]
+  }
+ },
+ {
+  "name": "a manifest that names a unit twice",
+  "set": [
+   {
+    "file": "engine/out/review/manifest.json",
+    "path": [
+     "human_unit_ids"
+    ],
+    "value": [
+     "u-1",
+     "u-2",
+     "u-3",
+     "u-1"
+    ]
+   }
+  ],
+  "arguments": [
+   "review-status",
+   "-"
+  ],
+  "input": "{\"format\": \"ams-review-status-request/1\", \"repo_root\": \"@AT@\", \"review_dir\": \"@AT@/engine/out/review\", \"build_out\": \"@AT@/engine/out/build\", \"autosave\": \"@AT@/verdicts-autosave.json\", \"cycle_summary\": \"@AT@/engine/out/cycle_summary.json\", \"pointer\": \"@AT@/engine/review-snapshot.json\", \"snapshot_home\": \"@AT@/home\", \"human_ids\": null, \"components\": {\"snapshot\": \"s\", \"tables\": \"t\", \"font_inputs\": \"f\", \"review_code\": \"r\", \"static\": \"x\", \"accept_sweep\": \"a\"}, \"git\": {\"commit\": null, \"digest\": null}}",
+  "expect": {
+   "status": 0,
+   "answer": {
+    "status/ready": false,
+    "status/checks/corpus/level": "fail",
+    "status/checks/blanks/count": null
+   },
+   "printed": [
+    "its `human_unit_ids` names a unit twice."
+   ]
+  }
+ },
+ {
+  "name": "a current snapshot that is gone",
+  "files": {
+   "home/current": "0123456789ab\n"
+  },
+  "arguments": [
+   "review-status",
+   "-"
+  ],
+  "input": "{\"format\": \"ams-review-status-request/1\", \"repo_root\": \"@AT@\", \"review_dir\": \"@AT@/engine/out/review\", \"build_out\": \"@AT@/engine/out/build\", \"autosave\": \"@AT@/verdicts-autosave.json\", \"cycle_summary\": \"@AT@/engine/out/cycle_summary.json\", \"pointer\": \"@AT@/engine/review-snapshot.json\", \"snapshot_home\": \"@AT@/home\", \"human_ids\": null, \"components\": {\"snapshot\": \"s\", \"tables\": \"t\", \"font_inputs\": \"f\", \"review_code\": \"r\", \"static\": \"x\", \"accept_sweep\": \"a\"}, \"git\": {\"commit\": null, \"digest\": null}}",
+  "expect": {
+   "status": 0,
+   "answer": {
+    "status/ready": false,
+    "status/checks/snapshot/level": "fail",
+    "status/checks/snapshot/remedy": "make review-snapshot-remake"
+   },
+   "printed": [
+    "The current snapshot, 0123456789ab, is gone from this machine; the pointer names @ID:sweep-commands:review-corpus/snapshot/snapshot.json@."
+   ]
+  }
+ },
+ {
+  "name": "a current that names nothing",
+  "files": {
+   "home/current": "not a name\n"
+  },
+  "arguments": [
+   "review-status",
+   "-"
+  ],
+  "input": "{\"format\": \"ams-review-status-request/1\", \"repo_root\": \"@AT@\", \"review_dir\": \"@AT@/engine/out/review\", \"build_out\": \"@AT@/engine/out/build\", \"autosave\": \"@AT@/verdicts-autosave.json\", \"cycle_summary\": \"@AT@/engine/out/cycle_summary.json\", \"pointer\": \"@AT@/engine/review-snapshot.json\", \"snapshot_home\": \"@AT@/home\", \"human_ids\": null, \"components\": {\"snapshot\": \"s\", \"tables\": \"t\", \"font_inputs\": \"f\", \"review_code\": \"r\", \"static\": \"x\", \"accept_sweep\": \"a\"}, \"git\": {\"commit\": null, \"digest\": null}}",
+  "expect": {
+   "status": 0,
+   "answer": {
+    "status/ready": false,
+    "status/checks/snapshot/level": "fail",
+    "status/checks/snapshot/remedy": "point @AT@/home/current at a snapshot directory or delete it"
+   },
+   "printed": [
+    "@AT@/home/current names no snapshot directory, which is twelve lowercase hex digits"
+   ]
+  }
+ },
+ {
+  "name": "a pointer to a snapshot of another format",
+  "set": [
+   {
+    "file": "engine/review-snapshot.json",
+    "path": [
+     "snapshot_format"
+    ],
+    "value": "ams-review-snapshot/1"
+   }
+  ],
+  "arguments": [
+   "review-status",
+   "-"
+  ],
+  "input": "{\"format\": \"ams-review-status-request/1\", \"repo_root\": \"@AT@\", \"review_dir\": \"@AT@/engine/out/review\", \"build_out\": \"@AT@/engine/out/build\", \"autosave\": \"@AT@/verdicts-autosave.json\", \"cycle_summary\": \"@AT@/engine/out/cycle_summary.json\", \"pointer\": \"@AT@/engine/review-snapshot.json\", \"snapshot_home\": \"@AT@/home\", \"human_ids\": null, \"components\": {\"snapshot\": \"s\", \"tables\": \"t\", \"font_inputs\": \"f\", \"review_code\": \"r\", \"static\": \"x\", \"accept_sweep\": \"a\"}, \"git\": {\"commit\": null, \"digest\": null}}",
+  "expect": {
+   "status": 0,
+   "answer": {
+    "status/ready": false,
+    "status/checks/snapshot/level": "fail",
+    "status/checks/snapshot/remedy": "make review-accept ARGS='--apply --retake'"
+   },
+   "printed": [
+    "The pointer names an 'ams-review-snapshot/1' snapshot, and this checkout reads only ams-review-snapshot/8."
+   ]
+  }
+ },
+ {
+  "name": "a refused record that names its unit, in a store of this corpus",
+  "set": [
+   {
+    "file": "verdicts-autosave.json",
+    "path": [
+     "verdicts"
+    ],
+    "value": [
+     {
+      "unit": "u-1",
+      "verdict": "approve",
+      "note": "",
+      "at": "2026-07-17T21:00:00Z"
+     },
+     {
+      "unit": "u-2",
+      "verdict": "approve",
+      "note": "",
+      "at": 5
+     }
+    ]
+   }
+  ],
+  "arguments": [
+   "review-status",
+   "-"
+  ],
+  "input": "{\"format\": \"ams-review-status-request/1\", \"repo_root\": \"@AT@\", \"review_dir\": \"@AT@/engine/out/review\", \"build_out\": \"@AT@/engine/out/build\", \"autosave\": \"@AT@/verdicts-autosave.json\", \"cycle_summary\": \"@AT@/engine/out/cycle_summary.json\", \"pointer\": \"@AT@/engine/review-snapshot.json\", \"snapshot_home\": \"@AT@/home\", \"human_ids\": null, \"components\": {\"snapshot\": \"s\", \"tables\": \"t\", \"font_inputs\": \"f\", \"review_code\": \"r\", \"static\": \"x\", \"accept_sweep\": \"a\"}, \"git\": {\"commit\": null, \"digest\": null}}",
+  "expect": {
+   "status": 0,
+   "answer": {
+    "status/ready": false,
+    "status/checks/verdict_store/level": "fail",
+    "status/checks/blanks/count": null
+   },
+   "printed": [
+    "The store verdicts-autosave.json holds a verdict record on u-2 that is not an object",
+    "so the review server serves no verdict from it and refuses every save, and a pass refuses to land over it.",
+    "Mend the record it names, which keeps the store's other verdicts"
+   ]
+  }
+ },
+ {
+  "name": "a refused record that names none, in a store of this corpus",
+  "set": [
+   {
+    "file": "verdicts-autosave.json",
+    "path": [
+     "verdicts"
+    ],
+    "value": [
+     {
+      "unit": "u-1",
+      "verdict": "approve",
+      "note": "",
+      "at": "2026-07-17T21:00:00Z"
+     },
+     {
+      "verdict": "approve",
+      "at": "2026-07-17T21:00:00Z"
+     }
+    ]
+   }
+  ],
+  "arguments": [
+   "review-status",
+   "-"
+  ],
+  "input": "{\"format\": \"ams-review-status-request/1\", \"repo_root\": \"@AT@\", \"review_dir\": \"@AT@/engine/out/review\", \"build_out\": \"@AT@/engine/out/build\", \"autosave\": \"@AT@/verdicts-autosave.json\", \"cycle_summary\": \"@AT@/engine/out/cycle_summary.json\", \"pointer\": \"@AT@/engine/review-snapshot.json\", \"snapshot_home\": \"@AT@/home\", \"human_ids\": null, \"components\": {\"snapshot\": \"s\", \"tables\": \"t\", \"font_inputs\": \"f\", \"review_code\": \"r\", \"static\": \"x\", \"accept_sweep\": \"a\"}, \"git\": {\"commit\": null, \"digest\": null}}",
+  "expect": {
+   "status": 0,
+   "answer": {
+    "status/ready": false,
+    "status/checks/verdict_store/level": "fail"
+   },
+   "printed": [
+    "holds a verdict record at index 1 of its `verdicts` list that is not an object"
+   ]
+  }
+ },
+ {
+  "name": "a refused record that names its unit, in a store of another corpus",
+  "set": [
+   {
+    "file": "verdicts-autosave.json",
+    "path": [
+     "manifest_generated_at"
+    ],
+    "value": "2026-07-10T00:00:00Z"
+   },
+   {
+    "file": "verdicts-autosave.json",
+    "path": [
+     "verdicts"
+    ],
+    "value": [
+     {
+      "unit": "u-1",
+      "verdict": "approve",
+      "note": "",
+      "at": "2026-07-17T21:00:00Z"
+     },
+     {
+      "unit": "u-2",
+      "verdict": "approve",
+      "note": "",
+      "at": 5
+     }
+    ]
+   }
+  ],
+  "arguments": [
+   "review-status",
+   "-"
+  ],
+  "input": "{\"format\": \"ams-review-status-request/1\", \"repo_root\": \"@AT@\", \"review_dir\": \"@AT@/engine/out/review\", \"build_out\": \"@AT@/engine/out/build\", \"autosave\": \"@AT@/verdicts-autosave.json\", \"cycle_summary\": \"@AT@/engine/out/cycle_summary.json\", \"pointer\": \"@AT@/engine/review-snapshot.json\", \"snapshot_home\": \"@AT@/home\", \"human_ids\": null, \"components\": {\"snapshot\": \"s\", \"tables\": \"t\", \"font_inputs\": \"f\", \"review_code\": \"r\", \"static\": \"x\", \"accept_sweep\": \"a\"}, \"git\": {\"commit\": null, \"digest\": null}}",
+  "expect": {
+   "status": 0,
+   "answer": {
+    "status/ready": false,
+    "status/checks/verdict_store/level": "fail"
+   },
+   "printed": [
+    "holds a verdict record on u-2 that is not an object"
+   ]
+  }
+ },
+ {
+  "name": "a refused record that names none, in a store of another corpus",
+  "set": [
+   {
+    "file": "verdicts-autosave.json",
+    "path": [
+     "manifest_generated_at"
+    ],
+    "value": "2026-07-10T00:00:00Z"
+   },
+   {
+    "file": "verdicts-autosave.json",
+    "path": [
+     "verdicts"
+    ],
+    "value": [
+     {
+      "unit": "u-1",
+      "verdict": "approve",
+      "note": "",
+      "at": "2026-07-17T21:00:00Z"
+     },
+     {
+      "verdict": "approve",
+      "at": "2026-07-17T21:00:00Z"
+     }
+    ]
+   }
+  ],
+  "arguments": [
+   "review-status",
+   "-"
+  ],
+  "input": "{\"format\": \"ams-review-status-request/1\", \"repo_root\": \"@AT@\", \"review_dir\": \"@AT@/engine/out/review\", \"build_out\": \"@AT@/engine/out/build\", \"autosave\": \"@AT@/verdicts-autosave.json\", \"cycle_summary\": \"@AT@/engine/out/cycle_summary.json\", \"pointer\": \"@AT@/engine/review-snapshot.json\", \"snapshot_home\": \"@AT@/home\", \"human_ids\": null, \"components\": {\"snapshot\": \"s\", \"tables\": \"t\", \"font_inputs\": \"f\", \"review_code\": \"r\", \"static\": \"x\", \"accept_sweep\": \"a\"}, \"git\": {\"commit\": null, \"digest\": null}}",
+  "expect": {
+   "status": 0,
+   "answer": {
+    "status/ready": false,
+    "status/checks/verdict_store/level": "fail"
+   },
+   "printed": [
+    "holds a verdict record at index 1 of its `verdicts` list"
+   ]
+  }
+ },
+ {
+  "name": "a store of another format",
+  "set": [
+   {
+    "file": "verdicts-autosave.json",
+    "path": [
+     "exported_at"
+    ]
+   },
+   {
+    "file": "verdicts-autosave.json",
+    "path": [
+     "format"
+    ],
+    "value": "ams-review-verdicts/0"
+   },
+   {
+    "file": "verdicts-autosave.json",
+    "path": [
+     "verdicts"
+    ],
+    "value": []
+   }
+  ],
+  "arguments": [
+   "review-status",
+   "-"
+  ],
+  "input": "{\"format\": \"ams-review-status-request/1\", \"repo_root\": \"@AT@\", \"review_dir\": \"@AT@/engine/out/review\", \"build_out\": \"@AT@/engine/out/build\", \"autosave\": \"@AT@/verdicts-autosave.json\", \"cycle_summary\": \"@AT@/engine/out/cycle_summary.json\", \"pointer\": \"@AT@/engine/review-snapshot.json\", \"snapshot_home\": \"@AT@/home\", \"human_ids\": null, \"components\": {\"snapshot\": \"s\", \"tables\": \"t\", \"font_inputs\": \"f\", \"review_code\": \"r\", \"static\": \"x\", \"accept_sweep\": \"a\"}, \"git\": {\"commit\": null, \"digest\": null}}",
+  "expect": {
+   "status": 0,
+   "answer": {
+    "status/ready": false,
+    "status/checks/verdict_store/level": "fail"
+   },
+   "printed": [
+    "does not read as an ams-review-verdicts/1 store: its `format` is not ams-review-verdicts/1",
+    "so the review server takes it for no store and writes over it at its next save",
+    "Replace the store with a readable one, or move it aside so the review server starts an empty one."
+   ]
+  }
+ },
+ {
+  "name": "a store with a key twice",
+  "files": {
+   "verdicts-autosave.json": "{\"format\": \"ams-review-verdicts/1\", \"manifest_generated_at\": \"2026-07-17T20:24:44Z\", \"exported_at\": \"x\", \"verdicts\": [\n{\"unit\": \"u-1\", \"verdict\": \"approve\", \"note\": \"x\", \"note\": \"\", \"at\": \"2026-07-17T21:00:00Z\"}\n]}\n"
+  },
+  "arguments": [
+   "review-status",
+   "-"
+  ],
+  "input": "{\"format\": \"ams-review-status-request/1\", \"repo_root\": \"@AT@\", \"review_dir\": \"@AT@/engine/out/review\", \"build_out\": \"@AT@/engine/out/build\", \"autosave\": \"@AT@/verdicts-autosave.json\", \"cycle_summary\": \"@AT@/engine/out/cycle_summary.json\", \"pointer\": \"@AT@/engine/review-snapshot.json\", \"snapshot_home\": \"@AT@/home\", \"human_ids\": null, \"components\": {\"snapshot\": \"s\", \"tables\": \"t\", \"font_inputs\": \"f\", \"review_code\": \"r\", \"static\": \"x\", \"accept_sweep\": \"a\"}, \"git\": {\"commit\": null, \"digest\": null}}",
+  "expect": {
+   "status": 0,
+   "answer": {
+    "status/ready": false,
+    "status/checks/verdict_store/level": "fail"
+   },
+   "printed": [
+    "a mapping holds the key \\\"note\\\" twice at line 2 column 61.",
+    "The review server reads it as a verdict store and may be serving its verdicts",
+    "Change any verdict in the review app"
+   ]
+  }
+ },
+ {
+  "name": "a store with a cleared entry out of shape",
+  "set": [
+   {
+    "file": "verdicts-autosave.json",
+    "path": [
+     "exported_at"
+    ],
+    "value": "x"
+   },
+   {
+    "file": "verdicts-autosave.json",
+    "path": [
+     "verdicts"
+    ],
+    "value": [
+     {
+      "unit": "u-1",
+      "verdict": "approve",
+      "note": "",
+      "at": "2026-07-17T21:00:00Z"
+     }
+    ]
+   },
+   {
+    "file": "verdicts-autosave.json",
+    "path": [
+     "cleared"
+    ],
+    "value": [
+     {
+      "unit": "u-3",
+      "at": "2026-07-17T20:00:00Z",
+      "why": 1
+     }
+    ]
+   }
+  ],
+  "arguments": [
+   "review-status",
+   "-"
+  ],
+  "input": "{\"format\": \"ams-review-status-request/1\", \"repo_root\": \"@AT@\", \"review_dir\": \"@AT@/engine/out/review\", \"build_out\": \"@AT@/engine/out/build\", \"autosave\": \"@AT@/verdicts-autosave.json\", \"cycle_summary\": \"@AT@/engine/out/cycle_summary.json\", \"pointer\": \"@AT@/engine/review-snapshot.json\", \"snapshot_home\": \"@AT@/home\", \"human_ids\": null, \"components\": {\"snapshot\": \"s\", \"tables\": \"t\", \"font_inputs\": \"f\", \"review_code\": \"r\", \"static\": \"x\", \"accept_sweep\": \"a\"}, \"git\": {\"commit\": null, \"digest\": null}}",
+  "expect": {
+   "status": 0,
+   "answer": {
+    "status/ready": false,
+    "status/checks/verdict_store/level": "fail"
+   },
+   "printed": [
+    "its `cleared` holds an entry that is not an object of a string `unit` and a string `at`."
+   ]
+  }
+ },
+ {
+  "name": "a store with a key twice beside a refused record",
+  "files": {
+   "verdicts-autosave.json": "{\"format\": \"ams-review-verdicts/1\", \"manifest_generated_at\": \"2026-07-17T20:24:44Z\", \"exported_at\": \"x\", \"verdicts\": [\n{\"unit\": \"u-1\", \"verdict\": \"approve\", \"note\": \"x\", \"note\": \"\", \"at\": \"2026-07-17T21:00:00Z\"},\n{\"unit\": \"u-2\", \"verdict\": \"approve\", \"at\": 5}\n]}\n"
+  },
+  "arguments": [
+   "review-status",
+   "-"
+  ],
+  "input": "{\"format\": \"ams-review-status-request/1\", \"repo_root\": \"@AT@\", \"review_dir\": \"@AT@/engine/out/review\", \"build_out\": \"@AT@/engine/out/build\", \"autosave\": \"@AT@/verdicts-autosave.json\", \"cycle_summary\": \"@AT@/engine/out/cycle_summary.json\", \"pointer\": \"@AT@/engine/review-snapshot.json\", \"snapshot_home\": \"@AT@/home\", \"human_ids\": null, \"components\": {\"snapshot\": \"s\", \"tables\": \"t\", \"font_inputs\": \"f\", \"review_code\": \"r\", \"static\": \"x\", \"accept_sweep\": \"a\"}, \"git\": {\"commit\": null, \"digest\": null}}",
+  "expect": {
+   "status": 0,
+   "answer": {
+    "status/ready": false,
+    "status/checks/verdict_store/level": "fail"
+   },
+   "printed": [
+    "holds a verdict record on u-2 that is not an object"
+   ]
+  }
+ },
+ {
+  "name": "a store that is not JSON",
+  "files": {
+   "verdicts-autosave.json": "{not json"
+  },
+  "arguments": [
+   "review-status",
+   "-"
+  ],
+  "input": "{\"format\": \"ams-review-status-request/1\", \"repo_root\": \"@AT@\", \"review_dir\": \"@AT@/engine/out/review\", \"build_out\": \"@AT@/engine/out/build\", \"autosave\": \"@AT@/verdicts-autosave.json\", \"cycle_summary\": \"@AT@/engine/out/cycle_summary.json\", \"pointer\": \"@AT@/engine/review-snapshot.json\", \"snapshot_home\": \"@AT@/home\", \"human_ids\": null, \"components\": {\"snapshot\": \"s\", \"tables\": \"t\", \"font_inputs\": \"f\", \"review_code\": \"r\", \"static\": \"x\", \"accept_sweep\": \"a\"}, \"git\": {\"commit\": null, \"digest\": null}}",
+  "expect": {
+   "status": 0,
+   "answer": {
+    "status/ready": false,
+    "status/checks/verdict_store/level": "fail"
+   },
+   "printed": [
+    "does not read as an ams-review-verdicts/1 store: key must be a string at line 1 column 2",
+    "the review server may read it as a verdict store and serve its verdicts, or take it for no store",
+    "If the review app shows verdicts from it, change any verdict there"
+   ]
+  }
+ },
+ {
+  "name": "a store with a lone surrogate",
+  "files": {
+   "verdicts-autosave.json": "{\"format\": \"ams-review-verdicts/1\", \"manifest_generated_at\": \"2026-07-17T20:24:44Z\", \"exported_at\": \"x\", \"verdicts\": [\n{\"unit\": \"u-1\", \"verdict\": \"approve\", \"note\": \"\\ud800\", \"at\": \"2026-07-17T21:00:00Z\"}\n]}\n"
+  },
+  "arguments": [
+   "review-status",
+   "-"
+  ],
+  "input": "{\"format\": \"ams-review-status-request/1\", \"repo_root\": \"@AT@\", \"review_dir\": \"@AT@/engine/out/review\", \"build_out\": \"@AT@/engine/out/build\", \"autosave\": \"@AT@/verdicts-autosave.json\", \"cycle_summary\": \"@AT@/engine/out/cycle_summary.json\", \"pointer\": \"@AT@/engine/review-snapshot.json\", \"snapshot_home\": \"@AT@/home\", \"human_ids\": null, \"components\": {\"snapshot\": \"s\", \"tables\": \"t\", \"font_inputs\": \"f\", \"review_code\": \"r\", \"static\": \"x\", \"accept_sweep\": \"a\"}, \"git\": {\"commit\": null, \"digest\": null}}",
+  "expect": {
+   "status": 0,
+   "answer": {
+    "status/ready": false,
+    "status/checks/verdict_store/level": "fail"
+   },
+   "printed": [
+    "does not read as an ams-review-verdicts/1 store: unexpected end of hex escape at line 2 column 54"
+   ]
+  }
+ },
+ {
+  "name": "skips, a later verdict and a unit the corpus does not have",
+  "set": [
+   {
+    "file": "verdicts-autosave.json",
+    "path": [
+     "verdicts"
+    ],
+    "value": [
+     {
+      "unit": "u-1",
+      "verdict": "reject",
+      "note": "",
+      "at": "2026-07-17T22:00:00Z"
+     },
+     {
+      "unit": "u-1",
+      "verdict": "skip",
+      "note": "",
+      "at": "2026-07-17T21:00:00Z"
+     },
+     {
+      "unit": "u-2",
+      "verdict": "skip",
+      "note": "",
+      "at": "2026-07-17T21:00:00Z"
+     },
+     {
+      "unit": "u-9",
+      "verdict": "approve",
+      "note": "",
+      "at": "2026-07-17T21:00:00Z"
+     }
+    ]
+   }
+  ],
+  "arguments": [
+   "review-status",
+   "-"
+  ],
+  "input": "{\"format\": \"ams-review-status-request/1\", \"repo_root\": \"@AT@\", \"review_dir\": \"@AT@/engine/out/review\", \"build_out\": \"@AT@/engine/out/build\", \"autosave\": \"@AT@/verdicts-autosave.json\", \"cycle_summary\": \"@AT@/engine/out/cycle_summary.json\", \"pointer\": \"@AT@/engine/review-snapshot.json\", \"snapshot_home\": \"@AT@/home\", \"human_ids\": null, \"components\": {\"snapshot\": \"s\", \"tables\": \"t\", \"font_inputs\": \"f\", \"review_code\": \"r\", \"static\": \"x\", \"accept_sweep\": \"a\"}, \"git\": {\"commit\": null, \"digest\": null}}",
+  "expect": {
+   "status": 0,
+   "answer": {
+    "status/ready": true,
+    "status/checks/blanks/count": 2,
+    "status/checks/diff/rejected": 1,
+    "status/checks/diff/unshown": 1,
+    "status/checks/diff/followed": null
+   },
+   "printed": [
+    "holds 2 effective verdicts",
+    "2 blanks remaining."
+   ]
+  }
+ },
+ {
+  "name": "the same over the units of the request",
+  "set": [
+   {
+    "file": "verdicts-autosave.json",
+    "path": [
+     "verdicts"
+    ],
+    "value": [
+     {
+      "unit": "u-1",
+      "verdict": "reject",
+      "note": "",
+      "at": "2026-07-17T22:00:00Z"
+     },
+     {
+      "unit": "u-1",
+      "verdict": "skip",
+      "note": "",
+      "at": "2026-07-17T21:00:00Z"
+     },
+     {
+      "unit": "u-2",
+      "verdict": "skip",
+      "note": "",
+      "at": "2026-07-17T21:00:00Z"
+     },
+     {
+      "unit": "u-9",
+      "verdict": "approve",
+      "note": "",
+      "at": "2026-07-17T21:00:00Z"
+     }
+    ]
+   }
+  ],
+  "arguments": [
+   "review-status",
+   "-"
+  ],
+  "input": "{\"format\": \"ams-review-status-request/1\", \"repo_root\": \"@AT@\", \"review_dir\": \"@AT@/engine/out/review\", \"build_out\": \"@AT@/engine/out/build\", \"autosave\": \"@AT@/verdicts-autosave.json\", \"cycle_summary\": \"@AT@/engine/out/cycle_summary.json\", \"pointer\": \"@AT@/engine/review-snapshot.json\", \"snapshot_home\": \"@AT@/home\", \"human_ids\": [\"u-1\", \"u-2\"], \"components\": {\"snapshot\": \"s\", \"tables\": \"t\", \"font_inputs\": \"f\", \"review_code\": \"r\", \"static\": \"x\", \"accept_sweep\": \"a\"}, \"git\": {\"commit\": null, \"digest\": null}}",
+  "expect": {
+   "status": 0,
+   "answer": {
+    "status/ready": true,
+    "status/checks/blanks/count": 1
+   },
+   "printed": [
+    "1 blanks remaining."
+   ]
+  }
+ },
+ {
+  "name": "a request that is not JSON",
+  "arguments": [
+   "review-status",
+   "-"
+  ],
+  "input": "{not json",
+  "expect": {
+   "status": 1,
+   "refused": "ams-sweep: -: the request is not JSON: key must be a string at line 1 column 2"
+  }
+ },
+ {
+  "name": "a request of another format",
+  "arguments": [
+   "review-status",
+   "-"
+  ],
+  "input": "{\"format\": \"ams-review-status-request/0\", \"repo_root\": \"@AT@\", \"review_dir\": \"@AT@/engine/out/review\", \"build_out\": \"@AT@/engine/out/build\", \"autosave\": \"@AT@/verdicts-autosave.json\", \"cycle_summary\": \"@AT@/engine/out/cycle_summary.json\", \"pointer\": \"@AT@/engine/review-snapshot.json\", \"snapshot_home\": \"@AT@/home\", \"human_ids\": null, \"components\": {\"snapshot\": \"s\", \"tables\": \"t\", \"font_inputs\": \"f\", \"review_code\": \"r\", \"static\": \"x\", \"accept_sweep\": \"a\"}, \"git\": {\"commit\": null, \"digest\": null}}",
+  "expect": {
+   "status": 1,
+   "refused": "ams-sweep: -: the request is not an ams-review-status-request/1 request"
+  }
+ },
+ {
+  "name": "a request with an id that is a number",
+  "arguments": [
+   "review-status",
+   "-"
+  ],
+  "input": "{\"format\": \"ams-review-status-request/1\", \"repo_root\": \"@AT@\", \"review_dir\": \"@AT@/engine/out/review\", \"build_out\": \"@AT@/engine/out/build\", \"autosave\": \"@AT@/verdicts-autosave.json\", \"cycle_summary\": \"@AT@/engine/out/cycle_summary.json\", \"pointer\": \"@AT@/engine/review-snapshot.json\", \"snapshot_home\": \"@AT@/home\", \"human_ids\": [1], \"components\": {\"snapshot\": \"s\", \"tables\": \"t\", \"font_inputs\": \"f\", \"review_code\": \"r\", \"static\": \"x\", \"accept_sweep\": \"a\"}, \"git\": {\"commit\": null, \"digest\": null}}",
+  "expect": {
+   "status": 1,
+   "refused": "ams-sweep: -: `human_ids` holds an id that is not a string"
+  }
+ }
+]
