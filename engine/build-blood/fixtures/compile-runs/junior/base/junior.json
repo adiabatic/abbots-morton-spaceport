@@ -1,0 +1,3 @@
+[{"feature":"ss10","statements":[{"sub":["qsTea.half"],"by":"qsTea"}]},
+{"lookup":"accent_before_rune","statements":[{"chain":"sub","before":["A"],"at":[["acute"]],"after":[["qsPea","qsTea","qsOy"]]},{"chain":"sub","before":[],"at":[["acute"]],"after":[["qsPea","qsTea","qsOy"]],"by":"Aacute"}]},
+{"feature":"calt","statements":[{"use":"accent_before_rune"}]}]

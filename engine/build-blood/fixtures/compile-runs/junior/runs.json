@@ -1,0 +1,956 @@
+[
+ {
+  "name": "the parts of Junior's feature code",
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "reading": "junior-parts",
+   "tables": {
+    "R.otf": {
+     "features": {
+      "GSUB": [
+       "calt",
+       "ss06",
+       "ss10"
+      ]
+     },
+     "lookups_of": {
+      "ss06": [
+       "qsTea>qsTea.ss06"
+      ],
+      "ss10": [
+       "qsTea.half>qsTea qsTea.ss06>qsTea"
+      ]
+     },
+     "shapes": [
+      {
+       "text": "periodcentered qsPea",
+       "gives": [
+        "periodcentered.lowered",
+        "qsPea"
+       ]
+      },
+      {
+       "text": "A periodcentered qsPea",
+       "gives": [
+        "A",
+        "periodcentered",
+        "qsPea"
+       ]
+      },
+      {
+       "text": "periodcentered qsTea",
+       "gives": [
+        "periodcentered",
+        "qsTea"
+       ]
+      }
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "feature code of Junior's own",
+  "arguments": [
+   "compile",
+   "@AT@/features-request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "reading": "junior-features"
+  }
+ },
+ {
+  "name": "no feature code, so only the Latin features",
+  "arguments": [
+   "compile",
+   "@AT@/features-request.json"
+  ],
+  "set": [
+   {
+    "file": "features-request.json",
+    "path": [
+     "layout",
+     "compile",
+     "features"
+    ],
+    "value": null
+   }
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "features": {
+      "GSUB": [],
+      "GPOS": [
+       "kern",
+       "mark"
+      ]
+     }
+    }
+   }
+  }
+ },
+ {
+  "name": "the layout of a compiled Junior, copied",
+  "arguments": [
+   "compile",
+   "@AT@/features-request.json"
+  ],
+  "set": [
+   {
+    "file": "features-request.json",
+    "path": [
+     "layout"
+    ],
+    "value": {
+     "copy": "@AT@/copied.otf"
+    }
+   }
+  ],
+  "made": {
+   "copied.otf": "compile:no feature code, so only the Latin features/R.otf"
+  },
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "reading": "junior"
+  }
+ },
+ {
+  "name": "no shorts",
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "set": [
+   {
+    "file": "request.json",
+    "path": [
+     "layout",
+     "compile",
+     "features",
+     "junior",
+     "shorts"
+    ],
+    "value": []
+   }
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "features": {
+      "GSUB": [
+       "ss06",
+       "ss10"
+      ]
+     },
+     "shapes": [
+      {
+       "text": "periodcentered qsPea",
+       "gives": [
+        "periodcentered",
+        "qsPea"
+       ]
+      }
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "no cosmetic set",
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "set": [
+   {
+    "file": "request.json",
+    "path": [
+     "layout",
+     "compile",
+     "features",
+     "junior",
+     "cosmetic"
+    ],
+    "value": []
+   }
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "features": {
+      "GSUB": [
+       "calt",
+       "ss10"
+      ]
+     }
+    }
+   }
+  }
+ },
+ {
+  "name": "no isolated overlay",
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "set": [
+   {
+    "file": "request.json",
+    "path": [
+     "layout",
+     "compile",
+     "features",
+     "junior",
+     "isolated_sets"
+    ],
+    "value": []
+   }
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "features": {
+      "GSUB": [
+       "calt",
+       "ss06"
+      ]
+     }
+    }
+   }
+  }
+ },
+ {
+  "name": "no letters, so nothing an overlay or the namer dot reaches",
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "set": [
+   {
+    "file": "request.json",
+    "path": [
+     "layout",
+     "compile",
+     "features",
+     "junior",
+     "letters"
+    ],
+    "value": []
+   }
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "features": {
+      "GSUB": [
+       "ss06"
+      ]
+     },
+     "shapes": [
+      {
+       "text": "periodcentered qsPea",
+       "gives": [
+        "periodcentered",
+        "qsPea"
+       ]
+      }
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "a cosmetic set the registry names twice is written twice",
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "set": [
+   {
+    "file": "request.json",
+    "path": [
+     "layout",
+     "compile",
+     "features",
+     "junior",
+     "cosmetic_sets"
+    ],
+    "value": [
+     "ss09",
+     "ss06",
+     "ss09",
+     "ss06"
+    ]
+   },
+   {
+    "file": "request.json",
+    "path": [
+     "layout",
+     "compile",
+     "features",
+     "junior",
+     "labels"
+    ],
+    "value": []
+   }
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "lookups_of": {
+      "ss06": [
+       "qsTea>qsTea.ss06",
+       "qsTea>qsTea.ss06"
+      ],
+      "ss09": []
+     }
+    }
+   }
+  }
+ },
+ {
+  "name": "a cosmetic set given twice is written once",
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "set": [
+   {
+    "file": "request.json",
+    "path": [
+     "layout",
+     "compile",
+     "features",
+     "junior",
+     "cosmetic"
+    ],
+    "value": [
+     [
+      "ss06",
+      [
+       [
+        "qsTea",
+        "qsTea.ss06"
+       ]
+      ]
+     ],
+     [
+      "ss06",
+      [
+       [
+        "qsTea",
+        "qsTea.ss06"
+       ]
+      ]
+     ]
+    ]
+   }
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "lookups_of": {
+      "ss06": [
+       "qsTea>qsTea.ss06"
+      ]
+     }
+    }
+   }
+  }
+ },
+ {
+  "name": "letters in another order",
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "set": [
+   {
+    "file": "request.json",
+    "path": [
+     "layout",
+     "compile",
+     "features",
+     "junior",
+     "letters"
+    ],
+    "value": [
+     [
+      "qsTea.ss06",
+      "qsTea"
+     ],
+     [
+      "qsOy",
+      "qsOy"
+     ],
+     [
+      "qsTea.half",
+      "qsTea"
+     ],
+     [
+      "qsTea",
+      "qsTea"
+     ],
+     [
+      "qsPea",
+      "qsPea"
+     ]
+    ]
+   }
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "lookups_of": {
+      "ss06": [
+       "qsTea>qsTea.ss06"
+      ],
+      "ss10": [
+       "qsTea.half>qsTea qsTea.ss06>qsTea"
+      ]
+     },
+     "shapes": [
+      {
+       "text": "periodcentered qsPea",
+       "gives": [
+        "periodcentered.lowered",
+        "qsPea"
+       ]
+      },
+      {
+       "text": "A periodcentered qsPea",
+       "gives": [
+        "A",
+        "periodcentered",
+        "qsPea"
+       ]
+      },
+      {
+       "text": "periodcentered qsTea",
+       "gives": [
+        "periodcentered",
+        "qsTea"
+       ]
+      }
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "every rune a short, some twice",
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "set": [
+   {
+    "file": "request.json",
+    "path": [
+     "layout",
+     "compile",
+     "features",
+     "junior",
+     "shorts"
+    ],
+    "value": [
+     "qsPea",
+     "qsTea",
+     "qsTea",
+     "qsOy",
+     "qsTea",
+     "qsPea"
+    ]
+   }
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "shapes": [
+      {
+       "text": "periodcentered qsTea",
+       "gives": [
+        "periodcentered.lowered",
+        "qsTea"
+       ]
+      },
+      {
+       "text": "periodcentered qsOy",
+       "gives": [
+        "periodcentered.lowered",
+        "qsOy"
+       ]
+      }
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "a letter of no glyph",
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "set": [
+   {
+    "file": "request.json",
+    "path": [
+     "layout",
+     "compile",
+     "features",
+     "junior",
+     "letters"
+    ],
+    "value": [
+     [
+      "qsPea",
+      "qsPea"
+     ],
+     [
+      "qsTea",
+      "qsTea"
+     ],
+     [
+      "qsTea.half",
+      "qsTea"
+     ],
+     [
+      "qsOy",
+      "qsOy"
+     ],
+     [
+      "qsTea.ss06",
+      "qsTea"
+     ],
+     [
+      "nosuch",
+      "qsPea"
+     ]
+    ]
+   }
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "the feature code does not compile: statement 2 of the feature `ss10`: the font has no glyph `nosuch`"
+  }
+ },
+ {
+  "name": "two isolated overlays, given out of tag order, take lookups in tag order",
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "set": [
+   {
+    "file": "request.json",
+    "path": [
+     "layout",
+     "compile",
+     "features",
+     "junior",
+     "isolated_sets"
+    ],
+    "value": [
+     "ss10",
+     "ss02"
+    ]
+   }
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "features": {
+      "GSUB": [
+       "calt",
+       "ss02",
+       "ss06",
+       "ss10"
+      ]
+     },
+     "lookups_of": {
+      "ss02": [
+       "qsTea.half>qsTea qsTea.ss06>qsTea"
+      ],
+      "ss10": [
+       "qsTea.half>qsTea qsTea.ss06>qsTea"
+      ]
+     },
+     "feature_lookups": {
+      "ss06": [
+       0
+      ],
+      "ss02": [
+       1
+      ],
+      "ss10": [
+       2
+      ],
+      "calt": [
+       3
+      ]
+     }
+    }
+   }
+  }
+ },
+ {
+  "name": "the ASCII and Latin letters and digits are mid-word, and the glyphs beside them are not",
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "replace": [
+   {
+    "file": "letters.yaml",
+    "old": "  space.prop:\n",
+    "new": "  uni0030.prop: {bitmap: ['#']}\n  uni0039.prop: {bitmap: ['#']}\n  uni005A.prop: {bitmap: ['#']}\n  uni0061.prop: {bitmap: ['#']}\n  uni007A.prop: {bitmap: ['#']}\n  uni00C0.prop: {bitmap: ['#']}\n  uni00D6.prop: {bitmap: ['#']}\n  uni00D8.prop: {bitmap: ['#']}\n  uni00F6.prop: {bitmap: ['#']}\n  uni00F8.prop: {bitmap: ['#']}\n  uni024F.prop: {bitmap: ['#']}\n  uni002F.prop: {bitmap: ['#']}\n  uni003A.prop: {bitmap: ['#']}\n  uni0040.prop: {bitmap: ['#']}\n  uni005B.prop: {bitmap: ['#']}\n  uni0060.prop: {bitmap: ['#']}\n  uni007B.prop: {bitmap: ['#']}\n  uni007F.prop: {bitmap: ['#']}\n  uni0080.prop: {bitmap: ['#']}\n  uni00BF.prop: {bitmap: ['#']}\n  uni00D7.prop: {bitmap: ['#']}\n  uni00F7.prop: {bitmap: ['#']}\n  uni0250.prop: {bitmap: ['#']}\n  uni0062.alt.prop: {bitmap: ['#']}\n  space.prop:\n"
+   }
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "shapes": [
+      {
+       "text": "uni0030 periodcentered qsPea",
+       "gives": [
+        "uni0030",
+        "periodcentered",
+        "qsPea"
+       ]
+      },
+      {
+       "text": "uni0039 periodcentered qsPea",
+       "gives": [
+        "uni0039",
+        "periodcentered",
+        "qsPea"
+       ]
+      },
+      {
+       "text": "A periodcentered qsPea",
+       "gives": [
+        "A",
+        "periodcentered",
+        "qsPea"
+       ]
+      },
+      {
+       "text": "uni005A periodcentered qsPea",
+       "gives": [
+        "uni005A",
+        "periodcentered",
+        "qsPea"
+       ]
+      },
+      {
+       "text": "uni0061 periodcentered qsPea",
+       "gives": [
+        "uni0061",
+        "periodcentered",
+        "qsPea"
+       ]
+      },
+      {
+       "text": "uni007A periodcentered qsPea",
+       "gives": [
+        "uni007A",
+        "periodcentered",
+        "qsPea"
+       ]
+      },
+      {
+       "text": "uni00C0 periodcentered qsPea",
+       "gives": [
+        "uni00C0",
+        "periodcentered",
+        "qsPea"
+       ]
+      },
+      {
+       "text": "uni00D6 periodcentered qsPea",
+       "gives": [
+        "uni00D6",
+        "periodcentered",
+        "qsPea"
+       ]
+      },
+      {
+       "text": "uni00D8 periodcentered qsPea",
+       "gives": [
+        "uni00D8",
+        "periodcentered",
+        "qsPea"
+       ]
+      },
+      {
+       "text": "uni00F6 periodcentered qsPea",
+       "gives": [
+        "uni00F6",
+        "periodcentered",
+        "qsPea"
+       ]
+      },
+      {
+       "text": "uni00F8 periodcentered qsPea",
+       "gives": [
+        "uni00F8",
+        "periodcentered",
+        "qsPea"
+       ]
+      },
+      {
+       "text": "uni024F periodcentered qsPea",
+       "gives": [
+        "uni024F",
+        "periodcentered",
+        "qsPea"
+       ]
+      },
+      {
+       "text": "uni002F periodcentered qsPea",
+       "gives": [
+        "uni002F",
+        "periodcentered.lowered",
+        "qsPea"
+       ]
+      },
+      {
+       "text": "uni003A periodcentered qsPea",
+       "gives": [
+        "uni003A",
+        "periodcentered.lowered",
+        "qsPea"
+       ]
+      },
+      {
+       "text": "uni0040 periodcentered qsPea",
+       "gives": [
+        "uni0040",
+        "periodcentered.lowered",
+        "qsPea"
+       ]
+      },
+      {
+       "text": "uni005B periodcentered qsPea",
+       "gives": [
+        "uni005B",
+        "periodcentered.lowered",
+        "qsPea"
+       ]
+      },
+      {
+       "text": "uni0060 periodcentered qsPea",
+       "gives": [
+        "uni0060",
+        "periodcentered.lowered",
+        "qsPea"
+       ]
+      },
+      {
+       "text": "uni007B periodcentered qsPea",
+       "gives": [
+        "uni007B",
+        "periodcentered.lowered",
+        "qsPea"
+       ]
+      },
+      {
+       "text": "uni007F periodcentered qsPea",
+       "gives": [
+        "uni007F",
+        "periodcentered.lowered",
+        "qsPea"
+       ]
+      },
+      {
+       "text": "uni0080 periodcentered qsPea",
+       "gives": [
+        "uni0080",
+        "periodcentered.lowered",
+        "qsPea"
+       ]
+      },
+      {
+       "text": "uni00BF periodcentered qsPea",
+       "gives": [
+        "uni00BF",
+        "periodcentered.lowered",
+        "qsPea"
+       ]
+      },
+      {
+       "text": "uni00D7 periodcentered qsPea",
+       "gives": [
+        "uni00D7",
+        "periodcentered.lowered",
+        "qsPea"
+       ]
+      },
+      {
+       "text": "uni00F7 periodcentered qsPea",
+       "gives": [
+        "uni00F7",
+        "periodcentered.lowered",
+        "qsPea"
+       ]
+      },
+      {
+       "text": "uni0250 periodcentered qsPea",
+       "gives": [
+        "uni0250",
+        "periodcentered.lowered",
+        "qsPea"
+       ]
+      }
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "an accent moved past the letter's right edge",
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "replace": [
+   {
+    "file": "letters.yaml",
+    "old": "  space.prop:\n",
+    "new": "  B.prop: {top_mark_y: 6, bitmap: ['##', '##']}\n  uni02DC.prop: {y_offset: 6, bitmap: &TILDE ['##']}\n  uni0303.prop: {advance_width: 0, is_mark: true, y_offset: 6, bitmap: *TILDE, base_x_adjust: {B: 1}}\n  uni1E02.prop: {base: B, top: uni02DC}\n  space.prop:\n"
+   }
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "Composite glyph 'uni1E02' lays a pixel at column 2, outside its 2-pixel canvas: its top accent 'uni02DC', moved 1 pixel right by the `base_x_adjust` for 'B'"
+  }
+ },
+ {
+  "name": "an accent moved past the letter's left edge",
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "replace": [
+   {
+    "file": "letters.yaml",
+    "old": "  space.prop:\n",
+    "new": "  B.prop: {top_mark_y: 6, bitmap: ['##', '##']}\n  uni02DC.prop: {y_offset: 6, bitmap: &TILDE ['##']}\n  uni0303.prop: {advance_width: 0, is_mark: true, y_offset: 6, bitmap: *TILDE, base_x_adjust: {B: -1}}\n  uni1E02.prop: {base: B, top: uni02DC}\n  space.prop:\n"
+   }
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "Composite glyph 'uni1E02' lays a pixel at column -1, outside its 2-pixel canvas: its top accent 'uni02DC', moved 1 pixel left by the `base_x_adjust` for 'B'"
+  }
+ },
+ {
+  "name": "glyph names give their code points, in either case",
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "replace": [
+   {
+    "file": "letters.yaml",
+    "old": "  space.prop:\n",
+    "new": "  uni0149.prop: {bitmap: ['#']}\n  uni019F.prop: {bitmap: ['#']}\n  uni0190.prop: {bitmap: ['#']}\n  uni024A.prop: {bitmap: ['#']}\n  uni00af.prop: {bitmap: ['#']}\n  uni00ea.prop: {bitmap: ['#']}\n  uni00d9.prop: {bitmap: ['#']}\n  uni1E9E.prop: {bitmap: ['#']}\n  uniAB30.prop: {bitmap: ['#']}\n  space.prop:\n"
+   }
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "cmap": {
+      "U+0149": "uni0149",
+      "U+019F": "uni019F",
+      "U+0190": "uni0190",
+      "U+024A": "uni024A",
+      "U+00AF": "uni00af",
+      "U+00EA": "uni00ea",
+      "U+00D9": "uni00d9",
+      "U+1E9E": "uni1E9E",
+      "U+AB30": "uniAB30"
+     }
+    }
+   }
+  }
+ }
+]

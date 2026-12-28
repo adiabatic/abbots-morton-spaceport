@@ -14,12 +14,12 @@ A case is a folder: `base/` holds the files every run starts from, as real files
 
 - `set` puts `value` at a JSON `path` of keys and list positions, or takes the member out where it has no `value`; `replace` replaces text that occurs exactly once in the file. Both edit the file of `base/`, so a run that `goes_on` in the folder of the run before it lays only the files it edits or writes, and a run that does not starts from all of `base/`.
 - `files` holds text written as it is, over the base's.
-- `made` names a binary input that is made, not kept: `compile:<run>/<file>` is a file that an earlier run of the same case wrote, `edit:<function>:<from>` is what the function `EDITS` registers under that name makes of the input `<from>`, and `<fixture>:<path>` is a file of a session build. `lay` resolves each through its caller.
+- `made` names a binary input that is made or kept elsewhere, not in the case: `compile:<run>/<file>` is a file that an earlier run of the same case wrote, `edit:<function>:<from>` is what the function `EDITS` registers under that name makes of the input `<from>`, `checkout:<path>` is a file of the checkout by its path from the repository's root (`checkout_file`), and `<fixture>:<path>` is a file of a session build. `lay` resolves each through its caller.
 - `@AT@` stands for the run's folder in arguments, input and files.
 - `program` names the program, by default the one of the package whose `fixtures/` holds the case (`ams-build` or `ams-sweep`); `masks` names the keys whose values a run measures or takes from the clock, and `told: false` marks a run whose standard error says what differs from run to run.
 - `expect` states what the run is for. This module does not read it.
 
-`program_runs` gives every case under the folders of `CASES` that exist and every kept case of `KEPT`, the gzipped whole runs that `kept_answers_tests.blood` in each package holds the programs to, as runs of this form. `engine/fixtures/output_runs.py` makes runs of this form from the fixtures of other Blood tests.
+`program_runs` gives every case under the folders of `CASES` that exist and every kept case of `KEPT`, the gzipped whole runs that `kept_answers_tests.blood` in each package holds the programs to, as runs of this form. `engine/fixtures/large_layouts.py` gives the compiles of generated layout tables in this form too. The edits that the compile case folders name are those of `engine/fixtures/compile_edits.py`, which `program_runs` imports. `engine/fixtures/output_runs.py` makes runs of this form from the fixtures of other Blood tests.
 """
 
 from __future__ import annotations
@@ -34,6 +34,7 @@ from pathlib import Path
 from typing import Any
 
 ENGINE = Path(__file__).resolve().parents[1]
+ROOT = ENGINE.parent
 # What stands for the folder of a run.
 AT = "@AT@"
 # The time every laid file carries, which the programs' answers may tell.
@@ -88,6 +89,14 @@ def register_edit(name: str) -> Callable[[Callable[[bytes], bytes]], Callable[[b
         return edit
 
     return registered
+
+
+def checkout_file(path: str) -> bytes:
+    """The bytes of the checkout's file at `path`, from the repository's root, which a `made` of the form `checkout:<path>` names. Raises `CaseError` for a path outside the checkout or one that names no file."""
+    file = (ROOT / path).resolve()
+    if not file.is_relative_to(ROOT) or not file.is_file():
+        raise CaseError(f"checkout:{path} names no file of the checkout")
+    return file.read_bytes()
 
 
 def _case_name(folder: Path) -> str:
@@ -245,6 +254,9 @@ def read_kept(path: Path, program: str) -> list[ProgramRun]:
 def program_runs(scratch: Path) -> list[ProgramRun]:
     """Every run of the case folders under `CASES` and of the kept cases under `KEPT`, case by case in the order of their names. `scratch` is unused: these cases need no build."""
     del scratch
+    # The edits the compile case folders name in `made`, which this registers.
+    from engine.fixtures import compile_edits  # noqa: F401
+
     runs: list[ProgramRun] = []
     for home in CASES:
         for folder in sorted(home.glob("*/runs.json")):

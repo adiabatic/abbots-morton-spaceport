@@ -59,10 +59,11 @@ PACKAGES = (
     *(path.as_posix() for path in blood_build.WORKSPACE_FILES),
     *((blood_build.WORKSPACE / package).as_posix() for package in blood_build.PACKAGES),
 )
-# The modules whose `program_runs(scratch: Path) -> list[ProgramRun]` gives the runs that `--runs` compares (`engine/fixtures/program_runs.py`). `program_runs` gives the kept compile and sweep runs of its `KEPT` and the case folders of its `CASES` that exist; `output_runs` gives the runs of glyph-chain, the emission, kern-inventory, explain, probe, check-pins and the spec loader over the fixtures of their Blood tests. `make_readback_fixtures` gives the read-back of each built read-back case over fonts that this tree's programs build, the same fonts for both sides, and `sweep_cases` is to give the sweep runs over the session builds: one that has no `program_runs`, or does not exist, gives no runs, and a line of the report names it. An output that no run of these makes has no byte check.
+# The modules whose `program_runs(scratch: Path) -> list[ProgramRun]` gives the runs that `--runs` compares (`engine/fixtures/program_runs.py`). `program_runs` gives the kept compile and sweep runs of its `KEPT` and the case folders of its `CASES` that exist; `large_layouts` gives the compiles of layout tables past 64 KB; `output_runs` gives the runs of glyph-chain, the emission, kern-inventory, explain, probe, check-pins and the spec loader over the fixtures of their Blood tests. `make_readback_fixtures` gives the read-back of each built read-back case over fonts that this tree's programs build, the same fonts for both sides, and `sweep_cases` is to give the sweep runs over the session builds: one that has no `program_runs`, or does not exist, gives no runs, and a line of the report names it. An output that no run of these makes has no byte check.
 RUN_SOURCES = (
     "engine.fixtures.program_runs",
     "engine.fixtures.output_runs",
+    "engine.fixtures.large_layouts",
     "engine.fixtures.make_readback_fixtures",
     "engine.fixtures.sweep_cases",
 )
@@ -486,7 +487,7 @@ def _sources_of_runs() -> tuple[list[tuple[str, Callable[[Path], list]]], list[s
 
 
 def _made_by(scratch: Path, earlier: Mapping[str, bytes] | None = None) -> Callable[[str, str], bytes]:
-    """What resolves a `made` string (`engine/fixtures/program_runs.py`): `<fixture>:<path>` as a file of a session build under `scratch`, `edit:<function>:<from>` through the edit registered under that name, and, given `earlier`, the files earlier runs wrote, by `<case>/<run>/<file>`, `compile:<run>/<file>` of the case `case`."""
+    """What resolves a `made` string (`engine/fixtures/program_runs.py`): `<fixture>:<path>` as a file of a session build under `scratch`, `edit:<function>:<from>` through the edit registered under that name, `checkout:<path>` as the checkout's file (`program_runs.checkout_file`), and, given `earlier`, the files earlier runs wrote, by `<case>/<run>/<file>`, `compile:<run>/<file>` of the case `case`."""
     from engine.fixtures import program_runs
 
     def resolve(made: str, case: str) -> bytes:
@@ -496,6 +497,8 @@ def _made_by(scratch: Path, earlier: Mapping[str, bytes] | None = None) -> Calla
             if name not in program_runs.EDITS:
                 raise ValueError(f"no edit is registered as {name}")
             return program_runs.EDITS[name](resolve(source, case))
+        if kind == "checkout":
+            return program_runs.checkout_file(rest)
         if kind == "compile":
             if earlier is None or f"{case}/{rest}" not in earlier:
                 raise ValueError(f"no earlier run of {case} wrote {rest}")

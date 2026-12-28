@@ -1,0 +1,17 @@
+# Latin letters of a font with no Quikscript glyph: a letter with a top anchor and one with a bottom anchor, two dotted letters and their dotless forms, a top and a bottom combining mark, a mark that moves over one base, a letter with an alternate and an unencoded small cap, and kern rules of each kind of side.
+glyphs:
+  space.prop: {advance_width: 4}
+  A.prop: {bitmap: ["###", "# #", "###", "# #"], top_mark_y: 5, top_mark_x: 1}
+  f.prop: {bitmap: [" #", "# ", "##", "# "]}
+  f.alt.prop: {bitmap: ["##", "# ", "# ", "# "]}
+  i.prop: {bitmap: ["#", " ", "#", "#"], top_mark_y: 4, bottom_mark_y: 0}
+  dotlessi.prop: {bitmap: ["#", "#"], top_mark_y: 3}
+  j.prop: {bitmap: [" #", "  ", " #", "##"], kerning: [before-A]}
+  dotlessj.prop: {bitmap: [" #", "##"], top_mark_y: 3}
+  i.sc.prop: {bitmap: ["#", "#"]}
+  uni0301.prop: {bitmap: [" #", "# "], is_mark: true, advance_width: 0, y_offset: 6, base_x_adjust: {A: -1}}
+  uni0323.prop: {bitmap: ["#"], is_mark: true, advance_width: 0, y_offset: -2}
+kerning:
+  f-before-j: {left_family: [f], right: [j], value: -1}
+  before-small-caps: {left: [A], right_group: sc, value: 2}
+  before-A: {right: [A], except_left: [i], value: 1}

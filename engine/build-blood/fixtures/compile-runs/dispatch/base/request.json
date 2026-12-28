@@ -1,0 +1,108 @@
+{
+  "format": "ams-compile-request/1",
+  "variant": "senior",
+  "glyphs": [
+    {
+      "name": "qsPea",
+      "bitmap": [
+        "#  ",
+        "#  ",
+        "#  ",
+        "###",
+        "  #",
+        "  #"
+      ],
+      "y_offset": 0,
+      "advance_width": null
+    },
+    {
+      "name": "qsTea",
+      "bitmap": [
+        "###",
+        " # ",
+        " # ",
+        " # ",
+        " # ",
+        " # "
+      ],
+      "y_offset": 0,
+      "advance_width": null
+    },
+    {
+      "name": "qsTea.half",
+      "bitmap": [
+        "## ",
+        " # ",
+        " # ",
+        " # ",
+        " # ",
+        " # "
+      ],
+      "y_offset": 0,
+      "advance_width": null
+    },
+    {
+      "name": "qsTea_qsOy",
+      "bitmap": [
+        "####",
+        " # #",
+        " # #",
+        " # #",
+        " ###",
+        " #  "
+      ],
+      "y_offset": 0,
+      "advance_width": null
+    },
+    {
+      "name": "qsOy",
+      "bitmap": [
+        "###",
+        "# #",
+        "# #",
+        "###",
+        "  #",
+        "  #",
+        "  #",
+        "  #",
+        "  #"
+      ],
+      "y_offset": -3,
+      "advance_width": null
+    },
+    {
+      "name": "qsPea.wide",
+      "bitmap": [],
+      "y_offset": 0,
+      "advance_width": 4
+    },
+    {
+      "name": "periodcentered",
+      "bitmap": [
+        "#"
+      ],
+      "y_offset": 3,
+      "advance_width": null
+    },
+    {
+      "name": "periodcentered.lowered",
+      "bitmap": [
+        "#"
+      ],
+      "y_offset": 2,
+      "advance_width": null
+    }
+  ],
+  "variation_sequences": [],
+  "glyph_files": null,
+  "glyph_names": "@AT@/names.yaml",
+  "layout": {
+    "compile": {
+      "features": "@AT@/dispatch.json"
+    }
+  },
+  "outputs": {
+    "regular": "@AT@/R.otf",
+    "bold": "@AT@/B.otf"
+  }
+}

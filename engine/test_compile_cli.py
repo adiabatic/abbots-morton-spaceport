@@ -1,26 +1,23 @@
 """Tests of `ams-build compile` through its command line: a request in; exit status, stdout, stderr and files out.
 
-The inputs are runs of `engine/build-blood/fixtures/kept/`, whose fonts `kept_answers_tests.blood` holds to the bytes. What those answers leave out is here: what a run says on stderr, what it leaves at an output it cannot write, and the kern request over fonts that a compile has just written. `engine/test_compile_exec.py` tests the caller's side.
+The inputs are runs of the case folders of `engine/build-blood/fixtures/compile-runs/`, which `engine/test_program_runs_compile.py` holds to what they are for. What those runs leave out is here: what a run says on stderr and in its timings, what it leaves at an output it cannot write, and the kern request over fonts that a compile has just written. `engine/test_compile_exec.py` tests the caller's side.
 """
 
-import gzip
-import hashlib
 import json
 import os
 import shutil
 import subprocess
 from collections.abc import Callable
-from functools import cache
 from pathlib import Path
 from typing import Any
 
 import pytest
 from fontTools.ttLib import TTFont
 
+from engine.fixtures import make_compile_readings
 from engine.pipeline import build_exec, spec_load
 
 ROOT = Path(__file__).resolve().parent.parent
-KEPT = ROOT / "engine" / "build-blood" / "fixtures" / "kept"
 DEPARTURE = ROOT / "reference" / "DepartureMono-Regular.otf"
 TIMEOUT = 120
 
@@ -35,27 +32,15 @@ def _run(*arguments: object) -> subprocess.CompletedProcess:
     return subprocess.run(words, stdin=subprocess.DEVNULL, capture_output=True, timeout=TIMEOUT, check=False)
 
 
-@cache
-def _parsed(packed: bytes) -> dict[str, Any]:
-    return json.loads(gzip.decompress(packed))
-
-
-def _kept(case: str) -> dict[str, Any]:
-    return _parsed((KEPT / f"{case}.json.gz").read_bytes())
-
-
 class Inputs:
-    """The files of a kept run in a folder, its request over them, and what it is kept to write."""
+    """The files of a run of a case folder in a folder, its request over them, and the files it is expected to write."""
 
     def __init__(self, directory: Path, case: str, name: str) -> None:
         self.directory = directory
-        directory.mkdir(parents=True, exist_ok=True)
-        held = _kept(case)
-        (run,) = (run for run in held["runs"] if run["name"] == name)
-        for file, text in (held["files"] | run["files"]).items():
-            (directory / file).write_bytes(text.replace("@AT@", str(directory)).encode("latin-1"))
-        self.request = json.loads((directory / "request.json").read_text())
-        self.wrote = run["wrote"]
+        run = make_compile_readings.lay_run(case, name, directory)
+        self.path = Path(run.arguments[-1].replace("@AT@", str(directory)))
+        self.request = json.loads(self.path.read_text())
+        self.wrote = run.expect["wrote"]
         self.laid = self.files()
 
     def files(self) -> set[str]:
@@ -65,9 +50,8 @@ class Inputs:
         return self.directory / name
 
     def run(self, *flags: str, request: dict[str, Any] | None = None) -> subprocess.CompletedProcess:
-        path = self.at("request.json")
-        path.write_text(json.dumps(self.request if request is None else request))
-        return _run(path, *flags)
+        self.path.write_text(json.dumps(self.request if request is None else request))
+        return _run(self.path, *flags)
 
     def compiled(self, request: dict[str, Any] | None = None) -> dict[str, Any]:
         """The answer of a run that says nothing on stderr."""
@@ -83,7 +67,7 @@ class Inputs:
         done = self.run(request=request)
         assert (done.returncode, done.stdout) == (1, b""), done.stderr
         after = {path: path.read_bytes() for path in self.directory.rglob("*") if path.is_file()}
-        before[self.at("request.json")] = self.at("request.json").read_bytes()
+        before[self.path] = self.path.read_bytes()
         assert after == before
         said = done.stderr.decode()
         assert said.startswith("ams-build: ") and said.endswith("\n") and said.count("\n") == 1, said
@@ -92,17 +76,13 @@ class Inputs:
 
 @pytest.fixture
 def senior(tmp_path) -> Inputs:
-    return Inputs(tmp_path / "senior", "fonts", "gold senior")
+    return Inputs(tmp_path / "senior", "fonts", "Senior")
 
 
 @pytest.fixture
 def full(tmp_path) -> Inputs:
     """A Senior with no layout."""
-    return Inputs(tmp_path / "full", "fonts", "gold full")
-
-
-def _digest(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+    return Inputs(tmp_path / "full", "fonts", "no layout")
 
 
 def _timed(inputs: Inputs) -> list[tuple[str, str]]:
@@ -132,7 +112,7 @@ def test_a_second_run_answers_the_same_and_leaves_the_files_in_place(senior):
 
 
 def test_timings_name_each_stage_and_what_the_dispatch_wrote(tmp_path):
-    dispatch = Inputs(tmp_path / "dispatch", "dispatch", "gold dispatch")
+    dispatch = Inputs(tmp_path / "dispatch", "dispatch", "the settlement lookup of every kind of context")
     pack = "(1 dispatched, 11 nested lookups, 623 bucketed rules, 1901 pieces, 87 format-2 subtables, 32 kept whole)"
     assert _timed(dispatch) == [
         ("compile_read", ""),
@@ -144,10 +124,10 @@ def test_timings_name_each_stage_and_what_the_dispatch_wrote(tmp_path):
         ("compile_write", ""),
         ("compile_total", ""),
     ]
-    whole = Inputs(tmp_path / "full", "fonts", "gold full")
+    whole = Inputs(tmp_path / "full", "fonts", "no layout")
     bare = ["compile_read", "compile_assembly", "compile_write", "compile_total"]
     assert [label for label, _ in _timed(whole)] == bare
-    mono = Inputs(tmp_path / "mono", "mono", "gold mono")
+    mono = Inputs(tmp_path / "mono", "mono", "over the whole of Departure Mono")
     assert [label for label, _ in _timed(mono)] == [
         *bare[:2],
         "compile_departure",
@@ -157,7 +137,7 @@ def test_timings_name_each_stage_and_what_the_dispatch_wrote(tmp_path):
 
 def test_a_refusal_numbers_its_statement_in_the_whole_feature_code(tmp_path):
     """The Latin features' statements come before the Quikscript code's."""
-    junior = Inputs(tmp_path / "junior", "junior", "gold junior-features")
+    junior = Inputs(tmp_path / "junior", "junior", "feature code of Junior's own")
     code = [
         {"class": "@pair", "glyphs": ["qsPea", "qsTea"]},
         {"class": "@pair", "glyphs": ["qsTea", "qsOy"]},
@@ -171,15 +151,15 @@ def test_a_refusal_numbers_its_statement_in_the_whole_feature_code(tmp_path):
 
 def test_the_stylistic_sets_show_their_labels(tmp_path):
     """Each label a feature refers to has a name for Windows, and no font has one for the Macintosh. Mono's labels are Departure Mono's, and Junior's are its request's."""
-    mono = Inputs(tmp_path / "mono", "mono", "gold mono, over the whole of Departure Mono")
+    mono = Inputs(tmp_path / "mono", "mono", "over the whole of Departure Mono")
     assert mono.at("departure.otf").read_bytes() == DEPARTURE.read_bytes()
     mono.compiled()
     expected = [(mono, [("ss01", "Classic ampersand"), ("ss02", "Centered asterisk")])]
     for case, name, labels in (
-        ("fonts", "gold senior", []),
-        ("fonts", "gold senior-kern", []),
-        ("junior", "gold junior-features", []),
-        ("junior", "gold junior-parts", [("ss06", "Another tea"), ("ss10", "No joins")]),
+        ("fonts", "Senior", []),
+        ("fonts", "Senior with other rune kerning", []),
+        ("junior", "feature code of Junior's own", []),
+        ("junior", "the parts of Junior's feature code", [("ss06", "Another tea"), ("ss10", "No joins")]),
     ):
         inputs = Inputs(tmp_path / name.replace(" ", "-"), case, name)
         inputs.compiled()
@@ -204,7 +184,7 @@ def test_a_font_and_the_build_s_keys_tell_an_aliased_bitmap_from_one_written_out
     tmp_path,
 ):
     """An accented letter takes its accent's place from the combining mark that shares the accent's bitmap through an alias. So the fonts differ where the shared bitmaps that the keys read differ, though the records say the same. Of two documents with the same records the later one's stand."""
-    junior = Inputs(tmp_path / "junior", "junior", "gold junior")
+    junior = Inputs(tmp_path / "junior", "junior", "the layout of a compiled Junior, copied")
     letters = junior.at("letters.yaml")
     aliased = letters.read_text()
     written_out = aliased.replace("bitmap: *ACUTE\n", 'bitmap:\n      - " #"\n      - "# "\n')
@@ -278,7 +258,7 @@ def test_a_sequence_of_no_glyph_and_a_layout_of_no_font_are_refused_by_name(full
 
 
 def test_a_glyph_at_a_code_point_departure_mono_draws_is_refused_in_mono(tmp_path):
-    mono = Inputs(tmp_path / "mono", "mono", "gold mono, over the whole of Departure Mono")
+    mono = Inputs(tmp_path / "mono", "mono", "over the whole of Departure Mono")
     more = mono.at("more.yaml")
     mono.request["glyph_files"].append(str(more))
     more.write_text("glyphs:\n  uni0042: {bitmap: ['#']}\n")
@@ -291,7 +271,7 @@ def test_a_glyph_at_a_code_point_departure_mono_draws_is_refused_in_mono(tmp_pat
 
 def test_feature_code_no_layout_is_made_from_is_refused(tmp_path, senior):
     """The refusal names the cause, by the statement it stands at where it has one, or by the place in the file of a statement that does not read."""
-    dispatch = Inputs(tmp_path / "dispatch", "dispatch", "gold dispatch")
+    dispatch = Inputs(tmp_path / "dispatch", "dispatch", "the settlement lookup of every kind of context")
     features = dispatch.at("dispatch.json")
     features.write_text(json.dumps([{"feature": "ss01", "statements": [{"sub": ["qsPea"], "by": "qsGone"}]}]))
     assert dispatch.refused() == (
@@ -353,12 +333,10 @@ class Recompile:
         self.directory.mkdir()
         self.cases = {
             name: Inputs(directory / name.replace(" ", "-"), "fonts", name)
-            for name in ("gold senior", "gold senior-kern", "gold full")
+            for name in ("Senior", "Senior with other rune kerning", "no layout")
         }
         for case in self.cases.values():
             case.compiled()
-            for style in ("R.otf", "B.otf"):
-                assert _digest(case.at(style)) == case.wrote[style]["sha256"]
 
     def font(self, case: str, style: str) -> Path:
         return self.cases[case].at(f"{style}.otf")
@@ -416,9 +394,9 @@ def recompile(tmp_path) -> Recompile:
 @pytest.mark.parametrize(
     ("before", "after"),
     [
-        ("gold senior", "gold senior-kern"),
-        ("gold senior-kern", "gold senior"),
-        ("gold senior", "gold senior"),
+        ("Senior", "Senior with other rune kerning"),
+        ("Senior with other rune kerning", "Senior"),
+        ("Senior", "Senior"),
     ],
 )
 def test_a_kern_request_writes_the_fonts_a_whole_compile_writes(recompile, before, after):
@@ -459,7 +437,7 @@ def test_resolved_kern_records_write_the_font_their_statements_do(recompile):
         },
         "anchors": {},
     }
-    source = recompile.font("gold senior", "R")
+    source = recompile.font("Senior", "R")
     fonts = []
     for name, kern in (("resolved", records), ("statements", str(text))):
         output = recompile.at(f"{name}.otf")
@@ -476,7 +454,7 @@ def test_a_kern_request_says_its_refusals_and_its_stages(recompile):
         {"feature": "kern", "statements": [{"pos": ["qsPea", "@R"], "value": [0, 0, -50, 0]}]},
     ]
     text.write_text(json.dumps(code))
-    regular = (recompile.font("gold senior", "R"), recompile.at("R.otf"))
+    regular = (recompile.font("Senior", "R"), recompile.at("R.otf"))
     assert recompile.refused(regular, None, str(text)) == (
         "the feature code does not compile: statement 2: the class `@R` is defined a second time"
     )
@@ -497,8 +475,8 @@ def test_a_kern_request_says_its_refusals_and_its_stages(recompile):
 
 
 def test_a_font_with_no_kern_to_replace_is_refused(recompile):
-    regular = (recompile.font("gold full", "R"), recompile.at("never.otf"))
-    assert recompile.refused(regular, None, recompile.kern("gold senior")) == (
+    regular = (recompile.font("no layout", "R"), recompile.at("never.otf"))
+    assert recompile.refused(regular, None, recompile.kern("Senior")) == (
         "the source font has no GPOS, whose rune kern lookups a kern recompile replaces"
     )
     assert recompile.files() == set()
@@ -507,14 +485,14 @@ def test_a_font_with_no_kern_to_replace_is_refused(recompile):
 def _in_place(recompile: Recompile) -> tuple[Path, bytes]:
     """Regular, in the folder where a request rewrites it, and its bytes."""
     regular = recompile.at("Regular.otf")
-    shutil.copyfile(recompile.font("gold senior", "R"), regular)
+    shutil.copyfile(recompile.font("Senior", "R"), regular)
     return regular, regular.read_bytes()
 
 
 def test_a_kern_request_whose_last_write_fails_replaces_nothing(recompile):
     """Bold's directory is missing, and then cannot be written to, which shows only once Regular's temporary file is made."""
     regular, before = _in_place(recompile)
-    source, kern = recompile.font("gold senior", "B"), recompile.kern("gold senior-kern")
+    source, kern = recompile.font("Senior", "B"), recompile.kern("Senior with other rune kerning")
     directory = recompile.at("closed")
     bold = directory / "B.otf"
     recompile.refused((regular, regular), (source, bold), kern)
@@ -530,8 +508,8 @@ def test_a_kern_request_whose_outputs_are_no_two_files_replaces_nothing(recompil
     """Bold's output is a directory, then Regular's file by another name, and then a name that differs in case alone, which a case-insensitive volume holds as one file."""
     regular, before = _in_place(recompile)
     source, kern = (
-        recompile.font("gold senior", "B"),
-        recompile.kern("gold senior-kern"),
+        recompile.font("Senior", "B"),
+        recompile.kern("Senior with other rune kerning"),
     )
 
     def refused(output: Path, bold: Path) -> str:
