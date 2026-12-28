@@ -25,6 +25,16 @@ on:
       - 'engine/tools/blood_harfbuzz.py'
       - 'engine/tools/build_record.py'
       - 'engine/tools/harfbuzz_source.py'
+      - 'engine/fixtures/**'
+      - 'engine/test_program_runs_*.py'
+      - 'engine/test_compile_readings.py'
+      - 'engine/conftest.py'
+      - 'conftest.py'
+      - 'engine/pipeline/build_exec.py'
+      - 'engine/pipeline/kernel_exec.py'
+      - 'engine/pipeline/spec_exec.py'
+      - 'engine/pipeline/table_build_exec.py'
+      - 'engine/tools/sweep_binary.py'
       - 'uv.lock'
       - '.github/workflows/blood.yml'
   pull_request:
@@ -48,6 +58,16 @@ on:
       - 'engine/tools/blood_harfbuzz.py'
       - 'engine/tools/build_record.py'
       - 'engine/tools/harfbuzz_source.py'
+      - 'engine/fixtures/**'
+      - 'engine/test_program_runs_*.py'
+      - 'engine/test_compile_readings.py'
+      - 'engine/conftest.py'
+      - 'conftest.py'
+      - 'engine/pipeline/build_exec.py'
+      - 'engine/pipeline/kernel_exec.py'
+      - 'engine/pipeline/spec_exec.py'
+      - 'engine/pipeline/table_build_exec.py'
+      - 'engine/tools/sweep_binary.py'
       - 'uv.lock'
       - '.github/workflows/blood.yml'
 
@@ -59,7 +79,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # The gate of the four Blood packages (`make blood-check`), on each platform the fleet builds on. The tests read the schemas, the glyph-name map, the letter table of doc/glyph-names.md, Departure Mono and a few of the review app's fixtures beside the packages, and two of the programs compile the HarfBuzz source that uv.lock pins, so a change to any of those runs it too.
+  # The gate of the four Blood packages (`make blood-check`), on each platform the fleet builds on. The tests read the schemas, the glyph-name map, the letter table of doc/glyph-names.md, Departure Mono and a few of the review app's fixtures beside the packages, and two of the programs compile the HarfBuzz source that uv.lock pins, so a change to any of those runs it too. Its last step runs the pytest modules that start the release programs over readable cases (`PYTEST_MODULES` in engine/tools/blood_check.py), so a change to those modules, to the fixtures and writers under engine/fixtures/, to the two conftest files or to the modules that build and start the programs runs it as well; engine/tools/owed_gates.py says why those modules are named one by one.
   gate:
     strategy:
       fail-fast: false

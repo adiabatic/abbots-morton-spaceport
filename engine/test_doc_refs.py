@@ -324,11 +324,12 @@ def test_a_held_path_is_left_alone_in_its_own_file_only(tmp_path, monkeypatch):
 
 
 def test_every_held_reference_is_still_in_its_file():
-    """Each reference `HELD_REFERENCES` holds is still written in its file, so an entry goes once its file is edited to drop the reference."""
+    """Each reference `HELD_REFERENCES` holds is still written in its file, in backticks or, as a string of code or of a workflow, in quotes, so an entry goes once its file is edited to drop the reference."""
     root = Path(__file__).resolve().parents[1]
     for (path, reference), reason in doc_refs.HELD_REFERENCES.items():
         assert reason
-        assert f"`{reference}`" in (root / path).read_text(), (path, reference)
+        text = (root / path).read_text()
+        assert any(f"{mark}{reference}{mark}" in text for mark in "`'\""), (path, reference)
 
 
 def test_a_docstring_reference_is_checked_like_a_doc(tmp_path):

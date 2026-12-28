@@ -55,6 +55,18 @@ def test_the_owed_gates_follow_the_changed_paths():
         "reference/DepartureMono-Regular.otf",
     ):
         assert owed_gates.owed([path]) == [("make blood-check", [path])]
+    # The gate's pytest step: its modules, the fixtures they read, the conftest files and the modules that build and start the programs, but not the rest of engine/pipeline/ or another test module.
+    started = [
+        "engine/fixtures/compile/full.json",
+        "engine/test_program_runs_compile.py",
+        "engine/test_compile_readings.py",
+        "conftest.py",
+        "engine/pipeline/build_exec.py",
+        "engine/tools/sweep_binary.py",
+    ]
+    assert owed_gates.owed([*started, "engine/pipeline/run_build.py", "engine/test_compile_cli.py"]) == [
+        ("make blood-check", started)
+    ]
     for source in ("accept_apply", "accept_sweep", "changed_windows", "window_diff"):
         path = f"engine/sweep-blood/{source}.blood"
         assert owed_gates.owed([path, "engine/sweep-blood/land.blood"]) == [
