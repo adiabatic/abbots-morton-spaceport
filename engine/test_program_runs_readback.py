@@ -1,6 +1,6 @@
-"""The read-back cases of whole fonts, read back by the build binary (`ams-build readback`): each of `make_readback_fixtures.BUILT_CASES` over the fonts its writer builds when the tests run, held to its entry in `engine/build-blood/fixtures/whole-read-backs/cases.json` and, where it has one, to its golden there.
+"""The read-back cases of whole fonts, read back by the build binary (`ams-build readback`): each of `make_readback_fixtures.BUILT_CASES` over the fonts its writer builds when the tests run, held to its entry in `engine/build-blood/fixtures/whole-read-backs/cases.json`.
 
-`read_back_full`, `read_back_undispatched` and `read_back_cosmetic` build the three bases and every file their cases read (`make_readback_fixtures.build`) once a run, a fixture each so that workers build them at once. The facts' font half of every font they build is what `Shaper` reads of it (`engine/test_shaper.py`'s `font_half_refusals`), and no font of theirs is refused there. A case is refused as its entry's `refused` says, with that phrase, or else its report holds what its entry's `expect` says (`unmet`) and, for a case of `golden/`, is its golden, the summary with the case's folder written as `LAID` and the coverage check's message. With `--leave-goldens`, which `uv run python -m engine.tools.goldens whole-read-backs` passes, the test leaves the summary and the message of each case of `golden/` as its goldens (`engine/tools/goldens.py`) instead of holding them to the ones there.
+`read_back_full`, `read_back_undispatched` and `read_back_cosmetic` build the three bases and every file their cases read (`make_readback_fixtures.build`) once a run, a fixture each so that workers build them at once. The facts' font half of every font they build is what `Shaper` reads of it (`engine/test_shaper.py`'s `font_half_refusals`), and no font of theirs is refused there. A case is refused as its entry's `refused` says, with that phrase, or else its report and the coverage check's message hold what its entry's `expect` says (`unmet`), which is written by hand from what the case is for. The counts that follow from a font, which fontTools reads (`_font_counts`), are held so for each base and for each case of foreign Latin features, and a base's counts of its plan's items too.
 """
 
 from __future__ import annotations
@@ -11,18 +11,13 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from fontTools.ttLib import TTFont
 
 from engine.fixtures import make_readback_fixtures
 from engine.pipeline import readback_exec
 from engine.test_shaper import font_half_refusals, one_facts  # noqa: F401 (`one_facts` is a fixture)
-from engine.tools import goldens
 
 CASES = make_readback_fixtures.CASES
-GOLDEN = make_readback_fixtures.FIXTURES / "golden"
-# The goldens' folder by its path from engine/, as `goldens.leave` names a golden.
-GOLDEN_PLACE = "build-blood/fixtures/whole-read-backs/golden"
-# Where the goldens' reports name a case's files: the folder the build package's tests lay a case in.
-LAID = "target/test-scratch/readback"
 # How many divergence lines a report lists, before a line that counts the rest.
 LISTED = 50
 
@@ -50,8 +45,8 @@ def _entries() -> dict[str, dict[str, Any]]:
     return {entry["name"]: entry for entry in json.loads(CASES.read_text())}
 
 
-def unmet(expect: dict[str, Any] | None, report: dict[str, Any]) -> list[str]:
-    """What `expect`, a case's `expect`, says of `report` and the report does not hold, as `make_readback_fixtures`' module docstring states its members. A case with no `expect`, or with an `expect` that has no `pass`, that has neither `divergences` nor `count`, or that holds a member of a kind not known here, is at fault too, and so is a report whose listed divergences do not agree with its count."""
+def unmet(expect: dict[str, Any] | None, report: dict[str, Any], coverage: str | None = None) -> list[str]:
+    """What `expect`, a case's `expect`, says of `report` and of `coverage`, the coverage check's message or None, and they do not hold, as `make_readback_fixtures`' module docstring states its members. A case with no `expect`, or with an `expect` that has no `pass`, that has neither `divergences` nor `count`, or that holds a member of a kind not known here, is at fault too, and so is a report whose listed divergences do not agree with its count."""
     listed = report["divergences"]
     count = report["divergence_count"]
     faults = []
@@ -74,10 +69,16 @@ def unmet(expect: dict[str, Any] | None, report: dict[str, Any]) -> list[str]:
                 faults.append(f"it counts {count} divergences, not {json.dumps(want)}")
         elif key == "checked" and isinstance(want, dict):
             for name, value in want.items():
-                if report["checked"].get(name) != value:
-                    faults.append(
-                        f"checked.{name} is {json.dumps(report['checked'].get(name))}, not {json.dumps(value)}"
-                    )
+                held = _member(report["checked"], name)
+                if held != value:
+                    faults.append(f"checked.{name} is {json.dumps(held)}, not {json.dumps(value)}")
+        elif key == "coverage" and (want is None or isinstance(want, list)):
+            if want is None and coverage is not None:
+                faults.append(f"the coverage check says {json.dumps(coverage)}, not nothing")
+            elif want is not None and (coverage is None or not _holds_in_order(coverage, want)):
+                faults.append(
+                    f"the coverage check says {json.dumps(coverage)}, which does not hold {json.dumps(want)}"
+                )
         elif key == "lines" and isinstance(want, list):
             for needle in want:
                 parts = [needle] if isinstance(needle, str) else needle
@@ -95,6 +96,14 @@ def unmet(expect: dict[str, Any] | None, report: dict[str, Any]) -> list[str]:
     return faults
 
 
+def _member(checked: dict[str, Any], name: str) -> Any:
+    """The value of `checked` at `name`, whose dots name the members of members, or None where one of them is missing."""
+    value: Any = checked
+    for part in name.split("."):
+        value = value.get(part) if isinstance(value, dict) else None
+    return value
+
+
 def _holds_in_order(line: str, parts: list[str]) -> bool:
     """Whether `line` holds every one of `parts`, each after the one before it."""
     at = 0
@@ -107,8 +116,7 @@ def _holds_in_order(line: str, parts: list[str]) -> bool:
 
 
 @pytest.mark.parametrize("case", make_readback_fixtures.BUILT_CASES, ids=lambda case: case.name)
-def test_a_built_case_reads_back_as_its_case_says(case, request, tmp_path, pytestconfig):
-    leaving = pytestconfig.getoption("--leave-goldens")
+def test_a_built_case_reads_back_as_its_case_says(case, request, tmp_path):
     built = request.getfixturevalue(f"read_back_{case.base}")
     entry = _entries()[case.name]
     asked = make_readback_fixtures.request(case, built, tmp_path)
@@ -123,19 +131,104 @@ def test_a_built_case_reads_back_as_its_case_says(case, request, tmp_path, pytes
     assert (
         entry["refused"] is None
     ), f"it is reported, and `refused` in {CASES.name} says it is refused with {entry['refused']!r}"
-    faults = unmet(entry.get("expect"), answer.report)
+    faults = unmet(entry.get("expect"), answer.report, answer.coverage)
     assert not faults, "what `expect` says does not hold:\n" + "\n".join(faults)
+    assert ("coverage" in entry["expect"]) == (
+        case.coverage is not None
+    ), "`expect` states the coverage check's message exactly where the case asks for the check"
     if case.coverage is None:
         assert answer.coverage is None
-    if not (GOLDEN / f"{case.name}.json").exists():
-        return
-    summary = answer.summary.replace(str(tmp_path), f"{LAID}/{case.name}")
-    files = {f"{case.name}.json": summary}
-    if case.coverage is not None:
-        files[f"{case.name}.coverage"] = json.dumps(answer.coverage, ensure_ascii=False) + "\n"
-    for name, text in files.items():
-        if not goldens.leave(leaving, f"{GOLDEN_PLACE}/{name}", text):
-            assert text == (GOLDEN / name).read_text(), name
+    assert answer.report["font"] == asked["font"]
+
+
+def _gsub_positions(font: TTFont) -> int:
+    """The substitutions the font's GSUB holds, counted through fontTools: each glyph a single or multiple substitution covers, each ligature, and each lookup record of a contextual or chained-context rule."""
+    total = 0
+    for lookup in font["GSUB"].table.LookupList.Lookup:
+        for subtable in lookup.SubTable:
+            if lookup.LookupType == 7:
+                subtable = subtable.ExtSubTable
+            kind = type(subtable).__name__
+            if kind in ("SingleSubst", "MultipleSubst"):
+                total += len(subtable.mapping)
+            elif kind == "LigatureSubst":
+                total += sum(len(ligatures) for ligatures in subtable.ligatures.values())
+            elif kind in ("ContextSubst", "ChainContextSubst") and subtable.Format == 3:
+                total += len(subtable.SubstLookupRecord)
+            elif kind in ("ContextSubst", "ChainContextSubst"):
+                chain = "Chain" if kind == "ChainContextSubst" else ""
+                sets, rule = (
+                    ("SubClassSet", "SubClassRule") if subtable.Format == 2 else ("SubRuleSet", "SubRule")
+                )
+                rules = [
+                    one
+                    for held in getattr(subtable, chain + sets)
+                    if held
+                    for one in getattr(held, chain + rule)
+                ]
+                total += sum(len(one.SubstLookupRecord) for one in rules)
+            else:
+                raise AssertionError(f"the font's GSUB holds a {kind}, which this count does not read")
+    return total
+
+
+def _font_counts(font: TTFont) -> dict[str, int]:
+    """The counts of a report's `checked` that follow from the font alone, read through fontTools: its features and lookups, and every substitution its GSUB holds (`_gsub_positions`)."""
+    gsub, gpos = font["GSUB"].table, font["GPOS"].table
+    return {
+        "gsub_features": len(gsub.FeatureList.FeatureRecord),
+        "gpos_features": len(gpos.FeatureList.FeatureRecord),
+        "gsub_lookups_flag_checked": len(gsub.LookupList.Lookup),
+        "gsub_budget.lookups": len(gsub.LookupList.Lookup),
+        "gpos_lookups_flag_checked": len(gpos.LookupList.Lookup),
+        "boundary_glyphs.substituted_positions": _gsub_positions(font),
+    }
+
+
+@pytest.mark.parametrize("base", list(make_readback_fixtures.BASES))
+def test_a_base_reads_back_counting_what_its_font_and_its_plan_hold(base, request, tmp_path):
+    """Each base reads back counting every feature and lookup of its font as fontTools reads it, every substitution there in the check of the boundary glyphs, and every item of its plan that a stage's check holds the font to: each letter the ss10 input substitution replaces and each copy it makes, which no GPOS lookup anchors, each marker substitution, each plain and guarded formation, each glyph of the ZWNJ lock and each settlement rule. So a count of the report is held to a reading that shares no code with read-back."""
+    built = request.getfixturevalue(f"read_back_{base}")
+    case = next(case for case in make_readback_fixtures.BUILT_CASES if case.name == base)
+    report = readback_exec.run(make_readback_fixtures.request(case, built, tmp_path)).report
+    font = TTFont(str(built / f"{case.font}.otf"))
+    plan = json.loads((built / f"{case.plan}.json").read_text())["gsub"]
+    copies = len(set(plan["ss10_input"].values()))
+    guarded = "qs_formation_guarded" in plan["calt_stages"]
+    want = {
+        **_font_counts(font),
+        "ss10_substitutions": len(plan["ss10_input"]),
+        "isolation.cmap_letters": len(plan["ss10_input"]),
+        "isolation.copies": copies,
+        "anchorless_copies": copies,
+        "marker_substitutions": sum(len(line) for line in plan["marker_lines"].values()),
+        "plain_ligatures": len(plan["formation_plain"]),
+        "guarded_rows": len(plan["formation_guarded_rows"]) if guarded else None,
+        "zwnj_lock_members": len(plan["locked_glyphs"]),
+        "settle_rules": plan["rule_count"],
+    }
+    assert report["pass"] is True
+    assert {name: _member(report["checked"], name) for name in want} == want
+
+
+# The cases of `full` compiled again with foreign Latin features that read back to a report, and the case made from one of them.
+FOREIGN_CASES = [
+    *(
+        name
+        for name, _extra, _description, refused in make_readback_fixtures.FOREIGN_FEATURES
+        if refused is None
+    ),
+    make_readback_fixtures.CONTEXTUAL_CASE,
+]
+
+
+@pytest.mark.parametrize("name", FOREIGN_CASES)
+def test_a_foreign_case_reads_back_counting_what_its_font_holds(name, read_back_full, tmp_path):
+    """Each case of foreign Latin features reads back counting every feature and lookup of its font as fontTools reads it and every substitution there in the check of the boundary glyphs, a multiple substitution's among them, as a base does (`_font_counts`)."""
+    case = next(case for case in make_readback_fixtures.BUILT_CASES if case.name == name)
+    report = readback_exec.run(make_readback_fixtures.request(case, read_back_full, tmp_path)).report
+    want = _font_counts(TTFont(str(read_back_full / f"{case.font}.otf")))
+    assert {name: _member(report["checked"], name) for name in want} == want
 
 
 def test_the_entries_are_the_built_cases_in_their_order():
@@ -144,16 +237,6 @@ def test_the_entries_are_the_built_cases_in_their_order():
     assert [(entry["name"], entry["refused"]) for entry in entries] == [
         (case.name, case.refused) for case in make_readback_fixtures.BUILT_CASES
     ]
-
-
-def test_the_goldens_of_whole_read_backs_are_of_cases_that_are_not_refused():
-    """`golden/` holds `<case>.json` only for cases that are not refused, and beside it `<case>.coverage` exactly for each of those that asks for the coverage check."""
-    covered = {case.name for case in make_readback_fixtures.BUILT_CASES if case.coverage is not None}
-    reported = {case.name for case in make_readback_fixtures.BUILT_CASES if case.refused is None}
-    held = {path.stem for path in GOLDEN.glob("*.json")}
-    assert held <= reported
-    wanted = {f"{name}.json" for name in held} | {f"{name}.coverage" for name in held & covered}
-    assert {path.name for path in GOLDEN.iterdir()} == wanted
 
 
 def _word(font: bytes, at: int) -> int:

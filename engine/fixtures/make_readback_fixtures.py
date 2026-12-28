@@ -1,12 +1,12 @@
 """The read-back cases of whole fonts, in `engine/build-blood/fixtures/whole-read-backs/`, whose fonts and plans `build` makes when the tests run. `engine/test_program_runs_readback.py` reads them back.
 
-`cases.json` there lists every case (`BUILT_CASES`), its entry its name, refusal, description and `expect`. `build` makes a case's files into a folder for its base, through the emit and compile path `engine/test_mini_fonts.py` takes (`compiled`: the build binary's emission and its compile), over the pipeline's mini fixture under `default` and `ss03`. The bases are three. `full` is the mini fixture with two kern records and a variation sequence, compiled as `run_build` compiles the shipped font (with the glyph files, `compile_exec.font_data`: the Latin features, the namer dot's mid-word glyphs, the variation glyphs) with Bold beside it, whose settlement lookup is dispatched and which carries the foreign lookups. `undispatched` is the mini fixture narrowed to `UNDISPATCHED_ALPHABET`, whose settlement lookup holds its rules itself. `cosmetic` is the mini fixture with a cosmetic set (`engine/test_cosmetic.py`'s `_redrawn_spec`).
+`cases.json` there lists every case (`BUILT_CASES`), its entry its name, refusal, description and `expect`. `build` makes a case's files into a folder for its base, through the emit and compile path `engine/test_mini_fonts.py` takes (`compiled`: the build binary's emission and its compile), over the pipeline's mini fixture under `default` and `ss03`. The bases are three. `full` is the mini fixture with two kern records and a variation sequence, compiled as `run_build` compiles the shipped font (with the glyph files, `compile_exec.font_data`: the Latin features, the namer dot's mid-word glyphs, the variation glyphs) with Bold beside it, from the copies of glyph_data/'s glyph files and of postscript_glyph_names.yaml under `full/` there (`GLYPH_ROOT`), which every base takes its glyph-name map from too, whose settlement lookup is dispatched and which carries the foreign lookups. `undispatched` is the mini fixture narrowed to `UNDISPATCHED_ALPHABET`, whose settlement lookup holds its rules itself. `cosmetic` is the mini fixture with a cosmetic set (`engine/test_cosmetic.py`'s `_redrawn_spec`).
 
-The other cases are corruptions of them, each a named edit: of a font (`FONT_CORRUPTIONS`), among them the settlement dispatch's outer and nested lookups rewritten one format-3 subtable a rule and then broken (`_rewrite_outer`, `_rewrite_nested`, `_rewrite_whole`); of a Bold (`BOLD_CORRUPTIONS`); or of a plan (`PLAN_CORRUPTIONS`); with the coverage check's sidecars; corruptions read back against the build's intent for them, which the binary's own read-back computes (`_intent`) and `build` writes as JSON, of the font's glyphs, advances, cmap and GDEF (`INTENT_CORRUPTIONS`, and `BYTE_CORRUPTIONS` for an edit fontTools would undo as it saves); and `full` compiled again with Latin features of lookup types glyph_data/'s Latin features do not use, or that pad its GSUB to either side of read-back's subtable offset floor (`FOREIGN_FEATURES`), two of them with a single substitution rewritten as a multiple one (`FOREIGN_SEQUENCES`) and one of those also with its contextual positioning rewritten as GPOS type 7 (`CONTEXTUAL_CASE`). An edit finds what it changes through fontTools and the plan (`gsub_rules`), never through read-back. The plans are the ones the emission writes, and a plan's corruption edits one. Only the cases whose name holds `intent` carry an intent; the others read back without one. Since the binary computes that intent, those cases show that a font which departs from it is refused, and not that the intent is right, which `engine/build-blood/intent_goldens_tests.blood` checks. `request` lays a case's files from its base's folder and gives its read-back request.
+The other cases are corruptions of them, each a named edit: of a font (`FONT_CORRUPTIONS`), among them the settlement dispatch's outer and nested lookups rewritten one format-3 subtable a rule and then broken (`_rewrite_outer`, `_rewrite_nested`, `_rewrite_whole`); of a Bold (`BOLD_CORRUPTIONS`); or of a plan (`PLAN_CORRUPTIONS`); with the coverage check's sidecars; corruptions read back against the build's intent for them, which the binary's own read-back computes (`_intent`) and `build` writes as JSON, of the font's glyphs, advances, cmap and GDEF (`INTENT_CORRUPTIONS`, and `BYTE_CORRUPTIONS` for an edit fontTools would undo as it saves); and `full` compiled again with Latin features of lookup types the copied Latin features do not use, or that pad its GSUB to either side of read-back's subtable offset floor (`FOREIGN_FEATURES`), two of them with a single substitution rewritten as a multiple one (`FOREIGN_SEQUENCES`) and one of those also with its contextual positioning rewritten as GPOS type 7 (`CONTEXTUAL_CASE`). An edit finds what it changes through fontTools and the plan (`gsub_rules`), never through read-back. The plans are the ones the emission writes, and a plan's corruption edits one. Only the cases whose name holds `intent` carry an intent; the others read back without one. Since the binary computes that intent, those cases show that a font which departs from it is refused, and not that the intent is right, which `engine/build-blood/intent_goldens_tests.blood` checks. `request` lays a case's files from its base's folder and gives its read-back request.
 
-Each case carries a `description`, what it is in plain words, which is its edit's docstring, and, unless read-back refuses it, an `expect`, what its report must hold: `pass`; `lines`, each a substring, or a list of substrings in order, of one divergence line; `named`, for a substring, the whole list of the divergence lines that hold it; `divergences`, the whole list; `count`, the number of divergences the report counts, which every case has that has no `divergences`; and `checked`, values of the report's `checked`. A case it refuses names in `refused` the phrase its refusal holds. The writer writes each entry from `BUILT_CASES` and keeps its `expect`; a new case's `expect` is written by hand. The goldens under `golden/` there are not this writer's: for some of the cases, `<case>.json`, the summary text, and, for a case that asks for the coverage check, `<case>.coverage`, its message as JSON, or `null`.
+Each case carries a `description`, what it is in plain words, which is its edit's docstring, and, unless read-back refuses it, an `expect`, what its report must hold: `pass`; `lines`, each a substring, or a list of substrings in order, of one divergence line; `named`, for a substring, the whole list of the divergence lines that hold it; `divergences`, the whole list; `count`, the number of divergences the report counts, which every case has that has no `divergences`; `checked`, values of the report's `checked`, each by its name there, whose dots name a member of a member (`bold.overstruck`), and `null` for one the report leaves out, the counts and values the case is about; and `coverage`, which every case has that asks for the coverage check and no other: `null` where the sidecar covers the font, or else substrings, in order, of the check's message. A case it refuses names in `refused` the phrase its refusal holds. The writer writes each entry from `BUILT_CASES` and keeps its `expect`; a new case's `expect` is written by hand, from what the case is for.
 
-Run it from the repository root: `uv run python -m engine.fixtures.make_readback_fixtures` writes the entries again. A change to the build binary, to the corruptions or to glyph_data/'s Latin part can move a case's report and its golden: write the goldens next with `uv run python -m engine.tools.goldens whole-read-backs`, and read every changed line against the change.
+Run it from the repository root: `uv run python -m engine.fixtures.make_readback_fixtures` writes the entries again. A change to the build binary, to the corruptions or to the copied glyph files can move what a case's report says, and a change to glyph_data/ itself does not: where `engine/test_program_runs_readback.py` then fails, change the case's `expect` by hand where the change is meant.
 
 `engine/test_fixture_writers.py` holds `cases.json` to what this writes. `program_runs` gives the cases' read-backs to `make blood-compare ARGS=--runs`.
 """
@@ -28,6 +28,8 @@ from engine.tools import gsub_rules
 
 FIXTURES = Path(__file__).resolve().parents[1] / "build-blood" / "fixtures" / "whole-read-backs"
 CASES = FIXTURES / "cases.json"
+# The checkout the bases compile from (`compile_exec.font_data`): copies of glyph_data/'s glyph files but the registry and of postscript_glyph_names.yaml, so that what a case's report says follows these and not glyph_data/.
+GLYPH_ROOT = FIXTURES / "full"
 
 # Where a settlement row of a plan holds its outcome.
 OUTCOME = 3
@@ -2040,14 +2042,14 @@ def build(base: str, directory: Path) -> None:
     from engine.test_mini_fonts import compiled, kerned_spec, undispatched_spec
 
     if base == "full":
-        built = compiled(kerned_spec(variation=True), directory, "font.otf", whole=True)
+        built = compiled(kerned_spec(variation=True), directory, "font.otf", whole=True, root=GLYPH_ROOT)
         built.bold.rename(directory / "bold.otf")
     elif base == "cosmetic":
         from engine.test_cosmetic import _redrawn_spec
 
-        built = compiled(_redrawn_spec()[0], directory, "font.otf")
+        built = compiled(_redrawn_spec()[0], directory, "font.otf", root=GLYPH_ROOT)
     else:
-        built = compiled(undispatched_spec(), directory, "font.otf")
+        built = compiled(undispatched_spec(), directory, "font.otf", root=GLYPH_ROOT)
     emission = built.emission
     plan = emission.plan
     (directory / "plan.json").write_bytes(plan_bytes(plan))
@@ -2099,8 +2101,9 @@ def build(base: str, directory: Path) -> None:
             emission.glyphs,
             [*extra, *emission.code()],
             directory / f"{name}.otf",
-            glyph_files=compile_exec.font_data()[0],
+            glyph_files=compile_exec.font_data(GLYPH_ROOT)[0],
             variation_sequences=sequences,
+            root=GLYPH_ROOT,
         )
     for name, replaced in FOREIGN_SEQUENCES.items():
         gsub_rules.write_sequences(directory / f"{name}.otf", replaced)

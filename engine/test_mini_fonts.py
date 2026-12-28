@@ -47,25 +47,30 @@ CONFIGS = ("default", "ss03")
 UNDISPATCHED_ALPHABET = ("qsTea", "qsOy", "qsTea_qsOy")
 
 
-def compiled(spec, directory, name="SeniorMini.otf", *, whole=False) -> SimpleNamespace:
-    """Build `spec`'s table under `directory`, run the build binary's glyph chain and emission over them (`fixtures.built_emission`), and compile the font they make there. With `whole` it is compiled as a build compiles the shipped font: with the non-Quikscript part of glyph_data/ (`compile_exec.font_data`), the namer dot's mid-word glyphs, the variation glyphs, and Bold beside Regular. Returns the spec, the emission, the fonts, what the binary computes the build's intent for the font from (`readback_exec.intent_sources`), and what `_base` reads of a build: the plan's text, the runes and their code points, the glyphs minted, the settlement rules the emission counts and the variation sequences."""
-    midword = fixtures.midword_glyphs() if whole else ()
+def compiled(
+    spec, directory, name="SeniorMini.otf", *, whole=False, root=compile_exec.REPO_ROOT
+) -> SimpleNamespace:
+    """Build `spec`'s table under `directory`, run the build binary's glyph chain and emission over them (`fixtures.built_emission`), and compile the font they make there, with the glyph-name map of the checkout `root`. With `whole` it is compiled as a build compiles the shipped font: with the non-Quikscript part of `root`'s glyph_data/ (`compile_exec.font_data`), the namer dot's mid-word glyphs, the variation glyphs, and Bold beside Regular. Returns the spec, the emission, the fonts, what the binary computes the build's intent for the font from (`readback_exec.intent_sources`), and what `_base` reads of a build: the plan's text, the runes and their code points, the glyphs minted, the settlement rules the emission counts and the variation sequences."""
+    midword = fixtures.midword_glyphs(root) if whole else ()
     emission = fixtures.built_emission(spec, directory / "tables", midword=midword)
     bold = directory / "Senior-Bold.otf" if whole else None
     font = compile_exec.build_font(
         emission.glyphs,
         emission.code(),
         directory / name,
-        glyph_files=compile_exec.font_data()[0] if whole else None,
+        glyph_files=compile_exec.font_data(root)[0] if whole else None,
         variation_sequences=emission.chain.variation_sequences if whole else None,
         bold_path=bold,
+        root=root,
     )
     return SimpleNamespace(
         spec=spec,
         emission=emission,
         font=font,
         bold=bold,
-        sources=readback_exec.intent_sources(emission.glyphs.values(), _codepoints(spec), whole=whole),
+        sources=readback_exec.intent_sources(
+            emission.glyphs.values(), _codepoints(spec), whole=whole, root=root
+        ),
         minted={record.name for record in emission.glyphs.values()},
         plan_text=emission.texts["plan"],
         runes=list(spec.runes),

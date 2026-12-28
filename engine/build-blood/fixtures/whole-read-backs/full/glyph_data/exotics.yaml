@@ -1,0 +1,541 @@
+glyphs:
+  arrowleft.prop:  # ← Left arrow
+    y_offset: 1
+    bitmap:
+      - "  #    " #
+      - " #     "
+      - "#######"
+      - " #     "
+      - "  #    "
+
+  arrowup.prop:  # ↑ Up arrow
+    bitmap:
+      - "  #  "
+      - " ### "
+      - "# # #" #
+      - "  #  "
+      - "  #  "
+      - "  #  "
+      - "  #  "
+      - "  #  " #
+
+  arrowright.prop:  # → Right arrow
+    y_offset: 1
+    bitmap:
+      - "    #  " #
+      - "     # "
+      - "#######"
+      - "     # "
+      - "    #  "
+
+  arrowdown.prop:  # ↓ Down arrow
+    bitmap:
+      - "  #  "
+      - "  #  "
+      - "  #  " #
+      - "  #  "
+      - "  #  "
+      - "# # #"
+      - " ### "
+      - "  #  " #
+
+  uni2196.prop:  # ↖ North west arrow
+    y_offset: 1
+    bitmap:
+      - "####  "
+      - "##    " #
+      - "# #   "
+      - "#  #  "
+      - "    # "
+      - "     #"
+
+  uni2197.prop:  # ↗ North east arrow
+    y_offset: 1
+    bitmap:
+      - "  ####"
+      - "    ##" #
+      - "   # #"
+      - "  #  #"
+      - " #    "
+      - "#     "
+
+  uni2198.prop:  # ↘ South east arrow
+    y_offset: 1
+    bitmap:
+      - "#     "
+      - " #    " #
+      - "  #  #"
+      - "   # #"
+      - "    ##"
+      - "  ####"
+
+  uni2199.prop:  # ↙ South west arrow
+    y_offset: 1
+    bitmap:
+      - "     #"
+      - "    # " #
+      - "#  #  "
+      - "# #   "
+      - "##    "
+      - "####  "
+
+  uni21A9.prop:  # ↩ Leftwards arrow with hook (Return key alternate)
+    y_offset: 1
+    bitmap:
+      - "     ##"
+      - "  #   #" #
+      - " #    #"
+      - "#######"
+      - " #     "
+      - "  #    "
+
+  uni21DE.prop:  # ⇞ Upwards arrow with double stroke (Page Up)
+    bitmap:
+      - "  #  "
+      - " ### "
+      - "# # #" #
+      - "  #  "
+      - "#####"
+      - "  #  "
+      - "#####"
+      - "  #  " #
+
+  uni21DF.prop:  # ⇟ Downwards arrow with double stroke (Page Down)
+    bitmap:
+      - "  #  "
+      - "#####"
+      - "  #  " #
+      - "#####"
+      - "  #  "
+      - "# # #"
+      - " ### "
+      - "  #  " #
+
+  uni21E4.prop:  # ⇤ Leftwards arrow to bar (Backtab / Shift+Tab)
+    y_offset: 1
+    bitmap:
+      - "#   #   " #
+      - "#  #    "
+      - "# ######"
+      - "#  #    "
+      - "#   #   "
+
+  uni21E5.prop:  # ⇥ Rightwards arrow to bar (Tab key)
+    y_offset: 1
+    bitmap:
+      - "   #   #" #
+      - "    #  #"
+      - "###### #"
+      - "    #  #"
+      - "   #   #"
+
+  uni21E7.prop:  # ⇧ Upwards white arrow (Shift key)
+    bitmap:
+      - "   ##   "
+      - "  #  #  "
+      - " #    # "
+      - "#      #" #
+      - " ##  ## "
+      - "  #  #  "
+      - "  #  #  "
+      - "  #  #  "
+      - "  ####  " #
+
+  uni21EA.prop:  # ⇪ Upwards white arrow from bar (Caps Lock key)
+    y_offset: -2
+    bitmap:
+      - "   ##   "
+      - "  #  #  "
+      - " #    # "
+      - "#      #" #
+      - " ##  ## "
+      - "  #  #  "
+      - "  ####  "
+      - "        "
+      - "  ####  " #
+      - "  #  #  "
+      - "  ####  "
+
+  uni2303.prop:  # ⌃ Up arrowhead (Control key)
+    y_offset: 2
+    bitmap:
+      - "   ##   "
+      - "  #  #  "
+      - " #    # "
+      - "#      #"
+
+  uni2305.prop:  # ⌅ Projective (not the Numpad Enter key, which is U+2324)
+    y_offset: 1
+    bitmap:
+      - "        " #
+      - "########"
+      - "        "
+      - "   ##   "
+      - "  #  #  " #
+      - " #    # "
+      - "#      #"
+
+  uni2318.prop:  # ⌘ Place of interest sign (Command key)
+    bitmap:
+      - " #    # "
+      - "# #  # #"
+      - " ###### "
+      - "  #  #  " #
+      - "  #  #  "
+      - " ###### "
+      - "# #  # #"
+      - " #    # " #
+
+  uni2324.prop:  # ⌤ Up arrowhead between two horizontal bars (Numpad Enter key)
+    y_offset: 1
+    bitmap:
+      - "        " #
+      - "## ## ##"
+      - "  #  #  "
+      - " #    # "
+      - "#      #" #
+      - "        "
+      - "        "
+
+  uni2325.prop:  # ⌥ Option key
+    bitmap:
+      - "###  ###"
+      - "   #    "
+      - "   #    " #
+      - "   #    "
+      - "    #   "
+      - "    #   "
+      - "    #   "
+      - "     ###" #
+
+  uni2326.prop:  # ⌦ Erase to the right (Forward Delete key)
+    bitmap:
+      - "######   "
+      - "#     #  " #
+      - "# # #  # "
+      - "#  #    #"
+      - "# # #  # "
+      - "#     #  "
+      - "######   " #
+
+  uni2327.prop:  # ⌧ X in a rectangle box (Clear key)
+    bitmap:
+      - "#########"
+      - "#       #" #
+      - "#  # #  #"
+      - "#   #   #"
+      - "#  # #  #"
+      - "#       #"
+      - "#########" #
+
+  uni232B.prop:  # ⌫ Erase to the left (Delete/Backspace key)
+    bitmap:
+      - "   ######"
+      - "  #     #" #
+      - " #  # # #"
+      - "#    #  #"
+      - " #  # # #"
+      - "  #     #"
+      - "   ######" #
+
+  uni238B.prop:  # ⎋ Broken circle with northwest arrow (Escape key)
+    bitmap:
+      - "###     "
+      - "##  ##  "
+      - "# #   # " #
+      - "   #   #"
+      - " #  #  #"
+      - " #     #"
+      - "  #   # "
+      - "   ###  " #
+
+  uni23CE.prop:  # ⏎ Return symbol (Return key)
+    bitmap:
+      - "     ###"
+      - "     # #"
+      - "     # #" #
+      - "  #  # #"
+      - " ##### #"
+      - "##     #"
+      - " #######"
+      - "  #     " #
+
+  uni23CF.prop:  # ⏏ Eject symbol (Eject key)
+    bitmap:
+      - "   ##   "
+      - "  ####  "
+      - " ###### " #
+      - "########"
+      - "########"
+      - "        "
+      - "########"
+      - "########" #
+
+  uni23FB.prop:  # ⏻ Power symbol (Power key, IEC 5009)
+    bitmap:
+      - "   #   "
+      - " # # # " #
+      - "#  #  #"
+      - "#  #  #"
+      - "#     #"
+      - " #   # "
+      - "  ###  " #
+
+  uni2423.prop:  # ␣ Open box (Space key label)
+    bitmap:
+      - "#   #"
+      - "#   #"
+      - "#####" #
+
+  uni25A0.prop:  # ■ Black square
+    bitmap:
+      - "#######"
+      - "#######" #
+      - "#######"
+      - "#######"
+      - "#######"
+      - "#######"
+      - "#######" #
+
+  uni25A1.prop:  # □ White square
+    bitmap:
+      - "#######"
+      - "#     #" #
+      - "#     #"
+      - "#     #"
+      - "#     #"
+      - "#     #"
+      - "#######" #
+
+  uni25B2.prop:  # ▲ Black up-pointing triangle
+    y_offset: 1
+    bitmap:
+      - "   #   "
+      - "  ###  " #
+      - "  ###  "
+      - " ##### "
+      - " ##### "
+      - "#######"
+
+  uni25B6.prop:  # ▶ Black right-pointing triangle
+    bitmap:
+      - "#     "
+      - "###   " #
+      - "##### "
+      - "######"
+      - "##### "
+      - "###   "
+      - "#     " #
+
+  uni25BC.prop:  # ▼ Black down-pointing triangle
+    y_offset: 1
+    bitmap:
+      - "#######"
+      - " ##### " #
+      - " ##### "
+      - "  ###  "
+      - "  ###  "
+      - "   #   "
+
+  uni25C0.prop:  # ◀ Black left-pointing triangle
+    bitmap:
+      - "      #"
+      - "    ###" #
+      - "  #####"
+      - " ######"
+      - "  #####"
+      - "    ###"
+      - "      #" #
+
+  lozenge.prop:  # ◊ Lozenge
+    y_offset: -1
+    bitmap:
+      - "  #  "
+      - "  #  "
+      - " # # "
+      - " # # " #
+      - "#   #"
+      - "#   #"
+      - " # # "
+      - " # # "
+      - "  #  " #
+      - "  #  "
+
+  pi.prop:  # π Greek small letter pi
+    bitmap:
+      - "######" #
+      - " #  # "
+      - " #  # "
+      - " #  # "
+      - " #  # "
+      - " #   #" #
+
+  fraction.prop:  # ⁄ Fraction slash
+    y_offset: 2
+    bitmap:
+      - "     ##"
+      - "  ###  "
+      - "##     "
+
+  uni2113.prop:  # ℓ Script small L
+    bitmap:
+      - "   # "
+      - "  # #"
+      - "  # #" #
+      - " #  #"
+      - " # # "
+      - " ##  "
+      - "##  #"
+      - "  ## " #
+
+  numero.prop:  # № Numero sign
+    bitmap:
+      - "#  #   "
+      - "#  # # "
+      - "## ## #" #
+      - "# ## # "
+      - "#  #   "
+      - "#  # # "
+      - "#  #   "
+      - "#  #   " #
+
+  Ohm.prop:  # Ω Ohm sign
+    bitmap:
+      - " ### "
+      - "#   #"
+      - "#   #" #
+      - "#   #"
+      - "#   #"
+      - "#   #"
+      - " # # "
+      - "## ##" #
+
+  estimated.prop:  # ℮ Estimated symbol
+    bitmap:
+      - "  ###  "
+      - " #   # " #
+      - "##   ##"
+      - "#######"
+      - "##     "
+      - " #   # "
+      - "  ###  " #
+
+  partialdiff.prop:  # ∂ Partial differential
+    bitmap:
+      - "  ## "
+      - "    #"
+      - "    #" #
+      - "  ###"
+      - " #  #"
+      - "#   #"
+      - "#  # "
+      - " ##  " #
+
+  increment.prop:  # ∆ Increment
+    bitmap:
+      - "  #  "
+      - "  #  "
+      - " # # " #
+      - " # # "
+      - " # # "
+      - "#   #"
+      - "#   #"
+      - "#####" #
+
+  product.prop:  # ∏ N-ary product
+    bitmap:
+      - "#####"
+      - "#   #"
+      - "#   #" #
+      - "#   #"
+      - "#   #"
+      - "#   #"
+      - "#   #"
+      - "#   #" #
+
+  summation.prop:  # ∑ N-ary summation
+    bitmap:
+      - "#####"
+      - "#   #"
+      - " #   " #
+      - "  #  "
+      - " #   "
+      - "#    "
+      - "#   #"
+      - "#####" #
+
+  integral.prop:  # ∫ Integral
+    y_offset: -2
+    bitmap:
+      - "   ##"
+      - "  #  "
+      - "  #  " #
+      - "  #  "
+      - "  #  "
+      - "  #  "
+      - "  #  "
+      - "  #  " #
+      - "  #  "
+      - "##   "
+
+  uni2610.prop:  # ☐ Ballot box
+    y_offset: -1
+    bitmap:
+      - "#########"
+      - "#       #"
+      - "#       #" #
+      - "#       #"
+      - "#       #"
+      - "#       #"
+      - "#       #"
+      - "#       #" #
+      - "#########"
+
+  uni2611.prop:  # ☑ Ballot box with check
+    y_offset: -1
+    bitmap:
+      - "#########"
+      - "#       #"
+      - "#       #" #
+      - "#     # #"
+      - "#    #  #"
+      - "# # #   #"
+      - "#  #    #"
+      - "#       #" #
+      - "#########"
+
+  uni2612.prop:  # ☒ Ballot box with X
+    y_offset: -1
+    bitmap:
+      - "#########"
+      - "#       #"
+      - "# #   # #" #
+      - "#  # #  #"
+      - "#   #   #"
+      - "#  # #  #"
+      - "# #   # #"
+      - "#       #" #
+      - "#########"
+
+  uni2699.prop:  # ⚙ Gear
+    bitmap:
+      - "   #   "
+      - "# ### #" #
+      - " #   # "
+      - "## # ##"
+      - " #   # "
+      - "# ### #"
+      - "   #   " #
+
+  u1F310.prop:  # 🌐 Globe with meridians (Globe/Fn key)
+    y_offset: -1
+    bitmap:
+      - "  ####  "
+      - " # ## # "
+      - "# #  # #" #
+      - "# #  # #"
+      - "########"
+      - "# #  # #"
+      - "# #  # #"
+      - " # ## # " #
+      - "  ####  "

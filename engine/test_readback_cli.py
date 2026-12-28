@@ -96,9 +96,15 @@ def test_a_read_back_answers_one_line(tmp_path, read_back):
     assert (done.returncode, done.stderr) == (0, b"")
     assert done.stdout.endswith(b"\n") and done.stdout.count(b"\n") == 1
     answer = json.loads(done.stdout)
-    golden = (READ_BACKS / "golden" / "undispatched.json").read_text()
-    laid = "target/test-scratch/readback/undispatched"
-    assert answer["summary"].replace(str(tmp_path), laid) == golden
+    assert (answer["format"], answer["coverage"]) == ("ams-readback/2", None)
+    summary = json.loads(answer["summary"])
+    assert list(summary) == ["pass", "font", "checked", "divergences", "divergence_count"]
+    assert (summary["pass"], summary["font"], summary["divergences"], summary["divergence_count"]) == (
+        True,
+        read_back["font"],
+        [],
+        0,
+    )
 
 
 @pytest.mark.parametrize(
