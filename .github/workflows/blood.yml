@@ -74,6 +74,8 @@ on:
       - 'engine/tools/console.py'
       - 'engine/tools/cores.py'
       - 'engine/tools/peak_rss.py'
+      - 'engine/tools/pytest_guards.py'
+      - 'engine/tools/pyright_gate.py'
       - 'uv.lock'
       - '.github/workflows/blood.yml'
   pull_request:
@@ -146,6 +148,8 @@ on:
       - 'engine/tools/console.py'
       - 'engine/tools/cores.py'
       - 'engine/tools/peak_rss.py'
+      - 'engine/tools/pytest_guards.py'
+      - 'engine/tools/pyright_gate.py'
       - 'uv.lock'
       - '.github/workflows/blood.yml'
 
@@ -157,7 +161,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # The gate of the four Blood packages (`make blood-check`), on each platform the fleet builds on. The tests read the schemas, the glyph-name map, the letter table of doc/glyph-names.md, Departure Mono and a few of the review app's fixtures beside the packages, and two of the programs compile the HarfBuzz source that uv.lock pins, so a change to any of those runs it too. Its last step runs the pytest modules that start the release programs over readable cases (`PYTEST_MODULES` in engine/tools/blood_check.py), so a change to those modules, to the fixtures and writers under engine/fixtures/, to the two conftest files, or to any other module whose functions that step calls, which build and start the programs, make the session builds and the read-back cases' fonts and work out what the runs are held to, runs it as well; engine/tools/owed_gates.py says which those are and why they are named one by one.
+  # The gate of the four Blood packages (`make blood-check`), on each platform the fleet builds on. The tests read the schemas, the glyph-name map, the letter table of doc/glyph-names.md, Departure Mono and a few of the review app's fixtures beside the packages, and two of the programs compile the HarfBuzz source that uv.lock pins, so a change to any of those runs it too. Its last step runs the pytest modules that start the release programs over readable cases (`PYTEST_MODULES` in engine/tools/blood_check.py), so a change to those modules, to the fixtures and writers under engine/fixtures/, to the two conftest files, or to any other module whose functions that step calls, which build and start the programs, make the session builds and the read-back cases' fonts and work out what the runs are held to, or guard every pytest session and start its pyright check from the root conftest.py, runs it as well; engine/tools/owed_gates.py says which those are and why they are named one by one.
   gate:
     strategy:
       fail-fast: false
