@@ -54,6 +54,32 @@ test "a Senior font of runes alone orders, draws and tightens its glyphs" {
     assert cmap == "32:1 183:2 8204:3 58960:4 58962:6 "
 }
 
+/// A Senior or a Junior of these glyph files' records alone, with no space beside them.
+priv fn assembly_of(variant: Variant, records: str) -> Assembled fails { BuildError } {
+    let file = parse_glyph_file("glyphs:\n$records", 0)?
+    assemble(variant, [], .Some(FontSources { metadata: Metadata.senior_default(), glyphs: file.glyphs, kerning: file.kerning }), assembly_names(), false, .None)?
+}
+
+/// The message Senior is refused with over these records, or nothing.
+priv fn assembly_of_refused(records: str) -> str {
+    let _ = assembly_of(.Senior, records) catch { BuildError { message } => return message }
+    ""
+}
+
+test "Senior and Junior take the space's width from a glyph file, the proportional record's before the plain one's" {
+    for variant in [Variant.Senior, Variant.Junior] {
+        assert assembly_glyph(assembly_of(variant, "  space: {advance_width: 7}\n  space.prop: {advance_width: 4}\n")?, "space").advance == 200
+        assert assembly_glyph(assembly_of(variant, "  space: {advance_width: 5}\n")?, "space").advance == 250
+    }
+    assert assembly_glyph(assembly_of(.Senior, "  a.prop: {bitmap: ['#']}\n")?, "space").advance == 350
+    assert assembly_of_refused("  space.prop: {top_mark_y: 4}\n") == "the `space` glyph has no `advance_width`"
+}
+
+test "Senior's zero-width non-joiner has no width and no ink, whatever a glyph file says of it" {
+    let zwnj = assembly_glyph(assembly_of(.Senior, "  uni200C.prop: {bitmap: ['#'], advance_width: 3}\n")?, "uni200C")
+    assert zwnj.advance == 0 && outline_text(zwnj.outline) == ""
+}
+
 test "Bold widens the ink and keeps the metrics" {
     let runes = [assembly_rune("qsPea", ASSEMBLY_LETTER, 0)]
     let regular = assemble(.Senior, runes, .None, assembly_names(), false, .None)?

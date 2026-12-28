@@ -366,7 +366,7 @@ class TestTheFullFont:
         names = {name for name in built.getGlyphOrder() if not _rune_owned(name)}
         assert names == {name for name in junior.getGlyphOrder() if not _rune_owned(name)}
         assert [name for name in sorted(names) if _drawing(built, name) != _drawing(junior, name)] == []
-        assert built["hmtx"]["space"][0] == 7 * fixtures.PIXEL
+        assert built["hmtx"]["space"][0] == 4 * fixtures.PIXEL
         for name in ("qsAngleParenLeft", "qsAngleParenRight"):
             (outline, (advance, side)), (junior_outline, (junior_advance, junior_side)) = (
                 _drawing(built, name),

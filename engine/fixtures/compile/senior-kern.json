@@ -243,7 +243,7 @@
     "width": 350,
     "contours": [[[50, 0], [250, 0], [250, 250], [50, 250]]]
    },
-   "space": {"advance": 350, "lsb": 0, "width": 350, "contours": []},
+   "space": {"advance": 250, "lsb": 0, "width": 250, "contours": []},
    "A": {
     "advance": 250,
     "lsb": 50,
@@ -417,7 +417,7 @@
   },
   "OS/2": {
    "version": 4,
-   "xAvgCharWidth": 225,
+   "xAvgCharWidth": 218,
    "usWeightClass": 400,
    "usWidthClass": 5,
    "fsType": 0,
@@ -484,7 +484,7 @@
     "width": 350,
     "contours": [[[50, 0], [275, 0], [275, 250], [50, 250]]]
    },
-   "space": {"advance": 350, "lsb": 0, "width": 350, "contours": []},
+   "space": {"advance": 250, "lsb": 0, "width": 250, "contours": []},
    "A": {
     "advance": 250,
     "lsb": 50,
@@ -663,7 +663,7 @@
   },
   "OS/2": {
    "version": 4,
-   "xAvgCharWidth": 225,
+   "xAvgCharWidth": 218,
    "usWeightClass": 700,
    "usWidthClass": 5,
    "fsType": 0,

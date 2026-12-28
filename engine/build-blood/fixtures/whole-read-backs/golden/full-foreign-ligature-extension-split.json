@@ -3,7 +3,7 @@
   "font": "target/test-scratch/readback/full-foreign-ligature-extension-split/font.otf",
   "checked": {
     "gsub_budget": {
-      "gsub_bytes": 30684,
+      "gsub_bytes": 30704,
       "lookups": 42,
       "subtables": 124,
       "lookuplist_offset_headroom": 64977,
@@ -24,7 +24,7 @@
         "inked": false
       },
       "space": {
-        "advance": 350,
+        "advance": 200,
         "inked": false
       }
     },

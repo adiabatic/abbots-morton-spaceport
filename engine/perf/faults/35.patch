@@ -1,11 +1,11 @@
 --- a/engine/build-blood/assembly.blood
 +++ b/engine/build-blood/assembly.blood
-@@ -103,7 +103,7 @@
+@@ -101,7 +101,7 @@
+         let y_offset: Option<i64> = if runes[index].y_offset == 0 { .None } else { .Some(runes[index].y_offset) }
+         records.insert(key, GlyphDef { bitmap, y_offset, advance_width: runes[index].advance_width })
      }
-     if variant == .Senior {
-         if !records.contains_str("space") { records.insert("space", assembly_blank(7)) }
--        if !records.contains_str("uni200C") { records.insert("uni200C", assembly_blank(0)) }
-+        if !records.contains_str("uni200C") { records.insert("uni200C", assembly_blank(1)) }
-     }
+-    if variant == .Senior && !records.contains_str("uni200C") { records.insert("uni200C", assembly_blank(0)) }
++    if variant == .Senior && !records.contains_str("uni200C") { records.insert("uni200C", assembly_blank(1)) }
      records
  }
+ 

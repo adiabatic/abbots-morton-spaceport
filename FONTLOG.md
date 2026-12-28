@@ -26,6 +26,9 @@ Much of what goes in a FONTLOG file — other than the changelog — is in the R
 - In Senior and Junior, an accent doesn’t change how far a letter stands from the letters beside it, even one typed as a separate character: aj̃ and x̃j are spaced as aj and xj, and f̃a as fa. ȷ stands a pixel closer to the letter before it, as j does.
 - In Senior and Junior, the tilde of ñ is a pixel farther right, as on Ñ and õ, and that of ã a pixel farther left. The acute of Í and Ó is a pixel farther right. A circumflex typed after n or z is centered over it.
 - In Mono, the ogonek of ę hangs from the right of the e, as in Senior and Junior, not the middle.
+- In Senior and Junior, a space is four pixels wide, not seven, in Quikscript and Latin text alike. So is a no-break space.
+- In Senior and Junior, the other spaces are sized to the fonts’ 11-pixel em: an em space is 11 pixels wide and not seven, an en space six and not five, a third of an em four, a quarter of an em three, a sixth of an em two, and a thin space two. A figure space is as wide as a digit, and a punctuation space as wide as a period.
+- Senior and Junior have a narrow no-break space (U+202F), two pixels wide.
 
 ### 18.000
 

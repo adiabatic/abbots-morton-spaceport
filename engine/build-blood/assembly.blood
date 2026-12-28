@@ -2,7 +2,7 @@
 //
 // # The glyph data
 //
-// A Senior compile keys each record of a `qs` glyph as `<name>.prop`, so the proportional font draws it, and any other under its name, and adds `space` and `uni200C` where no record names them. The glyph files' records go first, less those whose name in the proportional font a rune's record takes, then the runes'. A Junior or Mono compile takes the runes' records as they are keyed, after the glyph files'. Senior and Junior then take each `.prop` record under its base name in place of the plain record of that name; Mono takes the records as keyed, and then Departure Mono's glyphs, each in place of a record of its name or after the others.
+// A Senior compile keys each record of a `qs` glyph as `<name>.prop`, so the proportional font draws it, and any other under its name, and adds a zero-width `uni200C` where no rune's record names it and a seven-pixel `space` where neither a rune's record nor a glyph file's does. The glyph files' records go first, less those whose name in the proportional font a rune's record takes, then the runes'. A Junior or Mono compile takes the runes' records as they are keyed, after the glyph files'. Senior and Junior then take each `.prop` record under its base name in place of the plain record of that name; Mono takes the records as keyed, and then Departure Mono's glyphs, each in place of a record of its name or after the others.
 //
 // # The glyph order and the cmap
 //
@@ -93,7 +93,7 @@ priv fn assembly_blank(width: i64) -> GlyphDef { GlyphDef { advance_width: .Some
 
 /// The runes' records under their keys in the glyph data.
 priv fn assembly_rune_records(variant: Variant, runes: [RuneGlyph]) -> Map<str, GlyphDef> {
-    let records: Map<str, GlyphDef> = Map.with_capacity(runes.len() + 2)
+    let records: Map<str, GlyphDef> = Map.with_capacity(runes.len() + 1)
     for index in 0..runes.len() {
         let name: view str = runes[index].name
         let key = if variant == .Senior && name.starts_with("qs") { "$name.prop" } else { name.to_owned() }
@@ -101,18 +101,23 @@ priv fn assembly_rune_records(variant: Variant, runes: [RuneGlyph]) -> Map<str, 
         let y_offset: Option<i64> = if runes[index].y_offset == 0 { .None } else { .Some(runes[index].y_offset) }
         records.insert(key, GlyphDef { bitmap, y_offset, advance_width: runes[index].advance_width })
     }
-    if variant == .Senior {
-        if !records.contains_str("space") { records.insert("space", assembly_blank(7)) }
-        if !records.contains_str("uni200C") { records.insert("uni200C", assembly_blank(0)) }
-    }
+    if variant == .Senior && !records.contains_str("uni200C") { records.insert("uni200C", assembly_blank(0)) }
     records
+}
+
+/// Adds the seven-pixel space of a Senior whose records name none, neither plain nor proportional.
+priv fn assembly_add_space(mut records: Map<str, GlyphDef>) {
+    if !records.contains_str("space") && !records.contains_str("space.prop") { records.insert("space", assembly_blank(7)) }
 }
 
 /// The glyph data a compile draws from: the records keyed as the glyph files key them, before the proportional records take their base names, and the metadata.
 pub fn glyph_data(variant: Variant, runes: [RuneGlyph], sources: Option<FontSources>) -> FontRecords {
     let records = assembly_rune_records(variant, runes)
-    let .Some(files) = sources else { return FontRecords { metadata: Metadata.senior_default(), glyphs: records } }
-    let merged: Map<str, GlyphDef> = Map.with_capacity(files.glyphs.len() + records.len())
+    let .Some(files) = sources else {
+        if variant == .Senior { assembly_add_space(mut records) }
+        return FontRecords { metadata: Metadata.senior_default(), glyphs: records }
+    }
+    let merged: Map<str, GlyphDef> = Map.with_capacity(files.glyphs.len() + records.len() + 1)
     let keys = files.glyphs.keys_view()
     let held = files.glyphs.values_view()
     if variant == .Senior {
@@ -125,6 +130,7 @@ pub fn glyph_data(variant: Variant, runes: [RuneGlyph], sources: Option<FontSour
         for i in 0..keys.len() { merged.insert(keys[i].clone(), held[i].clone()) }
     }
     for (key, glyph) in move records.into_entries() { merged.insert(key, glyph) }
+    if variant == .Senior { assembly_add_space(mut merged) }
     FontRecords { metadata: files.metadata.clone(), glyphs: merged }
 }
 

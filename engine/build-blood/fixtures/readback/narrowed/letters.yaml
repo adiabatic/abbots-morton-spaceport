@@ -1,5 +1,5 @@
 glyphs:
-  space.prop: {advance_width: 4}
+  space.prop: {advance_width: 7}
   a.prop: {bitmap: [" ## ", "#  #", "####", "#  #"], top_mark_y: 5, top_mark_x: -1, bottom_mark_y: -1}
   aacute.prop: {base: a, top: acute, bottom: cedilla, kerns_as: aacute}
   f.prop: {bitmap: [" #", "##", " #"], kerning: [all-before-j]}

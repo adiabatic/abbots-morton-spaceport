@@ -65,6 +65,13 @@ test "a rune takes its name from a glyph file's record and comes after the glyph
     assert advances_shown(held) == ".notdef:350 uni00B8:150 periodcentered:200 space:350 uni200C:0 " && cmap_shown(held).contains("U+00B7:periodcentered ")
 }
 
+test "the space is as wide as a glyph file's record says, a proportional one before a plain one" {
+    let widths: [(str, str); 3] = [("  space: {advance_width: 7}\n  space.prop: {advance_width: 4}\n", "space:200 "), ("  space: {advance_width: 5}\n", "space:250 "), ("  b: {bitmap: ['#']}\n", "space:350 ")]
+    for (glyphs, shown) in widths { assert advances_shown(senior_of(glyphs, [drawn_rune("qsPea", "#")], [])?).contains(shown) }
+    // The zero-width non-joiner is blank and of no width whatever a glyph file says of it.
+    assert advances_shown(senior_of("  uni200C.prop: {bitmap: ['#'], advance_width: 3}\n", [], [])?) == ".notdef:350 space:350 uni200C:0 "
+}
+
 test "two glyphs of Senior at one code point are refused" {
     assert senior_refusal("  e.prop: {bitmap: ['#']}\n  uni0065.prop: {bitmap: ['#']}\n", [drawn_rune("qsPea", "#")], []) == "store.yaml: glyph e.prop and store.yaml: glyph uni0065.prop both stand for U+0065, and the cmap maps a code point to one glyph"
     assert senior_refusal("  d.alt: {bitmap: ['#']}\n", [drawn_rune("qsPea", "#")], [("qsPea", .Some(0xF020))]) == "store.yaml: glyph d.alt and the glyph chain: glyph qsPea both stand for U+F020, and the cmap maps a code point to one glyph"

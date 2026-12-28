@@ -89,6 +89,10 @@ glyphs:
     advance_width: 7
     bitmap: []
 
+  space.prop:  # U+0020
+    advance_width: 4
+    bitmap: []
+
   exclam.prop:  # ! U+0021
     y_offset: -1
     bitmap:
@@ -563,7 +567,7 @@ glyphs:
       - "#  ## "
 
   uni00A0.prop:  # NO-BREAK SPACE
-    advance_width: 7
+    advance_width: 4
     bitmap: []
 
   exclamdown.prop:  # ¡ U+00A1
@@ -1160,43 +1164,43 @@ glyphs:
       - "# "
 
   uni2000.prop:  # EN QUAD
-    advance_width: 5
+    advance_width: 6
     bitmap: []
 
   uni2001.prop:  # EM QUAD
-    advance_width: 7
+    advance_width: 11
     bitmap: []
 
   uni2002.prop:  # EN SPACE
-    advance_width: 5
+    advance_width: 6
     bitmap: []
 
   uni2003.prop:  # EM SPACE
-    advance_width: 7
+    advance_width: 11
     bitmap: []
 
   uni2004.prop:  # THREE-PER-EM SPACE
-    advance_width: 2
+    advance_width: 4
     bitmap: []
 
   uni2005.prop:  # FOUR-PER-EM SPACE
-    advance_width: 2
+    advance_width: 3
     bitmap: []
 
   uni2006.prop:  # SIX-PER-EM SPACE
-    advance_width: 1
+    advance_width: 2
     bitmap: []
 
   uni2007.prop:  # FIGURE SPACE
-    advance_width: 5
+    advance_width: 7
     bitmap: []
 
   uni2008.prop:  # PUNCTUATION SPACE
-    advance_width: 1
+    advance_width: 3
     bitmap: []
 
   uni2009.prop:  # THIN SPACE
-    advance_width: 1
+    advance_width: 2
     bitmap: []
 
   uni200A.prop:  # HAIR SPACE
@@ -1355,6 +1359,10 @@ glyphs:
 
   uni2029:  # PARAGRAPH SEPARATOR
     advance_width: 0
+    bitmap: []
+
+  uni202F.prop:  # NARROW NO-BREAK SPACE
+    advance_width: 2
     bitmap: []
 
   uni2032.prop:  # ′ U+2032 (PRIME)

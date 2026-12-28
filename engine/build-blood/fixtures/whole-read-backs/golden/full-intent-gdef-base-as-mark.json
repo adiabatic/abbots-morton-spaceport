@@ -3,7 +3,7 @@
   "font": "target/test-scratch/readback/full-intent-gdef-base-as-mark/font.otf",
   "checked": {
     "gsub_budget": {
-      "gsub_bytes": 30582,
+      "gsub_bytes": 30602,
       "lookups": 41,
       "subtables": 121,
       "lookuplist_offset_headroom": 64991,
@@ -24,7 +24,7 @@
         "inked": false
       },
       "space": {
-        "advance": 350,
+        "advance": 200,
         "inked": false
       }
     },
@@ -80,8 +80,8 @@
       "sequences": 1,
       "glyphs": 1
     },
-    "advances": 627,
-    "cmap": 465,
+    "advances": 628,
+    "cmap": 466,
     "glyph_classes": 196,
     "intent_divergences": 1
   },
