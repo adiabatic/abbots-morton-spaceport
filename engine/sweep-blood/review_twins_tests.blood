@@ -1,0 +1,61 @@
+// Which join units with no text a machine check approves.
+namespace ams_sweep
+
+/// A join table over ss03 from rows as `left right junction extension under`.
+priv fn twin_table(rows: [str]) -> str {
+    let out: str = "# join table, config ${ams_kernel.EVERY_SET}, sets ss03\n$JOIN_COLUMNS\n"
+    for row in rows { out.push("${row.replace(" ", "\t")}\n") }
+    out
+}
+
+/// What is said of the unit of a join row under some configurations, or `judged`. In both fonts ·Day has a half form, and ·Tea a full one and a locked one drawn alike. The new font alone has `qsDay.half.bound`, which is drawn as the half form is, `qsDay.half.wide`, which has another advance, and `qsNo.half`, another letter drawn as ·Day is.
+priv fn twin_said(old: [str], new: [str], row: str, configs: [str]) -> str needs { std.sys.Host, Harfbuzz } fails { SweepError } {
+    let both: Vec<str> = ["qsDay.half 100 0-50", "qsTea.full 100 0-30", "qsTea.full.locked 100 0-30"]
+    let more = both.clone()
+    for glyph in ["qsDay.half.bound 100 0-50", "qsDay.half.wide 150 0-50", "qsNo.half 100 0-50"] { more.push(glyph.clone()) }
+    let fonts = open_ink_fonts(ink_font(both, []), ink_font(more, []))?
+    let book = ReviewBook.over(fonts.names)
+    let unit = test_unit(mut book, .Join, test_join(mut book, row), configs, [], "added")
+    let tables = JoinTables.read(["old", "new"], [twin_table(old), twin_table(new)])?
+    let said = tables.same_join_words(mut fonts, book, unit)? ?? "judged"
+    fonts.close()
+    said
+}
+
+test "a pair of a glyph's new copy is approved where the accepted build joins the glyph itself in the same way" {
+    provide { std.sys.Host, Harfbuzz } {
+        let old: [str; 1] = ["qsDay.half qsTea.full break 0 3"]
+        let same = "the accepted build has the same two drawings meet in the same way, as qsDay.half + qsTea.full"
+        assert twin_said(old, [], "qsDay.half.bound qsTea.full - break:0", ["default", "ss03"])? == same
+        // It meets otherwise, by its height or by its extension.
+        assert twin_said(old, [], "qsDay.half.bound qsTea.full - y0:0", ["default"])? == "judged"
+        assert twin_said(old, [], "qsDay.half.bound qsTea.full - break:1", ["default"])? == "judged"
+        // The copy has other facts, or is another letter's.
+        assert twin_said(old, [], "qsDay.half.wide qsTea.full - break:0", ["default"])? == "judged"
+        assert twin_said(old, [], "qsNo.half qsTea.full - break:0", ["default"])? == "judged"
+        // A row whose two builds both have a value changed how it joins.
+        assert twin_said(old, [], "qsDay.half.bound qsTea.full y0:0 break:0", ["default"])? == "judged"
+    }
+}
+
+test "a pair that went is approved where the new build joins the glyph's copy in the same way" {
+    provide { std.sys.Host, Harfbuzz } {
+        assert twin_said([], ["qsDay.half.bound qsTea.full break 0 3"], "qsDay.half qsTea.full break:0 -", ["default"])? == "the new build has the same two drawings meet in the same way, as qsDay.half.bound + qsTea.full"
+        assert twin_said([], ["qsDay.half.bound qsTea.full y0 0 3"], "qsDay.half qsTea.full break:0 -", ["default"])? == "judged"
+    }
+}
+
+test "a pair is approved only where the other build has it under every configuration of the unit" {
+    provide { std.sys.Host, Harfbuzz } {
+        let old: [str; 1] = ["qsDay.half qsTea.full break 0 1"]
+        assert twin_said(old, [], "qsDay.half.bound qsTea.full - break:0", ["default"])? != "judged"
+        assert twin_said(old, [], "qsDay.half.bound qsTea.full - break:0", ["default", "ss03"])? == "judged"
+    }
+}
+
+test "glyphs that draw alike and that both fonts have never stand in for each other" {
+    provide { std.sys.Host, Harfbuzz } {
+        assert twin_said(["qsDay.half qsTea.full.locked break 0 3"], [], "qsDay.half qsTea.full - break:0", ["default"])? == "judged"
+        assert twin_said(["qsDay.half qsTea.full.locked break 0 3"], [], "qsDay.half.bound qsTea.full - break:0", ["default"])? == "judged"
+    }
+}

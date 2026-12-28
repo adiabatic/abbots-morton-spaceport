@@ -1,6 +1,6 @@
 // A review unit's fragment: the record of it that a shard of the corpus holds and the review app reads. [`UnitWriter.write`] shapes the unit's text under each of its configurations in both fonts and records both runs, where in the text the change is, whether a machine check approves the unit, and the words of `review_words.blood`.
 //
-// Machine checks: a unit is `ink_identical` where both fonts put the same ink in the same places under every configuration, and `picture_identical` where what they draw is the same picture all the same. Neither approves a unit with no text or an unattributed one, whose change is one the owner judges however it draws: a letter that draws differently with every glyph name alike, a character that is gone, a variation sequence that came or went, or a pair or a context that a rule outside the letters' settling draws differently. Nor does either approve an added character that either font shapes with `.notdef` ([`UnitWriter.adds_missing_glyph`]). The words of an approved unit of an added character say what the accepted build draws it with ([`UnitWriter.same_picture_words`]).
+// Machine checks: a unit is `ink_identical` where both fonts put the same ink in the same places under every configuration, and `picture_identical` where what they draw is the same picture all the same. A unit with no text has no picture to compare, and is `picture_identical` only as a pair that the other build has with glyphs of the same facts (`review_twins.blood`). Neither approves an unattributed unit, whose change is one the owner judges however it draws: a letter that draws differently with every glyph name alike, a character that is gone, a variation sequence that came or went, or a pair or a context that a rule outside the letters' settling draws differently. Nor does either approve an added character that either font shapes with `.notdef` ([`UnitWriter.adds_missing_glyph`]). The words of an approved unit of an added character say what the accepted build draws it with ([`UnitWriter.same_picture_words`]).
 //
 // Identity: a unit's content key is a SHA-256 of what a reviewer judges, so that a verdict holds for as long as that is the same: its configurations, its text and a digest of the picture each font draws under each of them. A quiet or provenance unit adds its letter, a unit that shows a few of many texts all of them, and a unit with no text its members and their glyphs' facts. The unit's id is the key's first 64 bits.
 //
@@ -25,11 +25,13 @@ pub struct UnitWriter {
     pub universe: Vec<str>,
     /// The combinations of the stylistic sets that a unit can be under beside those.
     pub combinations: Vec<str>,
+    /// By the place of a join row, why its unit with no text changes nothing a reader could see (`review_twins.blood`).
+    pub alike: Map<u32, str>,
     /// The badge of each list of configurations seen.
     priv badges: Map<u32, ConfigBadge>,
 }
 
-pub fn UnitWriter.new(move book: ReviewBook, move rows: ChangedRows, move fonts: InkFonts, universe: [str]) -> UnitWriter { UnitWriter { book, rows, fonts, universe: universe.to_vec(), combinations: [], badges: Map.new() } }
+pub fn UnitWriter.new(move book: ReviewBook, move rows: ChangedRows, move fonts: InkFonts, universe: [str]) -> UnitWriter { UnitWriter { book, rows, fonts, universe: universe.to_vec(), combinations: [], alike: Map.new(), badges: Map.new() } }
 
 /// Whether two runs draw the same glyphs at the same places.
 priv fn same_drawing(left: [InkGlyph], right: [InkGlyph]) -> bool {
@@ -363,6 +365,15 @@ priv fn UnitWriter.look(mut w: UnitWriter, unit: ReviewUnit, runs: [RunPair]) ->
     out
 }
 
+/// Why a join unit with no text changes nothing a reader could see, or None for any other unit.
+priv fn UnitWriter.alike_words(w: UnitWriter, unit: ReviewUnit) -> Option<str> {
+    if unit.kind != .Join || unit.text != 0 { return .None }
+    match unit.subject {
+        .Join { at } => w.alike.get_cloned(at),
+        _ => .None,
+    }
+}
+
 /// Why a character that the new font alone has draws as in the accepted build, for a unit of one that a machine check approves, or None for any other unit. The glyphs named are those of the unit's first configuration.
 priv fn UnitWriter.same_picture_words(w: UnitWriter, unit: ReviewUnit, shown: UnitLook, runs: [RunPair]) -> Option<str> {
     if !shown.ink_identical && !shown.picture_identical { return .None }
@@ -515,12 +526,14 @@ pub fn UnitWriter.write(mut w: UnitWriter, unit: ReviewUnit, mut doc: JsonDoc) n
     if !w.badges.contains(unit.configs) { w.badges.insert(unit.configs, w.badge_over(configs)) }
     let runs: Vec<RunPair> = []
     let shown = UnitLook { ink_identical: false, picture_identical: false, cluster: .None, pictures: [], groups: [configs.clone()], pair: .None, positions: [] }
+    let alike: Option<str> = .None
     if unit.text != 0 {
         if configs.is_empty() { fail sweep_failure("a unit with no configuration") }
         for config in configs { runs.push(w.fonts.runs(w.book.texts.get(unit.text), config, kerning)?) }
         shown = w.look(unit, runs)?
     } else if !unit.kind.no_verdict() {
-        shown.cluster = .Some(w.book.structural_cluster(unit)?)
+        alike = w.alike_words(unit)
+        if alike.is_some() { shown.picture_identical = true } else { shown.cluster = .Some(w.book.structural_cluster(unit)?) }
     }
     let key = w.identity(unit, shown.pictures)?
     let label = w.book.label(unit)
@@ -575,7 +588,8 @@ pub fn UnitWriter.write(mut w: UnitWriter, unit: ReviewUnit, mut doc: JsonDoc) n
     doc.end_list()
     let summary = w.book.summary(unit)
     let explain = w.book.explain(w.rows, unit)
-    if w.same_picture_words(unit, shown, runs) is .Some(words) {
+    if alike.is_none() { alike = w.same_picture_words(unit, shown, runs) }
+    if alike is .Some(words) {
         summary.push("; $words")
         explain.push("\nmachine-approved: $words")
     }

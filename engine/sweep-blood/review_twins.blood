@@ -1,0 +1,78 @@
+// The join units with no text that a machine check approves all the same. A glyph can get a copy that draws as it does, so that a kern rule can tell the two apart, and each pair with the copy is then a row that one build's join table alone holds. Where no text shows the pair there is no picture to compare, so its glyphs and its row are compared instead: the unit is approved where, under every one of its configurations, the other build's table joins two glyphs of the same facts in the same way.
+//
+// Facts are what [`InkFonts.facts_digest`] reads: the outline, the metrics and the anchors. The other build's glyph is the unit's own by name, or another glyph of its letter where one font alone has one of the two names. Glyphs that draw alike and that both fonts have, such as a letter's form after a ZWNJ and its plain one, never stand in for each other, since a pair that went from one to the other settles differently.
+namespace ams_sweep
+
+/// Both builds' join tables, the snapshot's first.
+pub struct JoinTables { priv tables: Vec<DiffTable> }
+
+/// The tables of two texts, whose paths a refusal names.
+pub fn JoinTables.read(paths: [str], move texts: Vec<str>) -> JoinTables fails { SweepError } {
+    let out = JoinTables { tables: [] }
+    let at: u64 = 0
+    for text in move texts {
+        let table = read_table(paths[at], .Some(text), ams_kernel.EVERY_SET, false)?
+        table.index_rows(paths[at])?
+        out.tables.push(table)
+        at += 1
+    }
+    out
+}
+
+pub fn JoinTables.load(snapshot: str, build: str) -> JoinTables needs { std.sys.Fs } fails { SweepError } {
+    let paths: Vec<str> = [path_in(snapshot, joins_name(ams_kernel.EVERY_SET)), path_in(build, "joins-${ams_kernel.EVERY_SET}.tsv")]
+    let texts: Vec<str> = []
+    for path in paths { texts.push(utf8_text(path, unpacked(path)?)?) }
+    JoinTables.read(paths, move texts)?
+}
+
+/// How one build's table joins a pair under a configuration, or None where no text of the configuration reaches the pair.
+priv fn JoinTables.joined(j: JoinTables, side: u64, left: str, right: str, config: str) -> Option<(str, i64)> {
+    let table: view DiffTable = j.tables[side]
+    let .Some(row) = table.find("$left\t$right") else { return .None }
+    let fields = table.value(row).to_owned().split("\t")
+    if !reaches(written_mask(fields[2]) ?? 0, view_number(table.sets, config)) { return .None }
+    .Some((fields[0].clone(), written_integer(fields[1]) ?? 0))
+}
+
+/// The glyphs of the other font that a glyph of the font at `side` can stand for, itself first.
+priv fn InkFonts.twins(mut f: InkFonts, side: u64, name: str) -> Vec<str> fails { SweepError } {
+    let out: Vec<str> = []
+    let .Some(facts) = f.facts_digest(side, name)? else { return out }
+    let same = f.facts_digest(1 - side, name)?
+    if same == .Some(facts.clone()) { out.push(name.clone()) }
+    let others: Vec<str> = []
+    for symbol in f.order(1 - side) {
+        let other = f.name(symbol).to_owned()
+        if other != name && base_label(other) == base_label(name) { others.push(move other) }
+    }
+    for other in others {
+        if same.is_some() && f.facts_digest(side, other)?.is_some() { continue }
+        if f.facts_digest(1 - side, other)? == .Some(facts.clone()) { out.push(other.clone()) }
+    }
+    out
+}
+
+/// Why a join unit with no text changes nothing a reader could see, or None where that is not so, or the unit is of another kind or has a text.
+pub fn JoinTables.same_join_words(j: JoinTables, mut fonts: InkFonts, book: ReviewBook, unit: ReviewUnit) -> Option<str> fails { SweepError } {
+    if unit.kind != .Join || unit.text != 0 { return .None }
+    let .Join { at } = unit.subject else { return .None }
+    let join = book.joins[at]
+    if (join.old.junction == 0) == (join.new.junction == 0) { return .None }
+    let side: u64 = if join.old.junction == 0 { 1 } else { 0 }
+    let state = if side == 1 { join.new } else { join.old }
+    let meant = (book.name(state.junction).to_owned(), state.extension)
+    let left = book.name(join.left).to_owned()
+    let right = book.name(join.right).to_owned()
+    let configs = book.names_of(unit.configs)
+    let rights = fonts.twins(side, right)?
+    for one in fonts.twins(side, left)? {
+        for other in rights {
+            if one == left && other == right { continue }
+            let same = !configs.is_empty()
+            for config in configs { same = same && j.joined(1 - side, one, other, config) == .Some(meant.clone()) }
+            if same { return .Some("${if side == 1 { "the accepted build" } else { "the new build" }} has the same two drawings meet in the same way, as $one + $other") }
+        }
+    }
+    .None
+}

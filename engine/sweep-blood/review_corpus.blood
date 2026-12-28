@@ -437,8 +437,17 @@ priv fn find_units(request: CorpusRequest, snapshot: Snapshot, sweep: Option<Swe
             if used { found.sets.push((set.clone(), held.label(set).clone())) }
         }
     }
+    let alike: Map<u32, str> = Map.new()
+    let tables: Option<JoinTables> = .None
+    for unit in found.units {
+        if unit.kind != .Join || unit.text != 0 { continue }
+        let .Join { at } = unit.subject else { continue }
+        if tables.is_none() { tables = .Some(JoinTables.load(snapshot.directory, request.new)?) }
+        if tables is .Some(held) { if held.same_join_words(mut fonts, book, unit)? is .Some(words) { alike.insert(at, words) } }
+    }
     let writer = UnitWriter.new(move book, finder.into_rows(), move fonts, SETTLED_CONFIGS)
     writer.combinations = found.combinations.clone()
+    writer.alike = move alike
     .Some((found, move writer))
 }
 

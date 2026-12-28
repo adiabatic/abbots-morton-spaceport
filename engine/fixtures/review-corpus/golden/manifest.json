@@ -84,7 +84,7 @@
    "picture_identical": {
     "units": 0,
     "rows": 0,
-    "method": "Shaped with uharfbuzz in both shipped fonts, kern-neutral, under every config in the unit's set; each placed outline rasterized onto the PIXEL_SIZE grid under nonzero winding and the whole window's cells unioned per font \u2014 both fonts paint exactly the same pixels in runs as wide under every config, so the only change is which glyph owns which pixel (an overlap removed at a junction, a stroke handed to a neighbor, a letter and its accent drawn by one glyph), which no reviewer can see. Refused, and left for a human, on any curved or off-grid outline or any off-grid placement."
+    "method": "Shaped with uharfbuzz in both shipped fonts, kern-neutral, under every config in the unit's set; each placed outline rasterized onto the PIXEL_SIZE grid under nonzero winding and the whole window's cells unioned per font \u2014 both fonts paint exactly the same pixels in runs as wide under every config, so the only change is which glyph owns which pixel (an overlap removed at a junction, a stroke handed to a neighbor, a letter and its accent drawn by one glyph), which no reviewer can see. Refused, and left for a human, on any curved or off-grid outline or any off-grid placement. A pair of glyphs that no text shows is approved where the other build joins two glyphs with the same outlines, metrics and anchors in the same way under every config, one of them under a name that one font alone has."
    }
   }
  },
