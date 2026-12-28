@@ -1,4 +1,4 @@
-"""The checked-in fixtures are what their writers in `engine/fixtures/` write: the review corpus fixtures' outline fonts, the sweep package's float reprs, and the build package's emission inputs and read-back cases. The other writers there are held where their fixtures are read: `engine/test_compile_readings.py`, `engine/test_review_accept_sweep.py` and `engine/test_sweep_boundary.py`."""
+"""The checked-in fixtures are what their writers in `engine/fixtures/` write: the review corpus fixtures' outline fonts, the sweep package's float reprs, and the build package's emission inputs and read-back cases. The other writers there are held where their fixtures are read: `engine/test_compile_readings.py` and `engine/test_review_accept_sweep.py`."""
 
 from __future__ import annotations
 

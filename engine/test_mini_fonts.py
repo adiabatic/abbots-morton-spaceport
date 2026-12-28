@@ -12,6 +12,7 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
+from engine.fixtures import make_readback_fixtures
 from engine.pipeline import (
     compile_exec,
     conform,
@@ -420,9 +421,9 @@ def full(read_back_full):
     return _base(read_back_full)
 
 
-def _glyph_file_records() -> dict[str, dict]:
-    """The records of every glyph file but the registry, read here and not from the compile's list of them, each under the name its glyph takes in a proportional font."""
-    directory = compile_exec.REPO_ROOT / "glyph_data"
+def _glyph_file_records(root: Path) -> dict[str, dict]:
+    """The records of every glyph file but the registry under the checkout `root`'s glyph_data/, read here and not from the compile's list of them, each under the name its glyph takes in a proportional font."""
+    directory = root / "glyph_data"
     return {
         key.replace(".prop", ""): record or {}
         for path in sorted(directory.glob("*.yaml"))
@@ -439,7 +440,8 @@ class TestTheFullFont:
         from fontTools.ttLib import TTFont
 
         order = TTFont(str(full.font)).getGlyphOrder()
-        records = _glyph_file_records()
+        # `full` is compiled from the copies of the glyph files under `make_readback_fixtures.GLYPH_ROOT`, so the glyphs and classes it holds are those of the copies.
+        records = _glyph_file_records(make_readback_fixtures.GLYPH_ROOT)
         # An accented letter with no anchor of its own holds a mark by its base's.
         classes = {
             name: 3 if record.get("is_mark") else 1
