@@ -57,7 +57,7 @@ import {
   searchUnits,
   drawnWithKerning,
   referenceText,
-  startsWithAccent,
+  accentClasses,
 } from '../static/render.js';
 
 const fixtureDir = new URL('../fixtures/', import.meta.url);
@@ -534,12 +534,18 @@ test('triageOrder reads a row\'s place in the manifest index and puts a record w
   assert.deepEqual(orderWorklist(rows, 'given').map((row) => row.id), ['b', 'a', 'c']);
 });
 
-test('startsWithAccent holds for a text whose first character is a combining accent', () => {
-  assert.equal(startsWithAccent({ text_entities: '&#x0307;' }), true);
-  assert.equal(startsWithAccent({ text_entities: '&#x0302;&#x030B;' }), true);
-  assert.equal(startsWithAccent({ text_entities: '&#x0061;&#x0307;' }), false, 'the accent has a letter to stand on');
-  assert.equal(startsWithAccent({ text_entities: '&#xE650;' }), false);
-  assert.equal(startsWithAccent({ text_entities: null }), false, 'a unit of a glyph no text draws');
+test('accentClasses says where the accents of a text need room', () => {
+  const classes = (text_entities) => accentClasses({ text_entities });
+  assert.deepEqual(classes('&#x0061;&#x0307;'), ['accented']);
+  assert.deepEqual(classes('&#x00C5;'), ['accented'], 'an accent built into a letter counts');
+  assert.deepEqual(classes('&#x0307;'), ['accented', 'leading-accent']);
+  assert.deepEqual(classes('&#x00DB;&#x0304;'), ['accented', 'stacked-above']);
+  assert.deepEqual(classes('&#x0302;&#x030B;'), ['accented', 'leading-accent', 'stacked-above']);
+  assert.deepEqual(classes('&#x00C7;&#x0328;'), ['accented', 'stacked-below']);
+  assert.deepEqual(classes('&#x0105;&#x0301;'), ['accented'], 'one accent on each side is no stack');
+  assert.deepEqual(classes('&#x0061;&#x0307;&#x0020;&#x0061;&#x0304;'), ['accented'], 'the accents of two letters are no stack');
+  assert.deepEqual(classes('&#xE650;'), []);
+  assert.deepEqual(classes(null), [], 'a unit of a glyph no text draws');
 });
 
 test('referenceText gives what San Francisco can show of a unit outside Quikscript', () => {

@@ -91,7 +91,7 @@ import {
   searchUnits,
   drawnWithKerning,
   referenceText,
-  startsWithAccent,
+  accentClasses,
 } from './render.js';
 import { deepLinkMove, emptyCorpus, indexCorpus, machineFolds, unitsInView, worklistUnits } from './corpus.js';
 import {
@@ -330,7 +330,7 @@ function rationaleEl(why, rows = null) {
 function buildSample(unit, side, featureSettings) {
   const sample = el('div', 'sample');
   sample.classList.toggle('kerned', drawnWithKerning(unit));
-  sample.classList.toggle('leading-accent', startsWithAccent(unit));
+  sample.classList.add(...accentClasses(unit));
   sample.style.fontFeatureSettings = featureSettings;
   const cell = el('div', `qs ${side}`);
   const plains = ['middle', 'actual'].map((scale) => el('div', `qs-plain ${scale} ${side}`));

@@ -99,10 +99,20 @@ export function namerDotStandInEntities(entities) {
   return entities.replace(/&#x0*b7;/giu, '&#xF8FF;');
 }
 
-// Whether the unit's text starts with a combining accent, which has no letter to stand on and so draws to the left of where the text starts.
-export function startsWithAccent(unit) {
-  const first = /^&#x([0-9a-f]+);/iu.exec(unit?.text_entities ?? '');
-  return first !== null && /^\p{M}/u.test(String.fromCodePoint(Number.parseInt(first[1], 16)));
+const ACCENT_BELOW = /[\u0316-\u0319\u031C-\u0333\u0339-\u033C\u0345\u0347-\u0349\u034D\u034E\u0353-\u0356]/u;
+
+// The classes of a sample whose accents reach past the box a line of text gets, which would cut them off: `accented` where the text has an accent, `leading-accent` where it starts with one, which has no letter to stand on and so draws to the left of where the text starts, and `stacked-above` and `stacked-below` where a letter has two on that side.
+export function accentClasses(unit) {
+  if (typeof unit?.text_entities !== 'string') return [];
+  const text = unit.text_entities.replace(/&#x([0-9a-f]+);/giu, (_entity, hex) => String.fromCodePoint(Number.parseInt(hex, 16))).normalize('NFD');
+  const stacks = text.match(/[\u0300-\u036F]+/gu) ?? [];
+  if (stacks.length === 0) return [];
+  const classes = ['accented'];
+  if (text.startsWith(stacks[0])) classes.push('leading-accent');
+  const below = stacks.map((stack) => [...stack].filter((accent) => ACCENT_BELOW.test(accent)).length);
+  if (stacks.some((stack, at) => stack.length - below[at] > 1)) classes.push('stacked-above');
+  if (below.some((count) => count > 1)) classes.push('stacked-below');
+  return classes;
 }
 
 // What San Francisco can show the usual form of in a unit's text, or null: of a unit of characters outside Quikscript, the words that draw something and whose accents all compose with their letters. San Francisco has no place for the accent of a letter that Unicode has no single character for, such as H̄, and draws it at the letter's right edge. Quikscript's letters are private-use code points, which it lacks or gives pictures of its own.
