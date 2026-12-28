@@ -74,18 +74,76 @@ priv fn verdicts_apart(answer: str, written: str) -> str fails { ams_kernel.Json
     std.text.join(out, "\n")
 }
 
-/// `fixtures/pins/pins.html` holds the pins of the pin pages as they stood at commit 3c023dee, one to a line, and `pins-mutated.html` the same pins with each expect string changed: a connection made another, a join made a break, a modifier added or dropped, a ligature claimed, split or made a maybe. `mini.glyph-facts.json` is the mini font's sidecar, made from the traits of its spec. `verdicts.txt` says of each pin, by its page and line, whether it is to `pass`, to `fail` or to be `invalid`. All four are edited by hand, and need not follow the pin pages. `answer.json.gz` is what `check-pins` answers about both against the mini font, which stands in for the Junior too, and is the program's own (`uv run python -m engine.tools.goldens pins`).
-@tag("golden", "golden-pins")
-test "the pins of the pin pages, as they are and with each expect string changed, get the recorded answer" {
+/// The pin at `place`, `page:line`, in the answer, or nothing.
+priv fn pin_at(doc: ams_kernel.Json, place: str) -> Option<u32> {
+    let pins = field_of(doc, doc.root, "pins")
+    for at in 0..doc.len(pins) {
+        let pin = doc.item(pins, at)
+        if "${doc.text(field_of(doc, pin, "page"))}:${doc.text(field_of(doc, pin, "line"))}" == place { return .Some(pin) }
+    }
+    .None
+}
+
+/// Error `at` of the pin at `place`, whole, or what is missing.
+priv fn pin_error(doc: ams_kernel.Json, place: str, at: u64) -> str {
+    let .Some(pin) = pin_at(doc, place) else { return "no pin at $place" }
+    let errors = field_of(doc, pin, "errors")
+    if at >= doc.len(errors) { return "no error $at of $place" }
+    doc.text(doc.item(errors, at)).to_owned()
+}
+
+/// What the answer says of the pin at `place`, `page:line`: the font of each of its runs, each set the run turns on after a `+`, how many runs it checked, the sets of its own `data-stylistic-set` after `sets`, how many errors it has after `errors`, how many runs it skipped after `skipped` and that it is pending after `pending`, each where there is any, and its faults of vocabulary, a line each.
+priv fn pin_said(doc: ams_kernel.Json, place: str) -> str {
+    let pins = field_of(doc, doc.root, "pins")
+    for at in 0..doc.len(pins) {
+        let pin = doc.item(pins, at)
+        if "${doc.text(field_of(doc, pin, "page"))}:${doc.text(field_of(doc, pin, "line"))}" != place { continue }
+        let runs = field_of(doc, pin, "runs")
+        let fonts: Vec<str> = []
+        for run in 0..doc.len(runs) {
+            let font = doc.text(field_of(doc, doc.item(runs, run), "font")).to_owned()
+            for set in kept_list(doc, field_of(doc, doc.item(runs, run), "features")) { font.push("+$set") }
+            fonts.push(font)
+        }
+        let out = "${std.text.join(fonts, " ")}, ${doc.text(field_of(doc, pin, "checked_runs"))} checked"
+        let sets = kept_list(doc, field_of(doc, pin, "features"))
+        if !sets.is_empty() { out.push(", sets ${std.text.join(sets, " ")}") }
+        let errors = doc.len(field_of(doc, pin, "errors"))
+        if errors > 0 { out.push(", errors $errors") }
+        let skipped = doc.len(field_of(doc, pin, "skipped_runs"))
+        if skipped > 0 { out.push(", skipped $skipped") }
+        if doc.kind(field_of(doc, pin, "pending")) != .Null { out.push(", pending") }
+        for fault in kept_list(doc, field_of(doc, pin, "vocabulary")) { out.push("\n$fault") }
+        return out
+    }
+    "no pin at $place"
+}
+
+/// `fixtures/pins/pins.html` holds the pins of the pin pages as they stood at commit 3c023dee, one to a line, and `pins-mutated.html` the same pins with each expect string changed: a connection made another, a join made a break, a modifier added or dropped, a ligature claimed, split or made a maybe. `mini.glyph-facts.json` is the mini font's sidecar, made from the traits of its spec. `verdicts.txt` says of each pin, by its page and line, whether it is to `pass`, to `fail` or to be `invalid`. All four are edited by hand, and need not follow the pin pages. The pins are checked against the mini font, which stands in for the Junior too. Besides the verdicts, the test states the runs of the pins that split into more than one, the sets of one that turns a set on for itself, how many errors some of those and a few more have, and that they skip no run and are not pending, a phrase of an error of a pin of each kind of `fail` (a set the font lacks, a glyph other than the one expected, a break where a join is expected and a join where a break is), the whole error of a failing maybe-ligature with five junctions, and the faults of vocabulary of an `invalid` pin of each kind.
+test "the pins of the pin pages, as they are and with each expect string changed, get the verdicts written for them" {
     provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz, Posix } {
         let root = sweep_package_file("fixtures/pins")
         let font = sweep_package_file("../review/fixtures/mini/Senior-Regular.otf")
         let (status, printed, told) = provide { std.sys.Stdio.Capture } { captured_run(["check-pins", root.clone(), "--pages=pins.html,pins-mutated.html", "--senior=$font", "--glyph-facts=$root/mini.glyph-facts.json", "--junior=$font"], []) }
         assert status == 0 && told.is_empty()
-        let apart = verdicts_apart(std.text.from_utf8(printed)?, std.sys.Fs.read_text("$root/verdicts.txt")?)?
+        let answer = std.text.from_utf8(printed)?
+        let apart = verdicts_apart(answer, std.sys.Fs.read_text("$root/verdicts.txt")?)?
         if !apart.is_empty() { std.test.fail_msg("No command writes the verdicts of fixtures/pins/verdicts.txt: change them there by hand if the new ones are meant.\n$apart") }
-        if leave_golden("fixtures/pins/answer.json.gz", std.text.from_utf8(printed)?) { return }
-        assert_kept("the answer", std.text.from_utf8(printed)?, std.text.from_utf8(gunzip(std.sys.Fs.read("$root/answer.json.gz")?)?)?)
+        let doc = ams_kernel.parse_json(answer)?
+        std.test.assert_eq("a pin with a force-junior span", pin_said(doc, "pins.html:441"), "junior senior, 2 checked")
+        std.test.assert_eq("a pin with a span of ss10", pin_said(doc, "pins.html:478"), "senior senior+ss10 senior, 3 checked, errors 2")
+        std.test.assert_eq("a pin of ss07", pin_said(doc, "pins.html:95"), "senior, 1 checked, sets ss07, errors 1")
+        std.test.assert_eq("a pin with a hyphen the mini font lacks", pin_said(doc, "pins.html:6"), "senior, 1 checked, errors 1")
+        std.test.assert_eq("a pin made a break where it joins", pin_said(doc, "pins-mutated.html:4"), "senior, 1 checked, errors 1")
+        let errors_said: [(str, u64, str)] = [("pins.html:95", 0, "[Senior-Regular.otf] the font has no ss07"), ("pins.html:6", 0, "Glyph 0: expected base hyphen, got '.notdef'"), ("pins.html:478", 1, "Glyph 0: expected base qsDay_qsEat, got 'qsDay.full'"), ("pins-mutated.html:1", 0, "Connection 0: expected join at y=0 between qsThaw.sole and qsAwe.sole.ex-y0, got 'break'"), ("pins-mutated.html:4", 0, "Connection 1: expected break between qsMay.loop.ex-y5 and qsZoo.full.en-y5.en-ext-1, got 'y5'")]
+        for (place, at, phrase) in errors_said {
+            let error = pin_error(doc, place, at)
+            if !error.contains(phrase) { std.test.assert_eq("error $at of the pin at $place", error, phrase) }
+        }
+        // The mini font has no ·Owe, and the header of a failing maybe-ligature names the shaped glyphs and the junctions between them in the order of the text.
+        std.test.assert_eq("the error of a maybe-ligature pin with five junctions", pin_error(doc, "pins.html:400", 0), "[Senior-Regular.otf] No interpretation matched for run '\\ue65c\\ue67c\\ue667\\ue653\\ue67a\\ue668' in '·She | ·Owe | ·Low ~x~ ·Day+|Utter ~x~ ·Roe' (shaped: ['qsShe.sole', '.notdef', 'qsLow.sole.ex-y5', 'qsDay_qsUtter.full.en-y5.ex-y5', 'qsRoe.sole.en-y5']; junctions: ['break', 'break', 'y5', 'lig', 'y5']).\n  Interpretation 1: Glyph 1: expected base qsOwe, got '.notdef'\n  Interpretation 2: Glyph 1: expected base qsOwe, got '.notdef'")
+        std.test.assert_eq("a pin of an unknown modifier", pin_said(doc, "pins-mutated.html:206"), "senior, 1 checked\npins-mutated.html:206: unknown modifier .bogus: doc/data-expect.md lists the vocabulary (`CheckFont.modifier_holds`)")
+        std.test.assert_eq("a pin that does not fit its text", pin_said(doc, "pins-mutated.html:5"), "senior, 0 checked\npins-mutated.html:5: '\\\\· | ·Day+Utter+Roe' does not fit its text: Expected connection operator at pos 15: '+Roe'")
     }
 }
 

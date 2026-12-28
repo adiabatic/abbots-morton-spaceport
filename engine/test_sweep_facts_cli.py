@@ -1,6 +1,6 @@
 """Tests of `ams-build sweep-facts` through its command line, over a small font and its tables: the exit statuses, the answer, the timings, and what a refused or a failed run leaves on disk.
 
-The facts themselves are tested in `engine/build-blood/sweep_facts_cases_tests.blood`, whose fixtures these are.
+The facts themselves are tested in `engine/build-blood/sweep_facts_cases_tests.blood`, whose fixtures these are. The join table is the `letters` fixture of `engine/fixtures/make_emit_fixtures.py`, which `make_emit_fixtures.stage` writes beside the request as a build leaves it.
 """
 
 import json
@@ -10,6 +10,7 @@ from typing import Any
 
 import pytest
 
+from engine.fixtures import make_emit_fixtures
 from engine.pipeline import build_exec
 from engine.tools import console
 
@@ -30,6 +31,9 @@ def build(tmp_path: Path) -> Path:
     for path in FACTS.iterdir():
         if path.name not in ("answer.json", "cases.json", "facts.json"):
             shutil.copyfile(path, tmp_path / path.name)
+    make_emit_fixtures.stage(
+        next(fixture for fixture in make_emit_fixtures.FIXTURES if fixture.name == "letters"), tmp_path
+    )
     shutil.copyfile(FIXTURES / "readback" / "letters" / "font.otf", tmp_path / "font.otf")
     request = json.loads((FACTS / "request.json").read_text())
     table = request["table"]

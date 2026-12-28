@@ -1,6 +1,6 @@
 // Tests of the shape check, over one small inventory and copies of it with a part replaced.
 //
-// `fixtures/kern-inventory/shapes.json` holds one whole inventory, `document`, which is the case `world-rep-member`'s but for the Manual's hash in its stamp, and `cases`, each with a `name`, one `change` to it (`replace` it with a value, `set` a value at a path, or `remove` what is there) and the `errors` the check gives. The changes are written by hand, and the errors are the check's own (`uv run python -m engine.tools.goldens kern-inventory`).
+// `fixtures/kern-inventory/shapes.json` holds one whole inventory, `document`, which is the case `world-rep-member`'s but for the Manual's hash in its stamp, and `cases`, each with a `name`, one `change` to it (`replace` it with a value, `set` a value at a path, or `remove` what is there) and the `errors` the check gives. The changes are written by hand, and the errors are the check's own (`uv run python -m engine.tools.goldens kern-inventory`). The errors stay recorded: each case breaks one part of a small inventory, and its errors name that part in a line or two, so they state what the check finds.
 namespace ams_build
 
 priv fn parsed(text: str) -> ams_kernel.Json {

@@ -10,7 +10,7 @@ A test that writes goldens has two tags, `@tag("golden", "golden-<group>")`. Wit
 
 What is left is one JSON object to a file. `file` is the golden, by its path from `engine/`, and its `text` is the whole of it, unpacked where the golden's name ends in `.gz`. A file of cases holds answers among its inputs, so an answer names the object at `at`, a path of keys and list positions, and either the members to `set` there and the ones it is to be `without`, or a member, `edits`, that holds `text` as edits of the golden `base`. Such a file cannot be made anew when it is gone, because the inputs are nobody's answer.
 
-Other expected values have another origin and are not written here: the kept answers of whole runs (`make_kept_answers.py` in each package's `fixtures/`), the spec loader's cases, and the ones that say what is right whatever the code answers, such as `engine/build-blood/fixtures/windows-parts/*.json`, the phrases of refusals and the `expect` members in `whole-read-backs/cases.json`, the verdicts of the pins (`engine/sweep-blood/fixtures/pins/verdicts.txt`), or a text in a test's source.
+Other expected values have another origin and are not written here: the kept answers of whole runs (`make_kept_answers.py` in each package's `fixtures/`), the spec loader's cases, the `expect` members in `readback/cases.json`, whose `said` phrases are clauses taken from the read-back's report when each case was written and kept by hand, and the ones that say what is right whatever the code answers, such as `engine/build-blood/fixtures/windows-parts/*.json`, the phrases of refusals and the `expect` members in `whole-read-backs/cases.json`, the verdicts of the pins (`engine/sweep-blood/fixtures/pins/verdicts.txt`), or a text in a test's source.
 """
 
 from __future__ import annotations
@@ -44,7 +44,7 @@ PYTHON_GROUPS = {
 }
 _PLACES = re.compile(r"(?:build|sweep)-blood/fixtures/(?!.*\.\.)[^\0]+")
 # The folder of goldens that a file is in, which holds nothing else.
-_FOLDER = re.compile(r"((?:[^/]+/)+?(?:golden|packed|mini-build-golden))/")
+_FOLDER = re.compile(r"((?:[^/]+/)+?(?:golden|mini-build-golden))/")
 # The pieces of a text that an edit takes out or puts in whole.
 _PIECES = re.compile(r"[^\n,{\[]*[\n,{\[]|[^\n,{\[]+")
 

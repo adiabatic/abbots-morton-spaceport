@@ -1,10 +1,10 @@
 // The tests of the windows files against recorded passes, `fixtures/windows-parts/`.
 //
-// Each sequence takes one tables directory through scripted passes over small payloads: the changes made to the directory before a pass, the payload the kernel would write for either route, whether the pass is given up, and what must come of it: every route, every byte count and refusal, every name deleted, every head line, every file in the directory, the claim record and the counts lines. `packed/` holds the size and the SHA-256 of each file a sequence packs, by the pass that wrote it. `refusals.json` holds the readers' refusals, the names, and when a fold is due.
+// Each sequence takes one tables directory through scripted passes over small payloads: the changes made to the directory before a pass, the payload the kernel would write for either route, whether the pass is given up, and what must come of it: every route, every byte count and refusal, every name deleted, every head line, every file in the directory, the claim record and the counts lines. `refusals.json` holds the readers' refusals, the names, and when a fold is due.
 //
 // A sequence is edited by hand: it says what is right, and no command writes it. Its file holds what it shows (`about`), the most segments a head takes (`cap`), the configurations and the `passes`. A pass has its `run`, the changes made to the directory `before` it, its `kind`, `build` or `restamp`, whether it is given up after its payloads are read (`abort`), and for each configuration its stamp, its table's digest and both payloads the kernel could write, `whole` for a base and `delta` for a segment. `expect` is what the pass leaves.
 //
-// `expect` leaves out the size and the SHA-256 that a head records for each packed file, the byte count of a part's `written` line, and that of a head's `changed` or `kept` line, since all of them move with the packed bytes. The tests hold those to the files themselves and to `packed/`, which is the program's own output (`uv run python -m engine.tools.goldens windows-parts`), so a change in how the packer compresses shows there alone. `refusals.json` is edited by hand too.
+// `expect` records a packed file by its gzip header and the size and SHA-256 of what it unpacks to, so each part is held to the rows it is to hold. It leaves out the size and the SHA-256 that a head records for each packed file, the byte count of a part's `written` line, and that of a head's `changed` or `kept` line, since all of them move with the packed bytes: the head's are held to the files themselves when the parts are opened, and nothing holds the packed bytes, so a change in how the packer compresses that unpacks to the same rows fails no test. `refusals.json` is edited by hand too.
 namespace ams_build
 
 priv const WINDOWS_FIXTURES: str = "fixtures/windows-parts"
@@ -280,8 +280,8 @@ priv fn restamp_route(config: str, directory: str, move head: Head) -> WindowRou
     WindowRoute.restamped(config, directory, move head, found)?
 }
 
-/// Holds the directory after a pass to what is recorded of it, and adds the pass's newly packed files to `packed`.
-priv fn hold_directory(doc: ams_kernel.Json, pass: u32, number: u64, configs: [str], tables: str, mut packed: ams_sweep.JsonPen, mut before: Map<str, str>) needs { std.sys.Host, ams_sweep.Posix } fails { std.sys.IoError, PartsError } {
+/// Holds the directory after a pass to what is recorded of it.
+priv fn hold_directory(doc: ams_kernel.Json, pass: u32, configs: [str], tables: str) needs { std.sys.Host, ams_sweep.Posix } fails { std.sys.IoError, PartsError } {
     let expect = at_key(doc, pass, "expect")
     let lines = ams_sweep.JsonPen.new(ams_sweep.COMPACT)
     lines.begin_map()
@@ -303,17 +303,6 @@ priv fn hold_directory(doc: ams_kernel.Json, pass: u32, number: u64, configs: [s
         let bytes = std.sys.Fs.read("$tables/${names[at]}")?
         let told = described_file(names[at], bytes)
         assert names[at] == doc.key(files, at) && told == ams_sweep.json_value_text(doc, doc.value(files, at))
-        if !told.starts_with("{\"kind\":\"gzip\"") { continue }
-        let sha256 = ams_kernel.sha256_hex(bytes)
-        if before.get_view(names[at]) is .Some(held) && held == sha256 { continue }
-        packed.key("pass ${if number < 10 { "0" } else { "" }}$number: ${names[at]}")
-        packed.begin_map()
-        packed.key("size")
-        packed.count(bytes.len())
-        packed.key("sha256")
-        packed.text(sha256)
-        packed.end_map()
-        before.insert(names[at].clone(), sha256)
     }
 }
 
@@ -328,9 +317,6 @@ priv fn run_sequence(directory: str, name: str) -> u64 needs { std.sys.Host, ams
     let configs: Vec<str> = []
     let listed = at_key(doc, doc.root, "configs")
     for at in 0..doc.len(listed) { configs.push(doc.text(doc.item(listed, at)).to_owned()) }
-    let packed = ams_sweep.JsonPen.new(ams_sweep.COMPACT)
-    packed.begin_map()
-    let before: Map<str, str> = Map.new()
     let phases = CountsPhases { path: "$root/counts", seen: 0, pen: ams_sweep.JsonPen.new(ams_sweep.COMPACT) }
     let passes = at_key(doc, doc.root, "passes")
     for number in 0..doc.len(passes) {
@@ -346,22 +332,16 @@ priv fn run_sequence(directory: str, name: str) -> u64 needs { std.sys.Host, ams
         if text_at(doc, pass, "kind") == "restamp" { run_restamp_pass(doc, pass, configs, tables, counts, mut phases, mut removed)? } else { run_build_pass(doc, pass, configs, tables, "$root/cycle", number_at(doc, doc.root, "cap"), counts, mut phases, mut removed)? }
         let expect = at_key(doc, pass, "expect")
         assert removed_text(configs, removed) == value_at(doc, expect, "removed")
-        hold_directory(doc, pass, number, configs, tables, mut packed, mut before)?
+        hold_directory(doc, pass, configs, tables)?
         let claim: Option<str> = if FileId.at("$root/cycle/$FOLD_CLAIM_NAME")?.is_some() { .Some(whole_text("$root/cycle/$FOLD_CLAIM_NAME")) } else { .None }
         let recorded = at_key(doc, expect, "claim")
         assert (claim ?? "") == (if doc.kind(recorded) == .String { doc.text(recorded).to_owned() } else { "" })
         phases.pen.end_list()
         assert phases.pen.take() == value_at(doc, expect, "counts")
     }
-    packed.end_map()
-    let held = packed.take()
-    if leave_golden_json("$WINDOWS_FIXTURES/packed/$name.json", held, 2) { return doc.len(passes) }
-    let golden = read_fixture("packed/$name.json")
-    assert held == ams_sweep.json_value_text(golden, golden.root)
     doc.len(passes)
 }
 
-@tag("golden", "golden-windows-parts")
 test "each recorded sequence has its test" {
     provide { std.sys.Host } {
         let names: Vec<str> = []
@@ -370,15 +350,6 @@ test "each recorded sequence has its test" {
     }
 }
 
-test "the sizes and hashes of packed files are those of the recorded sequences" {
-    provide { std.sys.Host } {
-        let wanted: Vec<str> = []
-        for entry in std.sys.Fs.list(package_file(WINDOWS_FIXTURES))? { if entry.kind != .Dir && entry.name != "refusals.json" { wanted.push(entry.name.clone()) } }
-        assert goldens_apart("$WINDOWS_FIXTURES/packed", wanted)? == ""
-    }
-}
-
-@tag("golden", "golden-windows-parts")
 test "a first build, a head alone and segments are as recorded" {
     provide { std.sys.Host, ams_sweep.Posix } {
         let dir = std.r#test.TempDir.with_prefix("ams-build-windows")?
@@ -388,7 +359,6 @@ test "a first build, a head alone and segments are as recorded" {
     }
 }
 
-@tag("golden", "golden-windows-parts")
 test "a fold when due, at its overrun and by the most segments is as recorded" {
     provide { std.sys.Host, ams_sweep.Posix } {
         let dir = std.r#test.TempDir.with_prefix("ams-build-windows")?
@@ -398,7 +368,6 @@ test "a fold when due, at its overrun and by the most segments is as recorded" {
     }
 }
 
-@tag("golden", "golden-windows-parts")
 test "a head or a part that does not read, leftovers and a pass given up are as recorded" {
     provide { std.sys.Host, ams_sweep.Posix } {
         let dir = std.r#test.TempDir.with_prefix("ams-build-windows")?

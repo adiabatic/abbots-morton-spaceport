@@ -1,4 +1,10 @@
 {
  "test": "engine/test_ligature_outgoing.py::test_a_record_added_above_a_named_one_moves_no_exception_or_replacement",
- "omissions": false
+ "omissions": false,
+ "holds": [
+  "spec/runes/qsDay_qsIt/stances",
+  "spec/runes/qsIt/stances",
+  "spec/runes/qsDay_qsIt/policy",
+  "spec/runes/qsIt/policy"
+ ]
 }

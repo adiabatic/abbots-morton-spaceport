@@ -13,13 +13,17 @@ The build with the other version is made in a checkout of its own, `HOME/checkou
 
 Nothing is downloaded for the other version but the HarfBuzz source, where this checkout has none yet either: a compiler or a package that this machine lacks stops the run with the command that gets it.
 
-Run as: uv run python -m engine.tools.blood_compare VERSION|COMMIT
+With `--runs`, it makes the programs of both sides in the same way and runs them over the test inputs instead of making two builds: `make blood-compare ARGS=--runs`, or `ARGS='--runs <version|commit>'`, where the commit is `HEAD` when none is named. It is the check, in minutes, that a change to the packages meant to change no output leaves every font and answer of the test runs as it was. The inputs are laid once, from today's tree, under `HOME/inputs`, and both sides read them there, whatever the other commit holds: the runs that `program_runs(scratch)` gives in each module of `RUN_SOURCES`, and a line names a module that gives none. Those runs, which the comment above `RUN_SOURCES` lists, are what it checks: an output of the programs that none of them makes, such as the read-back reports of `engine/build-blood/fixtures/readback/`, a passing check-sets report or the packed windows parts, has no byte check. A file a run reads that the side's own programs make (`compile:` in `engine/fixtures/program_runs.py`) is made by that side's earlier run. Each side records under its folder, for each run by its name, the run's `status`, its `stdout`, its `stderr` unless the run's `told` is false, each file of its folder that it wrote or changed under `wrote/`, and the files it deleted in `gone`, with the run's folder as `@AT@` and the values that the run's `masks` name, which a run measures or takes from the clock, as `0`. A font that differs is named with the tags of its tables that differ. The exit statuses are those of builds. A commit that differs from today's in the packages' tests and fixtures alone is refused, since its programs are today's. It compares two commits on one machine, and no gate runs it.
+
+Run as: uv run python -m engine.tools.blood_compare VERSION|COMMIT, or uv run python -m engine.tools.blood_compare --runs [VERSION|COMMIT]
 """
 
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import hashlib
+import importlib
 import io
 import json
 import os
@@ -29,11 +33,11 @@ import subprocess
 import sys
 import tarfile
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from engine.tools import blood_build, build_record, harfbuzz_source, sweep_binary
+from engine.tools import blood_build, blood_harfbuzz, build_record, harfbuzz_source, sweep_binary
 from engine.tools.peak_rss import format_gb
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -55,6 +59,26 @@ PACKAGES = (
     *(path.as_posix() for path in blood_build.WORKSPACE_FILES),
     *((blood_build.WORKSPACE / package).as_posix() for package in blood_build.PACKAGES),
 )
+# The modules whose `program_runs(scratch: Path) -> list[ProgramRun]` gives the runs that `--runs` compares (`engine/fixtures/program_runs.py`). `program_runs` gives the kept compile and sweep runs of its `KEPT` and the case folders of its `CASES` that exist; `output_runs` gives the runs of glyph-chain, the emission, kern-inventory, explain, probe, check-pins and the spec loader over the fixtures of their Blood tests. `make_readback_fixtures` is to give the read-back cases' fonts and `sweep_cases` the sweep runs over the session builds: one that has no `program_runs`, or does not exist, gives no runs, and a line of the report names it. An output that no run of these makes has no byte check.
+RUN_SOURCES = (
+    "engine.fixtures.program_runs",
+    "engine.fixtures.output_runs",
+    "engine.fixtures.make_readback_fixtures",
+    "engine.fixtures.sweep_cases",
+)
+# The folder under `HOME` where `--runs` lays the inputs both sides read, and the file there that lists the runs.
+INPUTS = "inputs"
+RUNS = "runs.json"
+# The folder under `HOME` where each side's runs go on, one side after the other.
+WORK = "work"
+# The programs whose runs are told to count what they copy, in `counts.tsv` of the run's folder, which a program writes to only where a case has the file.
+COUNTED = frozenset({"ams-sweep"})
+# The variables a run does not take from this process: a cycle's counts file and its run id.
+UNINHERITED = ("AMS_OUTPUT_COUNTS", "AMS_CYCLE_RUN")
+# How long a run is waited for before it is killed and recorded as timed out.
+RUN_TIMEOUT = 600
+# What the first bytes of a font are.
+FONT_TAGS = (b"OTTO", b"\x00\x01\x00\x00", b"true")
 
 
 @dataclass(frozen=True)
@@ -122,27 +146,63 @@ def compare(first: Path, second: Path) -> Difference:
     return Difference(tuple(only), tuple(content), tuple(folder), len(both))
 
 
-def report_lines(difference: Difference, compared: str = "", note: str = "") -> list[str]:
-    """The lines that name what `compare` found, the verdict last, which says what was `compared` and ends with `note`."""
+def report_lines(
+    difference: Difference,
+    compared: str = "",
+    note: str = "",
+    details: Mapping[str, str] | None = None,
+    kind: str = "build",
+) -> list[str]:
+    """The lines that name what `compare` found, the verdict last, which says what was `compared` of the two `kind`s and ends with `note`. `details` holds what is said after the name of a file that differs."""
+    details = details or {}
     lines = [f"only in {home}: {name}" for home, name in difference.only]
-    lines += [f"differs: {name}" for name in difference.content]
+    lines += [f"differs: {name}{details.get(name, '')}" for name in difference.content]
     lines += [f"differs only in the folder it names: {name}" for name in difference.folder]
-    verdict = "the two builds differ" if difference.real else "the two builds agree"
+    verdict = f"the two {kind}s differ" if difference.real else f"the two {kind}s agree"
     return [
         *lines,
-        f"blood-compare: {verdict}{compared}: {difference.files} files in both, {len(difference.content)} of them different, {len(difference.folder)} different only in the folder they name, {len(difference.only)} in one build only{note}",
+        f"blood-compare: {verdict}{compared}: {difference.files} files in both, {len(difference.content)} of them different, {len(difference.folder)} different only in the folder they name, {len(difference.only)} in one {kind} only{note}",
     ]
 
 
-def _compared(sides: tuple[Side, Side]) -> tuple[str, str]:
-    """What the verdict says of the two builds: what they are and the alphabet when it is narrowed, and, where one Blood version compiled both, that they do not test another."""
+def font_tables(data: bytes) -> dict[str, bytes] | None:
+    """The tables of the font `data`, by tag in the order of its table directory, or None when it is no font or its directory names bytes it does not hold."""
+    if data[:4] not in FONT_TAGS or len(data) < 12:
+        return None
+    count = int.from_bytes(data[4:6], "big")
+    tables: dict[str, bytes] = {}
+    for place in range(count):
+        record = data[12 + 16 * place : 28 + 16 * place]
+        if len(record) < 16:
+            return None
+        start, length = int.from_bytes(record[8:12], "big"), int.from_bytes(record[12:], "big")
+        if start + length > len(data):
+            return None
+        tables[record[:4].decode("latin-1")] = data[start : start + length]
+    return tables
+
+
+def font_detail(first: bytes, second: bytes) -> str:
+    """What is said after the name of a font that differs: the tags of its tables that differ or that only one of the two holds, or, where every table agrees, that its table directory differs. Empty when either is no font."""
+    one, two = font_tables(first), font_tables(second)
+    if one is None or two is None:
+        return ""
+    tags = [tag for tag in {**one, **two} if one.get(tag) != two.get(tag)]
+    if not tags:
+        return ", in its table directory alone"
+    return f", in its {'table' if len(tags) == 1 else 'tables'} {', '.join(repr(tag) for tag in tags)}"
+
+
+def _compared(sides: tuple[Side, Side], runs: bool = False) -> tuple[str, str]:
+    """What the verdict says of the two builds, or of the two sides' `runs`: what they are and, for builds, the alphabet when it is narrowed, and, where one Blood version compiled both, that they do not test another."""
     from engine.pipeline import spec_load
 
     first, second = sides
-    runes = spec_load.alphabet_token()
+    runes = None if runs else spec_load.alphabet_token()
     alphabet = "" if runes is None else f", over the runes {runes} alone"
+    which = "both sides' programs were" if runs else "both builds were"
     note = (
-        f". Both builds were compiled with Blood {first.blood}, so this says nothing about a move to another version"
+        f". {which.capitalize()} compiled with Blood {first.blood}, so this says nothing about a move to another version"
         if first.blood == second.blood
         else ""
     )
@@ -206,8 +266,8 @@ def _sources() -> str:
     return build_record.digest(ROOT, [ROOT / name for name in sorted(set(listed.split("\0")) - {""})])
 
 
-def _versions(against: str, command: str) -> tuple[Side, Side]:
-    """The two builds of a comparison, the one `against` names first; `command` is the `blood` command. Raises `BloodError` when `against` names nothing to compare, or a version this machine lacks."""
+def _versions(against: str, command: str, runs: bool = False) -> tuple[Side, Side]:
+    """The two sides of a comparison, of builds or of `runs`, the one `against` names first; `command` is the `blood` command. Raises `BloodError` when `against` names nothing to compare, or a version this machine lacks."""
     pinned = blood_build.pinned_version(ROOT)
     commit = None
     whose = "today's"
@@ -218,7 +278,7 @@ def _versions(against: str, command: str) -> tuple[Side, Side]:
                 f"{blood_build.LOCK_FILE} pins Blood {pinned} itself: name another version, or a commit"
             )
     else:
-        commit = name = _commit(against)
+        commit = name = _commit(against, runs)
         whose = f"commit {commit}'s"
         lock = f"{commit}:{blood_build.LOCK_FILE.as_posix()}"
         version = blood_build.locked_version(_git("show", lock).decode(), lock)
@@ -231,8 +291,20 @@ def _versions(against: str, command: str) -> tuple[Side, Side]:
     )
 
 
-def _commit(against: str) -> str:
-    """The short id of the commit `against` names. Raises `BloodError` when it names none, or one without the Blood packages, or one whose packages and lock are today's."""
+def program_source(name: str) -> bool:
+    """Whether the path `name`, from the root, is one of the files the programs are compiled from (`blood_build.source_paths`) where a checkout takes it from a commit: the workspace's manifest and lock, and the packages' Blood sources and manifests, their tests and the HarfBuzz source aside."""
+    if name in {path.as_posix() for path in blood_build.WORKSPACE_FILES}:
+        return True
+    vendored = f"{(blood_harfbuzz.PACKAGE_HOME / 'src').as_posix()}/"
+    return (
+        name.endswith(".blood")
+        and not name.endswith(blood_build.TEST_SUFFIX)
+        and not name.startswith(vendored)
+    )
+
+
+def _commit(against: str, runs: bool = False) -> str:
+    """The short id of the commit `against` names. Raises `BloodError` when it names none, or one without the Blood packages, or one whose packages and lock are today's, or, for `runs`, whose programs' sources and lock are today's (`program_source`), since its programs' runs cannot differ from today's."""
     try:
         commit = _git("rev-parse", "--short", "--verify", f"{against}^{{commit}}").decode().strip()
     except blood_build.BloodError as error:
@@ -243,7 +315,12 @@ def _commit(against: str) -> str:
             f"commit {commit} does not hold the Blood packages: it has no {', '.join(missing)}"
         )
     edited = _git("diff", "--name-only", commit, "--", *PACKAGES)
-    if not edited + _git("ls-files", "--others", "--exclude-standard", "--", *PACKAGES):
+    edited += _git("ls-files", "--others", "--exclude-standard", "--", *PACKAGES)
+    if runs and not any(program_source(name) for name in edited.decode().splitlines()):
+        raise blood_build.BloodError(
+            f"commit {commit} has today's program sources and lock, so the programs' runs cannot differ: name a commit whose packages differ from today's outside their tests and fixtures"
+        )
+    if not edited:
         raise blood_build.BloodError(
             f"commit {commit} has today's Blood packages and lock, so there is nothing to compare: name the commit before the one that moved {blood_build.LOCK_FILE} to another version"
         )
@@ -294,11 +371,13 @@ def _blood(
         raise blood_build.BloodError(f"`blood {' '.join(arguments)}` did not run: {error}") from None
 
 
-def _start(sides: Sequence[Side]) -> None:
-    """Delete what the run before left under `HOME`, which `MADE` lists, and what stands where `sides` go, and list the names this run makes before it makes any."""
+def _start(sides: Sequence[Side], runs: bool = False) -> None:
+    """Delete what the run before left under `HOME`, which `MADE` lists, and what stands where `sides` go, and list the names this run makes before it makes any: with `runs`, the inputs and each side's folder of runs too."""
     listed = HOME / MADE
     names = [name for side in sides for name in (side.name, f"{side.name}.json")]
     names += [side.checkout.name for side in sides if side.other]
+    if runs:
+        names += [INPUTS, WORK]
     earlier = listed.read_text(encoding="utf-8").splitlines() if listed.exists() else []
     for name in {*earlier, *names}:
         path = HOME / name
@@ -341,15 +420,17 @@ def _have_packages(command: str, side: Side) -> None:
         )
 
 
-def _made(side: Side) -> dict | None:
-    """Make `side`'s build in a child and return what it says of itself, or None when it failed, which the child's own output explains and a line here ends."""
+def _made(side: Side, inputs: Path | None = None) -> dict | None:
+    """Make `side`'s build in a child, or with `inputs` run its programs over the runs laid there, and return what it says of itself, or None when it failed, which the child's own output explains and a line here ends."""
     directory, answer = HOME / side.name, HOME / f"{side.name}.json"
     directory.mkdir(parents=True)
+    what = "build" if inputs is None else "runs"
     print(
-        f"blood-compare: the {side.name} build, {side.what}, into {directory.relative_to(ROOT)}", flush=True
+        f"blood-compare: the {side.name} {what}, {side.what}, into {directory.relative_to(ROOT)}", flush=True
     )
+    mode = ["--build"] if inputs is None else ["--run-inputs", str(inputs)]
     status = subprocess.run(
-        [sys.executable, "-m", "engine.tools.blood_compare", "--build", str(directory), str(answer)],
+        [sys.executable, "-m", "engine.tools.blood_compare", *mode, str(directory), str(answer)],
         cwd=side.checkout,
         env={**os.environ, **side.environment},
     ).returncode
@@ -361,7 +442,7 @@ def _made(side: Side) -> dict | None:
         why = f": its programs were compiled with Blood {made['blood']}, not {side.blood}"
     elif status == UNCOMPILED and side.other and side.commit is None:
         why = f": today's packages do not compile with Blood {side.blood}. Name a commit whose packages do, such as the one before the lock moved"
-    print(f"blood-compare: the {side.name} build failed, so nothing was compared{why}", file=sys.stderr)
+    print(f"blood-compare: the {side.name} {what} failed, so nothing was compared{why}", file=sys.stderr)
     return None
 
 
@@ -373,10 +454,218 @@ def _peak(made: dict) -> str:
     return ", ".join(readings) or "not read"
 
 
+def _compiled(made: str, case: str) -> tuple[str, str] | None:
+    """Where the file that `made` names comes from when a side's own programs make it, a `compile:` file or an edit of one, and so each side's child rather than the laying of the inputs: the earlier run of the case `case`, by its name, and the file it writes. None for any other."""
+    while made.startswith("edit:"):
+        made = made.split(":", 2)[2]
+    kind, _, rest = made.partition(":")
+    if kind != "compile":
+        return None
+    run, _, name = rest.partition("/")
+    return f"{case}/{run}", name
+
+
+def _sources_of_runs() -> tuple[list[tuple[str, Callable[[Path], list]]], list[str]]:
+    """The modules of `RUN_SOURCES` that give runs, each with its `program_runs`, and a line for each one that gives none."""
+    found: list[tuple[str, Callable[[Path], list]]] = []
+    lines: list[str] = []
+    for source in RUN_SOURCES:
+        try:
+            module = importlib.import_module(source)
+        except ModuleNotFoundError as error:
+            if error.name != source:
+                raise
+            lines.append(f"blood-compare: {source} does not exist, so it gives no runs")
+            continue
+        give = getattr(module, "program_runs", None)
+        if give is None:
+            lines.append(f"blood-compare: {source} has no program_runs, so it gives no runs")
+            continue
+        found.append((source, give))
+    return found, lines
+
+
+def _made_by(scratch: Path, earlier: Mapping[str, bytes] | None = None) -> Callable[[str, str], bytes]:
+    """What resolves a `made` string (`engine/fixtures/program_runs.py`): `<fixture>:<path>` as a file of a session build under `scratch`, `edit:<function>:<from>` through the edit registered under that name, and, given `earlier`, the files earlier runs wrote, by `<case>/<run>/<file>`, `compile:<run>/<file>` of the case `case`."""
+    from engine.fixtures import program_runs
+
+    def resolve(made: str, case: str) -> bytes:
+        kind, _, rest = made.partition(":")
+        if kind == "edit":
+            name, _, source = rest.partition(":")
+            if name not in program_runs.EDITS:
+                raise ValueError(f"no edit is registered as {name}")
+            return program_runs.EDITS[name](resolve(source, case))
+        if kind == "compile":
+            if earlier is None or f"{case}/{rest}" not in earlier:
+                raise ValueError(f"no earlier run of {case} wrote {rest}")
+            return earlier[f"{case}/{rest}"]
+        path = scratch / kind / rest
+        if not path.is_file():
+            raise ValueError(f"the session build {kind} has no {rest}")
+        return path.read_bytes()
+
+    return resolve
+
+
+def lay_inputs(inputs: Path) -> tuple[int, list[str]]:
+    """Lay every run that `RUN_SOURCES` gives under `inputs`, each in a folder of its own with `@AT@` left in its files, and list them in `RUNS` there, with the files a side's own programs make left for its child. Return the number of runs and the lines that name the sources that give none. Raises `ValueError` when a run cannot be laid."""
+    from engine.fixtures import program_runs
+
+    scratch = inputs / "scratch"
+    scratch.mkdir(parents=True)
+    found, lines = _sources_of_runs()
+    resolve = _made_by(scratch)
+    listed: list[dict] = []
+    names: set[str] = set()
+    for _source, give in found:
+        for run in give(scratch):
+            if run.name in names:
+                raise ValueError(f"two runs are named {run.name}")
+            if run.goes_on and (not listed or listed[-1]["name"].rpartition("/")[0] != run.case):
+                raise ValueError(f"{run.name} goes on in the folder of a run of another case")
+            folder = inputs / f"{len(listed):05}"
+            folder.mkdir()
+            laid = {name: made for name, made in run.made.items() if _compiled(made, run.case) is None}
+            for made in run.made.values():
+                if (compiled := _compiled(made, run.case)) is not None and compiled[0] not in names:
+                    raise ValueError(f"{run.name} reads {made}, which no earlier run of its case writes")
+            program_runs.lay(
+                dataclasses.replace(run, made=laid),
+                folder,
+                lambda made, case=run.case: resolve(made, case),
+                place=program_runs.AT,
+            )
+            listed.append(
+                {
+                    "name": run.name,
+                    "program": run.program,
+                    "arguments": list(run.arguments),
+                    "input": run.input,
+                    "goes_on": run.goes_on,
+                    "masks": list(run.masks),
+                    "told": run.told,
+                    "made": sorted(laid),
+                    "deferred": {name: made for name, made in run.made.items() if name not in laid},
+                }
+            )
+            names.add(run.name)
+    (inputs / RUNS).write_text(json.dumps(listed, indent=1), encoding="utf-8")
+    return len(listed), lines
+
+
+def _tree(at: Path) -> dict[str, bytes]:
+    return {
+        path.relative_to(at).as_posix(): path.read_bytes() for path in sorted(at.rglob("*")) if path.is_file()
+    }
+
+
+def _without_key(text: str, key: str) -> str:
+    """`text` with a 0 in place of the value of every `key`: an object without objects in it, a string, or a number."""
+    return re.sub(rf'("{re.escape(key)}": *)(\{{[^}}]*\}}|"[^"]*"|[^,}}\n]*)', r"\g<1>0", text)
+
+
+def as_recorded(data: bytes, at: Path, masks: Sequence[str]) -> bytes:
+    """`data` as a side records it: with the run's folder `at` as `@AT@`, and, where it is UTF-8 text, without the lines that start with `[t] `, which tell times, and with a 0 for the value of each key of `masks`."""
+    from engine.fixtures import program_runs
+
+    data = data.replace(str(at).encode(), program_runs.AT.encode())
+    try:
+        text = data.decode()
+    except UnicodeDecodeError:
+        return data
+    text = re.sub(r"(?m)^\[t\] [^\n]*(\n|\Z)", "", text)
+    for key in masks:
+        text = _without_key(text, key)
+    return text.encode()
+
+
+def run_inputs(inputs: Path, directory: Path) -> int:
+    """Run this checkout's programs over every run laid under `inputs` (`lay_inputs`) and record under `directory`, by the run's name, its `status`, its `stdout`, its `stderr` unless the run's answer there differs from run to run, what it wrote or changed in its folder under `wrote/`, and the files it deleted in `gone`. The runs go on in folders under `WORK` beside `directory`, which both sides use in turn, so that an answer that tells its folder's path by its length tells the same one, and which are deleted at the end. Return the number of runs. Raises `ValueError` when a file a run reads cannot be made."""
+    from engine.fixtures import program_runs
+
+    _sources_of_runs()
+    listed = json.loads((inputs / RUNS).read_text(encoding="utf-8"))
+    read = {
+        "/".join(compiled)
+        for entry in listed
+        for made in entry["deferred"].values()
+        if (compiled := _compiled(made, entry["name"].rpartition("/")[0])) is not None
+    }
+    written: dict[str, bytes] = {}
+    resolve = _made_by(inputs / "scratch", written)
+    work = directory.parent / WORK
+    environment = {name: value for name, value in os.environ.items() if name not in UNINHERITED}
+    at = work
+    for place, entry in enumerate(listed):
+        if not entry["goes_on"]:
+            at = (work / f"{place:05}").resolve()
+            at.mkdir(parents=True)
+        laid = inputs / f"{place:05}"
+        for path in sorted(laid.rglob("*")):
+            if not path.is_file():
+                continue
+            name = path.relative_to(laid).as_posix()
+            data = path.read_bytes()
+            if name not in entry["made"]:
+                data = data.replace(program_runs.AT.encode(), str(at).encode())
+            (at / name).parent.mkdir(parents=True, exist_ok=True)
+            (at / name).write_bytes(data)
+            shutil.copymode(path, at / name)
+            os.utime(at / name, (program_runs.TIME, program_runs.TIME))
+        case = entry["name"].rpartition("/")[0]
+        for name, made in entry["deferred"].items():
+            (at / name).parent.mkdir(parents=True, exist_ok=True)
+            (at / name).write_bytes(resolve(made, case))
+            os.utime(at / name, (program_runs.TIME, program_runs.TIME))
+        before = _tree(at)
+        own = dict(environment)
+        if entry["program"] in COUNTED:
+            own["AMS_OUTPUT_COUNTS"] = str(at / "counts.tsv")
+        command = [
+            str(blood_build.binary(entry["program"])),
+            *(argument.replace(program_runs.AT, str(at)) for argument in entry["arguments"]),
+        ]
+        try:
+            done = subprocess.run(
+                command,
+                input=entry["input"].replace(program_runs.AT, str(at)).encode(errors="surrogateescape"),
+                capture_output=True,
+                cwd=at,
+                env=own,
+                timeout=RUN_TIMEOUT,
+            )
+            status, stdout, stderr = f"{done.returncode}\n", done.stdout, done.stderr
+        except subprocess.TimeoutExpired as stopped:
+            status, stdout, stderr = (
+                f"timed out after {RUN_TIMEOUT} seconds\n",
+                stopped.stdout or b"",
+                stopped.stderr or b"",
+            )
+        after = _tree(at)
+        record = directory / entry["name"]
+        record.mkdir(parents=True)
+        masks = entry["masks"]
+        (record / "status").write_text(status, encoding="utf-8")
+        (record / "stdout").write_bytes(as_recorded(stdout, at, masks))
+        if entry["told"]:
+            (record / "stderr").write_bytes(as_recorded(stderr, at, masks))
+        for name, data in after.items():
+            if before.get(name) != data:
+                (record / "wrote" / name).parent.mkdir(parents=True, exist_ok=True)
+                (record / "wrote" / name).write_bytes(as_recorded(data, at, masks))
+            if f"{entry['name']}/{name}" in read:
+                written[f"{entry['name']}/{name}"] = data
+        if gone := sorted(set(before) - set(after)):
+            (record / "gone").write_text("".join(f"{name}\n" for name in gone), encoding="utf-8")
+    shutil.rmtree(work, ignore_errors=True)
+    return len(listed)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="python -m engine.tools.blood_compare",
-        description="Make a whole build with the Blood programs of another version or commit and one with today's, and compare every file the two leave.",
+        description="Make a whole build with the Blood programs of another version or commit and one with today's, and compare every file the two leave; with --runs, run both sides' programs over the test inputs instead.",
     )
     parser.add_argument(
         "against",
@@ -385,11 +674,21 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="the Blood version to compile today's packages with, or the commit to take the Blood packages from, with the version its lock pins",
     )
     parser.add_argument(
+        "--runs",
+        nargs="?",
+        const="HEAD",
+        metavar="VERSION|COMMIT",
+        help="compare the two sides' runs over the test inputs, not two whole builds; the commit is HEAD when none is named",
+    )
+    parser.add_argument(
         "--build", nargs=2, type=Path, metavar=("DIRECTORY", "ANSWER"), help=argparse.SUPPRESS
     )
+    parser.add_argument(
+        "--run-inputs", nargs=3, type=Path, metavar=("INPUTS", "DIRECTORY", "ANSWER"), help=argparse.SUPPRESS
+    )
     args = parser.parse_args(argv)
-    if args.build is not None:
-        directory, answer = args.build
+    if args.build is not None or args.run_inputs is not None:
+        *_inputs, directory, answer = args.build or args.run_inputs
         if Path.cwd().resolve() != ROOT:
             # Python can be told to look for modules elsewhere first, and both builds would then run one checkout's programs.
             print(f"blood-compare: a build in {Path.cwd()} runs the code of {ROOT}", file=sys.stderr)
@@ -401,25 +700,71 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f"blood-compare: {error}", file=sys.stderr)
             return UNCOMPILED
         try:
-            answer.write_text(json.dumps({**build(directory), "blood": compiler}))
-        except RuntimeError as error:
+            if args.build is not None:
+                made = build(directory)
+            else:
+                started = time.perf_counter()
+                count = run_inputs(args.run_inputs[0], directory)
+                made = {"runs": count, "seconds": time.perf_counter() - started}
+            answer.write_text(json.dumps({**made, "blood": compiler}))
+        except (RuntimeError, ValueError, OSError) as error:
             print(f"blood-compare: {error}", file=sys.stderr)
             return 1
         return 0
-    if args.against is None:
+    if args.against is not None and args.runs is not None:
+        parser.error("name what to compare with once, after --runs")
+    if args.against is None and args.runs is None:
         parser.error("name a Blood version or a commit to compare with")
     from engine.review import store_lock
 
     HOME.mkdir(parents=True, exist_ok=True)
     try:
         with store_lock.hold_flock(store_lock.lock_path_for(HOME), blocking=False):
+            if args.runs is not None:
+                return _compare_runs(args.runs)
+            assert args.against is not None
             return _compare(args.against)
     except store_lock.LockBusy:
         print(f"blood-compare: another run is using {HOME.relative_to(ROOT)}", file=sys.stderr)
         return 2
-    except (blood_build.BloodError, harfbuzz_source.HarfBuzzSourceError) as error:
+    except (blood_build.BloodError, harfbuzz_source.HarfBuzzSourceError, ValueError) as error:
         print(f"blood-compare: {error}", file=sys.stderr)
         return 2
+
+
+def _compare_runs(against: str) -> int:
+    command = blood_build.find_compiler(ROOT)
+    before = _sources()
+    sides = _versions(against, command, runs=True)
+    _start(sides, runs=True)
+    count, lines = lay_inputs(HOME / INPUTS)
+    for line in lines:
+        print(line)
+    print(f"blood-compare: {count} runs laid in {(HOME / INPUTS).relative_to(ROOT)}", flush=True)
+    for side in sides:
+        if side.other:
+            _make_checkout(side)
+            _have_packages(command, side)
+    made: dict[str, dict] = {}
+    for side in sides:
+        answer = _made(side, HOME / INPUTS)
+        if answer is None:
+            return 2
+        made[side.name] = answer
+    if _sources() != before:
+        print("blood-compare: the sources changed while the programs ran; run it again", file=sys.stderr)
+        return 2
+    first, second = (HOME / side.name for side in sides)
+    difference = compare(first, second)
+    details = {
+        name: font_detail((first / name).read_bytes(), (second / name).read_bytes())
+        for name in difference.content
+    }
+    for line in report_lines(difference, *_compared(sides, runs=True), details=details, kind="side"):
+        print(line)
+    for name, answer in made.items():
+        print(f"blood-compare: {name}: {answer['runs']} runs in {answer['seconds']:.0f} s")
+    return 1 if difference.real else 0
 
 
 def _compare(against: str) -> int:

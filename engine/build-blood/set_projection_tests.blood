@@ -4,7 +4,7 @@
 //
 // `original.json` is the dump of the rune files narrowed to those letters, and it does not follow the rune files: the check compares the two specs with each other. The `ranked-*` pairs are specs of ·Pea and ·It, and some of ·No and ·Tea, in which two prefers that ss04 turns on meet two resolves, and the joins of a text hang on the order the prefers apply in. In `ranked-two-sets-*` ·Pea joins at the x-height only with ss03 on, so no set alone shows it. `forming.json` has ·Day+Utter, for the texts in which a ligature forms. All are edited by hand.
 //
-// A case's specs, its edits and its `ok` are written by hand, and what the check says is its own answer (`uv run python -m engine.tools.goldens check-sets`), which each test holds to parts written here by hand. A new case goes into the entry whose name says what it shows, or into a new entry with a test of that name.
+// A case's specs, its edits and its `ok` are written by hand. What the check says of a case it refuses is recorded as `said`, its own answer (`uv run python -m engine.tools.goldens check-sets`), and stays, since each line of a refusal names one fault in the terms a reader of the rune files uses, so the refusals state the check; a case that passes records nothing, since its pass line holds counts that move with any change to the specs. Each test holds what the check says to parts written here by hand, which state a pass line's counts where a case is about them. A new case goes into the entry whose name says what it shows, or into a new entry with a test of that name.
 namespace ams_build
 
 priv const SETS_FIXTURES: str = "fixtures/check-sets"
@@ -112,8 +112,8 @@ priv fn check_altered(name: str, expected: [(u64, str)]) needs { std.sys.Env, st
         }
         assert !said.contains("@") && is_right(expected, at, ok, said)
         hold_verdict("case $at of `$name`, $said", "$ok", value_at(doc, case, "ok"), "`ok` in altered.json")
-        if leave_members("$SETS_FIXTURES/altered.json", [name.clone(), "$at"], [("said", .Some(ams_kernel.json_str(said)))]) { continue }
-        assert said == text_at(doc, case, "said")
+        if leave_members("$SETS_FIXTURES/altered.json", [name.clone(), "$at"], [("said", if ok { .None } else { .Some(ams_kernel.json_str(said)) })]) { continue }
+        assert if ok { doc.field(case, "said").is_none() } else { said == text_at(doc, case, "said") }
     }
 }
 

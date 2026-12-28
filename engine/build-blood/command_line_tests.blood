@@ -1,6 +1,6 @@
 // Runs of the program's commands in this process, each held to its exit status and to what it writes to standard output and standard error: `explain` and `probe` over small specs, and `check-sets`.
 //
-// `fixtures/explain/` holds the specs. `mini.json` has four letters and registers no set, and `sets.json` is the same with every set that the probe walks. `ambiguous.json` has two letters whose prefers disagree, and `guarded.json` adds the ligature that makes the formation ask about them. `incomparable.json` has three letters, two of which demand different outcomes of one junction. The specs are edited by hand. The two goldens hold what `explain`, under each configuration in turn, and `probe` print for every text of one or two symbols of `sets.json`. They are the program's own output (`uv run python -m engine.tools.goldens explain`).
+// `fixtures/explain/` holds the specs. `mini.json` has four letters and registers no set, and `sets.json` is the same with every set that the probe walks. `ambiguous.json` has two letters whose prefers disagree, and `guarded.json` adds the ligature that makes the formation ask about them. `incomparable.json` has three letters, two of which demand different outcomes of one junction. The specs are edited by hand. Every text of one or two symbols of `sets.json` is explained and probed under each configuration, and held to what the sets of the spec say of it; the whole reports written here are of a handful of texts, each checked by eye.
 namespace ams_build
 
 /// `F_DUPFD`, on macOS and Linux alike.
@@ -167,21 +167,84 @@ test "`probe --features` settles any combination of the sets" {
     }
 }
 
-@tag("golden", "golden-explain")
-test "every text of one or two symbols reads as recorded" {
+test "`probe` writes the adjustments of a settled cell after its exit, and a letter after a ZWNJ is locked but under the isolated overlay" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+        let spec = explain_spec("sets")
+        assert probed_block(spec, "200C:E650", ["--features="]) == "\n[default]\n  cells : zwnj.boundary/en=None/ex=None/ | qsPea.half/en=None/ex=None/locked\n  junctions : break\n"
+        assert probed_block(spec, "200C:E650", ["--features=ss10"]) == "\n[ss10]\n  cells : zwnj.boundary/en=None/ex=None/ | qsPea.half/en=None/ex=None/\n  junctions : break\n"
+    }
+}
+
+/// The reports of a run of `explain` over several texts under one configuration, each without its first line, which is held to name its text and the configuration.
+priv fn reports_of(answer: str, texts: [str], config: str) -> Vec<str> {
+    let parts = answer.split("\nsequence ")
+    assert parts.len() == texts.len() && answer.starts_with("sequence ")
+    let out: Vec<str> = []
+    for at in 0..parts.len() {
+        let part = if at == 0 { parts[0]["sequence ".len()..].clone() } else { parts[at].clone() }
+        let head = "${texts[at]}   config $config\n"
+        assert part.starts_with(head)
+        out.push(part[head.len()..].clone())
+    }
+    out
+}
+
+/// The reports of `explain` over these texts of `spec` under one of `PROBED_CONFIGS`, as `reports_of` gives them.
+priv fn explained(spec: str, texts: [str], config: str) -> Vec<str> needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix, KernelPosix } {
+    let flags: Vec<str> = if config == "default" { [] } else { ["--features", config.replace("+", ",")] }
+    reports_of(command_answer("explain", spec, words(texts, flags)), texts, config)
+}
+
+/// The blocks of a probe of one window, each configuration's after its name.
+priv fn probe_blocks(answer: str) -> Map<str, str> {
+    let out: Map<str, str> = Map.new()
+    let parts = answer.split("\n[")
+    for at in 1..parts.len() {
+        let name = parts[at][..parts[at].find("]") ?? 0].clone()
+        out.insert(name.clone(), parts[at][name.len()..].clone())
+    }
+    out
+}
+
+/// How many positions of a text are letters, which are written as four hexadecimal digits from E000, and how many are boundary tokens.
+priv fn letters_and_boundaries(text: str) -> (u64, u64) {
+    let letters: u64 = 0
+    let boundaries: u64 = 0
+    for symbol in text.split(":") { if symbol.starts_with("E") { letters += 1 } else { boundaries += 1 } }
+    (letters, boundaries)
+}
+
+/// `sets.json` registers ss03, ss04, ss05, ss07 and ss10, and the one record a set gates is the unlock of ·May.alt's x-height entry by ss03. So every text of one or two symbols reads under ss04, ss05 and ss07 as it does with no set on, and under ss03+ss05 as under ss03, which changes only what a letter before ·May settles as: ·Pea joins ·May at the x-height, and ·Tea, whose x-height exit a record refuses, does not, though its report names the refusal. Under the isolated overlay of ss10 no letter joins.
+test "every text of one or two symbols reads as the sets of its spec say" {
     provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
         let spec = explain_spec("sets")
         let symbols: [str; 6] = ["0020", "200C", "E650", "E652", "E665", "E670"]
         let texts = symbols.to_vec()
         for first in symbols { for second in symbols { texts.push("$first:$second") } }
-        let explained = ""
-        for config in PROBED_CONFIGS {
-            let flags: Vec<str> = if config == "default" { [] } else { ["--features", config.replace("+", ",")] }
-            explained.push(command_answer("explain", spec, words(texts, flags)))
+        let plain = explained(spec, texts, "default")
+        let unlocked = explained(spec, texts, "ss03")
+        for config in ["ss04", "ss05", "ss07"] { assert explained(spec, texts, config) == plain }
+        assert explained(spec, texts, "ss03+ss05") == unlocked
+        let isolated = explained(spec, texts, "ss10")
+        for at in 0..texts.len() {
+            let text = texts[at]
+            if text == "E650:E665" {
+                assert plain[at].starts_with("settled: qsPea.half qsMay.bare\n") && unlocked[at].starts_with("settled: qsPea.half.ex-y5 qsMay.alt.en-y5\n") && unlocked[at].contains("  note: unlocked by ss03\n")
+            } else if text == "E652:E665" {
+                assert plain[at].starts_with("settled: qsTea.full qsMay.bare\n") && unlocked[at].starts_with("settled: qsTea.full qsMay.bare\n") && unlocked[at].contains("(refuse) qsTea.half: exit x-height refused")
+            } else { assert unlocked[at] == plain[at] }
+            let (letters, boundaries) = letters_and_boundaries(text)
+            assert !isolated[at].contains("join-count") && isolated[at].split("  isolated overlay: ").len() == letters + 1 && isolated[at].split("  boundary token; ").len() == boundaries + 1
+            let blocks = probe_blocks(command_answer("probe", spec, [text.clone()]))
+            assert blocks.len() == PROBED_CONFIGS.len()
+            let base = blocks.get_view("default") ?? ""
+            let with_ss03 = blocks.get_view("ss03") ?? ""
+            for config in ["ss04", "ss05", "ss07"] { assert (blocks.get_view(config) ?? "") == base }
+            assert (blocks.get_view("ss03+ss05") ?? "") == with_ss03
+            assert if text == "E650:E665" { with_ss03.contains("  junctions : y5\n") && base.contains("  junctions : break\n") } else { with_ss03 == base }
+            let overlay = blocks.get_view("ss10") ?? ""
+            assert !overlay.contains("y0") && !overlay.contains("y5")
         }
-        assert leave_golden("fixtures/explain/mini-explain.golden", explained) || explained == whole_text("fixtures/explain/mini-explain.golden")
-        let probed = command_answer("probe", spec, texts)
-        assert leave_golden("fixtures/explain/mini-probe.golden", probed) || probed == whole_text("fixtures/explain/mini-probe.golden")
     }
 }
 

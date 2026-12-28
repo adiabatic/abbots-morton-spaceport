@@ -1,6 +1,6 @@
 """Tests of the emission of the table `every-set`, the one table that covers every combination of the stylistic sets (`engine/build-blood/emit_gsub.blood`): a font of it shapes every combination as settlement over the rune files does.
 
-The table is the `every-set` fixture of `engine/fixtures/make_emit_fixtures.py`: six runes of the rune files, every letter a settlement set changes (·Tea, ·It and ·Owe) and ·Tea's ligature with ·Oy among them. The texts the program emits from it are goldens of the build package (`engine/build-blood/emit_build_tests.blood`).
+The table is the `every-set` fixture of `engine/fixtures/make_emit_fixtures.py`: six runes of the rune files, every letter a settlement set changes (·Tea, ·It and ·Owe) and ·Tea's ligature with ·Oy among them. `engine/build-blood/emit_build_tests.blood` holds the texts the program emits from it to parts written by hand, and this module holds the font they make to the settlement.
 """
 
 from __future__ import annotations

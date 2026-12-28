@@ -1,4 +1,6 @@
 // Tests of the substitution feature code, over the letters of `overlay_index` with a class of Short letters and a hand-made table.
+//
+// `fixtures/emit/golden/units/hand.json` is the feature code the hand-made table over the mini spec emits, the program's own output (`uv run python -m engine.tools.goldens emit`), and it stays: the table is a few rules written by hand, so each statement of the code can be read against the rule it comes from.
 namespace ams_build
 
 /// The dump of the tests: ·It, ·Oy and ·Tea, where the first two are Short, and ·Tea·Oy, whose sequence is `sequence`.

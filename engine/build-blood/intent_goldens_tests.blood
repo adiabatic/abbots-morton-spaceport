@@ -1,4 +1,6 @@
 // The build's intent computed from its sources, over the small checkouts of `fixtures/intent/cases.json`: a glyph file beside the metadata, or neither for a font of runes alone, a glyph-name map, and rune records. A case's golden is the whole intent (`golden/<case>.json`) or the whole refusal (`golden/<case>.refused`), in which `<root>` stands for the checkout, and is the program's own output (`uv run python -m engine.tools.goldens intent`). The cases are written by hand, each with a `description`: a `store-…` case is a glyph file, and between them they reach every branch of the rules, a `rules-…` case pins one rule, and there is a `refused-…` case for each refusal, which is held to refuse, as the others are held to answer. Every case is compiled too, and so are the seeded stores of `fixtures/kept/stores.json.gz`: the intent of a checkout is the one the font compiled from it holds.
+//
+// The goldens stay recorded: each is the intent or the refusal of one small checkout written by hand, short enough to read against its case's `description`, and `right_refusal` and `intent_shown` below state by hand what a refusal says and what several of the cases are there to show, so a golden that moves shows which rule moved it.
 namespace ams_build
 
 priv const INTENT_CASES: str = "fixtures/intent"
