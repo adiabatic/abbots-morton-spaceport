@@ -83,6 +83,13 @@ priv fn BuiltInventory.names(b: BuiltInventory, glyphs: u32) -> str {
     std.text.join(out, " ")
 }
 
+/// Where each of these glyphs is drawn from the baseline, its `y`, a glyph and its number a line each.
+priv fn BuiltInventory.heights(b: BuiltInventory, names: [str]) -> str {
+    let out: Vec<str> = []
+    for name in names { out.push("$name ${value_at(b.doc, b.doc.item(b.list("glyphs"), std.num.parse_u64(b.place_of("glyphs", name)) ?? 0), "y")}") }
+    std.text.join(out, "\n")
+}
+
 /// The place of the facing pair of the two sides that hold these glyphs.
 priv fn BuiltInventory.pair_place(b: BuiltInventory, lead: str, follow: str) -> u64 {
     let pairs = b.list("pairs")
@@ -260,6 +267,8 @@ priv fn case_shown(name: str, out: str, document: Option<str>) -> bool needs { s
         let lowered = b.text("E670:00B7:E670 under default")
         assert value_at(b.doc, lowered, "manual") == "true" && b.names(at_key(b.doc, lowered, "glyphs")) == "qsIt.sole periodcentered.lowered qsIt.sole"
         assert b.names(at_key(b.doc, b.text("201C:E670:E652:002E under default"), "glyphs")) == "quotedblleft qsIt.sole qsTea.full period"
+        // The marks are drawn where their glyph files put them, the angle parenthesis three pixels below the baseline.
+        assert b.heights(["period", "periodcentered", "periodcentered.lowered", "qsAngleParenLeft", "quotedblleft", "qsTea.full"]) == "period 0\nperiodcentered 3\nperiodcentered.lowered 2\nqsAngleParenLeft -3\nquotedblleft 5\nqsTea.full 0"
     } else if name == "marked-refuses-everything" {
         assert sources == "{\"letters\":9,\"ss10\":86}"
         let settled: u64 = 0
@@ -278,6 +287,11 @@ priv fn case_shown(name: str, out: str, document: Option<str>) -> bool needs { s
     } else if name == "mini-kernable" {
         assert number_at(answer, answer.root, "settled") > number_at(answer, answer.root, "texts")
         assert b.manual().1 == ["·Pea", "·Pea | ◊ZWNJ | ·Tea", "·Tea+Oy", "·Tea+Oy | ·Pea", "·May ~x~ ·It", "·It | ·Pea | ·Tea"]
+        // ·Day and ·May are Deep, and their glyphs are drawn three pixels below the baseline.
+        assert b.heights(["qsDay.full", "qsDay_qsUtter.full", "qsMay.loop", "qsTea_qsOy.sole", "qsSee.normal.ex-y8.locked"]) == "qsDay.full -3\nqsDay_qsUtter.full -3\nqsMay.loop -3\nqsTea_qsOy.sole 0\nqsSee.normal.ex-y8.locked 0"
+        // No text witnesses ·Tea+Oy before ·See, and of its three facing pairs the two with the most members tie at two, so the first of those stands for the letters.
+        assert b.names(b.rune_pair("qsTea_qsOy", "qsSee", "rep_member")) == "qsTea_qsOy.sole qsSee.normal.ex-y8.locked"
+        assert ams_sweep.json_value_text(b.doc, b.rune_pair("qsTea_qsOy", "qsSee", "rep")) == "${b.pair_place("qsTea_qsOy.sole", "qsSee.normal.ex-y8.locked")}"
     } else { return false }
     true
 }

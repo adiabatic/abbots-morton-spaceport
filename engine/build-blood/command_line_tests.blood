@@ -167,6 +167,14 @@ test "`probe --features` settles any combination of the sets" {
     }
 }
 
+test "`probe` writes the adjustments of a settled cell after its exit, and a letter after a ZWNJ is locked but under the isolated overlay" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+        let spec = explain_spec("sets")
+        assert probed_block(spec, "200C:E650", ["--features="]) == "\n[default]\n  cells : zwnj.boundary/en=None/ex=None/ | qsPea.half/en=None/ex=None/locked\n  junctions : break\n"
+        assert probed_block(spec, "200C:E650", ["--features=ss10"]) == "\n[ss10]\n  cells : zwnj.boundary/en=None/ex=None/ | qsPea.half/en=None/ex=None/\n  junctions : break\n"
+    }
+}
+
 /// The reports of a run of `explain` over several texts under one configuration, each without its first line, which is held to name its text and the configuration.
 priv fn reports_of(answer: str, texts: [str], config: str) -> Vec<str> {
     let parts = answer.split("\nsequence ")

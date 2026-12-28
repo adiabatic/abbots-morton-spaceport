@@ -154,6 +154,14 @@ priv fn kern_rows(text: str) -> (Vec<str>, u64) {
     (out, count)
 }
 
+/// The glyphs of one side of a kern-classes file, a line each, the glyph and its side, in the file's order.
+priv fn kern_sides(classes: str, side: str) -> str fails { ams_kernel.JsonError } {
+    let sides = ams_kernel.parse_json(answer_at(classes, [side.clone()]))?
+    let named: Vec<str> = []
+    for at in 0..sides.len(sides.root) { named.push("${sides.key(sides.root, at)} ${sides.text(sides.value(sides.root, at))}") }
+    std.text.join(named, "\n")
+}
+
 /// The run's files and its answer, each by its name in `CHAIN_FILES` or as `answer.json`.
 priv fn chain_texts(fixture: ChainFixture) -> Map<str, str> needs { std.sys.Host, ams_sweep.Posix } fails { std.sys.IoError, std.os.Errno } {
     let scratch = std.r#test.TempDir.with_prefix("ams-glyph-chain")?
@@ -180,6 +188,9 @@ test "a run over the letters writes the kern pairs, the classes, the facts and t
         ], "\n"))
         let classes = texts.get_view("kern-classes.json") ?? ""
         assert answer_at(classes, ["format"]) == "ams-kern-classes/2" && answer_at(classes, ["leading", "qsTea.ss10"]) == "qsTea[half]" && answer_at(classes, ["following", "qsTea.ss10"]) == "qsTea[half]"
+        // Each glyph the font draws with its kern side: the cosmetic ss06 copies of ·It's sole cells and the ss10 copies kern as the letter they copy.
+        std.test.assert_eq("the leading sides", kern_sides(classes, "leading")?, std.text.join(["period period", "qsIt.sole qsIt", "qsIt.sole.en-y0 qsIt", "qsIt.sole.en-y5 qsIt", "qsIt.sole.en-y5.en-ext-1 qsIt", "qsIt.sole.locked qsIt", "qsIt.sole.locked.ss06 qsIt", "qsIt.sole.ss06 qsIt", "qsIt.ss10 qsIt", "qsPea.full qsPea", "qsPea.full.en-y6 qsPea", "qsPea.full.locked qsPea", "qsPea.ss10 qsPea", "qsTea.full qsTea[full]", "qsTea.full.locked qsTea[full]", "qsTea.ss10 qsTea[half]"], "\n"))
+        std.test.assert_eq("the following sides", kern_sides(classes, "following")?, std.text.join(["period period", "qsIt.sole qsIt", "qsIt.sole.locked qsIt", "qsIt.sole.locked.ss06 qsIt", "qsIt.sole.ss06 qsIt", "qsIt.ss10 qsIt", "qsPea.full qsPea[full]", "qsPea.full.locked qsPea[full]", "qsPea.half.ex-y5 qsPea[half exit=x-height]", "qsPea.half.ex-y5.locked qsPea[half exit=x-height]", "qsPea.half.ex-y6 qsPea[half exit=y6]", "qsPea.half.ex-y6.locked qsPea[half exit=y6]", "qsPea.ss10 qsPea[full]", "qsTea.full qsTea[full]", "qsTea.full.locked qsTea[full]", "qsTea.half.ex-y5 qsTea[half]", "qsTea.half.ex-y5.locked qsTea[half]", "qsTea.ss10 qsTea[half]"], "\n"))
         let values = answer_at(classes, ["values"])
         for pair in ["[\"qsTea[full]\",\"qsPea[full]\",1]", "[\"qsIt\",\"qsTea[half]\",-1]", "[\"period\",\"qsIt\",-1]"] { assert values.contains(pair) }
         let facts = texts.get_view("glyph-facts.json") ?? ""

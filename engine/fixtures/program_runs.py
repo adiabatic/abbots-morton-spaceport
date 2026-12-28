@@ -1,4 +1,4 @@
-"""Read the runs of the Blood programs that are kept as readable inputs, for the pytest tests that run the release binaries and for `make blood-compare ARGS=--runs` (`engine/tools/blood_compare.py`), which runs them with the programs of two commits and compares what they leave.
+"""The form of a run of a Blood program over readable inputs, a case folder's reader, the reader of the gzipped kept runs, and the runs of both for `make blood-compare ARGS=--runs` (`engine/tools/blood_compare.py`), which runs them with the programs of two commits and compares what they leave.
 
 A case is a folder: `base/` holds the files every run starts from, as real files, and `runs.json` holds the runs, as a list. One run:
 
@@ -19,7 +19,7 @@ A case is a folder: `base/` holds the files every run starts from, as real files
 - `program` names the program, by default the one of the package whose `fixtures/` holds the case (`ams-build` or `ams-sweep`); `masks` names the keys whose values a run measures or takes from the clock, and `told: false` marks a run whose standard error says what differs from run to run.
 - `expect` states what the run is for. This module does not read it.
 
-`program_runs` gives every case of `CASES` and every kept case of `KEPT`, the gzipped whole runs that `kept_answers_tests.blood` in each package holds the programs to, as runs of this form.
+`program_runs` gives every case under the folders of `CASES` that exist and every kept case of `KEPT`, the gzipped whole runs that `kept_answers_tests.blood` in each package holds the programs to, as runs of this form. `engine/fixtures/output_runs.py` makes runs of this form from the fixtures of other Blood tests.
 """
 
 from __future__ import annotations
