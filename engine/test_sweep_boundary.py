@@ -2,7 +2,7 @@
 
 The conformance gate and `make conform-deep` run the sweeps in the binaries: `ams-build sweep-facts` writes the facts every unit reads (`engine/tools/sweep_facts_exec.py`), and `ams-sweep sweep-run` cuts the units, runs them, merges their results and writes the summary (`engine/tools/sweep_run_exec.py`). The sweeps' own behavior is the packages' tests' (`sweep_facts_cases_tests.blood` in `engine/build-blood/`, `sweep_unit_tests.blood` and `sweep_run_tests.blood` in `engine/sweep-blood/`). This module holds what crosses the boundary: the requests the exec modules write, how they decode the answers and refusals, that every caller reads the answer's `pass` and not the exit status, how a stop reaches the driver and leaves no unit behind, and the constants the programs and the Python both spell.
 
-It also builds the two mini fonts `mini` and `leaky`, which `engine/fixtures/make_sweep_mini.py` writes into `engine/fixtures/sweep-mini/`. `mini` is the pipeline's mini fixture with the kern lookup, two ligatures, the ZWNJ lock, the space, the namer dot, the ss10 copies and a cosmetic set, compiled from the kernel's own tables as run_build compiles the shipped font, and compiled again with substitutions that double a letter before a space (`_doubling_code`) and that swap one ss10 copy for another before a space (`_swapping_code`). `leaky` shows the leak the ZWNJ lock closes: with a join row shipped ahead of its boundary row (`_misordered`), HarfBuzz settles a letter across a ZWNJ exactly when the lock leaves the rune after the ZWNJ raw (`_without_the_lock_on`).
+It also builds the two mini fonts `mini` and `leaky`, which `engine/fixtures/sweep_cases.py` builds once a run into the session build `sweep-mini`, over which `engine/test_program_runs_sweep.py` runs the driver. `mini` is the pipeline's mini fixture with the kern lookup, two ligatures, the ZWNJ lock, the space, the namer dot, the ss10 copies and a cosmetic set, compiled from the kernel's own tables as run_build compiles the shipped font, and compiled again with substitutions that double a letter before a space (`_doubling_code`) and that swap one ss10 copy for another before a space (`_swapping_code`). `leaky` shows the leak the ZWNJ lock closes: with a join row shipped ahead of its boundary row (`_misordered`), HarfBuzz settles a letter across a ZWNJ exactly when the lock leaves the rune after the ZWNJ raw (`_without_the_lock_on`).
 """
 
 from __future__ import annotations
@@ -12,7 +12,6 @@ import dataclasses
 import itertools
 import json
 import os
-import random
 import re
 import signal
 import subprocess
@@ -27,7 +26,6 @@ from typing import IO, Any, cast
 import pytest
 from fontTools.ttLib import TTFont
 
-from engine.fixtures import make_sweep_mini, make_sweep_runs
 from engine.pipeline import (
     compile_exec,
     conform,
@@ -373,40 +371,10 @@ def build_leaky(directory: Path) -> SimpleNamespace:
     )
 
 
-def listed_texts(spec) -> list[str]:
-    """A list of texts such as a targeted unit holds, in no sorted order: every text of one or two symbols; every prefix of three to seven symbols of one long text, so texts share prefixes; each ligature's sequence after and before each symbol, across a ZWNJ, between spaces, and with a ZWNJ inside it; texts of three to seven symbols drawn with a fixed seed; and one text listed twice, apart."""
-    alphabet = conform.spec_alphabet(spec)
-    assert ZWNJ in alphabet and " " in alphabet
-    ligatures = [
-        "".join(chr(spec.runes[part].codepoint) for part in rune.sequence)
-        for rune in spec.runes.values()
-        if rune.sequence
-    ]
-    assert len(ligatures) == 2
-    draw = random.Random(4_096)
-    texts = ["".join(combo) for length in (1, 2) for combo in itertools.product(alphabet, repeat=length)]
-    long = "".join(draw.choice(alphabet) for _ in range(7))
-    texts += [long[:end] for end in range(3, 8)]
-    for ligature in ligatures:
-        texts += [symbol + ligature for symbol in alphabet] + [ligature + symbol for symbol in alphabet]
-        texts += [ligature + ZWNJ + ligature, " " + ligature + " ", ligature[0] + ZWNJ + ligature[1:]]
-    texts += ["".join(draw.choices(alphabet, k=draw.randint(3, 7))) for _ in range(200)]
-    texts = list(dict.fromkeys(texts))
-    draw.shuffle(texts)
-    texts.insert(len(texts) // 2, texts[3])
-    return texts
-
-
 @pytest.fixture(scope="module")
 def mini(tmp_path_factory) -> SimpleNamespace:
     """`build_mini` into a directory of its own."""
     return build_mini(tmp_path_factory.mktemp("sweep-mini"))
-
-
-@pytest.fixture(scope="module")
-def leaky(tmp_path_factory) -> SimpleNamespace:
-    """`build_leaky` into a directory of its own."""
-    return build_leaky(tmp_path_factory.mktemp("sweep-leaky"))
 
 
 @pytest.fixture(autouse=True)
@@ -583,26 +551,6 @@ def build_mini_spec():
         features={**base.registry.features, "ss06": FeatureInfo(kind="taste", overlay="cosmetic")},
     )
     return dataclasses.replace(base, runes=runes, registry=registry)
-
-
-@pytest.mark.usefixtures("one_driver")
-def test_the_mini_store_is_what_its_writer_writes(mini, leaky):
-    """`engine/fixtures/sweep-mini/` holds what `make_sweep_mini.py` writes over the mini builds as they stand, every entry but the fonts, over the checked-in fonts."""
-    assert make_sweep_mini.check(mini, leaky) == []
-
-
-@pytest.mark.usefixtures("one_driver")
-@pytest.mark.parametrize("mode", make_sweep_runs.MODES)
-def test_the_sweep_runs_are_what_their_writer_writes(mode):
-    """Each file of `engine/fixtures/sweep-runs/` is what the driver answers to its run, real units over the mini build's store, as built and perturbed, and the folder holds one file for each run of every mode and nothing else."""
-    assert sorted(path.name for path in make_sweep_runs.OUT.iterdir()) == sorted(
-        f"{each}-{perturbation}.json"
-        for each, perturbations in make_sweep_runs.MODES.items()
-        for perturbation in perturbations
-    )
-    for perturbation in make_sweep_runs.MODES[mode]:
-        path = make_sweep_runs.OUT / f"{mode}-{perturbation}.json"
-        assert make_sweep_runs.answer(mode, perturbation) == path.read_text(), path.name
 
 
 @pytest.mark.usefixtures("one_driver")
@@ -952,28 +900,6 @@ def test_every_shape_of_run_the_driver_answers_decodes():
     assert sweep_run_exec.Answer.of(noted).summary["notes"] == ["n", "a", "b"]
 
 
-def test_the_golden_answers_decode():
-    """Every run `engine/fixtures/sweep-runs/` holds (`make_sweep_runs.py`), real units over the mini build in both modes, as built and perturbed, decodes once the fields a golden leaves out (the format, the peaks, the units and the width) are given back, so the checks refuse nothing the driver's merge writes."""
-    from engine.tools import sweep_run_exec
-
-    held = []
-    for path in sorted(make_sweep_runs.OUT.glob("*.json")):
-        document = json.loads(path.read_text())
-        answer = sweep_run_exec.Answer.of(
-            {
-                **_less(document, "summary_file"),
-                "format": sweep_run_exec.ANSWER_FORMAT,
-                "peaks": {config: 5 for config in document["sequences_by_config"]},
-                "driver_peak": {"footprint": 1, "resident": 2},
-                "units": 75,
-                "width": 4,
-            }
-        )
-        assert answer.summary == document["summary"] and answer.results == document["results"]
-        held.append(path.name.split("-")[0])
-    assert set(held) == {"conform", "deep", "targeted"}
-
-
 @pytest.mark.parametrize("status", [0, 2])
 def test_a_driver_answer_beside_an_error_line_is_refused(monkeypatch, tmp_path, status):
     """Beside the answers `_answer` refuses, `run` refuses a well-formed answer the binary writes while it also writes an error line (`ams-sweep: `): even on exit 0 that is no answer, and `sweep_binary.SweepRunError` carries the binary's lines, as it does for an exit the module docstring does not name."""
@@ -1112,21 +1038,21 @@ def test_gate_conforms_sweep_refuses_an_answer_to_another_run(monkeypatch, tmp_p
 
 
 def test_the_texts_a_sweep_must_shape_are_counted_apart_from_the_driver():
-    """`sweep_run_exec.expected_units` counts the units gate:conform's sweep cuts, 75 over the mini spec, as the driver's tests count them, and `sweep_run_exec.expected_texts` counts, from the spec's alphabet, every text of one symbol up to each configuration's maximum length, the overlay's and the cosmetic configurations' their own, and in a configuration given trigger letters only the texts that hold one, as the driver's goldens over the mini build count them (`conform-built.json` and `deep-built.json` of `engine/fixtures/sweep-runs/`)."""
+    """`sweep_run_exec.expected_units` counts the units gate:conform's sweep cuts, 75 over the mini spec, as the driver's tests count them, and `sweep_run_exec.expected_texts` counts, from the spec's alphabet, every text of one symbol up to each configuration's maximum length, the overlay's and the cosmetic configurations' their own, and in a configuration given trigger letters only the texts that hold one. `engine/test_program_runs_sweep.py` holds the driver's runs over the mini build to these counts."""
     from engine.tools import sweep_run_exec
 
     spec = build_mini_spec()
     size = len(conform.spec_alphabet(spec))
     assert sweep_run_exec.expected_units(spec) == 3 + 6 * size == 75
-    built = json.loads((make_sweep_runs.OUT / "conform-built.json").read_text())
-    assert sweep_run_exec.expected_texts(spec, 3) == built["sequences_by_config"]
-    assert sweep_run_exec.expected_texts(spec, 3)["default"] == size + size**2 + size**3
-    deep = json.loads((make_sweep_runs.OUT / "deep-built.json").read_text())
+    counted = sweep_run_exec.expected_texts(spec, 3)
+    assert list(counted) == list(conform.ACCEPTANCE_CONFIGS)
+    assert counted["default"] == size + size**2 + size**3
+    assert counted["ss10"] == size + size**2
     tea = {"ss03": (frozenset("\ue652"),)}
-    assert sweep_run_exec.expected_texts(spec, 3, tea) == deep["sequences_by_config"]
-    assert sweep_run_exec.expected_texts(spec, 3, tea)["ss03"] == sum(
-        size**n - (size - 1) ** n for n in (1, 2, 3)
-    )
+    assert sweep_run_exec.expected_texts(spec, 3, tea) == {
+        **counted,
+        "ss03": sum(size**n - (size - 1) ** n for n in (1, 2, 3)),
+    }
 
 
 def _stand_in(directory: Path, body: str) -> Path:
@@ -1136,15 +1062,23 @@ def _stand_in(directory: Path, body: str) -> Path:
     return program
 
 
-def _request(tmp_path: Path, program: Path, jobs: int) -> dict:
-    """A conform request over the stored mini facts, whose units `program` runs in place of `sweep-font`."""
+@pytest.fixture(scope="module")
+def mini_facts(mini, tmp_path_factory) -> Path:
+    """The facts the build binary writes for `mini`'s font over its tables and its kern assignment."""
+    from engine.test_kern_inventory import write_tables
+    from engine.tools import sweep_facts_exec
+
+    directory = tmp_path_factory.mktemp("sweep-mini-facts")
+    write_tables(directory / "build", mini.tables, STAMP)
+    return sweep_facts_exec.sweep_facts(
+        directory / "facts.json", mini.font, mini.spec, directory / "build", STAMP, mini.kern_classes
+    )
+
+
+def _request(facts: Path, tmp_path: Path, program: Path, jobs: int) -> dict:
+    """A conform request over the mini facts `facts`, whose units `program` runs in place of `sweep-font`."""
     from engine.tools import sweep_run_exec
 
-    manifest = json.loads(make_sweep_mini.MANIFEST.read_text())
-    facts = tmp_path / "facts.json"
-    facts.write_bytes(
-        make_sweep_mini.unpack(make_sweep_mini.STORE, manifest["mini"]["facts"]["built"], "json")
-    )
     return sweep_run_exec.request_document(
         build_mini_spec(),
         facts,
@@ -1158,7 +1092,7 @@ def _request(tmp_path: Path, program: Path, jobs: int) -> dict:
 
 
 @pytest.mark.usefixtures("one_driver")
-def test_a_failing_unit_raises_the_drivers_error_naming_the_unit(tmp_path):
+def test_a_failing_unit_raises_the_drivers_error_naming_the_unit(mini_facts, tmp_path):
     """A unit that fails, here the ss06+ss07 unit, ends the run with `sweep_binary.SweepRunError` carrying the binary's message, the unit it names first; no summary is written and no unit is left running."""
     from engine.tools import sweep_binary, sweep_run_exec
 
@@ -1167,7 +1101,7 @@ def test_a_failing_unit_raises_the_drivers_error_naming_the_unit(tmp_path):
         "case \"$*\" in *--config=ss06+ss07*) echo 'ams-sweep: boom' >&2; exit 1;; esac\nexec sleep 30",
     )
     with pytest.raises(sweep_binary.SweepRunError) as failed:
-        sweep_run_exec.run(_request(tmp_path, program, 4), say=None)
+        sweep_run_exec.run(_request(mini_facts, tmp_path, program, 4), say=None)
     assert (
         str(failed.value)
         == "unit 3 of 75 (ss06+ss07, swept whole): the sweep binary exited 1 on sweep-font: ams-sweep: boom"
@@ -1176,7 +1110,7 @@ def test_a_failing_unit_raises_the_drivers_error_naming_the_unit(tmp_path):
 
 
 @pytest.mark.usefixtures("one_driver")
-def test_a_stop_signal_to_the_binary_raises_cycle_stopped_and_leaves_no_unit(tmp_path):
+def test_a_stop_signal_to_the_binary_raises_cycle_stopped_and_leaves_no_unit(mini_facts, tmp_path):
     """SIGTERM sent to the binary while its units run kills every unit's process and ends the run with 128 plus the signal's number, which the exec raises as `artifact_cycle.CycleStopped`, as `deep_sweep.main` catches it."""
     from engine.tools import sweep_run_exec
     from engine.tools.artifact_cycle import CycleStopped
@@ -1194,13 +1128,13 @@ def test_a_stop_signal_to_the_binary_raises_cycle_stopped_and_leaves_no_unit(tmp
     stopper = threading.Thread(target=stop)
     stopper.start()
     with pytest.raises(CycleStopped) as stopped:
-        sweep_run_exec.run(_request(tmp_path, program, 3), say=None)
+        sweep_run_exec.run(_request(mini_facts, tmp_path, program, 3), say=None)
     stopper.join()
     assert stopped.value.signum == signal.SIGTERM
 
 
 @pytest.mark.usefixtures("one_driver")
-def test_a_stop_while_a_plan_waits_ends_it_at_once_and_leaves_no_process(monkeypatch, tmp_path):
+def test_a_stop_while_a_plan_waits_ends_it_at_once_and_leaves_no_process(monkeypatch, mini_facts, tmp_path):
     """A stop that ends the wait for a plan (`KeyboardInterrupt`, raised here as the request is written, so the plan still waits for it on its standard input) closes the plan's lifeline and then its standard input, which ends the plan at once with the lifeline's 3, well inside `STOP_GRACE_SECONDS`: the caller is not held for the grace, the plan is not killed, and no process is left."""
     from engine.tools import sweep_binary, sweep_run_exec
 
@@ -1225,7 +1159,7 @@ def test_a_stop_while_a_plan_waits_ends_it_at_once_and_leaves_no_process(monkeyp
         return process
 
     monkeypatch.setattr(sweep_binary, "spawn", interrupted)
-    request = _request(tmp_path, _stand_in(tmp_path, "exit 0"), 1)
+    request = _request(mini_facts, tmp_path, _stand_in(tmp_path, "exit 0"), 1)
     started = time.monotonic()
     with pytest.raises(KeyboardInterrupt):
         sweep_run_exec.plan(request)
@@ -1353,14 +1287,14 @@ sys.exit(0)
 
 
 @pytest.mark.usefixtures("one_driver")
-def test_a_stop_that_reaches_this_process_is_forwarded_to_the_driver_and_leaves_no_unit(tmp_path):
+def test_a_stop_that_reaches_this_process_is_forwarded_to_the_driver_and_leaves_no_unit(mini_facts, tmp_path):
     """A stop signal that reaches the Python process alone, as `kill` on the deep sweep or a launchd job's stop sends one, raises `CycleStopped` there (`artifact_cycle.stop_signals`), and the exec forwards the stop by closing the driver's lifeline: the driver kills every unit, waits for their pipes to close and exits, and the process exits with 128 plus the signal's number, leaving neither the driver nor any unit running."""
     from engine.tools import sweep_binary
 
     pids = tmp_path / "pids"
     program = _stand_in(tmp_path, f'echo "$$ $PPID" >> "{pids}"\nexec sleep 30')
     request = tmp_path / "request.json"
-    request.write_text(json.dumps(_request(tmp_path, program, 3)))
+    request.write_text(json.dumps(_request(mini_facts, tmp_path, program, 3)))
     script = tmp_path / "run.py"
     script.write_text(STOPPED_RUN)
     started = subprocess.Popen(
@@ -1417,12 +1351,12 @@ printf '{"config":"%s","sequences":%s,"shaping_runs":%s,"divergences_by_kind":{}
 
 
 @pytest.mark.usefixtures("one_driver")
-def test_the_drivers_progress_and_report_reach_the_caller_as_console_lines(tmp_path):
+def test_the_drivers_progress_and_report_reach_the_caller_as_console_lines(mini_facts, tmp_path):
     """Each line the driver writes that is not its error reaches `say` as it arrives: a `[progress] <k>/<n> units` line after each unit, and with a report interval the deep sweep's report, whose counter line `console.parse_line` reads as progress and whose other lines are its per-configuration lines, which it reads as none; the run then answers its summary."""
     from engine.tools import console, sweep_run_exec
 
     program = _stand_in(tmp_path, REPORTED_UNIT)
-    request = _request(tmp_path, program, 4)
+    request = _request(mini_facts, tmp_path, program, 4)
     request.update(
         driver="deep",
         texts=sweep_run_exec.exhaustive_texts(1),
