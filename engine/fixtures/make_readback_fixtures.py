@@ -25,6 +25,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, NamedTuple
 
+import yaml
+
 from engine.pipeline import compile_exec, glyph_facts, readback_exec
 from engine.tools import gsub_rules
 
@@ -55,11 +57,27 @@ def store(data: bytes, kind: str) -> str:
     return digest
 
 
+def _glyph_files(directory: Path) -> list[Path]:
+    """The glyph files a build compiles, one that holds Latin kern rules for one weight alone (`weights`) as a copy under `directory` without those. A case carries its intent as it is, and a request with an intent holds Bold's GPOS to Regular's bytes, so the two weights kern alike here."""
+    directory.mkdir(parents=True, exist_ok=True)
+    files = []
+    for path in compile_exec.font_data()[0]:
+        document = yaml.safe_load(path.read_text())
+        kerning = document.get("kerning") or {}
+        even = {name: rule for name, rule in kerning.items() if "weights" not in rule}
+        if even != kerning:
+            path = directory / path.name
+            path.write_text(yaml.safe_dump({**document, "kerning": even}, sort_keys=False))
+        files.append(path)
+    return files
+
+
 def build_full(directory: Path) -> tuple[Plan, dict[str, Any]]:
-    """`engine/test_mini_fonts.py`'s `full` fixture, written under `directory`: Regular, Bold and the plan, with the variation sequences, the runes and the build's intent; and Regular compiled again with each of `FOREIGN_FEATURES`' Latin features, as `<name>.otf`."""
+    """`engine/test_mini_fonts.py`'s `full` fixture, written under `directory`, but compiled from the glyph files of `_glyph_files`: Regular, Bold and the plan, with the variation sequences, the runes and the build's intent; and Regular compiled again with each of `FOREIGN_FEATURES`' Latin features, as `<name>.otf`."""
     from engine.test_mini_fonts import compiled, kerned_spec
 
-    build = compiled(kerned_spec(variation=True), directory, "font.otf", whole=True)
+    files = _glyph_files(directory)
+    build = compiled(kerned_spec(variation=True), directory, "font.otf", whole=True, glyph_files=files)
     build.bold.rename(directory / "bold.otf")
     emission = build.emission
     sequences = emission.chain.variation_sequences
@@ -69,7 +87,7 @@ def build_full(directory: Path) -> tuple[Plan, dict[str, Any]]:
             emission.glyphs,
             [*extra, *emission.code()],
             directory / f"{name}.otf",
-            glyph_files=compile_exec.font_data()[0],
+            glyph_files=files,
             variation_sequences=sequences,
         )
     for name, replaced in FOREIGN_SEQUENCES.items():

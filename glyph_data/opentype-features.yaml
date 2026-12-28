@@ -1,9 +1,42 @@
-# A rule takes an accented letter wherever it takes the letter without the accent, so a rule names plain letters alone. That goes for a letter typed with combining marks and for a composite (a record with a `base`). A record that draws an accented letter whole, or a letter's dotless form, names the letter in `kerns_as`. An accented letter that is to be kerned apart from its letter names itself there, and a rule then takes it by its own name.
+# A rule takes an accented letter wherever it takes the letter without the accent, so a rule names plain letters alone. That goes for a letter typed with combining marks and for a composite (a record with a `base`). A record that draws an accented letter whole, or a letter's dotless form, names the letter in `kerns_as`. An accented letter that is to be kerned apart from its letter names itself there, and a rule then takes it by its own name. A rule that names an accented letter takes that letter and not the one without the accent.
+#
+# A rule applies in Regular and Bold, or in the one that its `weights` names. The values of the rules that take a pair add up.
 kerning:
   leave-space-for-j:
     right: [j]
     value: -1
+  # Regular's letters stand a pixel apart. The letters are those of Latin text, so no ª º µ ℓ π Ω.
+  letters-a-pixel-apart:
+    weights: [regular]
+    left: &latin_letters
+      [
+        A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q, R, S, T, U, V, W, X, Y, Z,
+        a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t, u, v, w, x, y, z,
+        AE, Eth, Germandbls, Oslash, Thorn,
+        ae, eth, germandbls, oslash, thorn,
+      ]
+    right: *latin_letters
+    value: -1
+  # The tail of a j would touch the ogonek or cedilla of these letters if it came as far under them as under the others.
+  clear-of-the-tail-of-j:
+    weights: [regular]
+    left_family: [Aogonek, Eogonek, aogonek, eogonek, iogonek, uni013C]
+    right: [j]
+    value: 1
+  # A wide accent on a j, as on ĵ, would touch a letter whose left edge is as high as the accent is. The rule moves a bare ȷ too, but nothing moves a j without an accent above it. An ĩ would need the same, but it is an ı to the font until its accent is attached, and Turkish ı is to stay a pixel from its neighbors.
+  accented-j-clear-of-tall-letters:
+    weights: [regular]
+    left: [dotlessj]
+    right:
+      [
+        B, D, E, F, G, H, I, J, K, L, M, N, P, R, S, T, U, V, W, X, Y, Z,
+        b, h, i, j, k, l, t,
+        Eth, Thorn,
+        germandbls, thorn,
+      ]
+    value: 1
   f-before-short:
+    weights: [bold]
     left: [f]
     right:
       # x-height letters

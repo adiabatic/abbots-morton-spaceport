@@ -53,7 +53,7 @@ pub fn GlyphDef.rows(glyph: GlyphDef) -> [str] from { glyph } {
     }
 }
 
-/// One Latin kern rule: a selector the rule leaves out is None.
+/// One Latin kern rule: a selector the rule leaves out is None. `regular` and `bold` say which weights it applies in: those its `weights` lists, or both where it has none.
 pub struct KernRule {
     pub left: Option<Vec<str>> = .None,
     pub right: Option<Vec<str>> = .None,
@@ -65,6 +65,14 @@ pub struct KernRule {
     pub except_right: Option<Vec<str>> = .None,
     pub right_group: Option<str> = .None,
     pub value: i64 = 0,
+    pub regular: bool = true,
+    pub bold: bool = true,
+}
+
+/// Whether a rule applies in one weight and not in the other, so that Regular's GPOS is not Bold's.
+pub fn kerns_by_weight(kerning: Map<str, KernRule>) -> bool {
+    for rule in kerning.values_view() { if rule.regular != rule.bold { return true } }
+    false
 }
 
 /// Whether a selector names a Quikscript glyph or glyph family.
@@ -483,6 +491,17 @@ priv fn font_data_glyph(doc: ams_spec.Composed, id: u32, file: u32, name: str) -
     glyph
 }
 
+/// Whether a kern rule's `weights` lists Regular, and whether it lists Bold.
+priv fn font_data_weights(doc: ams_spec.Composed, id: u32, what: str) -> (bool, bool) fails { BuildError } {
+    let regular = false
+    let bold = false
+    for name in font_data_strings(doc, id, what)? {
+        if name == "regular" && !regular { regular = true } else if name == "bold" && !bold { bold = true } else { fail font_data_at(doc, id, "$what lists ${ams_kernel.debug_str(name)}, where it lists `regular`, `bold` or both, each once") }
+    }
+    if !regular && !bold { fail font_data_at(doc, id, "$what lists no weight, where it lists `regular`, `bold` or both") }
+    (regular, bold)
+}
+
 priv fn font_data_kern_rule(doc: ams_spec.Composed, id: u32, name: str) -> KernRule fails { BuildError } {
     let rule = KernRule {}
     let named = ams_kernel.debug_str(name)
@@ -504,6 +523,11 @@ priv fn font_data_kern_rule(doc: ams_spec.Composed, id: u32, name: str) -> KernR
             "value" => {
                 rule.value = font_data_integer(doc, value, what)?
                 valued = true
+            },
+            "weights" => {
+                let (regular, bold) = font_data_weights(doc, value, what)?
+                rule.regular = regular
+                rule.bold = bold
             },
             _ => fail font_data_at(doc, value, "kern rule $named has no field ${ams_kernel.debug_str(key)}"),
         }

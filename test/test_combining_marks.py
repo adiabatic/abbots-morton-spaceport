@@ -137,14 +137,15 @@ class Spacing:
         return end - loose
 
     def neighbors(self) -> tuple[list[str], list[str]]:
-        """Characters that stand for all the others before a plain letter, and after one: one for each way there is to kern with every plain letter."""
+        """Characters that stand for all the others before a plain letter, and after one: one for each way there is to kern with every plain letter and dotless one."""
         before: dict[tuple[int, ...], str] = {}
         after: dict[tuple[int, ...], str] = {}
         for one in self.characters:
             if unicodedata.combining(one) or one in self.accented:
                 continue
-            before.setdefault(tuple(self.kern(one + letter) for letter in self.plain), one)
-            after.setdefault(tuple(self.kern(letter + one) for letter in self.plain), one)
+            letters = [*self.plain, *DOTLESS]
+            before.setdefault(tuple(self.kern(one + letter) for letter in letters), one)
+            after.setdefault(tuple(self.kern(letter + one) for letter in letters), one)
         return list(before.values()), list(after.values())
 
 
@@ -153,44 +154,62 @@ def spacing(request: pytest.FixtureRequest) -> Spacing:
     return Spacing(request.param)
 
 
+# The letters whose ogonek or cedilla the tail of a j would touch if Regular kerned them as it does the letters without it.
+UNDERHUNG = "\u0104\u0105\u0118\u0119\u012f\u013c"
+# The letters that an accent above a j would touch if Regular kerned them as it does after a j without one.
+TALL = "BDEFGHIJKLMNPRSTUVWXYZbhijklt\u00d0\u00de\u00df\u00fe\u0237"
+
+
 def test_an_accented_letter_kerns_as_the_letter_without_its_accents(spacing):
-    """On both sides, whether the font draws it as one glyph or a letter with one or two combining marks, and whatever letter of the font it is. The dotless letters kern as the letters they stand for."""
+    """On both sides, whether the font draws it as one glyph or a letter with one or two combining marks, and whatever letter of the font it is. The dotless letters kern as the letters they stand for. A j stands a pixel farther from a letter with an ogonek or a cedilla that its tail would touch, whatever other marks that has, and so does a tall letter from a j with an accent above, or a ȷ."""
     before, after = spacing.neighbors()
-    assert len(before) > 1 and len(after) > 1
+    assert (
+        len(before) > 1
+        and len(after) > 1
+        and set(after) & {"j", "\u0237"}
+        and set(after) & set(TALL) - {"j", "\u0237"}
+    )
     texts = [(letter + mark, letter) for letter in spacing.plain for mark in spacing.marks]
     texts += [(letter + "\u0304\u0301", letter) for letter in spacing.plain]
     texts += [(letter, base) for letter, base in spacing.accented.items()]
     texts += [(letter + mark, base) for letter, base in spacing.accented.items() for mark in spacing.marks]
     texts += DOTLESS.items()
     assert len(spacing.accented) > 100 and len(texts) > 2000
+    pairs = [(one + accented, one + letter, 0) for accented, letter in texts for one in before]
+    for accented, letter in texts:
+        looser = "j\u0237" if unicodedata.normalize("NFC", accented)[0] in UNDERHUNG else ""
+        if (
+            accented[0] == "\u0237"
+            or accented[0] == "j"
+            and any(unicodedata.combining(one) == 230 for one in accented)
+        ):
+            looser = TALL
+        pairs += [(accented + one, letter + one, PIXEL if one in looser else 0) for one in after]
     astray = [
-        f"{text!r} is not kerned as {plain!r}"
-        for accented, letter in texts
-        for text, plain in [(one + accented, one + letter) for one in before]
-        + [(accented + one, letter + one) for one in after]
-        if spacing.kern(text) != spacing.kern(plain)
+        f"{text!r} is not kerned as {plain!r}" + (" and a pixel looser" if clear else "")
+        for text, plain, clear in pairs
+        if spacing.kern(text) != spacing.kern(plain) + clear
     ]
     assert not astray, "\n".join(astray)
 
 
-def test_a_pair_kerns_with_an_accent_on_either_letter():
-    """The advances of a few pairs by number, so that the comparison above cannot pass by finding no kerning."""
-    spacing = Spacing(PROPORTIONAL_FONTS[0])
-    for text in [
-        "Aj",
-        "A\u0304\u0301j",
-        "Aj\u0302",
-        "x\u0308j",
-        "fe",
-        "f\u0301e",
-        "fe\u0301",
-        "f\u0113",
-        "f\u00ec",
-        "\u013cj",
+@pytest.mark.parametrize("weight", ["Regular", "Bold"])
+def test_a_pair_kerns_with_an_accent_on_either_letter(weight):
+    """The kerning of a few pairs by number, so that the comparison above cannot pass by finding none."""
+    font = PROPORTIONAL_FONTS[0]
+    spacing = Spacing(font.with_name(font.name.replace("Regular", weight)))
+    regular = weight == "Regular"
+    for texts, pixels in [
+        (["Aj", "A\u0304\u0301j", "Aj\u0302", "x\u0308j"], 2 if regular else 1),
+        (["\u013cj", "\u0105j", "\u0119\u0301j", "\u012f\u0301j"], 1),
+        (["fe", "f\u0301e", "fe\u0301", "f\u0113", "f\u00ec"], 1),
+        (["gj", "g\u0301j", "\u0121j", "\u0123j", "qj", "q\u0304j"], 1 if regular else 0),
+        (["fl", "f\u0301l", "f\u013c", "xn", "x\u0304\u0301n", "\u00e9n"], 1 if regular else 0),
+        (["\u0135o", "j\u0301n"], 1 if regular else 0),
+        (["\u0135i", "j\u0301b", "\u0237l", "a ", "a\u03011", "\u00e9."], 0),
     ]:
-        assert spacing.kern(text) == -PIXEL, text
-    for text in ["gj", "g\u0301j", "\u0121j", "\u0123j", "qj", "q\u0304j", "fl", "f\u0301l", "f\u013c"]:
-        assert spacing.kern(text) == 0, text
+        for text in texts:
+            assert spacing.kern(text) == -pixels * PIXEL, text
 
 
 def test_quikscript_letters_kern_across_an_accent_as_across_a_break():

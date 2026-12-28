@@ -2,7 +2,7 @@
 //
 // A whole compile compiles the rune kern code last, after the Latin features, the substitutions and the `curs` feature. Its lookups are thus the GPOS lookups after the last one that the `curs` feature names, the `kern` feature names them after its Latin lookups, and nothing before them names them. The recompile holds the font's GPOS to that shape and refuses any other. It compiles the new code alone against the font's own glyph order, and refuses a statement that the splice would lose (`fea_compile`). Then it puts the new lookups in the place of the old ones, with the lookup indices in them moved past the kept lookups, and names them in each `kern` feature. `head` takes the checksum adjustment the new bytes call for, and `OS/2` a new `usMaxContext` where the longest context changes. A font it writes is thus the font a whole compile of the same inputs writes.
 //
-// Regular and Bold carry one layout, so the GPOS is compiled once and goes into both, which must hold the same glyph order and the same GPOS. Nothing here checks that the kept tables are current: the caller decides that an edit moved only kern blocks.
+// The new kern code is compiled once and spliced into each font's own GPOS, since the Latin lookups before it can be others in Bold than in Regular (`compile.blood`). The fonts must hold the same glyph order, GDEF and GSUB. Nothing here checks that the kept tables are current: the caller decides that an edit moved only kern blocks.
 //
 // **What it refuses.** Of the source font: a GPOS with no `curs` or no `kern` feature; a lookup before the cut, or a feature other than `kern`, that names a lookup after it; and a lookup after the cut that nothing reaches. Of the kern code: a feature other than `kern`, and a substitution, since GSUB is kept.
 //
@@ -391,8 +391,8 @@ pub fn recompile_kern(move sources: Vec<Vec<u8>>, kern: [FeaStatement]) -> Recom
     if fonts.is_empty() { fail build_failure("a kern recompile takes a font") }
     let names = font_glyph_names(fonts[0])?
     for at in 1..fonts.len() {
-        if font_glyph_names(fonts[at])? != names || !kern_same_table(fonts[at], fonts[0], "GPOS") {
-            fail build_failure("source font $at does not hold the first's glyph order and GPOS, and a kern recompile splices one GPOS into every font")
+        if font_glyph_names(fonts[at])? != names || !kern_same_table(fonts[at], fonts[0], "GDEF") || !kern_same_table(fonts[at], fonts[0], "GSUB") {
+            fail build_failure("source font $at does not hold the first's glyph order, GDEF and GSUB, and a kern recompile takes the weights of one build")
         }
     }
 
@@ -403,13 +403,17 @@ pub fn recompile_kern(move sources: Vec<Vec<u8>>, kern: [FeaStatement]) -> Recom
         compiled = gpos
     }
     let splicing = std.sys.Clock.now()
-    let KernSplice { gpos, held, max_context } = kern_spliced(fonts[0], compiled)?
+    let splices: Vec<KernSplice> = []
+    for font in fonts { splices.push(kern_spliced(font, compiled)?) }
     let splice = std.sys.Clock.now() - splicing
 
-    let more: [FontTable; 1] = [FontTable { tag: "GPOS", data: std.bytes.Bytes.into_vec(move gpos) }]
     let out: Vec<Written> = []
     let glyphs: Vec<u64> = []
-    for font in fonts {
+    let at: u64 = 0
+    for KernSplice { gpos, held, max_context } in move splices {
+        let font = fonts[at]
+        at += 1
+        let more: [FontTable; 1] = [FontTable { tag: "GPOS", data: std.bytes.Bytes.into_vec(move gpos) }]
         out.push(font_file(kern_kept_tables(font, held, max_context)?, more))
         glyphs.push(kern_glyph_count(font))
     }

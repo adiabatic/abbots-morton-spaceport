@@ -84,7 +84,7 @@ pub fn SourceRecord.width(r: SourceRecord) -> i64 { if r.bitmap is .Some(bitmap)
 /// The place of a record's bitmap, [`NO_PLACE`] for a record with none.
 pub fn SourceRecord.place(r: SourceRecord) -> u64 { if r.bitmap is .Some(bitmap) { bitmap.place } else { NO_PLACE } }
 
-/// A Latin kern rule: each selector None where the rule leaves it out, and the value in pixels.
+/// A Latin kern rule: each selector None where the rule leaves it out, the value in pixels, and whether the rule holds in Regular and in Bold.
 pub struct SourceKern {
     pub name: str,
     pub left: Option<Vec<str>> = .None,
@@ -97,6 +97,8 @@ pub struct SourceKern {
     pub right_group: Option<str> = .None,
     pub except_right: Option<Vec<str>> = .None,
     pub value: i64 = 0,
+    pub in_regular: bool = true,
+    pub in_bold: bool = true,
 }
 
 /// The metadata that the tables beside the glyphs are written from, each field None where the metadata leaves it out.
@@ -438,6 +440,13 @@ priv fn source_kern(doc: ams_spec.Composed, id: u32, name: str) -> SourceKern fa
         } else if key == "value" {
             out.value = node_integer(doc, pair.value, what)?
             given = true
+        } else if key == "weights" {
+            let named = node_texts(doc, pair.value, what)?
+            out.in_regular = named.contains("regular")
+            out.in_bold = named.contains("bold")
+            // Each name is one of the two and stands once, so there are as many names as weights.
+            let known: u64 = (if out.in_regular { 1 } else { 0 }) + (if out.in_bold { 1 } else { 0 })
+            if known == 0 || named.len() != known { fail at_node(doc.node(pair.value), "$what is ${repr_texts(named)}, not a list of `regular`, `bold` or both, each once") }
         }
     }
     if !given { fail at_node(doc.node(id), "kern rule $shown has no `value`") }

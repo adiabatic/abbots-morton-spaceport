@@ -13,10 +13,13 @@ priv fn code_texts(code: [FeaStatement]) -> Vec<str> {
     out
 }
 
-/// The Latin features of a glyph file's records at 50 units a pixel as their JSON, which is `NO_CODE` for none, or what refuses them.
-priv fn latin_said(text: str) -> str {
+/// The Latin features of a glyph file's records in Regular at 50 units a pixel as their JSON, which is `NO_CODE` for none, or what refuses them.
+priv fn latin_said(text: str) -> str { latin_said_in(text, false) }
+
+/// Those of Regular or of Bold.
+priv fn latin_said_in(text: str, bold: bool) -> str {
     let file = parse_glyph_file(text, 0) catch { BuildError { message } => return message }
-    fea_code_json(latin_fea(file.glyphs, file.kerning, 50) catch { BuildError { message } => return message })
+    fea_code_json(latin_fea(file.glyphs, file.kerning, 50, bold) catch { BuildError { message } => return message })
 }
 
 priv const NO_CODE: str = "[]\n"
@@ -36,6 +39,24 @@ priv fn latin_part(text: str, tag: str) -> (Vec<str>, str) fails { BuildError } 
 test "a kern rule writes one lookup of two sorted classes" {
     let rules = "kerning:\n  space-for-j:\n    right: [j]\n    value: -1\n  f-family:\n    left_family: [f]\n    right_group: sc\n    except_right: [j]\n    value: 2\n  stance:\n    left_stance: [j, a]\n    except_left: [j.sc]\n    right_family: [j, f]\n    except_right: [f.alt]\n    value: -3\n  none-left:\n    left: []\n    right: [a]\n    value: 1\n  none-right:\n    left: [a]\n    right_family: [f]\n    except_right: [f]\n    value: 1\n"
     assert latin_part("$LATIN_LETTERS$rules", "kern")?.1 == r#"{"feature":"kern","statements":[{"lookup":"kern_space-for-j","skips_marks":true,"statements":[{"pos":[["a","dotlessi","f","f.alt","i","j.sc","o.sc"],["j"]],"value":[0,0,-50,0]}]},{"lookup":"kern_f-family","skips_marks":true,"statements":[{"pos":[["f","f.alt"],["j.sc","o.sc"]],"value":[0,0,100,0]}]},{"lookup":"kern_stance","skips_marks":true,"statements":[{"pos":[["a","j"],["f","j","j.sc"]],"value":[0,0,-150,0]}]}]}"#
+}
+
+test "each weight has the lookups of its own rules, in the order of the file" {
+    let letters = "glyphs:\n  a: {bitmap: ['#']}\n  j: {bitmap: ['#']}\n"
+    let text = "${letters}kerning:\n  both: {left: [a], right: [j], value: -1}\n  light: {weights: [regular], left: [a], right: [a], value: -1}\n  heavy: {weights: [bold], left: [a], right: [a], value: -2}\n  last: {weights: [regular], left: [j], right: [j], value: 1}\n"
+    for (bold, wanted) in [(false, "both light last"), (true, "both heavy")] {
+        let named: Vec<str> = []
+        for statement in parse_fea_code(latin_said_in(text, bold), "the Latin features")? {
+            let .Feature { statements, .. } = statement else { continue }
+            for lookup in statements { if lookup is .Lookup { name, .. } { named.push(name.replace("kern_", "")) } }
+        }
+        assert std.text.join(named, " ") == wanted
+    }
+    // A rule is held to the font's glyphs and to its field in either weight.
+    for bold in [false, true] {
+        assert latin_said_in("${letters}kerning: {k: {weights: [bold], left: [zed], right: [a], value: 1}}\n", bold) == "the Latin kern rule k names the glyph zed in its `left`, and the font has no glyph of that name"
+        assert latin_said_in("${letters}kerning: {k: {weights: [regular], left: [a], right: [a], value: 656}}\n", bold).contains("past the 16-bit field")
+    }
 }
 
 /// The two sides of the one kern rule of a glyph file.

@@ -155,6 +155,33 @@ def test_timings_name_each_stage_and_what_the_dispatch_wrote(tmp_path):
     ]
 
 
+def test_a_kern_rule_for_one_weight_gives_bold_a_gpos_of_its_own(senior):
+    """Bold is the font a compile makes where that rule is Bold's and Regular's rules are gone, and Regular the other way about. The stages of a timed run are the same, and a copied layout, which has one GPOS, is refused."""
+    kerning = senior.at("more-kerning.yaml")
+    senior.request["glyph_files"].append(str(kerning))
+    light = "  light: {left: [A], right: [A], value: -1WEIGHTS}\n"
+    heavy = "  heavy: {left: [A], right: [acute], value: -2WEIGHTS}\n"
+    outputs = senior.request["outputs"]
+
+    def fonts(rules: str) -> list[bytes]:
+        kerning.write_text("kerning:\n" + rules)
+        senior.compiled()
+        return [Path(outputs[style]).read_bytes() for style in ("regular", "bold")]
+
+    plain = [fonts(rule.replace("WEIGHTS", "")) for rule in (light, heavy)]
+    stages = [label for label, _ in _timed(senior)]
+    apart = fonts(
+        light.replace("WEIGHTS", ", weights: [regular]") + heavy.replace("WEIGHTS", ", weights: [bold]")
+    )
+    assert apart == [plain[0][0], plain[1][1]] and plain[0] != plain[1]
+    assert [label for label, _ in _timed(senior)] == stages
+    copied = senior.request | {"layout": {"copy": outputs["regular"]}}
+    assert senior.refused(copied) == (
+        "a Latin kern rule applies in one weight alone, and a copied layout gives Regular and Bold one GPOS"
+    )
+    senior.compiled(copied | {"outputs": outputs | {"bold": None}})
+
+
 def test_a_refusal_numbers_its_statement_in_the_whole_feature_code(tmp_path):
     """The Latin features' statements come before the Quikscript code's."""
     junior = Inputs(tmp_path / "junior", "junior", "gold junior-features")

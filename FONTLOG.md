@@ -19,16 +19,17 @@ Much of what goes in a FONTLOG file — other than the changelog — is in the R
 - Mac apps count Mono as a monospaced font, so it shows up among the fixed-width fonts there.
 - In Senior and Junior, į loses its dot under another accent, as i and j do.
 - In Senior and Junior, an accented letter takes another accent in its proper place: ą́, ė̃, ū́ and the rest. K and k take accents above too.
-- In Senior and Junior, the grave on ì, į̀, j̀ and l̀ starts left of the stem, so its foot stands over the stem, as the acute’s does on í; ì’s stem is a pixel farther from the letter before it. The acute on j and the tilde on i and j are centered on the stem too.
+- In Senior and Junior, the grave on ì, į̀, j̀ and l̀ starts left of the stem, so its foot stands over the stem, as the acute’s does on í; in Bold, ì’s stem is a pixel farther from the letter before it. The acute on j and the tilde on i and j are centered on the stem too.
 - In Senior and Junior, two accents above a letter stack, as in Lithuanian i̇́ and į̇́, which keep their dot.
 - In Senior and Junior, every Latin letter takes accents above, clear of the letter: ḃ, ḋ, ḟ, ḣ, ṁ, ṗ, ṫ, ẍ, ǿ, ǣ and the rest.
 - In Senior and Junior, an accent typed as a separate character always keeps to the pixel grid; on some letters and most symbols it stood half a pixel to the side.
-- In Senior and Junior, an accent doesn’t change how far a letter stands from the letters beside it, even one typed as a separate character: aj̃ and x̃j are spaced as aj and xj, and f̃a as fa. ȷ stands a pixel closer to the letter before it, as j does.
+- In Senior and Junior, an accent doesn’t change how far a letter stands from the letters beside it, even one typed as a separate character: aj̃ and x̃j are spaced as aj and xj, and f̃a as fa. (Regular has a few exceptions around j, listed below.) ȷ stands a pixel closer to the letter before it, as j does.
 - In Senior and Junior, the tilde of ñ is a pixel farther right, as on Ñ and õ, and that of ã a pixel farther left. The acute of Í and Ó is a pixel farther right. A circumflex typed after n or z is centered over it.
 - In Mono, the ogonek of ę hangs from the right of the e, as in Senior and Junior, not the middle.
 - In Senior and Junior, a space is four pixels wide, not seven, in Quikscript and Latin text alike. So is a no-break space.
 - In Senior and Junior, the other spaces are sized to the fonts’ 11-pixel em: an em space is 11 pixels wide and not seven, an en space six and not five, a third of an em four, a quarter of an em three, a sixth of an em two, and a thin space two. A figure space is as wide as a digit, and a punctuation space as wide as a period.
 - Senior and Junior have a narrow no-break space (U+202F), two pixels wide.
+- In Senior and Junior Regular, Latin letters stand one pixel apart, not two. A letter before j or ȷ comes a pixel closer still, with the j’s tail under it, but g and q don’t, nor do Ą, ą, Ę, ę, į and ļ, whose tails it would touch. An f and a short letter after it, as in “fi” and “fe”, stay a pixel apart. A j with an accent above it, as in Esperanto ĵ, stays two pixels from a tall letter after it, as in “ĵi”, so that the accent doesn’t touch it. Other accents wider than their letters can touch a neighbor when the font has no single glyph for the accented letter, as ĩ’s does in “dĩ”. Latin letters are as far as before from spaces, digits, punctuation and Quikscript letters, and Bold’s letters from one another.
 
 ### 18.000
 

@@ -60,6 +60,9 @@ test "what no glyph file writes is refused at its line" {
     assert font_data_refused("glyphs:\n  a:\n") == "2: glyph \"a\" is null, not a mapping"
     assert font_data_refused("glyphs:\n  1:\n    bitmap: []\n") == "2: a key of `glyphs` is an integer, not a string"
     assert font_data_refused("kerning:\n  k:\n    left: [a]\n") == "3: kern rule \"k\" has no `value`"
+    for (weights, told) in [("bold", "is a string, not a list"), ("[]", "lists no weight, where it lists `regular`, `bold` or both"), ("[bold, medium]", "lists \"medium\", where it lists `regular`, `bold` or both, each once"), ("[bold, bold]", "lists \"bold\", where it lists `regular`, `bold` or both, each once")] {
+        assert font_data_refused("kerning:\n  k:\n    value: 1\n    weights: $weights\n") == "4: kern rule \"k\"'s `weights` $told"
+    }
     assert font_data_refused("glyphs:\n  a:\n    bitmap: &X [\"#\"]\n---\nglyphs:\n  b:\n    bitmap: *X\n") == "7: an alias names a collection that holds it, or an anchor of another document"
 }
 
@@ -158,6 +161,17 @@ test "a composite reads its parts, a mark its advance and a kern rule its sides"
     assert glyphs[1].advance_width == .Some(0) && glyphs[1].base.is_none()
     let rule = file.kerning.values_view()
     assert (rule[0].left ?? []) == ["f"] && (rule[0].right ?? []) == ["a", "b"]
+}
+
+test "a kern rule applies in the weights it lists, and in both where it lists none" {
+    let told = ""
+    for (weights, apart) in [("", false), (", weights: [regular]", true), (", weights: [bold]", true), (", weights: [bold, regular]", false)] {
+        let kerning = parse_glyph_file("kerning:\n  j: {value: 1}\n  k: {value: 1$weights}\n", 0)?.kerning
+        assert kerns_by_weight(kerning) == apart
+        let rule = kerning.values_view()
+        told.push("${rule[0].regular && rule[0].bold} ${rule[1].regular} ${rule[1].bold}, ")
+    }
+    assert told == "true true true, true true false, true false true, true true true, "
 }
 
 test "a pixel that is a tab, a later document's unread key and a number with a leading zero are refused" {

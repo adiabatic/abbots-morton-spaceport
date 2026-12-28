@@ -9,6 +9,9 @@ priv const RECOMPILED_EDITED: str = r#"[{"lookup":"qs_kern_value_m100","statemen
 /// Kern code of class rules, pairs and plain values, which the splice copies part by part.
 priv const RECOMPILED_MIXED: str = r#"[{"lookup":"a","statements":[{"pos":[["qsPea","qsTea"]],"value":[0,0,-10,0]},{"pos":["qsOy"],"value":[0,0,5,0]}]},{"lookup":"b","statements":[{"pos":["qsPea","qsOy"],"value":[1,2,3,4]},{"pos":[["qsPea","qsTea"],["qsTea","qsOy"]],"value":[0,0,-7,0]}]},{"lookup":"c","statements":[{"chain":"pos","before":[],"at":[["qsPea","a"]],"after":["qsOy"]},{"chain":"pos","before":[],"at":[["qsTea","a"]],"after":["qsOy"]},{"chain":"pos","before":["qsPea"],"at":[[["qsTea","qsOy"],"b"]],"after":["qsPea"]}]},{"feature":"kern","statements":[{"use":"c"},{"use":"b"}]}]"#
 
+/// Bold's Latin code where it is not Regular's: two lookups where Regular has one, so that every rune kern lookup of Bold has another index, and a chained rule of three glyphs.
+priv const RECOMPILED_BOLD_LATIN: str = r#"[{"lookup":"stay","statements":[{"pos":["qsPea"],"value":[0,0,-30,0]}]},{"feature":"kern","statements":[{"lookup":"one","statements":[{"pos":["qsTea","qsPea"],"value":[0,0,-40,0]}]},{"lookup":"two","statements":[{"chain":"pos","before":[],"at":[["qsPea","stay"]],"after":["qsTea","qsTea","qsTea"]}]}]}]"#
+
 /// Regular and Bold of three runes, their layout compiled whole from the feature code of these lists of statements, one after another.
 priv fn recompiled_fonts(parts: [str]) -> Vec<Vec<u8>> needs { std.sys.Clock } fails { BuildError } {
     let runes: Vec<RuneGlyph> = []
@@ -84,11 +87,32 @@ test "a recompile writes the whole compile's fonts" {
     }
 }
 
+/// Regular and Bold compiled whole, each with its own Latin code.
+priv fn recompiled_apart(kern: str) -> Vec<Vec<u8>> needs { std.sys.Clock } fails { BuildError } { [recompiled_whole(kern)?[0].clone(), recompiled_fonts([RECOMPILED_BOLD_LATIN, RECOMPILED_CURSIVE, kern.clone()])?[1].clone()] }
+
+test "each weight keeps its own Latin lookups in a recompile" {
+    provide { std.sys.Clock = std.sys.Clock.Fixed } {
+        let base = recompiled_apart(RECOMPILED_KERN)?
+        let edited = recompiled_apart(RECOMPILED_EDITED)?
+        assert recompiled_context(edited[0])? == 2 && recompiled_context(edited[1])? == 4
+        assert recompiled(base, RECOMPILED_KERN)? == base
+        assert recompiled(base, RECOMPILED_EDITED)? == edited
+        assert recompiled(edited, RECOMPILED_KERN)? == base
+        assert recompiled(base, RECOMPILED_MIXED)? == recompiled_apart(RECOMPILED_MIXED)?
+        assert recompiled(base, "[]")? == recompiled_apart("[]")?
+        // The rune kern that each font held before does not count.
+        assert recompiled([base[0].clone(), edited[1].clone()], RECOMPILED_EDITED)? == edited
+    }
+}
+
 test "what a recompile cannot splice is refused" {
     provide { std.sys.Clock = std.sys.Clock.Fixed } {
         let base = recompiled_whole(RECOMPILED_KERN)?
         assert recompile_refusal(recompiled_fonts([RECOMPILED_LATIN, RECOMPILED_KERN])?, RECOMPILED_KERN) == "the source font's GPOS has no `curs` feature, after whose lookups the rune kern lookups sit"
-        assert recompile_refusal([base[0].clone(), recompiled_whole(RECOMPILED_EDITED)?[1].clone()], RECOMPILED_KERN) == "source font 1 does not hold the first's glyph order and GPOS, and a kern recompile splices one GPOS into every font"
+        // A substitution moves Bold's GSUB, and a mark's class its GDEF.
+        for part in [r#"[{"feature":"ss01","statements":[{"sub":["qsPea"],"by":"qsTea"}]}]"#, r#"[{"mark_class":"@above","glyphs":"qsOy","anchor":[0,0]},{"feature":"mark","statements":[{"lookup":"above","statements":[{"base":"qsPea","anchors":[[0,0,"@above"]]}]}]}]"#] {
+            assert recompile_refusal([base[0].clone(), recompiled_fonts([RECOMPILED_LATIN, part.clone(), RECOMPILED_CURSIVE, RECOMPILED_KERN])?[1].clone()], RECOMPILED_KERN) == "source font 1 does not hold the first's glyph order, GDEF and GSUB, and a kern recompile takes the weights of one build"
+        }
         assert recompile_refusal(base, r#"[{"feature":"dist","statements":[{"pos":["qsPea"],"value":[0,0,10,0]}]}]"#) == "the kern code registers the feature `dist`, and a kern recompile splices the `kern` feature alone"
         for (code, place) in [(r#"[{"feature":"ss01","statements":[{"sub":["qsPea"],"by":"qsTea"}]}]"#, "statement 1 of the feature `ss01`"), (r#"[{"lookup":"x","statements":[{"cursive":"qsPea","entry":null,"exit":[0,0]}]}]"#, "statement 1 of the lookup `x`")] {
             assert recompile_refusal(base, code) == "the feature code does not compile: $place: a kern recompile takes classes, and lookups of single, pair and chained positionings, and would leave this statement out of the font"

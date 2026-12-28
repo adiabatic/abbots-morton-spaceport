@@ -45,16 +45,17 @@ CONFIGS = ("default", "ss03")
 UNDISPATCHED_ALPHABET = ("qsTea", "qsOy", "qsTea_qsOy")
 
 
-def compiled(spec, directory, name="SeniorMini.otf", *, whole=False) -> SimpleNamespace:
-    """Build `spec`'s table under `directory`, run the build binary's glyph chain and emission over them (`fixtures.built_emission`), and compile the font they make there. With `whole` it is compiled as a build compiles the shipped font: with the non-Quikscript part of glyph_data/ (`compile_exec.font_data`), the namer dot's mid-word glyphs, the variation glyphs, and Bold beside Regular. Returns the spec, the emission, the fonts, what the binary computes the build's intent for the font from (`readback_exec.intent_sources`), and the names of the glyphs minted for it."""
+def compiled(spec, directory, name="SeniorMini.otf", *, whole=False, glyph_files=None) -> SimpleNamespace:
+    """Build `spec`'s table under `directory`, run the build binary's glyph chain and emission over them (`fixtures.built_emission`), and compile the font they make there. With `whole` it is compiled as a build compiles the shipped font: with the non-Quikscript part of glyph_data/ (`compile_exec.font_data`), the namer dot's mid-word glyphs, the variation glyphs, and Bold beside Regular; `glyph_files` stands in for the glyph files of glyph_data/. Returns the spec, the emission, the fonts, what the binary computes the build's intent for the font from (`readback_exec.intent_sources`), and the names of the glyphs minted for it."""
     midword = fixtures.midword_glyphs() if whole else ()
+    files = tuple(glyph_files or compile_exec.font_data()[0]) if whole else None
     emission = fixtures.built_emission(spec, directory / "tables", midword=midword)
     bold = directory / "Senior-Bold.otf" if whole else None
     font = compile_exec.build_font(
         emission.glyphs,
         emission.code(),
         directory / name,
-        glyph_files=compile_exec.font_data()[0] if whole else None,
+        glyph_files=files,
         variation_sequences=emission.chain.variation_sequences if whole else None,
         bold_path=bold,
     )
@@ -63,7 +64,10 @@ def compiled(spec, directory, name="SeniorMini.otf", *, whole=False) -> SimpleNa
         emission=emission,
         font=font,
         bold=bold,
-        sources=readback_exec.intent_sources(emission.glyphs.values(), _codepoints(spec), whole=whole),
+        sources=dataclasses.replace(
+            readback_exec.intent_sources(emission.glyphs.values(), _codepoints(spec), whole=whole),
+            glyph_files=files,
+        ),
         minted={record.name for record in emission.glyphs.values()},
     )
 
@@ -395,6 +399,22 @@ def _glyph_file_records() -> dict[str, dict]:
     }
 
 
+def _gpos(path):
+    """The GPOS of the font at `path`, as fontTools holds one."""
+    from fontTools.ttLib import TTFont
+
+    return TTFont(str(path), lazy=False)["GPOS"]
+
+
+def _with_gpos(source, target, change) -> None:
+    """Write the font at `source` to `target` with the GPOS that `change` makes of its own."""
+    from fontTools.ttLib import TTFont
+
+    font = TTFont(str(source), recalcTimestamp=False)
+    font["GPOS"] = change(font["GPOS"])
+    font.save(str(target))
+
+
 class TestTheFullFont:
     """The mini fixture compiled as the shipped font: the Latin features the plan does not own, the namer dot's mid-word row and the lowering row after a ZWNJ that comes with it, a variation sequence, and Bold."""
 
@@ -435,12 +455,67 @@ class TestTheFullFont:
         assert checked["foreign_lookups"]["ccmp"] > 0 and checked["namer_rows"] == 4
         assert checked["variation_sequences"] == {"sequences": 1, "glyphs": 1}
         assert checked["bold"]["overstruck"] > 0
+        # Regular and Bold kern Latin letters by rules of their own.
+        assert 0 < checked["bold"]["kern_pairs"] < checked["latin"]["kern_pairs"]
         assert answer.coverage is None
         short = json.dumps({"glyphs": {name: {} for name in glyphs[1:]} | {"qsGone": {}}})
         answer = _read_back(full.font, full.emission, coverage=(short, runes))
         assert answer.coverage == (
             f"the glyph-facts sidecar does not cover the font: no facts for 1 rune glyph(s) of the font, {[glyphs[0]]}; facts for 1 glyph(s) the font lacks, ['qsGone']"
         )
+
+    def test_a_weight_with_the_other_ones_kerning_is_told(self, full, tmp_path):
+        """Each weight's GPOS is held to the glyph files' rules for that weight, so neither passes with the other's."""
+        swapped = tmp_path / "swapped.otf"
+        for given, taken, stage in (
+            (full.bold, full.font, "bold: Latin kern: "),
+            (full.font, full.bold, "Latin kern: "),
+        ):
+            _with_gpos(given, swapped, lambda _own, other=taken: _gpos(other))
+            fonts = (full.font, swapped) if given == full.bold else (swapped, full.bold)
+            report = _read_back(
+                fonts[0],
+                full.emission,
+                bold=fonts[1],
+                variation_sequences=full.emission.chain.variation_sequences,
+                intent_sources=full.sources,
+            ).report
+            lines = report["divergences"]
+            assert lines and all(line.startswith(stage) for line in lines), lines
+            assert report["checked"]["intent_divergences"] == report["divergence_count"] == len(lines)
+
+    @pytest.mark.parametrize(
+        ("kind", "stage", "intended"), [(1, "bold: kern (", False), (4, "bold: mark: ", True)]
+    )
+    def test_a_bold_whose_own_gpos_parts_from_the_build_is_told(self, full, tmp_path, kind, stage, intended):
+        """Bold's GPOS is not Regular's, so read-back holds it to the plan and the glyph files itself: a Bold with one Quikscript kern value moved, or one accent's place on a letter, does not pass."""
+
+        def move(gpos):
+            subtable = next(
+                getattr(subtable, "ExtSubTable", subtable)
+                for lookup in gpos.table.LookupList.Lookup
+                for subtable in lookup.SubTable
+                if getattr(subtable, "ExtSubTable", subtable).LookupType == kind
+            )
+            if kind == 1:
+                value = subtable.Value if subtable.Format == 1 else subtable.Value[0]
+                value.XAdvance += 50
+            else:
+                subtable.BaseArray.BaseRecord[0].BaseAnchor[0].XCoordinate += 50
+            return gpos
+
+        moved = tmp_path / "Senior-Bold.otf"
+        _with_gpos(full.bold, moved, move)
+        report = _read_back(
+            full.font,
+            full.emission,
+            bold=moved,
+            variation_sequences=full.emission.chain.variation_sequences,
+            intent_sources=full.sources,
+        ).report
+        lines = report["divergences"]
+        assert lines and all(line.startswith(stage) for line in lines), lines
+        assert report["checked"]["intent_divergences"] == (len(lines) if intended else 0)
 
     def test_an_accent_that_sits_elsewhere_on_another_is_told(self, full, tmp_path):
         """Read-back holds each place of one accent on another to what the glyph files give, and tells a font that has one elsewhere or none at all."""

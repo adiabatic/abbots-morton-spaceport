@@ -24,6 +24,8 @@ pub struct LayoutTable {
 pub struct CompiledLayout {
     pub tables: Vec<LayoutTable>
     pub max_context: u16
+    /// The longest context that GSUB alone reads.
+    pub gsub_context: u64
     pub names: Vec<LayoutName>
     pub dispatched: Vec<OtDispatched>
     pub stages: LayoutStages
@@ -46,15 +48,44 @@ pub fn compile_layout(glyph_names: [str], code: [FeaStatement]) -> CompiledLayou
         longest = layout_table_context(table)
         written = .Some(table)
     }
+    let gsub_context = longest
     if gpos is .Some(table) { longest = std.num.max(longest, layout_table_context(table)) }
-    if longest > 0xFFFF { fail build_failure("a lookup reads a context of $longest glyphs") }
+    let max_context = layout_max_context(longest)?
     let serializing = std.sys.Clock.now()
     let tables: Vec<LayoutTable> = []
     if gdef is .Some(table) { tables.push(LayoutTable { tag: "GDEF", bytes: ot_gdef_bytes(table) catch { BuildError { message } => fail layout_unwritten("GDEF", message) } }) }
     if written is .Some(table) { tables.push(layout_written("GSUB", table)?) }
     if gpos is .Some(table) { tables.push(layout_written("GPOS", table)?) }
     let stages = LayoutStages { features: packing - start, pack: serializing - packing, serialize: std.sys.Clock.now() - serializing }
-    CompiledLayout { tables, max_context: longest.to_u16(), names, dispatched, stages }
+    CompiledLayout { tables, max_context, gsub_context, names, dispatched, stages }
+}
+
+/// The GPOS that feature code compiles to, as written, if it has one; the longest context it reads; and the nanoseconds that the feature compiler and the writing took.
+pub struct CompiledPositions {
+    pub gpos: Option<LayoutTable>
+    pub context: u64
+    pub features: u64
+    pub serialize: u64
+}
+
+/// Compiles feature code as [`compile_layout`] does, for its GPOS alone.
+pub fn compile_positions(glyph_names: [str], code: [FeaStatement]) -> CompiledPositions needs { std.sys.Clock } fails { BuildError } {
+    let start = std.sys.Clock.now()
+    let FeaTables { gpos, .. } = fea_tables(fea_compile(glyph_names, code, false)?)
+    let serializing = std.sys.Clock.now()
+    let context: u64 = 0
+    let written: Option<LayoutTable> = .None
+    if gpos is .Some(table) {
+        context = layout_table_context(table)
+        written = .Some(layout_written("GPOS", table)?)
+    }
+    CompiledPositions { gpos: written, context, features: serializing - start, serialize: std.sys.Clock.now() - serializing }
+}
+
+/// A longest context as `usMaxContext` holds it.
+pub fn layout_max_context(longest: u64) -> u16 fails { BuildError } {
+    if longest > 0xFFFF { fail build_failure("a lookup reads a context of $longest glyphs") }
+    longest.to_u16()
 }
 
 fn layout_unwritten(tag: str, message: str) -> BuildError { build_failure("$tag does not serialize: ${message.replace("\n", " ")}") }

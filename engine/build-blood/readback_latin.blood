@@ -1,16 +1,18 @@
 // The Latin features the build intends, computed from the glyph files apart from the compile and its feature code, and the font's lookups held to them by what they do to a pair or a glyph, whatever subtables they are written in: what the font lacks, what it does beside, and what it does by another value.
 //
-// - `kern`. A rule adds its value to the advance of each of its left glyphs before each of its right glyphs, and a pair that two rules name takes the sum. A family or stance name reaches the glyph of that name and those named with a `.` after it. A rule without a left selector takes every glyph whose record does not list the rule. A glyph is on a side where one that it kerns as is, unless a name or a record keeps one of them off: a composite kerns as its base, and a glyph whose record names another in `kerns_as` as that one alone. Combining marks are on neither side, and a pair with one counts as moved only by a lookup that does not pass over marks. That the lookups do is held with the other lookups' flags (`readback_gsub.blood`).
+// - `kern`. A rule adds its value to the advance of each of its left glyphs before each of its right glyphs, and a pair that two rules name takes the sum. A rule with `weights` holds in the weights it lists alone, so that Bold's lookups are held to other rules than Regular's. A family or stance name reaches the glyph of that name and those named with a `.` after it. A rule without a left selector takes every glyph whose record does not list the rule. A glyph is on a side where one that it kerns as is, unless a name or a record keeps one of them off: a composite kerns as its base, and a glyph whose record names another in `kerns_as` as that one alone. Combining marks are on neither side, and a pair with one counts as moved only by a lookup that does not pass over marks. That the lookups do is held with the other lookups' flags (`readback_gsub.blood`).
 // - `ccmp`. `i` and `j` lose their dot before a top mark, where the font holds both glyphs and a top mark, which is a combining mark whose `y_offset` is not below 0.
 // - `mkmk`. A top mark attaches to a top mark before it that has a `top_mark_y`, at that height, in the column where a composite of the two would draw it.
 // - `mark`. A combining mark attaches to every base with an anchor of its side. The base's anchor stands in the middle of the advance the base has before Quikscript glyphs are set closer, moved by the base's own place across and by the mark's adjustments for that base. The mark's anchor is on the origin's vertical, at the bottom of a top mark's bitmap and at the top of any other's.
 namespace ams_build
 
-/// What a Latin kern rule does: each left glyph before each right glyph moves by the value in font units. A glyph is a place in [`SeniorGlyphs.glyphs`].
+/// What a Latin kern rule does: each left glyph before each right glyph moves by the value in font units, in Regular, in Bold or in both. A glyph is a place in [`SeniorGlyphs.glyphs`].
 priv struct LatinKern {
     left: Vec<u32>,
     right: Vec<u32>,
     value: i64,
+    in_regular: bool,
+    in_bold: bool,
 }
 
 /// A base's anchor for one mark.
@@ -37,6 +39,12 @@ pub struct ReadLatin {
     marks: Vec<LatinMark>,
     /// Each top mark with the marks it attaches to.
     stacks: Vec<LatinMark>,
+}
+
+/// Whether a kern rule holds in one weight and not in the other, so that Bold's GPOS is not Regular's.
+pub fn ReadLatin.by_weight(latin: ReadLatin) -> bool {
+    for kern in latin.kerns { if kern.in_regular != kern.in_bold { return true } }
+    false
 }
 
 /// Whether one of some names reaches a glyph.
@@ -213,7 +221,7 @@ pub fn intended_latin(held: SeniorGlyphs, rules: [SourceKern]) -> ReadLatin {
     let kerned: Vec<Vec<u64>> = []
     for at in 0..held.glyphs.len() { kerned.push(kerned_places(held, at)) }
     for rule in rules {
-        let kern = LatinKern { left: [], right: [], value: rule.value.saturating_mul(held.pixel) }
+        let kern = LatinKern { left: [], right: [], value: rule.value.saturating_mul(held.pixel), in_regular: rule.in_regular, in_bold: rule.in_bold }
         for at in 0..held.glyphs.len() {
             let left = false
             let right = false
@@ -389,10 +397,11 @@ priv fn font_places(ctx: ReadCtx, held: SeniorGlyphs) -> Vec<u32> {
     out
 }
 
-/// The Latin lookups of `kern` move each pair as the rules do. Answers how many pairs the rules move.
-priv fn check_latin_kern(mut ctx: ReadCtx, font: ReadFont, plan: ReadPlan, latin: ReadLatin, places: [u32]) -> u64 {
+/// The Latin lookups of `kern` move each pair as the rules of the font's weight do. Answers how many pairs the rules move.
+priv fn check_latin_kern(mut ctx: ReadCtx, font: ReadFont, plan: ReadPlan, latin: ReadLatin, places: [u32], bold: bool) -> u64 {
     let want = MovedPairs.new()
     for kern in latin.kerns {
+        if !(if bold { kern.in_bold } else { kern.in_regular }) { continue }
         let by = LatinMoves { one: (0, 0, kern.value, 0), two: (0, 0, 0, 0) }
         for left in kern.left {
             if places[left] == NO_GLYPH { continue }
@@ -576,13 +585,22 @@ priv fn check_marks(mut ctx: ReadCtx, font: ReadFont, tag: str, kind: OtfKind, m
     want.pairs.len()
 }
 
-/// Holds the font's Latin lookups to the intended ones, and adds what was compared to the report.
+/// Holds the Latin lookups of Bold's own GPOS to the intended ones. Answers how many pairs the rules move in Bold.
+pub fn check_bold_latin(mut ctx: ReadCtx, bold: ReadFont, plan: ReadPlan, held: SeniorGlyphs, latin: ReadLatin) -> u64 {
+    let places = font_places(ctx, held)
+    let pairs = check_latin_kern(mut ctx, bold, plan, latin, places, true)
+    let _ = check_marks(mut ctx, bold, "mark", .MarkBasePos, latin.marks, places)
+    let _ = check_marks(mut ctx, bold, "mkmk", .MarkMarkPos, latin.stacks, places)
+    pairs
+}
+
+/// Holds Regular's Latin lookups to the intended ones, and adds what was compared to the report.
 pub fn check_latin(mut ctx: ReadCtx, font: ReadFont, plan: ReadPlan, held: SeniorGlyphs, latin: ReadLatin, mut checked: ReadChecked) {
     let places = font_places(ctx, held)
     let pen = report_pen(2)
     pen.begin_map()
     pen.key("kern_pairs")
-    pen.count(check_latin_kern(mut ctx, font, plan, latin, places))
+    pen.count(check_latin_kern(mut ctx, font, plan, latin, places, false))
     pen.key("ccmp_letters")
     pen.count(check_ccmp(mut ctx, font, latin))
     pen.key("mark_attachments")

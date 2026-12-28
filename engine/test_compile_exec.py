@@ -406,15 +406,14 @@ class TestTheFullFont:
         assert {"a", "Z", "zero", "nine", "aacute", "oslash"} <= midword
         assert not midword & {"qsPea", "periodcentered", "space", "uni200C", "hyphen", "u10450"}
 
-    def test_bold_shares_regulars_layout_and_overstrikes_its_outlines(self, full):
+    def test_bold_shares_regulars_layout_but_its_kerning_and_overstrikes_its_outlines(self, full):
+        """Bold's GPOS is its own, since Latin kern rules of the glyph files name a weight, and read-back tells that where it knows no glyph files (engine/test_mini_fonts.py holds it to them). Every other table of the layout is Regular's."""
         divergences, checked = _bold_check(full.regular, full.bold)
-        assert divergences == []
+        assert divergences == ["bold: Bold's GPOS is not byte for byte Regular's"]
         regular, bold = _open(full.regular), _open(full.bold)
         inked = [name for name in regular.getGlyphOrder() if _drawing(regular, name)[0]]
         assert checked["overstruck"] == len(inked) > 400
-        assert {tag: regular.reader[tag] for tag in LAYOUT_TABLES if tag in regular.reader} == {
-            tag: bold.reader[tag] for tag in LAYOUT_TABLES if tag in bold.reader
-        }
+        assert [tag for tag in LAYOUT_TABLES if regular.reader[tag] != bold.reader[tag]] == ["GPOS"]
         assert regular["OS/2"].usMaxContext == bold["OS/2"].usMaxContext
         assert (regular["OS/2"].fsSelection, bold["OS/2"].fsSelection) == (0x1C0, 0x1A0)
         assert bold["name"].getDebugName(6) == "AbbotsMortonSpaceportSansSenior-Bold"
