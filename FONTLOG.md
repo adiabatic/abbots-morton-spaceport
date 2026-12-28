@@ -24,6 +24,7 @@ Much of what goes in a FONTLOG file — other than the changelog — is in the R
 - In Senior and Junior, every Latin letter takes accents above, clear of the letter: ḃ, ḋ, ḟ, ḣ, ṁ, ṗ, ṫ, ẍ, ǿ, ǣ and the rest.
 - In Senior and Junior, an accent typed as a separate character always keeps to the pixel grid; on some letters and most symbols it stood half a pixel to the side.
 - In Senior and Junior, an accent doesn’t change how far a letter stands from the letters beside it, even one typed as a separate character: aj̃ and x̃j are spaced as aj and xj, and f̃a as fa. ȷ stands a pixel closer to the letter before it, as j does.
+- In Senior and Junior, the tilde of ñ is a pixel farther right, as on Ñ, ã and õ, and a circumflex typed after n or z is centered over it.
 - In Mono, the ogonek of ę hangs from the right of the e, as in Senior and Junior, not the middle.
 
 ### 18.000

@@ -933,6 +933,7 @@ glyphs:
     base_y_adjust:
       U: -1
     mark_base_x_adjust:  # overrides for combining mark only
+      dotlessi: 1
       dotlessj: 1
       igrave: 1
       uni013C: 1
@@ -979,8 +980,6 @@ glyphs:
       a: -1
       dotlessi: -1
       dotlessj: -1
-      n: -1
-      z: -1
       Z: -1
     mark_base_x_adjust:  # overrides for combining mark only
       dotlessi: 0
@@ -1004,8 +1003,10 @@ glyphs:
       O: 1
       a: 1
       c: 1
+      n: 1
       o: 1
     mark_base_x_adjust:  # overrides for combining mark only
+      aring: 0
       W: 1
       Y: 1
       dotlessi: 1
