@@ -17,7 +17,6 @@ from pathlib import Path
 
 import pytest
 
-from engine.fixtures import make_snapshot
 from engine.pipeline import fixtures, table_build_exec, witness
 from engine.pipeline import table as table_module
 from engine.review import snapshot, snapshot_exec
@@ -737,33 +736,6 @@ def test_a_caller_that_dies_leaves_no_writer_in_the_home(built, tmp_path, what, 
             caller.wait()
         if binary is not None and _running(binary):
             os.kill(binary, signal.SIGKILL)
-
-
-def test_the_snapshot_builds_are_what_their_writer_writes(tmp_path):
-    """Every file checked in under the two small builds of `engine/fixtures/snapshot/` is what `engine/fixtures/make_snapshot.py` writes, byte for byte."""
-    make_snapshot.main(tmp_path)
-    for build in ("before", "after"):
-        written = {
-            p.relative_to(tmp_path / build).as_posix(): p.read_bytes() for p in (tmp_path / build).rglob("*")
-        }
-        held = {
-            p.relative_to(make_snapshot.OUT / build).as_posix(): p.read_bytes()
-            for p in (make_snapshot.OUT / build).rglob("*")
-        }
-        assert written == held, build
-
-
-@pytest.mark.parametrize("build", make_snapshot.FONTS)
-def test_the_snapshot_builds_writer_stops_without_a_font_it_copies(build, tmp_path, monkeypatch):
-    """Without either of the review corpus fixtures' fonts, the writer names the command that writes them and leaves the builds that are there as they are."""
-    monkeypatch.setitem(make_snapshot.FONTS, build, tmp_path / "absent.otf")
-    kept = tmp_path / "out" / "before" / "kern.tsv"
-    kept.parent.mkdir(parents=True)
-    kept.write_text("kept\n")
-    with pytest.raises(SystemExit, match="absent.otf is missing: .*engine.fixtures.make_review_corpus"):
-        make_snapshot.main(tmp_path / "out")
-    assert [path for path in (tmp_path / "out").rglob("*") if path.is_file()] == [kept]
-    assert kept.read_text() == "kept\n"
 
 
 STOPPED_STUB = """

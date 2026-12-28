@@ -72,14 +72,16 @@ def verdict(unit, kind="approve", at="2026-07-17T21:00:00Z"):
 
 
 def write_snapshot(repo: Path) -> str:
-    """Write a snapshot `snapshot.load` reads of the small build `engine/fixtures/snapshot/before/` (`make_snapshot`) under the repo's snapshot home, as a take writes one but without the binary, point `current` at it, and return its digest."""
+    """Write a snapshot `snapshot.load` reads of the small build `before` (`make_snapshot.write_build`) under the repo's snapshot home, as a take writes one but without the binary, point `current` at it, and return its digest."""
     import shutil
 
+    from engine.fixtures import make_snapshot
     from engine.pipeline import table
     from engine.review import snapshot
     from engine.test_review_snapshot import content, record_digest
 
-    before = Path(__file__).resolve().parent / "fixtures" / "snapshot" / "before"
+    before = repo / "before"
+    make_snapshot.write_build(before, after=False)
     home = repo / status.SNAPSHOT_HOME
     staging = home / "staging"
     windows = staging / snapshot.WINDOWS_DIR

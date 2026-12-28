@@ -6,7 +6,7 @@ It writes every group, or the named ones, and prints each file that is new, chan
 
 Whether a case passes or is refused is written by hand, in its file of cases or in its test, and the goldens hold only what is said of it. A test whose case comes to another verdict fails, so nothing is written, and it names the case and the place to change the verdict in where the change is meant.
 
-A test that writes goldens has two tags, `@tag("golden", "golden-<group>")`. With `VARIABLE` naming an empty folder, such a test leaves there what it would hold to its golden (`engine/build-blood/golden_files_tests.blood`), and this module puts it in place only once every one of them has compiled and passed. A file in a folder of goldens (`_FOLDER`) that no test of the group left is one whose case is gone, and it is deleted. Then the same tests run again without the variable, against what is written. A few other tests read some of the goldens too, and `make blood-check` runs those. A Python test of `PYTHON_GROUPS` gets the folder as `--leave-goldens`: the group `mini-build` comes from one, whose goldens are of the whole program `ams-build`, and `whole-read-backs` from one alone, which writes the goldens of the read-back cases that have one, over fonts built when the tests run. All of it runs the Blood sources as they stand.
+A test that writes goldens has two tags, `@tag("golden", "golden-<group>")`. With `VARIABLE` naming an empty folder, such a test leaves there what it would hold to its golden (`engine/build-blood/golden_files_tests.blood`), and this module puts it in place only once every one of them has compiled and passed. A file in a folder of goldens (`_FOLDER`) that no test of the group left is one whose case is gone, and it is deleted. Then the same tests run again without the variable, against what is written. A few other tests read some of the goldens too, and `make blood-check` runs those. A Python test of `PYTHON_GROUPS` gets the folder as `--leave-goldens`: the group `whole-read-backs` comes from one alone, which writes the goldens of the read-back cases that have one, over fonts built when the tests run. All of it runs the Blood sources as they stand.
 
 What is left is one JSON object to a file. `file` is the golden, by its path from `engine/`, and its `text` is the whole of it, unpacked where the golden's name ends in `.gz`. A file of cases holds answers among its inputs, so an answer names the object at `at`, a path of keys and list positions, and either the members to `set` there and the ones it is to be `without`, or a member, `edits`, that holds `text` as edits of the golden `base`. Such a file cannot be made anew when it is gone, because the inputs are nobody's answer.
 
@@ -40,12 +40,11 @@ TAG = "golden"
 _TAGGED = re.compile(rf'^@tag\("{TAG}", "{TAG}-([a-z0-9-]+)"\)$', re.MULTILINE)
 # The groups that a Python test writes, each with its test. A group may have Blood tests too, and then both write it.
 PYTHON_GROUPS = {
-    "mini-build": "engine/test_after_tables_cli.py::test_a_run_writes_what_its_parts_write_in_processes_of_their_own",
     "whole-read-backs": "engine/test_program_runs_readback.py::test_a_built_case_reads_back_as_its_case_says",
 }
 _PLACES = re.compile(r"(?:build|sweep)-blood/fixtures/(?!.*\.\.)[^\0]+")
 # The folder of goldens that a file is in, which holds nothing else.
-_FOLDER = re.compile(r"((?:[^/]+/)+?(?:golden|mini-build-golden))/")
+_FOLDER = re.compile(r"((?:[^/]+/)+?golden)/")
 # The pieces of a text that an edit takes out or puts in whole.
 _PIECES = re.compile(r"[^\n,{\[]*[\n,{\[]|[^\n,{\[]+")
 

@@ -1,4 +1,4 @@
-"""The checked-in fixtures are what their writers in `engine/fixtures/` write: the review corpus build's inputs, the sweep package's float reprs, and the build package's emission inputs and read-back cases. The other writers there are held where their fixtures are read: `engine/test_compile_readings.py`, `engine/test_review_snapshot.py`, `engine/test_review_accept_sweep.py` and `engine/test_sweep_boundary.py`."""
+"""The checked-in fixtures are what their writers in `engine/fixtures/` write: the review corpus fixtures' outline fonts, the sweep package's float reprs, and the build package's emission inputs and read-back cases. The other writers there are held where their fixtures are read: `engine/test_compile_readings.py`, `engine/test_review_accept_sweep.py` and `engine/test_sweep_boundary.py`."""
 
 from __future__ import annotations
 
@@ -29,12 +29,10 @@ def _files(root: Path) -> dict[str, bytes]:
     }
 
 
-def test_the_review_corpus_inputs_are_what_their_writer_writes(tmp_path, monkeypatch):
-    """Everything under `review-corpus/` but `golden/`, which `engine/test_review_corpus.py` holds to the build."""
-    held = _files(make_review_corpus.OUT)
-    monkeypatch.setattr(make_review_corpus, "OUT", tmp_path)
-    make_review_corpus.write_inputs()
-    assert _files(tmp_path) == {name: data for name, data in held.items() if not name.startswith("golden/")}
+def test_the_review_corpus_outline_fonts_are_what_their_writer_writes(tmp_path):
+    """`review-corpus/outlines/`. The corpus build's inputs are written when a test runs, and `golden/` is what `engine/test_review_corpus.py` holds the build to."""
+    make_review_corpus.write_outlines(tmp_path)
+    assert _files(tmp_path) == _files(make_review_corpus.OUT / "outlines")
 
 
 def test_the_float_reprs_are_what_their_writer_writes(tmp_path, monkeypatch):

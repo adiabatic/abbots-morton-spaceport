@@ -1,28 +1,18 @@
-"""Write into `snapshot/` beside this file two small builds in the forms the pipeline writes them. The accept's tests (`engine/test_review_accept.py`) accept `after/`, and `engine/sweep-blood/fixtures/kept/snapshots.json.gz` keeps both among its inputs.
+"""Two small builds in the forms the pipeline writes them, which the accept's tests (`engine/test_review_accept.py`) accept and the verdict readiness tests (`engine/test_verdict_ready.py`) take a snapshot of: `write_build(directory, after)` writes one into `directory` when a test runs.
 
-- `before/` and `after/`: the settlement and join tables of the one table a take covers, `every-set` (`table.TABLE`), and its windows output in the segment format (`row_delta`): a head, a head file holding its head line, a base and, in `after/`, a segment of upserts and a tombstone over the same base; the rules and certificates name the mini fixture spec's runes, a ligature among them, and the rows a deep class. `after/` settles ·Tea after ·Day+Utter and before ·May another way, adds a window, drops one, and changes a join row. Every gzipped file is stored deflate blocks this script writes itself (`_gzipped`), so these files do not depend on the zlib the Python links. Each holds a `kern.tsv` and a `Senior-Regular.otf`, the review corpus fixtures' snapshot and new fonts.
-
-Run it from the repository root, after a change to it, to the mini fixture spec or to the review corpus fixtures' fonts, with `uv run python -m engine.fixtures.make_snapshot`. It copies those fonts, so `review-corpus/` has to be there: `uv run python -m engine.fixtures.make_review_corpus` writes it. It rewrites `before/` and `after/`, which `engine/test_review_snapshot.py` holds to it.
+- `before` and `after`: the settlement and join tables of the one table a take covers, `every-set` (`table.TABLE`), and its windows output in the segment format (`row_delta`): a head, a head file holding its head line, a base and, in `after`, a segment of upserts and a tombstone over the same base; the rules and certificates name the mini fixture spec's runes, a ligature among them, and the rows a deep class. `after` settles ·Tea after ·Day+Utter and before ·May another way, adds a window, drops one, and changes a join row. Every gzipped file is stored deflate blocks this module writes itself (`_gzipped`), so these files do not depend on the zlib the Python links. Each holds a `kern.tsv` and a `Senior-Regular.otf`, the font of the review corpus inputs' snapshot (`before`) or new build (`after`), which `make_review_corpus.write_font` writes.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
-import shutil
 import struct
 import zlib
 from pathlib import Path
 
 from engine.pipeline import table
 
-HERE = Path(__file__).resolve().parent
-OUT = HERE / "snapshot"
-# Each build's font.
-FONTS = {
-    "before": HERE / "review-corpus" / "snapshot" / "Senior-Regular.otf",
-    "after": HERE / "review-corpus" / "new" / "Senior-Regular.otf",
-}
 STAMP = "fp-fixture"
 CLASS = "#C0123456789ab"
 SETTLEMENT_COLUMNS = (
@@ -241,25 +231,11 @@ def write_table(directory: Path, after: bool) -> None:
     table.windows_head_path(directory).write_text(json.dumps(head, indent=1) + "\n", encoding="utf-8")
 
 
-def _write_build(directory: Path, after: bool) -> None:
+def write_build(directory: Path, after: bool) -> None:
+    """Write the build `after` or `before` into `directory`, which must not exist: its table (`write_table`), its kern table and its font."""
+    from engine.fixtures import make_review_corpus
+
     directory.mkdir(parents=True)
     write_table(directory, after)
     (directory / "kern.tsv").write_text("# kern table\nqsTea\tqsMay\t-50\n", encoding="utf-8")
-    shutil.copyfile(FONTS["after" if after else "before"], directory / "Senior-Regular.otf")
-
-
-def main(out: Path = OUT) -> None:
-    """Write both builds into `out`; without the fonts it copies, it stops before it changes anything there."""
-    for font in FONTS.values():
-        if not font.is_file():
-            raise SystemExit(
-                f"{font} is missing: write it first with `uv run python -m engine.fixtures.make_review_corpus`"
-            )
-    for name in ("before", "after"):
-        shutil.rmtree(out / name, ignore_errors=True)
-    _write_build(out / "before", after=False)
-    _write_build(out / "after", after=True)
-
-
-if __name__ == "__main__":
-    main()
+    make_review_corpus.write_font(directory / "Senior-Regular.otf", taller=after)

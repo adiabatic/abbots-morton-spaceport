@@ -12,6 +12,7 @@ from typing import Any
 
 import pytest
 
+from engine.fixtures import mini_build
 from engine.pipeline import build_exec
 from engine.test_program_runs_readback import (
     read_back_undispatched,
@@ -19,7 +20,7 @@ from engine.test_program_runs_readback import (
 
 FIXTURES = Path(__file__).resolve().parent / "build-blood" / "fixtures"
 READ_BACKS = FIXTURES / "whole-read-backs"
-MINI = FIXTURES / "mini-build"
+MINI = mini_build.FOLDER
 TIMEOUT = 120
 
 Edit = Callable[[dict[str, Any]], object]
@@ -163,7 +164,7 @@ def test_a_request_holds_the_intent_or_its_sources(tmp_path, read_back, edit: Ed
 
 def _chain(directory: Path) -> tuple[Path, dict[str, Any]]:
     """The spec and the chain's request of the small build, its files under `in/` and its outputs in `out/`."""
-    shutil.copytree(MINI, directory / "in")
+    mini_build.lay(directory / "in")
     (directory / "out").mkdir()
     text = (MINI / "request.json").read_text()
     text = text.replace("@IN@", str(directory / "in")).replace("@OUT@", str(directory / "out"))

@@ -2,7 +2,7 @@
 
 `Shaper` shapes a text over a font as the sweep binary does (`engine/sweep-blood/hb.blood`, at `MONOTONE_CHARACTERS`, with the `kern` feature on or off), and reads a glyph's `hmtx` advance and the pen calls fontTools records as it draws the glyph (`outline_signature`). `engine/test_compile_exec.py` holds the binary's `shape` to it, and the tests that check what HarfBuzz does with a compiled font read it through it.
 
-The test here holds the font half of the facts the build binary writes (`ams-build sweep-facts` over a font alone, `engine/build-blood/sweep_facts_font.blood`) to what `Shaper` reads of the same font, for every font checked in for the engine suite that the font compile wrote and for the fonts of the sweeps' session build `sweep-mini` (`sweep_mini_fonts` of `engine/test_program_runs_sweep.py`), through `font_half_refusals`, which `engine/test_program_runs_readback.py` runs over the fonts the read-back cases build): the glyph order, each glyph's advance, and outline classes shared exactly by the glyphs whose drawings are equal. Every other checked-in font, each named in `REFUSED_FONTS`, is refused in the one line stated there.
+The test here holds the font half of the facts the build binary writes (`ams-build sweep-facts` over a font alone, `engine/build-blood/sweep_facts_font.blood`) to what `Shaper` reads of the same font, for every font checked in for the engine suite that the font compile wrote, for the fonts of the sweeps' session build `sweep-mini` (`sweep_mini_fonts` of `engine/test_program_runs_sweep.py`) and for the fonts of the review corpus inputs, which `engine/fixtures/make_review_corpus.py` writes when the test runs, through `font_half_refusals`, which `engine/test_program_runs_readback.py` runs over the fonts the read-back cases build): the glyph order, each glyph's advance, and outline classes shared exactly by the glyphs whose drawings are equal. Every other checked-in font, each named in `REFUSED_FONTS`, is refused in the one line stated there.
 """
 
 from __future__ import annotations
@@ -155,9 +155,13 @@ def font_half_refusals(fonts: list[Path], scratch: Path) -> dict[str, str]:
 
 @pytest.mark.usefixtures("one_facts")
 def test_the_facts_font_half_of_every_checked_in_font_is_what_fonttools_reads(sweep_mini_fonts, tmp_path):
-    """Over each font alone, no table and no kern assignment, the binary gives the glyph order, advances and outline classes `Shaper` reads for every checked-in font the font compile wrote and every font of the sweeps' session build, and refuses each of the others, which fontTools reads, as `REFUSED_FONTS` states."""
-    fonts = _checked_in_fonts(sweep_mini_fonts)
-    built = [font for font in fonts if font.is_relative_to(sweep_mini_fonts)]
+    """Over each font alone, no table and no kern assignment, the binary gives the glyph order, advances and outline classes `Shaper` reads for every checked-in font the font compile wrote, every font of the sweeps' session build and the fonts of the review corpus inputs (`make_review_corpus.write_inputs`), and refuses each of the others, which fontTools reads, as `REFUSED_FONTS` states."""
+    from engine.fixtures import make_review_corpus
+
+    corpus = make_review_corpus.write_inputs(tmp_path / "review-corpus")
+    checked_in = _checked_in_fonts(sweep_mini_fonts)
+    built = [font for font in checked_in if font.is_relative_to(sweep_mini_fonts)]
     assert len(built) == len(sweep_cases.FONTS) + len(sweep_cases.LEAKY_FONTS)
+    fonts = [*checked_in, *sorted(corpus.rglob("*.otf"))]
     assert len(fonts) > len(REFUSED_FONTS)
     assert font_half_refusals(fonts, tmp_path) == REFUSED_FONTS

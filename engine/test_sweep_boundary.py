@@ -598,7 +598,10 @@ def test_each_facts_refusal_reaches_the_caller_in_its_words(mini, tmp_path):
     with pytest.raises(sweep_facts_exec.SweepFactsRunError) as refused:
         facts(broken, None)
     assert str(refused.value).startswith(f"{broken}: it is not an OpenType font: ")
-    stranger = REPO_ROOT / "engine" / "fixtures" / "review-corpus" / "new" / "Senior-Regular.otf"
+    from engine.fixtures import make_review_corpus
+
+    stranger = tmp_path / "Stranger.otf"
+    make_review_corpus.write_font(stranger, taller=True)
     with pytest.raises(sweep_facts_exec.SweepFactsRunError) as refused:
         facts(stranger, None)
     assert str(refused.value) == (

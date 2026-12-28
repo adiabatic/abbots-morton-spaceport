@@ -70,7 +70,6 @@ def _held(root: Path) -> dict[str, bytes]:
 
 def test_a_group_is_the_files_whose_tests_carry_its_tag(root):
     assert goldens.groups(root) == {
-        "mini-build": ["engine/test_after_tables_cli.py"],
         "other": ["engine/build-blood/some_tests.blood"],
         "some": ["engine/build-blood/some_tests.blood"],
         "whole-read-backs": ["engine/test_program_runs_readback.py"],
@@ -224,7 +223,7 @@ def test_a_failed_run_or_one_that_leaves_nothing_writes_nothing(root, runs):
         goldens.write(root, ["some"])
     with pytest.raises(
         goldens.GoldenError,
-        match="no group none: the groups are mini-build, other, some, whole-read-backs",
+        match="no group none: the groups are other, some, whole-read-backs",
     ):
         goldens.write(root, ["some", "none"])
     assert _held(root) == before
@@ -290,12 +289,12 @@ def test_a_run_is_the_tagged_tests_uncached_in_blood(root, monkeypatch, tmp_path
     monkeypatch.setattr(blood_harfbuzz, "ensure_package_source", lambda root: None)
     folder = tmp_path_factory.mktemp("left")
     for given in (folder, None):
-        goldens.run_tests(root, ["mini-build", "some"], given)
+        goldens.run_tests(root, ["some", "whole-read-backs"], given)
         left = None if given is None else str(given)
         leaving = [] if given is None else [f"--leave-goldens={given}"]
         assert ran == [
             (["test", "--all-reaching", "--tag", "golden-some"], left),
-            (["-m", "pytest", "-q", *leaving, goldens.PYTHON_GROUPS["mini-build"]], left),
+            (["-m", "pytest", "-q", *leaving, goldens.PYTHON_GROUPS["whole-read-backs"]], left),
         ]
         ran.clear()
     goldens.run_tests(root, list(goldens.groups(root)), None)

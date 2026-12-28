@@ -1,6 +1,6 @@
 """Tests of `ams-build after-tables` through its command line: arguments, a request and the run's streams in; exit status, stdout, stderr and files out.
 
-The inputs are the small build of `engine/build-blood/fixtures/mini-build/`: a spec, its one table (`every-set`), a glyph file of two letters, the metadata, a glyph-name map and a Manual page. `mini-build-golden/` beside it holds what a run over it writes and says, with the paths, the seconds and the peaks masked.
+The inputs are the small build of `engine/build-blood/fixtures/mini-build/`, laid out with its table by `engine/fixtures/mini_build.py`: a spec, its one table (`every-set`), a glyph file of two letters, the metadata, a glyph-name map and a Manual page. A whole run is held to what its parts write when each runs alone, to the files, phases and lines it is for, to counts that agree across its files, and to HarfBuzz, which sets the inventory's texts over the run's font where the inventory says.
 
 Which files a run may write, and what a refusal leaves, are most of what is here: a request can name one file twice through a spelling, a link, a descriptor or a staging name, and nothing may be lost by it. `engine/test_after_tables_exec.py` tests the caller's side.
 """
@@ -16,12 +16,11 @@ from typing import Any
 
 import pytest
 
+from engine.fixtures import mini_build
 from engine.pipeline import build_exec
-from engine.tools import goldens
 
-FIXTURE = Path(__file__).resolve().parent / "build-blood" / "fixtures" / "mini-build"
-GOLDEN = FIXTURE.parent / "mini-build-golden"
-STAMP = "kern-inventory-cli"
+FIXTURE = mini_build.FOLDER
+STAMP = mini_build.STAMP
 COUNTS = "AMS_OUTPUT_COUNTS"
 TIMEOUT = 120
 USAGE_LINE = "usage: ams-build after-tables <spec> <request> [--timings]\n"
@@ -67,7 +66,8 @@ class Build:
     def __init__(self, directory: Path) -> None:
         self.directory = directory
         self.input, self.out = directory / "in", directory / "out"
-        shutil.copytree(FIXTURE, self.input, ignore=shutil.ignore_patterns("request.json"))
+        mini_build.lay(self.input)
+        (self.input / "request.json").unlink()
         self.out.mkdir()
         text = (FIXTURE / "request.json").read_text()
         self.request = json.loads(text.replace("@IN@", str(self.input)).replace("@OUT@", str(self.out)))
@@ -185,25 +185,16 @@ def _kern_record(exit: str | None, index: int = 0, families: Sequence[str] = ("q
     }
 
 
-def _assert_golden(folder: str | None, text: str, name: str) -> None:
-    """Hold `text` to the golden `name`, or leave it in `folder`, where there is one, to be written as the golden (`engine/tools/goldens.py`)."""
-    if not goldens.leave(folder, f"build-blood/fixtures/{GOLDEN.name}/{name}", text):
-        assert text == (GOLDEN / name).read_text()
+# How many of the records that no window uses the warning names before it counts the rest.
+UNUSED_NAMED = 8
 
 
-def _unused_records() -> str:
-    """The warning that the run gives, with its line's end."""
-    lines = (GOLDEN / "lines.txt").read_text().splitlines()
-    return next(line for line in lines if line.startswith("[warn] ")) + "\n"
-
-
-def _masked_line(line: str) -> str:
-    """A console line with its seconds and its peak masked."""
-    if not line.startswith("[t] "):
-        return line
-    label, _seconds, *rest = line.removeprefix("[t] ").split(" ")
-    rest = ["rss_gb=*" if word.startswith("rss_gb=") else word for word in rest]
-    return " ".join(["[t]", label, "*s", *rest])
+def _unused_records(build: Build) -> str:
+    """The warning a run over the build gives, with its line's end: the first `UNUSED_NAMED` of the records that the summary the run wrote says no window uses, and how many more there are. The mini build has more than that."""
+    records = json.loads((build.out / "pipeline_summary.json").read_text())["unused_records"]
+    assert len(records) > UNUSED_NAMED
+    named = ", ".join(records[:UNUSED_NAMED])
+    return f"[warn] no window uses these (unused_records in pipeline_summary.json): {named}, and {len(records) - UNUSED_NAMED} more\n"
 
 
 def _signature(path: Path) -> tuple[int, int]:
@@ -214,8 +205,8 @@ def _signature(path: Path) -> tuple[int, int]:
 # The whole run.
 
 
-def _alone(build: Build) -> tuple[Path, dict[str, Any], dict[str, Any]]:
-    """What `glyph-chain` writes and answers over the same chain request, and what `readback` answers of the fonts the run wrote, each in a process of its own."""
+def _alone(build: Build) -> tuple[Path, dict[str, Any], dict[str, Any], dict[str, Any]]:
+    """What `glyph-chain` writes and answers over the same chain request, what `readback` answers of the fonts the run wrote, and what `kern-inventory` writes and answers over the chain's fields but `emit` and `compile` with the run's inventory section, which writes `kern-inventory.json` in the folder of the rest, each in a process of its own."""
     directory = build.directory / "alone"
     directory.mkdir()
     chain = json.loads(json.dumps(build.request["chain"]))
@@ -265,21 +256,50 @@ def _alone(build: Build) -> tuple[Path, dict[str, Any], dict[str, Any]]:
         },
     }
     (directory / "readback.json").write_text(json.dumps(request))
-    return directory, chained, _answer(_run(["readback", directory / "readback.json"]))
+    read_back = _answer(_run(["readback", directory / "readback.json"]))
+    inventory = {
+        key: value for key, value in build.request["chain"].items() if key not in ("emit", "compile")
+    }
+    inventory["format"] = "ams-kern-inventory-request/2"
+    inventory["outputs"] = dict.fromkeys(inventory["outputs"])
+    inventory["answered"] = []
+    inventory["inventory"] = build.request["inventory"] | {"target": str(directory / INVENTORY)}
+    (directory / "inventory.json").write_text(json.dumps(inventory))
+    inventoried = _answer(_run(["kern-inventory", build.input / "spec.json", directory / "inventory.json"]))
+    return directory, chained, read_back, inventoried
 
 
-def test_a_run_writes_what_its_parts_write_in_processes_of_their_own(build, pytestconfig):
-    leaving = pytestconfig.getoption("--leave-goldens")
+# Each phase of a run with `--timings`, and the stages it times, in the order of its lines.
+TIMED = {
+    "glyph_chain": [
+        "glyph_chain_read",
+        "glyph_minting",
+        "kern",
+        "defect_gates",
+        "glyph_facts",
+        "emission",
+        "compile_font",
+        "glyph_chain_total",
+        "glyph_chain",
+    ],
+    "font_intent": ["font_intent"],
+    "readback": ["readback"],
+    "kern_inventory": ["kern_inventory"],
+}
+
+
+def _counts(line: str) -> dict[str, str]:
+    """The `name=value` words of a console line."""
+    return dict(word.split("=", 1) for word in line.split(" ") if "=" in word)
+
+
+def test_a_run_writes_what_its_parts_write_in_processes_of_their_own(build):
+    """A run over the mini build passes every phase and writes every file; the summary it writes is the one it answers, its read-back passes, its lines are each phase's and each stage's in order with the warning for the records no window uses after the chain's, and the counts its lines give are those of the files it wrote. Then each part, run alone over the same inputs, writes the same files (`_alone`); the summary's glyph counts are the cells the chain mints, and the inventory line's counts are those `kern-inventory` answers, its sources' tied to the witnesses of the document."""
     (build.out / LEFTOVER).write_text("{}\n")
     done = build.run("--timings")
     answer = _answer(done)
     assert answer["format"] == "ams-after-tables/2"
-    assert _phases(answer) == [
-        "glyph_chain",
-        "font_intent",
-        "readback",
-        "kern_inventory",
-    ]
+    assert _phases(answer) == list(TIMED)
     assert build.files() == WRITTEN
     summary = (build.out / "pipeline_summary.json").read_text()
     assert json.loads(summary) == answer["summary"]
@@ -300,26 +320,78 @@ def test_a_run_writes_what_its_parts_write_in_processes_of_their_own(build, pyte
         "font",
         "bold_font",
     ]
-    _assert_golden(leaving, build.masked(summary), "pipeline_summary.json")
-    read_back_summary = (build.out / "readback_summary.json").read_text()
-    assert json.loads(read_back_summary)["pass"] is True
-    _assert_golden(leaving, build.masked(read_back_summary), "readback_summary.json")
-    _assert_golden(
-        leaving,
-        "".join(f"{_masked_line(line)}\n" for line in done.stderr.decode().splitlines()),
-        "lines.txt",
+    held = answer["summary"]
+    # The request holds no kern record, no variation sequence and no allow, and the fixture's letters dangle where the defect gates find errors and no flag.
+    assert (held["kern_rules"], held["variation_sequences"], held["unmatched_allows"]) == (0, [], [])
+    assert held["defect_errors"] and held["defect_flags"] == []
+    assert held["settled_cell_glyphs"] <= held["total_glyphs"]
+    # A record whose partners the mini build lacks waits on them: ·Day refuses a join after ·Way, and every partner named is a rune the spec does not hold.
+    spec = json.loads((build.input / "spec.json").read_text())
+    assert (
+        "glyph_data/runes/qsDay.yaml:policy.refuse[0] (partners: qsWay)" in held["waiting_on_absent_family"]
     )
-    _assert_golden(leaving, (build.out / INVENTORY).read_text(), INVENTORY)
-    if leaving is None:
-        assert {path.name for path in GOLDEN.iterdir()} == {
-            "pipeline_summary.json",
-            "readback_summary.json",
-            "lines.txt",
-            INVENTORY,
-        }
+    for waiting in held["waiting_on_absent_family"]:
+        partners = waiting.removesuffix(")").split(" (partners: ")[1].split(", ")
+        assert not set(partners) & set(spec["runes"]), waiting
+    configs = build.request["chain"]["configs"]
+    assert held["notes"] == [
+        f"gates ran over {held['settled_cell_glyphs']} glyphs and {len(configs)} configurations and the table for every combination of the stylistic sets; {len(held['defect_errors'])} errors, 0 flags, 0 blessed"
+    ]
+    assert (held["font"], held["bold_font"]) == (
+        str(build.out / "Senior-Regular.otf"),
+        str(build.out / "Senior-Bold.otf"),
+    )
+    read_back_summary = (build.out / "readback_summary.json").read_text()
+    read = json.loads(read_back_summary)
+    assert (read["pass"], read["font"], read["divergences"], read["divergence_count"]) == (
+        True,
+        held["font"],
+        [],
+        0,
+    )
+    lines = done.stderr.decode().splitlines()
+    timed = [line for line in lines if line.startswith("[t] ")]
+    warned = [line for line in lines if line.startswith("[warn] ")]
+    assert [line for line in lines if line.startswith("[phase] ")] == [f"[phase] {phase}" for phase in TIMED]
+    assert [line.split(" ")[1] for line in timed] == [stage for stages in TIMED.values() for stage in stages]
+    assert len(lines) == len(TIMED) + len(timed) + len(warned)
+    assert warned == [_unused_records(build).removesuffix("\n")]
+    assert lines.index(warned[0]) == lines.index("[phase] font_intent") - 1
+    by_stage = {line.split(" ")[1]: _counts(line) for line in timed}
+    inventory = json.loads((build.out / INVENTORY).read_text())
+    assert inventory["format"] == "ams-kern-inventory/1"
+    assert inventory["stamp"]["tables"] == STAMP
+    # The configurations the request reports, and the overlay of its labels.
+    assert inventory["configs"] == [*configs, "ss10"]
+    assert [rune["name"] for rune in inventory["runes"]] == list(spec["runes"])
+    assert by_stage["glyph_chain"]["facing_pairs"] == str(held["kern_facing_pairs"])
+    assert by_stage["glyph_chain"]["kern_rules"] == "0"
+    assert (
+        by_stage["kern_inventory"]["facing_pairs"]
+        == str(len(inventory["pairs"]))
+        == str(held["kern_facing_pairs"])
+    )
+    assert by_stage["kern_inventory"]["texts"] == str(len(inventory["texts"]))
+    assert by_stage["readback"]["commit"] == build.request["commit"]
+    assert by_stage["readback"]["settle_rules"] == str(held["rules"])
+    # HarfBuzz sets every text of the inventory over the run's font where the inventory says.
+    from engine.pipeline import kernel_io
+    from engine.tools import check_inventory_exec
 
-    directory, chained, read_back = _alone(build)
-    for name in CHAIN | {"kern.tsv", "kern-classes.json", "Senior.glyph-facts.json"}:
+    copies = check_inventory_exec.letter_copies(kernel_io.read_spec(build.input / "spec.json"))
+    assert (
+        check_inventory_exec.check_positions(
+            build.out / "Senior-Regular.otf",
+            build.out / INVENTORY,
+            copies,
+            ["ss10"],
+            texts=len(inventory["texts"]),
+        )
+        == []
+    )
+
+    directory, chained, read_back, inventoried = _alone(build)
+    for name in CHAIN | {"kern.tsv", "kern-classes.json", "Senior.glyph-facts.json", INVENTORY}:
         assert (build.out / name).read_bytes() == (directory / name).read_bytes(), name
     context = chained["emission"]["context"]
     order = (directory / "emitted-order.tsv").read_text()
@@ -337,6 +409,35 @@ def test_a_run_writes_what_its_parts_write_in_processes_of_their_own(build, pyte
         "font": str(build.out / "Senior-Regular.otf"),
         "bold_font": str(build.out / "Senior-Bold.otf"),
     }
+    # The summary's glyph counts are the chain's settled cells and every cell its groups mint once.
+    minted = chained["glyphs"]
+    assert held["settled_cell_glyphs"] == len(minted["cells"]) == len(inventory["glyphs"])
+    assert held["total_glyphs"] == len(
+        {
+            json.dumps(item["cell"])
+            for group in ("cells", "bare", "copies", "cosmetic", "variation", "dots")
+            for item in minted[group]
+        }
+    )
+    # The inventory line's counts are those `kern-inventory` answers over the same sources.
+    state = inventoried
+    assert (state["state"], state["file"]) == ("built", "changed")
+    assert (state["pairs"], state["texts"]) == (len(inventory["pairs"]), len(inventory["texts"]))
+    # Each facing pair has one witness, counted under the step of the search that found it: `manual` for a text of the Manual, `zwnj` for another text with a ZWNJ, and `letters` or `context` for the rest.
+    witnesses = [inventory["texts"][pair["witness"]] for pair in inventory["pairs"]]
+    assert sorted(state["sources"]) == ["context", "letters", "manual", "zwnj"]
+    assert sum(state["sources"].values()) == state["pairs"]
+    assert state["sources"]["manual"] == sum(text["manual"] for text in witnesses) > 0
+    assert (
+        state["sources"]["zwnj"] == sum(bool(text["zwnj"]) and not text["manual"] for text in witnesses) > 0
+    )
+    assert by_stage["kern_inventory"] == {
+        "facing_pairs": str(state["pairs"]),
+        "texts": str(state["texts"]),
+        "settled": str(state["settled"]),
+        **{source: str(count) for source, count in state["sources"].items()},
+        "rss_gb": by_stage["kern_inventory"]["rss_gb"],
+    }
 
 
 def test_a_second_run_keeps_and_counts_what_the_first_wrote(build):
@@ -349,7 +450,7 @@ def test_a_second_run_keeps_and_counts_what_the_first_wrote(build):
 
     counts.write_text("")
     first = build.run(counts=counts)
-    assert first.stderr.decode() == _unused_records()
+    assert first.stderr.decode() == _unused_records(build)
     assert outcomes() == ["changed"] * 6
     kept = WRITTEN - {ORDER}
     before = {name: _signature(build.out / name) for name in kept}
@@ -382,13 +483,13 @@ def test_a_kern_record_that_decides_nothing_is_named_unless_the_spec_is_narrowed
     done = build.run()
     assert _summary(done)
     assert done.stderr.decode() == (
-        _unused_records()
+        _unused_records(build)
         + "[warn] another record decides every pair these kern records match, so they change nothing: glyph_data/runes/qsIt.yaml:kern[0]\n"
     )
     build.request["chain"]["kern"]["narrowed"] = True
     done = build.run()
     assert _summary(done)
-    assert done.stderr.decode() == _unused_records()
+    assert done.stderr.decode() == _unused_records(build)
 
 
 # The kern inventory of a run.
@@ -835,7 +936,7 @@ def test_a_counts_file_that_is_a_file_of_the_run_is_refused(build, counts, expec
 
 def test_a_counts_file_in_no_directory_is_passed_over(build):
     done = build.run(counts=build.directory / "gone" / "counts.tsv")
-    assert done.stderr.decode() == _unused_records()
+    assert done.stderr.decode() == _unused_records(build)
     _summary(done)
     assert not (build.directory / "gone").exists() and build.files() == WRITTEN
 
