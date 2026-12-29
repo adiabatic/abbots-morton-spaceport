@@ -2,7 +2,7 @@
 #
 # A rule applies in Regular and Bold, or in the one that its `weights` names. The values of the rules that take a pair add up.
 #
-# A rule with `apart` in place of `value` sets how many blank pixels there are between the two letters where their ink comes nearest, in each weight it names, whatever the values add up to. Ink is near on level rows and on rows next to each other, so that letters a pixel apart don't touch at a corner either. An accented letter is measured with its accent, and so is a letter with one combining mark typed after it, which is one glyph (`letters_with_marks` in composites.yaml), named as the letter and the mark, `x_uni0303`. Bold is measured before its strokes widen, by half a pixel. Where two such rules take a pair, the later one decides, so a pair that should stand farther apart goes in a rule of its own after them. `closer_by_at_most` keeps a letter out of its neighbor's space: it says how many pixels closer the rule may bring two letters than if the boxes around them were `apart`. At 1 no letter reaches into the box around another, and at 2 it reaches in by a column. Only single glyphs are measured, so where a combining mark that is part of no glyph is between the two letters, or after them, as with a second accent, the pair has the values alone. Between two letters the rules with a `value` therefore decide nothing else, and between a letter and what no rule with `apart` takes, such as a space or a bracket, they decide everything.
+# A rule with `apart` in place of `value` sets how many blank pixels there are between the two letters where their ink comes nearest, in each weight it names, whatever the values add up to. Ink is near on level rows and on rows next to each other, so that letters a pixel apart don't touch at a corner either. An accented letter is measured with its accent, and so is a letter with one combining mark typed after it, which is one glyph (`letters_with_marks` in composites.yaml), named as the letter and the mark, `x_uni0303`. Bold is measured before its strokes widen, by half a pixel. Where two such rules take a pair, the later one decides, so a pair that should stand farther apart goes in a rule of its own after them. `closer_by_at_most` keeps a letter out of its neighbor's space: it says how many pixels closer the rule may bring two letters than if the boxes around them were `apart`. At 1 no letter reaches into the box around another, and at 2 it reaches in by a column. Only single glyphs are measured, so where a combining mark that is part of no glyph is between the two letters, or after them, as with a second accent, the pair has the values alone. Between two letters the rules with a `value` therefore decide nothing else, and between a letter and what no rule with `apart` takes, such as a space, they decide everything.
 kerning:
   leave-space-for-j:
     right: [j]
@@ -120,6 +120,22 @@ kerning:
     right: *latin_letters
     apart: {regular: 1, bold: 2}
     closer_by_at_most: 1
+  # Brackets and quotation marks beside a Latin letter, in the same way. No rule with a `value` takes them beside a letter, so where no single glyph has all the accents of the letter they come no closer to it: a quotation mark is as high as an accent, and an accent can be wider than its letter.
+  brackets-and-quotes-after-letters-by-their-ink:
+    left: *latin_letters
+    right: &brackets_and_quotes
+      [
+        parenleft, parenright, bracketleft, bracketright, braceleft, braceright,
+        quotesingle, quotedbl, quoteleft, quoteright, quotedblleft, quotedblright, quotesinglbase, quotedblbase,
+        guillemotleft, guillemotright, guilsinglleft, guilsinglright,
+      ]
+    apart: {regular: 1, bold: 2}
+    closer_by_at_most: 1
+  brackets-and-quotes-before-letters-by-their-ink:
+    left: *brackets_and_quotes
+    right: *latin_letters
+    apart: {regular: 1, bold: 2}
+    closer_by_at_most: 1
   # The sentence marks beside Shavian letters.
   sentence-marks-a-pixel-after-shavian-letters:
     weights: [regular]
@@ -174,6 +190,17 @@ kerning:
   number-symbols-a-pixel-before-digits:
     weights: [regular]
     left: *number_symbols
+    right: *figures
+    value: -1
+  # The brackets and quotation marks around a number are kerned alike beside every digit too, as in "(1,234)" and "'90s".
+  brackets-and-quotes-a-pixel-after-digits:
+    weights: [regular]
+    left: *figures
+    right: *brackets_and_quotes
+    value: -1
+  brackets-and-quotes-a-pixel-before-digits:
+    weights: [regular]
+    left: *brackets_and_quotes
     right: *figures
     value: -1
   # The sentence marks that stand outside numbers are kerned by their ink beside a digit, as beside a letter.

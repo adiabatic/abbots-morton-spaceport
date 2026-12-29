@@ -1,6 +1,6 @@
 """How far apart Latin letters stand in Senior and Junior, and Shavian ones: where their ink comes nearest, a pixel in Regular and two in Bold, before its strokes widen.
 
-Ink is near on level rows of pixels and on rows next to each other, so letters a pixel apart touch at no side and no corner. No letter goes more than a column into the box around another, so some stand farther apart than that. The marks that end a sentence or a part of one stand beside a letter in the same way, but never in its box, and so do those of them that stand outside numbers beside a digit. So do the symbols that stand between two things, as a hyphen or a plus sign does, and the degree and currency signs, beside a Latin letter. A digit stands beside a Latin letter as another letter does. Digits stand a pixel apart in Regular and two in Bold, by the boxes around them, and a period, a comma, a colon and the symbols set against a number stand as far from every digit. A letter with one combining mark typed after it is one glyph, whose ink is the letter's and the mark's. One with more, or with one on a letter that has an accent of its own, is spaced by the boxes around the plain letters.
+Ink is near on level rows of pixels and on rows next to each other, so letters a pixel apart touch at no side and no corner. No letter goes more than a column into the box around another, so some stand farther apart than that. The marks that end a sentence or a part of one stand beside a letter in the same way, but never in its box, and so do those of them that stand outside numbers beside a digit. So do the symbols that stand between two things, as a hyphen or a plus sign does, the degree and currency signs, and the brackets and quotation marks, beside a Latin letter. A digit stands beside a Latin letter as another letter does. Digits stand a pixel apart in Regular and two in Bold, by the boxes around them, and a period, a comma, a colon, the symbols set against a number, and the brackets and quotation marks stand as far from every digit. A letter with one combining mark typed after it is one glyph, whose ink is the letter's and the mark's. One with more, or with one on a letter that has an accent of its own, is spaced by the boxes around the plain letters.
 
 The letters are the ones the fonts map that are neither Quikscript nor Shavian, µ, π, Ω, ℓ, ª and º among them, so a letter that is added to a font and to no kern rule of glyph_data/opentype-features.yaml fails here. Kerning is all that differs between the weights, whose advances are the same.
 """
@@ -46,6 +46,8 @@ CONNECTING_SYMBOLS = (
     "-\u2010\u2011\u2012\u2013\u2014\u2015/\u2215\u2044\\\u00b7\u2219+\u2212\u00b1\u00d7\u00f7*\u221a=\u2260\u2248<>\u2264\u2265~"
     "\u00b0$\u00a2\u00a3\u00a5\u20ac\u20b9\u00a4"
 )
+# The brackets and quotation marks, which are kerned beside a Latin letter by their ink.
+BRACKETS_AND_QUOTES = "()[]{}'\"\u2018\u2019\u201c\u201d\u201a\u201e\u00ab\u00bb\u2039\u203a"
 SHAVIAN = [chr(code) for code in range(0x10450, 0x10480)]
 
 
@@ -267,9 +269,12 @@ def test_any_two_letters_stand_where_their_ink_and_their_boxes_let_them(family, 
 
 @pytest.mark.parametrize("weight, apart", [("Regular", 1), ("Bold", 2)])
 def test_a_mark_stands_where_its_ink_and_its_box_let_it(family, weight, apart):
-    """A sentence mark does before and after each Latin letter, with one combining mark or without, each Shavian one, and each digit but for `NUMBER_MARKS`, and is never over or under it. So does each of `CONNECTING_SYMBOLS` beside a Latin letter."""
+    """A sentence mark does before and after each Latin letter, with one combining mark or without, each Shavian one, and each digit but for `NUMBER_MARKS`, and is never over or under it. So does each of `CONNECTING_SYMBOLS` and `BRACKETS_AND_QUOTES` beside a Latin letter."""
     font, regular = family[weight], family["Regular"]
-    marks = {mark: regular.inked(regular.cmap[ord(mark)]) for mark in SENTENCE_MARKS + CONNECTING_SYMBOLS}
+    marks = {
+        mark: regular.inked(regular.cmap[ord(mark)])
+        for mark in SENTENCE_MARKS + CONNECTING_SYMBOLS + BRACKETS_AND_QUOTES
+    }
     others = {one: regular.inked(regular.cmap[ord(one)]) for one in [*SHAVIAN, *DIGITS]}
     advances = {mark: font.shape(mark, kern=False)[0][1] / PIXEL for mark in marks}
     astray = {}
@@ -277,7 +282,7 @@ def test_a_mark_stands_where_its_ink_and_its_box_let_it(family, weight, apart):
         advance = font.shape(letter, kern=False)[0][1] / PIXEL
         kerns = font.beside(letter, list(marks))
         for mark, drawn in marks.items():
-            if (letter in others and mark in CONNECTING_SYMBOLS) or (
+            if (letter in others and mark in CONNECTING_SYMBOLS + BRACKETS_AND_QUOTES) or (
                 letter in DIGITS and mark in NUMBER_MARKS
             ):
                 continue
@@ -291,8 +296,8 @@ def test_a_mark_stands_where_its_ink_and_its_box_let_it(family, weight, apart):
 
 
 def test_numbers_line_up_in_a_column(family):
-    """Each digit is as wide as the others, and is kerned alike beside each digit, each of `NUMBER_MARKS` and each of `NUMBER_SYMBOLS`: by a pixel in Regular and not in Bold. The characters that hold a digit's or a period's place are kerned as those are."""
-    beside = [*FIGURES, *NUMBER_MARKS, PUNCTUATION_SPACE, *NUMBER_SYMBOLS]
+    """Each digit is as wide as the others, and is kerned alike beside each digit, each of `NUMBER_MARKS`, each of `NUMBER_SYMBOLS` and each of `BRACKETS_AND_QUOTES`: by a pixel in Regular and not in Bold. The characters that hold a digit's or a period's place are kerned as those are."""
+    beside = [*FIGURES, *NUMBER_MARKS, PUNCTUATION_SPACE, *NUMBER_SYMBOLS, *BRACKETS_AND_QUOTES]
     for weight, kern in (("Regular", -1), ("Bold", 0)):
         font = family[weight]
         assert len({font.shape(figure, kern=False)[0][1] for figure in FIGURES}) == 1
@@ -303,10 +308,10 @@ def test_numbers_line_up_in_a_column(family):
 
 
 def test_a_digit_keeps_its_distance_from_all_else(family):
-    """From a space, a bracket, a quotation mark, an arrow, and a Quikscript or a Shavian letter, in both orders and both weights."""
-    kerned = {*FIGURES, *SENTENCE_MARKS, PUNCTUATION_SPACE, *NUMBER_SYMBOLS}
+    """From a space, a superscript, an arrow, and a Quikscript or a Shavian letter, in both orders and both weights."""
+    kerned = {*FIGURES, *SENTENCE_MARKS, PUNCTUATION_SPACE, *NUMBER_SYMBOLS, *BRACKETS_AND_QUOTES}
     others = [one for one in family["Regular"].others if one not in kerned]
-    assert set(' ("\u2192\ue650\U00010450') <= set(others)
+    assert set(" \u00b2\u2192\ue650\U00010450") <= set(others)
     for font in family.values():
         for digit in DIGITS:
             assert set(font.beside(digit, others).values()) == {0}, digit
@@ -333,6 +338,9 @@ def test_a_mark_closes_up_where_there_is_room(family):
         "S$": -1,
         "l\u00b7": -1,
         "\u00b7l": -1,
+        "(a": -2,
+        "n\u2019": -1,
+        "\u2019t": -1,
         "1?": -2,
         "7.": -1,
         "\U0001045a.": -2,
@@ -392,10 +400,14 @@ def test_the_weights_differ_in_kerning_alone(family):
 
 
 def test_a_letter_keeps_its_distance_from_all_that_is_no_letter(family):
-    """From a space, a Quikscript letter, a Shavian one, and a mark or a symbol that is neither a digit nor one of `SENTENCE_MARKS` and `CONNECTING_SYMBOLS`, in both orders and both weights."""
+    """From a space, a Quikscript letter, a Shavian one, and a mark or a symbol that is neither a digit nor one of `SENTENCE_MARKS`, `CONNECTING_SYMBOLS` and `BRACKETS_AND_QUOTES`, in both orders and both weights."""
     regular, bold = family["Regular"], family["Bold"]
     assert regular.others == bold.others and set(SENTENCE_MARKS) < set(regular.others)
-    others = [one for one in regular.others if one not in SENTENCE_MARKS + CONNECTING_SYMBOLS + DIGITS]
+    others = [
+        one
+        for one in regular.others
+        if one not in SENTENCE_MARKS + CONNECTING_SYMBOLS + BRACKETS_AND_QUOTES + DIGITS
+    ]
     assert len(others) > 150
     astray = []
     for letter in [*regular.letters, *regular.typed]:
@@ -446,6 +458,8 @@ def test_a_letter_typed_with_marks_is_spaced_as_its_plain_letter(family):
         ("aj\u0308\u0301", -2, -1),
         ("a\u0328\u03011", -1, 0),
         ("5x\u0303\u0301", -1, 0),
+        ("\u201cx\u0303\u0301", 0, 0),
+        ("x\u0303\u0301)", 0, 0),
         ("j\u0308\u03015", 0, 0),
         ("x\u0301 ", 0, 0),
         ("g\u0303\u0301?", -1, 0),
