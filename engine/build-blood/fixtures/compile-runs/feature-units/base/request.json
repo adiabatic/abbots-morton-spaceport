@@ -1,0 +1,465 @@
+{
+  "format": "ams-compile-request/1",
+  "variant": "senior",
+  "glyphs": [
+    {
+      "name": "space",
+      "bitmap": [
+        "#"
+      ],
+      "y_offset": 0,
+      "advance_width": 3
+    },
+    {
+      "name": "a",
+      "bitmap": [
+        "#"
+      ],
+      "y_offset": 0,
+      "advance_width": null
+    },
+    {
+      "name": "b",
+      "bitmap": [
+        "#"
+      ],
+      "y_offset": 0,
+      "advance_width": null
+    },
+    {
+      "name": "c",
+      "bitmap": [
+        "#"
+      ],
+      "y_offset": 0,
+      "advance_width": null
+    },
+    {
+      "name": "d",
+      "bitmap": [
+        "#"
+      ],
+      "y_offset": 0,
+      "advance_width": null
+    },
+    {
+      "name": "e",
+      "bitmap": [
+        "#"
+      ],
+      "y_offset": 0,
+      "advance_width": null
+    },
+    {
+      "name": "f",
+      "bitmap": [
+        "#"
+      ],
+      "y_offset": 0,
+      "advance_width": null
+    },
+    {
+      "name": "g",
+      "bitmap": [
+        "#"
+      ],
+      "y_offset": 0,
+      "advance_width": null
+    },
+    {
+      "name": "h",
+      "bitmap": [
+        "#"
+      ],
+      "y_offset": 0,
+      "advance_width": null
+    },
+    {
+      "name": "i",
+      "bitmap": [
+        "#"
+      ],
+      "y_offset": 0,
+      "advance_width": null
+    },
+    {
+      "name": "j",
+      "bitmap": [
+        "#"
+      ],
+      "y_offset": 0,
+      "advance_width": null
+    },
+    {
+      "name": "k",
+      "bitmap": [
+        "#"
+      ],
+      "y_offset": 0,
+      "advance_width": null
+    },
+    {
+      "name": "l",
+      "bitmap": [
+        "#"
+      ],
+      "y_offset": 0,
+      "advance_width": null
+    },
+    {
+      "name": "m",
+      "bitmap": [
+        "#"
+      ],
+      "y_offset": 0,
+      "advance_width": null
+    },
+    {
+      "name": "n",
+      "bitmap": [
+        "#"
+      ],
+      "y_offset": 0,
+      "advance_width": null
+    },
+    {
+      "name": "o",
+      "bitmap": [
+        "#"
+      ],
+      "y_offset": 0,
+      "advance_width": null
+    },
+    {
+      "name": "p",
+      "bitmap": [
+        "#"
+      ],
+      "y_offset": 0,
+      "advance_width": null
+    },
+    {
+      "name": "q",
+      "bitmap": [
+        "#"
+      ],
+      "y_offset": 0,
+      "advance_width": null
+    },
+    {
+      "name": "r",
+      "bitmap": [
+        "#"
+      ],
+      "y_offset": 0,
+      "advance_width": null
+    },
+    {
+      "name": "s",
+      "bitmap": [
+        "#"
+      ],
+      "y_offset": 0,
+      "advance_width": null
+    },
+    {
+      "name": "t",
+      "bitmap": [
+        "#"
+      ],
+      "y_offset": 0,
+      "advance_width": null
+    },
+    {
+      "name": "u",
+      "bitmap": [
+        "#"
+      ],
+      "y_offset": 0,
+      "advance_width": null
+    },
+    {
+      "name": "v",
+      "bitmap": [
+        "#"
+      ],
+      "y_offset": 0,
+      "advance_width": null
+    },
+    {
+      "name": "w",
+      "bitmap": [
+        "#"
+      ],
+      "y_offset": 0,
+      "advance_width": null
+    },
+    {
+      "name": "x",
+      "bitmap": [
+        "#"
+      ],
+      "y_offset": 0,
+      "advance_width": null
+    },
+    {
+      "name": "y",
+      "bitmap": [
+        "#"
+      ],
+      "y_offset": 0,
+      "advance_width": null
+    },
+    {
+      "name": "z",
+      "bitmap": [
+        "#"
+      ],
+      "y_offset": 0,
+      "advance_width": null
+    },
+    {
+      "name": "f_i",
+      "bitmap": [
+        "#"
+      ],
+      "y_offset": 0,
+      "advance_width": null
+    },
+    {
+      "name": "f_f_i",
+      "bitmap": [
+        "#"
+      ],
+      "y_offset": 0,
+      "advance_width": null
+    },
+    {
+      "name": "a.alt",
+      "bitmap": [
+        "#"
+      ],
+      "y_offset": 0,
+      "advance_width": null
+    },
+    {
+      "name": "b.alt",
+      "bitmap": [
+        "#"
+      ],
+      "y_offset": 0,
+      "advance_width": null
+    },
+    {
+      "name": "c.alt",
+      "bitmap": [
+        "#"
+      ],
+      "y_offset": 0,
+      "advance_width": null
+    },
+    {
+      "name": "acute",
+      "bitmap": [
+        "#"
+      ],
+      "y_offset": 0,
+      "advance_width": null
+    },
+    {
+      "name": "grave",
+      "bitmap": [
+        "#"
+      ],
+      "y_offset": 0,
+      "advance_width": null
+    },
+    {
+      "name": "tilde",
+      "bitmap": [
+        "#"
+      ],
+      "y_offset": 0,
+      "advance_width": null
+    },
+    {
+      "name": "dieresis",
+      "bitmap": [
+        "#"
+      ],
+      "y_offset": 0,
+      "advance_width": null
+    },
+    {
+      "name": "uni0300",
+      "bitmap": [
+        "#"
+      ],
+      "y_offset": 0,
+      "advance_width": null
+    },
+    {
+      "name": "uni0301",
+      "bitmap": [
+        "#"
+      ],
+      "y_offset": 0,
+      "advance_width": null
+    },
+    {
+      "name": "uni0302",
+      "bitmap": [
+        "#"
+      ],
+      "y_offset": 0,
+      "advance_width": null
+    },
+    {
+      "name": "uni0327",
+      "bitmap": [
+        "#"
+      ],
+      "y_offset": 0,
+      "advance_width": null
+    },
+    {
+      "name": "qsPea",
+      "bitmap": [
+        "#",
+        "#",
+        "#",
+        "#",
+        "#",
+        "#"
+      ],
+      "y_offset": 0,
+      "advance_width": null
+    },
+    {
+      "name": "qsTea",
+      "bitmap": [
+        "#",
+        "#",
+        "#",
+        "#",
+        "#",
+        "#"
+      ],
+      "y_offset": 0,
+      "advance_width": null
+    },
+    {
+      "name": "qsOy",
+      "bitmap": [
+        "#",
+        "#",
+        "#",
+        "#",
+        "#",
+        "#"
+      ],
+      "y_offset": 0,
+      "advance_width": null
+    },
+    {
+      "name": "A",
+      "bitmap": [
+        "#"
+      ],
+      "y_offset": 0,
+      "advance_width": null
+    },
+    {
+      "name": "T",
+      "bitmap": [
+        "#"
+      ],
+      "y_offset": 0,
+      "advance_width": null
+    },
+    {
+      "name": "V",
+      "bitmap": [
+        "#"
+      ],
+      "y_offset": 0,
+      "advance_width": null
+    },
+    {
+      "name": "Y",
+      "bitmap": [
+        "#"
+      ],
+      "y_offset": 0,
+      "advance_width": null
+    },
+    {
+      "name": "ae",
+      "bitmap": [
+        "#"
+      ],
+      "y_offset": 0,
+      "advance_width": null
+    },
+    {
+      "name": "K",
+      "bitmap": [
+        "#"
+      ],
+      "y_offset": 0,
+      "advance_width": null
+    },
+    {
+      "name": "L",
+      "bitmap": [
+        "#"
+      ],
+      "y_offset": 0,
+      "advance_width": null
+    },
+    {
+      "name": "B",
+      "bitmap": [
+        "#"
+      ],
+      "y_offset": 0,
+      "advance_width": null
+    },
+    {
+      "name": "C",
+      "bitmap": [
+        "#"
+      ],
+      "y_offset": 0,
+      "advance_width": null
+    },
+    {
+      "name": "D",
+      "bitmap": [
+        "#"
+      ],
+      "y_offset": 0,
+      "advance_width": null
+    },
+    {
+      "name": "zed",
+      "bitmap": [
+        "#"
+      ],
+      "y_offset": 0,
+      "advance_width": null
+    }
+  ],
+  "variation_sequences": [],
+  "glyph_files": null,
+  "glyph_names": "@AT@/names.yaml",
+  "layout": {
+    "compile": {
+      "features": "@AT@/text.json"
+    }
+  },
+  "outputs": {
+    "regular": "@AT@/R.otf",
+    "bold": null
+  }
+}

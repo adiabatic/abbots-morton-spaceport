@@ -1,0 +1,35 @@
+{
+ "format": "ams-review-corpus-request/1",
+ "out": "@AT@/out",
+ "snapshot": "@AT@/snapshot",
+ "new": "@AT@/new",
+ "after_font": "@AT@/new/Senior-Regular.otf",
+ "spec": "@AT@/spec.json",
+ "repo_root": "@AT@",
+ "static_dir": "@AT@/static",
+ "sweep_record": null,
+ "accept_method": "window-diff/2",
+ "context": 2,
+ "batch_size": 300,
+ "alphabet": [
+  32,
+  183,
+  8204,
+  58962,
+  58981,
+  58992
+ ],
+ "repo_head": "unknown",
+ "commit": null,
+ "inputs_fingerprint": {
+  "font_inputs": "font-inputs",
+  "review_code": "review-code",
+  "static": "static"
+ },
+ "resolved": {
+  "snapshot": "@AT@/snapshot",
+  "new": "@AT@/new",
+  "before_font": "@AT@/snapshot/Senior-Regular.otf",
+  "after_font": "@AT@/new/Senior-Regular.otf"
+ }
+}

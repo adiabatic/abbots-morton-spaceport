@@ -1,0 +1,1 @@
+[{"feature":"kern","statements":[{"pos":[["qsTea","qsOy"],["qsPea","qsTea"]],"value":[0,0,-20,0]},{"pos":[["qsPea"],["qsOy"]],"value":[0,0,-10,0]}]},{"feature":"curs","statements":[{"lookup":"qs_curs_0","statements":[{"cursive":"qsPea","entry":null,"exit":[150,0]},{"cursive":"qsTea","entry":[0,0],"exit":null}]}]}]

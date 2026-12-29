@@ -1,0 +1,231 @@
+[
+ {
+  "name": "·Day+Utter's full stance exits a pixel further left",
+  "made": {
+   "snapshot/": "sweep-corpora:ligature/snapshot/",
+   "new/": "sweep-corpora:ligature/new/",
+   "spec.json": "sweep-corpora:ligature/spec.json"
+  },
+  "arguments": [
+   "review-corpus",
+   "@AT@/r.json"
+  ],
+  "masks": [
+   "scan_ms"
+  ],
+  "expect": {
+   "status": 0,
+   "answer": {
+    "format": "ams-review-corpus-answer/1",
+    "state": "built",
+    "units": 6,
+    "batches": 1,
+    "snapshot": "@DIGEST:sweep-corpora:ligature/snapshot/snapshot.json@",
+    "pruned": [],
+    "unshown": [],
+    "threads": 1,
+    "sweep_texts": 0,
+    "rows": 6,
+    "texts": 0
+   },
+   "wrote": [
+    "out/manifest.json",
+    "out/index.html",
+    "out/app.js",
+    "out/sub/style.css",
+    "out/fonts/after.otf",
+    "out/fonts/before.otf",
+    "out/units/glyphs.json"
+   ],
+   "same": {
+    "out/fonts/after.otf": "new/Senior-Regular.otf",
+    "out/fonts/before.otf": "snapshot/Senior-Regular.otf",
+    "out/app.js": "static/app.js",
+    "out/sub/style.css": "static/sub/style.css"
+   },
+   "units": {
+    "out/units/glyphs.json": {
+     "glyph qsDay_qsUtter.full.*: anchors": {
+      "@count": 6,
+      "kinds": [
+       "anchors"
+      ],
+      "group": "qsDay",
+      "ink_identical": false
+     },
+     "glyph qsDay_qsUtter.full.*.ex-ext-1: anchors": {
+      "@count": 3,
+      "configs": [
+       "ss03",
+       "ss03+ss05"
+      ],
+      "config_note": "only when ss03 is on"
+     },
+     "glyph qsDay_qsUtter.full.*ex-y5: anchors": {
+      "@count": 2,
+      "configs": [
+       "default",
+       "ss04",
+       "ss05",
+       "ss07"
+      ],
+      "config_note": "only when ss03 is off"
+     },
+     "glyph qsDay_qsUtter.full.ex-y5.locked: anchors": {
+      "configs": [
+       "default",
+       "ss04",
+       "ss05",
+       "ss07"
+      ],
+      "notation": "◊ZWNJ ·Day·Utter·Tea",
+      "pair_codepoints": [
+       0,
+       2
+      ],
+      "highlight": {
+       "before": {
+        "x_min": 0,
+        "x_max": 400,
+        "advance_total": 500
+       },
+       "after": {
+        "x_min": 0,
+        "x_max": 350,
+        "advance_total": 450
+       }
+      },
+      "boundary_marks": [
+       {
+        "index": 0,
+        "kind": "zwnj",
+        "x": 0
+       }
+      ]
+     },
+     "glyph qsDay_qsUtter.full.ex-y5: anchors": {
+      "notation": "·Day·Utter·Tea",
+      "codepoints": "E653:E67A:E652"
+     },
+     "glyph qsDay_qsUtter.full.en-y5.ex-y5: anchors": {
+      "notation": "·Day·Utter·Day·Utter·Tea",
+      "after/cells": [
+       "qsDay_qsUtter.full.ex-y5",
+       "qsDay_qsUtter.full.en-y5.ex-y5",
+       "qsTea.half.en-y5.en-ext-1"
+      ],
+      "diff_positions": [
+       0,
+       1
+      ],
+      "pair": {
+       "left": 0,
+       "right": 1
+      },
+      "pair_codepoints": [
+       0,
+       3
+      ],
+      "highlight": {
+       "before": {
+        "x_min": 0,
+        "x_max": 750,
+        "advance_total": 850
+       },
+       "after": {
+        "x_min": 0,
+        "x_max": 650,
+        "advance_total": 750
+       }
+      },
+      "boundary_marks": []
+     }
+    }
+   },
+   "files": {
+    "out/manifest.json": {
+     "totals/units": 6,
+     "table_rows": {},
+     "font_changes": {
+      "glyphs": {
+       "anchors": 6
+      },
+      "kern": {},
+      "unshown": []
+     }
+    }
+   }
+  }
+ },
+ {
+  "name": "the same with no spec, which a corpus whose tables are the same does not need",
+  "made": {
+   "snapshot/": "sweep-corpora:ligature/snapshot/",
+   "new/": "sweep-corpora:ligature/new/",
+   "spec.json": "sweep-corpora:ligature/spec.json"
+  },
+  "arguments": [
+   "review-corpus",
+   "@AT@/r.json"
+  ],
+  "masks": [
+   "scan_ms"
+  ],
+  "expect": {
+   "status": 0,
+   "answer": {
+    "format": "ams-review-corpus-answer/1",
+    "state": "built",
+    "units": 6,
+    "batches": 1,
+    "snapshot": "@DIGEST:sweep-corpora:ligature/snapshot/snapshot.json@",
+    "pruned": [],
+    "unshown": [],
+    "threads": 1,
+    "sweep_texts": 0,
+    "rows": 6,
+    "texts": 0
+   },
+   "wrote": [
+    "out/manifest.json",
+    "out/index.html",
+    "out/app.js",
+    "out/sub/style.css",
+    "out/fonts/after.otf",
+    "out/fonts/before.otf",
+    "out/units/glyphs.json"
+   ],
+   "same": {
+    "out/fonts/after.otf": "new/Senior-Regular.otf",
+    "out/fonts/before.otf": "snapshot/Senior-Regular.otf",
+    "out/app.js": "static/app.js",
+    "out/sub/style.css": "static/sub/style.css"
+   },
+   "units": {
+    "out/units/glyphs.json": {
+     "glyph qsDay_qsUtter.full.*: anchors": {
+      "@count": 6,
+      "kinds": [
+       "anchors"
+      ]
+     }
+    }
+   },
+   "files": {
+    "out/manifest.json": {
+     "totals/units": 6,
+     "table_rows": {}
+    }
+   }
+  },
+  "set": [
+   {
+    "file": "r.json",
+    "path": [
+     "spec"
+    ],
+    "value": null
+   }
+  ]
+ }
+]

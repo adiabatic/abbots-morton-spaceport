@@ -1,0 +1,2342 @@
+[
+ {
+  "name": "the base",
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "cmap": {
+      "U+E650": "qsPea"
+     },
+     "sequences": [
+      [
+       "U+FE00",
+       "U+E652",
+       "qsPea"
+      ]
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "format null",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"format\":\"ams-compile-request/1\"",
+    "new": "\"format\":null"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "not an ams-compile-request/1 request: its format is null"
+  }
+ },
+ {
+  "name": "format 3",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"format\":\"ams-compile-request/1\"",
+    "new": "\"format\":3"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "not an ams-compile-request/1 request: its format is 3"
+  }
+ },
+ {
+  "name": "format x",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"format\":\"ams-compile-request/1\"",
+    "new": "\"format\":\"x\""
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "not an ams-compile-request/1 request: its format is \"x\""
+  }
+ },
+ {
+  "name": "format []",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"format\":\"ams-compile-request/1\"",
+    "new": "\"format\":[]"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "not an ams-compile-request/1 request: its format is []"
+  }
+ },
+ {
+  "name": "format {}",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"format\":\"ams-compile-request/1\"",
+    "new": "\"format\":{}"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "not an ams-compile-request/1 request: its format is {}"
+  }
+ },
+ {
+  "name": "format [3]",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"format\":\"ams-compile-request/1\"",
+    "new": "\"format\":[3]"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "not an ams-compile-request/1 request: its format is [3]"
+  }
+ },
+ {
+  "name": "no format",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"format\":\"ams-compile-request/1\",\"variant\":\"senior\"",
+    "new": "\"variant\":\"senior\""
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "not an ams-compile-request/1 request: its format is absent"
+  }
+ },
+ {
+  "name": "variant null",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"variant\":\"senior\"",
+    "new": "\"variant\":null"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "variant is null, not a string"
+  }
+ },
+ {
+  "name": "variant 3",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"variant\":\"senior\"",
+    "new": "\"variant\":3"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "variant is a number, not a string"
+  }
+ },
+ {
+  "name": "variant x",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"variant\":\"senior\"",
+    "new": "\"variant\":\"x\""
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "variant is \"x\", not \"senior\", \"junior\" or \"mono\""
+  }
+ },
+ {
+  "name": "variant []",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"variant\":\"senior\"",
+    "new": "\"variant\":[]"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "variant is a list, not a string"
+  }
+ },
+ {
+  "name": "variant {}",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"variant\":\"senior\"",
+    "new": "\"variant\":{}"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "variant is an object, not a string"
+  }
+ },
+ {
+  "name": "no variant",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"variant\":\"senior\",\"glyphs\":[{\"name\":\"qsPea\"",
+    "new": "\"glyphs\":[{\"name\":\"qsPea\""
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "the request holds the fields [\"format\", \"glyph_files\", \"glyph_names\", \"glyphs\", \"layout\", \"outputs\", \"variation_sequences\"], where it holds exactly [\"format\", \"glyph_files\", \"glyph_names\", \"glyphs\", \"layout\", \"outputs\", \"variant\", \"variation_sequences\"]"
+  }
+ },
+ {
+  "name": "glyphs null",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"glyphs\":[{\"name\":\"qsPea\",\"bitmap\":[\"##\",\"# \",\"# \",\"##\",\" #\",\" #\"],\"y_offset\":0,\"advance_width\":null}]",
+    "new": "\"glyphs\":null"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "glyphs is null, not a list"
+  }
+ },
+ {
+  "name": "glyphs 3",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"glyphs\":[{\"name\":\"qsPea\",\"bitmap\":[\"##\",\"# \",\"# \",\"##\",\" #\",\" #\"],\"y_offset\":0,\"advance_width\":null}]",
+    "new": "\"glyphs\":3"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "glyphs is a number, not a list"
+  }
+ },
+ {
+  "name": "glyphs x",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"glyphs\":[{\"name\":\"qsPea\",\"bitmap\":[\"##\",\"# \",\"# \",\"##\",\" #\",\" #\"],\"y_offset\":0,\"advance_width\":null}]",
+    "new": "\"glyphs\":\"x\""
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "glyphs is a string, not a list"
+  }
+ },
+ {
+  "name": "glyphs []",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "{\"name\":\"qsPea\",\"bitmap\":[\"##\",\"# \",\"# \",\"##\",\" #\",\" #\"],\"y_offset\":0,\"advance_width\":null}",
+    "new": ""
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "U+E652 U+FE00 selects \"qsPea\", which the font does not hold"
+  }
+ },
+ {
+  "name": "glyphs {}",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"glyphs\":[{\"name\":\"qsPea\",\"bitmap\":[\"##\",\"# \",\"# \",\"##\",\" #\",\" #\"],\"y_offset\":0,\"advance_width\":null}]",
+    "new": "\"glyphs\":{}"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "glyphs is an object, not a list"
+  }
+ },
+ {
+  "name": "glyphs [3]",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "{\"name\":\"qsPea\",\"bitmap\":[\"##\",\"# \",\"# \",\"##\",\" #\",\" #\"],\"y_offset\":0,\"advance_width\":null}",
+    "new": "3"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "glyphs[0] is a number, not an object"
+  }
+ },
+ {
+  "name": "no glyphs",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"glyphs\":[{\"name\":\"qsPea\",\"bitmap\":[\"##\",\"# \",\"# \",\"##\",\" #\",\" #\"],\"y_offset\":0,\"advance_width\":null}],\"variation_sequences\":[[65024",
+    "new": "\"variation_sequences\":[[65024"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "the request holds the fields [\"format\", \"glyph_files\", \"glyph_names\", \"layout\", \"outputs\", \"variant\", \"variation_sequences\"], where it holds exactly [\"format\", \"glyph_files\", \"glyph_names\", \"glyphs\", \"layout\", \"outputs\", \"variant\", \"variation_sequences\"]"
+  }
+ },
+ {
+  "name": "variation_sequences null",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"variation_sequences\":[[65024,[[58962,\"qsPea\"]]]]",
+    "new": "\"variation_sequences\":null"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "variation_sequences is null, not a list"
+  }
+ },
+ {
+  "name": "variation_sequences 3",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"variation_sequences\":[[65024,[[58962,\"qsPea\"]]]]",
+    "new": "\"variation_sequences\":3"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "variation_sequences is a number, not a list"
+  }
+ },
+ {
+  "name": "variation_sequences x",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"variation_sequences\":[[65024,[[58962,\"qsPea\"]]]]",
+    "new": "\"variation_sequences\":\"x\""
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "variation_sequences is a string, not a list"
+  }
+ },
+ {
+  "name": "variation_sequences []",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "[65024,[[58962,\"qsPea\"]]]",
+    "new": ""
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "sequences": []
+    }
+   }
+  }
+ },
+ {
+  "name": "variation_sequences {}",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"variation_sequences\":[[65024,[[58962,\"qsPea\"]]]]",
+    "new": "\"variation_sequences\":{}"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "variation_sequences is an object, not a list"
+  }
+ },
+ {
+  "name": "variation_sequences [3]",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "[65024,[[58962,\"qsPea\"]]]",
+    "new": "3"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "variation_sequences[0] is a number, not a list"
+  }
+ },
+ {
+  "name": "glyph_files 3",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"glyph_files\":null",
+    "new": "\"glyph_files\":3"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "glyph_files is a number, not a list"
+  }
+ },
+ {
+  "name": "glyph_files x",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"glyph_files\":null",
+    "new": "\"glyph_files\":\"x\""
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "glyph_files is a string, not a list"
+  }
+ },
+ {
+  "name": "glyph_files []",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"glyph_files\":null",
+    "new": "\"glyph_files\":[]"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "no glyph file holds the font's metadata"
+  }
+ },
+ {
+  "name": "glyph_files {}",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"glyph_files\":null",
+    "new": "\"glyph_files\":{}"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "glyph_files is an object, not a list"
+  }
+ },
+ {
+  "name": "glyph_files [3]",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"glyph_files\":null",
+    "new": "\"glyph_files\":[3]"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "a glyph file is a number, not a string"
+  }
+ },
+ {
+  "name": "no glyph_files",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"glyph_files\":null,\"glyph_names\":\"@AT@/names.yaml\"",
+    "new": "\"glyph_names\":\"@AT@/names.yaml\""
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "the request holds the fields [\"format\", \"glyph_names\", \"glyphs\", \"layout\", \"outputs\", \"variant\", \"variation_sequences\"], where it holds exactly [\"format\", \"glyph_files\", \"glyph_names\", \"glyphs\", \"layout\", \"outputs\", \"variant\", \"variation_sequences\"]"
+  }
+ },
+ {
+  "name": "glyph_names null",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"glyph_names\":\"@AT@/names.yaml\"",
+    "new": "\"glyph_names\":null"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "glyph_names is null, not a string"
+  }
+ },
+ {
+  "name": "glyph_names 3",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"glyph_names\":\"@AT@/names.yaml\"",
+    "new": "\"glyph_names\":3"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "glyph_names is a number, not a string"
+  }
+ },
+ {
+  "name": "glyph_names x",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"glyph_names\":\"@AT@/names.yaml\"",
+    "new": "\"glyph_names\":\"x\""
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "x: No such file or directory"
+  }
+ },
+ {
+  "name": "glyph_names []",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"glyph_names\":\"@AT@/names.yaml\"",
+    "new": "\"glyph_names\":[]"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "glyph_names is a list, not a string"
+  }
+ },
+ {
+  "name": "glyph_names {}",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"glyph_names\":\"@AT@/names.yaml\"",
+    "new": "\"glyph_names\":{}"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "glyph_names is an object, not a string"
+  }
+ },
+ {
+  "name": "no glyph_names",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"glyph_names\":\"@AT@/names.yaml\",\"layout\":null",
+    "new": "\"layout\":null"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "the request holds the fields [\"format\", \"glyph_files\", \"glyphs\", \"layout\", \"outputs\", \"variant\", \"variation_sequences\"], where it holds exactly [\"format\", \"glyph_files\", \"glyph_names\", \"glyphs\", \"layout\", \"outputs\", \"variant\", \"variation_sequences\"]"
+  }
+ },
+ {
+  "name": "layout 3",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"layout\":null",
+    "new": "\"layout\":3"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "layout is a number, not an object"
+  }
+ },
+ {
+  "name": "layout x",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"layout\":null",
+    "new": "\"layout\":\"x\""
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "layout is a string, not an object"
+  }
+ },
+ {
+  "name": "layout []",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"layout\":null",
+    "new": "\"layout\":[]"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "layout is a list, not an object"
+  }
+ },
+ {
+  "name": "layout {}",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"layout\":null",
+    "new": "\"layout\":{}"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "layout holds the fields [], where it holds exactly [\"copy\"]"
+  }
+ },
+ {
+  "name": "no layout",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"layout\":null,\"outputs\":{\"regular\":\"@AT@/R.otf\"",
+    "new": "\"outputs\":{\"regular\":\"@AT@/R.otf\""
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "the request holds the fields [\"format\", \"glyph_files\", \"glyph_names\", \"glyphs\", \"outputs\", \"variant\", \"variation_sequences\"], where it holds exactly [\"format\", \"glyph_files\", \"glyph_names\", \"glyphs\", \"layout\", \"outputs\", \"variant\", \"variation_sequences\"]"
+  }
+ },
+ {
+  "name": "outputs null",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"outputs\":{\"regular\":\"@AT@/R.otf\",\"bold\":\"@AT@/B.otf\"}",
+    "new": "\"outputs\":null"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "outputs is null, not an object"
+  }
+ },
+ {
+  "name": "outputs 3",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"outputs\":{\"regular\":\"@AT@/R.otf\",\"bold\":\"@AT@/B.otf\"}",
+    "new": "\"outputs\":3"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "outputs is a number, not an object"
+  }
+ },
+ {
+  "name": "outputs x",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"outputs\":{\"regular\":\"@AT@/R.otf\",\"bold\":\"@AT@/B.otf\"}",
+    "new": "\"outputs\":\"x\""
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "outputs is a string, not an object"
+  }
+ },
+ {
+  "name": "outputs []",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"outputs\":{\"regular\":\"@AT@/R.otf\",\"bold\":\"@AT@/B.otf\"}",
+    "new": "\"outputs\":[]"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "outputs is a list, not an object"
+  }
+ },
+ {
+  "name": "outputs {}",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"regular\":\"@AT@/R.otf\",\"bold\":\"@AT@/B.otf\"",
+    "new": ""
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "outputs holds the fields [], where it holds exactly [\"bold\", \"regular\"]"
+  }
+ },
+ {
+  "name": "no outputs",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"layout\":null,\"outputs\":{\"regular\":\"@AT@/R.otf\",\"bold\":\"@AT@/B.otf\"}",
+    "new": "\"layout\":null"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "the request holds the fields [\"format\", \"glyph_files\", \"glyph_names\", \"glyphs\", \"layout\", \"variant\", \"variation_sequences\"], where it holds exactly [\"format\", \"glyph_files\", \"glyph_names\", \"glyphs\", \"layout\", \"outputs\", \"variant\", \"variation_sequences\"]"
+  }
+ },
+ {
+  "name": "glyph name null",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"name\":\"qsPea\"",
+    "new": "\"name\":null"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "glyphs[0].name is null, not a string"
+  }
+ },
+ {
+  "name": "glyph name 1.5",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"name\":\"qsPea\"",
+    "new": "\"name\":1.5"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "glyphs[0].name is a number, not a string"
+  }
+ },
+ {
+  "name": "glyph name x",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"name\":\"qsPea\"",
+    "new": "\"name\":\"x\""
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "U+E652 U+FE00 selects \"qsPea\", which the font does not hold"
+  }
+ },
+ {
+  "name": "glyph name [1]",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"name\":\"qsPea\"",
+    "new": "\"name\":[1]"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "glyphs[0].name is a list, not a string"
+  }
+ },
+ {
+  "name": "glyph name {}",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"name\":\"qsPea\"",
+    "new": "\"name\":{}"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "glyphs[0].name is an object, not a string"
+  }
+ },
+ {
+  "name": "glyph bitmap null",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"bitmap\":[\"##\",\"# \",\"# \",\"##\",\" #\",\" #\"]",
+    "new": "\"bitmap\":null"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "glyphs[0].bitmap is null, not a list"
+  }
+ },
+ {
+  "name": "glyph bitmap 1.5",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"bitmap\":[\"##\",\"# \",\"# \",\"##\",\" #\",\" #\"]",
+    "new": "\"bitmap\":1.5"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "glyphs[0].bitmap is a number, not a list"
+  }
+ },
+ {
+  "name": "glyph bitmap x",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"bitmap\":[\"##\",\"# \",\"# \",\"##\",\" #\",\" #\"]",
+    "new": "\"bitmap\":\"x\""
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "glyphs[0].bitmap is a string, not a list"
+  }
+ },
+ {
+  "name": "glyph bitmap [1]",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"##\",\"# \",\"# \",\"##\",\" #\",\" #\"",
+    "new": "1"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "a row of glyphs[0].bitmap is a number, not a string"
+  }
+ },
+ {
+  "name": "glyph bitmap {}",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"bitmap\":[\"##\",\"# \",\"# \",\"##\",\" #\",\" #\"]",
+    "new": "\"bitmap\":{}"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "glyphs[0].bitmap is an object, not a list"
+  }
+ },
+ {
+  "name": "glyph y_offset null",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"y_offset\":0",
+    "new": "\"y_offset\":null"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "glyphs[0].y_offset is null, not an integer"
+  }
+ },
+ {
+  "name": "glyph y_offset 1.5",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"y_offset\":0",
+    "new": "\"y_offset\":1.5"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "glyphs[0].y_offset is a number, not an integer"
+  }
+ },
+ {
+  "name": "glyph y_offset x",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"y_offset\":0",
+    "new": "\"y_offset\":\"x\""
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "glyphs[0].y_offset is a string, not an integer"
+  }
+ },
+ {
+  "name": "glyph y_offset [1]",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"y_offset\":0",
+    "new": "\"y_offset\":[1]"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "glyphs[0].y_offset is a list, not an integer"
+  }
+ },
+ {
+  "name": "glyph y_offset {}",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"y_offset\":0",
+    "new": "\"y_offset\":{}"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "glyphs[0].y_offset is an object, not an integer"
+  }
+ },
+ {
+  "name": "glyph advance_width 1.5",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"advance_width\":null",
+    "new": "\"advance_width\":1.5"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "glyphs[0].advance_width is a number, not an integer"
+  }
+ },
+ {
+  "name": "glyph advance_width x",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"advance_width\":null",
+    "new": "\"advance_width\":\"x\""
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "glyphs[0].advance_width is a string, not an integer"
+  }
+ },
+ {
+  "name": "glyph advance_width [1]",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"advance_width\":null",
+    "new": "\"advance_width\":[1]"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "glyphs[0].advance_width is a list, not an integer"
+  }
+ },
+ {
+  "name": "glyph advance_width {}",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"advance_width\":null",
+    "new": "\"advance_width\":{}"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "glyphs[0].advance_width is an object, not an integer"
+  }
+ },
+ {
+  "name": "glyph more",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"advance_width\":null",
+    "new": "\"advance_width\":null,\"more\":1"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "glyphs[0] holds the fields [\"advance_width\", \"bitmap\", \"more\", \"name\", \"y_offset\"], where it holds exactly [\"advance_width\", \"bitmap\", \"name\", \"y_offset\"]"
+  }
+ },
+ {
+  "name": "more",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"bold\":\"@AT@/B.otf\"}",
+    "new": "\"bold\":\"@AT@/B.otf\"},\"more\":1"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "the request holds the fields [\"format\", \"glyph_files\", \"glyph_names\", \"glyphs\", \"layout\", \"more\", \"outputs\", \"variant\", \"variation_sequences\"], where it holds exactly [\"format\", \"glyph_files\", \"glyph_names\", \"glyphs\", \"layout\", \"outputs\", \"variant\", \"variation_sequences\"]"
+  }
+ },
+ {
+  "name": "outputs more",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"bold\":\"@AT@/B.otf\"",
+    "new": "\"bold\":\"@AT@/B.otf\",\"more\":1"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "outputs holds the fields [\"bold\", \"more\", \"regular\"], where it holds exactly [\"bold\", \"regular\"]"
+  }
+ },
+ {
+  "name": "glyph twice",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"advance_width\":null}",
+    "new": "\"advance_width\":null},{\"name\":\"qsPea\",\"bitmap\":[\"##\",\"# \",\"# \",\"##\",\" #\",\" #\"],\"y_offset\":0,\"advance_width\":null}"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ]
+  }
+ },
+ {
+  "name": "ragged",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"# \",\"# \",\"##\",\" #\",\" #\"",
+    "new": "\"#\",\"##\",\"#\",\"#\",\"#\""
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "Glyph 'qsPea' has inconsistent row widths: [2, 1, 2, 1, 1, 1]"
+  }
+ },
+ {
+  "name": "other ink",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"# \",\"# \",\"##\"",
+    "new": "\"x#\",\" #\",\" #\""
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "Glyph 'qsPea' row 1, \"x#\", holds 'x', where a pixel is `#` for ink or a space for blank"
+  }
+ },
+ {
+  "name": "five rows",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"##\",\"# \",\"# \",\"##\",\" #\",\" #\"",
+    "new": "\"#\",\"#\",\"#\",\"#\",\"#\""
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "Glyph 'qsPea' has 5 rows, expected 6 or 9"
+  }
+ },
+ {
+  "name": "no advance",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"advance_width\":null",
+    "new": "\"advance_width\":-1"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "glyph 'qsPea': its advance -50 does not fit its table field"
+  }
+ },
+ {
+  "name": "diagonal",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"##\",\"# \",\"# \",\"##\",\" #\"",
+    "new": "\"# \",\" #\",\"# \",\" #\",\"# \""
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ]
+  }
+ },
+ {
+  "name": "an entry of a selector alone",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "65024,[[58962,\"qsPea\"]]",
+    "new": "65024"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "variation_sequences[0] is not [selector, sequences]"
+  }
+ },
+ {
+  "name": "a selector that is a string",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "65024,[[58962,\"qsPea\"]",
+    "new": "\"a\",["
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "variation_sequences[0]'s selector is a string, not an integer"
+  }
+ },
+ {
+  "name": "a selector below zero",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "65024,[[58962,\"qsPea\"]",
+    "new": "-1,["
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "variation_sequences[0]'s selector -1 is not a code point"
+  }
+ },
+ {
+  "name": "a selector past the last code point",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "65024,[[58962,\"qsPea\"]",
+    "new": "1114112,["
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "variation_sequences[0]'s selector 1114112 is not a code point"
+  }
+ },
+ {
+  "name": "sequences that are a number",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "[[58962,\"qsPea\"]]",
+    "new": "3"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "variation_sequences[0] is a number, not a list"
+  }
+ },
+ {
+  "name": "a sequence of one member",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "58962,\"qsPea\"",
+    "new": "1"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "variation_sequences[0] holds a sequence other than [code point, glyph]"
+  }
+ },
+ {
+  "name": "a sequence whose glyph is a number",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "58962,\"qsPea\"",
+    "new": "1,2"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "a glyph of variation_sequences[0] is a number, not a string"
+  }
+ },
+ {
+  "name": "a base listed twice under one selector",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "58962",
+    "new": "57936,\"qsPea\"],[57936"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "variation_sequences[0] lists the base U+E250 twice"
+  }
+ },
+ {
+  "name": "a selector listed twice",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "[58962,\"qsPea\"]",
+    "new": "]],[65024,["
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "the selector U+FE00 is listed twice"
+  }
+ },
+ {
+  "name": "a sequence that selects a glyph the font lacks",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "58962,\"qsPea\"",
+    "new": "57936,\"none\""
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "U+E250 U+FE00 selects \"none\", which the font does not hold"
+  }
+ },
+ {
+  "name": "a selector with no sequence",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "[58962,\"qsPea\"]",
+    "new": ""
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "sequences": []
+    }
+   }
+  }
+ },
+ {
+  "name": "the space as a selector",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "65024,[[58962",
+    "new": "32,[[57936"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "sequences": [
+      [
+       "U+0020",
+       "U+E250",
+       "qsPea"
+      ]
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "two selectors out of order",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "65024,[[58962",
+    "new": "2,[[1,\"qsPea\"]]],[1,[[1"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "sequences": [
+      [
+       "U+0001",
+       "U+0001",
+       "qsPea"
+      ],
+      [
+       "U+0002",
+       "U+0001",
+       "qsPea"
+      ]
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "a compile layout with no features field",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"layout\":null",
+    "new": "\"layout\":{\"compile\":{}}"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "layout.compile holds the fields [], where it holds exactly [\"features\"]"
+  }
+ },
+ {
+  "name": "a compile layout of no feature code",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"layout\":null",
+    "new": "\"layout\":{\"compile\":{\"features\":null}}"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "lookup_types": {
+      "GSUB": [],
+      "GPOS": []
+     }
+    }
+   }
+  }
+ },
+ {
+  "name": "feature code of no statements",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"layout\":null",
+    "new": "\"layout\":{\"compile\":{\"features\":\"@AT@/none.json\"}}"
+   }
+  ],
+  "files": {
+   "none.json": "[]\n"
+  },
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "lookup_types": {
+      "GSUB": [],
+      "GPOS": []
+     }
+    }
+   }
+  }
+ },
+ {
+  "name": "Junior's feature code for a senior compile",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"layout\":null",
+    "new": "\"layout\":{\"compile\":{\"features\":{\"substitution\":\"@AT@/none.json\"}}}"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "layout.compile.features names Junior's feature code for a senior compile"
+  }
+ },
+ {
+  "name": "a layout copied from a missing font",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"layout\":null",
+    "new": "\"layout\":{\"copy\":\"@AT@/missing.otf\"}"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "missing.otf: No such file or directory"
+  }
+ },
+ {
+  "name": "a layout copied from a file that is no font",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"layout\":null",
+    "new": "\"layout\":{\"copy\":\"@AT@/names.yaml\"}"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "names.yaml: Invalid sfnt version 0x71735065"
+  }
+ },
+ {
+  "name": "Departure Mono's layout for a senior compile",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"layout\":null",
+    "new": "\"layout\":{\"departure\":\"@AT@/names.yaml\"}"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "a mono compile takes its layout from Departure Mono (`layout.departure`), and no other compile does"
+  }
+ },
+ {
+  "name": "feature code at a missing path",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"layout\":null",
+    "new": "\"layout\":{\"compile\":{\"features\":\"@AT@/missing.json\"}}"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "missing.json: No such file or directory"
+  }
+ },
+ {
+  "name": "one path",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"bold\":\"@AT@/B.otf\"",
+    "new": "\"bold\":\"@AT@/R.otf\""
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "outputs.regular and outputs.bold name one path"
+  }
+ },
+ {
+  "name": "no folder",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"bold\":\"@AT@/B.otf\"",
+    "new": "\"bold\":\"@AT@/no/B.otf\""
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "no/B.otf: No such file or directory"
+  }
+ },
+ {
+  "name": "no names",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"glyph_names\":\"@AT@/names.yaml\"",
+    "new": "\"glyph_names\":\"@AT@/missing.yaml\""
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "missing.yaml: No such file or directory"
+  }
+ },
+ {
+  "name": "a key twice",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"bold\":\"@AT@/B.otf\"}",
+    "new": "\"bold\":\"@AT@/B.otf\"},\"format\":\"x\""
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "not an ams-compile-request/1 request: an object holds \"format\" twice"
+  }
+ },
+ {
+  "name": "cut short",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"bold\":\"@AT@/B.otf\"}}",
+    "new": "\"bold\":\"@AT@/B.otf\"}"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "not an ams-compile-request/1 request: EOF while parsing an object"
+  }
+ },
+ {
+  "name": "more after it",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"bold\":\"@AT@/B.otf\"}}",
+    "new": "\"bold\":\"@AT@/B.otf\"}} x"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "not an ams-compile-request/1 request: trailing characters"
+  }
+ },
+ {
+  "name": "another format",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"format\":\"ams-compile-request/1\"",
+    "new": "\"format\":\"ams-compile-request/2\""
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "not an ams-compile-request/1 request: its format is \"ams-compile-request/2\""
+  }
+ },
+ {
+  "name": "variant",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"variant\":\"senior\"",
+    "new": "\"variant\":\"sans\""
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "variant is \"sans\", not \"senior\", \"junior\" or \"mono\""
+  }
+ },
+ {
+  "name": "variant junior",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"variant\":\"senior\"",
+    "new": "\"variant\":\"junior\""
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "a junior compile names its glyph files"
+  }
+ },
+ {
+  "name": "variant mono",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"variant\":\"senior\"",
+    "new": "\"variant\":\"mono\""
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "a mono compile names its glyph files"
+  }
+ },
+ {
+  "name": "an empty glyph-name map",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"glyph_names\":\"@AT@/names.yaml\"",
+    "new": "\"glyph_names\":\"@AT@/n.yaml\""
+   }
+  ],
+  "files": {
+   "n.yaml": ""
+  },
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "cmap": {
+      "U+E650": null
+     },
+     "sequences": [
+      [
+       "U+FE00",
+       "U+E652",
+       "qsPea"
+      ]
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "a glyph-name map that is a string",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"glyph_names\":\"@AT@/names.yaml\"",
+    "new": "\"glyph_names\":\"@AT@/n.yaml\""
+   }
+  ],
+  "files": {
+   "n.yaml": "a"
+  },
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "the glyph-name map is a string, not a mapping"
+  }
+ },
+ {
+  "name": "a code point written as a string",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"glyph_names\":\"@AT@/names.yaml\"",
+    "new": "\"glyph_names\":\"@AT@/n.yaml\""
+   }
+  ],
+  "files": {
+   "n.yaml": "qsPea: E650"
+  },
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "a code point is a string, not an integer"
+  }
+ },
+ {
+  "name": "a glyph name given twice",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"glyph_names\":\"@AT@/names.yaml\"",
+    "new": "\"glyph_names\":\"@AT@/n.yaml\""
+   }
+  ],
+  "files": {
+   "n.yaml": "qsPea: 0xE650\nqsPea: 0xE651"
+  },
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "the key \"qsPea\" is already in the glyph-name map, at line 1"
+  }
+ },
+ {
+  "name": "a glyph-name map that is a list",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"glyph_names\":\"@AT@/names.yaml\"",
+    "new": "\"glyph_names\":\"@AT@/n.yaml\""
+   }
+  ],
+  "files": {
+   "n.yaml": "[1]"
+  },
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "the glyph-name map is a list, not a mapping"
+  }
+ },
+ {
+  "name": "a code point past the last",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"glyph_names\":\"@AT@/names.yaml\"",
+    "new": "\"glyph_names\":\"@AT@/n.yaml\""
+   }
+  ],
+  "files": {
+   "n.yaml": "qsPea: 0x110000"
+  },
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "1114112 is not a code point"
+  }
+ },
+ {
+  "name": "a surrogate as a code point",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"glyph_names\":\"@AT@/names.yaml\"",
+    "new": "\"glyph_names\":\"@AT@/n.yaml\""
+   }
+  ],
+  "files": {
+   "n.yaml": "qsPea: 0xD800"
+  },
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "U+D800 is no Unicode scalar value"
+  }
+ },
+ {
+  "name": "a glyph-name map that is no YAML",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"glyph_names\":\"@AT@/names.yaml\"",
+    "new": "\"glyph_names\":\"@AT@/n.yaml\""
+   }
+  ],
+  "files": {
+   "n.yaml": "a: ["
+  },
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "while parsing a node, did not find expected node content"
+  }
+ },
+ {
+  "name": "two glyph names of one code point",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"glyph_names\":\"@AT@/names.yaml\"",
+    "new": "\"glyph_names\":\"@AT@/n.yaml\""
+   }
+  ],
+  "files": {
+   "n.yaml": "qsTea: 0xE650\nqsPea: 0xE650"
+  },
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "cmap": {
+      "U+E650": "qsPea"
+     }
+    }
+   }
+  }
+ },
+ {
+  "name": "copy and more",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"layout\":null",
+    "new": "\"layout\":{\"copy\":\"@AT@/names.yaml\",\"more\":1}"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "layout holds the fields [\"copy\", \"more\"], where it holds exactly [\"copy\"]"
+  }
+ },
+ {
+  "name": "departure and more",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"layout\":null",
+    "new": "\"layout\":{\"departure\":\"x\",\"more\":1}"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "layout holds the fields [\"departure\", \"more\"], where it holds exactly [\"departure\"]"
+  }
+ },
+ {
+  "name": "compile and more",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"layout\":null",
+    "new": "\"layout\":{\"compile\":{\"features\":null},\"more\":1}"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "layout holds the fields [\"compile\", \"more\"], where it holds exactly [\"compile\"]"
+  }
+ },
+ {
+  "name": "features and more",
+  "replace": [
+   {
+    "file": "request.json",
+    "old": "\"layout\":null",
+    "new": "\"layout\":{\"compile\":{\"features\":null,\"more\":1}}"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "layout.compile holds the fields [\"features\", \"more\"], where it holds exactly [\"features\"]"
+  }
+ }
+]

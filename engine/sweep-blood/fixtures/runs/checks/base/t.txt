@@ -1,0 +1,20 @@
+{"text": "\ue67a", "features": [], "kern": true, "expects": ["\u00b7Utter", "\u00b7Utter.ex-y5"]}
+{"text": "\ue653\ue67a", "features": ["ss05", "ss03"], "kern": true, "expects": ["\u00b7Day+|Utter", "\u00b7Day.full | \u00b7Utter.!ex-y0"]}
+{"text": "\ue667\ue653\ue67a", "features": ["ss05", "ss03"], "kern": true, "expects": ["\u00b7Low \u00b7Day+?Utter"]}
+{"text": "\ue65a\ue653\ue67a", "features": ["ss03"], "kern": true, "expects": ["\u00b7See ~t~ \u00b7Day+?Utter"]}
+{"text": "\ue65a", "features": [], "kern": true, "expects": ["\u00b7See.\u2205"]}
+{"text": "\ue667\ue652", "features": ["ss05", "ss03"], "kern": true, "expects": ["\u00b7Low ~6~ \u00b7Tea"]}
+{"text": "\ue667", "features": [], "kern": true, "expects": ["\u00b7Low", "\u00b7Low.en-y0"]}
+{"text": "\ue67a\ue653\ue670", "features": ["ss03"], "kern": true, "expects": ["\u00b7Utter \u00b7Day | \u00b7It"]}
+{"text": "\ue667\ue665\ue65a", "features": ["ss03"], "kern": true, "expects": ["\u00b7Low ? \u00b7May ~t~ \u00b7See"]}
+{"text": "\ue653\ue665", "features": ["ss05", "ss03"], "kern": true, "expects": ["\u00b7Day ~t~ \u00b7May"]}
+{"text": "\ue670", "features": [], "kern": true, "expects": ["\u00b7It"]}
+{"text": "\ue670\ue67a\ue679\ue652", "features": ["ss03"], "kern": true, "expects": ["\u00b7It ? \u00b7Utter ~b~ \u00b7Oy.\u2205 | \u00b7Tea.\u2205"]}
+{"text": "\ue67a\ue679\ue679", "features": [], "kern": true, "expects": []}
+{"text": "\ue670\ue679\ue653", "features": [], "kern": false, "expects": []}
+{"text": "\ue665\ue653\ue67a", "features": [], "kern": true, "expects": []}
+{"text": "\ue652\ue670\ue652\ue665\ue653\ue67a", "features": [], "kern": false, "expects": []}
+{"text": "\ue652\ue679", "features": [], "kern": true, "expects": []}
+{"text": "\ue670\ue652\ue670\ue670", "features": [], "kern": false, "expects": []}
+{"text": "\ue667", "features": [], "kern": true, "expects": []}
+{"text": "\ue667", "features": [], "kern": false, "expects": []}

@@ -116,8 +116,8 @@ test "the table for every combination gives each one the texts its sets can hold
         let scratch = std.r#test.TempDir.with_prefix("ams-sweep-targeted")?
         defer scratch.close()?
         let at = scratch.path().clone()
-        let kept = ams_kernel.parse_json(std.text.from_utf8(gunzip(std.sys.Fs.read(sweep_package_file("fixtures/kept/combinations.json.gz"))?)?)?)?
-        std.sys.Fs.write_atomic("$at/spec.json", kept_bytes(kept.text(field_of(kept, field_of(kept, kept.root, "files"), "spec.json")).to_owned()))?
+        // The spec of ·She, ·Ah, ·Tea and ·It that the case `fixtures/runs/combinations/` builds its second build from.
+        std.sys.Fs.write_atomic("$at/spec.json", std.sys.Fs.read(sweep_package_file("fixtures/runs/combinations/base/spec.json"))?)?
         let configs: Vec<str> = ["default"]
         for bits in 1u64..16 {
             let on: Vec<str> = []

@@ -1,10 +1,9 @@
-"""The checked-in fixtures are what their writers in `engine/fixtures/` write: the review corpus build's inputs, the sweep package's float reprs, and the build package's emission inputs and read-back cases. The other writers there are held where their fixtures are read: `engine/test_compile_readings.py`, `engine/test_review_snapshot.py`, `engine/test_review_accept_sweep.py` and `engine/test_sweep_boundary.py`."""
+"""The checked-in fixtures are what their writers in `engine/fixtures/` write: the review corpus fixtures' outline fonts, the sweep package's float reprs, and the build package's emission inputs and read-back cases. The other writers there are held where their fixtures are read: `engine/test_compile_readings.py` and `engine/test_review_accept_sweep.py`."""
 
 from __future__ import annotations
 
 import dataclasses
 import gzip
-import hashlib
 import json
 import shutil
 from pathlib import Path
@@ -30,12 +29,10 @@ def _files(root: Path) -> dict[str, bytes]:
     }
 
 
-def test_the_review_corpus_inputs_are_what_their_writer_writes(tmp_path, monkeypatch):
-    """Everything under `review-corpus/` but `golden/`, which `engine/test_review_corpus.py` holds to the build."""
-    held = _files(make_review_corpus.OUT)
-    monkeypatch.setattr(make_review_corpus, "OUT", tmp_path)
-    make_review_corpus.write_inputs()
-    assert _files(tmp_path) == {name: data for name, data in held.items() if not name.startswith("golden/")}
+def test_the_review_corpus_outline_fonts_are_what_their_writer_writes(tmp_path):
+    """`review-corpus/outlines/`. The corpus build's inputs are written when a test runs, and `golden/` is what `engine/test_review_corpus.py` holds the build to."""
+    make_review_corpus.write_outlines(tmp_path)
+    assert _files(tmp_path) == _files(make_review_corpus.OUT / "outlines")
 
 
 def test_the_float_reprs_are_what_their_writer_writes(tmp_path, monkeypatch):
@@ -62,19 +59,9 @@ def test_the_emission_tables_are_what_their_writer_writes(name, tmp_path):
 
 
 def test_the_read_back_cases_are_what_their_writer_writes(tmp_path, monkeypatch):
-    """Every case, with the plan, intent and sidecar it names by their content's hash, but not its fonts, as the writer's module docstring says; and the store holds the files the cases name and no other, each under its content's hash."""
-    held = json.loads(make_readback_fixtures.CASES.read_text())
-    store = _files(make_readback_fixtures.STORE)
-    assert set(store) == make_readback_fixtures._named_files(held)
-    assert {name.split(".")[0] for name in store} == {
-        hashlib.sha256(data).hexdigest()[:16] for data in store.values()
-    }
+    """Every case's entry as `BUILT_CASES` states it, with its `expect`."""
+    text = make_readback_fixtures.CASES.read_bytes()
     shutil.copyfile(make_readback_fixtures.CASES, tmp_path / "cases.json")
     monkeypatch.setattr(make_readback_fixtures, "CASES", tmp_path / "cases.json")
-    monkeypatch.setattr(make_readback_fixtures, "STORE", tmp_path / "store")
     make_readback_fixtures.write_fixtures()
-    written = json.loads((tmp_path / "cases.json").read_text())
-    for case in (*held, *written):
-        del case["font"]
-        case["bold"] = case["bold"] is not None
-    assert written == held
+    assert (tmp_path / "cases.json").read_bytes() == text

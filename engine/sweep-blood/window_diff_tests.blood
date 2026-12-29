@@ -90,14 +90,66 @@ priv fn diff_said(found: WindowDiff) -> Vec<str> {
     out
 }
 
-// Under every configuration but ss03, the kept build after gives ·Tea after ·Day·Utter another cell. Its output holds the change in a segment of its own.
-test "two kept builds diff to their cell changes under every configuration, and a segment that is gone is named" {
+/// The names of ·Tea under each choice of ss03 and ss05 in a small build's table for every combination, each with the deep class that holds it and ·May.
+priv const SMALL_TEAS: [(str, str); 4] = [("qsTea", "#C0123456789ab"), ("qsTea@ss03", "#C53576a9143ef"), ("qsTea@ss03_ss05", "#C7958d6a870f6"), ("qsTea@ss05", "#C8bf45b4f9fd3")]
+
+/// The head line of a small build's table for every combination, of the letters ·Day·Utter, ·May and ·Tea under the sets ss02 to ss05. ·Tea after ·Day·Utter and before ·May settles as `qsTea.full`, or, where `changed` holds, as `qsTea.half` under each choice of its sets but ss03 alone.
+priv fn small_head_line(changed: bool) -> str {
+    let rules: Vec<str> = [r#"["qsDay_qsUtter",null,null,null,null,null,"qsDay_qsUtter.full",["glyph_data/runes/qsDay.yaml:ligatures[0]"],false]"#, r#"["qsMay",null,null,null,null,null,"qsMay.a",["glyph_data/runes/qsMay.yaml:entries[0]"],false]"#]
+    let classes: Vec<str> = []
+    let certificates: Vec<str> = [r#"["qsDay_qsUtter","qsTea"]"#, r#"["qsMay"]"#]
+    for (name, class) in SMALL_TEAS {
+        let half = changed && name != "qsTea@ss03"
+        let outcome = if half { "qsTea.half" } else { "qsTea.full" }
+        rules.push("[\"$name\",[\"qsDay_qsUtter.full\"],[\"qsMay\"],null,null,null,\"$outcome\",[\"glyph_data/runes/qsTea.yaml:entries[0]\"],$half]")
+        rules.push("[\"$name\",null,null,null,null,null,\"qsTea.sole\",[\"glyph_data/runes/qsTea.yaml:entries[1]\"],false]")
+        classes.push("[\"$class\",[\"qsMay\",\"$name\"]]")
+        certificates.push(r#"["qsDay_qsUtter","qsTea","qsMay"]"#)
+        certificates.push("[]")
+    }
+    let beside = r#""zwnj_before":[],"zwnj_after":[],"edge_before":[],"edge_after":[],"namer_dot_before":[],"namer_dot_after":[]"#
+    "{\"config\":\"${ams_kernel.EVERY_SET}\",\"inputs\":\"fp\",\"identity_guard_rules\":0,\"cited_provenance\":[\"glyph_data/runes/qsTea.yaml:entries[0]\"],\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"deep_classes\":[${std.text.join(classes, ",")}],\"rules\":[${std.text.join(rules, ",")}],\"certificates\":[${std.text.join(certificates, ",")}],$beside,\"combinations\":{\"sets\":[\"ss05\",\"ss02\",\"ss03\",\"ss04\"],\"beside\":{$beside},\"rules\":[307,307,257,257,16,16,2,2,32,32]},\"passed_over\":0}\n"
+}
+
+/// Lines of fields split by `|`, joined by tabs and sorted as a windows output's rows are.
+priv fn sorted_rows(move lines: Vec<str>) -> str {
+    let rows: Vec<str> = []
+    for line in lines { rows.push("${line.replace("|", "\t")}\n") }
+    rows.sort()
+    std.text.join(rows, "")
+}
+
+/// Writes a small build of the letters of [`small_head_line`] into a folder: its settlement table and its windows output for every combination. The build after the change gives ·Tea after ·Day·Utter and before ·May another cell where the head line says so, adds a window for each such name of ·Tea and one for ·May, and drops the window of each of those names after ·Day·Utter and a space. Its windows output holds the change in a segment of its own.
+priv fn write_small_build(at: str, changed: bool) needs { std.sys.Fs, Posix } fails { SweepError, std.os.Errno, std.sys.IoError } {
+    make_directories(at)?
+    let settled: Vec<str> = ["qsDay_qsUtter|-|-|-|-|-|qsDay_qsUtter.full|-|glyph_data/runes/qsDay.yaml:ligatures[0]", "qsMay|-|-|-|-|-|qsMay.a|-|glyph_data/runes/qsMay.yaml:entries[0]"]
+    let base: Vec<str> = ["qsMay|qsTea.full|#EDGE|#NA|#NA|#NA|qsMay.a", "qsMay|qsTea.half|#EDGE|#NA|#NA|#NA|qsMay.a"]
+    // The segment's lines, each by its row's key, which orders them.
+    let segment: Vec<(str, str)> = []
+    if changed { segment.push(("qsMay\t#EDGE\tqsMay\t#NA\t#NA\t#NA", "+\tqsMay\t#EDGE\tqsMay\t#NA\t#NA\t#NA\tqsMay.a\n")) }
+    for (name, class) in SMALL_TEAS {
+        let half = changed && name != "qsTea@ss03"
+        settled.push(if half { "$name|qsDay_qsUtter.full|qsMay|-|-|-|qsTea.half|joint|glyph_data/runes/qsTea.yaml:entries[0]" } else { "$name|qsDay_qsUtter.full|qsMay|-|-|-|qsTea.full|-|glyph_data/runes/qsTea.yaml:entries[0]" })
+        settled.push("$name|-|-|-|-|-|qsTea.sole|-|glyph_data/runes/qsTea.yaml:entries[1]")
+        for line in ["qsDay_qsUtter|#EDGE|$name|#NA|#NA|#NA|qsDay_qsUtter.full", "qsDay_qsUtter|space|$name|#NA|#NA|#NA|qsDay_qsUtter.full", "qsMay|#EDGE|$name|#NA|#NA|#NA|qsMay.a", "$name|#EDGE|#EDGE|#NA|#NA|#NA|qsTea.sole", "$name|qsDay_qsUtter.full|qsMay|#NA|#NA|#NA|qsTea.full", "$name|qsDay_qsUtter.full|qsMay|$name|$class|#NA|qsTea.full", "$name|qsDay_qsUtter.full|qsMay|$name|#NA|#NA|qsTea.full", "$name|qsMay.a|qsMay|#EDGE|#NA|#NA|qsTea.sole"] { base.push(line.clone()) }
+        if !half { continue }
+        segment.push(("qsDay_qsUtter\tspace\t$name\t#NA\t#NA\t#NA", "-\tqsDay_qsUtter\tspace\t$name\t#NA\t#NA\t#NA\n"))
+        for key in ["$name\tqsDay_qsUtter.full\tqsMay\t$name\t$class\t#NA", "$name\tqsDay_qsUtter.full\tqsMay\t$name\tqsDay_qsUtter\t$name"] { segment.push((key.clone(), "+\t$key\tqsTea.half\n")) }
+    }
+    std.sys.write_text("$at/settlement-${ams_kernel.EVERY_SET}.tsv", "# settlement table, config ${ams_kernel.EVERY_SET}\ninput\tbacktrack\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome\tjoint\tprovenance\n${std.text.join(settled, "\n").replace("|", "\t")}\n")?
+    segment.sort_by() { a, b => a.0.cmp(b.0) }
+    let lines = ""
+    for (_, line) in segment { lines.push(line) }
+    write_config_windows(at, ams_kernel.EVERY_SET, small_head_line(changed), sorted_rows(move base), lines)?
+}
+
+test "two builds diff to their cell changes under every configuration, and a segment that is gone is named" {
     provide { std.sys.Host, std.tasks.PoolTasks, Posix } {
         let scratch = std.r#test.TempDir.with_prefix("ams-sweep-window-builds")?
         defer scratch.close()?
         let at = scratch.path().clone()
-        let doc = ams_kernel.parse_json(std.text.from_utf8(gunzip(std.sys.Fs.read(sweep_package_file("fixtures/kept/snapshots.json.gz"))?)?)?)?
-        lay_files(doc, field_of(doc, doc.root, "files"), at)?
+        write_small_build("$at/before", false)?
+        write_small_build("$at/after", true)?
         let table = ams_kernel.EVERY_SET
         let before = markers_of_table(std.text.from_utf8(std.sys.Fs.read("$at/before/settlement-$table.tsv")?)?)?
         let after = markers_of_table(std.text.from_utf8(std.sys.Fs.read("$at/after/settlement-$table.tsv")?)?)?

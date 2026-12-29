@@ -1,1 +1,1 @@
-Workspace { members: ["spec-blood", "kernel-blood", "sweep-blood", "build-blood"] }
+Workspace { members: ["spec-blood", "kernel-blood", "sweep-blood", "build-blood", "spec-main-blood", "kernel-main-blood", "sweep-main-blood"] }

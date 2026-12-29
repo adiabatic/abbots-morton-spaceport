@@ -1,0 +1,10 @@
+[{"lookup":"qs_form","statements":[{"sub":["qsTea","qsOy"],"by":"qsTea_qsOy"}]},
+{"lookup":"qs_half","statements":[{"sub":["qsTea"],"by":"qsTea.half"}]},
+{"lookup":"qs_settle","statements":[{"chain":"sub","before":[],"at":[["qsTea","qs_half"]],"after":[["qsPea","qsOy"]]},{"chain":"sub","before":[["qsPea","qsOy"]],"at":[["qsTea","qs_half"]],"after":["uni200C"]}]},
+{"lookup":"qs_namer_dot","statements":[{"chain":"sub","before":[],"at":[["periodcentered"]],"after":[["qsPea","qsTea"]],"by":"periodcentered.lowered"}]},
+{"feature":"calt","statements":[{"use":"qs_form"},{"use":"qs_settle"},{"use":"qs_namer_dot"}]},
+{"feature":"ss01","statements":[{"sub":["qsPea"],"by":"qsPea.wide"}]},
+{"feature":"curs","statements":[{"lookup":"qs_curs_0","statements":[{"cursive":"qsPea","entry":null,"exit":[150,0]},{"cursive":"qsTea","entry":[0,0],"exit":null},{"cursive":"qsTea.half","entry":[0,0],"exit":[100,0]}]}]},
+{"lookup":"qs_kern_value_m50","statements":[{"pos":["qsPea"],"value":[0,0,-50,0]}]},
+{"lookup":"qs_kern","statements":[{"chain":"pos","before":[],"at":[["qsPea","qs_kern_value_m50"]],"after":["qsOy"]},{"chain":"pos","before":[],"at":[["qsPea","qs_kern_value_m50"]],"after":["uni200C","qsOy"]}]},
+{"feature":"kern","statements":[{"use":"qs_kern"}]}]

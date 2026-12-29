@@ -1,4 +1,4 @@
-"""Tests for the Python side of the review corpus build (`engine/review/review_corpus.py`) at its boundary with the sweep binary (`ams-sweep review-corpus`), whose own tests cover what the build writes. Here: the request the caller writes, held through the inputs `engine/fixtures/make_review_corpus.py` writes to the golden corpus beside them; the manifest's paths for a checkout named in another case than the disk's; when the spec goes on the request; what reaches the cycle's log and counts file; how each failure ends the build; the caller's strict reading of the answer; and the candidate scan's width, which the corpus build and the accept's sweep share (`review_corpus.scan_threads`). The units an edit makes, built through the binary, are `engine/test_review_diff_units.py`'s.
+"""Tests for the Python side of the review corpus build (`engine/review/review_corpus.py`) at its boundary with the sweep binary (`ams-sweep review-corpus`), whose own tests cover what the build writes. Here: the request the caller writes, held through the inputs `engine/fixtures/make_review_corpus.py` writes to the golden corpus checked in beside that module (`review-corpus/golden/`); the manifest's paths for a checkout named in another case than the disk's; when the spec goes on the request; what reaches the cycle's log and counts file; how each failure ends the build; the caller's strict reading of the answer; and the candidate scan's width, which the corpus build and the accept's sweep share (`review_corpus.scan_threads`). The units an edit makes, built through the binary, are `engine/test_review_diff_units.py`'s.
 
 The mini builds are made once a run (`build_once`): the accepted mini build, the edit that removes ·Tea's x-height entry extension, and a snapshot of the accepted build. Each case copies what it edits.
 """
@@ -49,9 +49,10 @@ def _copy(source: Path, target: Path) -> Path:
 
 
 def golden_inputs(root: Path) -> Path:
-    """The golden inputs copied under `root`, each modification time set to the start of 2026, so the manifest's `generated_at` is the golden's."""
-    for part in ("snapshot", "new", "static"):
-        shutil.copytree(GOLDEN / part, root / part)
+    """The golden inputs written under `root` (`make_review_corpus.write_inputs`), each modification time set to the start of 2026, so the manifest's `generated_at` is the golden's."""
+    from engine.fixtures import make_review_corpus
+
+    make_review_corpus.write_inputs(root)
     when = 1_767_225_600
     for part in ("snapshot", "new"):
         for path in (root / part).rglob("*"):
@@ -76,7 +77,8 @@ def golden_corpus(root: Path) -> Path:
 
 def test_the_build_writes_the_golden_corpus(tmp_path):
     """The manifest and the shards of `golden_corpus` are the golden corpus's, byte for byte, so the request the caller writes (its paths, resolved and as given, its alphabet, its head and its commit, both of which a directory outside git leaves unknown and null) and the corpus the binary makes of it are the ones the golden was written from. The binary refuses to write a corpus that breaks the contract (`engine/sweep-blood/review_check.blood`), so a golden corpus written again is held to the contract as well as to the diff that rewrite shows."""
-    out = golden_corpus(golden_inputs(tmp_path.resolve()))
+    root = golden_inputs(tmp_path.resolve())
+    out = golden_corpus(root)
     golden = GOLDEN / "golden"
     assert (out / "manifest.json").read_text(encoding="utf-8") == (golden / "manifest.json").read_text(
         encoding="utf-8"
@@ -85,6 +87,17 @@ def test_the_build_writes_the_golden_corpus(tmp_path):
     assert shards == sorted(path.name for path in (golden / "units").iterdir())
     for name in shards:
         assert (out / "units" / name).read_bytes() == (golden / "units" / name).read_bytes(), name
+    # The build copies the inputs' two app files and leaves out their dot file.
+    static = {"app.js", "style.css", ".hidden"}
+    assert {
+        path.relative_to(root / "static").as_posix()
+        for path in (root / "static").rglob("*")
+        if path.name in static
+    } == {"app.js", "sub/style.css", ".hidden"}
+    assert {path.relative_to(out).as_posix() for path in out.rglob("*") if path.name in static} == {
+        "app.js",
+        "sub/style.css",
+    }
 
 
 def test_the_badges_gloss_every_stylistic_set_readme_lists(tmp_path):
@@ -374,13 +387,15 @@ def test_a_caller_that_dies_stops_the_binary_before_the_manifest(tmp_path, stop)
 
 
 def test_a_binary_that_does_not_build_ends_the_command_line_with_its_failure(monkeypatch, tmp_path):
+    new = golden_inputs(tmp_path / "inputs") / "new"
+
     def failing():
         raise sweep_binary.SweepBuildError("blood build failed")
 
     monkeypatch.setattr(review_corpus.sweep_binary, "ensure_built", failing)
     monkeypatch.setattr(build.snapshot, "read_current", lambda: build.snapshot.Current(None, None))
     with pytest.raises(SystemExit, match="review.build: the sweep binary failed: blood build failed"):
-        build.main(["--out", str(tmp_path / "out"), "--new", str(GOLDEN / "new")])
+        build.main(["--out", str(tmp_path / "out"), "--new", str(new)])
 
 
 _PEAKS = ReapedPeaks(None, None)

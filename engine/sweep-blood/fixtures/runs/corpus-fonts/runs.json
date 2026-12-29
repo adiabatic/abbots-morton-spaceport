@@ -1,0 +1,198 @@
+[
+ {
+  "name": "with a snapshot",
+  "files": {
+   "r.json": "{\"format\": \"ams-review-corpus-request/1\", \"out\": \"@AT@/out\", \"snapshot\": \"@AT@/snapshot\", \"new\": \"@AT@/new\", \"after_font\": \"@AT@/new/Senior-Regular.otf\", \"spec\": null, \"repo_root\": \"@AT@\", \"static_dir\": \"@AT@/static\", \"sweep_record\": null, \"accept_method\": \"window-diff/2\", \"context\": 2, \"batch_size\": 300, \"alphabet\": [32, 183, 8204, 58960, 58961, 58962, 58963, 58964, 58965, 58966, 58967, 58968, 58969, 58970, 58971, 58972, 58973, 58974, 58975, 58976, 58977, 58978, 58979, 58980, 58981, 58982, 58983, 58984, 58985, 58986, 58987, 58988, 58992, 58993, 58994, 58995, 58996, 58997, 58998, 58999, 59000, 59001, 59002, 59003, 59004, 59005, 59006], \"repo_head\": \"unknown\", \"commit\": null, \"inputs_fingerprint\": {\"font_inputs\": \"font-inputs\", \"review_code\": \"review-code\", \"static\": \"static\"}, \"resolved\": {\"snapshot\": \"@AT@/snapshot\", \"new\": \"@AT@/new\", \"before_font\": \"@AT@/snapshot/Senior-Regular.otf\", \"after_font\": \"@AT@/new/Senior-Regular.otf\"}}"
+  },
+  "arguments": [
+   "review-corpus",
+   "@AT@/r.json",
+   "--threads=2"
+  ],
+  "masks": [
+   "scan_ms"
+  ],
+  "expect": {
+   "status": 0,
+   "answer": {
+    "format": "ams-review-corpus-answer/1",
+    "state": "built",
+    "units": 7,
+    "rows": 7,
+    "batches": 1,
+    "snapshot": "@DIGEST:sweep-commands:review-corpus/snapshot/snapshot.json@",
+    "pruned": [],
+    "unshown": [],
+    "threads": 2
+   },
+   "wrote": [
+    "out/manifest.json",
+    "out/index.html",
+    "out/app.js",
+    "out/sub/style.css",
+    "out/units/glyphs.json",
+    "out/units/kerning.json",
+    "out/fonts/after.otf",
+    "out/fonts/before.otf",
+    "counts.tsv"
+   ],
+   "same": {
+    "out/fonts/after.otf": "new/Senior-Regular.otf",
+    "out/fonts/before.otf": "snapshot/Senior-Regular.otf",
+    "out/app.js": "static/app.js",
+    "out/sub/style.css": "static/sub/style.css"
+   },
+   "files": {
+    "out/units/glyphs.json": {
+     "0/row_key": "glyph qsB: anchors",
+     "0/kinds": [
+      "anchors"
+     ],
+     "0/ink_identical": true,
+     "1/row_key": "glyph qsC: outline",
+     "1/kinds": [
+      "outline"
+     ],
+     "1/ink_identical": false,
+     "2/row_key": "glyph qsA: anchors",
+     "2/kinds": [
+      "anchors"
+     ],
+     "2/ink_identical": true
+    },
+    "out/units/kerning.json": {
+     "0/row_key": "kern qsPea + qsTea: -1 -> -2",
+     "0/configs": [
+      "default",
+      "ss03"
+     ],
+     "1/row_key": "kern qsDay + qsKey: none -> +1",
+     "1/configs": [
+      "ss04"
+     ],
+     "2/row_key": "kern qsTea + qsPea: +2 -> none",
+     "3/row_key": "kern exclam + exclam: none -> +1"
+    },
+    "out/manifest.json": {
+     "format": "ams-review-manifest/3",
+     "mode": "table-diff",
+     "baseline/digest": "@DIGEST:sweep-commands:review-corpus/snapshot/snapshot.json@",
+     "baseline/present": true,
+     "baseline/taken_at": "2026-12-01T00:00:00Z",
+     "fonts/before/sha256": "@SHA256:sweep-commands:review-corpus/snapshot/Senior-Regular.otf@",
+     "fonts/after/sha256": "@SHA256:sweep-commands:review-corpus/new/Senior-Regular.otf@",
+     "totals/units": 7,
+     "source": {
+      "snapshot": "snapshot",
+      "new": "new"
+     },
+     "fonts/before/source": "snapshot/Senior-Regular.otf",
+     "fonts/after/source": "new/Senior-Regular.otf"
+    }
+   },
+   "contents": {
+    "counts.tsv": "changed\t@LENGTH:snapshot/Senior-Regular.otf@\nchanged\t@LENGTH:new/Senior-Regular.otf@\nchanged\t@LENGTH:static/app.js@\nchanged\t@LENGTH:static/sub/style.css@\nchanged\t@LENGTH:out/index.html@\n"
+   },
+   "texts": {
+    "out/index.html": [
+     "<title>AMS review corpus (placeholder)</title>"
+    ]
+   }
+  }
+ },
+ {
+  "name": "the same again",
+  "goes_on": true,
+  "files": {
+   "r.json": "{\"format\": \"ams-review-corpus-request/1\", \"out\": \"@AT@/out\", \"snapshot\": \"@AT@/snapshot\", \"new\": \"@AT@/new\", \"after_font\": \"@AT@/new/Senior-Regular.otf\", \"spec\": null, \"repo_root\": \"@AT@\", \"static_dir\": \"@AT@/static\", \"sweep_record\": null, \"accept_method\": \"window-diff/2\", \"context\": 2, \"batch_size\": 300, \"alphabet\": [32, 183, 8204, 58960, 58961, 58962, 58963, 58964, 58965, 58966, 58967, 58968, 58969, 58970, 58971, 58972, 58973, 58974, 58975, 58976, 58977, 58978, 58979, 58980, 58981, 58982, 58983, 58984, 58985, 58986, 58987, 58988, 58992, 58993, 58994, 58995, 58996, 58997, 58998, 58999, 59000, 59001, 59002, 59003, 59004, 59005, 59006], \"repo_head\": \"unknown\", \"commit\": null, \"inputs_fingerprint\": {\"font_inputs\": \"font-inputs\", \"review_code\": \"review-code\", \"static\": \"static\"}, \"resolved\": {\"snapshot\": \"@AT@/snapshot\", \"new\": \"@AT@/new\", \"before_font\": \"@AT@/snapshot/Senior-Regular.otf\", \"after_font\": \"@AT@/new/Senior-Regular.otf\"}}"
+  },
+  "arguments": [
+   "review-corpus",
+   "@AT@/r.json"
+  ],
+  "masks": [
+   "scan_ms"
+  ],
+  "expect": {
+   "status": 0,
+   "answer": {
+    "format": "ams-review-corpus-answer/1",
+    "state": "built",
+    "units": 7,
+    "rows": 7,
+    "batches": 1,
+    "snapshot": "@DIGEST:sweep-commands:review-corpus/snapshot/snapshot.json@",
+    "pruned": [],
+    "unshown": []
+   },
+   "wrote": [
+    "counts.tsv"
+   ],
+   "contents": {
+    "counts.tsv": "changed\t@LENGTH:snapshot/Senior-Regular.otf@\nchanged\t@LENGTH:new/Senior-Regular.otf@\nchanged\t@LENGTH:static/app.js@\nchanged\t@LENGTH:static/sub/style.css@\nchanged\t@LENGTH:out/index.html@\nkept\t@LENGTH:snapshot/Senior-Regular.otf@\nkept\t@LENGTH:new/Senior-Regular.otf@\nkept\t@LENGTH:static/app.js@\nkept\t@LENGTH:static/sub/style.css@\nkept\t@LENGTH:out/index.html@\n"
+   }
+  }
+ },
+ {
+  "name": "with no snapshot, over the corpus before",
+  "goes_on": true,
+  "files": {
+   "r.json": "{\"format\": \"ams-review-corpus-request/1\", \"out\": \"@AT@/out\", \"snapshot\": null, \"new\": \"@AT@/new\", \"after_font\": \"@AT@/new/Senior-Regular.otf\", \"spec\": null, \"repo_root\": \"@AT@\", \"static_dir\": \"@AT@/static\", \"sweep_record\": null, \"accept_method\": \"window-diff/2\", \"context\": 2, \"batch_size\": 300, \"alphabet\": [32, 183, 8204, 58960, 58961, 58962, 58963, 58964, 58965, 58966, 58967, 58968, 58969, 58970, 58971, 58972, 58973, 58974, 58975, 58976, 58977, 58978, 58979, 58980, 58981, 58982, 58983, 58984, 58985, 58986, 58987, 58988, 58992, 58993, 58994, 58995, 58996, 58997, 58998, 58999, 59000, 59001, 59002, 59003, 59004, 59005, 59006], \"repo_head\": \"unknown\", \"commit\": null, \"inputs_fingerprint\": {\"font_inputs\": \"font-inputs\", \"review_code\": \"review-code\", \"static\": \"static\"}, \"resolved\": {\"snapshot\": null, \"new\": \"@AT@/new\", \"before_font\": \"@AT@/new/Senior-Regular.otf\", \"after_font\": \"@AT@/new/Senior-Regular.otf\"}}"
+  },
+  "arguments": [
+   "review-corpus",
+   "@AT@/r.json"
+  ],
+  "masks": [
+   "scan_ms"
+  ],
+  "expect": {
+   "status": 0,
+   "answer": {
+    "state": "built",
+    "units": 0,
+    "rows": 0,
+    "batches": 0,
+    "snapshot": null,
+    "pruned": [
+     "glyphs.json",
+     "kerning.json"
+    ]
+   },
+   "wrote": [
+    "counts.tsv",
+    "out/manifest.json",
+    "out/fonts/before.otf"
+   ],
+   "gone": [
+    "out/units/glyphs.json",
+    "out/units/kerning.json"
+   ],
+   "same": {
+    "out/fonts/before.otf": "new/Senior-Regular.otf"
+   },
+   "files": {
+    "out/manifest.json": {
+     "source": {
+      "snapshot": null,
+      "new": "new"
+     },
+     "baseline": {
+      "commit": null,
+      "taken_at": null,
+      "digest": null,
+      "present": false
+     },
+     "inputs_fingerprint/snapshot": null,
+     "totals/units": 0,
+     "fonts/before/sha256": "@SHA256:sweep-commands:review-corpus/new/Senior-Regular.otf@",
+     "fonts/before/source": "new/Senior-Regular.otf",
+     "human_unit_ids": []
+    }
+   },
+   "contents": {
+    "counts.tsv": "changed\t@LENGTH:snapshot/Senior-Regular.otf@\nchanged\t@LENGTH:new/Senior-Regular.otf@\nchanged\t@LENGTH:static/app.js@\nchanged\t@LENGTH:static/sub/style.css@\nchanged\t@LENGTH:out/index.html@\nkept\t@LENGTH:snapshot/Senior-Regular.otf@\nkept\t@LENGTH:new/Senior-Regular.otf@\nkept\t@LENGTH:static/app.js@\nkept\t@LENGTH:static/sub/style.css@\nkept\t@LENGTH:out/index.html@\nchanged\t@LENGTH:new/Senior-Regular.otf@\nkept\t@LENGTH:new/Senior-Regular.otf@\nkept\t@LENGTH:static/app.js@\nkept\t@LENGTH:static/sub/style.css@\nkept\t@LENGTH:out/index.html@\n"
+   }
+  }
+ }
+]

@@ -1,0 +1,22 @@
+// Where the tests of this package find its files, and how they run the whole program with what it prints captured.
+namespace ams_sweep
+
+/// Where a file of this package is, by its path from the package's folder. A test runs in the folder of whichever package of the workspace asked for it, or in the workspace's own.
+priv fn sweep_package_file(path: str) -> str needs { std.sys.Fs } {
+    for place in [path.clone(), "../sweep-blood/$path", "sweep-blood/$path"] { if (std.sys.Fs.exists(place) catch { std.sys.IoError { .. } => false }) { return place.clone() } }
+    path.clone()
+}
+
+/// The texts of a JSON list.
+priv fn json_texts(doc: ams_kernel.Json, list: u32) -> Vec<str> {
+    let out: Vec<str> = []
+    for place in 0..doc.len(list) { out.push(doc.text(doc.item(list, place)).to_owned()) }
+    out
+}
+
+/// Runs the program with some standard input. Answers its status, its answer and its messages.
+priv fn captured_run(arguments: [str], input: [u8]) -> (u8, Vec<u8>, Vec<u8>) needs { std.sys.Host, std.sys.Stdio.CaptureControl, std.tasks.Tasks, Harfbuzz, Posix } {
+    std.sys.Stdio.Capture.feed(input)
+    let status = run(arguments)
+    (status, std.sys.Stdio.Capture.stdout_bytes(), std.sys.Stdio.Capture.stderr_bytes())
+}

@@ -1,0 +1,3 @@
+glyphs:
+  space.prop: {advance_width: 4}
+  a.prop: {bitmap: ['##', '# '], top_mark_y: 3}

@@ -7,6 +7,17 @@
 // A case's specs, its edits and its `ok` are written by hand. What the check says of a case it refuses is recorded as `said`, its own answer (`uv run python -m engine.tools.goldens check-sets`), and stays, since each line of a refusal names one fault in the terms a reader of the rune files uses, so the refusals state the check; a case that passes records nothing, since its pass line holds counts that move with any change to the specs. Each test holds what the check says to parts written here by hand, which state a pass line's counts where a case is about them. A new case goes into the entry whose name says what it shows, or into a new entry with a test of that name.
 namespace ams_build
 
+/// Whether a line holds every one of the parts, each after the one before it.
+priv fn holds_in_order(line: str, parts: [str]) -> bool {
+    let at: u64 = 0
+    for part in parts {
+        let found: Option<u64> = try line.find_from(part, at)
+        let .Some(place) = found else { return false }
+        at = place + part.len()
+    }
+    true
+}
+
 priv const SETS_FIXTURES: str = "fixtures/check-sets"
 
 /// A value put at a path of a JSON document, or the member there taken out. A place past a list's end adds to it.

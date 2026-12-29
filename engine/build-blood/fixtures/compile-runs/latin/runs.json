@@ -1,0 +1,614 @@
+[
+ {
+  "name": "letters, marks and kern rules",
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "features": {
+      "GSUB": [
+       "ccmp"
+      ],
+      "GPOS": [
+       "kern",
+       "mark"
+      ]
+     },
+     "kern_classes": {
+      "0": [
+       [
+        "f",
+        "f.alt"
+       ],
+       [
+        "j"
+       ],
+       -50
+      ],
+      "1": [
+       [
+        "A"
+       ],
+       [
+        "i.sc"
+       ],
+       100
+      ]
+     },
+     "shapes": [
+      {
+       "text": "f j",
+       "gives": [
+        "f dx=-50",
+        "j"
+       ]
+      },
+      {
+       "text": "f A",
+       "gives": [
+        "f dx=50",
+        "A"
+       ]
+      },
+      {
+       "text": "A A",
+       "gives": [
+        "A dx=50",
+        "A"
+       ]
+      },
+      {
+       "text": "j A",
+       "gives": [
+        "j",
+        "A"
+       ]
+      },
+      {
+       "text": "i A",
+       "gives": [
+        "i",
+        "A"
+       ]
+      },
+      {
+       "text": "A uni0301",
+       "gives": [
+        "A",
+        "uni0301 ox=-125 oy=-50"
+       ]
+      },
+      {
+       "text": "i uni0301",
+       "gives": [
+        "dotlessi",
+        "uni0301 ox=-75 oy=-150"
+       ]
+      },
+      {
+       "text": "j uni0301",
+       "gives": [
+        "dotlessj",
+        "uni0301 ox=-100 oy=-150"
+       ]
+      },
+      {
+       "text": "i uni0323",
+       "gives": [
+        "i",
+        "uni0323 ox=-75 oy=50"
+       ]
+      }
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "kern rules of stances, which reach the suffixed forms, and of a family less an exception",
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "replace": [
+   {
+    "file": "latin.yaml",
+    "old": "  before-A: {right: [A], except_left: [i], value: 1}\n",
+    "new": "  before-A: {right: [A], except_left: [i], value: 1}\n  stances: {left_stance: [f], right_stance: [j], value: -2}\n  to-stances: {left: [j], right_stance: [f], value: 3}\n  family-less: {left: [A], right_family: [i], except_right: [i.sc], value: -3}\n"
+   }
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "kern_classes": {
+      "3": [
+       [
+        "f",
+        "f.alt"
+       ],
+       [
+        "j"
+       ],
+       -100
+      ],
+      "4": [
+       [
+        "j"
+       ],
+       [
+        "f",
+        "f.alt"
+       ],
+       150
+      ],
+      "5": [
+       [
+        "A"
+       ],
+       [
+        "i"
+       ],
+       -150
+      ]
+     },
+     "shapes": [
+      {
+       "text": "f j",
+       "gives": [
+        "f dx=-150",
+        "j"
+       ]
+      },
+      {
+       "text": "j f",
+       "gives": [
+        "j dx=150",
+        "f"
+       ]
+      },
+      {
+       "text": "A i",
+       "gives": [
+        "A dx=-150",
+        "i"
+       ]
+      },
+      {
+       "text": "A dotlessi",
+       "gives": [
+        "A",
+        "dotlessi"
+       ]
+      }
+     ]
+    },
+    "B.otf": {
+     "kern_classes": {
+      "3": [
+       [
+        "f",
+        "f.alt"
+       ],
+       [
+        "j"
+       ],
+       -100
+      ],
+      "4": [
+       [
+        "j"
+       ],
+       [
+        "f",
+        "f.alt"
+       ],
+       150
+      ],
+      "5": [
+       [
+        "A"
+       ],
+       [
+        "i"
+       ],
+       -150
+      ]
+     }
+    }
+   }
+  }
+ },
+ {
+  "name": "a mark moved over one base by whole pixels up and half a pixel across",
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "replace": [
+   {
+    "file": "latin.yaml",
+    "old": "  uni0323.prop: {bitmap: [\"#\"], is_mark: true, advance_width: 0, y_offset: -2}\n",
+    "new": "  uni0323.prop: {bitmap: [\"#\"], is_mark: true, advance_width: 0, y_offset: -2, base_y_adjust: {i: 1}, mark_base_x_adjust: {i: -0.5}}\n"
+   }
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "shapes": [
+      {
+       "text": "i uni0323",
+       "gives": [
+        "i",
+        "uni0323 ox=-100 oy=100"
+       ]
+      }
+     ]
+    },
+    "B.otf": {
+     "shapes": [
+      {
+       "text": "i uni0323",
+       "gives": [
+        "i",
+        "uni0323 ox=-100 oy=100"
+       ]
+      }
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "a mark moved over one base by half a pixel up, in place of its whole pixels",
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "replace": [
+   {
+    "file": "latin.yaml",
+    "old": "  uni0323.prop: {bitmap: [\"#\"], is_mark: true, advance_width: 0, y_offset: -2}\n",
+    "new": "  uni0323.prop: {bitmap: [\"#\"], is_mark: true, advance_width: 0, y_offset: -2, base_y_adjust: {i: 2}, mark_base_y_adjust: {i: 0.5}}\n"
+   }
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "shapes": [
+      {
+       "text": "i uni0323",
+       "gives": [
+        "i",
+        "uni0323 ox=-75 oy=75"
+       ]
+      }
+     ]
+    },
+    "B.otf": {
+     "shapes": [
+      {
+       "text": "i uni0323",
+       "gives": [
+        "i",
+        "uni0323 ox=-75 oy=75"
+       ]
+      }
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "marks moved by fractions of a pixel of 107 units, each truncated toward zero",
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "replace": [
+   {
+    "file": "metadata.yaml",
+    "old": "  units_per_em: 550\n  pixel_size: 50\n",
+    "new": "  units_per_em: 2048\n  pixel_size: 107\n"
+   },
+   {
+    "file": "latin.yaml",
+    "old": "  uni0323.prop: {bitmap: [\"#\"], is_mark: true, advance_width: 0, y_offset: -2}\n",
+    "new": "  uni0323.prop: {bitmap: [\"#\"], is_mark: true, advance_width: 0, y_offset: -2, mark_base_y_adjust: {i: -0.5}}\n"
+   },
+   {
+    "file": "latin.yaml",
+    "old": "  uni0301.prop: {bitmap: [\" #\", \"# \"], is_mark: true, advance_width: 0, y_offset: 6, base_x_adjust: {A: -1}}\n",
+    "new": "  uni0301.prop: {bitmap: [\" #\", \"# \"], is_mark: true, advance_width: 0, y_offset: 6, base_x_adjust: {A: -1}, mark_base_y_adjust: {A: 0.25}}\n"
+   }
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "shapes": [
+      {
+       "text": "i uni0323",
+       "gives": [
+        "i",
+        "uni0323 ox=-161 oy=54"
+       ]
+      },
+      {
+       "text": "A uni0301",
+       "gives": [
+        "A",
+        "uni0301 ox=-268 oy=-81"
+       ]
+      }
+     ]
+    },
+    "B.otf": {
+     "shapes": [
+      {
+       "text": "i uni0323",
+       "gives": [
+        "i",
+        "uni0323 ox=-161 oy=54"
+       ]
+      },
+      {
+       "text": "A uni0301",
+       "gives": [
+        "A",
+        "uni0301 ox=-268 oy=-81"
+       ]
+      }
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "in one weight",
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "set": [
+   {
+    "file": "request.json",
+    "path": [
+     "outputs",
+     "bold"
+    ],
+    "value": null
+   }
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "R.otf"
+   ]
+  }
+ },
+ {
+  "name": "at a pixel of 107 units",
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "replace": [
+   {
+    "file": "metadata.yaml",
+    "old": "  units_per_em: 550\n  pixel_size: 50\n",
+    "new": "  units_per_em: 2048\n  pixel_size: 107\n"
+   }
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "advances": {
+      "A": 535,
+      "f": 428
+     },
+     "shapes": [
+      {
+       "text": "f j",
+       "gives": [
+        "f dx=-107",
+        "j"
+       ]
+      },
+      {
+       "text": "f A",
+       "gives": [
+        "f dx=107",
+        "A"
+       ]
+      }
+     ]
+    },
+    "B.otf": {
+     "advances": {
+      "A": 535,
+      "f": 428,
+      "i": 321
+     },
+     "bounds": {
+      "A": [
+       107,
+       0,
+       481,
+       428
+      ],
+      "f": [
+       107,
+       0,
+       374,
+       428
+      ],
+      "uni0301": [
+       -107,
+       642,
+       160,
+       856
+      ],
+      "uni0323": [
+       -53,
+       -214,
+       107,
+       -107
+      ]
+     },
+     "shapes": [
+      {
+       "text": "f j",
+       "gives": [
+        "f dx=-107",
+        "j"
+       ]
+      },
+      {
+       "text": "A uni0301",
+       "gives": [
+        "A",
+        "uni0301 ox=-268 oy=-107"
+       ]
+      },
+      {
+       "text": "i uni0301",
+       "gives": [
+        "dotlessi",
+        "uni0301 ox=-161 oy=-321"
+       ]
+      },
+      {
+       "text": "i uni0323",
+       "gives": [
+        "i",
+        "uni0323 ox=-161 oy=107"
+       ]
+      }
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "a kern rule of no right side",
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "replace": [
+   {
+    "file": "latin.yaml",
+    "old": "kerning:\n",
+    "new": "kerning:\n  one-sided: {left: [A], value: 1}\n"
+   }
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "the Latin kern rule one-sided names no right side: it holds none of `right_group`, `right_family`, `right_stance` and `right`"
+  }
+ },
+ {
+  "name": "a kern rule's group that no glyph ends in",
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "replace": [
+   {
+    "file": "latin.yaml",
+    "old": "kerning:\n",
+    "new": "kerning:\n  before-old-style: {left: [A], right_group: onum, value: 1}\n"
+   }
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "the Latin kern rule before-old-style names the `right_group` onum, and no glyph of the font has a name that ends in .onum"
+  }
+ },
+ {
+  "name": "a kern rule's glyph that the font lacks",
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "replace": [
+   {
+    "file": "latin.yaml",
+    "old": "kerning:\n",
+    "new": "kerning:\n  before-z: {left: [A], right: [z], value: 1}\n"
+   }
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "the Latin kern rule before-z names the glyph z in its `right`, and the font has no glyph of that name"
+  }
+ },
+ {
+  "name": "a kern rule's family that the font lacks",
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "replace": [
+   {
+    "file": "latin.yaml",
+    "old": "kerning:\n",
+    "new": "kerning:\n  of-q: {left_family: [q], right: [A], value: 1}\n"
+   }
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "the Latin kern rule of-q names q in its `left_family`, and the font has no glyph of that name, with a suffix or without"
+  }
+ },
+ {
+  "name": "a glyph's kern rule that does not exist",
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "replace": [
+   {
+    "file": "latin.yaml",
+    "old": "kerning: [before-A]",
+    "new": "kerning: [before-A, nope]"
+   }
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "the glyph j names nope in its `kerning`, and there is no Latin kern rule of that name"
+  }
+ }
+]

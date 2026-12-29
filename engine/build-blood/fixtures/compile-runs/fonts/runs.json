@@ -1,0 +1,950 @@
+[
+ {
+  "name": "runes alone",
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "set": [
+   {
+    "file": "request.json",
+    "path": [
+     "variation_sequences"
+    ],
+    "value": []
+   },
+   {
+    "file": "request.json",
+    "path": [
+     "glyph_files"
+    ],
+    "value": null
+   },
+   {
+    "file": "request.json",
+    "path": [
+     "layout"
+    ],
+    "value": null
+   }
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "reading": "runes"
+  }
+ },
+ {
+  "name": "no layout",
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "set": [
+   {
+    "file": "request.json",
+    "path": [
+     "layout"
+    ],
+    "value": null
+   }
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "reading": "full"
+  }
+ },
+ {
+  "name": "Senior",
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "reading": "senior"
+  }
+ },
+ {
+  "name": "Senior with other rune kerning",
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "set": [
+   {
+    "file": "request.json",
+    "path": [
+     "layout",
+     "compile",
+     "features"
+    ],
+    "value": "@AT@/senior-kern.json"
+   }
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "reading": "senior-kern"
+  }
+ },
+ {
+  "name": "Junior's Regular alone, with feature code of its own",
+  "arguments": [
+   "compile",
+   "@AT@/junior-request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "lookups_of": {
+      "ss10": [
+       "qsTea.half>qsTea"
+      ]
+     },
+     "shapes": [
+      {
+       "text": "acute qsPea",
+       "gives": [
+        "Aacute",
+        "qsPea"
+       ]
+      }
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "Junior with no feature code of its own",
+  "arguments": [
+   "compile",
+   "@AT@/junior-request.json"
+  ],
+  "set": [
+   {
+    "file": "junior-request.json",
+    "path": [
+     "layout",
+     "compile",
+     "features"
+    ],
+    "value": null
+   },
+   {
+    "file": "junior-request.json",
+    "path": [
+     "outputs",
+     "bold"
+    ],
+    "value": "@AT@/B.otf"
+   }
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "lookups_of": {
+      "ss10": []
+     },
+     "shapes": [
+      {
+       "text": "acute qsPea",
+       "gives": [
+        "acute",
+        "qsPea"
+       ]
+      }
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "the layout of a compiled font, copied",
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "set": [
+   {
+    "file": "request.json",
+    "path": [
+     "layout"
+    ],
+    "value": {
+     "copy": "@AT@/copied.otf"
+    }
+   },
+   {
+    "file": "request.json",
+    "path": [
+     "outputs",
+     "bold"
+    ],
+    "value": null
+   }
+  ],
+  "made": {
+   "copied.otf": "compile:Senior/R.otf"
+  },
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "features": {
+      "GSUB": [
+       "calt",
+       "ss01"
+      ],
+      "GPOS": [
+       "curs",
+       "kern",
+       "mark"
+      ]
+     },
+     "shapes": [
+      {
+       "text": "qsTea qsOy",
+       "gives": [
+        "qsTea_qsOy"
+       ]
+      },
+      {
+       "text": "qsPea",
+       "features": {
+        "ss01": true
+       },
+       "gives": [
+        "qsPea.wide"
+       ]
+      }
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "metadata past ASCII",
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "replace": [
+   {
+    "file": "metadata.yaml",
+    "old": "  designer: A Designer\n",
+    "new": "  designer: \"Ünïcodé — “q”\"\n"
+   },
+   {
+    "file": "metadata.yaml",
+    "old": "  vendor_url: https://example.org/\n",
+    "new": "  vendor_url: 𐑐𐑑\n"
+   }
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "names": {
+      "9": "Ünïcodé — “q”",
+      "11": "𐑐𐑑"
+     }
+    }
+   }
+  }
+ },
+ {
+  "name": "metadata with none of its optional fields",
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "replace": [
+   {
+    "file": "metadata.yaml",
+    "old": "  copyright: © The Fixture, with glyphs © 2022 Someone Else\n",
+    "new": ""
+   },
+   {
+    "file": "metadata.yaml",
+    "old": "  copyright_year: 2026\n",
+    "new": ""
+   },
+   {
+    "file": "metadata.yaml",
+    "old": "  license: A License\n",
+    "new": ""
+   },
+   {
+    "file": "metadata.yaml",
+    "old": "  license_url: https://example.org/license\n",
+    "new": ""
+   },
+   {
+    "file": "metadata.yaml",
+    "old": "  designer: A Designer\n",
+    "new": ""
+   },
+   {
+    "file": "metadata.yaml",
+    "old": "  manufacturer: A Manufacturer\n",
+    "new": ""
+   },
+   {
+    "file": "metadata.yaml",
+    "old": "  vendor_url: https://example.org/\n",
+    "new": ""
+   },
+   {
+    "file": "metadata.yaml",
+    "old": "  description: \"A fixture\\u2019s description.\"\n",
+    "new": ""
+   },
+   {
+    "file": "metadata.yaml",
+    "old": "  sample_text: \"\\uE650\\uE652 A\"\n",
+    "new": ""
+   }
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "names": {
+      "0": null,
+      "8": null,
+      "9": null,
+      "10": null,
+      "11": null,
+      "13": null,
+      "14": null,
+      "19": null
+     }
+    }
+   }
+  }
+ },
+ {
+  "name": "glyphs in Thai, the superscripts, the mathematical operators, Hiragana, both Arabic presentation forms and the mathematical alphanumerics set those blocks' range bits, and an emoji none",
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "replace": [
+   {
+    "file": "letters.yaml",
+    "old": "  space.prop:\n",
+    "new": "  uni0E01:\n    bitmap: ['#']\n  uni2092:\n    bitmap: ['#']\n  uni2200:\n    bitmap: ['#']\n  uni3042:\n    bitmap: ['#']\n  uniFC6F:\n    bitmap: ['#']\n  uniFDDD:\n    bitmap: ['#']\n  uniFE70:\n    bitmap: ['#']\n  u1D7C8:\n    bitmap: ['#']\n  u1F600:\n    bitmap: ['#']\n  space.prop:\n"
+   }
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "fields": {
+      "OS/2.ulUnicodeRange1": 2164260931,
+      "OS/2.ulUnicodeRange2": 2449604673,
+      "OS/2.ulUnicodeRange3": 33554440,
+      "OS/2.ulUnicodeRange4": 512
+     }
+    }
+   }
+  }
+ },
+ {
+  "name": "variation sequences past U+FFFF, and a selector of none",
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "set": [
+   {
+    "file": "request.json",
+    "path": [
+     "variation_sequences"
+    ],
+    "value": [
+     [
+      65025,
+      [
+       [
+        58962,
+        "qsTea.half"
+       ]
+      ]
+     ],
+     [
+      917760,
+      [
+       [
+        58960,
+        "qsPea.wide"
+       ],
+       [
+        58962,
+        "qsTea"
+       ]
+      ]
+     ],
+     [
+      65024,
+      []
+     ]
+    ]
+   }
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "sequences": [
+      [
+       "U+FE01",
+       "U+E652",
+       "qsTea.half"
+      ],
+      [
+       "U+E0100",
+       "U+E650",
+       "qsPea.wide"
+      ],
+      [
+       "U+E0100",
+       "U+E652",
+       "qsTea"
+      ]
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "a pixel of 107 units, the most a CFF number holds in one byte",
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "replace": [
+   {
+    "file": "metadata.yaml",
+    "old": "  units_per_em: 550\n  pixel_size: 50\n",
+    "new": "  units_per_em: 2048\n  pixel_size: 107\n"
+   }
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "fields": {
+      "head.unitsPerEm": 2048
+     },
+     "advances": {
+      "qsPea": 428,
+      "A": 535
+     },
+     "bounds": {
+      "qsPea": [
+       107,
+       0,
+       428,
+       642
+      ],
+      "qsOy": [
+       107,
+       -321,
+       428,
+       642
+      ]
+     }
+    },
+    "B.otf": {
+     "advances": {
+      "qsPea": 428,
+      "A": 535
+     },
+     "bounds": {
+      "qsPea": [
+       107,
+       0,
+       481,
+       642
+      ],
+      "qsOy": [
+       107,
+       -321,
+       481,
+       642
+      ],
+      "A": [
+       107,
+       0,
+       481,
+       535
+      ]
+     }
+    }
+   }
+  }
+ },
+ {
+  "name": "a pixel of 108 units, the least a CFF number holds in two bytes",
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "replace": [
+   {
+    "file": "metadata.yaml",
+    "old": "  units_per_em: 550\n  pixel_size: 50\n",
+    "new": "  units_per_em: 2048\n  pixel_size: 108\n"
+   }
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "fields": {
+      "head.unitsPerEm": 2048
+     },
+     "advances": {
+      "qsPea": 432,
+      "A": 540
+     },
+     "bounds": {
+      "qsPea": [
+       108,
+       0,
+       432,
+       648
+      ],
+      "qsOy": [
+       108,
+       -324,
+       432,
+       648
+      ]
+     }
+    },
+    "B.otf": {
+     "advances": {
+      "qsPea": 432,
+      "A": 540
+     },
+     "bounds": {
+      "qsPea": [
+       108,
+       0,
+       486,
+       648
+      ],
+      "qsOy": [
+       108,
+       -324,
+       486,
+       648
+      ],
+      "A": [
+       108,
+       0,
+       486,
+       540
+      ]
+     }
+    }
+   }
+  }
+ },
+ {
+  "name": "a pixel of 1131 units, the most a CFF number holds in two bytes",
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "replace": [
+   {
+    "file": "metadata.yaml",
+    "old": "  units_per_em: 550\n  pixel_size: 50\n",
+    "new": "  units_per_em: 16384\n  pixel_size: 1131\n"
+   }
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "fields": {
+      "head.unitsPerEm": 16384
+     },
+     "advances": {
+      "qsPea": 4524,
+      "A": 5655
+     },
+     "bounds": {
+      "qsPea": [
+       1131,
+       0,
+       4524,
+       6786
+      ],
+      "qsOy": [
+       1131,
+       -3393,
+       4524,
+       6786
+      ]
+     }
+    },
+    "B.otf": {
+     "advances": {
+      "qsPea": 4524,
+      "A": 5655
+     },
+     "bounds": {
+      "qsPea": [
+       1131,
+       0,
+       5089,
+       6786
+      ],
+      "qsOy": [
+       1131,
+       -3393,
+       5089,
+       6786
+      ],
+      "A": [
+       1131,
+       0,
+       5089,
+       5655
+      ]
+     }
+    }
+   }
+  }
+ },
+ {
+  "name": "a pixel of 1132 units, the least a CFF number holds in three bytes",
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "replace": [
+   {
+    "file": "metadata.yaml",
+    "old": "  units_per_em: 550\n  pixel_size: 50\n",
+    "new": "  units_per_em: 16384\n  pixel_size: 1132\n"
+   }
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "fields": {
+      "head.unitsPerEm": 16384
+     },
+     "advances": {
+      "qsPea": 4528,
+      "A": 5660
+     },
+     "bounds": {
+      "qsPea": [
+       1132,
+       0,
+       4528,
+       6792
+      ],
+      "qsOy": [
+       1132,
+       -3396,
+       4528,
+       6792
+      ]
+     }
+    }
+   }
+  }
+ },
+ {
+  "name": "a pixel of 1 units, in an em of 16",
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "replace": [
+   {
+    "file": "metadata.yaml",
+    "old": "  units_per_em: 550\n  pixel_size: 50\n",
+    "new": "  units_per_em: 16\n  pixel_size: 1\n"
+   }
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "fields": {
+      "head.unitsPerEm": 16
+     },
+     "advances": {
+      "qsPea": 4,
+      "A": 5
+     },
+     "bounds": {
+      "qsPea": [
+       1,
+       0,
+       4,
+       6
+      ],
+      "qsOy": [
+       1,
+       -3,
+       4,
+       6
+      ]
+     }
+    },
+    "B.otf": {
+     "advances": {
+      "qsPea": 4,
+      "A": 5
+     },
+     "bounds": {
+      "qsPea": [
+       1,
+       0,
+       4,
+       6
+      ],
+      "qsOy": [
+       1,
+       -3,
+       4,
+       6
+      ],
+      "A": [
+       1,
+       0,
+       4,
+       5
+      ]
+     }
+    }
+   }
+  }
+ },
+ {
+  "name": "a combining mark that advances",
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "replace": [
+   {
+    "file": "letters.yaml",
+    "old": "    advance_width: 0\n",
+    "new": ""
+   }
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "the combining mark 'uni0301' has an advance of"
+  }
+ },
+ {
+  "name": "a PostScript name past ASCII",
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "replace": [
+   {
+    "file": "metadata.yaml",
+    "old": "  font_name: Fixture\n",
+    "new": "  font_name: Fïxture\n"
+   }
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "Regular: the PostScript name \"FïxtureSansSenior-Regular\" is not 1 to 127 printable ASCII characters"
+  }
+ },
+ {
+  "name": "a glyph name past ASCII",
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "replace": [
+   {
+    "file": "letters.yaml",
+    "old": "  space.prop:\n",
+    "new": "  Ď.prop:\n    bitmap: ['#']\n  space.prop:\n"
+   }
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "Regular: the glyph name \"Ď\" holds a character outside printable ASCII"
+  }
+ },
+ {
+  "name": "a glyph of six rows set down by three pixels",
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "set": [
+   {
+    "file": "request.json",
+    "path": [
+     "glyphs",
+     0,
+     "y_offset"
+    ],
+    "value": -3
+   }
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "Glyph 'qsPea' has y_offset=-3 but bitmap has 6 rows, expected 9 or 12"
+  }
+ },
+ {
+  "name": "no glyph file holds the metadata",
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "set": [
+   {
+    "file": "request.json",
+    "path": [
+     "glyph_files"
+    ],
+    "value": [
+     "@AT@/kerning.yaml",
+     "@AT@/letters.yaml"
+    ]
+   }
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "no glyph file holds the font's metadata"
+  }
+ },
+ {
+  "name": "a composite whose bottom accent is no glyph",
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "replace": [
+   {
+    "file": "letters.yaml",
+    "old": "    top: acute\n",
+    "new": "    top: acute\n    bottom: grave\n"
+   }
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "Composite glyph 'Aacute' references bottom accent 'grave' which doesn't exist"
+  }
+ },
+ {
+  "name": "a composite as another composite's accent",
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "replace": [
+   {
+    "file": "letters.yaml",
+    "old": "  u10450:\n",
+    "new": "  uni00C3.prop:\n    base: A\n    top: Aacute\n  u10450:\n"
+   }
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "Composite glyph 'uni00C3' has the composite 'Aacute' as its top accent"
+  }
+ },
+ {
+  "name": "an ascender past its field",
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "replace": [
+   {
+    "file": "metadata.yaml",
+    "old": "  ascender: 550\n",
+    "new": "  ascender: 40000\n"
+   }
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "Regular: the ascender 40000 does not fit its table field"
+  }
+ }
+]

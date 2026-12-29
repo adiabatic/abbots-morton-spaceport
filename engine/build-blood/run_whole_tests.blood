@@ -1,4 +1,4 @@
-// Whole builds through `ams-build run`, each in a process of its own, over the fixture `mini-build` and the two stand-ins for the kernel (`fixtures/table-build/kernel.sh` and `fixtures/table-gates/kernel.sh`): what a build leaves that passes, goes red, is stopped, or dies.
+// Whole builds through `ams-build run`, each in a process of its own, over the fixture `mini-build` and the two stand-ins for the kernel (`fixtures/table-build/kernel.sh` and `fixtures/table-gates/kernel.sh`): what a build leaves that passes, goes red, is stopped, or dies. The stand-ins serve the spec that the kernel derives from the fixture's and the table that it builds over it, both made in the test's own process (`whole_derived`, `whole_windows`).
 //
 // Each test is the program of its own runs: the tests' binary runs one test for each process, so a test starts that binary again for itself, with the path of a request in its environment, and [`be_the_run`] at the test's beginning is then the command. A script beside a stand-in holds one stage until another has come to some point, so nothing here waits for a race to fall one way. Where a kernel must watch its lifeline, which a stand-in cannot, the stand-in becomes that binary too, and [`be_the_kernel`] is the kernel.
 namespace ams_build
@@ -18,10 +18,8 @@ priv const KERNEL_HERE_VARIABLE: str = "AMS_BUILD_TEST_HERE"
 priv const KERNEL_LIVES_NS: u64 = 20_000_000_000
 /// How long a kernel may outlive its run. It ends within milliseconds, but the machine may be busy.
 priv const KERNEL_OUTLIVES_NS: u64 = 10_000_000_000
-/// What `ams-kernel derive-spec` answers over the fixture's spec, which the table build holds to it.
-priv const WHOLE_DERIVED: str = "fixtures/whole-run/derived.json"
-/// The rows of the table the kernel builds over the fixture's spec, after their column names, which the set-table check holds to the spec: the payload of `ams-kernel build-tables <spec> <outdir> --inputs=kern-inventory-cli --windows=<path>` without its head line, gzipped.
-priv const WHOLE_ROWS: str = "fixtures/whole-run/windows-every-set.rows.gz"
+/// The stamp of the sources that the kernel writes into the table it builds over the fixture's spec, as the fixture's request names it.
+priv const WHOLE_STAMP: str = "kern-inventory-cli"
 /// How long a text the replay walks: as many symbols as the fixture has sets, so that every combination of them has texts.
 priv const WHOLE_LONGEST: u64 = 4
 priv const WHOLE_PASSED: str = "passed passed passed passed passed passed passed passed"
@@ -104,8 +102,20 @@ pub fn WholeBench.hook(bench: WholeBench, verb: str, script: str) needs { std.sy
 /// Shell that waits until the file `name` of the bench is there, or for a minute or more: a kernel that a failed test leaves behind must end too.
 pub fn WholeBench.after(bench: WholeBench, name: str) -> str { "i=0; until [ -e '${bench.root}/$name' ] || [ $$((i=i+1)) -gt 3000 ]; do sleep 0.02; done\n" }
 
-/// The fixture's head line.
-priv fn whole_head_line() -> str needs { std.sys.Fs } fails { std.sys.IoError, BuildError } { std.text.from_utf8_lossy(unpack_member(std.sys.Fs.read(package_file("$MINI_BUILD/windows-${ams_kernel.EVERY_SET}.head.json.gz"))?)?) }
+/// The windows file of the table that the kernel builds over the fixture's spec, built in this process into `directory`: its head line, then its rows after their column names, which the set-table check holds to the spec. It is what `ams-kernel build-tables <spec> <outdir> --inputs=kern-inventory-cli --windows=<path>` writes.
+priv fn whole_windows(directory: str) -> str needs { std.sys.Host, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed, BuildError } {
+    let spec = package_file("$MINI_BUILD/spec.json")
+    let status = ams_kernel.run(["build-tables", spec.clone(), directory.clone(), "--inputs=$WHOLE_STAMP", "--windows=$directory/windows.tsv"])
+    if status != 0 { fail build_failure("the kernel's table build over $spec exited $status") }
+    std.sys.Fs.read_text("$directory/windows.tsv")?
+}
+
+/// What `ams-kernel derive-spec` answers over the fixture's spec, derived in this process, which the table build holds to it.
+priv fn whole_derived() -> str needs { std.sys.Fs } fails { BuildError, ams_kernel.IngestError } {
+    let spec = ams_kernel.parse_spec(whole_text("$MINI_BUILD/spec.json"))?
+    let derived = ams_kernel.derive(ams_kernel.Index.build(move spec, [])) catch { ams_kernel.SettleError { message, .. } => fail build_failure(message) }
+    "${ams_kernel.emit_spec(derived.spec)}\n"
+}
 
 /// A group of runes as the kernel's replay answer gives it, with the place of each symbol that names one.
 priv fn whole_group(symbols: ReplaySymbols, runes: Vec<str>) -> str {
@@ -147,7 +157,7 @@ priv fn whole_settlement_row(doc: ams_kernel.Json, rule: u32) -> str {
 }
 
 /// A bench whose kernels all pass, in a folder that is there. Its request has no outgoing check.
-pub fn WholeBench.new(root: str) -> WholeBench needs { std.sys.Host, ams_sweep.Posix } fails { std.sys.IoError, BuildError, ams_kernel.JsonError, ams_kernel.IngestError, std.Malformed } {
+pub fn WholeBench.new(root: str) -> WholeBench needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix } fails { std.sys.IoError, BuildError, ams_kernel.JsonError, ams_kernel.IngestError, std.Malformed } {
     let stand = TableStand.new(root)?
     let bench = WholeBench { root: root.clone(), tables: stand.tables.clone(), request: "" }
     let served = bench.read("kernel.sh")
@@ -155,7 +165,7 @@ pub fn WholeBench.new(root: str) -> WholeBench needs { std.sys.Host, ams_sweep.P
     bench.write("tables.sh", served)?
     bench.write("gates.sh", whole_text("fixtures/table-gates/kernel.sh"))?
     // The spec the kernel derives from the fixture's for every combination of the sets.
-    bench.write("derived", whole_text(WHOLE_DERIVED))?
+    bench.write("derived", whole_derived()?)?
     // Each question goes to the stand-in that answers it, in the one process whose id the driver holds.
     bench.write("kernel.sh", "$shell\nhere=$${0%/*}\ncase $$1 in\nbuild-tables|derive-spec)\n    echo $$$$ >>\"$$here/pids\"\n    echo \"$$1\" >>\"$$here/started\"\n    . \"$$here/tables.sh\"\n    ;;\n*) . \"$$here/gates.sh\" ;;\nesac\n")?
     for entry in std.sys.Fs.list(package_file(MINI_BUILD))? { if entry.name != "site" && !entry.name.starts_with("windows-") { std.sys.Fs.write_atomic("$root/${entry.name}", std.sys.Fs.read("${package_file(MINI_BUILD)}/${entry.name}")?)? } }
@@ -165,15 +175,16 @@ pub fn WholeBench.new(root: str) -> WholeBench needs { std.sys.Host, ams_sweep.P
     bench.write("runes/qsTea_qsOy.yaml", "stances:\n  sole:\n    outgoing:\n      stance: sole\n")?
     bench.write("runes/qsDay_qsUtter.yaml", "stances:\n  full: {}\n  half:\n    outgoing:\n      exception: redrawn\n")?
     let table = ams_kernel.EVERY_SET
-    let line = whole_head_line()?
+    let windows = whole_windows("$root/built")?
+    let ends = windows.find("\n") ?? 0
+    let line = windows[..ends + 1]
     let doc = ams_kernel.parse_json(line[(line.find("\t") ?? 0) + 1..])?
     let rules = at_key(doc, doc.root, "rules")
     let rows = "# settlement table, config $table\ninput\tbacktrack\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome\tjoint\tprovenance\n"
     for at in 0..doc.len(rules) { rows.push(whole_settlement_row(doc, doc.item(rules, at))) }
     bench.write("$table.settlement", rows)?
     bench.write("$table.joins", whole_text("$MINI_BUILD/joins-$table.tsv"))?
-    let rows = std.text.from_utf8_lossy(unpack_member(std.sys.Fs.read(package_file(WHOLE_ROWS))?)?)
-    bench.write("$table.base", "${line.trim()}\n$rows")?
+    bench.write("$table.base", windows)?
     bench.write("$table.segment", "${line.trim()}\n")?
     let index = ams_kernel.Index.new(ams_kernel.parse_spec(bench.read("spec.json"))?)
     bench.write("answer.replay-strings", whole_replay_answer(index, WHOLE_LONGEST)?)?

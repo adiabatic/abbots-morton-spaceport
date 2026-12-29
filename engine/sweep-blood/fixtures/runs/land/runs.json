@@ -1,0 +1,654 @@
+[
+ {
+  "name": "carry",
+  "arguments": [
+   "land",
+   "--autosave",
+   "@AT@/carry/verdicts-autosave.json",
+   "--run-dir",
+   "@AT@/carry/run",
+   "--corpus",
+   "@AT@/carry/engine/out/review.next",
+   "--staged",
+   "@AT@/carry/engine/out/review.next",
+   "--live",
+   "@AT@/carry/engine/out/review",
+   "--now=2026-12-17T12:00:00Z"
+  ],
+  "masks": [
+   "locked_s"
+  ],
+  "expect": {
+   "status": 0,
+   "printed": [
+    "landed the corpus and carried the store onto B: 1 verdicts, 2 orphaned, 3 skips dropped"
+   ],
+   "wrote": [
+    "carry/verdicts-autosave.json.lock",
+    "carry/run/land-report.json",
+    "carry/engine/out/review/manifest.json",
+    "carry/engine/out/review/units-000.json",
+    "carry/verdicts-autosave.json",
+    "carry/var/verdict-orphans/A.json"
+   ],
+   "gone": [
+    "carry/engine/out/review.next/*"
+   ],
+   "same": {
+    "carry/engine/out/review/units-000.json": "carry/engine/out/review.next/units-000.json",
+    "carry/engine/out/review/manifest.json": "carry/engine/out/review.next/manifest.json"
+   },
+   "files": {
+    "carry/run/land-report.json": {
+     "landed": true,
+     "reason": "",
+     "old_stamp": "A",
+     "new_stamp": "B",
+     "carried": true,
+     "records": 1,
+     "orphaned": 2,
+     "skips_dropped": 3,
+     "discard": null
+    },
+    "carry/verdicts-autosave.json": {
+     "manifest_generated_at": "B",
+     "exported_at": "2026-12-17T12:00:00Z",
+     "verdicts/0/unit": "u-1",
+     "verdicts/0/note": "too \"close\"\nby a pixel · ·Tea",
+     "cleared": [
+      {
+       "unit": "u-3",
+       "at": "2026-09-03T00:00:00Z"
+      },
+      {
+       "unit": "u-4",
+       "at": "2026-09-02T00:00:00Z"
+      },
+      {
+       "unit": "u-6",
+       "at": "2026-12-17T12:00:00Z"
+      }
+     ]
+    },
+    "carry/var/verdict-orphans/A.json": {
+     "verdicts/0/unit": "u-2",
+     "verdicts/0/recorded_at": "2026-11-26T12:25:16Z",
+     "verdicts/1/unit": "u-8",
+     "verdicts/2/unit": "u-7",
+     "verdicts/2/note": "back\\slash\ttab",
+     "verdicts/2/reason": "orphan",
+     "verdicts/2/recorded_at": "2026-12-17T12:00:00Z",
+     "exported_at": "2026-12-17T12:00:00Z"
+    }
+   }
+  }
+ },
+ {
+  "name": "keep-discard",
+  "arguments": [
+   "land",
+   "--autosave",
+   "@AT@/keep-discard/verdicts-autosave.json",
+   "--run-dir",
+   "@AT@/keep-discard/run",
+   "--corpus",
+   "@AT@/keep-discard/engine/out/review.next",
+   "--staged",
+   "@AT@/keep-discard/engine/out/review.next",
+   "--live",
+   "@AT@/keep-discard/engine/out/review",
+   "--keep-discard",
+   "--now=2026-12-17T12:00:00Z"
+  ],
+  "masks": [
+   "locked_s"
+  ],
+  "expect": {
+   "status": 0,
+   "printed": [
+    "landed the corpus and carried the store onto B: 1 verdicts, 1 orphaned, 0 skips dropped"
+   ],
+   "wrote": [
+    "keep-discard/verdicts-autosave.json.lock",
+    "keep-discard/run/land-report.json",
+    "keep-discard/engine/out/review/manifest.json",
+    "keep-discard/engine/out/review/units-000.json",
+    "keep-discard/verdicts-autosave.json",
+    "keep-discard/var/verdict-orphans/A.json",
+    "keep-discard/engine/out/review.discard-1/*"
+   ],
+   "gone": [
+    "keep-discard/engine/out/review.next/*"
+   ],
+   "same": {
+    "keep-discard/engine/out/review/units-000.json": "keep-discard/engine/out/review.next/units-000.json",
+    "keep-discard/engine/out/review/manifest.json": "keep-discard/engine/out/review.next/manifest.json",
+    "keep-discard/engine/out/review.discard-1/units-000.json": "keep-discard/engine/out/review/units-000.json",
+    "keep-discard/engine/out/review.discard-1/manifest.json": "keep-discard/engine/out/review/manifest.json",
+    "keep-discard/engine/out/review.discard/units-000.json": "keep-discard/engine/out/review.discard/units-000.json"
+   },
+   "files": {
+    "keep-discard/run/land-report.json": {
+     "landed": true,
+     "records": 1,
+     "orphaned": 1,
+     "discard": "@AT@/keep-discard/engine/out/review.discard-1"
+    }
+   }
+  }
+ },
+ {
+  "name": "malformed",
+  "arguments": [
+   "land",
+   "--autosave",
+   "@AT@/malformed/verdicts-autosave.json",
+   "--run-dir",
+   "@AT@/malformed/run",
+   "--corpus",
+   "@AT@/malformed/engine/out/review.next",
+   "--staged",
+   "@AT@/malformed/engine/out/review.next",
+   "--live",
+   "@AT@/malformed/engine/out/review",
+   "--now=2026-12-17T12:00:00Z"
+  ],
+  "masks": [
+   "locked_s"
+  ],
+  "expect": {
+   "status": 1,
+   "printed": [
+    "land aborted: the store @AT@/malformed/verdicts-autosave.json holds a verdict record on u-2 that is not an object",
+    "; nothing moved"
+   ],
+   "wrote": [
+    "malformed/verdicts-autosave.json.lock",
+    "malformed/run/land-report.json"
+   ],
+   "files": {
+    "malformed/run/land-report.json": {
+     "landed": false,
+     "carried": false,
+     "old_stamp": null,
+     "new_stamp": null
+    }
+   }
+  }
+ },
+ {
+  "name": "no-store",
+  "arguments": [
+   "land",
+   "--autosave",
+   "@AT@/no-store/verdicts-autosave.json",
+   "--run-dir",
+   "@AT@/no-store/run",
+   "--corpus",
+   "@AT@/no-store/engine/out/review.next",
+   "--staged",
+   "@AT@/no-store/engine/out/review.next",
+   "--live",
+   "@AT@/no-store/engine/out/review",
+   "--now=2026-12-17T12:00:00Z"
+  ],
+  "masks": [
+   "locked_s"
+  ],
+  "expect": {
+   "status": 0,
+   "printed": [
+    "landed the corpus on B; the store's 0 verdicts stay as they are"
+   ],
+   "wrote": [
+    "no-store/verdicts-autosave.json.lock",
+    "no-store/run/land-report.json",
+    "no-store/engine/out/review/manifest.json",
+    "no-store/engine/out/review/units-000.json"
+   ],
+   "gone": [
+    "no-store/engine/out/review.next/*"
+   ],
+   "same": {
+    "no-store/engine/out/review/units-000.json": "no-store/engine/out/review.next/units-000.json",
+    "no-store/engine/out/review/manifest.json": "no-store/engine/out/review.next/manifest.json"
+   },
+   "files": {
+    "no-store/run/land-report.json": {
+     "landed": true,
+     "old_stamp": null,
+     "new_stamp": "B",
+     "carried": false,
+     "records": 0
+    }
+   }
+  }
+ },
+ {
+  "name": "no-swap",
+  "arguments": [
+   "land",
+   "--autosave",
+   "@AT@/no-swap/verdicts-autosave.json",
+   "--run-dir",
+   "@AT@/no-swap/run",
+   "--corpus",
+   "@AT@/no-swap/engine/out/review",
+   "--now=2026-12-17T12:00:00Z"
+  ],
+  "masks": [
+   "locked_s"
+  ],
+  "expect": {
+   "status": 0,
+   "printed": [
+    "landed nothing and carried the store onto B: 0 verdicts, 1 orphaned, 1 skips dropped"
+   ],
+   "wrote": [
+    "no-swap/verdicts-autosave.json.lock",
+    "no-swap/run/land-report.json",
+    "no-swap/verdicts-autosave.json",
+    "no-swap/var/verdict-orphans/A.json"
+   ],
+   "files": {
+    "no-swap/run/land-report.json": {
+     "landed": true,
+     "carried": true,
+     "records": 0,
+     "orphaned": 1,
+     "skips_dropped": 1
+    },
+    "no-swap/verdicts-autosave.json": {
+     "verdicts": [],
+     "cleared": [
+      {
+       "unit": "u-2",
+       "at": "2026-12-17T12:00:00Z"
+      }
+     ]
+    },
+    "no-swap/var/verdict-orphans/A.json": {
+     "verdicts/0/unit": "u-1",
+     "verdicts/0/reason": "orphan"
+    }
+   }
+  }
+ },
+ {
+  "name": "orphan-doc-untouched",
+  "arguments": [
+   "land",
+   "--autosave",
+   "@AT@/orphan-doc-untouched/verdicts-autosave.json",
+   "--run-dir",
+   "@AT@/orphan-doc-untouched/run",
+   "--corpus",
+   "@AT@/orphan-doc-untouched/engine/out/review.next",
+   "--staged",
+   "@AT@/orphan-doc-untouched/engine/out/review.next",
+   "--live",
+   "@AT@/orphan-doc-untouched/engine/out/review",
+   "--now=2026-12-17T12:00:00Z"
+  ],
+  "masks": [
+   "locked_s"
+  ],
+  "expect": {
+   "status": 0,
+   "printed": [
+    "landed the corpus and carried the store onto B: 2 verdicts, 0 orphaned, 0 skips dropped"
+   ],
+   "wrote": [
+    "orphan-doc-untouched/verdicts-autosave.json.lock",
+    "orphan-doc-untouched/run/land-report.json",
+    "orphan-doc-untouched/engine/out/review/manifest.json",
+    "orphan-doc-untouched/engine/out/review/units-000.json",
+    "orphan-doc-untouched/verdicts-autosave.json"
+   ],
+   "gone": [
+    "orphan-doc-untouched/engine/out/review.next/*"
+   ],
+   "same": {
+    "orphan-doc-untouched/engine/out/review/units-000.json": "orphan-doc-untouched/engine/out/review.next/units-000.json",
+    "orphan-doc-untouched/engine/out/review/manifest.json": "orphan-doc-untouched/engine/out/review.next/manifest.json",
+    "orphan-doc-untouched/var/verdict-orphans/A.json": "orphan-doc-untouched/var/verdict-orphans/A.json"
+   },
+   "files": {
+    "orphan-doc-untouched/verdicts-autosave.json": {
+     "manifest_generated_at": "B",
+     "verdicts/1/verdict": "reject"
+    }
+   }
+  }
+ },
+ {
+  "name": "same-stamp",
+  "arguments": [
+   "land",
+   "--autosave",
+   "@AT@/same-stamp/verdicts-autosave.json",
+   "--run-dir",
+   "@AT@/same-stamp/run",
+   "--corpus",
+   "@AT@/same-stamp/engine/out/review.next",
+   "--staged",
+   "@AT@/same-stamp/engine/out/review.next",
+   "--live",
+   "@AT@/same-stamp/engine/out/review",
+   "--now=2026-12-17T12:00:00Z"
+  ],
+  "masks": [
+   "locked_s"
+  ],
+  "expect": {
+   "status": 0,
+   "printed": [
+    "landed the corpus on A; the store's 2 verdicts stay as they are"
+   ],
+   "wrote": [
+    "same-stamp/verdicts-autosave.json.lock",
+    "same-stamp/run/land-report.json",
+    "same-stamp/engine/out/review/units-000.json"
+   ],
+   "gone": [
+    "same-stamp/engine/out/review.next/*"
+   ],
+   "same": {
+    "same-stamp/engine/out/review/units-000.json": "same-stamp/engine/out/review.next/units-000.json",
+    "same-stamp/engine/out/review/manifest.json": "same-stamp/engine/out/review.next/manifest.json"
+   },
+   "files": {
+    "same-stamp/run/land-report.json": {
+     "landed": true,
+     "old_stamp": "A",
+     "new_stamp": "A",
+     "carried": false,
+     "records": 2
+    }
+   }
+  }
+ },
+ {
+  "name": "units more than once",
+  "arguments": [
+   "land",
+   "--autosave",
+   "@AT@/units-more-than-once/verdicts-autosave.json",
+   "--run-dir",
+   "@AT@/units-more-than-once/run",
+   "--corpus",
+   "@AT@/units-more-than-once/engine/out/review.next",
+   "--staged",
+   "@AT@/units-more-than-once/engine/out/review.next",
+   "--live",
+   "@AT@/units-more-than-once/engine/out/review",
+   "--now=2026-12-17T12:00:00Z"
+  ],
+  "masks": [
+   "locked_s"
+  ],
+  "expect": {
+   "status": 0,
+   "printed": [
+    "landed the corpus and carried the store onto B: 2 verdicts, 4 orphaned, 0 skips dropped"
+   ],
+   "wrote": [
+    "units-more-than-once/verdicts-autosave.json.lock",
+    "units-more-than-once/run/land-report.json",
+    "units-more-than-once/engine/out/review/manifest.json",
+    "units-more-than-once/engine/out/review/units-000.json",
+    "units-more-than-once/verdicts-autosave.json",
+    "units-more-than-once/var/verdict-orphans/A.json"
+   ],
+   "gone": [
+    "units-more-than-once/engine/out/review.next/*"
+   ],
+   "same": {
+    "units-more-than-once/engine/out/review/units-000.json": "units-more-than-once/engine/out/review.next/units-000.json",
+    "units-more-than-once/engine/out/review/manifest.json": "units-more-than-once/engine/out/review.next/manifest.json"
+   },
+   "files": {
+    "units-more-than-once/verdicts-autosave.json": {
+     "verdicts": [
+      {
+       "unit": "u-1",
+       "verdict": "reject",
+       "note": "n0",
+       "at": "2"
+      },
+      {
+       "unit": "u-2",
+       "verdict": "neither",
+       "note": "n12",
+       "at": "2026-12-12T03:49:00Z"
+      }
+     ]
+    },
+    "units-more-than-once/var/verdict-orphans/A.json": {
+     "verdicts/0/note": "n10",
+     "verdicts/1/note": "n9",
+     "verdicts/2/note": "n1",
+     "verdicts/3/note": "n5"
+    }
+   }
+  }
+ },
+ {
+  "name": "units cleared",
+  "arguments": [
+   "land",
+   "--autosave",
+   "@AT@/units-cleared/verdicts-autosave.json",
+   "--run-dir",
+   "@AT@/units-cleared/run",
+   "--corpus",
+   "@AT@/units-cleared/engine/out/review.next",
+   "--staged",
+   "@AT@/units-cleared/engine/out/review.next",
+   "--live",
+   "@AT@/units-cleared/engine/out/review",
+   "--now=2026-12-17T12:00:00Z"
+  ],
+  "masks": [
+   "locked_s"
+  ],
+  "expect": {
+   "status": 0,
+   "printed": [
+    "landed the corpus and carried the store onto B: 2 verdicts, 4 orphaned, 0 skips dropped"
+   ],
+   "wrote": [
+    "units-cleared/verdicts-autosave.json.lock",
+    "units-cleared/run/land-report.json",
+    "units-cleared/engine/out/review/manifest.json",
+    "units-cleared/engine/out/review/units-000.json",
+    "units-cleared/verdicts-autosave.json",
+    "units-cleared/var/verdict-orphans/A.json"
+   ],
+   "gone": [
+    "units-cleared/engine/out/review.next/*"
+   ],
+   "same": {
+    "units-cleared/engine/out/review/units-000.json": "units-cleared/engine/out/review.next/units-000.json",
+    "units-cleared/engine/out/review/manifest.json": "units-cleared/engine/out/review.next/manifest.json"
+   },
+   "files": {
+    "units-cleared/verdicts-autosave.json": {
+     "": {
+      "format": "ams-review-verdicts/1",
+      "manifest_generated_at": "B",
+      "exported_at": "2026-12-17T12:00:00Z",
+      "verdicts": [
+       {
+        "unit": "u-1",
+        "verdict": "reject",
+        "note": "n0",
+        "at": "2"
+       },
+       {
+        "unit": "u-2",
+        "verdict": "neither",
+        "note": "n12",
+        "at": "2026-12-12T03:49:00Z"
+       }
+      ]
+     }
+    }
+   }
+  }
+ },
+ {
+  "name": "landed again",
+  "goes_on": true,
+  "arguments": [
+   "land",
+   "--autosave",
+   "@AT@/units-cleared/verdicts-autosave.json",
+   "--run-dir",
+   "@AT@/units-cleared/run",
+   "--corpus",
+   "@AT@/units-cleared/engine/out/review",
+   "--now=2026-12-17T12:00:00Z"
+  ],
+  "masks": [
+   "locked_s"
+  ],
+  "expect": {
+   "status": 0,
+   "printed": [
+    "landed nothing on B; the store's 2 verdicts stay as they are"
+   ],
+   "wrote": [
+    "units-cleared/run/land-report.json"
+   ],
+   "files": {
+    "units-cleared/run/land-report.json": {
+     "landed": true,
+     "old_stamp": "B",
+     "new_stamp": "B",
+     "carried": false,
+     "records": 2,
+     "orphaned": 0
+    }
+   }
+  }
+ },
+ {
+  "name": "no corpus",
+  "arguments": [
+   "land",
+   "--autosave",
+   "@AT@/no-corpus/verdicts-autosave.json",
+   "--run-dir",
+   "@AT@/no-corpus/run",
+   "--corpus",
+   "@AT@/no-corpus/gone",
+   "--now=2026-12-17T12:00:00Z"
+  ],
+  "masks": [
+   "locked_s"
+  ],
+  "expect": {
+   "status": 1,
+   "printed": [
+    "land aborted: @AT@/no-corpus/gone/manifest.json: No such file or directory",
+    "the land refuses a corpus whose manifest it cannot read for its stamp and human units; nothing moved"
+   ],
+   "wrote": [
+    "no-corpus/run/land-report.json"
+   ],
+   "texts": {
+    "no-corpus/run/land-report.json": [
+     "the land refuses a corpus whose manifest it cannot read"
+    ]
+   },
+   "files": {
+    "no-corpus/run/land-report.json": {
+     "landed": false
+    }
+   }
+  }
+ },
+ {
+  "name": "orphans that are there already",
+  "arguments": [
+   "land",
+   "--autosave",
+   "@AT@/orphans-that-are-there-already/verdicts-autosave.json",
+   "--run-dir",
+   "@AT@/orphans-that-are-there-already/run",
+   "--corpus",
+   "@AT@/orphans-that-are-there-already/engine/out/review.next",
+   "--staged",
+   "@AT@/orphans-that-are-there-already/engine/out/review.next",
+   "--live",
+   "@AT@/orphans-that-are-there-already/engine/out/review",
+   "--now=2026-12-17T12:00:00Z"
+  ],
+  "masks": [
+   "locked_s"
+  ],
+  "expect": {
+   "status": 0,
+   "printed": [
+    "landed the corpus and carried the store onto B: 0 verdicts, 1 orphaned, 0 skips dropped"
+   ],
+   "wrote": [
+    "orphans-that-are-there-already/verdicts-autosave.json.lock",
+    "orphans-that-are-there-already/run/land-report.json",
+    "orphans-that-are-there-already/engine/out/review/manifest.json",
+    "orphans-that-are-there-already/engine/out/review/units-000.json",
+    "orphans-that-are-there-already/verdicts-autosave.json",
+    "orphans-that-are-there-already/var/verdict-orphans/A.json"
+   ],
+   "gone": [
+    "orphans-that-are-there-already/engine/out/review.next/*"
+   ],
+   "same": {
+    "orphans-that-are-there-already/engine/out/review/units-000.json": "orphans-that-are-there-already/engine/out/review.next/units-000.json",
+    "orphans-that-are-there-already/engine/out/review/manifest.json": "orphans-that-are-there-already/engine/out/review.next/manifest.json"
+   },
+   "files": {
+    "orphans-that-are-there-already/var/verdict-orphans/A.json": {
+     "verdicts/0/verdict": "approve",
+     "verdicts/0/recorded_at": "2026-12-01T00:00:00Z",
+     "verdicts/1/verdict": "reject",
+     "verdicts/1/note": "é",
+     "verdicts/1/recorded_at": "2026-12-17T12:00:00Z"
+    }
+   }
+  }
+ },
+ {
+  "name": "no time",
+  "arguments": [
+   "land",
+   "--autosave",
+   "@AT@/no-time/verdicts-autosave.json",
+   "--run-dir",
+   "@AT@/no-time/run",
+   "--corpus",
+   "@AT@/no-time/engine/out/review.next",
+   "--staged",
+   "@AT@/no-time/engine/out/review.next",
+   "--live",
+   "@AT@/no-time/engine/out/review",
+   "--now="
+  ],
+  "expect": {
+   "status": 2,
+   "refused": "usage: ams-sweep land --autosave FILE --run-dir DIR --corpus DIR [--staged DIR --live DIR [--keep-discard]] [--now=STAMP]"
+  }
+ },
+ {
+  "name": "an option without its value",
+  "arguments": [
+   "land",
+   "--autosave"
+  ],
+  "expect": {
+   "status": 2,
+   "refused": "usage: ams-sweep land --autosave FILE --run-dir DIR --corpus DIR [--staged DIR --live DIR [--keep-discard]] [--now=STAMP]"
+  }
+ }
+]

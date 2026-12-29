@@ -1,0 +1,387 @@
+[
+ {
+  "name": "pins",
+  "arguments": [
+   "check-pins",
+   "@AT@",
+   "--pages=plain.html",
+   "--senior=@AT@/f.otf"
+  ],
+  "expect": {
+   "status": 0,
+   "answer": {
+    "format": "ams-pin-answer/1",
+    "pins/0/status": "pass",
+    "pins/1/status": "fail",
+    "pins/4/status": "pass",
+    "pins/5/status": "invalid",
+    "pins/6/status": "invalid",
+    "pins/7/status": "fail",
+    "pins/8/status": "pending",
+    "pins/0/page": "plain.html",
+    "pins/0/line": 1,
+    "pins/6/features": [
+     "ss03"
+    ],
+    "pins/8/pending": "later"
+   },
+   "lengths": {
+    "pins": 85
+   },
+   "printed": [
+    "modifier .half is read from the glyph-facts sidecar, and f.otf has none",
+    "unknown modifier .noentry: doc/data-expect.md lists the vocabulary",
+    "the font has no ss07, which run",
+    "expected join at y=0 between qsIt.sole and qsOy.sole.ex-y0, got 'break'"
+   ]
+  }
+ },
+ {
+  "name": "pins with the glyphs' facts and a Junior",
+  "goes_on": true,
+  "arguments": [
+   "check-pins",
+   "@AT@",
+   "--pages=page.html,iso.html",
+   "--senior=@AT@/f.otf",
+   "--glyph-facts=@AT@/facts.json",
+   "--junior=@AT@/f.otf"
+  ],
+  "expect": {
+   "status": 0,
+   "answer": {
+    "format": "ams-pin-answer/1",
+    "pins/0/status": "pass",
+    "pins/1/status": "fail",
+    "pins/5/status": "fail",
+    "pins/6/status": "invalid",
+    "pins/0/line": 2,
+    "pins/103/page": "iso.html",
+    "pins/100/features": [],
+    "pins/100/line": 103,
+    "pins/101/features": [],
+    "pins/101/line": 104,
+    "pins/102/line": 105,
+    "pins/102/status": "invalid",
+    "pins/102/vocabulary": [
+     "page.html:105: '·Pea ·Tea' does not fit its text: Not enough input chars for token {'base': 'qsTea', 'lig_base': None, 'lig_mode': None, 'variants': [], 'neg_variants': [], 'exact_glyph': False} at char 1"
+    ],
+    "pins/5/errors": [
+     "[f.otf] No interpretation matched for run '\\ue670\\ue652\\ue670\\ue670' in '·It |?| ·Tea.!half ~b~ ·It | ·It.noentry' (shaped: ['qsIt.sole', 'qsTea.half.ex-y5', 'qsIt.sole.en-y5.ex-y0.en-ext-1.ex-ext-1', 'qsIt.sole.en-y0']; junctions: ['break', 'y5', 'y0']).\n  Interpretation 1: Glyph 1: .half must not hold on 'qsTea.half.ex-y5'"
+    ],
+    "pins/16/status": "fail",
+    "pins/16/errors": [
+     "[f.otf] No interpretation matched for run '\\ue653\\ue679' in '·Day ~x~ ·Oy.half' (shaped: ['qsDay.full', 'qsOy.sole']; junctions: ['break']).\n  Interpretation 1: Glyph 1: expected .half on 'qsOy.sole'"
+    ]
+   },
+   "lengths": {
+    "pins": 112
+   }
+  }
+ },
+ {
+  "name": "pins of a font whose breaks change glyphs",
+  "goes_on": true,
+  "arguments": [
+   "check-pins",
+   "@AT@",
+   "--pages=iso.html",
+   "--senior=@AT@/iso.otf",
+   "--skip-reason=junior:not built"
+  ],
+  "expect": {
+   "status": 0,
+   "answer": {
+    "format": "ams-pin-answer/1",
+    "pins/0/status": "pass",
+    "pins/1/status": "fail",
+    "pins/2/status": "fail",
+    "pins/3/status": "pass",
+    "pins/4/status": "pass",
+    "pins/5/status": "pass",
+    "pins/6/status": "pass",
+    "pins/7/status": "fail",
+    "pins/8/status": "fail",
+    "pins/1/errors": [
+     "[iso.otf] Isolation check failed for run '\\ue650\\ue652' in '·A | ·C' (shaped: ['qsA', 'qsC.alt']).\nBreak #1 (between tokens 0 and 1): right glyph differs in isolation (outline) —\n  whole run: [('qsC.alt', (0, 0, 500))]\n  split:     [('qsC', (0, 0, 500))]\nA non-joining pair must shape the same when split. A contextual lookup reads across the break."
+    ],
+    "pins/2/errors": [
+     "[iso.otf] Isolation check failed for run '\\ue650\\ue653' in '·A | ·D' (shaped: ['qsA', 'qsD.alt']).\nBreak #1 (between tokens 0 and 1): right glyph differs in isolation (position) —\n  whole run: [('qsD.alt', (0, 0, 550))]\n  split:     [('qsD', (0, 0, 500))]\nA non-joining pair must shape the same when split. A contextual lookup reads across the break."
+    ],
+    "pins/7/errors": [
+     "[iso.otf] Isolation check failed for run '\\ue650\\ue652' in '·A ? ·C' (shaped: ['qsA', 'qsC.alt']).\nBreak #1 (between tokens 0 and 1): right glyph differs in isolation (outline) —\n  whole run: [('qsC.alt', (0, 0, 500))]\n  split:     [('qsC', (0, 0, 500))]\nA non-joining pair must shape the same when split. A contextual lookup reads across the break."
+    ],
+    "pins/8/errors": [
+     "[iso.otf] Isolation check failed for run '\\ue650\\ue653' in '·A ? ·D' (shaped: ['qsA', 'qsD.alt']).\nBreak #1 (between tokens 0 and 1): right glyph differs in isolation (position) —\n  whole run: [('qsD.alt', (0, 0, 550))]\n  split:     [('qsD', (0, 0, 500))]\nA non-joining pair must shape the same when split. A contextual lookup reads across the break."
+    ]
+   },
+   "lengths": {
+    "pins": 9
+   },
+   "printed": [
+    "right glyph differs in isolation (outline)",
+    "right glyph differs in isolation (position)",
+    "A contextual lookup reads across the break."
+   ]
+  }
+ },
+ {
+  "name": "a pin where none is read",
+  "goes_on": true,
+  "arguments": [
+   "check-pins",
+   "@AT@",
+   "--pages=wrong.html",
+   "--senior=@AT@/f.otf"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "ams-sweep: wrong.html:1: data-expect on a <p>, where no pin is read; put it on a <td>, <span> or <dd>"
+  }
+ },
+ {
+  "name": "glyphs alone",
+  "goes_on": true,
+  "arguments": [
+   "check-pins",
+   "@AT@",
+   "--pages=plain.html",
+   "--senior=@AT@/f.otf",
+   "--glyphs-only"
+  ],
+  "expect": {
+   "status": 0,
+   "answer": {
+    "format": "ams-pin-answer/1",
+    "pins/0/status": "pass",
+    "pins/1/status": "pass",
+    "pins/2/status": "pass",
+    "pins/3/status": "fail",
+    "pins/5/status": "invalid",
+    "pins/7/status": "fail"
+   },
+   "lengths": {
+    "pins": 85
+   }
+  }
+ },
+ {
+  "name": "texts",
+  "goes_on": true,
+  "arguments": [
+   "check-texts",
+   "@AT@/f.otf",
+   "@AT@/t.txt",
+   "--glyph-facts=@AT@/facts.json"
+  ],
+  "expect": {
+   "status": 0,
+   "answer": {
+    "format": "ams-text-answer/1",
+    "texts/0/names": [
+     "qsUtter.mono"
+    ],
+    "texts/0/match": 0,
+    "texts/1/junctions": [
+     "lig"
+    ],
+    "texts/3/match": null,
+    "texts/3/junctions": [
+     "break",
+     "lig"
+    ],
+    "texts/2/positions": [
+     [
+      0,
+      0,
+      300
+     ],
+     [
+      -50,
+      0,
+      350
+     ]
+    ],
+    "texts/5/positions": [
+     [
+      0,
+      0,
+      350
+     ],
+     [
+      -50,
+      0,
+      50
+     ]
+    ]
+   },
+   "lengths": {
+    "texts": 20
+   },
+   "printed": [
+    "expected join at y=8 between qsSee.normal and qsDay_qsUtter.full, got 'break'"
+   ]
+  }
+ },
+ {
+  "name": "texts, glyphs alone",
+  "goes_on": true,
+  "arguments": [
+   "check-texts",
+   "@AT@/f.otf",
+   "-",
+   "--glyphs-only"
+  ],
+  "input": "{\"text\": \"\\ue67a\", \"features\": [], \"kern\": true, \"expects\": [\"\\u00b7Utter\", \"\\u00b7Utter.ex-y5\"]}\n{\"text\": \"\\ue653\\ue67a\", \"features\": [\"ss05\", \"ss03\"], \"kern\": true, \"expects\": [\"\\u00b7Day+|Utter\", \"\\u00b7Day.full | \\u00b7Utter.!ex-y0\"]}\n{\"text\": \"\\ue667\\ue653\\ue67a\", \"features\": [\"ss05\", \"ss03\"], \"kern\": true, \"expects\": [\"\\u00b7Low \\u00b7Day+?Utter\"]}\n{\"text\": \"\\ue65a\\ue653\\ue67a\", \"features\": [\"ss03\"], \"kern\": true, \"expects\": [\"\\u00b7See ~t~ \\u00b7Day+?Utter\"]}\n{\"text\": \"\\ue667\\ue652\", \"features\": [\"ss05\", \"ss03\"], \"kern\": true, \"expects\": [\"\\u00b7Low ~6~ \\u00b7Tea\"]}\n{\"text\": \"\\ue667\", \"features\": [], \"kern\": true, \"expects\": [\"\\u00b7Low\", \"\\u00b7Low.en-y0\"]}\n{\"text\": \"\\ue67a\\ue653\\ue670\", \"features\": [\"ss03\"], \"kern\": true, \"expects\": [\"\\u00b7Utter \\u00b7Day | \\u00b7It\"]}\n{\"text\": \"\\ue667\\ue665\\ue65a\", \"features\": [\"ss03\"], \"kern\": true, \"expects\": [\"\\u00b7Low ? \\u00b7May ~t~ \\u00b7See\"]}\n{\"text\": \"\\ue653\\ue665\", \"features\": [\"ss05\", \"ss03\"], \"kern\": true, \"expects\": [\"\\u00b7Day ~t~ \\u00b7May\"]}\n{\"text\": \"\\ue670\", \"features\": [], \"kern\": true, \"expects\": [\"\\u00b7It\"]}\n{\"text\": \"\\ue67a\\ue679\\ue679\", \"features\": [], \"kern\": true, \"expects\": []}\n{\"text\": \"\\ue670\\ue679\\ue653\", \"features\": [], \"kern\": false, \"expects\": []}\n{\"text\": \"\\ue665\\ue653\\ue67a\", \"features\": [], \"kern\": true, \"expects\": []}\n{\"text\": \"\\ue652\\ue670\\ue652\\ue665\\ue653\\ue67a\", \"features\": [], \"kern\": false, \"expects\": []}\n{\"text\": \"\\ue652\\ue679\", \"features\": [], \"kern\": true, \"expects\": []}\n{\"text\": \"\\ue670\\ue652\\ue670\\ue670\", \"features\": [], \"kern\": false, \"expects\": []}\n{\"text\": \"\\ue667\", \"features\": [], \"kern\": true, \"expects\": []}\n{\"text\": \"\\ue667\", \"features\": [], \"kern\": false, \"expects\": []}\n",
+  "expect": {
+   "status": 0,
+   "answer": {
+    "texts/2/junctions": [
+     "break",
+     "lig"
+    ],
+    "texts/2/match": 0,
+    "texts/3/match": 0
+   },
+   "lengths": {
+    "texts": 18
+   }
+  }
+ },
+ {
+  "name": "names",
+  "goes_on": true,
+  "arguments": [
+   "parse-glyph-names",
+   "@AT@/names.txt"
+  ],
+  "expect": {
+   "status": 0,
+   "answer": {
+    "format": "ams-glyph-name-answer/1",
+    "names/0": {
+     "base": "",
+     "stance": null,
+     "entry": null,
+     "exit": null,
+     "adjustments": [],
+     "features": [],
+     "locked": false
+    },
+    "names/5": {
+     "base": "qsDay",
+     "stance": "full",
+     "entry": 5,
+     "exit": null,
+     "adjustments": [],
+     "features": [],
+     "locked": false
+    },
+    "names/8": {
+     "base": "qsDay",
+     "stance": "full",
+     "entry": null,
+     "exit": 0,
+     "adjustments": [
+      "locked"
+     ],
+     "features": [],
+     "locked": true
+    },
+    "names/10": {
+     "base": "qsDay",
+     "stance": "full",
+     "entry": null,
+     "exit": null,
+     "adjustments": [
+      "locked"
+     ],
+     "features": [
+      "ss06"
+     ],
+     "locked": true
+    },
+    "names/17": {
+     "base": "qsDay",
+     "stance": null,
+     "entry": null,
+     "exit": null,
+     "adjustments": [],
+     "features": [
+      "ss10"
+     ],
+     "locked": false
+    },
+    "names/18": {
+     "base": "qsDay_qsUtter",
+     "stance": null,
+     "entry": null,
+     "exit": null,
+     "adjustments": [],
+     "features": [],
+     "locked": false
+    },
+    "names/22": {
+     "base": "qsDay_qsUtter",
+     "stance": "full",
+     "entry": 5,
+     "exit": 5,
+     "adjustments": [
+      "ex-ext-1"
+     ],
+     "features": [],
+     "locked": false
+    },
+    "names/62": {
+     "error": "'qsMay.ss03.loop' is a raw glyph's copy with parts after its sets and lock"
+    }
+   },
+   "lengths": {
+    "names": 68
+   }
+  }
+ },
+ {
+  "name": "a kern inventory",
+  "goes_on": true,
+  "arguments": [
+   "check-inventory",
+   "@AT@/f.otf",
+   "@AT@/i.json"
+  ],
+  "expect": {
+   "status": 0,
+   "answer": {
+    "format": "ams-inventory-check/1",
+    "texts": 60
+   },
+   "printed": [
+    "texts[0] text 0 under ss03: HarfBuzz gives [('qsMay.loop', 0)], the inventory []",
+    "texts[11] text 11 under ss10: HarfBuzz gives [('qsTea.ss10', 0), ('periodcentered', 2), ('qsMay.ss10', 5)], the inventory [(['qsTea'], 0), (['periodcentered'], 2), (['qsMay'], 5)]"
+   ]
+  }
+ },
+ {
+  "name": "a kern inventory with an overlay",
+  "goes_on": true,
+  "arguments": [
+   "check-inventory",
+   "@AT@/f.otf",
+   "@AT@/i.json",
+   "--copies=@AT@/copies.json",
+   "--overlay=ss10"
+  ],
+  "expect": {
+   "status": 0,
+   "answer": {
+    "texts": 60
+   },
+   "printed": [
+    "texts[0] text 0 under ss03: HarfBuzz gives [('qsMay.loop', 0)], the inventory []"
+   ],
+   "unprinted": [
+    "texts[11] text 11 under ss10"
+   ]
+  }
+ }
+]

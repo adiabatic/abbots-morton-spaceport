@@ -2,7 +2,7 @@
 
 What a function call can show is tested in the package's own tests; what is here needs a process: a land, an accept, a take, an install and a sweep that end at any moment, by a signal, by the end of their caller or by a kill, and what the next one makes of what a killed one left. How the Python callers read these ends is tested beside them (`engine/test_landing.py`, `engine/test_review_accept.py`, `engine/test_review_snapshot.py` and `engine/test_sweep_boundary.py`).
 
-The build is a real table build of the pipeline's mini fixture spec with the frozen mini bundle's font and a small kern table beside it, as `engine/test_review_snapshot.py` builds one. The sweeps read the mini build that the Blood package's kept cases hold.
+The build is a real table build of the pipeline's mini fixture spec with the frozen mini bundle's font and a small kern table beside it, as `engine/test_review_snapshot.py` builds one. A unit sweeps the mini build of the session build `sweep-mini` (`engine/fixtures/sweep_cases.py`), and the driver's run is over a request written here whose units stand in for `sweep-font`.
 """
 
 import errno
@@ -27,7 +27,6 @@ from engine.tools import sweep_binary
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 MINI_FONT = REPO_ROOT / "engine" / "review" / "fixtures" / "mini" / "Senior-Regular.otf"
-KEPT_CASES = REPO_ROOT / "engine" / "sweep-blood" / "fixtures" / "kept"
 SPEC = fixtures.mini_spec()
 
 NOW = "2026-12-17T12:00:00Z"
@@ -698,13 +697,13 @@ def test_the_accept_and_the_land_say_the_same_of_a_store_the_review_server_may_b
 # --- the sweep's units and its driver ------------------------------------------------------
 
 
-def _lay_kept(case: str, root: Path) -> None:
-    """The mini build's files and those of the first run of a kept case of the Blood package, under `root`."""
-    kept = json.loads(gzip.decompress((KEPT_CASES / f"{case}.json.gz").read_bytes()))
-    for name, text in {**kept["files"], **kept["runs"][0]["files"]}.items():
-        path = root / name
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(text.replace("@AT@", str(root)).encode("latin-1"))
+def _lay_mini(build_once, root: Path) -> None:
+    """The spec, the font as built and its facts of the session build `sweep-mini`, under `root`."""
+    from engine.fixtures import sweep_cases
+
+    mini = build_once(sweep_cases.NAME, sweep_cases.build_into) / "mini"
+    for name in ("spec.json", "built.json", "built.otf"):
+        shutil.copyfile(mini / name, root / name)
 
 
 def _unit_pids(driver: subprocess.Popen) -> set[int]:
@@ -718,9 +717,9 @@ def _has_ended(pid: int) -> bool:
     return state.stdout.strip()[:1] in ("", "Z")
 
 
-def test_a_unit_whose_lifeline_closes_ends_at_once_with_no_answer(started, tmp_path):
+def test_a_unit_whose_lifeline_closes_ends_at_once_with_no_answer(started, tmp_path, build_once):
     """The unit is sweeping, as its count of the texts of two symbols says, and has the texts of up to seven to do."""
-    _lay_kept("sweep-units", tmp_path)
+    _lay_mini(build_once, tmp_path)
     process = _start(
         started,
         "sweep-font",
@@ -773,9 +772,44 @@ exec cat "$line"
 """
 
 
+def _write_run(root: Path) -> None:
+    """A request `r.json` under `root` for a conform run of three units at once over the texts of up to two of three symbols in two configurations, whose every unit is the program `unit` there, and the facts it names, which give the alphabet alone."""
+    (root / "facts.json").write_text(json.dumps({"format": "ams-sweep-facts/2", "alphabet": [97, 98, 99]}))
+    configs = [
+        {
+            "name": name,
+            "roster": "settlement",
+            "features": features,
+            "settle_features": features,
+            "cosmetic": False,
+            "overlay": False,
+        }
+        for name, features in (("default", []), ("ss03", ["ss03"]))
+    ]
+    request = {
+        "format": "ams-sweep-run-request/3",
+        "driver": "conform",
+        "spec": str(root / "unread.json"),
+        "facts": str(root / "facts.json"),
+        "font": str(root / "unread.otf"),
+        "summary": str(root / "summary.json"),
+        "jobs": 3,
+        "memo_windows": None,
+        "report_seconds": None,
+        "relink_lock": str(root / "relink.lock"),
+        "unit_program": str(root / "unit"),
+        "configs": configs,
+        "overlay_max_length": 2,
+        "cosmetic_max_length": 2,
+        "combined_max_length": 5,
+        "texts": {"kind": "exhaustive", "max_length": 2, "triggers": {}},
+    }
+    (root / "r.json").write_text(json.dumps(request))
+
+
 def test_the_units_of_a_killed_sweep_end_by_their_lifelines(started, tmp_path):
     """The driver has no chance to kill its units, and each holds nothing that keeps another's lifeline open."""
-    _lay_kept("sweep-runs", tmp_path)
+    _write_run(tmp_path)
     (tmp_path / "unit").write_text(LIFELINE_READER)
     (tmp_path / "unit").chmod(0o755)
     process = _start(started, "sweep-run", tmp_path / "r.json")

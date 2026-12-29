@@ -1,3 +1,4 @@
+import ast
 import subprocess
 from pathlib import Path
 
@@ -42,8 +43,8 @@ def test_a_glob_matches_as_a_workflow_paths_filter_does():
 
 
 def test_the_owed_gates_follow_the_changed_paths():
-    assert owed_gates.owed(["engine/tools/artifact_cycle.py", "README.md"]) == []
-    assert owed_gates.owed(["engine/kernel-blood/walk.blood", "uv.lock", "engine/review/serve.py"]) == [
+    assert owed_gates.owed(["engine/tools/engine_gate.py", "README.md"]) == []
+    assert owed_gates.owed(["engine/kernel-blood/walk.blood", "uv.lock", "engine/review/status.py"]) == [
         ("make blood-check", ["engine/kernel-blood/walk.blood", "uv.lock"])
     ]
     assert owed_gates.owed(["engine/package.lock"]) == [
@@ -55,6 +56,30 @@ def test_the_owed_gates_follow_the_changed_paths():
         "reference/DepartureMono-Regular.otf",
     ):
         assert owed_gates.owed([path]) == [("make blood-check", [path])]
+    # The gate's pytest step: its modules, the fixtures they read, the conftest files and the guards and the pyright starter the root one runs, the modules that build and start the programs, the four that the sweep runs take expectations from and write their session builds through, and the modules that owed modules import at module level (deep_sweep.py's artifact_cycle.py among them), but not the rest of engine/pipeline/ or another test module.
+    started = [
+        "engine/fixtures/compile/full.json",
+        "engine/test_program_runs_compile.py",
+        "engine/test_compile_readings.py",
+        "conftest.py",
+        "engine/tools/pytest_guards.py",
+        "engine/tools/pyright_gate.py",
+        "engine/pipeline/build_exec.py",
+        "engine/pipeline/readback_exec.py",
+        "engine/tools/sweep_binary.py",
+        "engine/pipeline/conform.py",
+        "engine/pipeline/kernel_io.py",
+        "engine/pipeline/labels.py",
+        "engine/pipeline/table.py",
+        "engine/pipeline/readback.py",
+        "engine/tools/write_meter.py",
+        "engine/tools/cycle_paths.py",
+        "engine/tools/artifact_cycle.py",
+        "engine/pipeline/witness.py",
+    ]
+    assert owed_gates.owed(
+        [*started, "engine/pipeline/run_build_gates.py", "engine/test_compile_cli.py"]
+    ) == [("make blood-check", started)]
     for source in ("accept_apply", "accept_sweep", "changed_windows", "window_diff"):
         path = f"engine/sweep-blood/{source}.blood"
         assert owed_gates.owed([path, "engine/sweep-blood/land.blood"]) == [
@@ -62,7 +87,8 @@ def test_the_owed_gates_follow_the_changed_paths():
             ("make review-accept", [path]),
         ]
     assert owed_gates.owed(["engine/review/accept_sweep.py", "engine/review/snapshot_exec.py"]) == [
-        ("make review-accept", ["engine/review/accept_sweep.py", "engine/review/snapshot_exec.py"])
+        ("make blood-check", ["engine/review/snapshot_exec.py"]),
+        ("make review-accept", ["engine/review/accept_sweep.py", "engine/review/snapshot_exec.py"]),
     ]
     assert owed_gates.owed(
         ["engine/review/accept.py", "engine/tools/build_fonts.py", "engine/tools/nested_lookup_kit.ps1"]
@@ -77,6 +103,61 @@ def test_the_owed_gates_follow_the_changed_paths():
     assert owed_gates.owed([".github/workflows/deploy.yml"]) == [
         ("make draft-release, and with ARGS=--rehearse", [".github/workflows/deploy.yml"])
     ]
+
+
+def _imported_at_module_level(path: Path) -> set[Path]:
+    """The files of the tree that importing the module at `path` imports by a statement at its top level, outside an `if TYPE_CHECKING:` block, each package's `__init__.py` on the way included."""
+    names: list[str] = []
+
+    def walk(body: list[ast.stmt]) -> None:
+        for node in body:
+            if isinstance(node, ast.Import):
+                names.extend(alias.name for alias in node.names)
+            elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+                names.append(node.module)
+                names.extend(f"{node.module}.{alias.name}" for alias in node.names)
+            elif isinstance(node, ast.If):
+                if not (isinstance(node.test, ast.Name) and node.test.id == "TYPE_CHECKING"):
+                    walk(node.body)
+                    walk(node.orelse)
+            elif isinstance(node, ast.Try):
+                for block in (
+                    node.body,
+                    *(handler.body for handler in node.handlers),
+                    node.orelse,
+                    node.finalbody,
+                ):
+                    walk(block)
+
+    walk(ast.parse(path.read_text()).body)
+    found: set[Path] = set()
+    for name in names:
+        parts = name.split(".")
+        for end in range(1, len(parts) + 1):
+            stem = REPO_ROOT.joinpath(*parts[:end])
+            found.update(file for file in (stem.with_suffix(".py"), stem / "__init__.py") if file.is_file())
+    return found
+
+
+def test_the_gate_of_the_pytest_step_is_owed_for_what_its_modules_import_when_imported():
+    """`make blood-check` is owed for every module of the tree that a Python file it is owed for imports at module level, and for what that one imports so in turn, since an edit that breaks one breaks the import of a pytest module of the gate's step."""
+    tracked = subprocess.run(
+        ["git", "ls-files", "*.py"], cwd=REPO_ROOT, check=True, capture_output=True, text=True
+    ).stdout.split()
+    owed = {path for path in tracked if ("make blood-check", [path]) in owed_gates.owed([path])}
+    waiting = [REPO_ROOT / path for path in owed]
+    seen = {path.resolve() for path in waiting}
+    outside: set[str] = set()
+    while waiting:
+        for file in _imported_at_module_level(waiting.pop()):
+            if file.resolve() in seen:
+                continue
+            seen.add(file.resolve())
+            waiting.append(file)
+            name = file.relative_to(REPO_ROOT).as_posix()
+            if name not in owed:
+                outside.add(name)
+    assert sorted(outside) == []
 
 
 def _git(root: Path, *args: str) -> None:

@@ -1,0 +1,324 @@
+[
+ {
+  "name": "kerning from stances to stances, except some glyphs on the right (3001-0050)",
+  "files": {
+   "request.json": "{\"format\":\"ams-compile-request/1\",\"variant\":\"senior\",\"glyphs\":[{\"name\":\"a\",\"bitmap\":[\"##  #\"],\"y_offset\":0,\"advance_width\":null}],\"variation_sequences\":[],\"glyph_files\":[\"@AT@/aaa.yaml\",\"@AT@/kerning.yaml\",\"@AT@/metadata.yaml\",\"@AT@/store.yaml\",\"@AT@/zzz.yaml\"],\"glyph_names\":\"@AT@/names.yaml\",\"layout\":{\"compile\":{\"features\":\"@AT@/none.json\"}},\"outputs\":{\"regular\":\"@AT@/R.otf\",\"bold\":\"@AT@/B.otf\"}}",
+   "kerning.yaml": "kerning:\n  k0: {value: 3, left: [\"b\",\"uni0041\"], right: [\"dieresis\",\"uni0041\"]}\n  k1: {value: -2, left_stance: [\"d\",\"uni00C0\"], right_stance: [\"dieresis\",\"space.s.t\"], except_right: [\"d.sc\",\"dotlessi.alt\",\"uniE6F1\"]}\n",
+   "store.yaml": "glyphs:\n  \"b\": {top_mark_x: -1, bitmap: &B0 [\"   \",\" ##\"], top_mark_y: 3, bottom_mark_y: 2, y_offset: -2}\n  \"d\": {bottom_mark_y: 7, bitmap: &B1 [\"\",\"\"], top_mark_x: -1, top_mark_y: -1}\n  \"uni0041.prop\": {bitmap: &B2 [], advance_width: 2}\n  \"c\": {y_offset: -3, bottom_mark_y: -1, top_mark_y: 7, bitmap: &B3 []}\n  \"space.prop.s.t\": {bitmap: &B4 [\"  # #\",\"# ###\"], y_offset: -1}\n  \"uni00C0.prop\": {y_offset: 1, advance_width: 0, is_mark: true}\n  \"u10450.prop.alt\": {bitmap: &B5 [\"## # \",\"#    \"]}\n  \"uniE6F1.prop\": {advance_width: 1, top_mark_y: 3, bitmap: [\" #\",\"  \",\" #\",\"  \",\"  \",\" #\"]}\n  \"d.sc\": {advance_width: 8, bitmap: &B6 [], bottom_mark_y: 7, top_mark_y: 5}\n  \"dieresis.prop.alt\": {bitmap: &B7 [\"#\"], advance_width: 1}\n  \"uni0300.s.prop.t\": {base_y_adjust: {\"b\":6,\"d.sc\":2}, is_mark: true, advance_width: 0, top_mark_y: -2, mark_base_x_adjust: {\"b\": 0.25}, bitmap: &B8 [\"\",\"\"]}\n",
+   "zzz.yaml": "glyphs:\n  \"grave.prop\": {kerning: [k0], bitmap: &B0 [\"### #\"]}\n  \"qsTea.prop.s.t\": {bitmap: [\"\",\"\",\"\",\"\",\"\",\"\"]}\n  \"uni0300.alt\": {y_offset: -3, advance_width: 0, mark_base_x_adjust: {\"d.sc\": 1.5}, bitmap: *B0, is_mark: true}\n  \"cedilla.prop.alt\": {bitmap: &B1 [\"\",\"\"], y_offset: 2}\n  \"d.prop.prop\": {top_mark_y: 8, bitmap: *B1, bottom_mark_y: 3}\n  \"dieresis.prop\": {kerning: [k1], bitmap: &B2 [\"#   \"]}\n  \"dotlessi.prop.alt\": {bitmap: &B3 []}\n  \"acute.prop\": {bitmap: &B4 [\" # \"]}\n  \"uniE6F0.prop.alt\": {bitmap: [\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"\"]}\n",
+   "aaa.yaml": "glyphs: {}\n",
+   "none.json": "[]\n"
+  },
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ]
+  }
+ },
+ {
+  "name": "kerning from a stance to glyphs of a group (3001-0201)",
+  "files": {
+   "request.json": "{\"format\":\"ams-compile-request/1\",\"variant\":\"senior\",\"glyphs\":[{\"name\":\"a\",\"bitmap\":[\"###\"],\"y_offset\":0,\"advance_width\":null},{\"name\":\"e.s.prop.t\",\"bitmap\":[\" \"],\"y_offset\":0,\"advance_width\":null},{\"name\":\"qsDay\",\"bitmap\":[\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"\"],\"y_offset\":0,\"advance_width\":null},{\"name\":\"d.alt.prop\",\"bitmap\":[\" ### \"],\"y_offset\":0,\"advance_width\":null}],\"variation_sequences\":[],\"glyph_files\":[\"@AT@/aaa.yaml\",\"@AT@/kerning.yaml\",\"@AT@/metadata.yaml\"],\"glyph_names\":\"@AT@/names.yaml\",\"layout\":{\"compile\":{\"features\":\"@AT@/none.json\"}},\"outputs\":{\"regular\":\"@AT@/R.otf\",\"bold\":\"@AT@/B.otf\"}}",
+   "kerning.yaml": "kerning:\n  k0: {value: -1, left_stance: [\"dieresis.alt\",\"uni0327.s.t\"], right: [\"b\",\"dieresis.alt\",\"uni0327.s.t\"], right_group: alt}\n",
+   "aaa.yaml": "glyphs:\n  i.prop: {bitmap: [\" # #\",\"####\"], top_mark_y: 3}\n  dotlessi.prop: {bitmap: [\"\",\"\"], top_mark_y: 8}\n  \"uniE6F1.alt\": {bitmap: [\"\",\"\",\"\",\"\",\"\",\"\"]}\n  \"qsTea.alt.prop\": {bitmap: [\"#\",\" \",\" \",\" \",\" \",\" \",\"#\",\" \",\"#\"]}\n  \"b\": {bitmap: &B0 [], top_mark_x: 1, top_mark_y: 1, bottom_mark_y: -2}\n  \"uniE6F0.prop\": {bitmap: [\" \",\"#\",\" \",\"#\",\"#\",\" \",\" \",\" \",\"#\"]}\n  \"uni00e9.prop.s.t\": {bitmap: &B1 []}\n  \"b.alt.prop\": {kerning: [k0], bitmap: &B2 [], bottom_mark_y: 2, top_mark_y: 7}\n  \"dieresis.alt\": {y_offset: 1, bitmap: &B3 [\" #  #\",\" # ##\"]}\n  \"uni0327.s.prop.t\": {is_mark: true, y_offset: 6, advance_width: 0}\n  \"dieresis.prop\": {bitmap: &B4 [\" #\"], advance_width: 0}\n  \"uni00E90.s.prop.t\": {top_mark_y: -1, bitmap: &B5 [\"   #\",\" ###\",\" ## \"], y_offset: -3}\n",
+   "none.json": "[]\n"
+  },
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ]
+  }
+ },
+ {
+  "name": "kerning whose rule names its right side alone, except some glyphs (3001-0214)",
+  "files": {
+   "request.json": "{\"format\":\"ams-compile-request/1\",\"variant\":\"senior\",\"glyphs\":[{\"name\":\"e.s.prop.t\",\"bitmap\":[\" ##  \"],\"y_offset\":0,\"advance_width\":null},{\"name\":\"periodcentered.lowered\",\"bitmap\":[\" #\"],\"y_offset\":0,\"advance_width\":null},{\"name\":\"qsTea\",\"bitmap\":[\"\",\"\",\"\",\"\",\"\",\"\"],\"y_offset\":0,\"advance_width\":null}],\"variation_sequences\":[],\"glyph_files\":[\"@AT@/aaa.yaml\",\"@AT@/kerning.yaml\",\"@AT@/metadata.yaml\",\"@AT@/zzz.yaml\"],\"glyph_names\":\"@AT@/names.yaml\",\"layout\":{\"compile\":{\"features\":\"@AT@/none.json\"}},\"outputs\":{\"regular\":\"@AT@/R.otf\",\"bold\":\"@AT@/B.otf\"}}",
+   "kerning.yaml": "kerning:\n  k0: {value: -3, left: [\"dieresis.s.t\",\"dotlessi\",\"uni00E9.alt\"], right: [\"A.s.t\",\"grave\"]}\n  k1: {value: -2, right: [\"grave\",\"uni00E9.alt\"], except_right: [\"A.s.t\",\"dotlessi\"]}\n",
+   "zzz.yaml": "glyphs:\n  i.prop: {bitmap: [\"#\",\"#\"], top_mark_y: 6}\n  dotlessi.prop: {bitmap: [\"# \",\" #\"], top_mark_y: 1}\n  \"dieresis.prop.s.t\": {bitmap: &B0 [\"\",\"\",\"\"], advance_width: 0, base_x_adjust: {\"dotlessi\": 2}, is_mark: true, kerning: [k1]}\n  \"A.prop.s.t\": {y_offset: 6, bitmap: &B1 [\"\",\"\",\"\"], top_mark_y: 7, bottom_mark_y: 2}\n  \"uniE6F0.prop.prop\": {kerning: [k0], bitmap: [\"# ###\",\" ### \",\"# ###\",\"### #\",\"### #\",\"## ##\",\" # # \",\"##  #\",\"#  # \"]}\n  \"grave.prop\": {bitmap: *B1}\n  \"uni00E9.alt.prop\": {advance_width: 6, bitmap: &B2 [\"####\",\" # #\"], y_offset: -1}\n",
+   "aaa.yaml": "glyphs: {}\n",
+   "none.json": "[]\n"
+  },
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ]
+  }
+ },
+ {
+  "name": "kerning from a family, beside a glyph that is no mark but moves marks (3001-0354)",
+  "files": {
+   "request.json": "{\"format\":\"ams-compile-request/1\",\"variant\":\"senior\",\"glyphs\":[{\"name\":\"qsPea.prop\",\"bitmap\":[\"#\",\" \",\"#\",\" \",\" \",\" \",\" \",\"#\",\" \"],\"y_offset\":0,\"advance_width\":null},{\"name\":\"a.prop\",\"bitmap\":[\" ###\"],\"y_offset\":0,\"advance_width\":1},{\"name\":\"qsPea\",\"bitmap\":[\"  \",\"##\",\"  \",\"##\",\" #\",\" #\"],\"y_offset\":0,\"advance_width\":null},{\"name\":\"e.s.prop.t\",\"bitmap\":[\"  \"],\"y_offset\":0,\"advance_width\":null}],\"variation_sequences\":[],\"glyph_files\":[\"@AT@/aaa.yaml\",\"@AT@/kerning.yaml\",\"@AT@/metadata.yaml\"],\"glyph_names\":\"@AT@/names.yaml\",\"layout\":{\"compile\":{\"features\":\"@AT@/none.json\"}},\"outputs\":{\"regular\":\"@AT@/R.otf\",\"bold\":\"@AT@/B.otf\"}}",
+   "kerning.yaml": "kerning:\n  k0: {value: 3, left_family: [\"c.alt\",\"uni0327.alt\"], right: [\"uni0301.alt\"]}\n",
+   "aaa.yaml": "glyphs:\n  i.prop: {bitmap: [\"\",\"\"], top_mark_y: 6}\n  dotlessi.prop: {bitmap: [\"#\",\" \"], top_mark_y: 4}\n  \"space\": {top_mark_y: -2}\n  \"b.prop\": {bitmap: &B0 [\" \"], advance_width: 0}\n  \"uni0300.sc\": {base_y_adjust: {\"dotlessi\":-4,\"space\":4}, is_mark: true, advance_width: 0, mark_base_x_adjust: {\"b\": -0.75}, bitmap: *B0}\n  \"uni0301.prop\": {advance_width: 0, mark_base_x_adjust: {\"dotlessi\": 0}, is_mark: true}\n  \"a.alt.prop\": {top_mark_y: 8, top_mark_x: -1, bitmap: &B1 []}\n  \"uni0327.prop.alt\": {top_mark_y: 0, advance_width: 2, is_mark: false, mark_base_y_adjust: {\"uni0300.sc\": 0.5}, base_y_adjust: {\"space\":-4,\"uni0300.sc\":-6}, mark_base_x_adjust: {\"uni0301\": -1.5}, bitmap: &B2 [\"#\"], kerning: [k0]}\n  \"uni0041.prop\": {}\n  \"cedilla.sc\": {top_mark_y: 1, bitmap: *B0}\n  \"qsPea.prop\": {bitmap: [\"#  #\",\"### \",\" # #\",\"  ##\",\" ###\",\"    \"], kerning: [k0]}\n  \"uniE6F0.alt\": {bitmap: [\"   ##\",\" # ##\",\"  ###\",\"#### \",\"# ## \",\"#####\"], advance_width: 3}\n  \"uni0301.prop.alt\": {advance_width: 0, base_y_adjust: {}, is_mark: true}\n  \"c.alt.prop\": {bottom_mark_y: 1, top_mark_y: 3, bitmap: &B3 [\" #\"]}\n",
+   "none.json": "[]\n"
+  },
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ]
+  }
+ },
+ {
+  "name": "kerning except some glyphs on the left, from a glyph file of two documents (3003-0825)",
+  "files": {
+   "request.json": "{\"format\":\"ams-compile-request/1\",\"variant\":\"senior\",\"glyphs\":[{\"name\":\"periodcentered\",\"bitmap\":[\" \"],\"y_offset\":0,\"advance_width\":8},{\"name\":\"qsDay\",\"bitmap\":[\"  \",\"# \",\" #\",\"  \",\" #\",\"  \"],\"y_offset\":0,\"advance_width\":null},{\"name\":\"periodcentered.lowered\",\"bitmap\":[\"#\"],\"y_offset\":0,\"advance_width\":null},{\"name\":\"qsTea_qsDay\",\"bitmap\":[\" \",\"#\",\" \",\" \",\" \",\"#\",\"#\",\" \",\"#\"],\"y_offset\":0,\"advance_width\":5}],\"variation_sequences\":[],\"glyph_files\":[\"@AT@/kerning.yaml\",\"@AT@/metadata.yaml\",\"@AT@/store.yaml\",\"@AT@/zzz.yaml\"],\"glyph_names\":\"@AT@/names.yaml\",\"layout\":{\"compile\":{\"features\":\"@AT@/none.json\"}},\"outputs\":{\"regular\":\"@AT@/R.otf\",\"bold\":\"@AT@/B.otf\"}}",
+   "kerning.yaml": "kerning:\n  k0: {value: -3, right: [\"E.alt\"]}\n  k1: {value: 3, left: [\"E.s.t\",\"e\",\"uni0327.alt\"], except_left: [\"a\",\"dieresis\",\"uni0327.alt\"], right_stance: [\"A\"]}\n",
+   "store.yaml": "glyphs:\n  i.prop: {bitmap: [\" ##\",\"  #\"], top_mark_y: 1}\n  dotlessi.prop: {bitmap: [\" ## \",\" # #\"], top_mark_y: 7}\n  \"grave.prop.s.t\": {bitmap: &B0 []}\n  \"dieresis.prop\": {y_offset: 2}\n---\nglyphs:\n  \"E.alt\": {bitmap: &B0 [], advance_width: 5}\n  \"grave\": {advance_width: 0, bitmap: &B1 [], kerning: [k1]}\n  \"A.prop\": {top_mark_y: 3, bitmap: &B2 [\"# # #\",\"### #\",\"# ###\"], bottom_mark_y: 2}\n  \"uniE6F0.s.prop.t\": {kerning: [k0]}\n  \"e\": {top_mark_x: 1, bitmap: &B3 [\"# ## \",\" ##  \",\"  ## \"]}\n  \"a.prop\": {top_mark_y: 2, bottom_mark_y: 0, bitmap: &B4 [\"#####\"]}\n  \"dieresis.prop\": {y_offset: -2, bitmap: *B1}\n  \"uni0308\": {mark_base_y_adjust: {\"E.alt\": -1.25}, base_y_adjust: {\"A\":0,\"uniE6F0.s.t\":-5}, mark_base_x_adjust: {\"a\": 0.25}, is_mark: false, bitmap: &B5 [\"### #\",\"  # #\"]}\n  \"b.alt\": {top_mark_y: -2, advance_width: 4}\n  \"E.prop.s.t\": {bitmap: &B6 [\"\",\"\"], bottom_mark_y: 3, top_mark_y: -2, y_offset: -1, kerning: [k1]}\n",
+   "zzz.yaml": "glyphs:\n  \"a.prop\": {top_mark_y: 4, y_offset: 1, top_mark_x: 0, advance_width: 3, bottom_mark_y: 0}\n  \"uniE6F1.prop.prop\": {bitmap: [\"  ## \",\"## ##\",\"##  #\",\"  ###\",\"  # #\",\"  # #\"]}\n  \"uni0327.alt.prop\": {bitmap: &B0 [\"#  #\",\" # #\"], kerning: [k1], advance_width: 0, is_mark: true}\n  \"E.alt\": {top_mark_y: 5, y_offset: 2, bottom: \"grave\", advance_width: 2, base: \"A.prop\"}\n  \"cedilla.prop.alt\": {advance_width: 0, base_y_adjust: {\"E.s.t\":2}, is_mark: true, bitmap: *B0}\n  \"uni0327.alt\": {advance_width: 0, bitmap: &B1 [\"### #\"], is_mark: true, top_mark_y: 7, kerning: [k0]}\n  \"exclam.prop\": {advance_width: 2, bitmap: &B2 []}\n",
+   "none.json": "[]\n"
+  },
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ]
+  }
+ },
+ {
+  "name": "kerning from a family to a stance of a group (3003-0892)",
+  "files": {
+   "request.json": "{\"format\":\"ams-compile-request/1\",\"variant\":\"senior\",\"glyphs\":[{\"name\":\"a\",\"bitmap\":[\"\"],\"y_offset\":0,\"advance_width\":null},{\"name\":\"qsTea_qsDay\",\"bitmap\":[\"#\",\" \",\"#\",\"#\",\"#\",\"#\"],\"y_offset\":0,\"advance_width\":null},{\"name\":\"d.alt.prop\",\"bitmap\":[\"#   #\"],\"y_offset\":0,\"advance_width\":1},{\"name\":\"space.prop\",\"bitmap\":[\" #\"],\"y_offset\":0,\"advance_width\":0}],\"variation_sequences\":[],\"glyph_files\":[\"@AT@/aaa.yaml\",\"@AT@/kerning.yaml\",\"@AT@/metadata.yaml\",\"@AT@/store.yaml\"],\"glyph_names\":\"@AT@/names.yaml\",\"layout\":{\"compile\":{\"features\":\"@AT@/none.json\"}},\"outputs\":{\"regular\":\"@AT@/R.otf\",\"bold\":\"@AT@/B.otf\"}}",
+   "kerning.yaml": "kerning:\n  k0: {value: 2, left_family: [\"acute.alt\"], right_stance: [\"uni00e9.alt\"], right_group: alt}\n",
+   "store.yaml": "glyphs:\n  i.prop: {bitmap: [\"## \",\"#  \"], top_mark_y: 2}\n  dotlessi.prop: {bitmap: [\"\",\"\"], top_mark_y: 2}\n  \"qsTea\": {}\n  \"qsPea.prop\": {top_mark_y: -1}\n  \"uni00e9.alt\": {is_mark: true, bitmap: &B0 [\" ##\",\"#  \",\"  #\"], kerning: [k0], advance_width: 0}\n  \"c.s.prop.t\": {bitmap: *B0, bottom_mark_y: -1, top_mark_y: 8, advance_width: 4}\n  \"acute.prop.alt\": {bitmap: *B0, is_mark: false, mark_base_y_adjust: {\"c.s.t\": -1.5}}\n  \"uni00E90\": {bitmap: &B1 [\"### #\",\" # # \",\"##  #\"]}\n",
+   "aaa.yaml": "glyphs:\n  \"e.prop.s.t\": {bottom_mark_y: 1, top_mark_y: 0, y_offset: -3, bitmap: &B0 [\"\",\"\"]}\n",
+   "none.json": "[]\n"
+  },
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ]
+  }
+ },
+ {
+  "name": "kerning whose rule names a family and a group on its right side (3003-1092)",
+  "files": {
+   "kerning.yaml": "kerning:\n  k0: {value: -2, left: [\"o\"], right: [\"grave\",\"uni0300.alt\"], right_family: [\"uni0300\"], right_group: alt}\n  k1: {value: 3, left: [\"grave\",\"o\"], left_family: [\"a.alt\"], except_left: [\"e\",\"qsPea.prop\",\"uni0300.alt\"], right: [\"a.alt\",\"grave\",\"o\"]}\n",
+   "zzz.yaml": "glyphs:\n  \"b.prop\": {top_mark_x: 0, y_offset: -2, top_mark_y: 0, bottom_mark_y: 6, bitmap: &B0 [\" #\",\"##\"]}\n  \"grave\": {bottom_mark_y: 1, bitmap: *B0, y_offset: 1}\n  \"uni0300.prop\": {is_mark: false, mark_base_y_adjust: {\"b\": 1.5}, y_offset: -3, base_y_adjust: {\"a.alt\":-1,\"grave\":1}, bitmap: *B0, advance_width: 5}\n  \"u1F600.prop.alt\": {y_offset: 5, bitmap: *B0}\n  \"uni0327.prop.s.t\": {advance_width: 0, is_mark: true, top_mark_y: 3, bitmap: &B1 [\" # \",\"## \"], kerning: [k1], base_y_adjust: {}, y_offset: -1}\n  \"e.prop\": {top_mark_y: 3, top_mark_x: -1, bitmap: *B1, advance_width: 7}\n  \"uni0300\": {advance_width: 0, is_mark: true, mark_base_x_adjust: {\"a.alt\": -0.75}, base_x_adjust: {\"b\": -2}, bitmap: *B0, top_mark_y: 4}\n  \"uni0301.prop.alt\": {bottom_mark_y: 1, bitmap: *B1, base_x_adjust: {\"a.alt\": 0}, advance_width: 0, is_mark: true, y_offset: 7}\n  \"qsTea.prop\": {advance_width: 2}\n  \"o.prop\": {bottom_mark_y: 6, advance_width: 6, bitmap: &B2 [\"   \"], top_mark_y: 5}\n  \"uniE6F0.prop.prop\": {bitmap: [\"  \",\"  \",\"# \",\"  \",\"##\",\"# \"]}\n",
+   "aaa.yaml": "glyphs:\n  \"uni0301.prop.s.t\": {bitmap: &B0 [\"##\",\"##\",\"  \"], advance_width: 0, is_mark: true}\n  \"qsPea.prop.prop\": {bitmap: [\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"\"], advance_width: 8}\n  \"a.alt.prop\": {bottom_mark_y: 1, top_mark_y: 3}\n  \"grave\": {bitmap: *B0}\n  \"uni0300.alt\": {bottom_mark_y: -1, bitmap: &B1 [\"\"], is_mark: true, advance_width: 0, mark_base_y_adjust: {\"a.alt\": -0.5}, base_y_adjust: {\"a.alt\":6}, mark_base_x_adjust: {\"uni0301.s.t\": 0.75}}\n  \"u10450.s.prop.t\": {bitmap: &B2 [\" #\",\"##\",\" #\"], advance_width: 0}\n  \"uni0308.prop.s.t\": {advance_width: 0, is_mark: true, bitmap: &B3 [\"\"], base_y_adjust: {\"a.alt\":6}}\n",
+   "none.json": "[]\n",
+   "request.json": "{\"format\":\"ams-compile-request/1\",\"variant\":\"senior\",\"glyphs\":[{\"name\":\"qsTea_qsDay\",\"bitmap\":[\"\",\"\",\"\",\"\",\"\",\"\"],\"y_offset\":0,\"advance_width\":null},{\"name\":\"space.prop\",\"bitmap\":[\"\"],\"y_offset\":0,\"advance_width\":3}],\"variation_sequences\":[],\"glyph_files\":[\"@AT@/aaa.yaml\",\"@AT@/kerning.yaml\",\"@AT@/metadata.yaml\",\"@AT@/zzz.yaml\"],\"glyph_names\":\"@AT@/names.yaml\",\"layout\":{\"compile\":{\"features\":\"@AT@/none.json\"}},\"outputs\":{\"regular\":\"@AT@/R.otf\",\"bold\":\"@AT@/B.otf\"}}"
+  },
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ]
+  }
+ },
+ {
+  "name": "kerning to a family on the right side, except some of its glyphs (3001-0344)",
+  "files": {
+   "kerning.yaml": "kerning:\n  k0: {value: 2, left: [\"A\"], right: [\"E\"], right_family: [\"uni00E9\",\"uni0308\"], except_right: [\"E\",\"c.alt\",\"uni0308\"]}\n",
+   "zzz.yaml": "glyphs:\n  \"uni0308\": {bitmap: &B0 [\"### \"], is_mark: false, base_y_adjust: {\"A\":4}, mark_base_y_adjust: {\"A\": -1.5}, y_offset: 0}\n  \"c.alt.prop\": {bottom_mark_y: 7, top_mark_y: 5, bitmap: &B1 [\"#\",\"#\",\"#\"], advance_width: 5}\n  \"uni00E9\": {bitmap: &B2 [\" \"]}\n",
+   "aaa.yaml": "glyphs:\n  \"E.prop\": {y_offset: 0, bitmap: &B0 [], kerning: [k0], top_mark_x: -1}\n  \"uniE6F1\": {bitmap: [\"##  \",\"  ##\",\" ## \",\"##  \",\"## #\",\"  ##\",\"  # \",\"# # \",\" #  \"], kerning: [k0]}\n  \"A.prop\": {kerning: [k0], advance_width: 5, top_mark_y: 7, bottom_mark_y: -2}\n  \"uni00B7\": {kerning: [k0], bitmap: &B1 [\"#\",\"#\",\" \"], advance_width: 2}\n",
+   "none.json": "[]\n",
+   "request.json": "{\"format\":\"ams-compile-request/1\",\"variant\":\"senior\",\"glyphs\":[{\"name\":\"qsTea_qsDay\",\"bitmap\":[\"# #\",\"###\",\" # \",\"###\",\" # \",\"## \"],\"y_offset\":0,\"advance_width\":null},{\"name\":\"periodcentered.lowered\",\"bitmap\":[\" #\"],\"y_offset\":0,\"advance_width\":null},{\"name\":\"a\",\"bitmap\":[\"\"],\"y_offset\":0,\"advance_width\":5},{\"name\":\"periodcentered.lowered\",\"bitmap\":[\" ## \"],\"y_offset\":0,\"advance_width\":null}],\"variation_sequences\":[],\"glyph_files\":[\"@AT@/aaa.yaml\",\"@AT@/kerning.yaml\",\"@AT@/metadata.yaml\",\"@AT@/zzz.yaml\"],\"glyph_names\":\"@AT@/names.yaml\",\"layout\":{\"compile\":{\"features\":\"@AT@/none.json\"}},\"outputs\":{\"regular\":\"@AT@/R.otf\",\"bold\":\"@AT@/B.otf\"}}"
+  },
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ]
+  }
+ },
+ {
+  "name": "kerning to a family alone, at 1024 units to the em (3001-0121)",
+  "replace": [
+   {
+    "file": "metadata.yaml",
+    "old": "  units_per_em: 550\n  pixel_size: 50",
+    "new": "  units_per_em: 1024\n  pixel_size: 7"
+   }
+  ],
+  "files": {
+   "request.json": "{\"format\":\"ams-compile-request/1\",\"variant\":\"senior\",\"glyphs\":[{\"name\":\"d.prop.alt\",\"bitmap\":[\"##\"],\"y_offset\":0,\"advance_width\":2},{\"name\":\"qsTea\",\"bitmap\":[\"  \",\"# \",\"  \",\" #\",\"  \",\"##\",\" #\",\"  \",\"  \"],\"y_offset\":0,\"advance_width\":null},{\"name\":\"qsTea\",\"bitmap\":[\"#\",\"#\",\"#\",\" \",\" \",\"#\",\" \",\" \",\" \"],\"y_offset\":0,\"advance_width\":8}],\"variation_sequences\":[],\"glyph_files\":[\"@AT@/kerning.yaml\",\"@AT@/metadata.yaml\",\"@AT@/store.yaml\",\"@AT@/zzz.yaml\"],\"glyph_names\":\"@AT@/names.yaml\",\"layout\":{\"compile\":{\"features\":\"@AT@/none.json\"}},\"outputs\":{\"regular\":\"@AT@/R.otf\",\"bold\":\"@AT@/B.otf\"}}",
+   "kerning.yaml": "kerning:\n  k0: {value: 3, right_family: [\"uni0300.s.t\"]}\n  k1: {value: -1, left_family: [\"b.alt\",\"space\"], right: [\"b\",\"uni200C\"]}\n",
+   "store.yaml": "glyphs:\n  i.prop: {bitmap: [\"  #\",\"#  \"], top_mark_y: 3}\n  dotlessi.prop: {bitmap: [\"  # #\",\"# ## \"], top_mark_y: -2}\n  \"o\": {bitmap: &B0 [\"\",\"\",\"\"], bottom_mark_y: 3, top_mark_y: -2}\n  \"uni0300.s.prop.t\": {advance_width: 0, bitmap: &B1 [], mark_base_y_adjust: {\"o\": -1.25}, is_mark: true, base_y_adjust: {\"i\":1,\"o\":4}}\n",
+   "zzz.yaml": "glyphs:\n  \"space\": {y_offset: 6, bitmap: &B0 [\"\"], bottom_mark_y: -1}\n  \"uni0308.prop.prop\": {top_mark_y: 1, base_y_adjust: {\"o\":5}, advance_width: 6, is_mark: false, bottom_mark_y: 8}\n  \"b.prop\": {bitmap: *B0, bottom_mark_y: 1, top_mark_y: 8, advance_width: 4, bottom_mark_x: 1}\n---\nglyphs:\n  \"space.prop\": {bitmap: &B0 [\"###  \",\"# ## \"], advance_width: 5, y_offset: 6}\n  \"uni200C.prop\": {bitmap: *B0}\n  \"b.alt.prop\": {top_mark_y: 3, bitmap: &B1 [], bottom_mark_y: -1}\n  \"uni0327.prop\": {is_mark: false, base_y_adjust: {\"b\":2,\"o\":-1}, advance_width: 3, bottom_mark_y: 7}\n  \"uni00e9\": {advance_width: 5, bitmap: *B1}\n",
+   "none.json": "[]\n"
+  },
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ]
+  }
+ },
+ {
+  "name": "kerning to a stance of a group except some glyphs, at 1000 units to the em (3003-0879)",
+  "replace": [
+   {
+    "file": "metadata.yaml",
+    "old": "  units_per_em: 550\n  pixel_size: 50",
+    "new": "  units_per_em: 1000\n  pixel_size: 25"
+   }
+  ],
+  "files": {
+   "request.json": "{\"format\":\"ams-compile-request/1\",\"variant\":\"senior\",\"glyphs\":[{\"name\":\"e.prop.s.t\",\"bitmap\":[\"#### \"],\"y_offset\":0,\"advance_width\":null}],\"variation_sequences\":[],\"glyph_files\":[\"@AT@/aaa.yaml\",\"@AT@/kerning.yaml\",\"@AT@/metadata.yaml\",\"@AT@/store.yaml\",\"@AT@/zzz.yaml\"],\"glyph_names\":\"@AT@/names.yaml\",\"layout\":{\"compile\":{\"features\":\"@AT@/none.json\"}},\"outputs\":{\"regular\":\"@AT@/R.otf\",\"bold\":\"@AT@/B.otf\"}}",
+   "kerning.yaml": "kerning:\n  k0: {value: -1, left_family: [\"d.alt\",\"i\"], right: [\"A.sc\"], right_group: alt}\n  k1: {value: 3, left: [\"uni0041\",\"uni0327.sc\"], except_left: [\"E.s.t\",\"dotlessi\"], right_stance: [\"cedilla\",\"d.alt\",\"uni0327\"], except_right: [\"A.sc\",\"u.s.t\"], right_group: sc}\n",
+   "store.yaml": "glyphs:\n  i.prop: {bitmap: [\"\",\"\"], top_mark_y: 1}\n  dotlessi.prop: {bitmap: [\"\",\"\"], top_mark_y: 7}\n  \"A.sc\": {bitmap: &B0 []}\n  \"c\": {top_mark_x: -1, bottom_mark_y: 5, bitmap: *B0, top_mark_y: 4}\n  \"qsTea.s.prop.t\": {bitmap: [\" ###\",\"# # \",\"### \",\"    \",\"####\",\"## #\",\"####\",\"##  \",\"  ##\"], bottom_mark_y: 7}\n  \"qsPea.prop\": {bitmap: [\"\",\"\",\"\",\"\",\"\",\"\"]}\n  \"cedilla\": {bitmap: &B1 [\"\",\"\",\"\"]}\n  \"qsTea.prop.alt\": {bitmap: [\" ##\",\"   \",\" ##\",\"  #\",\"  #\",\"   \"]}\n  \"E.alt.prop\": {bottom: \"cedilla\", top: \"cedilla\", base: \"c\", top_mark_y: 1, bitmap: [\"\"]}\n  \"qsTea.alt.prop\": {bitmap: [\"###  \",\"  ###\",\"#  ##\",\"#  # \",\"##   \",\"#### \"], kerning: [k1], advance_width: 4}\n  \"uni0300.prop\": {is_mark: false, bitmap: &B2 [\"### \",\" ###\"], base_y_adjust: {\"A.sc\":-4,\"c\":-1,\"i\":4}, mark_base_y_adjust: {\"c\": -0.25}}\n  \"periodcentered.alt.prop\": {y_offset: -2}\n  \"d.prop.alt\": {bitmap: &B3 [], top_mark_y: -2, bottom_mark_y: 8}\n  \"u10450.prop.s.t\": {advance_width: 4, kerning: [k1], y_offset: 3}\n",
+   "zzz.yaml": "glyphs:\n  \"uni0041.prop\": {bitmap: &B0 [\" #   \"], y_offset: 4}\n  \"cedilla.prop\": {bitmap: &B1 [\"\",\"\"]}\n  \"uni0301.alt.prop\": {mark_base_x_adjust: {\"c\": -1}, advance_width: 0, base_x_adjust: {\"d.alt\": -1}, bitmap: *B1, mark_base_y_adjust: {\"c\": -1.5}, is_mark: true, bottom_mark_y: 8, y_offset: 0}\n  \"b.prop\": {bitmap: &B2 [], bottom_mark_y: 6, top_mark_y: 0, top_mark_x: 0, y_offset: 1}\n  \"uni0327.prop.s.t\": {is_mark: false, y_offset: -1, bitmap: &B3 [\" ##\",\"###\"], base_x_adjust: {\"uni0300\": 1}}\n  \"qsTea.prop.prop\": {advance_width: 2, bitmap: [\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"\"]}\n",
+   "aaa.yaml": "glyphs:\n  \"uni0327.prop\": {top_mark_y: -2, is_mark: false}\n---\nglyphs:\n  \"o.prop\": {top_mark_y: 0, bitmap: &B0 [\"##\",\"# \"], bottom_mark_y: 4}\n  \"uni0327.sc\": {bitmap: &B1 [\"  \",\" #\"], is_mark: false, base_y_adjust: {\"b\":2}}\n  \"u.s.prop.t\": {top_mark_x: 1}\n  \"E.prop.s.t\": {kerning: [k0], y_offset: 1, bitmap: &B2 [\"#\",\" \",\" \"], advance_width: 4, top_mark_y: 6, bottom_mark_y: 8}\n  \"qsPea.sc\": {bitmap: [\"\",\"\",\"\",\"\",\"\",\"\"]}\n  \"uni0327.s.prop.t\": {is_mark: true, advance_width: 0, y_offset: 7, bitmap: &B3 [], top_mark_y: 5}\n",
+   "none.json": "[]\n"
+  },
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ]
+  }
+ },
+ {
+  "name": "a dotless i alone (3001-0340)",
+  "files": {
+   "request.json": "{\"format\":\"ams-compile-request/1\",\"variant\":\"senior\",\"glyphs\":[{\"name\":\"d.alt.prop\",\"bitmap\":[\"\"],\"y_offset\":0,\"advance_width\":2}],\"variation_sequences\":[],\"glyph_files\":[\"@AT@/metadata.yaml\",\"@AT@/store.yaml\"],\"glyph_names\":\"@AT@/names.yaml\",\"layout\":{\"compile\":{\"features\":\"@AT@/none.json\"}},\"outputs\":{\"regular\":\"@AT@/R.otf\",\"bold\":\"@AT@/B.otf\"}}",
+   "store.yaml": "glyphs:\n  i.prop: {bitmap: [\" ###\",\"# ##\"], top_mark_y: 5}\n  dotlessi.prop: {bitmap: [\"#    \",\"### #\"], top_mark_y: 0}\n",
+   "none.json": "[]\n"
+  },
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ]
+  }
+ },
+ {
+  "name": "a few glyphs (3001-0145)",
+  "files": {
+   "request.json": "{\"format\":\"ams-compile-request/1\",\"variant\":\"senior\",\"glyphs\":[{\"name\":\"qsPea.half\",\"bitmap\":[\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"\"],\"y_offset\":0,\"advance_width\":null},{\"name\":\"d.alt.prop\",\"bitmap\":[\"\"],\"y_offset\":0,\"advance_width\":null}],\"variation_sequences\":[],\"glyph_files\":null,\"glyph_names\":\"@AT@/names.yaml\",\"layout\":{\"compile\":{\"features\":\"@AT@/none.json\"}},\"outputs\":{\"regular\":\"@AT@/R.otf\",\"bold\":\"@AT@/B.otf\"}}",
+   "none.json": "[]\n"
+  },
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ]
+  }
+ },
+ {
+  "name": "two names of one code point (3001-0105)",
+  "files": {
+   "request.json": "{\"format\":\"ams-compile-request/1\",\"variant\":\"senior\",\"glyphs\":[{\"name\":\"qsTea\",\"bitmap\":[\"##\",\" #\",\"##\",\" #\",\"# \",\" #\"],\"y_offset\":0,\"advance_width\":3},{\"name\":\"qsTea_qsDay\",\"bitmap\":[\" ###\",\"# ##\",\"#   \",\" # #\",\"  ##\",\"##  \"],\"y_offset\":0,\"advance_width\":null},{\"name\":\"qsDay\",\"bitmap\":[\"\",\"\",\"\",\"\",\"\",\"\"],\"y_offset\":0,\"advance_width\":null},{\"name\":\"periodcentered\",\"bitmap\":[\"   ##\"],\"y_offset\":0,\"advance_width\":null},{\"name\":\"a.prop\",\"bitmap\":[\"\"],\"y_offset\":0,\"advance_width\":null}],\"variation_sequences\":[],\"glyph_files\":[\"@AT@/aaa.yaml\",\"@AT@/kerning.yaml\",\"@AT@/metadata.yaml\",\"@AT@/store.yaml\",\"@AT@/zzz.yaml\"],\"glyph_names\":\"@AT@/names.yaml\",\"layout\":{\"compile\":{\"features\":\"@AT@/none.json\"}},\"outputs\":{\"regular\":\"@AT@/R.otf\",\"bold\":\"@AT@/B.otf\"}}",
+   "kerning.yaml": "kerning:\n  k0: {value: 0, except_left: [\"space.alt\"], right: [\"A\",\"uni00B7.alt\"], right_group: alt}\n",
+   "store.yaml": "",
+   "zzz.yaml": "glyphs:\n  \"uni0041\": {advance_width: 2}\n  \"uni00B7.alt\": {advance_width: 2, bitmap: &B0 [\" \"]}\n  \"u1F600.prop\": {top_mark_y: 2}\n  \"A\": {bottom_mark_y: 5, top_mark_x: 1, bitmap: &B1 [], top_mark_y: -2}\n  \"d\": {bottom_mark_y: -1, top_mark_y: 2}\n  \"space.alt\": {}\n  \"uni0327.prop\": {bitmap: *B0, mark_base_x_adjust: {\"A\": 0}, is_mark: false, y_offset: 3}\n",
+   "aaa.yaml": "glyphs: {}\n",
+   "none.json": "[]\n"
+  },
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "the glyphs 'uni0041' and 'A' both stand for U+0041, and the cmap maps a code point to one glyph: leave one out, or correct the code point postscript_glyph_names.yaml gives its name"
+  }
+ },
+ {
+  "name": "a composite that inks outside its canvas (3003-1169)",
+  "files": {
+   "request.json": "{\"format\":\"ams-compile-request/1\",\"variant\":\"senior\",\"glyphs\":[{\"name\":\"periodcentered.lowered\",\"bitmap\":[\"#\"],\"y_offset\":0,\"advance_width\":null},{\"name\":\"qsTea\",\"bitmap\":[\"#\",\" \",\"#\",\"#\",\" \",\"#\",\" \",\" \",\"#\"],\"y_offset\":0,\"advance_width\":null}],\"variation_sequences\":[],\"glyph_files\":[\"@AT@/aaa.yaml\",\"@AT@/metadata.yaml\",\"@AT@/store.yaml\",\"@AT@/zzz.yaml\"],\"glyph_names\":\"@AT@/names.yaml\",\"layout\":{\"compile\":{\"features\":\"@AT@/none.json\"}},\"outputs\":{\"regular\":\"@AT@/R.otf\",\"bold\":\"@AT@/B.otf\"}}",
+   "store.yaml": "glyphs:\n  \"dieresis.sc\": {bitmap: &B0 [\" ## \"]}\n  \"uni00B7.alt.prop\": {advance_width: 7, bitmap: &B1 [\"\",\"\"], y_offset: 6}\n  \"u10450\": {bitmap: &B2 [\"  \",\"# \"], bottom_mark_y: 1}\n  \"space\": {y_offset: 2}\nmetadata: {}\n---\nglyphs:\n  \"cedilla.s.prop.t\": {y_offset: 7, bitmap: &B0 [\"#\",\" \",\"#\"]}\n  \"uni0327\": {is_mark: true, bitmap: &B1 [\"##   \",\" ##  \",\" #  #\"], advance_width: 0}\n  \"uniE6F1.prop\": {}\n  \"e.prop\": {bottom_mark_y: 4, advance_width: 5, top_mark_x: -1, bitmap: &B2 [\"##  \",\"#  #\"], top_mark_y: 1}\n  \"grave.s.prop.t\": {bitmap: *B0, advance_width: 0}\n  \"uni0301.sc\": {is_mark: true, bitmap: &B3 [], y_offset: 3, advance_width: 0}\n  \"b\": {top: \"uni0327\", base: \"e\"}\n  \"uniE6F1\": {bitmap: [\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"\"]}\n  \"u10450.prop\": {bitmap: *B2}\n  \"d.prop\": {base: \"e\"}\n  \"cedilla.prop\": {advance_width: 1}\n  \"c.prop\": {base: \"e.prop\", top: \"dieresis.sc\"}\n",
+   "zzz.yaml": "glyphs:\n  \"u10450.prop\": {bitmap: &B0 [], y_offset: 1}\n  \"space.prop\": {bitmap: &B1 [\" \",\" \"], advance_width: 6}\n  \"E.prop\": {advance_width: 5, bitmap: &B2 [\"#   \"]}\n  \"A.prop\": {bottom_mark_y: 2, top_mark_y: 2, bitmap: &B3 [\"  \",\" #\",\" #\"]}\n  \"qsTea.alt\": {bitmap: [\"  #\",\"## \",\" ##\",\"###\",\"   \",\"   \"]}\n  \"e.prop.s.t\": {top_mark_y: 8, bottom_mark_y: 0, y_offset: 3}\n  \"o.prop\": {advance_width: 7, bitmap: &B4 [], top_mark_y: -1, bottom_mark_y: 2}\n---\nglyphs:\n  \"u10450.prop.s.t\": {y_offset: -3, bitmap: &B0 [\"##\",\"  \",\" #\"]}\n  \"uni0327.sc\": {bitmap: &B1 [], y_offset: 1, is_mark: true, advance_width: 0}\n",
+   "aaa.yaml": "glyphs:\n  \"u10450.alt\": {bitmap: &B0 [\"\",\"\"], advance_width: 2}\n  \"cedilla.prop\": {bitmap: &B1 [\" \"]}\n  \"uni00B7\": {y_offset: 5, advance_width: 0}\n",
+   "none.json": "[]\n"
+  },
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "Composite glyph 'b' lays a pixel at column -1, outside its 5-pixel canvas: its top accent 'uni0327', moved 1 pixel left by the `top_mark_x` of its base 'e', overhangs the wider of the letter and the accent, and a composite is no wider than that: give 'b' a bitmap of its own"
+  }
+ },
+ {
+  "name": "a composite of a bottom accent the font lacks (3001-0074)",
+  "replace": [
+   {
+    "file": "metadata.yaml",
+    "old": "  units_per_em: 550\n  pixel_size: 50",
+    "new": "  units_per_em: 1000\n  pixel_size: 25"
+   }
+  ],
+  "files": {
+   "request.json": "{\"format\":\"ams-compile-request/1\",\"variant\":\"senior\",\"glyphs\":[],\"variation_sequences\":[],\"glyph_files\":[\"@AT@/aaa.yaml\",\"@AT@/metadata.yaml\",\"@AT@/zzz.yaml\"],\"glyph_names\":\"@AT@/names.yaml\",\"layout\":{\"compile\":{\"features\":\"@AT@/none.json\"}},\"outputs\":{\"regular\":\"@AT@/R.otf\",\"bold\":\"@AT@/B.otf\"}}",
+   "zzz.yaml": "glyphs:\n  \"qsTea.prop\": {bottom_mark_y: 6, bitmap: [\"## #\",\"### \",\" ## \",\"### \",\"#   \",\"# # \"]}\n  \"uni0300.prop\": {mark_base_y_adjust: {\"qsTea\": 1.5}, advance_width: 0, is_mark: true, bitmap: &B0 [\" ###\",\"#  #\",\"# # \"], top_mark_y: 6, base_y_adjust: {}}\n  \"e\": {bottom_mark_y: 5, bitmap: &B1 [\" \",\" \"]}\n  \"uni0327.s.prop.t\": {y_offset: 5, bitmap: *B0, is_mark: false}\n  \"uni200C\": {y_offset: -3, bottom_mark_y: 7, bitmap: *B1}\n  \"e.prop.alt\": {}\n  \"E.prop.prop\": {bottom_mark_x: 1, advance_width: 8, top_mark_y: -2, bottom_mark_y: 1}\n  \"a.s.prop.t\": {top_mark_y: 7, bottom_mark_y: 2, bitmap: &B2 [], y_offset: 5}\n---\nglyphs:\n",
+   "aaa.yaml": "glyphs:\n  \"uni0300\": {advance_width: 0, bitmap: &B0 [], y_offset: 4, is_mark: true, mark_base_y_adjust: {\"E.prop\": -0.75}, base_y_adjust: {}}\n  \"qsTea.prop.alt\": {advance_width: 0, bitmap: [\" \",\"#\",\"#\",\"#\",\"#\",\" \",\" \",\" \",\"#\"]}\n  \"uni00E9.prop.alt\": {y_offset: -1, bottom_mark_y: 1, bitmap: &B1 [\"## ##\",\"##  #\"]}\n  \"uni0041\": {bitmap: *B0}\n  \"u\": {y_offset: 7, advance_width: 3, bitmap: &B2 [], top_mark_y: 8}\n  \"uni00B7.prop.s.t\": {bottom_mark_y: 5, bitmap: *B1}\n  \"o\": {bottom: \"uni0327.s.prop.t\", base: \"E.prop.prop\", y_offset: 0}\n",
+   "none.json": "[]\n"
+  },
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "Composite glyph 'o' references bottom accent 'uni0327.s.prop.t' which doesn't exist"
+  }
+ }
+]

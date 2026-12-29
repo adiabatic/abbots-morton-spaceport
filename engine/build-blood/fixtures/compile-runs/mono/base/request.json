@@ -1,0 +1,140 @@
+{
+  "format": "ams-compile-request/1",
+  "variant": "mono",
+  "glyphs": [
+    {
+      "name": "qsPea.prop",
+      "bitmap": [
+        "#  ",
+        "#  ",
+        "#  ",
+        "###",
+        "  #",
+        "  #"
+      ],
+      "y_offset": 0,
+      "advance_width": null
+    },
+    {
+      "name": "qsPea",
+      "bitmap": [
+        "#    ",
+        "#    ",
+        "#    ",
+        "###  ",
+        "  #  ",
+        "  #  "
+      ],
+      "y_offset": 0,
+      "advance_width": null
+    },
+    {
+      "name": "qsTea.prop",
+      "bitmap": [
+        "###",
+        " # ",
+        " # ",
+        " # ",
+        " # ",
+        " # "
+      ],
+      "y_offset": 0,
+      "advance_width": null
+    },
+    {
+      "name": "qsTea",
+      "bitmap": [
+        "###  ",
+        " #   ",
+        " #   ",
+        " #   ",
+        " #   ",
+        " #   "
+      ],
+      "y_offset": 0,
+      "advance_width": null
+    },
+    {
+      "name": "qsTea.half.prop",
+      "bitmap": [
+        "## ",
+        " # ",
+        " # ",
+        " # ",
+        " # ",
+        " # "
+      ],
+      "y_offset": 0,
+      "advance_width": null
+    },
+    {
+      "name": "qsOy.prop",
+      "bitmap": [
+        "###",
+        "# #",
+        "# #",
+        "###",
+        "  #",
+        "  #",
+        "  #",
+        "  #",
+        "  #"
+      ],
+      "y_offset": -3,
+      "advance_width": null
+    },
+    {
+      "name": "qsOy",
+      "bitmap": [
+        "###  ",
+        "# #  ",
+        "# #  ",
+        "###  ",
+        "  #  ",
+        "  #  ",
+        "  #  ",
+        "  #  ",
+        "  #  "
+      ],
+      "y_offset": -3,
+      "advance_width": null
+    },
+    {
+      "name": "qsTea.half",
+      "bitmap": [
+        "##   ",
+        " #   ",
+        " #   ",
+        " #   ",
+        " #   ",
+        " #   "
+      ],
+      "y_offset": 0,
+      "advance_width": null
+    }
+  ],
+  "variation_sequences": [
+    [
+      65025,
+      [
+        [
+          58962,
+          "qsTea.half"
+        ]
+      ]
+    ]
+  ],
+  "glyph_files": [
+    "@AT@/kerning.yaml",
+    "@AT@/letters.yaml",
+    "@AT@/metadata.yaml"
+  ],
+  "glyph_names": "@AT@/names.yaml",
+  "layout": {
+    "departure": "@AT@/departure.otf"
+  },
+  "outputs": {
+    "regular": "@AT@/R.otf",
+    "bold": "@AT@/B.otf"
+  }
+}

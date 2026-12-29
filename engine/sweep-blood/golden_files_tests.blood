@@ -6,7 +6,7 @@ priv const LEFT_VARIABLE: str = "AMS_LEAVE_GOLDENS"
 
 priv fn leaves_goldens() -> bool needs { std.sys.Env } { std.sys.Env.var(LEFT_VARIABLE).is_some() }
 
-/// Leaves the whole text of the golden at `path` in this package's folder, the unpacked text for one that is kept packed, and answers whether goldens are asked for.
+/// Leaves the whole text of the golden at `path` in this package's folder, and answers whether goldens are asked for.
 priv fn leave_golden(path: str, made: str) -> bool needs { std.sys.Env, std.sys.Fs } {
     let .Some(folder) = std.sys.Env.var(LEFT_VARIABLE) else { return false }
     let left = try std.sys.write_text("$folder/${ams_kernel.sha256_hex(std.bytes.of_str(path))}.json", "{\"file\":${ams_kernel.json_str("sweep-blood/$path")},\"text\":${ams_kernel.json_str(made)}}")

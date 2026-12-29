@@ -1585,13 +1585,13 @@ def _code_point(name: str, glyph_names: dict[str, int]) -> int | None:
     return glyph_names.get(name)
 
 
-def midword_glyphs() -> tuple[str, ...]:
-    """The namer dot's mid-word glyphs this checkout's glyph files (`compile_exec.font_data`) give, as `ams-build` takes them for a build (`midword_glyphs` in `engine/build-blood/junior.blood`), for the tests that compile the whole font: every glyph name the proportional fonts hold whose code point is an ASCII or Latin letter or digit, sorted. A key that ends in `.prop`, or holds `.prop.`, names its glyph less that `.prop`, and a plain key whose name such a key takes is left out. engine/test_build_family.py holds them to `ams-build`'s."""
+def midword_glyphs(root: Path | None = None) -> tuple[str, ...]:
+    """The namer dot's mid-word glyphs the glyph files of the checkout `root`, or of this checkout where it is None, give (`compile_exec.font_data`), as `ams-build` takes them for a build (`midword_glyphs` in `engine/build-blood/junior.blood`), for the tests that compile the whole font: every glyph name the proportional fonts hold whose code point is an ASCII or Latin letter or digit, sorted. A key that ends in `.prop`, or holds `.prop.`, names its glyph less that `.prop`, and a plain key whose name such a key takes is left out. engine/test_build_family.py holds them to `ams-build`'s."""
     import yaml
 
     from engine.pipeline import compile_exec
 
-    glyph_files, names_path = compile_exec.font_data()
+    glyph_files, names_path = compile_exec.font_data() if root is None else compile_exec.font_data(root)
     loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
     keys = {
         key

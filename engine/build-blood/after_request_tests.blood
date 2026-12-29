@@ -39,6 +39,7 @@ priv fn distinct_refusal(root: str, from: str, to: str, dangles: str) -> str nee
     ams_sweep.make_directories("$root/in/site")?
     ams_sweep.make_directories("$root/out")?
     for entry in std.sys.Fs.list(package_file(MINI_BUILD))? { if entry.name != "site" { put_text("$root/in/${entry.name}", entry.name)? } }
+    for name in MINI_TABLE_FILES { put_text("$root/in/$name", name)? }
     put_text("$root/in/site/the-manual.html", "page")?
     if !dangles.is_empty() { std.sys.Fs.symlink("$root/gone", "$root/$dangles")? }
     let text = after_request_text().replace("@IN@", "$root/in").replace("@OUT@", "$root/out")

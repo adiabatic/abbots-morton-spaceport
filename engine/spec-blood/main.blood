@@ -21,7 +21,7 @@ priv const USAGE: str = """
            ams-spec read-yaml|read-glyph-files < <JSON array of texts>
     """
 
-priv fn usage(problem: str) -> u8 needs { std.sys.Stdio } {
+pub fn usage(problem: str) -> u8 needs { std.sys.Stdio } {
     std.sys.Stdio.eprintln("ams-spec: $problem\n${USAGE.trim_end()}")
     2
 }
@@ -172,14 +172,6 @@ priv fn run_load(command: str, arguments: [str]) -> u8 needs { std.sys.Fs, std.s
 priv fn write_answer(answer: str) -> u8 needs { std.sys.Stdio } {
     std.sys.Stdio.write_out(answer) catch { std.sys.IoError { .. } => return 1 }
     0
-}
-
-pub fn main() -> u8 {
-    provide { std.sys.Host } {
-        ams_kernel.settle_streams()
-        let .Some(arguments) = ams_kernel.read_arguments() else { return usage("an argument is not valid Unicode") }
-        run(arguments)
-    }
 }
 
 /// The exit status of a command line, given without the program's name.
