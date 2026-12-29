@@ -225,7 +225,9 @@
     "sequences": 156,
     "shaping_runs": 156,
     "exemplars/0/text": "",
-    "exemplars/0/kind": "gap"
+    "exemplars/0/kind": "gap",
+    "exemplars/0/expected": "gap 0 at junction (exit (300, 300))",
+    "exemplars/0/got": "entry (250, 300) (qsPea.half.ex-y6 -> qsPea.full.en-y6)"
    },
    "keys": {
     "divergences_by_kind": [
@@ -342,7 +344,10 @@
    "answer": {
     "config": "ss10",
     "sequences": 156,
-    "shaping_runs": 156
+    "shaping_runs": 156,
+    "exemplars/0/expected": "offset (0, 0) advance 250 (qsPea.ss10)",
+    "exemplars/0/got": "offset (0, 0) advance 200",
+    "exemplars/0/kind": "overlay-position"
    },
    "keys": {
     "divergences_by_kind": [
@@ -405,7 +410,9 @@
     "config": "ss05",
     "sequences": 50,
     "shaping_runs": 50,
-    "exemplars/0/got": "no facing pair of their sides"
+    "exemplars/0/got": "no facing pair of their sides",
+    "exemplars/0/expected": "a facing pair in kern-classes.json for qsLow.sole.en-y0 | qsLow.sole.ex-y5",
+    "exemplars/0/kind": "kern-side"
    },
    "keys": {
     "divergences_by_kind": [

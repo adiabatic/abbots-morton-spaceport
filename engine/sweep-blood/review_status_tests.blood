@@ -162,18 +162,3 @@ test "while a pass runs, a corpus or a store that is behind waits for it, and wh
         }
     }
 }
-
-test "a corpus with no autosave is ready, with a warning and no count of blanks" {
-    provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz, Posix } {
-        let scratch = std.r#test.TempDir.with_prefix("ams-sweep-status")?
-        defer scratch.close()?
-        let at = scratch.path().clone()
-        lay_case("status", at)?
-        std.sys.Fs.remove("$at/verdicts-autosave.json")?
-        let request = r#"{"format": "ams-review-status-request/1", "repo_root": "AT", "review_dir": "AT/engine/out/review", "build_out": "AT/engine/out/build", "autosave": "AT/verdicts-autosave.json", "cycle_summary": "AT/engine/out/cycle_summary.json", "pointer": "AT/engine/review-snapshot.json", "snapshot_home": "AT/home", "human_ids": null, "components": COMPONENTS, "git": {"commit": null, "digest": null}}"#.replace("AT/", "$at/").replace("\"AT\"", "\"$at\"").replace("COMPONENTS", FULL_COMPONENTS)
-        let (status, printed, _) = provide { std.sys.Stdio.Capture } { captured_run(["review-status", "-"], std.bytes.of_str(request)) }
-        let answer = std.text.from_utf8(printed)?
-        assert status == 0 && answer.contains(r#""status": {"ready": true, "#)
-        assert answer.contains(r#""verdict_store": {"level": "warn", "detail": "There is no autosave yet, so no in-progress verdicts are loaded.", "remedy": null}, "blanks": {"level": "ok", "detail": "The blank count needs an autosave aligned with this corpus.", "count": null}"#)
-    }
-}

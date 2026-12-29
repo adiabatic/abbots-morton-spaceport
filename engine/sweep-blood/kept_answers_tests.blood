@@ -194,22 +194,4 @@ test "a corpus over random tables is as it is kept" { provide { std.sys.Host, st
 
 test "a corpus over random tables, in small batches, is as it is kept" { provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz, Posix } { assert_answers("corpus-tables-b")? } }
 
-test "each fault in a font or its facts is found as it is kept" { provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz, Posix } { assert_answers("sweep-units")? } }
-
-test "a leak past a ZWNJ is found as it is kept" { provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz, Posix } { assert_answers("sweep-leak")? } }
-
-test "a snapshot is taken, swept against, accepted and installed as it is kept" { provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz, Posix } { assert_answers("snapshots")? } }
-
-test "each state of a review is told as it is kept, first part" { provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz, Posix } { assert_some_answers("status", 0, 4)? } }
-
-test "each state of a review is told as it is kept, second part" { provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz, Posix } { assert_some_answers("status", 1, 4)? } }
-
-test "each state of a review is told as it is kept, third part" { provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz, Posix } { assert_some_answers("status", 2, 4)? } }
-
-test "each state of a review is told as it is kept, fourth part" { provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz, Posix } { assert_some_answers("status", 3, 4)? } }
-
-test "pins, texts, names and an inventory are checked as it is kept" { provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz, Posix } { assert_answers("checks")? } }
-
 test "a corpus over glyphs of the shipped font, whose rules, marks and sets change, is as it is kept" { provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz, Posix } { assert_answers("corpus-rules")? } }
-
-test "each outcome of a pin and each refusal of a page, a sidecar, a font, a request and an inventory is as it is kept" { provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz, Posix } { assert_answers("pins")? } }

@@ -100,5 +100,66 @@
     "divergences_by_kind": []
    }
   }
+ },
+ {
+  "name": "misordered, the ligature after a ZWNJ, without it, and its first letter alone after it",
+  "goes_on": true,
+  "arguments": [
+   "sweep-font",
+   "@AT@/spec.json",
+   "@AT@/misordered.json",
+   "@AT@/misordered.otf",
+   "--config=default",
+   "--texts=-"
+  ],
+  "input": "E653 E665 200C E652 E679\nE653 E665 E652 E679\nE653 E665 200C E652\n",
+  "expect": {
+   "status": 0,
+   "answer": {
+    "sequences": 3,
+    "shaping_runs": 3
+   },
+   "keys": {
+    "divergences_by_kind": [],
+    "first_seen": []
+   }
+  }
+ },
+ {
+  "name": "misordered_unlocked_whole, the ligature after a ZWNJ, without it, and its first letter alone after it",
+  "goes_on": true,
+  "arguments": [
+   "sweep-font",
+   "@AT@/spec.json",
+   "@AT@/misordered_unlocked_whole.json",
+   "@AT@/misordered_unlocked_whole.otf",
+   "--config=default",
+   "--texts=-"
+  ],
+  "input": "E653 E665 200C E652 E679\nE653 E665 E652 E679\nE653 E665 200C E652\n",
+  "expect": {
+   "status": 0,
+   "answer": {
+    "sequences": 3,
+    "shaping_runs": 3,
+    "divergences_by_kind": {
+     "split": 1,
+     "name": 1
+    },
+    "exemplars/0/text": "‌",
+    "exemplars/0/position": 1,
+    "exemplars/0/kind": "split",
+    "exemplars/0/expected": "qsMay.loop.en-y0 (split halves)",
+    "exemplars/0/got": "qsMay.loop.en-y0.ex-bind-pulled-back (full)",
+    "exemplars/1/text": "‌",
+    "exemplars/1/position": 1,
+    "exemplars/1/kind": "name",
+    "exemplars/1/expected": "qsMay.loop.en-y0",
+    "exemplars/1/got": "qsMay.loop.en-y0.ex-bind-pulled-back"
+   },
+   "lengths": {
+    "exemplars": 2
+   }
+  }
  }
 ]

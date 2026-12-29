@@ -29,7 +29,75 @@
     "pins/15/status": "invalid",
     "pins/16/status": "invalid",
     "pins/17/status": "invalid",
-    "pins/18/status": "invalid"
+    "pins/18/status": "invalid",
+    "pins/0/checked_runs": 1,
+    "pins/0/vocabulary": [],
+    "pins/0/errors": [],
+    "pins/1/checked_runs": 1,
+    "pins/1/vocabulary": [],
+    "pins/1/errors": [],
+    "pins/2/checked_runs": 1,
+    "pins/2/vocabulary": [],
+    "pins/2/errors": [],
+    "pins/3/checked_runs": 1,
+    "pins/3/vocabulary": [],
+    "pins/3/errors": [],
+    "pins/4/checked_runs": 1,
+    "pins/4/vocabulary": [],
+    "pins/4/errors": [
+     "[f.otf] No interpretation matched for run '\\ue650\\ue67a' in '·Pea+|Utter' (shaped: ['qsPea.full.ex-y0', 'qsUtter.mono.en-y0']; junctions: ['y0']).\n  Interpretation 1: Glyph 0: expected base qsPea_qsUtter, got 'qsPea.full.ex-y0'\n  Interpretation 2: Connection 0: expected break between qsPea.full.ex-y0 and qsUtter.mono.en-y0, got 'y0'"
+    ],
+    "pins/5/checked_runs": 1,
+    "pins/5/vocabulary": [],
+    "pins/5/errors": [
+     "[f.otf] No interpretation matched for run '\\ue650\\ue67a' in '·Pea+Utter' (shaped: ['qsPea.full.ex-y0', 'qsUtter.mono.en-y0']; junctions: ['y0']).\n  Interpretation 1: Glyph 0: expected base qsPea_qsUtter, got 'qsPea.full.ex-y0'"
+    ],
+    "pins/6/checked_runs": 0,
+    "pins/6/vocabulary": [
+     "small.html:7: '·Day+Utter' does not fit its text: Token {'base': 'qsDay', 'lig_base': 'qsUtter', 'lig_mode': None, 'variants': [], 'neg_variants': [], 'exact_glyph': False} overruns text at char 1"
+    ],
+    "pins/6/errors": [],
+    "pins/7/checked_runs": 1,
+    "pins/7/errors": [],
+    "pins/8/checked_runs": 0,
+    "pins/8/vocabulary": [],
+    "pins/8/errors": [
+     "non-monotonic clusters shaping 'אב': (1, 0)"
+    ],
+    "pins/9/checked_runs": 1,
+    "pins/9/vocabulary": [],
+    "pins/9/errors": [],
+    "pins/10/checked_runs": 1,
+    "pins/10/vocabulary": [],
+    "pins/10/errors": [
+     "[f.otf] the font has no ss09, which run '\\ue652\\ue67a' of '·Tea ~b~ ·Utter' turns on"
+    ],
+    "pins/11/checked_runs": 1,
+    "pins/11/vocabulary": [
+     "small.html:12: unknown modifier .noentry: doc/data-expect.md lists the vocabulary (`CheckFont.modifier_holds`)"
+    ],
+    "pins/11/errors": [],
+    "pins/12/checked_runs": 1,
+    "pins/12/vocabulary": [],
+    "pins/12/errors": [
+     "[f.otf] No interpretation matched for run '\\ue650\\ue652' in '·Pea ~x~ ·Tea' (shaped: ['qsPea.full', 'qsTea.full']; junctions: ['break']).\n  Interpretation 1: Connection 0: expected join at y=5 between qsPea.full and qsTea.full, got 'break'"
+    ],
+    "pins/13/checked_runs": 1,
+    "pins/13/vocabulary": [],
+    "pins/13/errors": [],
+    "pins/14/checked_runs": 1,
+    "pins/14/vocabulary": [],
+    "pins/14/errors": [
+     "[f.otf] No interpretation matched for run '\\ue650\\ue652' in '·Pea ~x~ ·Tea' (shaped: ['qsPea.full', 'qsTea.full']; junctions: ['break']).\n  Interpretation 1: Connection 0: expected join at y=5 between qsPea.full and qsTea.full, got 'break'"
+    ],
+    "pins/15/checked_runs": 1,
+    "pins/15/vocabulary": [
+     "small.html:16: modifier .half is read from the glyph-facts sidecar, and f.otf has none"
+    ],
+    "pins/15/errors": [],
+    "pins/16/checked_runs": 1,
+    "pins/17/checked_runs": 1,
+    "pins/18/checked_runs": 1
    },
    "lengths": {
     "pins": 19
@@ -39,7 +107,9 @@
     "non-monotonic clusters shaping",
     "the font has no ss09",
     "modifier .half is read from the glyph-facts sidecar, and f.otf has none",
-    "is read from the glyph-facts sidecar, and f.otf has none"
+    "is read from the glyph-facts sidecar, and f.otf has none",
+    "\"vocabulary\":[\"small.html:8: '",
+    "': the run holds 17 maybe-ligatures, and the checker reads at most 16 in one run"
    ]
   }
  },
@@ -68,6 +138,9 @@
    },
    "unprinted": [
     "modifier .half is read from the glyph-facts sidecar, and f.otf has none"
+   ],
+   "printed": [
+    "Interpretation 1: Glyph 0: expected the isolated form of qsTea, got 'qsTea.full'"
    ]
   }
  },
@@ -187,7 +260,21 @@
     "texts/1/match": null,
     "texts/2/match": null,
     "texts/3/match": null,
-    "texts/3/failures": []
+    "texts/3/failures": [],
+    "texts/0/clusters": [
+     0,
+     1
+    ],
+    "texts/0/failures": [
+     "[f.otf] No interpretation matched for run '\\ue652\\ue67a' in '·Tea | ·Utter' (shaped: ['qsTea.full.ex-y0', 'qsUtter.mono.en-y0']; junctions: ['y0']).\n  Interpretation 1: Connection 0: expected break between qsTea.full.ex-y0 and qsUtter.mono.en-y0, got 'y0'"
+    ],
+    "texts/1/failures": [
+     "[f.otf] No interpretation matched for run '\\ue652\\ue67a' in '·Tea | ·Utter' (shaped: ['qsTea.full.ex-y0', 'qsUtter.mono.en-y0']; junctions: ['y0']).\n  Interpretation 1: Connection 0: expected break between qsTea.full.ex-y0 and qsUtter.mono.en-y0, got 'y0'",
+     "[f.otf] No interpretation matched for run '\\ue652\\ue67a' in '·Tea ~x~ ·Utter' (shaped: ['qsTea.full.ex-y0', 'qsUtter.mono.en-y0']; junctions: ['y0']).\n  Interpretation 1: Connection 0: expected join at y=5 between qsTea.full.ex-y0 and qsUtter.mono.en-y0, got 'y0'"
+    ],
+    "texts/2/failures": [
+     "[f.otf] the font has no ss09, which run '\\ue652\\ue67a' of '·Tea ~b~ ·Utter' turns on"
+    ]
    },
    "lengths": {
     "texts": 4
@@ -195,6 +282,89 @@
    "printed": [
     "the font has no ss09"
    ]
+  }
+ },
+ {
+  "name": "a text without candidates",
+  "goes_on": true,
+  "arguments": [
+   "check-texts",
+   "@AT@/f.otf",
+   "-",
+   "--glyph-facts=@AT@/few.json"
+  ],
+  "input": "{\"text\": \"\", \"features\": [], \"kern\": true, \"expects\": []}\n",
+  "expect": {
+   "status": 0,
+   "answer": {
+    "texts/0/names": [
+     "qsTea.full.ex-y0",
+     "qsUtter.mono.en-y0"
+    ],
+    "texts/0/clusters": [
+     0,
+     1
+    ],
+    "texts/0/junctions": [
+     "y0"
+    ],
+    "texts/0/match": null,
+    "texts/0/failures": [],
+    "glyphs/qsTea.full.ex-y0/name": {
+     "base": "qsTea",
+     "stance": "full",
+     "entry": null,
+     "exit": 0,
+     "adjustments": [],
+     "features": [],
+     "locked": false
+    },
+    "glyphs/qsTea.full.ex-y0/facts": {
+     "traits": [],
+     "bitmap": null,
+     "isolated": false
+    },
+    "glyphs/qsTea.full.ex-y0/outline": 0,
+    "glyphs/qsUtter.mono.en-y0/outline": 1,
+    "texts/0/positions": [
+     [
+      0,
+      0,
+      100
+     ],
+     [
+      -50,
+      0,
+      250
+     ]
+    ]
+   },
+   "keys": {
+    "glyphs": [
+     "qsTea.full.ex-y0",
+     "qsUtter.mono.en-y0"
+    ]
+   }
+  }
+ },
+ {
+  "name": "a text without candidates, for its glyphs alone",
+  "goes_on": true,
+  "arguments": [
+   "check-texts",
+   "@AT@/f.otf",
+   "-",
+   "--glyphs-only"
+  ],
+  "input": "{\"text\": \"\", \"features\": [], \"kern\": true, \"expects\": []}\n",
+  "expect": {
+   "status": 0,
+   "answer": {
+    "texts/0/junctions": [
+     "break"
+    ],
+    "glyphs/qsTea.full.ex-y0/facts": null
+   }
   }
  },
  {
@@ -236,7 +406,7 @@
   "input": "{\"text\": \"\", \"features\": [], \"kern\": true, \"expects\": [\"·Pea·Tea\"]}\n",
   "expect": {
    "status": 1,
-   "refused": "Expected connection operator at pos 4"
+   "refused": "ams-sweep: request 1, candidate '·Pea·Tea': Expected connection operator at pos 4: '·Tea'"
   }
  },
  {
@@ -250,7 +420,7 @@
   "input": "{\"text\": \"\", \"features\": [], \"kern\": true, \"expects\": [\"·Pea.noentry\"]}\n",
   "expect": {
    "status": 1,
-   "refused": "unknown modifier .noentry: doc/data-expect.md lists the vocabulary (`CheckFont.modifier_holds`)"
+   "refused": "ams-sweep: request 1, candidate '·Pea.noentry': unknown modifier .noentry: doc/data-expect.md lists the vocabulary (`CheckFont.modifier_holds`)"
   }
  },
  {
@@ -267,6 +437,201 @@
   "expect": {
    "status": 1,
    "refused": "ams-sweep: @AT@/i.json: texts[0].glyphs[0] names none of the 1 it may"
+  }
+ },
+ {
+  "name": "an inventory of a glyph that HarfBuzz does not give",
+  "goes_on": true,
+  "files": {
+   "inventory.json": "{\"configs\":[\"default\"],\"runes\":[{\"name\":\"qsPea\"}],\"glyphs\":[{\"name\":\"nonesuch\",\"rune\":0}],\"texts\":[{\"cp\":[58960],\"config\":0,\"glyphs\":[0],\"x\":[0],\"zwnj\":[],\"notation\":\"the text\"}]}"
+  },
+  "arguments": [
+   "check-inventory",
+   "@AT@/f.otf",
+   "@AT@/inventory.json"
+  ],
+  "expect": {
+   "status": 0,
+   "answer": {
+    "format": "ams-inventory-check/1",
+    "texts": 1,
+    "problems": [
+     "texts[0] the text under default: HarfBuzz gives [('qsPea.full', 0)], the inventory [(['nonesuch'], 0)]"
+    ]
+   }
+  }
+ },
+ {
+  "name": "an inventory that HarfBuzz sets alike",
+  "goes_on": true,
+  "files": {
+   "inventory.json": "{\"configs\":[\"default\"],\"runes\":[{\"name\":\"qsPea\"}],\"glyphs\":[{\"name\":\"qsPea.full\",\"rune\":0}],\"texts\":[{\"cp\":[58960],\"config\":0,\"glyphs\":[0],\"x\":[0],\"zwnj\":[],\"notation\":\"the text\"}]}"
+  },
+  "arguments": [
+   "check-inventory",
+   "@AT@/f.otf",
+   "@AT@/inventory.json"
+  ],
+  "expect": {
+   "status": 0,
+   "answer": {
+    "format": "ams-inventory-check/1",
+    "texts": 1,
+    "problems": []
+   }
+  }
+ },
+ {
+  "name": "an inventory of a glyph in another place",
+  "goes_on": true,
+  "files": {
+   "inventory.json": "{\"configs\":[\"default\"],\"runes\":[{\"name\":\"qsPea\"}],\"glyphs\":[{\"name\":\"qsPea.full\",\"rune\":0}],\"texts\":[{\"cp\":[58960],\"config\":0,\"glyphs\":[0],\"x\":[1],\"zwnj\":[],\"notation\":\"the text\"}]}"
+  },
+  "arguments": [
+   "check-inventory",
+   "@AT@/f.otf",
+   "@AT@/inventory.json"
+  ],
+  "expect": {
+   "status": 0,
+   "answer": {
+    "format": "ams-inventory-check/1",
+    "texts": 1,
+    "problems": [
+     "texts[0] the text under default: HarfBuzz gives [('qsPea.full', 0)], the inventory [(['qsPea.full'], 1)]"
+    ]
+   }
+  }
+ },
+ {
+  "name": "an inventory that leaves the kern out",
+  "goes_on": true,
+  "files": {
+   "inventory.json": "{\"configs\":[\"default\"],\"runes\":[{\"name\":\"qsPea\"}],\"glyphs\":[{\"name\":\"qsIt.sole\",\"rune\":0},{\"name\":\"qsPea.full\",\"rune\":0}],\"texts\":[{\"cp\":[58992,58960],\"config\":0,\"glyphs\":[0,1],\"x\":[0,2],\"zwnj\":[],\"notation\":\"the text\"}]}"
+  },
+  "arguments": [
+   "check-inventory",
+   "@AT@/f.otf",
+   "@AT@/inventory.json"
+  ],
+  "expect": {
+   "status": 0,
+   "answer": {
+    "format": "ams-inventory-check/1",
+    "texts": 1,
+    "problems": []
+   }
+  }
+ },
+ {
+  "name": "an inventory that puts the kern in",
+  "goes_on": true,
+  "files": {
+   "inventory.json": "{\"configs\":[\"default\"],\"runes\":[{\"name\":\"qsPea\"}],\"glyphs\":[{\"name\":\"qsIt.sole\",\"rune\":0},{\"name\":\"qsPea.full\",\"rune\":0}],\"texts\":[{\"cp\":[58992,58960],\"config\":0,\"glyphs\":[0,1],\"x\":[0,1],\"zwnj\":[],\"notation\":\"the text\"}]}"
+  },
+  "arguments": [
+   "check-inventory",
+   "@AT@/f.otf",
+   "@AT@/inventory.json"
+  ],
+  "expect": {
+   "status": 0,
+   "answer": {
+    "format": "ams-inventory-check/1",
+    "texts": 1,
+    "problems": [
+     "texts[0] the text under default: HarfBuzz gives [('qsIt.sole', 0), ('qsPea.full', 2)], the inventory [(['qsIt.sole'], 0), (['qsPea.full'], 1)]"
+    ]
+   }
+  }
+ },
+ {
+  "name": "an inventory that puts the join in",
+  "goes_on": true,
+  "files": {
+   "inventory.json": "{\"configs\":[\"default\"],\"runes\":[{\"name\":\"qsPea\"}],\"glyphs\":[{\"name\":\"qsPea.half.ex-y6\",\"rune\":0},{\"name\":\"qsPea.full.en-y6\",\"rune\":0}],\"texts\":[{\"cp\":[58960,58960],\"config\":0,\"glyphs\":[0,1],\"x\":[0,4],\"zwnj\":[],\"notation\":\"the text\"}]}"
+  },
+  "arguments": [
+   "check-inventory",
+   "@AT@/f.otf",
+   "@AT@/inventory.json"
+  ],
+  "expect": {
+   "status": 0,
+   "answer": {
+    "format": "ams-inventory-check/1",
+    "texts": 1,
+    "problems": []
+   }
+  }
+ },
+ {
+  "name": "an inventory that leaves the join out",
+  "goes_on": true,
+  "files": {
+   "inventory.json": "{\"configs\":[\"default\"],\"runes\":[{\"name\":\"qsPea\"}],\"glyphs\":[{\"name\":\"qsPea.half.ex-y6\",\"rune\":0},{\"name\":\"qsPea.full.en-y6\",\"rune\":0}],\"texts\":[{\"cp\":[58960,58960],\"config\":0,\"glyphs\":[0,1],\"x\":[0,3],\"zwnj\":[],\"notation\":\"the text\"}]}"
+  },
+  "arguments": [
+   "check-inventory",
+   "@AT@/f.otf",
+   "@AT@/inventory.json"
+  ],
+  "expect": {
+   "status": 0,
+   "answer": {
+    "format": "ams-inventory-check/1",
+    "texts": 1,
+    "problems": [
+     "texts[0] the text under default: HarfBuzz gives [('qsPea.half.ex-y6', 0), ('qsPea.full.en-y6', 4)], the inventory [(['qsPea.half.ex-y6'], 0), (['qsPea.full.en-y6'], 3)]"
+    ]
+   }
+  }
+ },
+ {
+  "name": "an inventory of an overlay, which expects the letter's copy",
+  "goes_on": true,
+  "files": {
+   "inventory.json": "{\"configs\":[\"ss10\"],\"runes\":[{\"name\":\"qsPea\"}],\"glyphs\":[{\"name\":\"anything\",\"rune\":0}],\"texts\":[{\"cp\":[58960],\"config\":0,\"glyphs\":[0],\"x\":[0],\"zwnj\":[],\"notation\":\"the text\"}]}",
+   "copies.json": "{\"qsPea\": \"qsPea.ss10\"}"
+  },
+  "arguments": [
+   "check-inventory",
+   "@AT@/f.otf",
+   "@AT@/inventory.json",
+   "--copies=@AT@/copies.json",
+   "--overlay=ss10"
+  ],
+  "expect": {
+   "status": 0,
+   "answer": {
+    "format": "ams-inventory-check/1",
+    "texts": 1,
+    "problems": []
+   }
+  }
+ },
+ {
+  "name": "an inventory of the same text that is not of an overlay",
+  "goes_on": true,
+  "files": {
+   "inventory.json": "{\"configs\":[\"ss10\"],\"runes\":[{\"name\":\"qsPea\"}],\"glyphs\":[{\"name\":\"anything\",\"rune\":0}],\"texts\":[{\"cp\":[58960],\"config\":0,\"glyphs\":[0],\"x\":[0],\"zwnj\":[],\"notation\":\"the text\"}]}",
+   "copies.json": "{\"qsPea\": \"qsPea.ss10\"}"
+  },
+  "arguments": [
+   "check-inventory",
+   "@AT@/f.otf",
+   "@AT@/inventory.json",
+   "--copies=@AT@/copies.json"
+  ],
+  "expect": {
+   "status": 0,
+   "answer": {
+    "format": "ams-inventory-check/1",
+    "texts": 1,
+    "problems": [
+     "texts[0] the text under ss10: HarfBuzz gives [('qsPea.ss10', 0)], the inventory [(['anything'], 0)]"
+    ]
+   }
   }
  }
 ]

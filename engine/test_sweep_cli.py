@@ -2,7 +2,7 @@
 
 What a function call can show is tested in the package's own tests; what is here needs a process: a land, an accept, a take, an install and a sweep that end at any moment, by a signal, by the end of their caller or by a kill, and what the next one makes of what a killed one left. How the Python callers read these ends is tested beside them (`engine/test_landing.py`, `engine/test_review_accept.py`, `engine/test_review_snapshot.py` and `engine/test_sweep_boundary.py`).
 
-The build is a real table build of the pipeline's mini fixture spec with the frozen mini bundle's font and a small kern table beside it, as `engine/test_review_snapshot.py` builds one. The units' sweeps read the mini build that the Blood package's kept case `sweep-units` holds, and the driver's run is over a request written here whose units stand in for `sweep-font`.
+The build is a real table build of the pipeline's mini fixture spec with the frozen mini bundle's font and a small kern table beside it, as `engine/test_review_snapshot.py` builds one. A unit sweeps the mini build of the session build `sweep-mini` (`engine/fixtures/sweep_cases.py`), and the driver's run is over a request written here whose units stand in for `sweep-font`.
 """
 
 import errno
@@ -27,7 +27,6 @@ from engine.tools import sweep_binary
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 MINI_FONT = REPO_ROOT / "engine" / "review" / "fixtures" / "mini" / "Senior-Regular.otf"
-KEPT_CASES = REPO_ROOT / "engine" / "sweep-blood" / "fixtures" / "kept"
 SPEC = fixtures.mini_spec()
 
 NOW = "2026-12-17T12:00:00Z"
@@ -698,13 +697,13 @@ def test_the_accept_and_the_land_say_the_same_of_a_store_the_review_server_may_b
 # --- the sweep's units and its driver ------------------------------------------------------
 
 
-def _lay_kept(case: str, root: Path) -> None:
-    """The mini build's files and those of the first run of a kept case of the Blood package, under `root`."""
-    kept = json.loads(gzip.decompress((KEPT_CASES / f"{case}.json.gz").read_bytes()))
-    for name, text in {**kept["files"], **kept["runs"][0]["files"]}.items():
-        path = root / name
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(text.replace("@AT@", str(root)).encode("latin-1"))
+def _lay_mini(build_once, root: Path) -> None:
+    """The spec, the font as built and its facts of the session build `sweep-mini`, under `root`."""
+    from engine.fixtures import sweep_cases
+
+    mini = build_once(sweep_cases.NAME, sweep_cases.build_into) / "mini"
+    for name in ("spec.json", "built.json", "built.otf"):
+        shutil.copyfile(mini / name, root / name)
 
 
 def _unit_pids(driver: subprocess.Popen) -> set[int]:
@@ -718,9 +717,9 @@ def _has_ended(pid: int) -> bool:
     return state.stdout.strip()[:1] in ("", "Z")
 
 
-def test_a_unit_whose_lifeline_closes_ends_at_once_with_no_answer(started, tmp_path):
+def test_a_unit_whose_lifeline_closes_ends_at_once_with_no_answer(started, tmp_path, build_once):
     """The unit is sweeping, as its count of the texts of two symbols says, and has the texts of up to seven to do."""
-    _lay_kept("sweep-units", tmp_path)
+    _lay_mini(build_once, tmp_path)
     process = _start(
         started,
         "sweep-font",

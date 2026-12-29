@@ -141,7 +141,8 @@
     "record/changes": [],
     "record/unwitnessed/0/change": "settlement qsTea: qsTea.full -> qsTea.half",
     "record/unwitnessed/0/config": "default",
-    "record/cost/threads_asked": 2
+    "record/cost/threads_asked": 2,
+    "record/unwitnessed/0/window": "qsTea qsDay_qsUtter.full qsMay qsTea qsMay *"
    },
    "wrote": [
     "var/review/accept-sweep.json"
@@ -214,8 +215,15 @@
     "format": "ams-accept-plan/1",
     "refusal": null,
     "span": null,
-    "lines/1": "take a snapshot of @AT@/after (tables fp-fixture) into @AT@/home, make it current, and keep @ID:sweep-commands:taken/before.json@ as the previous one",
-    "lines/4": "write an empty verdicts-autosave.json stamped for the corpus S, dropping its 2 verdicts on the corpus's human units"
+    "lines": [
+     "run the accept's sweep once the refusals below clear, and refuse while it finds a change the corpus does not show",
+     "take a snapshot of @AT@/after (tables fp-fixture) into @AT@/home, make it current, and keep @ID:sweep-commands:taken/before.json@ as the previous one",
+     "write @AT@/engine/review-snapshot.json naming it",
+     "keep verdicts-autosave.json as found at @AT@/var/keep/review-accept/store.json.gz",
+     "write an empty verdicts-autosave.json stamped for the corpus S, dropping its 2 verdicts on the corpus's human units",
+     "tell the open review tabs to reload onto the empty store, when this checkout's review server listens",
+     "accept whatever differs between the fonts that no unit shows, which this corpus does not list"
+    ]
    }
   }
  },
@@ -401,7 +409,15 @@
    "status": 0,
    "answer": {
     "span": "--retake accepts unreviewed every change since no snapshot: the corpus lists 2 changes, 2 of them human units, 0 not accepted",
-    "lines/0": "skip the accept's sweep, as --retake skips the verdict checks"
+    "lines": [
+     "skip the accept's sweep, as --retake skips the verdict checks",
+     "take a snapshot of @AT@/after (tables fp-fixture) into @AT@/home, make it current, and keep @ID:sweep-commands:taken/after.json@ as the previous one",
+     "write @AT@/engine/review-snapshot.json naming it",
+     "keep verdicts-autosave.json as found at @AT@/var/keep/review-accept/store.json.gz",
+     "write an empty verdicts-autosave.json stamped for the corpus S, dropping its 2 verdicts on the corpus's human units",
+     "tell the open review tabs to reload onto the empty store, when this checkout's review server listens",
+     "accept whatever differs between the fonts that no unit shows, which this corpus does not list"
+    ]
    }
   }
  },

@@ -61,7 +61,18 @@
     "pins/100/line": 103,
     "pins/101/features": [],
     "pins/101/line": 104,
-    "pins/102/line": 105
+    "pins/102/line": 105,
+    "pins/102/status": "invalid",
+    "pins/102/vocabulary": [
+     "page.html:105: '·Pea ·Tea' does not fit its text: Not enough input chars for token {'base': 'qsTea', 'lig_base': None, 'lig_mode': None, 'variants': [], 'neg_variants': [], 'exact_glyph': False} at char 1"
+    ],
+    "pins/5/errors": [
+     "[f.otf] No interpretation matched for run '\\ue670\\ue652\\ue670\\ue670' in '·It |?| ·Tea.!half ~b~ ·It | ·It.noentry' (shaped: ['qsIt.sole', 'qsTea.half.ex-y5', 'qsIt.sole.en-y5.ex-y0.en-ext-1.ex-ext-1', 'qsIt.sole.en-y0']; junctions: ['break', 'y5', 'y0']).\n  Interpretation 1: Glyph 1: .half must not hold on 'qsTea.half.ex-y5'"
+    ],
+    "pins/16/status": "fail",
+    "pins/16/errors": [
+     "[f.otf] No interpretation matched for run '\\ue653\\ue679' in '·Day ~x~ ·Oy.half' (shaped: ['qsDay.full', 'qsOy.sole']; junctions: ['break']).\n  Interpretation 1: Glyph 1: expected .half on 'qsOy.sole'"
+    ]
    },
    "lengths": {
     "pins": 112
@@ -90,7 +101,19 @@
     "pins/5/status": "pass",
     "pins/6/status": "pass",
     "pins/7/status": "fail",
-    "pins/8/status": "fail"
+    "pins/8/status": "fail",
+    "pins/1/errors": [
+     "[iso.otf] Isolation check failed for run '\\ue650\\ue652' in '·A | ·C' (shaped: ['qsA', 'qsC.alt']).\nBreak #1 (between tokens 0 and 1): right glyph differs in isolation (outline) —\n  whole run: [('qsC.alt', (0, 0, 500))]\n  split:     [('qsC', (0, 0, 500))]\nA non-joining pair must shape the same when split. A contextual lookup reads across the break."
+    ],
+    "pins/2/errors": [
+     "[iso.otf] Isolation check failed for run '\\ue650\\ue653' in '·A | ·D' (shaped: ['qsA', 'qsD.alt']).\nBreak #1 (between tokens 0 and 1): right glyph differs in isolation (position) —\n  whole run: [('qsD.alt', (0, 0, 550))]\n  split:     [('qsD', (0, 0, 500))]\nA non-joining pair must shape the same when split. A contextual lookup reads across the break."
+    ],
+    "pins/7/errors": [
+     "[iso.otf] Isolation check failed for run '\\ue650\\ue652' in '·A ? ·C' (shaped: ['qsA', 'qsC.alt']).\nBreak #1 (between tokens 0 and 1): right glyph differs in isolation (outline) —\n  whole run: [('qsC.alt', (0, 0, 500))]\n  split:     [('qsC', (0, 0, 500))]\nA non-joining pair must shape the same when split. A contextual lookup reads across the break."
+    ],
+    "pins/8/errors": [
+     "[iso.otf] Isolation check failed for run '\\ue650\\ue653' in '·A ? ·D' (shaped: ['qsA', 'qsD.alt']).\nBreak #1 (between tokens 0 and 1): right glyph differs in isolation (position) —\n  whole run: [('qsD.alt', (0, 0, 550))]\n  split:     [('qsD', (0, 0, 500))]\nA non-joining pair must shape the same when split. A contextual lookup reads across the break."
+    ]
    },
    "lengths": {
     "pins": 9
@@ -166,6 +189,30 @@
     "texts/3/junctions": [
      "break",
      "lig"
+    ],
+    "texts/2/positions": [
+     [
+      0,
+      0,
+      300
+     ],
+     [
+      -50,
+      0,
+      350
+     ]
+    ],
+    "texts/5/positions": [
+     [
+      0,
+      0,
+      350
+     ],
+     [
+      -50,
+      0,
+      50
+     ]
     ]
    },
    "lengths": {
@@ -284,6 +331,9 @@
      ],
      "features": [],
      "locked": false
+    },
+    "names/62": {
+     "error": "'qsMay.ss03.loop' is a raw glyph's copy with parts after its sets and lock"
     }
    },
    "lengths": {

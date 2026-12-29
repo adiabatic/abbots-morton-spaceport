@@ -25,7 +25,11 @@
     "status/checks/diff/since": "the snapshot taken at 2026-11-26T00:00:00Z",
     "status/checks/diff/remedy": "make review-accept ARGS=--apply",
     "status/corpus/repo_head": "abc1234",
-    "status/orphans/count": 0
+    "status/orphans/count": 0,
+    "status/checks/diff/detail": "7 unaccepted changes since the snapshot taken at 2026-11-26T00:00:00Z: 3 need a verdict (0 blank, 0 rejected), 2 machine-approved, 2 need none. 1 difference between the fonts that no unit shows, which `make review-accept` lists.",
+    "status/checks/corpus/detail": "The review corpus manifest is present and readable.",
+    "status/checks/freshness/detail": "The corpus reflects the current build inputs.",
+    "status/checks/gates/detail": "The last artifact cycle finished green at 2026-07-17T21:30:00Z."
    },
    "printed": [
     "The current snapshot is the accepted one the pointer names, @ID:sweep-commands:review-corpus/snapshot/snapshot.json@, taken at 2026-12-01T00:00:00Z.",
@@ -236,7 +240,8 @@
     "status/checks/diff/machine": 2,
     "status/checks/diff/none": 2,
     "status/checks/diff/unshown": 1,
-    "status/checks/diff/since": "the snapshot taken at 2026-11-26T00:00:00Z"
+    "status/checks/diff/since": "the snapshot taken at 2026-11-26T00:00:00Z",
+    "status/checks/diff/detail": "7 unaccepted changes since the snapshot taken at 2026-11-26T00:00:00Z: 3 need a verdict (2 blank, 1 rejected), 2 machine-approved, 2 need none. 1 difference between the fonts that no unit shows, which `make review-accept` lists. At least 1,408 knock-on changes under ss04 have no unit of their own, such as ·Ah in ·She·It·May·Ah."
    },
    "printed": [
     "holds 2 effective verdicts",
@@ -2107,6 +2112,26 @@
   "expect": {
    "status": 1,
    "refused": "ams-sweep: -: `human_ids` holds an id that is not a string"
+  }
+ },
+ {
+  "name": "no autosave",
+  "arguments": [
+   "review-status",
+   "-"
+  ],
+  "input": "{\"format\": \"ams-review-status-request/1\", \"repo_root\": \"@AT@\", \"review_dir\": \"@AT@/engine/out/review\", \"build_out\": \"@AT@/engine/out/build\", \"autosave\": \"@AT@/no-autosave.json\", \"cycle_summary\": \"@AT@/engine/out/cycle_summary.json\", \"pointer\": \"@AT@/engine/review-snapshot.json\", \"snapshot_home\": \"@AT@/home\", \"human_ids\": null, \"components\": {\"snapshot\": \"s\", \"tables\": \"t\", \"font_inputs\": \"f\", \"review_code\": \"r\", \"static\": \"x\", \"accept_sweep\": \"a\"}, \"git\": {\"commit\": null, \"digest\": null}}",
+  "expect": {
+   "status": 0,
+   "answer": {
+    "status/ready": true,
+    "status/checks/verdict_store/level": "warn",
+    "status/checks/verdict_store/detail": "There is no autosave yet, so no in-progress verdicts are loaded.",
+    "status/checks/verdict_store/remedy": null,
+    "status/checks/blanks/level": "ok",
+    "status/checks/blanks/detail": "The blank count needs an autosave aligned with this corpus.",
+    "status/checks/blanks/count": null
+   }
   }
  }
 ]
