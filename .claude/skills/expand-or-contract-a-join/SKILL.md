@@ -22,7 +22,7 @@ When adding, use the side the user names ("·Key's foot", "like the other ·Key 
 - **Extend `·X·Y`:** qsX, `exit: <height>`, `when.right` includes qsY.
 - **Contract `·X·Y`:** qsY, `entry: <height>`, `when.left` includes qsX.
 
-If that side already has a record at this height with a **different** `by`, put the new `by` on the other side of the junction instead.
+If that side already has a record at this height with a **different** `by` that covers this pair, move the family out of it and into a record on the same side with the new total. Extra pixels on the other side would not show: when the left letter's exit is already extended, the kernel drops the right letter's entry extension. If the record covers only other families, put the new `by` on the other side of the junction instead.
 
 Do not add `self:` / `then:` / `feature:` guards unless the user scoped the change. When a `bind:` cannot coexist with a cell (its drawing would overwrite an onward exit's connector), keep the unbound amount on a separate record so the extension itself stays pair-wide, and guard only the bound record.
 

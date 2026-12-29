@@ -7,7 +7,7 @@
 - Never write a machine's hostname in code, docs, commit messages, or GitHub issues and pull requests. Name a machine by its model instead ("the M4 Pro Mac mini").
 - `tmp/` is scratch and may be wiped between change sets; `var/` (gitignored too) holds what outlives a run: the cycle's build logs and hand-kept archives under `var/keep/`. Anything that must survive a `tmp/` wipe goes under `var/`.
 - Never write a `why:` in `glyph_data/runes/qs*.yaml`: there it is the user's rationale in the user's voice.
-- After any glyph or code change, run `make test`; `make test-engine` gates anything under `engine/`.
+- After any glyph or code change, run `make test`; `make test-engine` gates anything under `engine/` except the Blood packages' own tests (`engine/*-blood/`), which locally only `make blood-check` runs.
 - Accept review units with `make review-accept ARGS=--apply` only when the user says so.
 
 ## Note-taking
