@@ -118,9 +118,6 @@ glyphs:
       - "# #"
     kern:
     - {right: {family: qsIt, stance: sole, exit: baseline, bitmap: over-next}, by: 0}
-    - {right: {glyph: comma}, by: -1}
-    - {right: {glyph: period}, by: -1}
-    - {right: {glyph: ellipsis}, by: -1}
 
   numbersign.prop:  # # U+0023
     bitmap:
@@ -180,9 +177,6 @@ glyphs:
       - "#"
     kern:
     - {right: {family: qsIt, stance: sole, exit: baseline, bitmap: over-next}, by: 0}
-    - {right: {glyph: comma}, by: -1}
-    - {right: {glyph: period}, by: -1}
-    - {right: {glyph: ellipsis}, by: -1}
 
   parenleft.prop:  # ( U+0028
     y_offset: -1
@@ -1361,9 +1355,6 @@ glyphs:
       - "# "
     kern:
     - {right: {family: qsSee, stance: curled-over}, by: -2}
-    - {right: {glyph: comma}, by: -1}
-    - {right: {glyph: period}, by: -1}
-    - {right: {glyph: ellipsis}, by: -1}
 
   quoteright.prop:  # ’ U+2019
     y_offset: 5
@@ -1373,9 +1364,6 @@ glyphs:
       - "# "
     kern:
     - {right: {family: qsSee, stance: curled-over}, by: -2}
-    - {right: {glyph: comma}, by: -1}
-    - {right: {glyph: period}, by: -1}
-    - {right: {glyph: ellipsis}, by: -1}
 
   quotesinglbase.prop:  # ‚ U+201A
     y_offset: -1
@@ -1390,10 +1378,6 @@ glyphs:
       - " # #"
       - "# # "
       - "# # "
-    kern:
-    - {right: {glyph: comma}, by: -1}
-    - {right: {glyph: period}, by: -1}
-    - {right: {glyph: ellipsis}, by: -1}
 
   quotedblright.prop:  # ” U+201D
     y_offset: 5
@@ -1401,10 +1385,6 @@ glyphs:
       - " # #"
       - " # #"
       - "# # "
-    kern:
-    - {right: {glyph: comma}, by: -1}
-    - {right: {glyph: period}, by: -1}
-    - {right: {glyph: ellipsis}, by: -1}
 
   quotedblbase.prop:  # „ U+201E
     y_offset: -1

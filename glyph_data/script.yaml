@@ -29,7 +29,7 @@ variation_sequences:
 - selector: 0xFE01
   fonts: [senior]
   runes: {qsPea: half, qsTea: half, qsDay: half, qsHe: half, qsWay: half, qsWhy: half, qsZoo: half}
-# The punctuation marks that kern against the letters and each other (`Collection.add_beside_glyphs` in `engine/kernel-blood/kern_breaks.blood`), each by its glyph name in the proportional fonts, in code-point order. Each is drawn in glyph_data/punctuation.yaml, where its entry's `kern:` list holds the pairs it leads, before a letter or a mark, and that file's `kern_groups` the lists several marks share; a rune's `kern:` block names one as `right: {glyph: …}`. The namer dot's lowered form is a glyph of its own. None of these lists kerns a mark against a Latin letter or digit, which only the rules of glyph_data/opentype-features.yaml do, and two marks kern wherever the font sets them together, Latin text included.
+# The punctuation marks that kern against the letters and each other (`Collection.add_beside_glyphs` in `engine/kernel-blood/kern_breaks.blood`), each by its glyph name in the proportional fonts, in code-point order. Each is drawn in glyph_data/punctuation.yaml, where its entry's `kern:` list holds the pairs it leads, and that file's `kern_groups` the lists several marks share; a rune's `kern:` block names one as `right: {glyph: …}`. The namer dot's lowered form is a glyph of its own. None of these lists kerns a mark against a Latin letter, a digit or another mark. The rules of glyph_data/opentype-features.yaml do, and two marks kern by them wherever the font sets them together, Quikscript text included.
 kern_glyphs:
 - exclam
 - quotedbl

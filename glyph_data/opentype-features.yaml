@@ -44,11 +44,11 @@ kerning:
     except_right: *wide_accented_i_and_l
     apart: {regular: 1, bold: 2}
     closer_by_at_most: 1
-  # The marks that end a sentence or a part of one, beside a letter, in the same two steps. They are kerned before a letter as after one, so that a mark between two letters, as in "e.g.", is as far from both. None goes over or under a letter: a dot or a comma would be all under or over it, as an i would.
+  # The marks that end a sentence or a part of one, or open one as ¿ does, beside a letter, in the same two steps. They are kerned before a letter as after one, so that a mark between two letters, as in "e.g.", is as far from both. None goes over or under a letter: a dot or a comma would be all under or over it, as an i would.
   sentence-marks-a-pixel-after-letters:
     weights: [regular]
     left: *latin_letters
-    right: &sentence_marks [exclam, comma, period, colon, semicolon, question, ellipsis]
+    right: &sentence_marks [exclam, comma, period, colon, semicolon, question, ellipsis, exclamdown, questiondown]
     value: -1
   sentence-marks-a-pixel-before-letters:
     weights: [regular]
@@ -92,31 +92,33 @@ kerning:
     right: *narrow_shavian_letters
     apart: {regular: 1, bold: 2}
     closer_by_at_most: 1
-  # The hyphens, dashes, slashes, middle dots and signs that stand between two things, as in "well-known", "and/or", "l·l" and "x+1", and the degree and currency signs, as in "20°C" and "US$5", beside a Latin letter. They are kerned as the sentence marks are, before a letter as after one, and none goes over or under it.
-  connecting-symbols-a-pixel-after-letters:
+  # Symbols beside a Latin letter: the hyphens, dashes, slashes, middle dots and signs that stand between two things, as in "well-known", "and/or", "l·l" and "x+1", and the ones set against a letter or a number, as in "20°C", "US$5" and "C#". They are kerned as the sentence marks are, before a letter as after one, and none goes over or under it.
+  symbols-a-pixel-after-letters:
     weights: [regular]
     left: *latin_letters
-    right: &connecting_symbols
+    right: &symbols
       [
         hyphen, uni2010, uni2011, uni2012, endash, emdash, uni2015, slash, uni2215, fraction, backslash,
         periodcentered, uni2219,
         plus, minus, plusminus, multiply, divide, asterisk, radical,
         equal, notequal, approxequal, less, greater, lessequal, greaterequal, asciitilde,
         degree, dollar, cent, sterling, yen, Euro, uni20B9, currency,
+        percent, numbersign, numero, section, uni2032, uni2033, uni2034,
+        onehalf, onequarter, threequarters, onethird, twothirds, oneeighth, threeeighths, fiveeighths, seveneighths,
       ]
     value: -1
-  connecting-symbols-a-pixel-before-letters:
+  symbols-a-pixel-before-letters:
     weights: [regular]
-    left: *connecting_symbols
+    left: *symbols
     right: *latin_letters
     value: -1
-  connecting-symbols-after-letters-by-their-ink:
+  symbols-after-letters-by-their-ink:
     left: *latin_letters
-    right: *connecting_symbols
+    right: *symbols
     apart: {regular: 1, bold: 2}
     closer_by_at_most: 1
-  connecting-symbols-before-letters-by-their-ink:
-    left: *connecting_symbols
+  symbols-before-letters-by-their-ink:
+    left: *symbols
     right: *latin_letters
     apart: {regular: 1, bold: 2}
     closer_by_at_most: 1
@@ -157,6 +159,81 @@ kerning:
     right: *shavian_letters
     apart: {regular: 1, bold: 2}
     closer_by_at_most: 1
+  # Symbols, brackets and quotation marks beside Shavian letters.
+  symbols-after-shavian-letters-by-their-ink:
+    left: *shavian_letters
+    right: *symbols
+    apart: {regular: 1, bold: 2}
+    closer_by_at_most: 1
+  symbols-before-shavian-letters-by-their-ink:
+    left: *symbols
+    right: *shavian_letters
+    apart: {regular: 1, bold: 2}
+    closer_by_at_most: 1
+  brackets-and-quotes-after-shavian-letters-by-their-ink:
+    left: *shavian_letters
+    right: *brackets_and_quotes
+    apart: {regular: 1, bold: 2}
+    closer_by_at_most: 1
+  brackets-and-quotes-before-shavian-letters-by-their-ink:
+    left: *brackets_and_quotes
+    right: *shavian_letters
+    apart: {regular: 1, bold: 2}
+    closer_by_at_most: 1
+  # Two marks side by side, as in "(yes).", "?!" and "50%)", in Latin text and in any other. These rules take no two symbols, as in "--" and "->", nor the figure dash, which is kerned as a digit is, nor the middle dot, which is the namer dot too.
+  marks-before-marks-and-symbols-by-their-ink:
+    left: &marks
+      [
+        exclam, comma, period, colon, semicolon, question, ellipsis, exclamdown, questiondown,
+        parenleft, parenright, bracketleft, bracketright, braceleft, braceright,
+        quotesingle, quotedbl, quoteleft, quoteright, quotedblleft, quotedblright, quotesinglbase, quotedblbase,
+        guillemotleft, guillemotright, guilsinglleft, guilsinglright,
+      ]
+    right:
+      [
+        exclam, comma, period, colon, semicolon, question, ellipsis, exclamdown, questiondown,
+        parenleft, parenright, bracketleft, bracketright, braceleft, braceright,
+        quotesingle, quotedbl, quoteleft, quoteright, quotedblleft, quotedblright, quotesinglbase, quotedblbase,
+        guillemotleft, guillemotright, guilsinglleft, guilsinglright,
+        hyphen, uni2010, uni2011, endash, emdash, uni2015, slash, uni2215, fraction, backslash,
+        plus, minus, plusminus, multiply, divide, asterisk, radical,
+        equal, notequal, approxequal, less, greater, lessequal, greaterequal, asciitilde,
+        degree, dollar, cent, sterling, yen, Euro, uni20B9, currency,
+        percent, numbersign, numero, section, uni2032, uni2033, uni2034,
+        onehalf, onequarter, threequarters, onethird, twothirds, oneeighth, threeeighths, fiveeighths, seveneighths,
+      ]
+    apart: {regular: 1, bold: 2}
+    closer_by_at_most: 1
+  symbols-before-marks-by-their-ink:
+    left:
+      [
+        hyphen, uni2010, uni2011, endash, emdash, uni2015, slash, uni2215, fraction, backslash,
+        plus, minus, plusminus, multiply, divide, asterisk, radical,
+        equal, notequal, approxequal, less, greater, lessequal, greaterequal, asciitilde,
+        degree, dollar, cent, sterling, yen, Euro, uni20B9, currency,
+        percent, numbersign, numero, section, uni2032, uni2033, uni2034,
+        onehalf, onequarter, threequarters, onethird, twothirds, oneeighth, threeeighths, fiveeighths, seveneighths,
+      ]
+    right: *marks
+    apart: {regular: 1, bold: 2}
+    closer_by_at_most: 1
+  # A quotation mark is high above a period or a comma after it, so the two are as close in Bold as in Regular.
+  quotes-before-low-marks:
+    left: &quotes [quotesingle, quotedbl, quoteleft, quoteright, quotedblleft, quotedblright]
+    right: [comma, period, ellipsis]
+    apart: {regular: 1, bold: 1}
+    closer_by_at_most: 1
+  # Two high quotation marks, as where a quotation ends inside another, would read as one mark a pixel apart, and typed periods stand as far apart as the dots of an ellipsis.
+  quotes-apart-from-quotes:
+    left: *quotes
+    right: *quotes
+    apart: {regular: 2, bold: 2}
+    closer_by_at_most: 0
+  dots-as-far-apart-as-in-an-ellipsis:
+    left: &dots [period, ellipsis]
+    right: *dots
+    apart: {regular: 2, bold: 2}
+    closer_by_at_most: 0
   # Regular's digits, a pixel apart as its letters are. All are equally wide and stand alike beside each other, so that numbers in a column line up. So do the spaces and the dash that hold a digit's place, and the marks that stand inside a number, as in "1,234.5" and "12:30", with the space that holds a period's place.
   digits-a-pixel-apart:
     weights: [regular]
@@ -206,7 +283,7 @@ kerning:
   # The sentence marks that stand outside numbers are kerned by their ink beside a digit, as beside a letter.
   marks-outside-numbers-after-digits-by-their-ink:
     left: &digits [zero, one, two, three, four, five, six, seven, eight, nine]
-    right: &marks_outside_numbers [exclam, semicolon, question, ellipsis]
+    right: &marks_outside_numbers [exclam, semicolon, question, ellipsis, exclamdown, questiondown]
     apart: {regular: 1, bold: 2}
     closer_by_at_most: 1
   marks-outside-numbers-before-digits-by-their-ink:
