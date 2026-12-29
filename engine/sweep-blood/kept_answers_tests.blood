@@ -183,15 +183,3 @@ priv fn captured_run(arguments: [str], input: [u8]) -> (u8, Vec<u8>, Vec<u8>) ne
     let status = run(arguments)
     (status, std.sys.Stdio.Capture.stdout_bytes(), std.sys.Stdio.Capture.stderr_bytes())
 }
-
-test "a corpus over two builds of a few letters is as it is kept" { provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz, Posix } { assert_answers("corpus-letters")? } }
-
-test "a corpus over two builds with a ligature is as it is kept" { provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz, Posix } { assert_answers("corpus-ligature")? } }
-
-test "a corpus over builds that differ only in a join table shows the joins, and needs a spec to" { provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz, Posix } { assert_answers("corpus-joins")? } }
-
-test "a corpus over random tables is as it is kept" { provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz, Posix } { assert_answers("corpus-tables-a")? } }
-
-test "a corpus over random tables, in small batches, is as it is kept" { provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz, Posix } { assert_answers("corpus-tables-b")? } }
-
-test "a corpus over glyphs of the shipped font, whose rules, marks and sets change, is as it is kept" { provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz, Posix } { assert_answers("corpus-rules")? } }

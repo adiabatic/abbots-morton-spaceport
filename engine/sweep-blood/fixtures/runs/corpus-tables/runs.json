@@ -1,0 +1,122 @@
+[
+ {
+  "name": "hand-written tables that settle ·Tea another way and extend a join, with no context, a batch a unit",
+  "made": {
+   "snapshot/": "sweep-corpora:tables/snapshot/",
+   "new/": "sweep-corpora:tables/new/",
+   "spec.json": "sweep-corpora:tables/spec.json"
+  },
+  "arguments": [
+   "review-corpus",
+   "@AT@/r.json"
+  ],
+  "masks": [
+   "scan_ms"
+  ],
+  "expect": {
+   "status": 0,
+   "answer": {
+    "format": "ams-review-corpus-answer/1",
+    "state": "built",
+    "units": 2,
+    "batches": 1,
+    "snapshot": "@DIGEST:sweep-corpora:tables/snapshot/snapshot.json@",
+    "pruned": [],
+    "unshown": [],
+    "threads": 1,
+    "sweep_texts": 0,
+    "rows": 12,
+    "texts": 1048
+   },
+   "wrote": [
+    "out/manifest.json",
+    "out/index.html",
+    "out/app.js",
+    "out/sub/style.css",
+    "out/fonts/after.otf",
+    "out/fonts/before.otf",
+    "out/units/joins.json",
+    "out/units/settlement.json"
+   ],
+   "same": {
+    "out/fonts/after.otf": "new/Senior-Regular.otf",
+    "out/fonts/before.otf": "new/Senior-Regular.otf",
+    "out/app.js": "static/app.js",
+    "out/sub/style.css": "static/sub/style.css"
+   },
+   "units": {
+    "out/units/joins.json": {
+     "join qsMay.a + qsTea.full: y5+0 -> y5+1": {
+      "kinds": [
+       "changed"
+      ],
+      "configs": [
+       "default",
+       "ss03",
+       "ss04",
+       "ss05",
+       "ss03+ss05",
+       "ss07"
+      ],
+      "notation": "join qsMay.a + qsTea.full: y5+0 -> y5+1",
+      "codepoints": null,
+      "ink_identical": false,
+      "summary": "·May meets ·Tea (qsMay.a + qsTea.full) in a join at the y5, extended 1, where the accepted build has a join at the y5"
+     }
+    },
+    "out/units/settlement.json": {
+     "quiet qsTea": {
+      "kinds": [
+       "changed"
+      ],
+      "configs": [
+       "default",
+       "ss03",
+       "ss04",
+       "ss05",
+       "ss03+ss05",
+       "ss07"
+      ],
+      "ink_identical": true,
+      "notation": "·Day·Utter·Tea·May",
+      "provenance": [
+       "glyph_data/runes/qsTea.yaml:entries[0]"
+      ]
+     }
+    }
+   },
+   "files": {
+    "out/manifest.json": {
+     "totals/units": 2,
+     "totals/batches": 1,
+     "batch_size": 1,
+     "table_rows/every-set/settlement": {
+      "changed": 1
+     },
+     "table_rows/every-set/joins": {
+      "changed": 1
+     },
+     "machine_approved/by_class": {
+      "settlement": 1
+     }
+    }
+   }
+  },
+  "set": [
+   {
+    "file": "r.json",
+    "path": [
+     "context"
+    ],
+    "value": 0
+   },
+   {
+    "file": "r.json",
+    "path": [
+     "batch_size"
+    ],
+    "value": 1
+   }
+  ]
+ }
+]

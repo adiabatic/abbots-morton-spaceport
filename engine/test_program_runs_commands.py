@@ -6,9 +6,9 @@ Each case is run in order, a run that goes on in the folder of the run before it
 - `refused`, a phrase of what it writes to standard error, which it then has to have written, and nothing to standard output; `told`, phrases standard error holds; without either, a run that passes writes nothing to standard error;
 - `printed`, phrases of standard output, and `unprinted`, phrases it does not hold; `answer`, members of standard output read as JSON, each by a path of keys and list positions split at `/`, with the value it has, `lengths`, the number of members of a list or mapping there, by its path, and `keys`, the keys of a mapping there, in any order;
 - `wrote`, the files it writes or changes, and `gone`, the files it deletes, each a list of `fnmatch` patterns of paths from the run's folder that has to match those files and no others (none, where it is left out);
-- `files`, members of JSON files the run's folder holds after it, by path and then as `answer`'s; `texts`, phrases of text files there; `contents`, the whole text of a text file there, where `@LENGTH:<path>@` stands for the length in bytes of the file at `<path>` in the run's folder after the run; `same`, files whose bytes after the run are those of another file before it.
+- `files`, members of JSON files the run's folder holds after it, by path and then as `answer`'s; `units`, the units of a shard of the review corpus there (a JSON list of units), by an `fnmatch` pattern of their `row_key`, where every unit has to match a pattern and every pattern a unit, and each pattern holds members that every unit it matches has, as `answer`'s, `@count`, how many units it matches, and `@phrases`, by a path, phrases the text there holds in every unit it matches; `texts`, phrases of text files there; `contents`, the whole text of a text file there, where `@LENGTH:<path>@` stands for the length in bytes of the file at `<path>` in the run's folder after the run; `same`, files whose bytes after the run are those of another file before it.
 
-The session builds are made once a run (`build_once`): `sweep-mini` (`engine/fixtures/sweep_cases.py`) and `sweep-commands`. A case's runs depend on each other, so each case is one test. Tests below the case runs state what the cases' answers hold beyond `expect`, by computing it apart from the binary: a snapshot's digest from its record, the texts `shape` gives against uharfbuzz over the same font, the plans `sweep-run --plan` gives of the mini build's sweeps (`sweep_commands.plan_runs`) against the texts each configuration has, and what the case `combinations/` finds and reviews against how uharfbuzz shapes its two builds' fonts, which then goes on to the review's state and the accept, whose verdicts name the units its corpus holds.
+The session builds are made once a run (`build_once`): `sweep-mini` (`engine/fixtures/sweep_cases.py`), `sweep-commands` and `sweep-corpora` (`engine/fixtures/sweep_corpora.py`). A case's runs depend on each other, so each case is one test. Tests below the case runs state what the cases' answers hold beyond `expect`, by computing it apart from the binary: a snapshot's digest from its record, the texts `shape` gives against uharfbuzz over the same font, the plans `sweep-run --plan` gives of the mini build's sweeps (`sweep_commands.plan_runs`) against the texts each configuration has, and what the case `combinations/` finds and reviews against how uharfbuzz shapes its two builds' fonts, which then goes on to the review's state and the accept, whose verdicts name the units its corpus holds.
 """
 
 from __future__ import annotations
@@ -22,7 +22,7 @@ from pathlib import Path
 
 import pytest
 
-from engine.fixtures import program_runs, sweep_cases, sweep_commands
+from engine.fixtures import program_runs, sweep_cases, sweep_commands, sweep_corpora
 from engine.tools import cycle_timings
 
 # Every case folder, by name.
@@ -35,10 +35,11 @@ LENGTH = re.compile(r"@LENGTH:([^@]+)@")
 
 @pytest.fixture(scope="session")
 def builds(build_once) -> Path:
-    """The folder that holds the session builds `sweep-mini` and `sweep-commands`, made once a run."""
+    """The folder that holds the session builds `sweep-mini`, `sweep-commands` and `sweep-corpora`, made once a run."""
     mini = build_once(sweep_cases.NAME, sweep_cases.build_into)
     commands = build_once(sweep_commands.NAME, sweep_commands.build_into)
-    assert mini.parent == commands.parent
+    corpora = build_once(sweep_corpora.NAME, sweep_corpora.build_into)
+    assert mini.parent == commands.parent == corpora.parent
     return mini.parent
 
 
@@ -76,6 +77,30 @@ def _matched(label: str, names: list[str], patterns: list[str]) -> None:
         pattern for pattern in patterns if not any(fnmatch.fnmatchcase(name, pattern) for name in names)
     ]
     assert (unmatched, unused) == ([], []), f"{label}: {names}"
+
+
+def _held_units(label: str, units: list, patterns: dict) -> None:
+    """Hold the units of a corpus shard to `patterns`, as the module docstring says of `units`."""
+    keys = [unit["row_key"] for unit in units]
+    _matched(f"{label}: the units", keys, list(patterns))
+    for pattern, members in patterns.items():
+        matched = [unit for unit in units if fnmatch.fnmatchcase(unit["row_key"], pattern)]
+        for path, value in members.items():
+            if path == "@count":
+                assert len(matched) == value, f"{label}: {pattern}: {len(matched)} units"
+                continue
+            if path == "@phrases":
+                for unit in matched:
+                    for text_path, phrases in value.items():
+                        for phrase in phrases:
+                            assert phrase in member(
+                                unit, text_path
+                            ), f"{label}: {unit['row_key']}: {text_path}: {phrase!r}"
+                continue
+            for unit in matched:
+                assert (
+                    member(unit, path) == value
+                ), f"{label}: {unit['row_key']}: {path}: {member(unit, path)!r}"
 
 
 class Ran:
@@ -159,6 +184,9 @@ def check(ran: Ran) -> None:
         document = ran.file(name)
         for path, value in members.items():
             assert member(document, path) == value, f"{label}: {name}: {path}"
+    for name, patterns in expect.get("units", {}).items():
+        assert name in ran.after, f"{label}: no {name}"
+        _held_units(f"{label}: {name}", ran.file(name), patterns)
     for name, phrases in expect.get("texts", {}).items():
         text = ran.after[name].decode().replace(str(ran.at), program_runs.AT)
         for phrase in phrases:

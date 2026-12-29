@@ -1,0 +1,968 @@
+[
+ {
+  "name": "·Tea's half stance exits a pixel further right",
+  "made": {
+   "snapshot/": "sweep-corpora:anchor/snapshot/",
+   "new/": "sweep-corpora:anchor/new/",
+   "spec.json": "sweep-corpora:anchor/spec.json"
+  },
+  "arguments": [
+   "review-corpus",
+   "@AT@/r.json"
+  ],
+  "masks": [
+   "scan_ms"
+  ],
+  "expect": {
+   "status": 0,
+   "answer": {
+    "format": "ams-review-corpus-answer/1",
+    "state": "built",
+    "units": 2,
+    "batches": 1,
+    "snapshot": "@DIGEST:sweep-corpora:anchor/snapshot/snapshot.json@",
+    "pruned": [],
+    "unshown": [],
+    "threads": 1,
+    "sweep_texts": 0,
+    "rows": 2,
+    "texts": 0
+   },
+   "wrote": [
+    "out/manifest.json",
+    "out/index.html",
+    "out/app.js",
+    "out/sub/style.css",
+    "out/fonts/after.otf",
+    "out/fonts/before.otf",
+    "out/units/glyphs.json"
+   ],
+   "same": {
+    "out/fonts/after.otf": "new/Senior-Regular.otf",
+    "out/fonts/before.otf": "snapshot/Senior-Regular.otf",
+    "out/app.js": "static/app.js",
+    "out/sub/style.css": "static/sub/style.css"
+   },
+   "units": {
+    "out/units/glyphs.json": {
+     "glyph qsTea.half.ex-y5: anchors": {
+      "kinds": [
+       "anchors"
+      ],
+      "configs": [
+       "default",
+       "ss03",
+       "ss04",
+       "ss05",
+       "ss03+ss05",
+       "ss07"
+      ],
+      "config_note": null,
+      "notation": "·Tea·It",
+      "codepoints": "E652:E670",
+      "ink_identical": false,
+      "class": "glyphs"
+     },
+     "glyph qsTea.half.ex-y5.locked: anchors": {
+      "kinds": [
+       "anchors"
+      ],
+      "configs": [
+       "default",
+       "ss03",
+       "ss04",
+       "ss05",
+       "ss03+ss05",
+       "ss07"
+      ],
+      "notation": "◊ZWNJ ·Tea·It",
+      "codepoints": "200C:E652:E670",
+      "ink_identical": false
+     }
+    }
+   },
+   "files": {
+    "out/manifest.json": {
+     "totals/units": 2,
+     "table_rows": {},
+     "font_changes": {
+      "glyphs": {
+       "anchors": 2
+      },
+      "kern": {},
+      "unshown": []
+     },
+     "configs": [
+      "default",
+      "ss03",
+      "ss04",
+      "ss05",
+      "ss03+ss05",
+      "ss07"
+     ],
+     "machine_approved/units": 0
+    }
+   }
+  }
+ },
+ {
+  "name": "·It's bar has a gap",
+  "made": {
+   "snapshot/": "sweep-corpora:outline/snapshot/",
+   "new/": "sweep-corpora:outline/new/",
+   "spec.json": "sweep-corpora:outline/spec.json"
+  },
+  "arguments": [
+   "review-corpus",
+   "@AT@/r.json"
+  ],
+  "masks": [
+   "scan_ms"
+  ],
+  "expect": {
+   "status": 0,
+   "answer": {
+    "format": "ams-review-corpus-answer/1",
+    "state": "built",
+    "units": 13,
+    "batches": 1,
+    "snapshot": "@DIGEST:sweep-corpora:outline/snapshot/snapshot.json@",
+    "pruned": [],
+    "unshown": [],
+    "threads": 1,
+    "sweep_texts": 0,
+    "rows": 14,
+    "texts": 0
+   },
+   "wrote": [
+    "out/manifest.json",
+    "out/index.html",
+    "out/app.js",
+    "out/sub/style.css",
+    "out/fonts/after.otf",
+    "out/fonts/before.otf",
+    "out/units/glyphs.json"
+   ],
+   "same": {
+    "out/fonts/after.otf": "new/Senior-Regular.otf",
+    "out/fonts/before.otf": "snapshot/Senior-Regular.otf",
+    "out/app.js": "static/app.js",
+    "out/sub/style.css": "static/sub/style.css"
+   },
+   "units": {
+    "out/units/glyphs.json": {
+     "glyph qsIt*: outline": {
+      "@count": 13,
+      "kinds": [
+       "outline"
+      ],
+      "class": "glyphs",
+      "ink_identical": false
+     },
+     "glyph qsIt.sole.en-y0: outline; glyph qsIt.sole.en-y5.ex-y0.en-ext-1.ex-ext-1: outline": {
+      "@count": 1,
+      "notation": "·Tea·It·It"
+     },
+     "glyph qsIt.ss10: outline": {
+      "configs": [
+       "ss10"
+      ],
+      "config_note": "only under: ss10",
+      "notation": "·It"
+     },
+     "glyph qsIt: outline": {
+      "configs": [
+       "default",
+       "ss03",
+       "ss04",
+       "ss05",
+       "ss03+ss05",
+       "ss07"
+      ],
+      "notation": "glyph qsIt: outline",
+      "codepoints": null
+     },
+     "glyph qsIt.sole: outline": {
+      "configs": [
+       "default",
+       "ss03",
+       "ss04",
+       "ss05",
+       "ss03+ss05",
+       "ss07"
+      ],
+      "notation": "·It",
+      "codepoints": "E670"
+     }
+    }
+   },
+   "files": {
+    "out/manifest.json": {
+     "totals/units": 13,
+     "table_rows": {},
+     "font_changes": {
+      "glyphs": {
+       "outline": 14
+      },
+      "kern": {},
+      "unshown": []
+     }
+    }
+   }
+  }
+ },
+ {
+  "name": "·It's baseline exit after a live entry is extended by two, in small batches with one text of context",
+  "made": {
+   "snapshot/": "sweep-corpora:extension/snapshot/",
+   "new/": "sweep-corpora:extension/new/",
+   "spec.json": "sweep-corpora:extension/spec.json"
+  },
+  "arguments": [
+   "review-corpus",
+   "@AT@/r.json",
+   "--threads=2"
+  ],
+  "masks": [
+   "scan_ms"
+  ],
+  "expect": {
+   "status": 0,
+   "answer": {
+    "format": "ams-review-corpus-answer/1",
+    "state": "built",
+    "units": 11,
+    "batches": 5,
+    "snapshot": "@DIGEST:sweep-corpora:extension/snapshot/snapshot.json@",
+    "pruned": [],
+    "unshown": [],
+    "threads": 2,
+    "sweep_texts": 0,
+    "texts": 1642
+   },
+   "wrote": [
+    "out/manifest.json",
+    "out/index.html",
+    "out/app.js",
+    "out/sub/style.css",
+    "out/fonts/after.otf",
+    "out/fonts/before.otf",
+    "out/units/joins.json",
+    "out/units/settlement.json"
+   ],
+   "same": {
+    "out/fonts/after.otf": "new/Senior-Regular.otf",
+    "out/fonts/before.otf": "snapshot/Senior-Regular.otf",
+    "out/app.js": "static/app.js",
+    "out/sub/style.css": "static/sub/style.css"
+   },
+   "units": {
+    "out/units/joins.json": {
+     "*": {
+      "@count": 10,
+      "class": "joins",
+      "configs": [
+       "default",
+       "ss03",
+       "ss04",
+       "ss05",
+       "ss03+ss05",
+       "ss07"
+      ],
+      "ink_identical": false
+     },
+     "join qsIt.sole.en-y5.ex-y0*.ex-ext-1 + *: baseline+1 -> none; join qsIt.sole.en-y5.ex-y0*.ex-ext-2 + *: none -> baseline+2*": {
+      "@count": 6
+     },
+     "join qs[!I]* + qsIt.sole.en-y5.ex-y0*.ex-ext-1: x-height+1 -> none; join qs[!I]* + qsIt.sole.en-y5.ex-y0*.ex-ext-2: none -> x-height+1": {
+      "@count": 4,
+      "kinds": [
+       "added",
+       "removed"
+      ]
+     },
+     "*; settlement qsIt: qsIt.sole.en-y5.ex-y0*.ex-ext-1 -> qsIt.sole.en-y5.ex-y0*.ex-ext-2": {
+      "@count": 2,
+      "kinds": [
+       "added",
+       "changed",
+       "regrouped",
+       "removed"
+      ]
+     },
+     "join qsIt.sole.en-y5.ex-y0.en-ext-1.ex-ext-1 + qsMay.loop.en-y0: *": {
+      "notation": "·Tea·It·May",
+      "after/cells": [
+       "qsTea.half.ex-y5",
+       "qsIt.sole.en-y5.ex-y0.en-ext-1.ex-ext-2",
+       "qsMay.loop.en-y0"
+      ],
+      "after/junctions": [
+       "y5",
+       "y0"
+      ],
+      "after/extensions": [
+       1,
+       2
+      ],
+      "before/junctions": [
+       "y5",
+       "y0"
+      ],
+      "diff_positions": [
+       1
+      ],
+      "pair": {
+       "left": 1,
+       "right": 2
+      },
+      "pair_codepoints": [
+       1,
+       2
+      ],
+      "highlight": {
+       "before": {
+        "x_min": 100,
+        "x_max": 500,
+        "advance_total": 500
+       },
+       "after": {
+        "x_min": 100,
+        "x_max": 550,
+        "advance_total": 550
+       }
+      },
+      "boundary_marks": [],
+      "codepoints": "E652:E670:E665",
+      "text_entities": "&#xE652;&#xE670;&#xE665;",
+      "notation_tokens": [
+       "·Tea",
+       "·It",
+       "·May"
+      ],
+      "before/glyphs": [
+       "qsTea.half.ex-y5",
+       "qsIt.sole.en-y5.ex-y0.en-ext-1.ex-ext-1",
+       "qsMay.loop.en-y0"
+      ],
+      "render_groups": [
+       {
+        "configs": [
+         "default",
+         "ss03",
+         "ss04",
+         "ss05",
+         "ss03+ss05",
+         "ss07"
+        ]
+       }
+      ],
+      "config_note": null,
+      "config_gate": null
+     },
+     "join qsMay.loop.ex-y5.locked.ex-ext-1 + *": {
+      "notation": "◊ZWNJ ·May·It·May",
+      "after/junctions": [
+       "break",
+       "y5",
+       "y0"
+      ],
+      "after/extensions": [
+       0,
+       1,
+       2
+      ],
+      "pair_codepoints": [
+       1,
+       2
+      ],
+      "highlight": {
+       "before": {
+        "x_min": 0,
+        "x_max": 450,
+        "advance_total": 700
+       },
+       "after": {
+        "x_min": 0,
+        "x_max": 500,
+        "advance_total": 750
+       }
+      },
+      "boundary_marks": [
+       {
+        "index": 0,
+        "kind": "zwnj",
+        "x": 0
+       }
+      ]
+     },
+     "join qsMay.loop.en-y0.ex-y5.en-ext-1.ex-ext-1 + *": {
+      "notation": "·It·May·It·May"
+     }
+    },
+    "out/units/settlement.json": {
+     "quiet qsMay": {
+      "kinds": [
+       "regrouped"
+      ],
+      "ink_identical": true,
+      "notation": "·May",
+      "class": "settlement"
+     }
+    }
+   },
+   "files": {
+    "out/manifest.json": {
+     "totals/units": 11,
+     "totals/batches": 5,
+     "batch_size": 2,
+     "font_changes": {
+      "glyphs": {
+       "added": 2,
+       "removed": 2
+      },
+      "kern": {},
+      "unshown": []
+     },
+     "machine_approved/units": 1,
+     "machine_approved/by_class": {
+      "settlement": 1
+     }
+    }
+   }
+  },
+  "set": [
+   {
+    "file": "r.json",
+    "path": [
+     "context"
+    ],
+    "value": 1
+   },
+   {
+    "file": "r.json",
+    "path": [
+     "batch_size"
+    ],
+    "value": 2
+   }
+  ]
+ },
+ {
+  "name": "the same with two texts of context, whose candidates hold a lesser text for a join of ·May entered at the baseline",
+  "made": {
+   "snapshot/": "sweep-corpora:extension/snapshot/",
+   "new/": "sweep-corpora:extension/new/",
+   "spec.json": "sweep-corpora:extension/spec.json"
+  },
+  "arguments": [
+   "review-corpus",
+   "@AT@/r.json",
+   "--threads=2"
+  ],
+  "masks": [
+   "scan_ms"
+  ],
+  "expect": {
+   "status": 0,
+   "answer": {
+    "format": "ams-review-corpus-answer/1",
+    "state": "built",
+    "units": 11,
+    "batches": 5,
+    "snapshot": "@DIGEST:sweep-corpora:extension/snapshot/snapshot.json@",
+    "pruned": [],
+    "unshown": [],
+    "threads": 2,
+    "sweep_texts": 0,
+    "texts": 4596
+   },
+   "wrote": [
+    "out/manifest.json",
+    "out/index.html",
+    "out/app.js",
+    "out/sub/style.css",
+    "out/fonts/after.otf",
+    "out/fonts/before.otf",
+    "out/units/joins.json",
+    "out/units/settlement.json"
+   ],
+   "same": {
+    "out/fonts/after.otf": "new/Senior-Regular.otf",
+    "out/fonts/before.otf": "snapshot/Senior-Regular.otf",
+    "out/app.js": "static/app.js",
+    "out/sub/style.css": "static/sub/style.css"
+   },
+   "units": {
+    "out/units/joins.json": {
+     "*": {
+      "@count": 10,
+      "class": "joins"
+     },
+     "join qsMay.loop.en-y0.ex-y5.en-ext-1.ex-ext-1 + *": {
+      "notation": "·Tea·May·It·May"
+     }
+    },
+    "out/units/settlement.json": {
+     "quiet qsMay": {
+      "notation": "·May"
+     }
+    }
+   }
+  },
+  "set": [
+   {
+    "file": "r.json",
+    "path": [
+     "batch_size"
+    ],
+    "value": 2
+   },
+   {
+    "file": "r.json",
+    "path": [
+     "context"
+    ],
+    "value": 2
+   }
+  ]
+ },
+ {
+  "name": "the same with no spec",
+  "made": {
+   "snapshot/": "sweep-corpora:extension/snapshot/",
+   "new/": "sweep-corpora:extension/new/",
+   "spec.json": "sweep-corpora:extension/spec.json"
+  },
+  "set": [
+   {
+    "file": "r.json",
+    "path": [
+     "spec"
+    ],
+    "value": null
+   }
+  ],
+  "arguments": [
+   "review-corpus",
+   "@AT@/r.json"
+  ],
+  "expect": {
+   "status": 0,
+   "answer": {
+    "format": "ams-review-corpus-answer/1",
+    "state": "unspelled"
+   },
+   "lengths": {
+    "": 2
+   },
+   "wrote": []
+  }
+ },
+ {
+  "name": "·It may exit at the baseline before ·It",
+  "made": {
+   "snapshot/": "sweep-corpora:refusal/snapshot/",
+   "new/": "sweep-corpora:refusal/new/",
+   "spec.json": "sweep-corpora:refusal/spec.json"
+  },
+  "arguments": [
+   "review-corpus",
+   "@AT@/r.json"
+  ],
+  "masks": [
+   "scan_ms"
+  ],
+  "expect": {
+   "status": 0,
+   "answer": {
+    "format": "ams-review-corpus-answer/1",
+    "state": "built",
+    "units": 4,
+    "batches": 1,
+    "snapshot": "@DIGEST:sweep-corpora:refusal/snapshot/snapshot.json@",
+    "pruned": [],
+    "unshown": [],
+    "threads": 1,
+    "sweep_texts": 0
+   },
+   "wrote": [
+    "out/manifest.json",
+    "out/index.html",
+    "out/app.js",
+    "out/sub/style.css",
+    "out/fonts/after.otf",
+    "out/fonts/before.otf",
+    "out/units/joins.json"
+   ],
+   "same": {
+    "out/fonts/after.otf": "new/Senior-Regular.otf",
+    "out/fonts/before.otf": "snapshot/Senior-Regular.otf",
+    "out/app.js": "static/app.js",
+    "out/sub/style.css": "static/sub/style.css"
+   },
+   "units": {
+    "out/units/joins.json": {
+     "*": {
+      "@count": 4,
+      "group": "qsIt:qsIt",
+      "class": "joins",
+      "configs": [
+       "default",
+       "ss03",
+       "ss04",
+       "ss05",
+       "ss03+ss05",
+       "ss07"
+      ]
+     },
+     "join qsIt.sole + qsIt.sole: break+0 -> none; join qsIt.sole.ex-y0 + qsIt.sole.en-y0: none -> baseline+0; *": {
+      "kinds": [
+       "added",
+       "regrouped",
+       "removed"
+      ],
+      "notation": "·It·It"
+     },
+     "join qsIt.sole.ex-y0.locked + qsIt.sole.en-y0: none -> baseline+0; join qsIt.sole.locked + qsIt.sole: break+0 -> none; *": {
+      "kinds": [
+       "added",
+       "regrouped",
+       "removed"
+      ],
+      "notation": "◊ZWNJ ·It·It"
+     },
+     "join qsIt.sole + qsIt.sole.ex-y0: break+0 -> none; settlement qsIt: *; settlement qsMay: *": {
+      "kinds": [
+       "context",
+       "regrouped",
+       "removed"
+      ],
+      "notation": "·It·It·May"
+     },
+     "join qsIt.sole.locked + qsIt.sole.ex-y0: break+0 -> none": {
+      "kinds": [
+       "removed"
+      ],
+      "notation": "◊ZWNJ ·It·It·May"
+     }
+    }
+   },
+   "files": {
+    "out/manifest.json": {
+     "totals/units": 4,
+     "table_rows/every-set/joins": {
+      "added": 2,
+      "removed": 4
+     },
+     "font_changes/glyphs": {},
+     "followed": [
+      {
+       "config": "default",
+       "count": 4,
+       "complete": true,
+       "letter": "·May",
+       "text": "·It·It·May·May"
+      },
+      {
+       "config": "ss03",
+       "count": 4,
+       "complete": true,
+       "letter": "·May",
+       "text": "·It·It·May·Tea"
+      },
+      {
+       "config": "ss04",
+       "count": 4,
+       "complete": true,
+       "letter": "·May",
+       "text": "·It·It·May·May"
+      },
+      {
+       "config": "ss05",
+       "count": 4,
+       "complete": true,
+       "letter": "·May",
+       "text": "·It·It·May·May"
+      },
+      {
+       "config": "ss03+ss05",
+       "count": 4,
+       "complete": true,
+       "letter": "·May",
+       "text": "·It·It·May·Tea"
+      },
+      {
+       "config": "ss07",
+       "count": 4,
+       "complete": true,
+       "letter": "·May",
+       "text": "·It·It·May·May"
+      }
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "·Tea's half stance may exit at the x-height before ·Tea",
+  "made": {
+   "snapshot/": "sweep-corpora:unlock/snapshot/",
+   "new/": "sweep-corpora:unlock/new/",
+   "spec.json": "sweep-corpora:unlock/spec.json"
+  },
+  "arguments": [
+   "review-corpus",
+   "@AT@/r.json"
+  ],
+  "masks": [
+   "scan_ms"
+  ],
+  "expect": {
+   "status": 0,
+   "answer": {
+    "format": "ams-review-corpus-answer/1",
+    "state": "built",
+    "units": 6,
+    "batches": 1,
+    "snapshot": "@DIGEST:sweep-corpora:unlock/snapshot/snapshot.json@",
+    "pruned": [],
+    "unshown": [],
+    "threads": 1,
+    "sweep_texts": 0
+   },
+   "wrote": [
+    "out/manifest.json",
+    "out/index.html",
+    "out/app.js",
+    "out/sub/style.css",
+    "out/fonts/after.otf",
+    "out/fonts/before.otf",
+    "out/units/joins.json"
+   ],
+   "same": {
+    "out/fonts/after.otf": "new/Senior-Regular.otf",
+    "out/fonts/before.otf": "snapshot/Senior-Regular.otf",
+    "out/app.js": "static/app.js",
+    "out/sub/style.css": "static/sub/style.css"
+   },
+   "units": {
+    "out/units/joins.json": {
+     "join qsMay.loop* + qsTea.half.ex-y5: none -> break+0": {
+      "@count": 4,
+      "kinds": [
+       "added"
+      ],
+      "configs": [
+       "ss03",
+       "ss03+ss05"
+      ],
+      "config_note": "only when ss03 is on"
+     },
+     "join qsTea.half.ex-y5* + qsTea.half.en-y5.en-ext-1: none -> x-height+1; settlement qsTea: qsTea.full*": {
+      "@count": 2,
+      "kinds": [
+       "added",
+       "changed"
+      ],
+      "configs": [
+       "default",
+       "ss03",
+       "ss04",
+       "ss05",
+       "ss03+ss05",
+       "ss07"
+      ],
+      "config_note": null
+     }
+    }
+   },
+   "files": {
+    "out/manifest.json": {
+     "totals/units": 6,
+     "font_changes/glyphs": {
+      "added": 1
+     }
+    }
+   }
+  }
+ },
+ {
+  "name": "a refusal of ·Tea is cited at another place",
+  "made": {
+   "snapshot/": "sweep-corpora:provenance/snapshot/",
+   "new/": "sweep-corpora:provenance/new/",
+   "spec.json": "sweep-corpora:provenance/spec.json"
+  },
+  "arguments": [
+   "review-corpus",
+   "@AT@/r.json"
+  ],
+  "masks": [
+   "scan_ms"
+  ],
+  "expect": {
+   "status": 0,
+   "answer": {
+    "format": "ams-review-corpus-answer/1",
+    "state": "built",
+    "units": 1,
+    "batches": 0,
+    "snapshot": "@DIGEST:sweep-corpora:provenance/snapshot/snapshot.json@",
+    "pruned": [],
+    "unshown": [],
+    "threads": 1,
+    "sweep_texts": 0,
+    "rows": 2,
+    "texts": 0
+   },
+   "wrote": [
+    "out/manifest.json",
+    "out/index.html",
+    "out/app.js",
+    "out/sub/style.css",
+    "out/fonts/after.otf",
+    "out/fonts/before.otf",
+    "out/units/provenance-only.json"
+   ],
+   "same": {
+    "out/fonts/after.otf": "new/Senior-Regular.otf",
+    "out/fonts/before.otf": "snapshot/Senior-Regular.otf",
+    "out/app.js": "static/app.js",
+    "out/sub/style.css": "static/sub/style.css"
+   },
+   "units": {
+    "out/units/provenance-only.json": {
+     "provenance qsTea": {
+      "kinds": [
+       "provenance-only"
+      ],
+      "class": "provenance-only",
+      "configs": [
+       "ss03",
+       "ss03+ss05"
+      ],
+      "config_note": "only when ss03 is on",
+      "notation": "·Tea",
+      "no_verdict": true
+     }
+    }
+   },
+   "files": {
+    "out/manifest.json": {
+     "totals/units": 1,
+     "totals/batches": 0,
+     "table_rows/every-set/settlement": {
+      "provenance-only": 4
+     },
+     "human_unit_ids": []
+    }
+   }
+  }
+ },
+ {
+  "name": "the kern tables differ",
+  "made": {
+   "snapshot/": "sweep-corpora:kern/snapshot/",
+   "new/": "sweep-corpora:kern/new/",
+   "spec.json": "sweep-corpora:kern/spec.json"
+  },
+  "arguments": [
+   "review-corpus",
+   "@AT@/r.json"
+  ],
+  "masks": [
+   "scan_ms"
+  ],
+  "expect": {
+   "status": 0,
+   "answer": {
+    "format": "ams-review-corpus-answer/1",
+    "state": "built",
+    "units": 3,
+    "batches": 0,
+    "snapshot": "@DIGEST:sweep-corpora:kern/snapshot/snapshot.json@",
+    "pruned": [],
+    "unshown": [],
+    "threads": 1,
+    "sweep_texts": 0,
+    "rows": 3,
+    "texts": 0
+   },
+   "wrote": [
+    "out/manifest.json",
+    "out/index.html",
+    "out/app.js",
+    "out/sub/style.css",
+    "out/fonts/after.otf",
+    "out/fonts/before.otf",
+    "out/units/kerning.json"
+   ],
+   "same": {
+    "out/fonts/after.otf": "new/Senior-Regular.otf",
+    "out/fonts/before.otf": "snapshot/Senior-Regular.otf",
+    "out/app.js": "static/app.js",
+    "out/sub/style.css": "static/sub/style.css"
+   },
+   "units": {
+    "out/units/kerning.json": {
+     "kern qsTea + qsIt: -1 -> -2": {
+      "kinds": [
+       "changed"
+      ],
+      "configs": [
+       "default",
+       "ss03"
+      ],
+      "notation": "·Tea·It·May",
+      "codepoints": "E652:E670:E665",
+      "kerning": true,
+      "no_verdict": true,
+      "ink_identical": true
+     },
+     "kern qsMay + qsTea: +1 -> none": {
+      "kinds": [
+       "removed"
+      ],
+      "configs": [
+       "default",
+       "ss03",
+       "ss04",
+       "ss05",
+       "ss03+ss05",
+       "ss07"
+      ],
+      "notation": "·May·Tea"
+     },
+     "kern qsIt + space: none -> +1": {
+      "kinds": [
+       "added"
+      ],
+      "configs": [
+       "ss04"
+      ],
+      "config_note": "only when ss04 is on",
+      "notation": "·It"
+     }
+    }
+   },
+   "files": {
+    "out/manifest.json": {
+     "totals/units": 3,
+     "font_changes": {
+      "glyphs": {},
+      "kern": {
+       "added": 1,
+       "changed": 1,
+       "removed": 1
+      },
+      "unshown": []
+     },
+     "machine_approved/by_class": {
+      "kerning": 3
+     }
+    }
+   }
+  }
+ }
+]
