@@ -1,6 +1,6 @@
 // The Latin features the build intends, computed from the glyph files apart from the compile and its feature code, and the font's lookups held to them by what they do to a pair or a glyph, whatever subtables they are written in: what the font lacks, what it does beside, and what it does by another value.
 //
-// - `kern`. A rule adds its value to the advance of each of its left glyphs before each of its right glyphs, and a pair that two rules name takes the sum. A rule with `weights` holds in the weights it lists alone, so that Bold's lookups are held to other rules than Regular's. A family or stance name reaches the glyph of that name and those named with a `.` after it. A rule without a left selector takes every glyph whose record does not list the rule. A glyph is on a side where one that it kerns as is, unless a name or a record keeps one of them off: a composite kerns as its base, and a glyph whose record names another in `kerns_as` as that one alone. Combining marks are on neither side, and a pair with one counts as moved only by a lookup that does not pass over marks. That the lookups do is held with the other lookups' flags (`readback_gsub.blood`).
+// - `kern`. A rule adds its value to the advance of each of its left glyphs before each of its right glyphs, and a pair that two rules name takes the sum. A rule with `weights` holds in the weights it lists alone, so that Bold's lookups are held to other rules than Regular's. A family or stance name reaches the glyph of that name and those named with a `.` after it. A rule without a left selector takes every glyph whose record does not list the rule. A glyph is on a side where one that it kerns as is, unless a name or a record keeps one of them off: a composite kerns as its base, and a glyph whose record names another in `kerns_as` as that one alone. Combining marks are on neither side, and a pair with one counts as moved only by a lookup that does not pass over marks. A rule with an `apart` sets how many blank pixels its weight has between the ink of each of its pairs, whatever the values of the others come to, and the last one that names a pair decides: the pair is moved to where the glyphs' ink, as `readback_ink.blood` draws it for Regular, is that far apart wherever it is level or meets at an edge or a corner, but, where the rule has a `closer_by_at_most`, no more than that many pixels past where the boxes around the ink are that far apart. That holds for two glyphs side by side. With a mark between them or after them the pair has the values alone, which is held as well.
 // - `ccmp`. `i` and `j` lose their dot before a top mark, where the font holds both glyphs and a top mark, which is a combining mark whose `y_offset` is not below 0.
 // - `mkmk`. A top mark attaches to a top mark before it that has a `top_mark_y`, at that height, in the column where a composite of the two would draw it.
 // - `mark`. A combining mark attaches to every base with an anchor of its side. The base's anchor stands in the middle of the advance the base has before Quikscript glyphs are set closer, moved by the base's own place across and by the mark's adjustments for that base. The mark's anchor is on the origin's vertical, at the bottom of a top mark's bitmap and at the top of any other's.
@@ -13,6 +13,16 @@ priv struct LatinKern {
     value: i64,
     in_regular: bool,
     in_bold: bool,
+}
+
+/// A Latin kern rule that sets the ink of each left glyph and each right glyph apart. A glyph is a place in [`SeniorGlyphs.glyphs`].
+priv struct LatinFit {
+    left: Vec<u32>,
+    right: Vec<u32>,
+    /// The blank pixels between the ink in Regular and in Bold, in font units, None for a weight the rule leaves out.
+    apart: (Option<i64>, Option<i64>),
+    /// The rule's `closer_by_at_most`, in font units.
+    closest: Option<i64>,
 }
 
 /// A base's anchor for one mark.
@@ -33,6 +43,11 @@ priv struct LatinMark {
 /// What the Latin features do.
 pub struct ReadLatin {
     kerns: Vec<LatinKern>,
+    fits: Vec<LatinFit>,
+    /// How far each pair of glyphs that `fits` names has its ink apart without kerning, by [`glyph_pair`], in font units.
+    distances: ams_kernel.WordMap<i64>,
+    /// How much farther apart than its boxes each of those pairs has its ink.
+    hollows: ams_kernel.WordMap<i64>,
     top_marks: Vec<str>,
     /// Each letter that loses its dot, and the letter it becomes.
     dotless: Vec<(str, str)>,
@@ -41,9 +56,10 @@ pub struct ReadLatin {
     stacks: Vec<LatinMark>,
 }
 
-/// Whether a kern rule holds in one weight and not in the other, so that Bold's GPOS is not Regular's.
+/// Whether a kern rule does not do the same in both weights, so that Bold's GPOS is not Regular's.
 pub fn ReadLatin.by_weight(latin: ReadLatin) -> bool {
     for kern in latin.kerns { if kern.in_regular != kern.in_bold { return true } }
+    for fit in latin.fits { if fit.apart.0 != fit.apart.1 { return true } }
     false
 }
 
@@ -87,6 +103,9 @@ priv fn SourceKern.names_right(rule: SourceKern, glyph: str) -> bool {
     if rule.right is .Some(names) { return latin_holds(names, glyph) }
     false
 }
+
+/// A number of pixels in font units.
+priv fn fit_units(pixels: Option<i64>, pixel: i64) -> Option<i64> { if pixels is .Some(count) { .Some(count.saturating_mul(pixel)) } else { .None } }
 
 /// The places of the glyphs whose kerning a glyph shares, its own first: the glyph its record names in `kerns_as`, or else a composite's base, and so on from that one. None for a combining mark.
 priv fn kerned_places(held: SeniorGlyphs, at: u64) -> Vec<u64> {
@@ -215,9 +234,27 @@ priv fn latin_mark(held: SeniorGlyphs, at: u64, up: Map<u64, u32>) -> LatinMark 
     LatinMark { glyph: list_place(at), y: height.saturating_mul(pixel), bases }
 }
 
-/// What the Latin features of a font of these glyphs do, by the glyph files' kern rules.
-pub fn intended_latin(held: SeniorGlyphs, rules: [SourceKern]) -> ReadLatin {
-    let out = ReadLatin { kerns: [], top_marks: [], dotless: [], marks: [], stacks: [] }
+/// How far the ink of a glyph is from that of the next where nothing kerns them: the least distance between bands that share a height or an edge, or, where none do, between any two. None where one of the two draws nothing.
+priv fn ink_distance(one: ReadDrawing, advance: i64, two: ReadDrawing) -> Option<i64> {
+    let touching: Option<i64> = .None
+    let any: Option<i64> = .None
+    for lead in one.bands.bands {
+        let leading = lead.filled.of(one.bands.runs)
+        let right = leading[leading.len() - 1].1
+        for follow in two.bands.bands {
+            let distance = advance.saturating_add(follow.filled.of(two.bands.runs)[0].0).saturating_sub(right)
+            any = .Some(std.num.min(any ?? distance, distance))
+            if lead.bottom <= follow.top && follow.bottom <= lead.top { touching = .Some(std.num.min(touching ?? distance, distance)) }
+        }
+    }
+    if touching.is_some() { touching } else { any }
+}
+
+/// What the Latin features of a font of these glyphs do, by the glyph files' kern rules and the glyphs' ink.
+pub fn intended_latin(held: SeniorGlyphs, rules: [SourceKern], drawings: [ReadDrawing]) -> ReadLatin {
+    let out = ReadLatin { kerns: [], fits: [], distances: ams_kernel.WordMap.new<i64>(0), hollows: ams_kernel.WordMap.new<i64>(0), top_marks: [], dotless: [], marks: [], stacks: [] }
+    let drawn: Map<str, u64> = Map.new()
+    for at in 0..drawings.len() { drawn.insert(drawings[at].name.clone(), at) }
     let kerned: Vec<Vec<u64>> = []
     for at in 0..held.glyphs.len() { kerned.push(kerned_places(held, at)) }
     for rule in rules {
@@ -237,7 +274,25 @@ pub fn intended_latin(held: SeniorGlyphs, rules: [SourceKern]) -> ReadLatin {
             if left && !off_left { kern.left.push(list_place(at)) }
             if right && !off_right { kern.right.push(list_place(at)) }
         }
-        out.kerns.push(kern)
+        if rule.apart_regular.is_none() && rule.apart_bold.is_none() {
+            out.kerns.push(kern)
+            continue
+        }
+        let LatinKern { left, right, .. } = kern
+        for one in left {
+            let .Some(lead) = drawn.get_cloned(held.glyphs[one].name) else { continue }
+            let .Some(advance) = held.glyphs[one].advance else { continue }
+            for two in right {
+                if out.distances.get(glyph_pair(one, two)).is_some() { continue }
+                let .Some(follow) = drawn.get_cloned(held.glyphs[two].name) else { continue }
+                if ink_distance(drawings[lead], advance, drawings[follow]) is .Some(distance) {
+                    out.distances.put(glyph_pair(one, two), distance)
+                    let (.Some(box), .Some(next)) = (drawings[lead].bounds(), drawings[follow].bounds()) else { continue }
+                    out.hollows.put(glyph_pair(one, two), distance - (advance + next.left - box.right))
+                }
+            }
+        }
+        out.fits.push(LatinFit { left, right, apart: (fit_units(rule.apart_regular, held.pixel), fit_units(rule.apart_bold, held.pixel)), closest: fit_units(rule.closest, held.pixel) })
     }
     let up = held.adjusting_marks(false)
     for at in 0..held.glyphs.len() {
@@ -381,6 +436,41 @@ priv fn add_moved_pairs(ctx: ReadCtx, gpos: OtfLayout, lookup: u64, marks: [bool
     }
 }
 
+/// Puts what a pair moves by in place of what is there.
+priv fn MovedPairs.set(mut m: MovedPairs, pair: u64, by: LatinMoves) {
+    let at = m.places.get(pair) ?? NO_SET
+    if at == NO_SET { m.add(pair, by) } else { m.moves[at] = by }
+}
+
+/// Adds what a contextual lookup does to each pair with a mark after it. A rule of it moves the advance of one glyph, before another and any of the font's marks, and the first that names a pair decides.
+priv fn add_marked_pairs(mut ctx: ReadCtx, gpos: OtfLayout, lookup: u64, marks: [bool], mut out: MovedPairs) fails { BuildError } {
+    let every: Vec<u32> = []
+    for glyph in 0..marks.len() { if marks[glyph] { every.push(list_place(glyph)) } }
+    let after = ctx.sets.set_of(every)
+    let listed: ams_kernel.WordMap<u32> = ams_kernel.WordMap.new<u32>(0)
+    let read = chain_rows(mut ctx, gpos, lookup)
+    if !read.problems.is_empty() { fail build_failure("Latin kern: GPOS lookup $lookup ${read.problems[0]}") }
+    let kind = gpos.subtables_of(lookup)[0].kind_name()
+    if gpos.lookups[lookup].flag == PAST_MARKS_FLAG { fail build_failure("Latin kern: GPOS lookup $lookup holds a $kind subtable and passes over marks, so none of its rules meets the mark after a pair") }
+    for index in 0..read.rows.len() {
+        let row = read.rows[index]
+        let follows = row.lookahead.of(read.slots)
+        let records = row.records.of(gpos.records)
+        if row.backtrack.len() != 0 || row.input.len() != 1 || follows.len() != 2 || records.len() != 1 || follows[1] != after || records[0].sequence != 0 { fail build_failure("Latin kern: GPOS lookup $lookup holds a $kind subtable whose rule $index is not one glyph moved by one lookup before another glyph and any mark") }
+        let .Some(values) = single_values(gpos, records[0].lookup.to_u64()) else { fail build_failure("Latin kern: GPOS lookup $lookup holds a $kind subtable whose rule $index invokes lookup ${records[0].lookup}, which is not a single adjustment of the x-advance") }
+        for lead in ctx.sets.get(row.input.of(read.slots)[0]) {
+            // A rule whose lookup lacks the glyph moves nothing, and ends the lookup there all the same.
+            let value = values.get_cloned(lead) ?? 0
+            for follow in ctx.sets.get(follows[0]) {
+                let pair = glyph_pair(lead, follow)
+                if listed.get(pair).is_some() { continue }
+                listed.put(pair, 1)
+                out.add(pair, LatinMoves { one: (0, 0, value, 0), two: (0, 0, 0, 0) })
+            }
+        }
+    }
+}
+
 /// A pair that the font moves otherwise than the rules do.
 @derive(Copy)
 priv struct PartedPair {
@@ -397,7 +487,7 @@ priv fn font_places(ctx: ReadCtx, held: SeniorGlyphs) -> Vec<u32> {
     out
 }
 
-/// The Latin lookups of `kern` move each pair as the rules of the font's weight do. Answers how many pairs the rules move.
+/// The Latin lookups of `kern` move each pair as the rules of the font's weight do, side by side, with a mark between the two and with one after them. Answers how many pairs the rules move side by side.
 priv fn check_latin_kern(mut ctx: ReadCtx, font: ReadFont, plan: ReadPlan, latin: ReadLatin, places: [u32], bold: bool) -> u64 {
     let want = MovedPairs.new()
     for kern in latin.kerns {
@@ -408,24 +498,60 @@ priv fn check_latin_kern(mut ctx: ReadCtx, font: ReadFont, plan: ReadPlan, latin
             for right in kern.right { if places[right] != NO_GLYPH { want.add(glyph_pair(places[left], places[right]), by) } }
         }
     }
+    let valued = want.clone()
+    for fit in latin.fits {
+        let .Some(apart) = if bold { fit.apart.1 } else { fit.apart.0 } else { continue }
+        for left in fit.left {
+            if places[left] == NO_GLYPH { continue }
+            for right in fit.right {
+                if places[right] == NO_GLYPH { continue }
+                let .Some(distance) = latin.distances.get(glyph_pair(left, right)) else { continue }
+                let hollow = latin.hollows.get(glyph_pair(left, right)) ?? 0
+                // What the pair keeps of its hollow is what its ink is farther apart than the rule says.
+                let kept = if fit.closest is .Some(closest) { std.num.max(0, hollow - closest) } else { 0 }
+                want.set(glyph_pair(places[left], places[right]), LatinMoves { one: (0, 0, apart.saturating_sub(distance).saturating_add(kept), 0), two: (0, 0, 0, 0) })
+            }
+        }
+    }
     let have = MovedPairs.new()
+    let across = MovedPairs.new()
+    let undone = MovedPairs.new()
     let lookups: Vec<u16> = if font.has_gpos { kern_lookups(mut ctx, font.gpos, plan, false).latin } else { [] }
     let marks = font_marks(ctx, font)
-    for index in lookups {
-        if index.to_u64() >= font.gpos.lookups.len() { continue }
-        add_moved_pairs(ctx, font.gpos, index.to_u64(), marks, mut have) catch { BuildError { message } => ctx.diverge(message) }
+    for held in lookups {
+        let index = held.to_u64()
+        if index >= font.gpos.lookups.len() { continue }
+        let contextual = false
+        for subtable in font.gpos.subtables_of(index) { contextual = contextual || subtable.is_chain() }
+        let added: Result<(), BuildError> = if contextual { try add_marked_pairs(mut ctx, font.gpos, index, marks, mut undone) } else { try add_moved_pairs(ctx, font.gpos, index, marks, mut have) }
+        if added is .Err(BuildError { message }) {
+            ctx.diverge(message)
+            continue
+        }
+        if !contextual && font.gpos.lookups[index].flag == PAST_MARKS_FLAG { add_moved_pairs(ctx, font.gpos, index, marks, mut across) catch { BuildError { message } => ctx.diverge(message) } }
     }
+    // What stands with a mark after a pair is what stands without one, and what the contextual lookups add to it.
+    for at in 0..have.pairs.len() { undone.add(have.pairs[at], have.moves[at]) }
+    let nothing = MovedPairs.new()
+    let intended = part_pairs(mut ctx, have, want, nothing, nothing, "")
+    let _ = part_pairs(mut ctx, across, valued, have, want, " with a mark between the two")
+    let _ = part_pairs(mut ctx, undone, valued, have, want, " with a mark after them")
+    intended
+}
+
+/// Reports the pairs that the font moves otherwise than the rules do, `where` telling where the marks are, but for those that `told_have` and `told_want` have moved the same way, which have been reported. Answers how many pairs the rules move.
+priv fn part_pairs(mut ctx: ReadCtx, have: MovedPairs, want: MovedPairs, told_have: MovedPairs, told_want: MovedPairs, where: str) -> u64 {
     let parted: Vec<PartedPair> = []
     let intended: u64 = 0
     for at in 0..want.pairs.len() { if !want.moves[at].is_none() { intended += 1 } }
     for at in 0..have.pairs.len() {
         let pair = have.pairs[at]
         let meant = want.of(pair)
-        if have.moves[at] != meant { parted.push(parted_pair(pair, have.moves[at], meant)) }
+        if have.moves[at] != meant && !(told_have.of(pair) == have.moves[at] && told_want.of(pair) == meant) { parted.push(parted_pair(pair, have.moves[at], meant)) }
     }
     for at in 0..want.pairs.len() {
         let pair = want.pairs[at]
-        if have.places.get(pair).is_none() && !want.moves[at].is_none() { parted.push(parted_pair(pair, have.of(pair), want.moves[at])) }
+        if have.places.get(pair).is_none() && !want.moves[at].is_none() && !(told_have.of(pair).is_none() && told_want.of(pair) == want.moves[at]) { parted.push(parted_pair(pair, have.of(pair), want.moves[at])) }
     }
     parted.sort_by() { a, b =>
         if a.have != b.have { a.have.order(b.have) } else if a.want != b.want { a.want.order(b.want) } else if a.first != b.first { ctx.ranks[a.first].cmp(ctx.ranks[b.first]) } else { ctx.ranks[a.second].cmp(ctx.ranks[b.second]) }
@@ -437,7 +563,7 @@ priv fn check_latin_kern(mut ctx: ReadCtx, font: ReadFont, plan: ReadPlan, latin
         while to < parted.len() && parted[to].have == lead.have && parted[to].want == lead.want { to += 1 }
         let some: Vec<str> = []
         for at in from..std.num.min(to, from + 5) { some.push("${ctx.name(parted[at].first)} ${ctx.name(parted[at].second)}") }
-        ctx.diverge("Latin kern: the font moves ${to - from} pair(s), ${repr_texts(some)}, ${lead.have.text()}, where the glyph files' rules move them ${lead.want.text()}")
+        ctx.diverge("Latin kern: the font moves ${to - from} pair(s)$where, ${repr_texts(some)}, ${lead.have.text()}, where the glyph files' rules move them ${lead.want.text()}")
         from = to
     }
     intended

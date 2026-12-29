@@ -12,9 +12,12 @@ priv const PLANS_NOTHING: str = "{\"format\":\"ams-emit-plan/1\",\"classes\":[],
 priv struct IntentCheckout { root: str, glyphs: str, codepoints: str, files: str, names: str }
 
 /// Compiles a checkout's Regular and Bold with no rune feature, and answers the refusal, or nothing.
-priv fn checkout_compiled(held: IntentCheckout) -> str needs { std.sys.Host, ams_sweep.Posix } fails { std.sys.IoError } {
+priv fn checkout_compiled(held: IntentCheckout) -> str needs { std.sys.Host, ams_sweep.Posix } fails { std.sys.IoError } { checkout_compiled_with(held, "[]")? }
+
+/// The same with `code` for the features beside those of the glyph files.
+priv fn checkout_compiled_with(held: IntentCheckout, code: str) -> str needs { std.sys.Host, ams_sweep.Posix } fails { std.sys.IoError } {
     let at = held.root
-    put_text("$at/none.json", "[]")?
+    put_text("$at/none.json", code)?
     put_text("$at/compile.json", "{\"format\":\"ams-compile-request/1\",\"variant\":\"senior\",\"glyphs\":${held.glyphs},\"variation_sequences\":[],\"glyph_files\":${held.files},\"glyph_names\":${held.names},\"layout\":{\"compile\":{\"features\":\"$at/none.json\"}},\"outputs\":{\"regular\":\"$at/R.otf\",\"bold\":\"$at/B.otf\"}}")?
     provide { std.sys.Stdio.Capture } {
         run_compile(["$at/compile.json"]) catch {
@@ -330,5 +333,91 @@ test "a read-back given the sources says what one given their intent says, and t
         assert details == 3 && given.len(given_checked) == report.len(checked) - 3
         let (lines, given_lines) = (ams_sweep.field_of(report, report.root, "divergences"), ams_sweep.field_of(given, given.root, "divergences"))
         for at in 0..given.len(given_lines) { assert report.text(report.item(lines, at)) == given.text(given.item(given_lines, at)) }
+    }
+}
+
+/// The divergence lines of a read-back's report about the Latin kerning.
+priv fn kern_lines(answer: str) -> Vec<str> fails { ams_kernel.JsonError } {
+    let doc = ams_kernel.parse_json(answer)?
+    let report = ams_kernel.parse_json(doc.text(ams_sweep.field_of(doc, doc.root, "summary")))?
+    let listed = ams_sweep.field_of(report, report.root, "divergences")
+    let out: Vec<str> = []
+    for at in 0..report.len(listed) {
+        let line = report.text(report.item(listed, at)).to_owned()
+        if line.contains("Latin kern: ") { out.push(line[line.find("Latin kern: ") ?? 0..].clone()) }
+    }
+    out
+}
+
+/// An L, a T that goes over its foot, an L whose accent keeps the T off, a glyph below them all, and a mark.
+priv const INK_LETTERS: str = "glyphs:\n  L: {bitmap: ['#  ', '#  ', '###'], top_mark_y: 3}\n  T: {bitmap: ['###', ' # ', ' # ']}\n  acute: {bitmap: ['###']}\n  aacute: {base: L, top: acute}\n  o: {bitmap: ['#'], y_offset: -4, advance_width: 4}\n  uni0301: {bitmap: ['###'], is_mark: true, advance_width: 0, y_offset: 3}\nkerning:\n"
+
+test "a read-back measures the ink that a rule sets apart, and holds a pair with a mark in it or after it to the other rules" {
+    provide { std.sys.Host, ams_sweep.Posix } {
+        let doc = ams_kernel.parse_json(std.sys.Fs.read_text("${package_file(INTENT_CASES)}/cases.json")?)?
+        let scratch = std.r#test.TempDir.with_prefix("ams-build-intent-ink")?
+        defer scratch.close()?
+        let .Some(held) = intent_case(doc, "rules-kerning", scratch.path())? else { assert false }
+        let store = "${held.root}/${doc.text(doc.item(ams_sweep.field_of(doc, doc.root, "glyph_files"), 1))}"
+        let letters = INK_LETTERS
+        let ink = "  ink: {left: [L, T], right: [L, T, o], apart: {regular: 1, bold: 2}}\n"
+        let value = "  all: {left: [L, T], right: [L, T], value: -1}\n"
+        // What a font of some rules is said to do where the glyph files give others: the lines of each weight, which are none where the two are the same.
+        for (made, told, wanted) in [
+            ("$ink", "$ink", "[]"),
+            ("$value$ink", "$value$ink", "[]"),
+            (ink.replace("apart:", "closer_by_at_most: 0, apart:"), ink.replace("apart:", "closer_by_at_most: 0, apart:"), "[]"),
+            ("$ink", ink.replace("apart:", "closer_by_at_most: 0, apart:"), "pair(s), ['L T'], by -100, where the glyph files' rules move them by -50"),
+            // The accent is ink too, so the T is a pixel farther from the accented letter.
+            ("$ink  over: {left: [aacute], right: [T], value: -1}\n", "$ink", "with a mark between the two"),
+            ("$value$ink", "$ink", "with a mark after them, ['L L', 'L T', 'L aacute', 'T L', 'T T'], by -50, where the glyph files' rules move them by 0"),
+            ("$ink", "$value$ink", "with a mark between the two, ['L L', 'L T', 'L aacute', 'T L', 'T T'], by 0, where the glyph files' rules move them by -50"),
+            ("$ink", ink.replace("regular: 1", "regular: 2"), "pair(s), ['L T'], by -100, where the glyph files' rules move them by -50"),
+            ("$ink", "$ink  over: {left: [L], right: [T], apart: {regular: 3, bold: 2}}\n", "['L T'], by -100, where the glyph files' rules move them by 0"),
+            ("  all: {left: [L], right: [T], value: -2}\n", "  all: {left: [L], right: [T], apart: {regular: 1, bold: 1}}\n", "with a mark after them, ['L T', 'aacute T'], by -100, where the glyph files' rules move them by 0"),
+        ] {
+            std.sys.Fs.write_atomic(store, "$letters$made")?
+            assert checkout_compiled(held)? == ""
+            std.sys.Fs.write_atomic(store, "$letters$told")?
+            let lines = kern_lines(checkout_read_back(held)?)?
+            let said = if lines.is_empty() { "[]" } else { std.text.join(lines, "\n") }
+            std.test.assert_msg(said.contains(wanted), "$made read against $told: $said")
+        }
+    }
+}
+
+test "a read-back finds the lookup that spaces a pair before a mark where it does not fire" {
+    provide { std.sys.Host, ams_sweep.Posix } {
+        let doc = ams_kernel.parse_json(std.sys.Fs.read_text("${package_file(INTENT_CASES)}/cases.json")?)?
+        let scratch = std.r#test.TempDir.with_prefix("ams-build-intent-undo")?
+        defer scratch.close()?
+        let .Some(held) = intent_case(doc, "rules-kerning", scratch.path())? else { assert false }
+        let store = "${held.root}/${doc.text(doc.item(ams_sweep.field_of(doc, doc.root, "glyph_files"), 1))}"
+        // Both weights alike, since the code below is compiled into both.
+        let ruled = "${INK_LETTERS}  ink: {left: [L, T], right: [L, T], apart: {regular: 1, bold: 1}}\n"
+        let file = parse_glyph_file(ruled, 0)?
+        let kerns: Vec<FeaStatement> = []
+        for statement in latin_fea(file.glyphs, file.kerning, 50, false)? {
+            let kept = if statement is .Feature { tag, .. } { tag == "kern" } else { true }
+            if kept { kerns.push(statement.clone()) }
+        }
+        let code = fea_code_json(kerns)
+        let undoing = r#""lookup":"ink_kern_before_marks","#
+        let shadow = r#"{"chain":"pos","before":[],"at":[[["L"],"idle"]],"after":[["T"],["uni0301"]]},"#
+        for (made, kern) in [
+            (code.clone(), ""),
+            // The lookup passes over the marks that its rules wait for.
+            (code.replace(undoing, "$undoing\"skips_marks\":true,"), "and passes over marks, so none of its rules meets the mark after a pair"),
+            // A rule that moves nothing stands before the one that moves the pair.
+            (code.replace("$undoing\"statements\":[", "$undoing\"statements\":[$shadow").replace("{\"lookup\":\"ink_kern_undo_p100", r#"{"lookup":"idle","statements":[{"pos":["o"],"value":[0,0,-50,0]}]},{"lookup":"ink_kern_undo_p100"#), "with a mark after them, ['L T'], by -100, where the glyph files' rules move them by 0"),
+        ] {
+            assert kern == "" || made != code
+            std.sys.Fs.write_atomic(store, "$INK_LETTERS  none: {left: [L], right: [T], value: 0}\n")?
+            let refused = checkout_compiled_with(held, made)?
+            std.test.assert_msg(refused == "", refused)
+            std.sys.Fs.write_atomic(store, ruled)?
+            let lines = std.text.join(kern_lines(checkout_read_back(held)?)?, "\n")
+            std.test.assert_msg(if kern == "" { lines == "" } else { lines.contains(kern) }, "$made: $lines")
+        }
     }
 }

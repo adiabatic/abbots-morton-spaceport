@@ -59,11 +59,23 @@ test "what no glyph file writes is refused at its line" {
     assert font_data_refused("glyphs:\n  a:\n    shape: round\n") == "3: glyph \"a\" has no field \"shape\""
     assert font_data_refused("glyphs:\n  a:\n") == "2: glyph \"a\" is null, not a mapping"
     assert font_data_refused("glyphs:\n  1:\n    bitmap: []\n") == "2: a key of `glyphs` is an integer, not a string"
-    assert font_data_refused("kerning:\n  k:\n    left: [a]\n") == "3: kern rule \"k\" has no `value`"
+    assert font_data_refused("kerning:\n  k:\n    left: [a]\n") == "3: kern rule \"k\" has neither a `value` nor an `apart`"
+    for (rule, told) in [("apart: 1", "4: kern rule \"k\"'s `apart` is an integer, not a mapping"), ("apart: {}", "4: kern rule \"k\"'s `apart` names no weight, where it names `regular`, `bold` or both"), ("apart: {medium: 1}", "4: kern rule \"k\"'s `apart` names \"medium\", where it names `regular`, `bold` or both"), ("apart: {bold: 0.5}", "4: kern rule \"k\"'s `apart`'s `bold` is a float, not an integer"), ("apart: {bold: 1}\n    value: 1", "3: kern rule \"k\" has both a `value` and an `apart`"), ("value: 1\n    closer_by_at_most: 2", "3: kern rule \"k\" has a `closer_by_at_most` and no `apart` for it to limit"), ("apart: {bold: 1}\n    weights: [bold]", "3: kern rule \"k\" has a `weights` beside its `apart`, which names the weights itself")] {
+        assert font_data_refused("kerning:\n  k:\n    left: [a]\n    $rule\n") == told
+    }
     for (weights, told) in [("bold", "is a string, not a list"), ("[]", "lists no weight, where it lists `regular`, `bold` or both"), ("[bold, medium]", "lists \"medium\", where it lists `regular`, `bold` or both, each once"), ("[bold, bold]", "lists \"bold\", where it lists `regular`, `bold` or both, each once")] {
         assert font_data_refused("kerning:\n  k:\n    value: 1\n    weights: $weights\n") == "4: kern rule \"k\"'s `weights` $told"
     }
     assert font_data_refused("glyphs:\n  a:\n    bitmap: &X [\"#\"]\n---\nglyphs:\n  b:\n    bitmap: *X\n") == "7: an alias names a collection that holds it, or an anchor of another document"
+}
+
+test "a rule with an `apart` holds in the weights that it names" {
+    let file = parse_glyph_file("kerning:\n  both: {apart: {regular: 1, bold: 2}}\n  light: {apart: {regular: -1}}\n  heavy: {apart: {bold: 3}}\n  plain: {value: 4}\n", 0)?
+    let told: Vec<str> = []
+    for rule in file.kerning.values_view() { told.push("${rule.apart_regular ?? 9} ${rule.apart_bold ?? 9} ${rule.regular} ${rule.bold} ${rule.value}") }
+    assert told == ["1 2 true true 0", "-1 9 true false 0", "9 3 false true 0", "9 9 true true 4"]
+    // Bold has a GPOS of its own where a rule sets its ink otherwise than Regular's.
+    for (rule, wanted) in [("{apart: {regular: 1, bold: 2}}", true), ("{apart: {regular: 1, bold: 1}}", false), ("{apart: {bold: 1}}", true)] { assert kerns_by_weight(parse_glyph_file("kerning: {k: $rule}\n", 0)?.kerning) == wanted }
 }
 
 test "a document that is a list or a scalar is refused, and one that holds nothing is not" {

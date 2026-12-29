@@ -400,7 +400,7 @@ priv fn assembly_composite(name: str, glyph: GlyphDef, base_name: str, glyphs: M
 }
 
 /// Whether a glyph is a Quikscript glyph, by its name.
-priv fn assembly_is_quikscript(name: str) -> bool { name.starts_with("uniE6") || name.starts_with("qs") }
+pub fn assembly_is_quikscript(name: str) -> bool { name.starts_with("uniE6") || name.starts_with("qs") }
 
 priv fn assembly_misfit(value: i64, what: str, name: str) -> BuildError { build_failure("glyph '$name': its $what $value does not fit its table field") }
 
@@ -445,11 +445,50 @@ priv fn assembly_check_rows(name: str, drawn: Drawn, mono: bool) fails { BuildEr
     } else if rows != 6 && rows != 9 { fail build_failure("Glyph '$name' has $rows rows, expected 6 or 9") }
 }
 
+/// The pixels of a glyph: its own, or a composite's.
+priv fn assembly_pixels(name: str, glyph: GlyphDef, glyphs: Map<str, GlyphDef>, marks: MarkAdjustments, proportional: bool) -> Drawn fails { BuildError } {
+    if assembly_is_composite(glyph) && glyph.base is .Some(base) { return assembly_composite(name, glyph, base, glyphs, marks, proportional)? }
+    Drawn { grid: parse_grid(glyph.rows()), y_offset: glyph.y_offset ?? 0 }
+}
+
+/// Where a proportional glyph has ink in Regular, in font units: how far it advances, the row of pixels above the baseline that `rows` begins at, and for each row from there up its first pixel's left edge and its last one's right edge, counted from the origin, or None for a blank row.
+pub struct InkRows { pub advance: i64, pub bottom: i64, pub rows: Vec<Option<(i64, i64)>> }
+
+/// The ink of the proportional glyphs at some places among the records, as a font draws it. A Quikscript glyph of Senior, which advances a pixel less, is not for this.
+@overflow(wrap)
+pub fn proportional_ink(glyphs: Map<str, GlyphDef>, places: [u64], pixel: i64) -> Vec<InkRows> fails { BuildError } {
+    let marks = assembly_mark_adjustments(glyphs)
+    let keys = glyphs.keys_view()
+    let held = glyphs.values_view()
+    let out: Vec<InkRows> = Vec.with_capacity(places.len())
+    for place in places {
+        let drawn = assembly_pixels(keys[place], held[place], glyphs, marks, true)?
+        let ink = drawn.grid.width() * pixel
+        let advance = if held[place].advance_width is .Some(width) { width * pixel } else { ink + 2 * pixel }
+        let edge = assembly_half(advance - ink)
+        let height = drawn.grid.height().to_u64()
+        let rows: Vec<Option<(i64, i64)>> = Vec.with_capacity(height)
+        for up in 0..height {
+            let row = drawn.grid.row(height - 1 - up)
+            let found: Option<(i64, i64)> = .None
+            for column in 0..row.len() {
+                if !row[column] { continue }
+                let left = edge + column.to_i64() * pixel
+                let first = if found is .Some(so_far) { so_far.0 } else { left }
+                found = .Some((first, left + pixel))
+            }
+            rows.push(found)
+        }
+        out.push(InkRows { advance, bottom: drawn.y_offset, rows })
+    }
+    out
+}
+
 /// One glyph of the order but `.notdef` and `space`, drawn and measured.
 @overflow(wrap)
 priv fn assembly_draw(name: str, glyph: GlyphDef, glyphs: Map<str, GlyphDef>, marks: MarkAdjustments, pen: AssemblyPen) -> Glyph fails { BuildError } {
     let mono = pen.variant == .Mono
-    let drawn = if assembly_is_composite(glyph) && glyph.base is .Some(base) { assembly_composite(name, glyph, base, glyphs, marks, !mono)? } else { Drawn { grid: parse_grid(glyph.rows()), y_offset: glyph.y_offset ?? 0 } }
+    let drawn = assembly_pixels(name, glyph, glyphs, marks, !mono)?
     if drawn.grid.height() == 0 {
         let width = (glyph.advance_width ?? 7) * pen.pixel
         return Glyph { name: name.clone(), advance: assembly_unsigned(width, "advance", name)?, lsb: 0, outline: Outline.empty() }

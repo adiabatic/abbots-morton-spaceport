@@ -485,18 +485,25 @@ class TestTheFullFont:
             assert report["checked"]["intent_divergences"] == report["divergence_count"] == len(lines)
 
     @pytest.mark.parametrize(
-        ("kind", "stage", "intended"), [(1, "bold: kern (", False), (4, "bold: mark: ", True)]
+        ("kind", "place", "stage", "intended"),
+        [
+            (1, -1, "bold: kern (", False),
+            (1, 0, "bold: Latin kern: ", True),
+            (4, 0, "bold: mark: ", True),
+        ],
     )
-    def test_a_bold_whose_own_gpos_parts_from_the_build_is_told(self, full, tmp_path, kind, stage, intended):
-        """Bold's GPOS is not Regular's, so read-back holds it to the plan and the glyph files itself: a Bold with one Quikscript kern value moved, or one accent's place on a letter, does not pass."""
+    def test_a_bold_whose_own_gpos_parts_from_the_build_is_told(
+        self, full, tmp_path, kind, place, stage, intended
+    ):
+        """Bold's GPOS is not Regular's, so read-back holds it to the plan and the glyph files itself: a Bold with one Quikscript kern value moved, one of those that space two Latin letters before an accent, or one accent's place on a letter, does not pass. The Latin lookups come before the Quikscript ones."""
 
         def move(gpos):
-            subtable = next(
+            subtable = [
                 getattr(subtable, "ExtSubTable", subtable)
                 for lookup in gpos.table.LookupList.Lookup
                 for subtable in lookup.SubTable
                 if getattr(subtable, "ExtSubTable", subtable).LookupType == kind
-            )
+            ][place]
             if kind == 1:
                 value = subtable.Value if subtable.Format == 1 else subtable.Value[0]
                 value.XAdvance += 50

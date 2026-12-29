@@ -54,7 +54,7 @@ def _is_mark(name: str) -> bool:
 
 @dataclasses.dataclass(frozen=True)
 class Font:
-    """What a build of the mini alphabet's font is given beside its letters. `leaves_space_for_j` picks the glyphs of the class that kerns before a `j`, which as in the shipped font is every glyph but the marks, `skips_marks` is whether the `kern` lookups pass over marks, as the shipped font's do, and `midword` the ones the namer dot keeps its height after."""
+    """What a build of the mini alphabet's font is given beside its letters. `leaves_space_for_j` picks the glyphs of the class that kerns before a `j`, which as in the shipped font is every glyph but the marks, `skips_marks` is whether the `kern` lookups pass over marks, as nearly all of the shipped font's do, and `midword` the ones the namer dot keeps its height after."""
 
     glyphs: tuple[GlyphRecord, ...] = LATIN
     against_f: tuple[str, ...] = ("a",)

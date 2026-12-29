@@ -177,7 +177,7 @@ def test_a_kern_rule_for_one_weight_gives_bold_a_gpos_of_its_own(senior):
     assert [label for label, _ in _timed(senior)] == stages
     copied = senior.request | {"layout": {"copy": outputs["regular"]}}
     assert senior.refused(copied) == (
-        "a Latin kern rule applies in one weight alone, and a copied layout gives Regular and Bold one GPOS"
+        "a Latin kern rule does not do the same in both weights, and a copied layout gives Regular and Bold one GPOS"
     )
     senior.compiled(copied | {"outputs": outputs | {"bold": None}})
 

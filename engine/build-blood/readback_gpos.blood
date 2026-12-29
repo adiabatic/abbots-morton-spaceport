@@ -142,7 +142,7 @@ pub fn kern_lookups(mut ctx: ReadCtx, gpos: OtfLayout, plan: ReadPlan, report: b
 }
 
 /// The advance a lookup of single adjustments adds to each glyph, or none unless every subtable is one that sets the x-advance alone. The first subtable to cover a glyph gives it.
-priv fn single_values(table: OtfLayout, lookup: u64) -> Option<Map<u32, i64>> {
+pub fn single_values(table: OtfLayout, lookup: u64) -> Option<Map<u32, i64>> {
     if lookup >= table.lookups.len() { return .None }
     let subtables = table.subtables_of(lookup)
     if subtables.is_empty() { return .None }
@@ -560,6 +560,23 @@ priv fn check_foreign_rules(mut ctx: ReadCtx, gpos: OtfLayout, index: u64, owned
     }
 }
 
+/// The `kern` lookups that pass over marks, and those that may or may not: a contextual one among the Latin lookups, which may read the mark after a pair, and the one before it, whose moves it may take back there. What those two do to a pair with a mark is held to the glyph files' rules (`readback_latin.blood`).
+priv fn kern_flags(gpos: OtfLayout, latin: [u16]) -> (Vec<u16>, Vec<u16>) {
+    let either: Vec<u16> = []
+    for at in 0..latin.len() {
+        let index = latin[at].to_u64()
+        if index >= gpos.lookups.len() { continue }
+        let contextual = false
+        for subtable in gpos.subtables_of(index) { contextual = contextual || subtable.is_chain() }
+        if !contextual { continue }
+        if at > 0 { either.push(latin[at - 1]) }
+        either.push(latin[at])
+    }
+    let past: Vec<u16> = []
+    for index in ReadIndices.of(gpos).get("kern") { if !either.contains(index) { past.push(index) } }
+    (past, either)
+}
+
 /// Holds a font's GPOS to the plan, in Regular or in a Bold that has its own.
 pub fn check_gpos(mut ctx: ReadCtx, font: ReadFont, plan: ReadPlan, mut checked: ReadChecked) {
     if !font.has_gpos {
@@ -569,7 +586,8 @@ pub fn check_gpos(mut ctx: ReadCtx, font: ReadFont, plan: ReadPlan, mut checked:
     let gpos = font.gpos
     check_script_list(mut ctx, gpos, "GPOS")
     checked.count("gpos_features", gpos.features.len())
-    checked.count("gpos_lookups_flag_checked", check_lookup_flags(mut ctx, gpos, "GPOS", ReadIndices.of(gpos).get("kern")))
+    let (past, either) = kern_flags(gpos, kern_lookups(mut ctx, gpos, plan, false).latin)
+    checked.count("gpos_lookups_flag_checked", check_lookup_flags(mut ctx, gpos, "GPOS", past, either))
     check_cursive(mut ctx, gpos, plan, mut checked)
     check_kern(mut ctx, gpos, plan, mut checked)
     if !plan.ss10_input.is_empty() { checked.count("anchorless_copies", check_anchorless_copies(mut ctx, gpos, plan.ss10_input)) }

@@ -1,11 +1,13 @@
 # A rule takes an accented letter wherever it takes the letter without the accent, so a rule names plain letters alone. That goes for a letter typed with combining marks and for a composite (a record with a `base`). A record that draws an accented letter whole, or a letter's dotless form, names the letter in `kerns_as`. An accented letter that is to be kerned apart from its letter names itself there, and a rule then takes it by its own name. A rule that names an accented letter takes that letter and not the one without the accent.
 #
 # A rule applies in Regular and Bold, or in the one that its `weights` names. The values of the rules that take a pair add up.
+#
+# A rule with `apart` in place of `value` sets how many blank pixels there are between the two letters where their ink comes nearest, in each weight it names, whatever the values add up to. Ink is near on level rows and on rows next to each other, so that letters a pixel apart don't touch at a corner either. An accented letter is measured with its accent. Bold is measured before its strokes widen, by half a pixel. Where two such rules take a pair, the later one decides, so a pair that should stand farther apart goes in a rule of its own after them. `closer_by_at_most` keeps a letter out of its neighbor's space: it says how many pixels closer the rule may bring two letters than if the boxes around them were `apart`. At 1 no letter reaches into the box around another, and at 2 it reaches in by a column. Only single glyphs are measured, so where an accent typed separately is between the two letters, or after them, the pair has the values alone. Between two letters the rules with a `value` therefore decide nothing else, and between a letter and a space, a digit or a mark they decide everything.
 kerning:
   leave-space-for-j:
     right: [j]
     value: -1
-  # Regular's letters stand a pixel apart: every letter that is neither Quikscript nor Shavian, µ, π and Ω among them.
+  # The boxes around Regular's letters stand a pixel apart: every letter that is neither Quikscript nor Shavian, µ, π and Ω among them. `letters-by-their-ink` then sets the letters by what they draw.
   letters-a-pixel-apart:
     weights: [regular]
     left: &latin_letters
@@ -18,7 +20,25 @@ kerning:
       ]
     right: *latin_letters
     value: -1
-  # And so do its Shavian letters, from one another.
+  letters-by-their-ink:
+    left: *latin_letters
+    right: *latin_letters
+    apart: {regular: 1, bold: 2}
+    closer_by_at_most: 2
+  # A letter a pixel or two wide would be all under or over its neighbor. An i with a wide accent is not that narrow.
+  narrow-letters-before-others:
+    left: &narrow_latin_letters [i, iogonek, l]
+    except_left: &wide_accented_i [icircumflex, idieresis, itilde, imacron]
+    right: *latin_letters
+    apart: {regular: 1, bold: 2}
+    closer_by_at_most: 1
+  narrow-letters-after-others:
+    left: *latin_letters
+    right: *narrow_latin_letters
+    except_right: *wide_accented_i
+    apart: {regular: 1, bold: 2}
+    closer_by_at_most: 1
+  # Regular's Shavian letters, in the same two steps.
   shavian-letters-a-pixel-apart:
     weights: [regular]
     left: &shavian_letters
@@ -30,13 +50,28 @@ kerning:
       ]
     right: *shavian_letters
     value: -1
+  shavian-letters-by-their-ink:
+    left: *shavian_letters
+    right: *shavian_letters
+    apart: {regular: 1, bold: 2}
+    closer_by_at_most: 2
+  narrow-shavian-letters-before-others:
+    left: &narrow_shavian_letters [u10466, u10470]
+    right: *shavian_letters
+    apart: {regular: 1, bold: 2}
+    closer_by_at_most: 1
+  narrow-shavian-letters-after-others:
+    left: *shavian_letters
+    right: *narrow_shavian_letters
+    apart: {regular: 1, bold: 2}
+    closer_by_at_most: 1
   # The tail of a j would touch the ogonek or cedilla of these letters if it came as far under them as under the others.
   clear-of-the-tail-of-j:
     weights: [regular]
     left_family: [Aogonek, Eogonek, aogonek, eogonek, iogonek, uni013C]
     right: [j]
     value: 1
-  # A wide accent on a j, as on ĵ, would touch a letter whose left edge is as high as the accent is. The rule moves a bare ȷ too, but nothing moves a j without an accent above it.
+  # A wide accent on a j, as on ĵ, would touch a letter whose left edge is as high as the accent is. Between two letters the rule decides only where an accent is typed separately, and a j without one is no ȷ.
   accented-j-clear-of-tall-letters:
     weights: [regular]
     left: [dotlessj]

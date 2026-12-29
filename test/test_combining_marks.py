@@ -136,14 +136,18 @@ class Spacing:
         assert marks == unmoved or not attached, f"{text!r}: kerning moves a mark from its letter"
         return end - loose
 
+    def typed(self, letter: str) -> str:
+        """The letter with an ogonek or a cedilla, whichever of the two the font has no single glyph for with it."""
+        return next(letter + mark for mark in "\u0327\u0328" if self.shape(letter + mark, True)[1])
+
     def neighbors(self) -> tuple[list[str], list[str]]:
-        """Characters that stand for all the others before a plain letter, and after one: one for each way there is to kern with every plain letter and dotless one."""
+        """Characters that stand for all the others before a plain letter with an accent typed after it, and after one: one for each way there is to kern with every such letter."""
         before: dict[tuple[int, ...], str] = {}
         after: dict[tuple[int, ...], str] = {}
         for one in self.characters:
             if unicodedata.combining(one) or one in self.accented:
                 continue
-            letters = [*self.plain, *DOTLESS]
+            letters = [self.typed(letter) for letter in [*self.plain, *DOTLESS]]
             before.setdefault(tuple(self.kern(one + letter) for letter in letters), one)
             after.setdefault(tuple(self.kern(letter + one) for letter in letters), one)
         return list(before.values()), list(after.values())
@@ -160,8 +164,8 @@ UNDERHUNG = "\u0104\u0105\u0118\u0119\u012f\u013c"
 TALL = "BDEFGHIJKLMNPRSTUVWXYZbhijklt\u00d0\u00de\u00df\u00fe\u0237"
 
 
-def test_an_accented_letter_kerns_as_the_letter_without_its_accents(spacing):
-    """On both sides, whether the font draws it as one glyph or a letter with one or two combining marks, and whatever letter of the font it is. The dotless letters kern as the letters they stand for. A j stands a pixel farther from a letter with an ogonek or a cedilla that its tail would touch, whatever other marks that has, and so does a tall letter from a j with an accent above, or a ȷ."""
+def test_a_letter_kerns_alike_whatever_accents_are_typed_after_it(spacing):
+    """On both sides, whatever letter of the font it is and however many accents it has, where the font has no single glyph for them all and draws a mark. The dotless letters kern as the letters they stand for. A j stands a pixel farther from a letter with an ogonek or a cedilla that its tail would touch, whatever other marks that has, and so does a tall letter from a j with an accent above, or a ȷ."""
     before, after = spacing.neighbors()
     assert (
         len(before) > 1
@@ -173,7 +177,11 @@ def test_an_accented_letter_kerns_as_the_letter_without_its_accents(spacing):
     texts += [(letter + "\u0304\u0301", letter) for letter in spacing.plain]
     texts += [(letter, base) for letter, base in spacing.accented.items()]
     texts += [(letter + mark, base) for letter, base in spacing.accented.items() for mark in spacing.marks]
-    texts += DOTLESS.items()
+    texts += [(dotless + mark, letter) for dotless, letter in DOTLESS.items() for mark in spacing.marks]
+    # A letter and an accent that are one glyph are kerned by their ink (test_latin_letter_spacing.py).
+    texts = [
+        (accented, spacing.typed(letter)) for accented, letter in texts if spacing.shape(accented, True)[1]
+    ]
     assert len(spacing.accented) > 100 and len(texts) > 2000
     pairs = [(one + accented, one + letter, 0) for accented, letter in texts for one in before]
     for accented, letter in texts:
@@ -194,19 +202,20 @@ def test_an_accented_letter_kerns_as_the_letter_without_its_accents(spacing):
 
 
 @pytest.mark.parametrize("weight", ["Regular", "Bold"])
-def test_a_pair_kerns_with_an_accent_on_either_letter(weight):
-    """The kerning of a few pairs by number, so that the comparison above cannot pass by finding none."""
+def test_a_pair_kerns_with_an_accent_typed_on_either_letter(weight):
+    """The kerning of a few pairs by number, so that the comparison above cannot pass by finding none. The font has no single glyph for the letter and its accents in any of them, but in the last row, where no letter stands beside another."""
     font = PROPORTIONAL_FONTS[0]
     spacing = Spacing(font.with_name(font.name.replace("Regular", weight)))
     regular = weight == "Regular"
     for texts, pixels in [
-        (["Aj", "A\u0304\u0301j", "Aj\u0302", "x\u0308j"], 2 if regular else 1),
-        (["\u013cj", "\u0105j", "\u0119\u0301j", "\u012f\u0301j"], 1),
-        (["fe", "f\u0301e", "fe\u0301", "f\u0113", "f\u00ec"], 1),
-        (["gj", "g\u0301j", "\u0121j", "\u0123j", "qj", "q\u0304j"], 1 if regular else 0),
-        (["fl", "f\u0301l", "f\u013c", "xn", "x\u0304\u0301n", "\u00e9n"], 1 if regular else 0),
+        (["A\u0304\u0301j", "Aj\u0302", "x\u0308j"], 2 if regular else 1),
+        (["\u013c\u0301j", "\u0105\u0301j", "\u0119\u0301j", "\u012f\u0301j"], 1),
+        (["f\u0301e", "fe\u030b", "f\u0113\u0301"], 1),
+        (["g\u0301j", "\u0121\u0301j", "\u0123\u0301j", "q\u0304j"], 1 if regular else 0),
+        (["f\u0301l", "f\u013c\u0301", "x\u0304\u0301n", "\u00e9\u0304n"], 1 if regular else 0),
         (["\u0135o", "j\u0301n"], 1 if regular else 0),
-        (["\u0135i", "j\u0301b", "\u0237l", "a ", "a\u03011", "\u00e9."], 0),
+        (["\u0135i", "j\u0301b"], 0),
+        (["a ", "a\u03011", "\u00e9."], 0),
     ]:
         for text in texts:
             assert spacing.kern(text) == -pixels * PIXEL, text

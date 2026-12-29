@@ -194,7 +194,7 @@ pub fn IntentSources.computed(move sources: IntentSources) -> ComputedIntent nee
     let names = read_name_map(glyph_names)?
     let SeniorIntent { intent, held } = senior_intent(move glyphs, files, move records, names, rune_codepoints, root)?
     let drawings = ink_drawings(held)
-    let latin = intended_latin(held, rules)
+    let latin = intended_latin(held, rules, drawings)
     let face = intended_face(held, intent, drawings, move metadata)
     ComputedIntent { intent, details: IntentDetails { held, drawings, latin, face } }
 }

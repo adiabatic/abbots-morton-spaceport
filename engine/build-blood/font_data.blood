@@ -53,7 +53,7 @@ pub fn GlyphDef.rows(glyph: GlyphDef) -> [str] from { glyph } {
     }
 }
 
-/// One Latin kern rule: a selector the rule leaves out is None. `regular` and `bold` say which weights it applies in: those its `weights` lists, or both where it has none.
+/// One Latin kern rule: a selector the rule leaves out is None. `regular` and `bold` say which weights it applies in: those its `weights` lists, or both where it has none. A rule with an `apart` moves its pairs to where their ink is that many pixels apart, in the weights the `apart` names, and has no value: `apart_regular` and `apart_bold` are those pixels, both None for a rule with a value, and `closer_by_at_most` is how many pixels closer the rule may bring a pair than their boxes would be that far apart, None for no limit.
 pub struct KernRule {
     pub left: Option<Vec<str>> = .None,
     pub right: Option<Vec<str>> = .None,
@@ -67,11 +67,14 @@ pub struct KernRule {
     pub value: i64 = 0,
     pub regular: bool = true,
     pub bold: bool = true,
+    pub apart_regular: Option<i64> = .None,
+    pub apart_bold: Option<i64> = .None,
+    pub closer_by_at_most: Option<i64> = .None,
 }
 
-/// Whether a rule applies in one weight and not in the other, so that Regular's GPOS is not Bold's.
+/// Whether a rule does not do the same in both weights, so that Regular's GPOS is not Bold's.
 pub fn kerns_by_weight(kerning: Map<str, KernRule>) -> bool {
-    for rule in kerning.values_view() { if rule.regular != rule.bold { return true } }
+    for rule in kerning.values_view() { if rule.regular != rule.bold || rule.apart_regular != rule.apart_bold { return true } }
     false
 }
 
@@ -502,10 +505,24 @@ priv fn font_data_weights(doc: ams_spec.Composed, id: u32, what: str) -> (bool, 
     (regular, bold)
 }
 
+/// The pixels a kern rule's `apart` gives each weight, None for one it does not name.
+priv fn font_data_apart(doc: ams_spec.Composed, id: u32, what: str) -> (Option<i64>, Option<i64>) fails { BuildError } {
+    let regular: Option<i64> = .None
+    let bold: Option<i64> = .None
+    for entry in font_data_pairs(doc, id, what)? {
+        let key = doc.text(doc.node(entry.key))
+        let pixels = font_data_integer(doc, entry.value, "$what's `$key`")?
+        if key == "regular" { regular = .Some(pixels) } else if key == "bold" { bold = .Some(pixels) } else { fail font_data_at(doc, entry.value, "$what names ${ams_kernel.debug_str(key)}, where it names `regular`, `bold` or both") }
+    }
+    if regular.is_none() && bold.is_none() { fail font_data_at(doc, id, "$what names no weight, where it names `regular`, `bold` or both") }
+    (regular, bold)
+}
+
 priv fn font_data_kern_rule(doc: ams_spec.Composed, id: u32, name: str) -> KernRule fails { BuildError } {
     let rule = KernRule {}
     let named = ams_kernel.debug_str(name)
     let valued = false
+    let weighed = false
     for entry in font_data_pairs(doc, id, "kern rule $named")? {
         let key = doc.text(doc.node(entry.key))
         let value = entry.value
@@ -528,11 +545,23 @@ priv fn font_data_kern_rule(doc: ams_spec.Composed, id: u32, name: str) -> KernR
                 let (regular, bold) = font_data_weights(doc, value, what)?
                 rule.regular = regular
                 rule.bold = bold
+                weighed = true
             },
+            "apart" => {
+                let (regular, bold) = font_data_apart(doc, value, what)?
+                rule.apart_regular = regular
+                rule.apart_bold = bold
+            },
+            "closer_by_at_most" => { rule.closer_by_at_most = .Some(font_data_integer(doc, value, what)?) },
             _ => fail font_data_at(doc, value, "kern rule $named has no field ${ams_kernel.debug_str(key)}"),
         }
     }
-    if !valued { fail font_data_at(doc, id, "kern rule $named has no `value`") }
+    if rule.apart_regular.is_some() || rule.apart_bold.is_some() {
+        if valued { fail font_data_at(doc, id, "kern rule $named has both a `value` and an `apart`") }
+        if weighed { fail font_data_at(doc, id, "kern rule $named has a `weights` beside its `apart`, which names the weights itself") }
+        rule.regular = rule.apart_regular.is_some()
+        rule.bold = rule.apart_bold.is_some()
+    } else if !valued { fail font_data_at(doc, id, "kern rule $named has neither a `value` nor an `apart`") } else if rule.closer_by_at_most.is_some() { fail font_data_at(doc, id, "kern rule $named has a `closer_by_at_most` and no `apart` for it to limit") }
     rule
 }
 

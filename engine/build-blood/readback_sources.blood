@@ -99,6 +99,11 @@ pub struct SourceKern {
     pub value: i64 = 0,
     pub in_regular: bool = true,
     pub in_bold: bool = true,
+    /// How many blank pixels the rule sets between the ink of its pairs in each weight, both None for a rule with a value.
+    pub apart_regular: Option<i64> = .None,
+    pub apart_bold: Option<i64> = .None,
+    /// How many pixels closer the rule may bring a pair than their boxes would be as far apart, None for no limit.
+    pub closest: Option<i64> = .None,
 }
 
 /// The metadata that the tables beside the glyphs are written from, each field None where the metadata leaves it out.
@@ -440,6 +445,17 @@ priv fn source_kern(doc: ams_spec.Composed, id: u32, name: str) -> SourceKern fa
         } else if key == "value" {
             out.value = node_integer(doc, pair.value, what)?
             given = true
+        } else if key == "apart" {
+            for told in source_pairs(doc, pair.value, what)? {
+                let weight = doc.text(doc.node(told.key)).to_owned()
+                let pixels = node_integer(doc, told.value, "$what's `$weight`")?
+                if weight == "regular" { out.apart_regular = .Some(pixels) } else if weight == "bold" { out.apart_bold = .Some(pixels) } else { fail at_node(doc.node(told.key), "$what names ${repr_text(weight)}, which is no weight") }
+            }
+            if out.apart_regular.is_none() && out.apart_bold.is_none() { fail at_node(doc.node(pair.value), "$what names no weight") }
+            out.in_regular = out.apart_regular.is_some()
+            out.in_bold = out.apart_bold.is_some()
+            given = true
+        } else if key == "closer_by_at_most" { out.closest = .Some(node_integer(doc, pair.value, what)?)
         } else if key == "weights" {
             let named = node_texts(doc, pair.value, what)?
             out.in_regular = named.contains("regular")
@@ -449,7 +465,7 @@ priv fn source_kern(doc: ams_spec.Composed, id: u32, name: str) -> SourceKern fa
             if known == 0 || named.len() != known { fail at_node(doc.node(pair.value), "$what is ${repr_texts(named)}, not a list of `regular`, `bold` or both, each once") }
         }
     }
-    if !given { fail at_node(doc.node(id), "kern rule $shown has no `value`") }
+    if !given { fail at_node(doc.node(id), "kern rule $shown has neither a `value` nor an `apart`") }
     out
 }
 

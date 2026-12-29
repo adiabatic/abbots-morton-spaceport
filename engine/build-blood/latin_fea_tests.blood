@@ -109,6 +109,70 @@ test "a kern value past its field is refused" {
     assert latin_said("glyphs:\n  a:\n    bitmap: ['#']\nkerning:\n  wide:\n    left: [a]\n    right: [a]\n    value: 655\n").contains(r#""pos":[["a"],["a"]],"value":[0,0,32750,0]"#)
 }
 
+/// An L, a T that it goes under, an L with an accent as high as the T's bar, and a stop below them.
+priv const INKED: str = "glyphs:\n  L: {bitmap: ['#  ', '#  ', '###'], top_mark_y: 3}\n  T: {bitmap: ['###', ' # ', ' # ']}\n  bar: {bitmap: ['###']}\n  Lbar: {base: L, top: bar}\n  low: {bitmap: ['#'], y_offset: -4}\n  uni0304: {bitmap: ['###'], is_mark: true, advance_width: 0, y_offset: 3}\n  uni0331: {bitmap: ['###'], is_mark: true, advance_width: 0, y_offset: -2}\n"
+
+/// Every pair that `ink_kern` moves, by its value, and the rules of `ink_kern_before_marks`, in Regular or in Bold.
+priv fn ink_kerned(rules: str, bold: bool) -> (Vec<str>, Vec<str>) fails { BuildError } {
+    let pairs: Vec<str> = []
+    let undone: Vec<str> = []
+    for statement in parse_fea_code(latin_said_in("${INKED}kerning:\n$rules", bold), "the Latin features")? {
+        let .Feature { tag, statements } = statement else { continue }
+        if tag != "kern" { continue }
+        for lookup in statements {
+            let .Lookup { name, skips_marks, statements: held, .. } = lookup else { continue }
+            if !name.starts_with("ink_kern") { continue }
+            assert !skips_marks
+            for rule in held {
+                if rule is .Position { glyphs, value } { if glyphs[0] is .Glyphs(left) && glyphs[1] is .Glyphs(right) { for one in left { for two in right { pairs.push("$one $two ${value[2]}") } } } }
+                if rule is .Chain(_) { undone.push(code_texts([rule.clone()])[0].clone()) }
+            }
+        }
+    }
+    pairs.sort()
+    (pairs, undone)
+}
+
+test "a rule with an `apart` kerns each pair to where the nearest ink is that far apart, on level rows and on those beside them" {
+    let rule = "  k: {left: [L, T], right: [L, T], apart: {regular: 1, bold: 2}}\n"
+    // The boxes of any two are two pixels apart. The T goes a pixel farther over the foot of the L, where its stem comes to stand a pixel from it, but not over the foot of the L with a bar, whose accent is on the row above the T's bar.
+    assert ink_kerned(rule, false)?.0 == ["L L -50", "L Lbar -50", "L T -100", "Lbar L -50", "Lbar Lbar -50", "Lbar T -50", "T L -50", "T Lbar -50", "T T -50"]
+    // Bold is measured as Regular is drawn, so here only the pair that goes closer than the boxes moves.
+    assert ink_kerned(rule, true)?.0 == ["L T -50"]
+    // The other rules' values are part of what moves a pair, whatever they are.
+    assert ink_kerned("  all: {left: [L, T], right: [L, T], value: -1}\n  one: {left: [T], right: [L], value: 3}\n$rule", false)?.0 == ["L T -50", "T L -150", "T Lbar -150"]
+    // Of two such rules that take a pair the later one decides, and an accented letter goes by its own name where it is named.
+    assert ink_kerned("$rule  over: {left: [L], right: [T], apart: {regular: 2}}\n", false)?.0.contains("L T -50")
+    assert ink_kerned("$rule  over: {left: [L], right: [T], apart: {regular: 2}}\n", true)?.0 == ["L T -50"]
+    assert ink_kerned("$rule  over: {left: [Lbar], right: [T], apart: {regular: 0}}\n", false)?.0.contains("Lbar T -100")
+    // A pair comes no closer than the limit lets it, counted from where the boxes are that far apart, and a later rule brings its own limit or none.
+    let boxed = rule.replace("apart:", "closer_by_at_most: 0, apart:")
+    assert ink_kerned(boxed, false)?.0.contains("L T -50") && ink_kerned(boxed.replace("most: 0", "most: 1"), false)?.0.contains("L T -100")
+    assert ink_kerned(boxed, true)?.0.is_empty()
+    assert ink_kerned("$boxed  over: {left: [L], right: [T], apart: {regular: 1}}\n", false)?.0.contains("L T -100")
+    // Where no rows are near, the boxes stand for the ink.
+    assert ink_kerned("  k: {left: [T], right: [low], apart: {regular: 1}}\n", false)?.0 == ["T low -50"]
+}
+
+test "a pair with a mark after it has what the other rules give it" {
+    let (pairs, undone) = ink_kerned("  all: {left: [L, T], right: [L, T], value: -1}\n  k: {left: [L, T], right: [L, T], apart: {regular: 1}}\n", false)?
+    assert pairs == ["L T -50"]
+    assert undone == [r#"{"chain":"pos","before":[],"at":[[["L"],"ink_kern_undo_p50"]],"after":[["T"],["uni0304","uni0331"]]}"#]
+    assert latin_said("${INKED}kerning:\n  k: {left: [L], right: [T], apart: {regular: 1}}\n").contains(r#"{"lookup":"ink_kern_undo_p100","statements":[{"pos":[["L"]],"value":[0,0,100,0]}]}"#)
+    // A font without marks has none to take it back before.
+    assert !latin_said("glyphs:\n  a: {bitmap: ['#']}\nkerning: {k: {left: [a], right: [a], apart: {regular: 1}}}\n").contains("undo")
+}
+
+test "a rule with an `apart` refuses a glyph it cannot measure" {
+    let rule = "kerning: {k: {left: [a], right: [b], apart: {bold: 1}}}\n"
+    for bold in [false, true] {
+        assert latin_said_in("glyphs:\n  a: {bitmap: ['#']}\n  b: {advance_width: 4}\n$rule", bold) == "the Latin kern rule k sets the ink of b apart, and that glyph draws nothing"
+        assert latin_said_in("glyphs:\n  a: {bitmap: ['#']}\n  b: {bitmap: ['#']}\n  qsPea: {bitmap: ['#']}\n$rule".replace("[b]", "[b, qsPea]"), bold) == "the Latin kern rule k sets the ink of qsPea apart, and a Quikscript letter is kerned in its rune file"
+        assert latin_said_in("glyphs:\n  a: {bitmap: ['#']}\n  b: {bitmap: ['#']}\n$rule".replace("bold: 1", "bold: 656"), bold) == "the Latin kern rule k sets ink 656 pixels apart, of 50 units, past the 16-bit field a kern value goes in"
+        assert latin_said_in("glyphs:\n  a: {bitmap: ['#']}\n  b: {bitmap: ['#']}\n$rule".replace("{bold: 1}", "{bold: 1}, closer_by_at_most: -1"), bold) == "the Latin kern rule k has a `closer_by_at_most` of -1, which is no number of pixels a pair can come closer by"
+    }
+}
+
 test "a letter with a dotless form loses its dot before a top mark" {
     let text = LATIN_LETTERS.replace("    kerning: [space-for-j]\n", "")
     assert latin_part(text, "ccmp")? == (["ccmp", "mark"], r#"{"feature":"ccmp","statements":[{"lookup":"ccmp_i_before_top_marks","statements":[{"chain":"sub","before":[],"at":[["i"]],"after":[["uni0300","uni0301"]],"by":"dotlessi"}]}]}"#)

@@ -1,6 +1,6 @@
 // The command `compile`: a request in, OpenType fonts out. It reads the runes' glyph records from the request and the font's other glyphs from the files the request names (`font_data.blood`), assembles the glyphs (`assembly.blood`), compiles or copies the layout tables, writes Regular and, when asked, Bold (`font_tables.blood`), and answers one line of JSON.
 //
-// Bold takes Regular's layout tables, but where a Latin kern rule applies in one weight and not in the other (`weights` in the glyph files), Bold's GPOS is its own: its feature code, which differs from Regular's in the Latin `kern` alone, is compiled a second time for it. GDEF and GSUB are Regular's always.
+// Bold takes Regular's layout tables, but where a Latin kern rule does not do the same in both weights (`weights` and `apart` in the glyph files), Bold's GPOS is its own: its feature code, which differs from Regular's in the Latin `kern` alone, is compiled a second time for it. GDEF and GSUB are Regular's always.
 //
 // Every font is made in memory before a file is written, so a run that fails writes nothing. Each file is then written beside its path and renamed over it once all are written, so a path holds its old bytes or its new ones whole. The temporary files of a run that is killed stay beside the paths, and the next run that writes there removes them, once they are older than a few seconds and no process holds them locked. The same request gives the same bytes on every run.
 //
@@ -19,7 +19,7 @@
 // - `layout`: where the layout tables come from. It is one of:
 //   - null, for no layout tables and a `usMaxContext` of 0;
 //   - `{"compile": {"features"}}`, for the tables compiled from the font's feature code, which is the Latin features its glyph data gives and then the Quikscript feature code. `features` is null for no Quikscript code; the path of a file that holds it as a JSON list of statements (`fea_code.blood`); or, for Junior alone, `{"junior": {"letters", "cosmetic", "cosmetic_sets", "isolated_sets", "labels", "shorts"}}`, the parts of [`JuniorCode`], with `letters` as `[[glyph, letter], …]`, `cosmetic` as `[[set, [[letter, copy], …]], …]` and `labels` as `[[set, label], …]`. A font with no feature code has no layout tables;
-//   - `{"copy": <font>}`, for the GDEF, GSUB and GPOS of the font at that path, as their bytes stand, and its `usMaxContext`, in Regular and Bold alike, so a Bold is refused where a Latin kern rule applies in one weight alone;
+//   - `{"copy": <font>}`, for the GDEF, GSUB and GPOS of the font at that path, as their bytes stand, and its `usMaxContext`, in Regular and Bold alike, so a Bold is refused where a Latin kern rule does not do the same in both weights;
 //   - `{"departure": <font>}`, which every Mono compile has and no other: the path of Departure Mono, whose glyphs Mono bundles and whose layout tables it takes in its own glyph order (`departure.blood`).
 // - `outputs`: `{"regular": <path>, "bold": <path> or null}`. The two are not one path.
 //
@@ -408,7 +408,7 @@ pub fn compile_from(request: CompileRequest, names: Map<str, u32>, sources: Opti
     let by_weight = false
     if request.bold.is_some() && sources is .Some(found) { by_weight = kerns_by_weight(found.kerning) }
     if request.layout is .Copy(path) {
-        if by_weight { fail build_failure("a Latin kern rule applies in one weight alone, and a copied layout gives Regular and Bold one GPOS") }
+        if by_weight { fail build_failure("a Latin kern rule does not do the same in both weights, and a copied layout gives Regular and Bold one GPOS") }
         layout = copy_layout(path)?
     }
     let departure: Option<Departure> = .None

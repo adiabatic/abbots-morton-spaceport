@@ -1,8 +1,12 @@
 // The Latin features of a proportional font: the `kern`, `ccmp` and `mark` features the glyph files' records give. A font compiles them ahead of its Quikscript feature code (`compile.blood`).
 //
-// Everything reads the font's records as the proportional fonts hold them (`proportional_records`), in their order, and a pixel's size in font units. `kern` alone depends on the weight, by the rules that apply in one weight and not in the other (`weights`).
+// Everything reads the font's records as the proportional fonts hold them (`proportional_records`), in their order, and a pixel's size in font units. `kern` alone depends on the weight, by the rules that do not do the same in both (`weights` and `apart`).
 //
-// - `kern` is written when the font has a Latin kern rule. Each rule that applies in the weight writes, in order, a lookup `kern_<rule>` that kerns its left glyphs before its right glyphs by `value` pixels, each side a class of glyph names in code point order. The left glyphs are those `left_family` names (every glyph whose name is a listed name or starts with one and a `.`), else those `left_stance` names the same way, else the glyphs `left` lists, else every glyph whose record does not carry the rule's name in its `kerning` list; less those `except_left` names by prefix. The right glyphs are those whose name ends in `.` and `right_group`, else those `right_family` names, else those `right_stance` names, else the glyphs `right` lists; less those `except_right` names, unless the rule has a `right_group`. A rule takes or leaves out a glyph with the glyph that it kerns as, whether by name or by a record's `kerning`: an accented letter that is a composite kerns as its `base`, and a glyph with a `kerns_as` as the one that names, which for its own name is itself alone. The lookups pass over combining marks, which are on no side, so a letter with a mark kerns as the letter without it. A rule with no glyph on a side writes no lookup. Refused, for a rule of either weight, are a rule that names no right side, a value that does not fit 16 bits in font units, a glyph that kerns as one the font lacks or as itself by way of another, and a name that reaches nothing, but a name of an exception that starts with `qs`: which Quikscript glyphs a font holds depends on the font and on the alphabet it is built from.
+// - `kern` is written when the font has a Latin kern rule. Each rule that applies in the weight writes, in order, a lookup `kern_<rule>` that kerns its left glyphs before its right glyphs by `value` pixels, each side a class of glyph names in code point order. The left glyphs are those `left_family` names (every glyph whose name is a listed name or starts with one and a `.`), else those `left_stance` names the same way, else the glyphs `left` lists, else every glyph whose record does not carry the rule's name in its `kerning` list; less those `except_left` names by prefix. The right glyphs are those whose name ends in `.` and `right_group`, else those `right_family` names, else those `right_stance` names, else the glyphs `right` lists; less those `except_right` names, unless the rule has a `right_group`. A rule takes or leaves out a glyph with the glyph that it kerns as, whether by name or by a record's `kerning`: an accented letter that is a composite kerns as its `base`, and a glyph with a `kerns_as` as the one that names, which for its own name is itself alone. The lookups pass over combining marks, which are on no side, so a letter with a mark kerns as the letter without it. A rule with no glyph on a side writes no lookup.
+//
+//   A rule with an `apart` names a distance in place of a `value`: each of its pairs is kerned to where the nearest ink of the two glyphs is that many blank pixels apart in Regular's drawing, over the rows of pixels that are level and those next to each other, so that a pair one pixel apart touches at no side and no corner. With a `closer_by_at_most` it brings no pair more than that many pixels closer than the boxes around the two glyphs' ink would be that far apart, which leaves some with their ink farther apart. An accented letter is on a rule's side with its letter, and is measured as it is drawn itself. The last such rule that takes a pair decides, and the values of the other rules are no part of the distance. These rules write one lookup, `ink_kern`, after those of the others, which adds what the other rules' values leave to be added, and which, in a font with marks, passes over none, since an accent typed between or after the two letters is ink that it has not measured. `ink_kern_before_marks` takes that addition back from a pair with a mark after it, so that a pair with a mark in it or after it has the values alone.
+//
+//   Refused, for a rule of either weight, are a rule that names no right side, a value that does not fit 16 bits in font units, a glyph that kerns as one the font lacks or as itself by way of another, a glyph on a side of an `apart` rule that draws nothing or is a Quikscript letter's, and a name that reaches nothing, but a name of an exception that starts with `qs`: which Quikscript glyphs a font holds depends on the font and on the alphabet it is built from.
 // - `ccmp` is written when the font has a top combining mark (`is_mark` with a `y_offset` that is not negative) and a dotted letter with its dotless form (`LATIN_DOTTED`). It substitutes the dotless form before a top mark.
 // - `mark` is written when the font has a combining mark and a base glyph with an anchor. A mark's anchor is at x = 0, since its ink is centered on the origin (with an odd pixel to the left of it), and at the bottom of its bitmap for a top mark or the top of it for a bottom mark. A base's anchor centers the mark's ink in its advance (its `advance_width`, or its bitmap's width and two pixels), with an odd pixel to the right, so that every mark keeps to the pixel grid, moved by `top_mark_x` or `bottom_mark_x` pixels, at `top_mark_y` or `bottom_mark_y` pixels. A mark with adjustments (`base_x_adjust` and `base_y_adjust`, each overridden base by base by `mark_base_x_adjust` and `mark_base_y_adjust`) has a class and a lookup of its own, in which each base's anchor is moved by the mark's adjustment for it; the others share `@mark_top` and `@mark_bottom`, but a mark whose width is odd where the first one's is even, or the other way around, has a class of its own. A composite with one accent needs no anchor of its own: a mark sits over or under its base where a composite of the base and that mark alone would draw it (by `base_x_adjust` and `base_y_adjust`, so on whole pixels), or, on a side where the composite has an accent, a blank row past that accent. A mark for which that comes to another anchor than for the marks it would share a class with has a class of its own too.
 // - `mkmk` is written when a top mark has a `top_mark_y`, so that a second top mark sits on it and not on the letter under it. The second is placed over the first as a composite of the two would draw it, `base_x_adjust` naming the first, with its foot at that `top_mark_y`.
@@ -57,8 +61,9 @@ fn latin_ending(glyphs: Map<str, GlyphDef>, group: str) -> Vec<str> {
     found
 }
 
-/// A glyph with what the kern rules take it by: its own name and those of the glyphs it kerns as, and the rules that their records name in `kerning`.
+/// A glyph with what the kern rules take it by: its own name and those of the glyphs it kerns as, and the rules that their records name in `kerning`. `record` is the place of its record in the font's.
 struct LatinKerned {
+    record: u64,
     glyph: str,
     names: Vec<str>,
     tags: Vec<str>,
@@ -87,7 +92,7 @@ fn latin_kerned(glyphs: Map<str, GlyphDef>) -> Vec<LatinKerned> fails { BuildErr
             names.push(next)
             at = place
         }
-        out.push(LatinKerned { glyph: keys[i].clone(), names, tags })
+        out.push(LatinKerned { record: i, glyph: keys[i].clone(), names, tags })
     }
     out
 }
@@ -125,9 +130,181 @@ fn latin_takes_right(rule: KernRule, kerned: LatinKerned) -> bool {
     false
 }
 
-/// The `kern` feature of Regular or of Bold.
-pub fn latin_kern_fea(kerning: Map<str, KernRule>, glyphs: Map<str, GlyphDef>, pixel: i64, bold: bool) -> FeaStatement fails { BuildError } {
+/// A kern rule in one weight: whether it takes each of the glyphs of [`latin_kerned`] on its left and on its right, and what it does to a pair, in font units: its value, or for a rule with an `apart` the distance it sets.
+struct LatinTaken {
+    left: Vec<bool>,
+    right: Vec<bool>,
+    units: i64,
+    apart: bool,
+    /// How far under the distance of the boxes an `apart` may go, None for any distance.
+    limit: Option<i64>,
+}
+
+/// How far a pair's nearest ink is apart with no kerning, in font units, over the rows that are level and those next to each other, or, where no two rows are as near as that, over all of them. None where one of the two draws nothing.
+@overflow(wrap)
+fn latin_clearance(first: InkRows, second: InkRows) -> Option<i64> {
+    let near: Option<i64> = .None
+    let far: Option<i64> = .None
+    for i in 0..first.rows.len() {
+        let .Some(one) = first.rows[i] else { continue }
+        for k in 0..second.rows.len() {
+            let .Some(two) = second.rows[k] else { continue }
+            let apart = first.advance + two.0 - one.1
+            let up = second.bottom + k.to_i64() - first.bottom - i.to_i64()
+            far = .Some(std.num.min(far ?? apart, apart))
+            if up >= -1 && up <= 1 { near = .Some(std.num.min(near ?? apart, apart)) }
+        }
+    }
+    if near.is_some() { near } else { far }
+}
+
+/// How far apart the boxes around two glyphs' ink are with no kerning, in font units. A glyph that draws nothing has no box and counts as its origin.
+@overflow(wrap)
+fn latin_boxes(first: InkRows, second: InkRows) -> i64 {
+    let right: Option<i64> = .None
+    let left: Option<i64> = .None
+    for row in first.rows { if row is .Some(ink) { right = .Some(std.num.max(right ?? ink.1, ink.1)) } }
+    for row in second.rows { if row is .Some(ink) { left = .Some(std.num.min(left ?? ink.0, ink.0)) } }
+    first.advance + (left ?? 0) - (right ?? 0)
+}
+
+/// The places among the glyphs that a rule with an `apart` takes on one side, in the order of the glyphs' names.
+fn latin_measured(kerned: [LatinKerned], taken: [LatinTaken], on_left: bool) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for at in 0..kerned.len() {
+        for rule in taken {
+            if !rule.apart || !(if on_left { rule.left[at] } else { rule.right[at] }) { continue }
+            out.push(at)
+            break
+        }
+    }
+    out.sort_by() { a, b => kerned[a].glyph.cmp(kerned[b].glyph) }
+    out
+}
+
+/// The names of the glyphs whose class is `class`, where `classes` gives the class of each of the `places`.
+fn latin_class(kerned: [LatinKerned], places: [u64], classes: [u64], class: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..places.len() { if classes[i] == class { out.push(kerned[places[i]].glyph.clone()) } }
+    out
+}
+
+/// The name of the lookup that takes back what `ink_kern` adds to an advance.
+fn latin_undoing(units: i64) -> str { "ink_kern_undo_${if units < 0 { "m" } else { "p" }}${units.unsigned_abs()}" }
+
+/// Writes the lookups of the rules with an `apart`: into `apart` the ones that a contextual rule names, and into `lookups` the feature's.
+@overflow(wrap)
+fn latin_ink_kern(kerned: [LatinKerned], taken: [LatinTaken], glyphs: Map<str, GlyphDef>, pixel: i64, mut apart: Vec<FeaStatement>, mut lookups: Vec<FeaStatement>) fails { BuildError } {
+    let lefts = latin_measured(kerned, taken, true)
+    let rights = latin_measured(kerned, taken, false)
+    if lefts.is_empty() || rights.is_empty() { return }
+    let left_records: Vec<u64> = []
+    for at in lefts { left_records.push(kerned[at].record) }
+    let right_records: Vec<u64> = []
+    for at in rights { right_records.push(kerned[at].record) }
+    let left_ink = proportional_ink(glyphs, left_records, pixel)?
+    let right_ink = proportional_ink(glyphs, right_records, pixel)?
+    // What each pair moves beside the values of the other rules, the rights of the first left and then those of the next.
+    let wide = rights.len()
+    let moves: Vec<i64> = Vec.filled(lefts.len() * wide, 0)
+    for i in 0..lefts.len() {
+        for k in 0..wide {
+            let distance: Option<i64> = .None
+            let limit: Option<i64> = .None
+            let valued: i64 = 0
+            for rule in taken {
+                if !rule.left[lefts[i]] || !rule.right[rights[k]] { continue }
+                if rule.apart {
+                    distance = .Some(rule.units)
+                    limit = rule.limit
+                } else { valued += rule.units }
+            }
+            let .Some(wanted) = distance else { continue }
+            let .Some(clearance) = latin_clearance(left_ink[i], right_ink[k]) else { continue }
+            let closer = wanted - clearance
+            if limit is .Some(most) { closer = std.num.max(closer, wanted - latin_boxes(left_ink[i], right_ink[k]) - most) }
+            let units = closer - valued
+            if units > 0x7FFF || units < -0x7FFF { fail build_failure("the Latin kern rules move ${kerned[lefts[i]].glyph} before ${kerned[rights[k]].glyph} by $units units to set their ink apart, past the 16-bit field a kern value goes in") }
+            moves[i * wide + k] = units
+        }
+    }
+    // The lefts that move alike before every right are a class, whose first one stands for it, and so are the rights that move alike after every left.
+    let left_classes: Vec<u64> = []
+    for i in 0..lefts.len() {
+        let class = i
+        for held in 0..i {
+            if left_classes[held] != held || moves.view_of()[held * wide..(held + 1) * wide] != moves.view_of()[i * wide..(i + 1) * wide] { continue }
+            class = held
+            break
+        }
+        left_classes.push(class)
+    }
+    let right_classes: Vec<u64> = []
+    for k in 0..wide {
+        let class = k
+        for held in 0..k {
+            if right_classes[held] != held { continue }
+            let alike = for i in 0..lefts.len() { if moves[i * wide + held] != moves[i * wide + k] { break false } } else { true }
+            if !alike { continue }
+            class = held
+            break
+        }
+        right_classes.push(class)
+    }
+    let marks: Vec<str> = []
+    let names = glyphs.keys_view()
+    let records = glyphs.values_view()
+    for i in 0..names.len() { if records[i].is_mark { marks.push(names[i].clone()) } }
+    marks.sort()
+    let pairs: Vec<FeaStatement> = []
+    let undone: Vec<FeaStatement> = []
+    // Each amount that is taken back, with the glyphs it is taken from.
+    let amounts: Vec<(i64, Vec<str>)> = []
+    for i in 0..lefts.len() {
+        if left_classes[i] != i { continue }
+        let left = latin_class(kerned, lefts, left_classes, i)
+        let moved: Vec<(i64, Vec<str>)> = []
+        for k in 0..wide {
+            let units = moves[i * wide + k]
+            if units == 0 { continue }
+            if right_classes[k] == k { pairs.push(.Position { glyphs: [.Glyphs(left.clone()), .Glyphs(latin_class(kerned, rights, right_classes, k))], value: [0, 0, units, 0] }) }
+            latin_gather(mut moved, units, [kerned[rights[k]].glyph.clone()])
+        }
+        for (units, right) in move moved {
+            latin_gather(mut amounts, units, left)
+            undone.push(.Chain(FeaChain { positions: true, before: [], at: [FeaInput { glyphs: .Glyphs(left.clone()), lookups: [latin_undoing(-units)] }], after: [.Glyphs(right), .Glyphs(marks.clone())], by: .None }))
+        }
+    }
+    if pairs.is_empty() { return }
+    if marks.is_empty() {
+        // There is no mark to pass over or to stop at, so the lookup has the flag of the other kern lookups.
+        lookups.push(fea_lookup_past_marks("ink_kern", pairs))
+        return
+    }
+    lookups.push(fea_lookup("ink_kern", pairs))
+    amounts.sort_by() { a, b => a.0.cmp(b.0) }
+    for (units, left) in move amounts {
+        left.sort()
+        apart.push(fea_lookup(latin_undoing(-units), [.Position { glyphs: [.Glyphs(left)], value: [0, 0, -units, 0] }]))
+    }
+    lookups.push(fea_lookup("ink_kern_before_marks", undone))
+}
+
+/// Adds glyphs to those listed with an amount.
+fn latin_gather(mut held: Vec<(i64, Vec<str>)>, units: i64, names: [str]) {
+    for at in 0..held.len() {
+        if held[at].0 != units { continue }
+        for name in names { held[at].1.push(name.clone()) }
+        return
+    }
+    held.push((units, names.to_vec()))
+}
+
+/// The `kern` feature of Regular or of Bold, after the lookups that its contextual rules name.
+pub fn latin_kern_fea(kerning: Map<str, KernRule>, glyphs: Map<str, GlyphDef>, pixel: i64, bold: bool) -> Vec<FeaStatement> fails { BuildError } {
+    let apart: Vec<FeaStatement> = []
     let lookups: Vec<FeaStatement> = []
+    let taken: Vec<LatinTaken> = []
     let tags = kerning.keys_view()
     let rules = kerning.values_view()
     let kerned = latin_kerned(glyphs)?
@@ -137,21 +314,40 @@ pub fn latin_kern_fea(kerning: Map<str, KernRule>, glyphs: Map<str, GlyphDef>, p
         if rules[i].right_group.is_none() && rules[i].right_family.is_none() && rules[i].right_stance.is_none() && rules[i].right.is_none() { fail build_failure("the Latin kern rule $tag names no right side: it holds none of `right_group`, `right_family`, `right_stance` and `right`") }
         let left: Vec<str> = []
         let right: Vec<str> = []
+        let sides = LatinTaken { left: Vec.with_capacity(kerned.len()), right: Vec.with_capacity(kerned.len()), units: 0, apart: rules[i].apart_regular.is_some() || rules[i].apart_bold.is_some(), limit: .None }
         for glyph in kerned {
-            if latin_takes_left(tag, rules[i], glyph) { left.push(glyph.glyph.clone()) }
-            if latin_takes_right(rules[i], glyph) { right.push(glyph.glyph.clone()) }
+            let on_left = latin_takes_left(tag, rules[i], glyph)
+            let on_right = latin_takes_right(rules[i], glyph)
+            if on_left { left.push(glyph.glyph.clone()) }
+            if on_right { right.push(glyph.glyph.clone()) }
+            sides.left.push(on_left)
+            sides.right.push(on_right)
+            if !sides.apart || !(on_left || on_right) { continue }
+            if assembly_is_quikscript(glyph.glyph) { fail build_failure("the Latin kern rule $tag sets the ink of ${glyph.glyph} apart, and a Quikscript letter is kerned in its rune file") }
+            let blank = for row in proportional_ink(glyphs, [glyph.record], pixel)?[0].rows { if row.is_some() { break false } } else { true }
+            if blank { fail build_failure("the Latin kern rule $tag sets the ink of ${glyph.glyph} apart, and that glyph draws nothing") }
         }
         if left.is_empty() || right.is_empty() { continue }
         left.sort()
         right.sort()
-        let pixels = rules[i].value
+        let pixels = if !sides.apart { rules[i].value } else if bold { rules[i].apart_bold ?? rules[i].apart_regular ?? 0 } else { rules[i].apart_regular ?? rules[i].apart_bold ?? 0 }
         let value: i64 = if pixel == 0 { 0 } else if pixels > 0x7FFF || pixels < -0x8000 { 0x8000 } else { pixels * pixel }
-        if value > 0x7FFF || value < -0x8000 { fail build_failure("the Latin kern rule $tag kerns by $pixels pixels of $pixel units, past the 16-bit field a kern value goes in") }
+        if value > 0x7FFF || value < -0x8000 { fail build_failure("the Latin kern rule $tag ${if sides.apart { "sets ink $pixels pixels apart, of" } else { "kerns by $pixels pixels of" }} $pixel units, past the 16-bit field a kern value goes in") }
+        if rules[i].closer_by_at_most is .Some(most) {
+            if most < 0 || most > 0x7FFF { fail build_failure("the Latin kern rule $tag has a `closer_by_at_most` of $most, which is no number of pixels a pair can come closer by") }
+            sides.limit = .Some(most * pixel)
+        }
         // A rule of the other weight is checked and writes nothing.
         if !(if bold { rules[i].bold } else { rules[i].regular }) { continue }
+        sides.units = value
+        let measured = sides.apart
+        taken.push(sides)
+        if measured { continue }
         lookups.push(fea_lookup_past_marks("kern_$tag", [.Position { glyphs: [.Glyphs(left), .Glyphs(right)], value: [0, 0, value, 0] }]))
     }
-    .Feature { tag: "kern", statements: lookups }
+    latin_ink_kern(kerned, taken, glyphs, pixel, mut apart, mut lookups)?
+    apart.push(.Feature { tag: "kern", statements: lookups })
+    apart
 }
 
 /// The dotted letters, each with its dotless form and the lookup that substitutes it.
@@ -450,7 +646,7 @@ pub fn latin_fea(glyphs: Map<str, GlyphDef>, kerning: Map<str, KernRule>, pixel:
         }
     }
     let out: Vec<FeaStatement> = []
-    if kerning.len() > 0 { out.push(latin_kern_fea(kerning, glyphs, pixel, bold)?) }
+    if kerning.len() > 0 { out = latin_kern_fea(kerning, glyphs, pixel, bold)? }
     if latin_ccmp_fea(glyphs) is .Some(feature) { out.push(feature) }
     if latin_mark_fea(glyphs, pixel) is .Some(feature) { out.push(feature) }
     if latin_mkmk_fea(glyphs, pixel) is .Some(feature) { out.push(feature) }

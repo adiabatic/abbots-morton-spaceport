@@ -58,13 +58,13 @@ def store(data: bytes, kind: str) -> str:
 
 
 def _glyph_files(directory: Path) -> list[Path]:
-    """The glyph files a build compiles, one that holds Latin kern rules for one weight alone (`weights`) as a copy under `directory` without those. A case carries its intent as it is, and a request with an intent holds Bold's GPOS to Regular's bytes, so the two weights kern alike here."""
+    """The glyph files a build compiles, one that holds Latin kern rules for one weight alone (`weights`), or that set the ink of each weight apart (`apart`), as a copy under `directory` without those. A case carries its intent as it is, and a request with an intent holds Bold's GPOS to Regular's bytes, so the two weights kern alike here."""
     directory.mkdir(parents=True, exist_ok=True)
     files = []
     for path in compile_exec.font_data()[0]:
         document = yaml.safe_load(path.read_text())
         kerning = document.get("kerning") or {}
-        even = {name: rule for name, rule in kerning.items() if "weights" not in rule}
+        even = {name: rule for name, rule in kerning.items() if not {"weights", "apart"} & set(rule)}
         if even != kerning:
             path = directory / path.name
             path.write_text(yaml.safe_dump({**document, "kerning": even}, sort_keys=False))
