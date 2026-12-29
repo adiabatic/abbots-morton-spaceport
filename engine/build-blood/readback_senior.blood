@@ -144,12 +144,12 @@ pub fn SeniorGlyphs.composed(s: SeniorGlyphs, record: u32, marks: Map<u64, u32>)
     .Some((height, width))
 }
 
-/// The letter and the combining mark typed after it that a composite of one accent stands for, or None for any other glyph.
+/// The letter and the combining mark typed after it that a composite of one accent stands for, by its accent or by its `typed_with`, or None for any other glyph.
 pub fn SeniorGlyphs.typed(s: SeniorGlyphs, record: u32) -> Option<(u64, u64)> {
     let held = s.records[record]
     if held.rows() > 0 || held.top.is_some() == held.bottom.is_some() { return .None }
     let .Some(letter) = s.part(s.base_name(held.base.clone() ?? "")) else { return .None }
-    let .Some(accent) = s.part(held.top.clone() ?? held.bottom.clone() ?? "") else { return .None }
+    let .Some(accent) = s.part(held.typed_with.clone() ?? held.top.clone() ?? held.bottom.clone() ?? "") else { return .None }
     if s.records[s.glyphs[accent].record].is_mark { .Some((letter, accent)) } else { .None }
 }
 

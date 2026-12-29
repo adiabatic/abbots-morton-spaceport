@@ -30,9 +30,10 @@ kerning:
     left: &narrow_latin_letters [i, iogonek, l]
     except_left: &wide_accented_i_and_l
       [
-        icircumflex, idieresis, itilde, imacron,
-        dotlessi_uni0302, dotlessi_uni0303, dotlessi_uni0304, dotlessi_uni0308, dotlessi_uni030A, dotlessi_uni030B,
-        l_uni0302, l_uni0303, l_uni0304, l_uni0308, l_uni030A, l_uni030B,
+        icircumflex, idieresis, itilde, imacron, ibreve,
+        dotlessi_uni0302, dotlessi_uni0303, dotlessi_uni0304, dotlessi_uni0306, dotlessi_uni0308, dotlessi_uni030A,
+        dotlessi_uni030B,
+        l_uni0302, l_uni0303, l_uni0304, l_uni0306, l_uni0308, l_uni030A, l_uni030B,
       ]
     right: *latin_letters
     apart: {regular: 1, bold: 2}

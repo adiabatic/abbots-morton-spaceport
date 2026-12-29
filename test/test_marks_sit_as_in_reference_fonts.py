@@ -13,7 +13,7 @@ REFERENCES = [
     ROOT / "reference" / name for name in ("Inter-Regular.otf", "NotoSans-Regular.ttf", "Andika-Regular.ttf")
 ]
 FONTS = [ROOT / "site" / f"AbbotsMortonSpaceportSans{name}-Regular.otf" for name in ("Junior", "Senior")]
-MARKS = "\u0300\u0301\u0302\u0303\u0304\u0307\u0308\u030a\u030b\u0327\u0328"
+MARKS = "\u0300\u0301\u0302\u0303\u0304\u0306\u0307\u0308\u030a\u030b\u0327\u0328"
 # How far apart the two may be, in our pixels: one, and half of one for a mark that cannot be centered.
 ROOM = 1.5
 DOTLESS = {"i": "\u0131", "j": "\u0237"}

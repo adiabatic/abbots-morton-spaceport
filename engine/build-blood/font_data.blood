@@ -2,7 +2,7 @@
 //
 // A glyph file holds documents, each a mapping whose keys are among `metadata`, `glyphs`, `letters_with_marks`, `kerning` and `kern_groups`. A document that is empty, null or an empty mapping holds nothing. Any other document that is not a mapping is refused, since the glyphs written under a stray `- ` would be lost from the font without a word. The last document that holds a `metadata` key decides its file's metadata, and the last file with metadata decides the font's. The `glyphs` and the Latin `kerning` rules merge by name across documents and files: a later record replaces an earlier one in the earlier one's place. `kern_groups`, and a glyph record's `kern`, are the kern glyphs' records, which the spec loader reads and checks and no font assembly reads, so they are passed over here.
 //
-// `letters_with_marks` lists letters and combining marks, and the last file that holds it decides. Once the files are merged, a letter and a mark that no composite draws together get a record of their own, a composite whose accent is the mark itself: `x_uni0303.prop`, for `x` and `uni0303`. A letter gets none for a mark of a side on which it has no anchor, nor for a glyph that `except` names. One that kerns as another, as ı does as i, gets one for each other mark, since a composite of it is an accented form of that other letter.
+// `letters_with_marks` lists letters and combining marks, and the last file that holds it decides. Once the files are merged, a letter and a mark that no composite draws together get a record of their own, a composite whose accent is the mark itself: `x_uni0303.prop`, for `x` and `uni0303`. A letter gets none for a mark of a side on which it has no anchor, nor for a glyph that `except` names. A composite whose `typed_with` names a mark draws its base and that mark together, whatever accent it has, so that a letter can have a mark of another shape than the mark's own: `H_uni0306.prop`, with a narrower breve than `uni0306`. One that kerns as another, as ı does as i, gets one for each other mark, since a composite of it is an accented form of that other letter.
 //
 // A bitmap keeps the identity of the YAML node it was read from, so an alias is the same bitmap as its anchor: a composite finds a combining mark's adjustments through the spacing accent whose bitmap the mark aliases.
 //
@@ -26,7 +26,7 @@ pub struct Bitmap { pub id: BitmapId, pub rows: Vec<str> }
 /// How far an accent or a mark moves, in pixels, on the base glyph of a name.
 pub struct Adjustment { pub base: str, pub by: i64 }
 
-/// One glyph record: a key the record leaves out is None, false for `is_mark` and empty for `kerning`. The glyph assembly reads what a glyph draws and a composite's anchors; the Latin `mark` and `kern` features read the rest beside them. `kerns_as` names the glyph that a glyph which is no composite is kerned as.
+/// One glyph record: a key the record leaves out is None, false for `is_mark` and empty for `kerning`. The glyph assembly reads what a glyph draws and a composite's anchors; the Latin `mark` and `kern` features read the rest beside them. `kerns_as` names the glyph that a glyph which is no composite is kerned as. `typed_with` names the combining mark that makes a composite when it is typed after its base, where the composite's accent is not that mark.
 pub struct GlyphDef {
     pub bitmap: Option<Bitmap> = .None,
     pub y_offset: Option<i64> = .None,
@@ -45,6 +45,7 @@ pub struct GlyphDef {
     pub mark_base_y_adjust: Option<Vec<Adjustment>> = .None,
     pub kerning: Vec<str> = [],
     pub kerns_as: Option<str> = .None,
+    pub typed_with: Option<str> = .None,
 }
 
 /// The record's bitmap rows, empty when it has none.
@@ -145,9 +146,18 @@ priv fn font_data_draws(glyphs: Map<str, GlyphDef>, record: GlyphDef, letter: st
     glyphs.values_view()[accent].bitmap is .Some(drawn) && mark.bitmap is .Some(own) && drawn.id == own.id
 }
 
+/// Refuses a `typed_with` that makes no glyph of a letter and a mark: one of a record that is no composite of one accent, or that names no combining mark of the accent's side.
+priv fn font_data_check_typed(glyphs: Map<str, GlyphDef>, name: str, record: GlyphDef) fails { BuildError } {
+    let .Some(typed) = record.typed_with else { return }
+    if record.base.is_none() || !record.rows().is_empty() || record.top.is_some() == record.bottom.is_some() { fail build_failure("The glyph '$name' has a `typed_with`, and is no composite of a letter and one accent") }
+    let marked = if assembly_part(glyphs, typed, true) is .Some(mark) { glyphs.values_view()[mark].is_mark && glyphs.values_view()[mark].is_top_mark() == record.top.is_some() } else { false }
+    if !marked { fail build_failure("The glyph '$name' is typed with '$typed', which is no combining mark on the side of its accent") }
+}
+
 /// Adds the records of the letters with marks that no composite draws.
 pub fn LettersWithMarks.add_records(listed: LettersWithMarks, mut glyphs: Map<str, GlyphDef>) fails { BuildError } {
     let held = glyphs.values_view()
+    for i in 0..held.len() { font_data_check_typed(glyphs, glyphs.keys_view()[i], held[i])? }
     let added: Vec<(str, GlyphDef)> = []
     for letter in listed.letters {
         let .Some(base) = assembly_part(glyphs, letter, true) else { fail build_failure("`letters_with_marks` lists the letter $letter, and no glyph file has a glyph of that name") }
@@ -156,7 +166,7 @@ pub fn LettersWithMarks.add_records(listed: LettersWithMarks, mut glyphs: Map<st
             if !held[mark].is_mark { fail build_failure("`letters_with_marks` lists the mark $name, which is no combining mark") }
             let on_top = held[mark].is_top_mark()
             if (if on_top { held[base].top_mark_y } else { held[base].bottom_mark_y }).is_none() { continue }
-            let drawn = held[base].kerns_as.is_none() && for record in held { if font_data_draws(glyphs, record, letter, held[mark]) { break true } } else { false }
+            let drawn = for record in held { if (record.typed_with == .Some(name.clone()) && record.base == .Some(letter.clone())) || (held[base].kerns_as.is_none() && font_data_draws(glyphs, record, letter, held[mark])) { break true } } else { false }
             if drawn || listed.except.contains("${letter}_$name") { continue }
             let accent: Option<str> = .Some(name.clone())
             added.push(("${letter}_$name.prop", if on_top { GlyphDef { base: .Some(letter.clone()), top: accent } } else { GlyphDef { base: .Some(letter.clone()), bottom: accent } }))
@@ -234,7 +244,10 @@ pub fn read_sources(paths: [str], names: Map<str, u32>) -> FontSources needs { s
         let text = font_data_text(path)?
         let file = parse_glyph_file(text, index.to_u32()) catch { BuildError { message } => fail build_failure("$path:$message") }
         let unnamed: Vec<str> = []
-        for key in file.glyphs.keys_view() {
+        for i in 0..file.glyphs.len() {
+            // A composite that is typed with a mark is reached by its letter and the mark.
+            if file.glyphs.values_view()[i].typed_with.is_some() { continue }
+            let key = file.glyphs.keys_view()[i]
             let name = base_glyph_name(key)
             if resolve_codepoint(font_data_stem(name), names).is_none() { unnamed.push(key.clone()) }
         }
@@ -528,6 +541,7 @@ priv fn font_data_glyph(doc: ams_spec.Composed, id: u32, file: u32, name: str) -
             "mark_base_y_adjust" => { glyph.mark_base_y_adjust = .Some(font_data_adjustments(doc, value, what)?) },
             "kerning" => { glyph.kerning = font_data_strings(doc, value, what)? },
             "kerns_as" => { glyph.kerns_as = .Some(font_data_string(doc, value, what)?) },
+            "typed_with" => { glyph.typed_with = .Some(font_data_string(doc, value, what)?) },
             "kern" => {},
             _ => fail font_data_at(doc, value, "glyph $named has no field ${ams_kernel.debug_str(key)}"),
         }

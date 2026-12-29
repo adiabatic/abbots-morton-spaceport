@@ -121,8 +121,8 @@ const accentPlacer = ({ cedilla = '', ogonek, above, notAbove }) => {
   const placedAbove = new RegExp(`(?<=(?![${notAbove}])\\p{L}\\p{M}*)[${above}]`, 'gu');
   return (word) => !/\p{M}/u.test(word.normalize('NFD').replace(placedBelow, '').normalize('NFC').replace(placedAbove, ''));
 };
-const interPlaces = accentPlacer({ ogonek: 'QYy\u00D8\u00F8\u0131', above: '\u0300-\u0304\u0307\u0308\u030A', notAbove: '\\p{Script=Greek}\u00B5\u0135\u00DE\u00DF\u00F0\u00FE\u1E9E\u2113' });
-const notoSansPlaces = accentPlacer({ cedilla: 'ACDEGHIKLNORSTUacdeghiklnorstu', ogonek: 'A-Za-z\u00C6\u00D0\u00D8\u00DE\u00DF\u00E6\u00F0\u00F8\u00FE\u0131\u0237', above: '\u0300-\u0304\u0307\u0308\u030A\u030B', notAbove: '\\p{Script=Greek}\u00AA\u00B5\u00BA\u1E9E\u2113' });
+const interPlaces = accentPlacer({ ogonek: 'QYy\u00D8\u00F8\u0131', above: '\u0300-\u0304\u0306-\u0308\u030A', notAbove: '\\p{Script=Greek}\u00B5\u0135\u00DE\u00DF\u00F0\u00FE\u1E9E\u2113' });
+const notoSansPlaces = accentPlacer({ cedilla: 'ACDEGHIKLNORSTUacdeghiklnorstu', ogonek: 'A-Za-z\u00C6\u00D0\u00D8\u00DE\u00DF\u00E6\u00F0\u00F8\u00FE\u0131\u0237', above: '\u0300-\u0304\u0306-\u0308\u030A\u030B', notAbove: '\\p{Script=Greek}\u00AA\u00B5\u00BA\u1E9E\u2113' });
 const INTER_LACKS = /[\p{Script=Shavian}\u2215\u2219\u2324\u23FB\u25CC\u2610-\u2612\u2669\u2699\u276C-\u276F\u{1F310}]/u;
 
 // The fonts that show where an accent usually goes in a text outside Quikscript, at the right of a unit's after sample, each with whether it can show a word, given in NFC. San Francisco has no place for the accent of a letter that Unicode has no single character for, such as H̄, and draws it at the letter's right edge. The rest are in reference/. Noto Sans is version 1.06, since version 2 centers a cedilla or an ogonek under a letter it has no place for one on, such as M. A `fallback` font shows only the words that no other font can.
@@ -135,7 +135,7 @@ export const REFERENCE_FONTS = [
     name: 'Andika',
     className: 'andika',
     fallback: true,
-    shows: accentPlacer({ cedilla: 'ACDEGHIKLMNORSTUVa-ik-npr-vxz\u00E6\u0131', ogonek: 'AEIJOUVYaeijmouvy\u00E6\u00F8\u0131\u0237', above: '\u0300-\u0304\u0307\u0308\u030A\u030B', notAbove: '\u00AA\u00B5\u00BA\u0393-\u03A9\u1F00-\u1FFF\u2113' }),
+    shows: accentPlacer({ cedilla: 'ACDEGHIKLMNORSTUVa-ik-npr-vxz\u00E6\u0131', ogonek: 'AEIJOUVYaeijmouvy\u00E6\u00F8\u0131\u0237', above: '\u0300-\u0304\u0306-\u0308\u030A\u030B', notAbove: '\u00AA\u00B5\u00BA\u0393-\u03A9\u1F00-\u1FFF\u2113' }),
   },
 ];
 

@@ -353,11 +353,11 @@ pub fn latin_kern_fea(kerning: Map<str, KernRule>, glyphs: Map<str, GlyphDef>, p
 /// The dotted letters, each with its dotless form and the lookup that substitutes it.
 priv const LATIN_DOTTED: [(str, str, str); 3] = [("i", "dotlessi", "ccmp_i_before_top_marks"), ("iogonek", "iogonek.dotless", "ccmp_i_before_top_marks"), ("j", "dotlessj", "ccmp_j_before_top_marks")]
 
-/// The letter and the combining mark that a composite is, as its base and its one accent: the glyph of the two typed one after the other. None for any other glyph.
+/// The letter and the combining mark that a composite is, as its base and its one accent, or the mark its `typed_with` names: the glyph of the two typed one after the other. None for any other glyph.
 fn latin_typed(glyphs: Map<str, GlyphDef>, record: GlyphDef) -> Option<(str, str)> {
     if !record.rows().is_empty() || record.top.is_some() == record.bottom.is_some() { return .None }
     let .Some(letter) = assembly_part(glyphs, record.base.clone() ?? "", true) else { return .None }
-    let .Some(accent) = assembly_part(glyphs, record.top.clone() ?? record.bottom.clone() ?? "", true) else { return .None }
+    let .Some(accent) = assembly_part(glyphs, record.typed_with.clone() ?? record.top.clone() ?? record.bottom.clone() ?? "", true) else { return .None }
     let names = glyphs.keys_view()
     if glyphs.values_view()[accent].is_mark { .Some((names[letter].clone(), names[accent].clone())) } else { .None }
 }

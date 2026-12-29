@@ -136,6 +136,12 @@ test "a listed letter and mark are a glyph as wide as the letter and the mark's 
     assert advances_shown(held).contains(" otilde:300 l_uni0303:300 o_uni0327:300 ") && !advances_shown(held).contains("o_uni0303")
     let classes = classes_shown(glyphs)?
     assert classes.contains("otilde:1 ") && !classes.contains("_uni")
+    // A composite of another accent that is typed with the mark is the letter's one glyph for it.
+    let other = glyphs.replace("letters_with_marks", "  short: {bitmap: ['#']}\n  l_uni0303.prop: {base: l, top: short, typed_with: uni0303}\nletters_with_marks")
+    let narrow = senior_of(other, [], [])?
+    assert advances_shown(narrow).contains(" l_uni0303:150 ") && !advances_shown(narrow).contains(" l_uni0303:300 ") && !classes_shown(other)?.contains("_uni")
+    let kept = narrow.held
+    assert kept.typed(kept.glyphs[kept.find("l_uni0303") ?? 0].record) == .Some((kept.find("l") ?? 0, kept.find("uni0303") ?? 0))
 }
 
 test "a glyph whose name is still proportional is mapped nowhere" {

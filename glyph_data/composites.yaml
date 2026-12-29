@@ -1,4 +1,4 @@
-# A letter with one combining mark typed after it is one glyph, so that kerning measures the letter with its mark. The build draws it from the letter and the mark, for each two of these lists that no composite below draws, and leaves out a mark of a side on which the letter has no anchor (`top_mark_y`, `bottom_mark_y`).
+# A letter with one combining mark typed after it is one glyph, so that kerning measures the letter with its mark. The build draws it from the letter and the mark, for each two of these lists that no composite below draws, and leaves out a mark of a side on which the letter has no anchor (`top_mark_y`, `bottom_mark_y`). A composite whose accent is not the mark's own says which mark it is typed with (`typed_with`).
 letters_with_marks:
   letters:
     [
@@ -8,14 +8,15 @@ letters_with_marks:
       ae, eth, germandbls, lslash, oslash, thorn,
       dotlessi, dotlessj, mu, Ohm, pi,
     ]
-  marks: [uni0300, uni0301, uni0302, uni0303, uni0304, uni0307, uni0308, uni030A, uni030B, uni0327, uni0328]
+  marks: [uni0300, uni0301, uni0302, uni0303, uni0304, uni0306, uni0307, uni0308, uni030A, uni030B, uni0327, uni0328]
   # Each of these has a character of its own, which a composite below draws with another accent or from another U.
   except:
     [
       D_uni0327, G_uni0327, K_uni0327, L_uni0327, N_uni0327, R_uni0327,
       d_uni0327, g_uni0327, k_uni0327, l_uni0327, n_uni0327, r_uni0327,
       i_uni0328,
-      U_uni0302, U_uni0304, U_uni0308, U_uni030A,
+      G_uni0306,
+      U_uni0302, U_uni0304, U_uni0306, U_uni0308, U_uni030A,
     ]
 glyphs:
   # ── Composite accented glyphs ──────────────────────────────────────
@@ -152,6 +153,10 @@ glyphs:
     base: a
     top: macron
 
+  abreve.prop:  # ă U+0103
+    base: a
+    top: breve
+
   aogonek.prop:  # ą U+0105
     base: a
     bottom: ogonek
@@ -167,6 +172,10 @@ glyphs:
   emacron.prop:  # ē U+0113
     base: e
     top: macron
+
+  ebreve.prop:  # ĕ U+0115
+    base: e
+    top: breve
 
   edotaccent.prop:  # ė U+0117
     base: e
@@ -187,6 +196,10 @@ glyphs:
   imacron.prop:  # ī U+012B
     base: dotlessi
     top: macron
+
+  ibreve.prop:  # ĭ U+012D
+    base: dotlessi
+    top: breve
 
   iogonek.prop:  # į U+012F
     kerns_as: i
@@ -242,6 +255,10 @@ glyphs:
   umacron.prop:  # ū U+016B
     base: u
     top: macron
+
+  ubreve.prop:  # ŭ U+016D
+    base: u
+    top: breve
 
   uring.prop:  # ů U+016F
     base: u
@@ -320,6 +337,10 @@ glyphs:
     base: g
     top: asciicircum
 
+  gbreve.prop:  # ğ U+011F
+    base: g
+    top: breve
+
   hcircumflex.prop:  # ĥ U+0125
     base: h
     top: asciicircum
@@ -331,6 +352,10 @@ glyphs:
   omacron.prop:  # ō U+014D
     base: o
     top: macron
+
+  obreve.prop:  # ŏ U+014F
+    base: o
+    top: breve
 
   uni0157.prop:  # ŗ U+0157
     kerns_as: r
@@ -511,6 +536,17 @@ glyphs:
     base: y
     top: tilde
 
+  # r and π with a breve typed after them: the narrow breve is centered over a letter that is an even number of pixels wide.
+  r_uni0306.prop:
+    base: r
+    top: breve.narrow
+    typed_with: uni0306
+
+  pi_uni0306.prop:
+    base: pi
+    top: breve.narrow
+    typed_with: uni0306
+
   # Uppercase composites
   Aacute.prop:  # Á U+00C1
     base: A
@@ -632,6 +668,10 @@ glyphs:
     base: A
     top: macron
 
+  Abreve.prop:  # Ă U+0102
+    base: A
+    top: breve
+
   Aogonek.prop:  # Ą U+0104
     base: A
     bottom: ogonek
@@ -648,6 +688,10 @@ glyphs:
     base: E
     top: macron
 
+  Ebreve.prop:  # Ĕ U+0114
+    base: E
+    top: breve
+
   Edotaccent.prop:  # Ė U+0116
     base: E
     top: dotaccent
@@ -663,6 +707,10 @@ glyphs:
   Imacron.prop:  # Ī U+012A
     base: I
     top: macron
+
+  Ibreve.prop:  # Ĭ U+012C
+    base: I
+    top: breve
 
   Idotaccent.prop:  # İ U+0130
     base: I
@@ -695,6 +743,10 @@ glyphs:
   Umacron.prop:  # Ū U+016A
     base: U.prop.narrow
     top: macron
+
+  Ubreve.prop:  # Ŭ U+016C
+    base: U.prop.narrow
+    top: breve
 
   Uring.prop:  # Ů U+016E
     base: U.prop.narrow
@@ -760,6 +812,10 @@ glyphs:
     base: G
     top: asciicircum
 
+  Gbreve.prop:  # Ğ U+011E
+    base: G
+    top: breve.narrow
+
   Hcircumflex.prop:  # Ĥ U+0124
     base: H
     top: asciicircum
@@ -775,6 +831,10 @@ glyphs:
   Omacron.prop:  # Ō U+014C
     base: O
     top: macron
+
+  Obreve.prop:  # Ŏ U+014E
+    base: O
+    top: breve
 
   uni0156.prop:  # Ŗ U+0156
     base: R
@@ -931,3 +991,19 @@ glyphs:
   uni1EF8.prop:  # Ỹ U+1EF8
     base: Y
     top: tilde
+
+  # H, Z and Þ with a breve typed after them: the narrow breve is centered over a letter that is an even number of pixels wide.
+  H_uni0306.prop:
+    base: H
+    top: breve.narrow
+    typed_with: uni0306
+
+  Z_uni0306.prop:
+    base: Z
+    top: breve.narrow
+    typed_with: uni0306
+
+  Thorn_uni0306.prop:
+    base: Thorn
+    top: breve.narrow
+    typed_with: uni0306

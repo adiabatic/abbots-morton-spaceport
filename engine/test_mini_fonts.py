@@ -389,7 +389,7 @@ def full(tmp_path_factory):
 
 
 def _glyph_file_records() -> dict[str, dict]:
-    """The records of every glyph file but the registry, read here and not from the compile's list of them, each under the name its glyph takes in a proportional font, and one for each letter and mark of `letters_with_marks` that no composite draws and that the letter has an anchor for."""
+    """The records of every glyph file but the registry, read here and not from the compile's list of them, each under the name its glyph takes in a proportional font, and one for each letter and mark of `letters_with_marks` that no composite draws, or is typed with, and that the letter has an anchor for."""
     directory = compile_exec.REPO_ROOT / "glyph_data"
     documents = [
         yaml.safe_load(path.read_text())
@@ -414,7 +414,7 @@ def _glyph_file_records() -> dict[str, dict]:
         name = f"{letter}_{mark}"
         if f"{side}_mark_y" not in records[letter] or name in lists["except"]:
             continue
-        if (letter, side, id(records[mark]["bitmap"])) not in drawn:
+        if name not in records and (letter, side, id(records[mark]["bitmap"])) not in drawn:
             records[name] = {"base": letter, side: mark}
     return records
 
@@ -450,7 +450,9 @@ class TestTheFullFont:
             for name, record in records.items()
             if {"is_mark", "top_mark_y", "bottom_mark_y"}
             & (record.keys() | records.get(record.get("base", "").replace(".prop", ""), {}).keys())
-            and not any("is_mark" in records.get(record.get(side, ""), {}) for side in ("top", "bottom"))
+            and not any(
+                "is_mark" in records.get(record.get(part, ""), {}) for part in ("top", "bottom", "typed_with")
+            )
         }
         held = _held(full.font)
         assert held.glyphs == full.minted | records.keys() | BOUNDARIES
@@ -557,7 +559,9 @@ class TestTheFullFont:
             return [line for line in answer.report["divergences"] if line.startswith("mkmk: ")]
 
         def raise_one(gpos):
-            (stacked,) = [lookup.SubTable[0] for lookup in gpos.LookupList.Lookup if lookup.LookupType == 6]
+            firsts = [lookup.SubTable[0] for lookup in gpos.LookupList.Lookup]
+            firsts = [getattr(subtable, "ExtSubTable", subtable) for subtable in firsts]
+            (stacked,) = [subtable for subtable in firsts if subtable.LookupType == 6]
             place = stacked.Mark2Coverage.glyphs.index("uni0307")
             stacked.Mark2Array.Mark2Record[place].Mark2Anchor[0].YCoordinate += 50
 
@@ -573,7 +577,7 @@ class TestTheFullFont:
             and "where the glyph files put" in line
         )
         lines = told(drop)
-        assert len(lines) == 9 and all("does not attach to 9 mark(s)" in line for line in lines)
+        assert len(lines) == 10 and all("does not attach to 10 mark(s)" in line for line in lines)
 
     def test_the_namer_dot_keeps_its_height_after_a_latin_letter_or_digit(self, full):
         """At a word start a `·` before a Short letter is lowered; after a Latin letter or digit it is a mid-word middot and keeps its height, as in the shipped font. A ZWNJ after the dot still keeps it from lowering."""

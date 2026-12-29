@@ -11,7 +11,7 @@ Much of what goes in a FONTLOG file — other than the changelog — is in the R
 - In Mono, the ring of Å and Ǻ stands clear of the A, as it does in Senior and Junior.
 - Senior and Junior have an Indian rupee sign (₹), drawn as Mono’s is.
 - No font shows a missing-character box for the invisible line and paragraph separators (U+2028 and U+2029), in apps that draw with one font alone.
-- Senior and Junior have over 150 more accented letters, many of them for Central and Eastern European languages, such as Ą ą Ć ć Ę ę Ł ł Ń ń Ś ś Ź ź Ż ż for Polish, Ā ā Ē ē Ī ī Ū ū Ģ ģ Ķ ķ Ļ ļ Ņ ņ for Latvian, and Ů ů for Czech. The rest include letters for Welsh (Ŵ ŷ), Esperanto (Ĉ ĵ, but not yet Ŭ), Māori and romanized Japanese (Ō), Guaraní (Ẽ ỹ), Navajo (Ǫ), Gagauz (Ţ) and older Irish spelling (Ḃ ṡ).
+- Senior and Junior have over 150 more accented letters, many of them for Central and Eastern European languages, such as Ą ą Ć ć Ę ę Ł ł Ń ń Ś ś Ź ź Ż ż for Polish, Ā ā Ē ē Ī ī Ū ū Ģ ģ Ķ ķ Ļ ļ Ņ ņ for Latvian, and Ů ů for Czech. The rest include letters for Welsh (Ŵ ŷ), Esperanto (Ĉ ĵ Ŭ), Turkish (Ğ ğ), Māori and romanized Japanese (Ō), Guaraní (Ẽ ỹ), Navajo (Ǫ), Gagauz (Ţ) and older Irish spelling (Ḃ ṡ).
 - In Mono, combining accents sit over or under the letter before them, such as in stressed Russian “а́” and Yoruba “ẹ́”. On a Quikscript letter they sit at the height that suits a Short one, so they can run into a Tall or Deep letter.
 - In Mono, Cyrillic і and ј lose their dot under an accent, as i and j do.
 - Mono has no glyph for the soft hyphen (U+00AD), which only marks where a word may break; apps draw the hyphen there themselves.
@@ -22,6 +22,7 @@ Much of what goes in a FONTLOG file — other than the changelog — is in the R
 - In Senior and Junior, the grave on ì, į̀, j̀ and l̀ starts left of the stem, so its foot stands over the stem, as the acute’s does on í. The acute on j and the tilde on i and j are centered on the stem too.
 - In Senior and Junior, two accents above a letter stack, as in Lithuanian i̇́ and į̇́, which keep their dot.
 - In Senior and Junior, every Latin letter takes accents above, clear of the letter: ḃ, ḋ, ḟ, ḣ, ṁ, ṗ, ṫ, ẍ, ǿ, ǣ and the rest.
+- Senior and Junior have a breve (˘), and every Latin letter takes one typed after it, as in y̆. The breve of Ğ, H̆, Z̆, Þ̆, r̆ and π̆ is a pixel narrower than the others, which centers it.
 - In Senior and Junior, every Latin letter takes a cedilla or an ogonek typed after it, under the letter and not beside it: m̧, x̧, æ̨, o̧ and the rest. Under a letter with a tail, such as p, the mark reaches below the line.
 - In Senior and Junior, an accent typed as a separate character always keeps to the pixel grid; on some letters and most symbols it stood half a pixel to the side.
 - In Senior and Junior, the tilde of ñ is a pixel farther right, as on Ñ and õ, and that of ã a pixel farther left. The acute of Í and Ó is a pixel farther right. A circumflex typed after n or z is centered over it.

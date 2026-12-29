@@ -171,6 +171,19 @@ test "a listed letter gets a record with each listed mark that it has an anchor 
     assert font_data_listed("  letters: x\n") == "13: `letters_with_marks.letters` is a string, not a list" && font_data_listed("  accents: []\n") == "13: `letters_with_marks` has no field \"accents\""
 }
 
+/// The records that x and a letter that kerns as another get for one mark beside a record of a later document, or what refuses the lists.
+priv fn font_data_typed(record: str) -> str { font_data_listed("  letters: [x, dotless]\n  marks: [uni0304]\n---\nglyphs:\n  $record\n") }
+
+test "a composite that is typed with a mark is the letter's glyph for it, whatever its accent and its letter's kerning" {
+    let dotless = "dotless_uni0304.prop of dotless, uni0304 over it and none under it"
+    let x = "x_uni0304.prop of x, uni0304 over it and none under it"
+    assert font_data_typed("made.prop: {base: x, top: acute}") == "$x\n$dotless"
+    assert font_data_typed("x_uni0304.prop: {base: x, top: acute, typed_with: uni0304}") == dotless
+    assert font_data_typed("dotless_uni0304.prop: {base: dotless, top: acute, typed_with: uni0304}") == x
+    for record in ["{bitmap: ['#'], typed_with: uni0304}", "{base: x, typed_with: uni0304}", "{base: o, top: acute, bottom: acute, typed_with: uni0304}"] { assert font_data_typed("made.prop: $record") == "The glyph 'made.prop' has a `typed_with`, and is no composite of a letter and one accent" }
+    for name in ["acute", "uni0327", "uni0302"] { assert font_data_typed("made.prop: {base: x, top: acute, typed_with: $name}") == "The glyph 'made.prop' is typed with '$name', which is no combining mark on the side of its accent" }
+}
+
 test "a code point outside Unicode is refused" {
     for text in ["a: 0x110000\n", "a: -1\n"] {
         let told = ""

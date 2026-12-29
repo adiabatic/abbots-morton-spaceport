@@ -75,7 +75,8 @@ def test_a_letter_with_one_mark_is_one_glyph_and_with_two_is_not(font):
 
 
 @pytest.mark.parametrize(
-    "mark", ["\u0300", "\u0301", "\u0302", "\u0303", "\u0304", "\u0307", "\u0308", "\u030a", "\u030b"]
+    "mark",
+    ["\u0300", "\u0301", "\u0302", "\u0303", "\u0304", "\u0306", "\u0307", "\u0308", "\u030a", "\u030b"],
 )
 def test_i_with_an_ogonek_loses_its_dot_under_a_top_mark(font, mark):
     glyphs = shape(font, f"\u012f{mark}")
@@ -259,7 +260,7 @@ def test_quikscript_letters_kern_across_an_accent_as_across_a_break():
     assert not astray, "\n".join(astray)
 
 
-TOP_MARKS = "\u0300\u0301\u0302\u0303\u0304\u0307\u0308\u030a\u030b"
+TOP_MARKS = "\u0300\u0301\u0302\u0303\u0304\u0306\u0307\u0308\u030a\u030b"
 
 
 def ink(glyphs, name: str) -> set[tuple[int, int]]:
@@ -365,7 +366,7 @@ def test_no_accent_above_touches_its_letter(path):
     font = hb.Font(hb.Face(hb.Blob.from_file_path(str(path))))
     inked = {name: ink(drawn, name) for name in file.getGlyphOrder() if not name.startswith("qs")}
     allowed = MONO_TOUCHING if path == MONO else ""
-    marks = [mark for mark in TOP_MARKS + "\u0306\u030c" if ord(mark) in cmap]
+    marks = [mark for mark in TOP_MARKS + "\u030c" if ord(mark) in cmap]
     letters = [
         chr(one)
         for one in sorted(cmap)
@@ -430,6 +431,20 @@ def test_the_foot_of_a_grave_or_an_acute_stands_over_a_thin_letters_stem(path, t
     stem = max(y for y in rows if y < foot)
     assert foot - stem == 2 * PIXEL
     assert columns(inked, foot) == columns(inked, stem)
+
+
+@pytest.mark.parametrize("path", PROPORTIONAL_FONTS, ids=lambda path: path.stem)
+@pytest.mark.parametrize("letter", "GHZ\u00der\u03c0" + "ABEoux")
+def test_a_breve_is_centered_over_a_letter_of_an_even_or_an_odd_width(path, letter):
+    """It is four pixels wide over the first six letters, which are an even number of pixels wide, and five over the others."""
+    ((_, plain),) = placed(path, letter)
+    ((_, whole),) = placed(path, letter + "\u0306")
+    height = max(y for _, y in plain)
+    letter_ink = {x for x, y in whole if y <= height}
+    breve = {x for x, y in whole if y > height}
+    assert min(letter_ink) + max(letter_ink) == min(breve) + max(breve)
+    assert len(columns(whole, max(y for _, y in whole))) == 4
+    assert max(breve) + PIXEL // 2 - min(breve) == (4 if letter in "GHZ\u00der\u03c0" else 5) * PIXEL
 
 
 @pytest.mark.parametrize("path", PROPORTIONAL_FONTS, ids=lambda path: path.stem)

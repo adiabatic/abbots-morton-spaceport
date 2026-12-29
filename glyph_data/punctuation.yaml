@@ -860,6 +860,18 @@ glyphs:
       - "  #  "
       - "     " #
 
+  breve.prop:  # ˘ U+02D8
+    y_offset: 7
+    bitmap: &BREVE
+      - "#   #"
+      - " ### "
+
+  breve.narrow.prop:  # for a letter that is an even number of pixels wide
+    y_offset: 7
+    bitmap:
+      - "#  #"
+      - " ## "
+
   dotaccent.prop:  # ˙ U+02D9
     y_offset: 7
     bitmap: &DOTACCENT
@@ -914,6 +926,7 @@ glyphs:
     bitmap: *ACUTE
     base_x_adjust:
       uni0304: 1
+      uni0306: 1
       uni0308: 1
       uni030A: 1
       uni030B: 1
@@ -988,6 +1001,7 @@ glyphs:
     bitmap: *CIRCUMFLEX
     base_x_adjust:
       uni0304: -1
+      uni0306: -1
       uni0307: -1
       uni0308: -1
       uni030A: -1
@@ -1078,6 +1092,18 @@ glyphs:
     y_offset: 7
     top_mark_y: 9
     bitmap: *MACRON
+    base_x_adjust:
+      Eth: 1
+      Germandbls: 1
+    mark_base_x_adjust:  # overrides for combining mark only
+      igrave: 1
+
+  uni0306.prop:  # COMBINING BREVE
+    advance_width: 0
+    is_mark: true
+    y_offset: 7
+    top_mark_y: 10
+    bitmap: *BREVE
     base_x_adjust:
       Eth: 1
       Germandbls: 1
