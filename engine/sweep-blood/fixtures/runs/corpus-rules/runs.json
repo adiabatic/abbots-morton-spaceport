@@ -1013,6 +1013,8 @@
       "kerning": true,
       "notation": "␣ ·",
       "codepoints": "0020:00B7",
+      "ink_identical": false,
+      "picture_identical": false,
       "summary": "1 pair outside Quikscript is placed differently: the second's x offset -0.50, the second's y offset -1, where the accepted build has the second's x offset -0.50. This is unit 1 of the 1 that show them, with 1 of the pairs, and its verdict is for them all",
       "@phrases": {
        "explain": [
@@ -1027,7 +1029,9 @@
      "totals/units": 2,
      "table_rows": {},
      "font_changes/unshown": [],
-     "font_changes/glyphs": {}
+     "font_changes/glyphs": {},
+     "machine_approved/units": 0,
+     "machine_approved/by_class": {}
     }
    }
   }

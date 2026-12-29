@@ -8,12 +8,13 @@ Each case is run in order, a run that goes on in the folder of the run before it
 - `wrote`, the files it writes or changes, and `gone`, the files it deletes, each a list of `fnmatch` patterns of paths from the run's folder that has to match those files and no others (none, where it is left out);
 - `files`, members of JSON files the run's folder holds after it, by path and then as `answer`'s; `units`, the units of a shard of the review corpus there (a JSON list of units), by an `fnmatch` pattern of their `row_key`, where every unit has to match a pattern and every pattern a unit, and each pattern holds members that every unit it matches has, as `answer`'s, `@count`, how many units it matches, and `@phrases`, by a path, phrases the text there holds in every unit it matches; `texts`, phrases of text files there; `contents`, the whole text of a text file there, where `@LENGTH:<path>@` stands for the length in bytes of the file at `<path>` in the run's folder after the run; `same`, files whose bytes after the run are those of another file before it.
 
-The session builds are made once a run (`build_once`): `sweep-mini` (`engine/fixtures/sweep_cases.py`), `sweep-commands` and `sweep-corpora` (`engine/fixtures/sweep_corpora.py`). A case's runs depend on each other, so each case is one test. Tests below the case runs state what the cases' answers hold beyond `expect`, by computing it apart from the binary: a snapshot's digest from its record, the texts `shape` gives against uharfbuzz over the same font, the plans `sweep-run --plan` gives of the mini build's sweeps (`sweep_commands.plan_runs`) against the texts each configuration has, and what the case `combinations/` finds and reviews against how uharfbuzz shapes its two builds' fonts, which then goes on to the review's state and the accept, whose verdicts name the units its corpus holds.
+The session builds are made once a run (`build_once`): `sweep-mini` (`engine/fixtures/sweep_cases.py`), `sweep-commands` and `sweep-corpora` (`engine/fixtures/sweep_corpora.py`). A case's runs depend on each other, so each case is one test. Tests below the case runs state what the cases' answers hold beyond `expect`, by computing it apart from the binary: that the candidate scan of `corpus-letters/` shapes more texts with two texts of context than with one, that a glyph of `corpus-rules/` moved only up or down does not draw alike, that the outline numbers `check-texts` gives in `checks/` are shared exactly by glyphs that draw alike, a snapshot's digest from its record, the texts `shape` gives against uharfbuzz over the same font, the plans `sweep-run --plan` gives of the mini build's sweeps (`sweep_commands.plan_runs`) against the texts each configuration has, and what the case `combinations/` finds and reviews against how uharfbuzz shapes its two builds' fonts, which then goes on to the review's state and the accept, whose verdicts name the units its corpus holds.
 """
 
 from __future__ import annotations
 
 import fnmatch
+import hashlib
 import json
 import os
 import re
@@ -241,6 +242,114 @@ def test_shape_gives_what_harfbuzz_gives_through_uharfbuzz(builds, binary, tmp_p
         assert ran.out.split("\n")[:-1] == expected, ran.run.name
         answers[ran.run.name.rpartition("/")[2]] = ran.out
     assert answers["kerned"] != answers["without the kerning"]
+
+
+def test_the_candidate_scan_shapes_more_texts_with_more_context(builds, binary, tmp_path):
+    """The case `corpus-letters/` builds the corpus of one font edit with one text of context and then with two: the candidate scan shapes some texts with one, and more with two, which puts more letters around each changed one. The counts are not stated, since they follow from how the scan enumerates its texts and not from what the run is for."""
+    done = {
+        ran.run.name.rpartition("/")[2]: ran for ran in run_case("corpus-letters", builds, binary, tmp_path)
+    }
+    one, two = (
+        done[name].answer()["texts"]
+        for name in (
+            "·It's baseline exit after a live entry is extended by two, in small batches with one text of context",
+            "the same with two texts of context, whose candidates hold a lesser text for a join of ·May entered at the baseline",
+        )
+    )
+    assert 0 < one < two, (one, two)
+
+
+def _alike_cluster(row_key: str) -> str:
+    """The cluster that a unit whose ink is alike in both fonts under every configuration, and whose runs are as wide, has (`cluster_id` of engine/sweep-blood/review_fragment.blood): `c-` and the first eight hexadecimal digits of the SHA-1 of the Python `repr` of the tuple of its one delta digest, which is `d-` and the first twelve digits of the SHA-1 of the identity delta's `repr`, `((), (), 0)`, then a space and the unit's label. A test that requires a unit to have some other cluster also requires a unit with its ink alike to have this one, so that a change of the format fails it."""
+    digest = f"d-{hashlib.sha1(b'((), (), 0)').hexdigest()[:12]} {row_key}"
+    return f"c-{hashlib.sha1(repr((digest,)).encode()).hexdigest()[:8]}"
+
+
+def _placed_shape(font, name: str):
+    """The outline of glyph `name` of `font`, the pen calls fontTools records (`Shaper.outline_signature`), moved so that its least X and least Y are 0, with how far it is moved, as the module docstring of engine/sweep-blood/review_ink.blood defines a shape; None where it draws nothing."""
+    calls = font.outline_signature(name)
+    if not calls:
+        return None
+    points = [point for _, arguments in calls for point in arguments]
+    left = min((x for x, _ in points), default=0)
+    bottom = min((y for _, y in points), default=0)
+    shape = tuple(
+        (operator, tuple((x - left, y - bottom) for x, y in arguments)) for operator, arguments in calls
+    )
+    return shape, left, bottom
+
+
+def _ink(font, text: str, features: frozenset[str], kern: bool) -> tuple[list, int]:
+    """Where `font` puts ink for `text`, each glyph that draws by its shape and the place of that shape, sorted, and how wide the run is."""
+    pen, out = 0, []
+    for glyph in font.shape(text, features, kern):
+        placed = _placed_shape(font, glyph["name"])
+        if placed is not None:
+            shape, left, bottom = placed
+            out.append((shape, pen + glyph["x_offset"] + left, glyph["y_offset"] + bottom))
+        pen += glyph["x_advance"]
+    return sorted(out), pen
+
+
+def test_a_glyph_moved_only_up_or_down_does_not_draw_alike(builds, binary, tmp_path):
+    """The case `corpus-rules/`: apart from the binary, through uharfbuzz over the two fonts a run of the corpus writes (`engine/test_shaper.py`'s `Shaper`), each unit of the glyph shard with a text that puts some ink elsewhere, by shape or by place, under one of its configurations has a cluster other than the one it has with its ink alike (`_alike_cluster`), and each unit with a cluster whose ink is alike and whose runs are as wide under all of them has that one. Among the first are the space before the middle dot and the middle dot before ·It, where under every configuration the same shapes are in the same places across and the dot is a pixel higher or lower: an ink comparison that reads the places across and not up would draw them alike. Among the second is the new variation sequence of ·Tea, which draws ·Tea as the bare letter does."""
+    from engine.test_shaper import Shaper
+
+    checked, alike, upright = [], [], {}
+    for place, ran in enumerate(run_case("corpus-rules", builds, binary, tmp_path)):
+        if "out/units/glyphs.json" not in ran.after:
+            continue
+        fonts = []
+        for side in ("before", "after"):
+            path = tmp_path / f"{place}-{side}.otf"
+            path.write_bytes(ran.after[f"out/fonts/{side}.otf"])
+            fonts.append(Shaper(path))
+        for unit in ran.file("out/units/glyphs.json"):
+            if unit["codepoints"] is None:
+                continue
+            text = "".join(chr(int(point, 16)) for point in unit["codepoints"].split(":"))
+            inks = [
+                tuple(
+                    _ink(font, text, frozenset(config.split("+")) - {"default"}, unit["kerning"])
+                    for font in fonts
+                )
+                for config in unit["configs"]
+            ]
+            if all(before == after for before, after in inks):
+                if unit.get("cluster") is not None:
+                    assert unit["cluster"] == _alike_cluster(unit["row_key"]), (ran.run.name, unit["row_key"])
+                    alike.append(unit["row_key"])
+            elif any(before[0] != after[0] for before, after in inks):
+                assert unit["cluster"] != _alike_cluster(unit["row_key"]), (ran.run.name, unit["row_key"])
+                checked.append(unit["row_key"])
+                upright[unit["row_key"]] = all(
+                    [(shape, x) for shape, x, _ in before[0]] == [(shape, x) for shape, x, _ in after[0]]
+                    for before, after in inks
+                )
+    for start in ("glyph pairs U+0020+00B7:", "glyph contexts U+0020+00B7+E670 "):
+        moved = [row_key for row_key in checked if row_key.startswith(start)]
+        assert moved and all(upright[row_key] for row_key in moved), (start, upright)
+    assert any(row_key.startswith("glyph at U+E652 U+FE00: none -> ") for row_key in alike), alike
+
+
+def test_check_texts_numbers_two_glyphs_alike_exactly_when_they_draw_alike(builds, binary, tmp_path):
+    """The run `texts` of the case `checks/` gives each glyph its texts meet an outline number. Apart from the binary, two of them share a number exactly when fontTools records the same pen calls as it draws them (`engine/test_shaper.py`'s `Shaper`). The texts hold two glyphs that draw alike, and two that are drawn with the same pen commands at other points, which have to have numbers of their own."""
+    from engine.test_shaper import Shaper
+
+    (ran,) = (ran for ran in run_case("checks", builds, binary, tmp_path) if ran.run.name.endswith("/texts"))
+    path = tmp_path / "checked.otf"
+    path.write_bytes(ran.after["f.otf"])
+    font = Shaper(path)
+    numbers = {name: glyph["outline"] for name, glyph in ran.answer()["glyphs"].items()}
+    pairs = [(a, b) for a in numbers for b in numbers if a < b]
+    for a, b in pairs:
+        assert (numbers[a] == numbers[b]) == (font.outline_signature(a) == font.outline_signature(b)), (a, b)
+
+    def commands(name):
+        return [operator for operator, _ in font.outline_signature(name)]
+
+    assert any(numbers[a] == numbers[b] for a, b in pairs), numbers
+    assert any(numbers[a] != numbers[b] and commands(a) == commands(b) for a, b in pairs), numbers
 
 
 def test_the_snapshots_the_cases_name_are_the_ones_their_records_describe(builds):

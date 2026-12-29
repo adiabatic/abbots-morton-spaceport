@@ -237,8 +237,7 @@
     "pruned": [],
     "unshown": [],
     "threads": 2,
-    "sweep_texts": 0,
-    "texts": 1642
+    "sweep_texts": 0
    },
    "wrote": [
     "out/manifest.json",
@@ -474,8 +473,7 @@
     "pruned": [],
     "unshown": [],
     "threads": 2,
-    "sweep_texts": 0,
-    "texts": 4596
+    "sweep_texts": 0
    },
    "wrote": [
     "out/manifest.json",
