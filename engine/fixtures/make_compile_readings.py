@@ -38,6 +38,7 @@ CASES = {
     "junior": ("junior", "gold junior"),
     "junior-features": ("junior", "gold junior-features"),
     "junior-parts": ("junior", "gold junior-parts"),
+    "junior-kerned": ("junior", "junior kerned"),
     "mono": ("mono", "gold mono, over the whole of Departure Mono"),
 }
 # The fields of a font's tables that follow its bytes and not what it holds.

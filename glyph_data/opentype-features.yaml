@@ -362,7 +362,7 @@ kerning:
     right: *digits
     apart: {regular: 1, bold: 2}
     closer_by_at_most: 1
-  # The build trims a pixel off the right of each of Senior's Quikscript letters, so what comes after one is a pixel away in Regular and half a pixel in Bold. A Latin or Shavian letter, a digit or a symbol before one is set as close to it, as the other punctuation marks are by their lists in punctuation.yaml.
+  # The build trims a pixel off the right of each Quikscript letter, so what comes after one is a pixel away in Regular and half a pixel in Bold. A Latin or Shavian letter, a digit or a symbol before one is set as close to it, as the other punctuation marks are by their lists in punctuation.yaml.
   latin-letters-before-quikscript:
     left: *latin_letters
     right_quikscript: true

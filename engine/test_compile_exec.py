@@ -261,7 +261,7 @@ def _open(path) -> Any:
 
 
 def _rune_owned(name: str) -> bool:
-    """A glyph whose drawing or advance Senior's compile owns: the rune glyphs, and every glyph whose name carries the `qs` or `uniE6` prefix, whose advance the Senior tightening trims, the angle parentheses among them."""
+    """A glyph whose drawing or advance Senior's compile owns: the rune glyphs, and every glyph whose name carries the `qs` or `uniE6` prefix, whose advance the compile trims by a pixel, the angle parentheses among them."""
     return name.startswith(("qs", "uniE6"))
 
 
@@ -361,18 +361,14 @@ class TestTheFullFont:
         assert set(_open(full.regular).getBestCmap()) == set(_open(full.junior).getBestCmap())
 
     def test_every_glyph_the_runes_do_not_draw_is_juniors(self, full):
-        """The Latin, numeral, punctuation, symbol and Shavian glyphs, `space`, `uni200C` and the namer dot pair draw with the outline, advance and side bearing Junior gives them, and the angle parentheses with Junior's outline less the pixel the Senior tightening trims from their advance."""
+        """The Latin, numeral, punctuation, symbol and Shavian glyphs, `space`, `uni200C` and the namer dot pair draw with the outline, advance and side bearing Junior gives them, and so do the angle parentheses."""
         junior, built = _open(full.junior), _open(full.regular)
         names = {name for name in built.getGlyphOrder() if not _rune_owned(name)}
         assert names == {name for name in junior.getGlyphOrder() if not _rune_owned(name)}
         assert [name for name in sorted(names) if _drawing(built, name) != _drawing(junior, name)] == []
         assert built["hmtx"]["space"][0] == 4 * fixtures.PIXEL
         for name in ("qsAngleParenLeft", "qsAngleParenRight"):
-            (outline, (advance, side)), (junior_outline, (junior_advance, junior_side)) = (
-                _drawing(built, name),
-                _drawing(junior, name),
-            )
-            assert (outline, advance, side) == (junior_outline, junior_advance - fixtures.PIXEL, junior_side)
+            assert _drawing(built, name) == _drawing(junior, name)
 
     def test_the_name_table_is_juniors_under_seniors_name(self, full):
         junior, built = _open(full.junior), _open(full.regular)
@@ -394,8 +390,8 @@ class TestTheFullFont:
         assert set(features["GPOS"]) == {"kern", "mark", "mkmk"}
         assert max(features["GSUB"]["ccmp"]) < min(features["GSUB"]["calt"])
 
-    def test_the_senior_tightening_is_the_mini_fonts(self, full):
-        """Each rune glyph advances as it does in a font without the non-Quikscript part, so the one pixel the Senior build trims from a `qs` glyph's advance comes off the same way in both."""
+    def test_a_rune_glyph_advances_as_in_the_mini_font(self, full):
+        """Each rune glyph advances as it does in a font without the non-Quikscript part, so the one pixel the compile trims from a `qs` glyph's advance comes off the same way in both."""
         built, mini = _open(full.regular), _open(full.mini)
         runes = [name for name in mini.getGlyphOrder() if name.startswith("qs")]
         assert runes

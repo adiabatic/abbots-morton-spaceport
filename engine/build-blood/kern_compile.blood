@@ -72,7 +72,10 @@ pub fn parse_kern_request(doc: ams_kernel.Json) -> KernRequest fails { BuildErro
     let source: KernSource = match doc.kind(kern) {
         .Null => .None,
         .String => .Statements(doc.text(kern).to_owned()),
-        .Object => kern_resolution(doc, kern)?,
+        .Object => {
+            let (sides, ends) = kern_resolution(doc, kern, "kern")?
+            .Resolution(sides, ends)
+        },
         _ => fail build_failure("kern is ${ams_sweep.shape_of(doc, kern)}, not null, a path or a resolution"),
     }
     KernRequest { fonts, kern: source }
@@ -88,39 +91,39 @@ priv fn kern_side(mut sides: KernSides, mut held: Map<str, u32>, leads: bool, na
     index
 }
 
-/// Reads a request's resolution. A side is named by its text on each face, so the leading and the following sides of one name are two.
-priv fn kern_resolution(doc: ams_kernel.Json, node: u32) -> KernSource fails { BuildError } {
-    check_fields(doc, node, "kern", ["classes", "anchors"])?
+/// Reads the resolution a request carries, named by `named`: its sides and the anchors of the glyphs that have one. A side is named by its text on each face, so the leading and the following sides of one name are two.
+pub fn kern_resolution(doc: ams_kernel.Json, node: u32, named: str) -> (KernSides, Map<str, KernEnds>) fails { BuildError } {
+    check_fields(doc, node, named, ["classes", "anchors"])?
     let classes = request_field(doc, node, "classes")
-    check_fields(doc, classes, "kern.classes", ["format", "leading", "following", "values"])?
+    check_fields(doc, classes, "$named.classes", ["format", "leading", "following", "values"])?
     let format = request_field(doc, classes, "format")
     if !ams_sweep.is_the_text(doc, format, CLASSES_FORMAT) {
-        fail build_failure("kern.classes is not an $CLASSES_FORMAT document: its format is ${ams_sweep.json_value_text_of_build(doc, format)}")
+        fail build_failure("$named.classes is not an $CLASSES_FORMAT document: its format is ${ams_sweep.json_value_text_of_build(doc, format)}")
     }
     let sides = no_kern_sides()
     let leading: Map<str, u32> = Map.new()
     let following: Map<str, u32> = Map.new()
     let lead_names = request_field(doc, classes, "leading")
-    check_mapping(doc, lead_names, "kern.classes.leading")?
+    check_mapping(doc, lead_names, "$named.classes.leading")?
     for at in 0..doc.len(lead_names) {
         let glyph = doc.key(lead_names, at).to_owned()
-        let name = request_text(doc, doc.value(lead_names, at), "kern.classes.leading.$glyph")?
+        let name = request_text(doc, doc.value(lead_names, at), "$named.classes.leading.$glyph")?
         let side = kern_side(mut sides, mut leading, true, name)
         sides.leading.push((move glyph, side))
     }
     let follow_names = request_field(doc, classes, "following")
-    check_mapping(doc, follow_names, "kern.classes.following")?
+    check_mapping(doc, follow_names, "$named.classes.following")?
     for at in 0..doc.len(follow_names) {
         let glyph = doc.key(follow_names, at).to_owned()
-        let name = request_text(doc, doc.value(follow_names, at), "kern.classes.following.$glyph")?
+        let name = request_text(doc, doc.value(follow_names, at), "$named.classes.following.$glyph")?
         let side = kern_side(mut sides, mut following, false, name)
         sides.following.push((move glyph, side))
     }
     let values = request_field(doc, classes, "values")
-    check_items(doc, values, "kern.classes.values")?
+    check_items(doc, values, "$named.classes.values")?
     for at in 0..doc.len(values) {
         let item = doc.item(values, at)
-        let what = "kern.classes.values[$at]"
+        let what = "$named.classes.values[$at]"
         check_items(doc, item, what)?
         if doc.len(item) != 3 { fail build_failure("$what is not a leading side, a following side and a value") }
         let lead = kern_side(mut sides, mut leading, true, request_text(doc, doc.item(item, 0), what)?)
@@ -129,10 +132,10 @@ priv fn kern_resolution(doc: ams_kernel.Json, node: u32) -> KernSource fails { B
     }
     let ends: Map<str, KernEnds> = Map.new()
     let anchors = request_field(doc, node, "anchors")
-    check_mapping(doc, anchors, "kern.anchors")?
+    check_mapping(doc, anchors, "$named.anchors")?
     for at in 0..doc.len(anchors) {
         let glyph = doc.key(anchors, at).to_owned()
-        let what = "kern.anchors.$glyph"
+        let what = "$named.anchors.$glyph"
         let pair = doc.value(anchors, at)
         check_items(doc, pair, what)?
         if doc.len(pair) != 2 { fail build_failure("$what is not an entry and an exit") }
@@ -140,7 +143,7 @@ priv fn kern_resolution(doc: ams_kernel.Json, node: u32) -> KernSource fails { B
         let exit = kern_anchor(doc, doc.item(pair, 1), "$what[1]")?
         let _ = ends.insert(move glyph, KernEnds { entry, exit })
     }
-    .Resolution(sides, ends)
+    (sides, ends)
 }
 
 /// An anchor, `[x, y]` in pixels or null.

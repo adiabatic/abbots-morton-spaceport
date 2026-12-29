@@ -347,7 +347,7 @@ class ResolvedSpec:  # spec_load's output; the input to everything else
     )  # the kern glyphs' groups with their shared kern records, by name, in the glyph file's order; the spec dump leaves them out, as it does every kern record
     narrowed: bool = field(
         default=False, metadata={KERNEL_FIELD: False}
-    )  # True on a spec spec_load.narrowed returns holding fewer runes than its input, or narrowed from an input already narrowed; only the kern stage reads it (engine/pipeline/kern.py, which hands it to the kernel in the kern request), so the spec dump leaves it out and a spec read back from a dump carries False
+    )  # True on a spec spec_load.narrowed returns holding fewer runes than its input, or narrowed from an input already narrowed, and on the one build_family.junior_kern resolves Junior's kerning over; only the kern stage reads it (engine/pipeline/kern.py, which hands it to the kernel in the kern request), so the spec dump leaves it out and a spec read back from a dump carries False
 
     @cached_property
     def marker_features(self) -> Mapping[str, tuple[str, ...]]:

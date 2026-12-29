@@ -327,7 +327,7 @@ def make_test_font_lines(root: Path = ROOT) -> list[str]:
 
     - the Senior the session copies: engine/out/build/Senior-Regular.otf and Senior-Bold.otf by `fingerprint.font_content_digest`, which leaves out the version tables no shaper reads, and the glyph-facts sidecar beside them, which the checker reads in place, raw;
     - whether that Senior is current (`build_fonts.senior_staleness`), since the session refuses a stale one, so a key taken over a stale Senior never matches a green one;
-    - what Mono and Junior are built from: the import closure under engine/ of `MAKE_TEST_FAMILY_CODE_ROOTS`, by `fingerprint.path_lines`, the programs' sources, which load the rune files and compile the fonts, by `blood_build.key_lines`, and the spec's data (the rune files, the registry and the schemas) by `fingerprint.data_path_lines`, all prose-insensitive. Their other inputs, the other glyph_data/*.yaml files, postscript_glyph_names.yaml, reference/DepartureMono-Regular.otf and tools/, are in the closure as files.
+    - what Mono and Junior are built from: the import closure under engine/ of `MAKE_TEST_FAMILY_CODE_ROOTS`, by `fingerprint.path_lines`, the programs' sources, which load the rune files and compile the fonts, by `blood_build.key_lines`, the spec's data (the rune files, the registry and the schemas) by `fingerprint.data_path_lines`, and the kern records, which Junior's letters are kerned by and the data lines leave out, by `fingerprint.kern_lines`, all prose-insensitive. Their other inputs, the other glyph_data/*.yaml files, postscript_glyph_names.yaml, reference/DepartureMono-Regular.otf and tools/, are in the closure as files.
 
     A rune or pipeline edit therefore moves the key only through the fonts the suite checks: an edit that leaves the Senior, its sidecar and Mono's and Junior's inputs as they were, as a gate-side or review-side edit does, leaves the key alone.
     """
@@ -361,6 +361,7 @@ def make_test_font_lines(root: Path = ROOT) -> list[str]:
     ]
     lines += [f"family_code {line}" for line in fingerprint.path_lines(root, [root / rel for rel in code])]
     lines += [f"family_data {line}" for line in fingerprint.data_path_lines(root, data)]
+    lines += [f"family_kern {line}" for line in fingerprint.kern_lines(root)]
     lines += blood_build.key_lines(root)
     return lines
 

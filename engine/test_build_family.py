@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 from fontTools.ttLib import TTFont
 
-from engine.pipeline import build_family, compile_exec, fixtures
+from engine.pipeline import build_family, compile_exec, fixtures, kern, kernel_exec
 from engine.pipeline.build_family import FamilyBuildError
 from engine.pipeline.model import Bitmap, CellId
 from engine.pipeline.settle import cell_label
@@ -147,6 +147,40 @@ class TestJuniorsFeatures:
         assert parts["cosmetic_sets"] == ["ss06"] and parts["isolated_sets"] == ["ss10"]
         assert parts["shorts"] == sorted(spec.registry.predicate_classes["shorts"])
         assert parts["letters"] == [[glyph, letter] for glyph, letter in family.letters.items()]
+        assert parts["kern"] == build_family.junior_kern(spec, family)
+
+    def test_the_kern_takes_every_letter_cosmetic_copy_and_mark_on_both_sides(self, spec, family):
+        """A copy is kerned as its letter, and a glyph a variation sequence selects is not kerned, as in Senior."""
+        resolved = build_family.junior_kern(spec, family)
+        classes = resolved["classes"]
+        selected = {glyph for pairs in family.sequences["junior"].values() for glyph in pairs.values()}
+        assert resolved["anchors"] == {} and "qsNo.flipped" in selected
+        for face in ("leading", "following"):
+            sides = classes[face]
+            marks = set(spec.kern_glyphs) - ({"periodcentered.lowered"} if face == "leading" else set())
+            assert set(family.letters) - selected | marks <= set(sides), face
+            assert set(sides) <= set(family.letters) - selected | set(spec.kern_glyphs), face
+            assert sides["qsOwe.sole.ss06"] == sides["qsOwe"]
+        values = {(lead, follow): by for lead, follow, by in classes["values"]}
+        assert values[classes["leading"]["qsDay"], classes["following"]["qsPea"]] < 0
+
+    def test_kern_records_that_do_not_resolve_are_refused(self, spec, family, monkeypatch):
+        def fails(*_args, **_keywords):
+            raise kern.KernError([("E-KERN-INCOMPARABLE", "two records")])
+
+        monkeypatch.setattr(kern, "resolve", fails)
+        with pytest.raises(FamilyBuildError, match="Junior's kerning does not resolve: E-KERN-INCOMPARABLE"):
+            build_family.junior_kern(spec, family)
+
+    def test_a_kernel_that_does_not_answer_is_told(self, spec, family, monkeypatch):
+        def fails(*_args, **_keywords):
+            raise kernel_exec.KernelRunError("no answer")
+
+        monkeypatch.setattr(kern, "resolve", fails)
+        with pytest.raises(
+            FamilyBuildError, match="the kernel, which resolves Junior's kerning, failed: no answer"
+        ):
+            build_family.junior_kern(spec, family)
 
     def test_the_cosmetic_sets_come_first_then_the_isolated_overlay_then_the_namer_dot(self, junior_gsub):
         lookups = _feature_lookups(junior_gsub)

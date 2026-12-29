@@ -6,16 +6,16 @@ Mono and Junior read the spec (`load_family_spec`), the font's non-Quikscript pa
 - A variation sequence reaches the fonts its registry record's `fonts:` names (`model.ScriptRegistry.variation_sequences`) as a cmap format 14 entry. Its Junior glyph is drawn and named as Senior's (`surface.variation_plan`, `settle.cell_label`), and its Mono glyph, under the same name, is the stance's base bitmap, which must be `MONO_COLUMNS` wide.
 - A letter whose unjoined cell a cosmetic set (`overlay: cosmetic`, ss06) redraws in Senior has its cosmetic copy in Junior, under the name Senior gives the copy of that cell (`model.cosmetic_copy_name`).
 
-The registry decides each font's features. Mono carries none of its own: it takes Departure Mono's layout tables, remapped to its glyph order (`engine/build-blood/departure.blood`). Junior carries the registry's overlay sets, the cosmetic sets first and the isolated overlay (ss10) after them so that it wins: a cosmetic set substitutes each letter by its copy, and the isolated overlay every Junior glyph that is not a bare letter by its letter. Then the namer dot lowers before a Junior glyph of a rune in the `shorts` predicate class, except before a ZWNJ and after a mid-word glyph with no ZWNJ between them, by the rule shape Senior's emitter writes. `ams-build` writes that feature code from the parts `compile_exec.junior_features` gives it (`engine/build-blood/junior.blood`), after the Latin `kern`, `ccmp` and `mark` features.
+The registry decides each font's features. Mono carries none of its own: it takes Departure Mono's layout tables, remapped to its glyph order (`engine/build-blood/departure.blood`). Junior carries the registry's overlay sets, the cosmetic sets first and the isolated overlay (ss10) after them so that it wins: a cosmetic set substitutes each letter by its copy, and the isolated overlay every Junior glyph that is not a bare letter by its letter. Then the namer dot lowers before a Junior glyph of a rune in the `shorts` predicate class, except before a ZWNJ and after a mid-word glyph with no ZWNJ between them, by the rule shape Senior's emitter writes. Last come the runes' and the marks' kern records (`junior_kern`): no letter joins in Junior, so each stands as Senior sets its unjoined copy under ss10. `ams-build` writes that feature code from the parts `compile_exec.junior_features` gives it (`engine/build-blood/junior.blood`), after the Latin `kern`, `ccmp` and `mark` features.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
 
-from engine.pipeline import compile_exec, geometry, spec_load, surface
+from engine.pipeline import compile_exec, geometry, kern, kernel_exec, spec_load, surface
 from engine.pipeline.model import (
     COSMETIC_OVERLAY,
     CellId,
@@ -26,6 +26,7 @@ from engine.pipeline.model import (
     cosmetic_record,
 )
 from engine.pipeline.settle import cell_label
+from engine.pipeline.table import BESIDE_KEYS, TABLE, Combinations, DecisionTable, JoinTable
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 FILE_PREFIXES = {
@@ -64,12 +65,14 @@ def load_family_spec(root: Path = REPO_ROOT) -> ResolvedSpec:
 
 @dataclass(frozen=True)
 class FamilyGlyphs:
-    """What `family_glyphs` makes of the runes for Mono and Junior: the glyph records (`records`, keyed as the module docstring says), the letter each Junior Quikscript glyph draws (`letters`, where a bare letter names itself), each cosmetic set's substitutions from letter to copy (`cosmetic`), and each font's variation sequences from selector to base code point to glyph (`sequences`)."""
+    """What `family_glyphs` makes of the runes for Mono and Junior: the glyph records (`records`, keyed as the module docstring says), the letter each Junior Quikscript glyph draws (`letters`, where a bare letter names itself), each cosmetic set's substitutions from letter to copy (`cosmetic`), each font's variation sequences from selector to base code point to glyph (`sequences`), the unjoined cell that each letter and each cosmetic copy is kerned as in Junior (`cells`), and the drawing of each of those cells, named by its letter (`drawn`)."""
 
     records: Mapping[str, Mapping[str, Any]]
     letters: Mapping[str, str]
     cosmetic: Mapping[str, Mapping[str, str]]
     sequences: Mapping[str, Mapping[int, Mapping[int, str]]]
+    cells: Mapping[str, CellId]
+    drawn: Mapping[CellId, GlyphRecord]
 
 
 def _glyph_record(rows: Iterable[str], y_offset: int) -> dict[str, Any]:
@@ -84,16 +87,13 @@ def _drawn(record: GlyphRecord) -> dict[str, Any]:
     return _glyph_record(record.bitmap, record.y_offset)
 
 
-def _isolated(spec: ResolvedSpec, name: str) -> dict[str, Any]:
-    cell = geometry.isolated_cell(spec, name)
-    return _drawn(geometry.realize(spec, surface.resolve_cell(spec, cell), name=name))
-
-
 def family_glyphs(spec: ResolvedSpec) -> FamilyGlyphs:
     """Turn the runes into Mono's and Junior's Quikscript glyphs, as the module docstring describes. Raises `FamilyBuildError` for a letter without a `mono:` drawing, for an alternate whose base bitmap Mono cannot draw in `MONO_COLUMNS`, and for a selector that reaches Mono but not Junior, whose Mono record Junior would take."""
     records: dict[str, dict[str, Any]] = {}
     letters: dict[str, str] = {}
     cosmetic: dict[str, dict[str, str]] = {}
+    cells: dict[str, CellId] = {}
+    drawn: dict[CellId, GlyphRecord] = {}
     every_cosmetic = cosmetic_features(spec)
     for name, rune in spec.runes.items():
         if rune.sequence or rune.codepoint is None:
@@ -101,7 +101,9 @@ def family_glyphs(spec: ResolvedSpec) -> FamilyGlyphs:
         if rune.mono is None:
             raise FamilyBuildError(f"{name} has no `mono:` drawing for Mono")
         records[name] = _glyph_record(rune.mono.rows, rune.mono.y_offset)
-        records[f"{name}.prop"] = _isolated(spec, name)
+        cell = cells[name] = geometry.isolated_cell(spec, name)
+        drawn[cell] = geometry.realize(spec, surface.resolve_cell(spec, cell), name=name)
+        records[f"{name}.prop"] = _drawn(drawn[cell])
         letters[name] = name
         unjoined = CellId(name, rune.default_stance, None, None, ())
         redrawn = cosmetic_record(spec, unjoined, every_cosmetic)
@@ -110,6 +112,7 @@ def family_glyphs(spec: ResolvedSpec) -> FamilyGlyphs:
             records[f"{copy}.prop"] = _glyph_record(redrawn.bitmap.rows, redrawn.bitmap.y_offset)
             cosmetic.setdefault(redrawn.feature, {})[name] = copy
             letters[copy] = name
+            cells[copy] = cell
 
     sequences: dict[str, dict[int, dict[int, str]]] = {"mono": {}, "junior": {}}
     for selector, entry in sorted(spec.registry.variation_sequences.items()):
@@ -138,13 +141,38 @@ def family_glyphs(spec: ResolvedSpec) -> FamilyGlyphs:
             letters[glyph] = rune_name
             for font in fonts:
                 sequences[font].setdefault(selector, {})[rune.codepoint] = glyph
-    return FamilyGlyphs(records, letters, cosmetic, sequences)
+    return FamilyGlyphs(records, letters, cosmetic, sequences, cells, drawn)
+
+
+def junior_kern(spec: ResolvedSpec, family: FamilyGlyphs) -> dict[str, Any]:
+    """The resolution of the spec's kern records over Junior's glyphs, as a kern request carries it (`kern.lookup_document`): every letter and cosmetic copy beside every other and beside the kern glyphs, in the values Senior has between its unjoined copies under ss10. A glyph that a variation sequence selects is not kerned, as in Senior.
+
+    The kernel resolves the records over a table's breaks (`kern.resolve`). Junior has no settlement table, so the one given here has no join row and lists every drawn cell beside every boundary, which makes each pair of them a break. The spec is given as narrowed, since most records are for joined forms and ligatures that Junior lacks, and a record that matches nothing is an error otherwise.
+
+    On a narrowed spec the kernel reports no record that matches nothing and no two that conflict: Senior's build does. Where two records match the same pairs of Junior's and neither is written as the narrower, the first listed decides, which could be another than Senior's choice, so test/test_latin_letter_spacing.py holds Junior's spacing to Senior's. Raises `FamilyBuildError` for a resolution that breaks an invariant of the stage and for a kernel that does not build or cannot answer.
+    """
+    labels = frozenset(record.name for record in family.drawn.values())
+    beside: dict[str, Any] = {key: labels for key in BESIDE_KEYS}
+    masks = Combinations((), beside={key: (1,) * len(labels) for key in BESIDE_KEYS})
+    table = DecisionTable(TABLE, combinations=masks, **beside), JoinTable(TABLE)
+    try:
+        resolution = kern.resolve(replace(spec, narrowed=True), table, family.drawn)
+    except (kern.KernError, kern.KernInternalError) as error:
+        raise FamilyBuildError(f"Junior's kerning does not resolve: {error}") from error
+    except (kernel_exec.KernelBuildError, kernel_exec.KernelRunError) as error:
+        raise FamilyBuildError(f"the kernel, which resolves Junior's kerning, failed: {error}") from error
+    document = kern.lookup_document(resolution, family.drawn)
+    for face, sides in (("leading", resolution.leading), ("following", resolution.following)):
+        marks = {name: name for name in document["classes"][face] if name in spec.kern_glyphs}
+        letters = {glyph: sides[cell].name for glyph, cell in family.cells.items()}
+        document["classes"][face] = marks | letters
+    return document
 
 
 def build_mono_and_junior(
     out_dir: Path, fonts: Sequence[str] = ("mono", "junior"), root: Path = REPO_ROOT
 ) -> list[Path]:
-    """Build the fonts `fonts` names of Mono and Junior, Regular and Bold, from the runes and glyph files under `root` into `out_dir` under their shipped file names, one compile request a font, and return the font paths. A font whose bytes are already on disk is left alone (`write_files` in `engine/build-blood/compile.blood`). Each request replaces its font's Regular and Bold together or not at all, but the fonts are compiled one after another, so a refusal of a later font leaves an earlier font's new files written. Raises `FamilyBuildError` for what `family_glyphs` refuses, `compile_exec.FontCompileError` for what the compile refuses, and `build_exec.RunError` for a binary that cannot answer."""
+    """Build the fonts `fonts` names of Mono and Junior, Regular and Bold, from the runes and glyph files under `root` into `out_dir` under their shipped file names, one compile request a font, and return the font paths. A font whose bytes are already on disk is left alone (`write_files` in `engine/build-blood/compile.blood`). Each request replaces its font's Regular and Bold together or not at all, but the fonts are compiled one after another, so a refusal of a later font leaves an earlier font's new files written. Raises `FamilyBuildError` for what `family_glyphs` and `junior_kern` refuse, `compile_exec.FontCompileError` for what the compile refuses, and `build_exec.RunError` for a binary that cannot answer."""
     if not fonts:
         return []
     out_dir, root = Path(out_dir), Path(root)

@@ -34,7 +34,7 @@ def _signatures(found) -> list[str]:
 
 
 def test_a_break_touches_and_then_overlaps_as_the_kern_deepens():
-    """A break sits at the left glyph's compiled advance (its widest row plus two blank pixels, less the Senior tightening's pixel) plus the kern stage's value, so two bars one pixel wide stand one blank column apart unkerned, touch at a kern of -1, and overlap at -2."""
+    """A break sits at the left glyph's compiled advance (its widest row plus two blank pixels, less the pixel the compile trims) plus the kern stage's value, so two bars one pixel wide stand one blank column apart unkerned, touch at a kern of -1, and overlap at -2."""
     for kern, found in (
         (0, []),
         (1, []),

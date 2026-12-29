@@ -70,7 +70,7 @@ pub struct KernRule {
     pub except_left: Option<Vec<str>> = .None,
     pub except_right: Option<Vec<str>> = .None,
     pub right_group: Option<str> = .None,
-    /// Whether the right side is Senior's Quikscript letters.
+    /// Whether the right side is the font's Quikscript letters.
     pub right_quikscript: bool = false,
     pub value: i64 = 0,
     pub regular: bool = true,

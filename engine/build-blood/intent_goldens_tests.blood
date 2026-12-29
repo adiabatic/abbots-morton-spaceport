@@ -400,7 +400,7 @@ test "a read-back finds the lookup that spaces a pair before a mark where it doe
         let ruled = "${INK_LETTERS}  ink: {left: [L, T], right: [L, T], apart: {regular: 1, bold: 1}}\n"
         let file = parse_glyph_file(ruled, 0)?
         let kerns: Vec<FeaStatement> = []
-        for statement in latin_fea(file.glyphs, file.kerning, 50, false, true)? {
+        for statement in latin_fea(file.glyphs, file.kerning, 50, false)? {
             let kept = if statement is .Feature { tag, .. } { tag == "kern" } else { true }
             if kept { kerns.push(statement.clone()) }
         }

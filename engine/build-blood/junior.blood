@@ -1,19 +1,21 @@
-// Junior's Quikscript feature code: the registry's cosmetic sets and its isolated overlays as single substitutions, then the lookup that lowers the namer dot (`namer_dot_lookup`) under `calt`.
+// Junior's Quikscript feature code: the registry's cosmetic sets and its isolated overlays as single substitutions, then the lookup that lowers the namer dot (`namer_dot_lookup`) under `calt`, then the kern lookup.
 //
 // - Each cosmetic set, in tag order, substitutes each letter by its cosmetic copy, and is left out when it has no copy.
 // - Each isolated overlay, in tag order, substitutes every Junior glyph that is not a bare letter by its letter.
 // - The namer dot lowers before each Junior glyph of a rune in the `shorts` predicate class, but not before a ZWNJ, nor after a mid-word glyph with no ZWNJ between the two. The lookup is left out when no glyph follows.
+// - The kern lookup is the one Senior has (`emit_gpos.blood`), over Junior's glyphs. No letter joins in Junior, so each is kerned as Senior kerns its unjoined copy under ss10.
 namespace ams_build
 
 /// A cosmetic set's tag and its substitutions, from letter to copy.
 pub struct CosmeticSet { pub tag: str, pub pairs: Vec<(str, str)> }
 
-/// What Junior's feature code is written from: the letter each Junior Quikscript glyph draws, a bare letter naming itself; each cosmetic set's substitutions; the registry's cosmetic sets, isolated overlays and labels; and the runes of the `shorts` predicate class.
+/// What Junior's feature code is written from: the letter each Junior Quikscript glyph draws, a bare letter naming itself; each cosmetic set's substitutions; the registry's cosmetic sets, isolated overlays and labels; the kern lookup's code (`resolved_kern_code`); and the runes of the `shorts` predicate class.
 pub struct JuniorCode {
     pub letters: Vec<(str, str)>,
     pub cosmetic: Vec<CosmeticSet>,
     pub cosmetic_sets: Vec<str>,
     pub isolated_sets: Vec<str>,
+    pub kern: Vec<FeaStatement>,
     pub labels: Vec<(str, str)>,
     pub shorts: Vec<str>,
 }
@@ -53,9 +55,11 @@ pub fn JuniorCode.feature_code(code: JuniorCode, midword: [str]) -> Vec<FeaState
     for rune in code.shorts { shorts.insert(rune.clone()) }
     let followers: Vec<str> = []
     for at in 0..code.letters.len() { if shorts.contains(code.letters[at].1) { followers.push(code.letters[at].0.clone()) } }
-    if followers.is_empty() { return out }
-    out.push(namer_dot_lookup(followers, midword))
-    out.push(fea_feature_using("calt", NAMER_DOT_LOOKUP))
+    if !followers.is_empty() {
+        out.push(namer_dot_lookup(followers, midword))
+        out.push(fea_feature_using("calt", NAMER_DOT_LOOKUP))
+    }
+    for statement in code.kern { out.push(statement.clone()) }
     out
 }
 

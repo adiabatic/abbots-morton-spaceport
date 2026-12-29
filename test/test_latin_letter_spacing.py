@@ -57,7 +57,7 @@ BRACKETS_AND_QUOTES = "()[]{}" + QUOTES
 SHAVIAN = [chr(code) for code in range(0x10450, 0x10480)]
 # The Quikscript letters. Of the code points among them, U+E66D is unassigned, and U+E66E and U+E66F are the angle parentheses.
 QUIKSCRIPT = [chr(code) for code in range(0xE650, 0xE67F) if code not in (0xE66D, 0xE66E, 0xE66F)]
-# The marks that glyph_data/punctuation.yaml kerns before Quikscript letters in Senior, most of them closer to some letters than to others.
+# The marks that glyph_data/punctuation.yaml kerns before Quikscript letters, most of them closer to some letters than to others.
 KERNED_BY_QUIKSCRIPT_LETTER = "!,.:;?\u2026()[]'\"\u2018\u2019\u201c\u201d\u00ab\u00bb\u2039\u203a-\u2010\u2011\u2012\u2013\u2014/\u2215\u00b7"
 
 
@@ -104,12 +104,12 @@ class Font:
             if one not in self.letters and unicodedata.category(one) not in ("Mn", "Mc", "Me", "Cf", "Cc")
         ]
 
-    def shape(self, text: str, kern: bool = True) -> list[tuple[str, int, int, int]]:
-        """Each glyph of a text: its name, its advance, and its offset across and up."""
+    def shape(self, text: str, kern: bool = True, **features: bool) -> list[tuple[str, int, int, int]]:
+        """Each glyph of a text under these features: its name, its advance, and its offset across and up."""
         buffer = hb.Buffer()
         buffer.add_str(text)
         buffer.guess_segment_properties()
-        hb.shape(self.shaper, buffer, {"kern": kern})
+        hb.shape(self.shaper, buffer, {"kern": kern, **features})
         return [
             (self.names[info.codepoint], place.x_advance, place.x_offset, place.y_offset)
             for info, place in zip(buffer.glyph_infos, buffer.glyph_positions)
@@ -357,9 +357,9 @@ def test_a_shavian_letter_stands_beside_a_latin_one_or_a_digit_where_their_ink_l
     assert not astray
 
 
-@pytest.mark.parametrize("variant, between", [("Senior", 1), ("Junior", 2)])
-def test_a_quikscript_letter_is_as_far_from_what_is_before_it_as_from_what_is_after_it(variant, between):
-    """From a Latin or Shavian letter, a digit, and each of `SENTENCE_MARKS`, `SYMBOLS` and `BRACKETS_AND_QUOTES` that is none of `KERNED_BY_QUIKSCRIPT_LETTER`, by the boxes around their ink as Regular draws it, in both weights. A j before or after one is kerned for its tail. A \u221a is drawn with a blank column on its left, which stays. A \u00b0 is drawn with one on its right, which Senior's kerning takes away."""
+@pytest.mark.parametrize("variant", ["Senior", "Junior"])
+def test_a_quikscript_letter_is_a_pixel_from_what_is_before_it_and_what_is_after_it(variant):
+    """From a Latin or Shavian letter, a digit, and each of `SENTENCE_MARKS`, `SYMBOLS` and `BRACKETS_AND_QUOTES` that is none of `KERNED_BY_QUIKSCRIPT_LETTER`, by the boxes around their ink as Regular draws it, in both weights. A j before or after one is kerned for its tail. A \u221a is drawn with a blank column on its left, which stays. A \u00b0 is drawn with one on its right, which the kerning takes away."""
     regular = Font(variant, "Regular")
     marks = [
         one
@@ -378,10 +378,31 @@ def test_a_quikscript_letter_is_as_far_from_what_is_before_it_as_from_what_is_af
                         if name not in ink:
                             ink[name] = regular.inked(name)
                     apart = gap(ink[first], ink[second], (advance + across) / PIXEL)
-                    blank = text[1] == "\u221a" or (variant == "Junior" and text[0] == "\u00b0")
-                    if apart != between + blank:
+                    if apart != 1 + (text[1] == "\u221a"):
                         astray[text] = apart
         assert not astray, f"{len(astray)} pairs: {list(astray.items())[:20]}"
+
+
+@pytest.mark.parametrize("weight", ["Regular", "Bold"])
+def test_junior_sets_quikscript_letters_as_senior_sets_them_unjoined(weight):
+    """Every pair of a Quikscript letter and any character, in both orders, stands in Junior as in Senior under ss10. So does a pair of Quikscript letters with a ZWNJ between them, or with a variation selector after either."""
+    junior, senior = Font("Junior", weight), Font("Senior", weight)
+    selected = [one + "\ufe00" for one in "\ue666\ue67a"]
+    texts = [
+        text
+        for letter in QUIKSCRIPT
+        for other in map(chr, sorted(junior.cmap))
+        for text in (letter + other, other + letter)
+    ]
+    texts += [first + "\u200c" + second for first in QUIKSCRIPT for second in QUIKSCRIPT]
+    texts += [text for one in selected for other in QUIKSCRIPT for text in (one + other, other + one)]
+    astray = [
+        text
+        for text in texts
+        if [glyph[1:] for glyph in junior.shape(text)]
+        != [glyph[1:] for glyph in senior.shape(text, ss10=True)]
+    ]
+    assert not astray, f"{len(astray)} of {len(texts)} texts: {astray[:20]}"
 
 
 def test_a_digit_keeps_its_distance_from_all_else(family):

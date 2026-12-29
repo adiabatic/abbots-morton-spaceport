@@ -2515,6 +2515,12 @@ def test_make_tests_font_lines_key_the_senior_and_what_mono_and_junior_are_built
         "family_code engine/tools/build_fonts.py",
     }
     assert "family_data glyph_data/runes/qsMay.yaml" in base
+    may = root / "glyph_data/runes/qsMay.yaml"
+    may.write_text("rune: qsMay\nkern:\n- {right: {family: qsMay}, by: -1}\n")
+    assert {key for key, value in lines().items() if value != base[key]} == {
+        "family_kern glyph_data/runes/qsMay.yaml#kern"
+    }
+    may.write_text(files["glyph_data/runes/qsMay.yaml"])
     assert {f"family_data {rel}" for rel in ac.MAKE_TEST_PARSED_FILES} <= set(base)
     registry = root / "glyph_data/script.yaml"
     registry.write_text("# a comment\nheights: {baseline: 0}\nfeatures:\n  ss01: {}\n  ss02: {}\n")

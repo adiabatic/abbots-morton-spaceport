@@ -179,7 +179,7 @@ class TestTheLoader:
         assert spec.kern_glyphs["quotedblleft"].record.advance_width == 5
         assert spec.kern_glyphs["periodcentered.lowered"].record.y_offset == 2
 
-    def test_a_mark_named_as_a_quikscript_glyph_takes_the_senior_tightening(self, tmp_path):
+    def test_a_mark_named_as_a_quikscript_glyph_is_trimmed_as_one(self, tmp_path):
         spec = load(tmp_path)
         assert spec.kern_glyphs["qsAngleParenLeft"].record.advance_width == 2 + 2 - 1
 
@@ -659,7 +659,7 @@ class TestThePlanAndTheGates:
         assert document["following"]["period"] == "period"
         assert ["qsNo", "period", -1] in document["values"]
 
-    def test_a_kerned_mark_is_placed_at_its_own_advance_with_no_tightening(self, tmp_path):
+    def test_a_kerned_mark_is_placed_at_its_own_advance_untrimmed(self, tmp_path):
         spec, resolution, cells = self._kerned(tmp_path)
         records = {**resolution.realized, **cells}
         # The quotation mark is three pixels wide and its advance is 5, so the Tall ·Tea's bar stands one blank column from the mark's last column at -1, beside it at -2 and in it at -3.

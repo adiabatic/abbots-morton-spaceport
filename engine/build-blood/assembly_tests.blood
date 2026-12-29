@@ -66,6 +66,14 @@ priv fn assembly_of_refused(records: str) -> str {
     ""
 }
 
+test "Senior and Junior take a pixel off a Quikscript glyph's advance, on its right" {
+    for variant in [Variant.Senior, Variant.Junior] {
+        let font = assembly_of(variant, "  space: {advance_width: 7}\n  qsPea.prop: {bitmap: ['##', '##', '##', '##', '##', '##']}\n  a.prop: {bitmap: ['##']}\n")?
+        let pea = assembly_glyph(font, "qsPea")
+        assert pea.advance == 150 && pea.lsb == 50 && assembly_glyph(font, "a").advance == 200
+    }
+}
+
 test "Senior and Junior take the space's width from a glyph file, the proportional record's before the plain one's" {
     for variant in [Variant.Senior, Variant.Junior] {
         assert assembly_glyph(assembly_of(variant, "  space: {advance_width: 7}\n  space.prop: {advance_width: 4}\n")?, "space").advance == 200

@@ -4,8 +4,8 @@
      let cell = DEPARTURE_CELLS * pen.pixel
      let x_offset = if mono && glyph.is_mark { assembly_half(cell - ink) - cell } else if advance == 0 { assembly_half(0 - drawn.grid.width()) * pen.pixel } else { assembly_half(advance - ink) }
      // The pixel comes off the right side bearing after the centering, so the ink keeps its place on the pixel grid and only the advance shrinks.
--    if pen.variant == .Senior && glyph.advance_width.is_none() && assembly_is_quikscript(name) { advance -= pen.pixel }
-+    if pen.variant == .Senior && glyph.advance_width.is_none() && assembly_is_quikscript(name) && name != "qsAh" { advance -= pen.pixel }
+-    if !mono && glyph.advance_width.is_none() && assembly_is_quikscript(name) { advance -= pen.pixel }
++    if !mono && glyph.advance_width.is_none() && assembly_is_quikscript(name) && name != "qsAh" { advance -= pen.pixel }
      let lsb: i64 = 0
      if advance != 0 || mono {
          if !pixels.is_empty() { lsb = pixels[0].x }
