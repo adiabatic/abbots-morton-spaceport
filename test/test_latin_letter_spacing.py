@@ -1,6 +1,6 @@
 """How far apart Latin letters stand in Senior and Junior, and Shavian ones: where their ink comes nearest, a pixel in Regular and two in Bold, before its strokes widen.
 
-Ink is near on level rows of pixels and on rows next to each other, so letters a pixel apart touch at no side and no corner. No letter goes more than a column into the box around another, so some stand farther apart than that. The marks that end a sentence or a part of one stand beside a letter in the same way, but never in its box, and so do those of them that stand outside numbers beside a digit. A digit stands beside a Latin letter as another letter does. Digits stand a pixel apart in Regular and two in Bold, by the boxes around them, and a period, a comma and a colon stand as far from every digit. A letter with one combining mark typed after it is one glyph, whose ink is the letter's and the mark's. One with more, or with one on a letter that has an accent of its own, is spaced by the boxes around the plain letters.
+Ink is near on level rows of pixels and on rows next to each other, so letters a pixel apart touch at no side and no corner. No letter goes more than a column into the box around another, so some stand farther apart than that. The marks that end a sentence or a part of one stand beside a letter in the same way, but never in its box, and so do those of them that stand outside numbers beside a digit. So do the symbols that stand between two things, as a hyphen or a plus sign does, and the degree and currency signs, beside a Latin letter. A digit stands beside a Latin letter as another letter does. Digits stand a pixel apart in Regular and two in Bold, by the boxes around them, and a period, a comma, a colon and the symbols set against a number stand as far from every digit. A letter with one combining mark typed after it is one glyph, whose ink is the letter's and the mark's. One with more, or with one on a letter that has an accent of its own, is spaced by the boxes around the plain letters.
 
 The letters are the ones the fonts map that are neither Quikscript nor Shavian, µ, π, Ω, ℓ, ª and º among them, so a letter that is added to a font and to no kern rule of glyph_data/opentype-features.yaml fails here. Kerning is all that differs between the weights, whose advances are the same.
 """
@@ -27,11 +27,25 @@ UNDERHUNG = "\u0104\u0105\u0118\u0119\u012f\u013c"
 TALL = "BDEFGHIJKLMNPRSTUVWXYZbhijklt\u00d0\u00de\u00df\u00fe\u0141\u0142\u00aa\u00ba"
 # The letters that Bold's f leans over.
 SHORT = "acegimnopqrsuvwxyz\u00b5\u00e6\u00f8"
-# The marks that are kerned beside a letter by their ink.
+# The marks that end a sentence or a part of one, which are kerned beside a letter by their ink.
 SENTENCE_MARKS = "!,.:;?\u2026"
 # The ones of them that stand inside a number too.
 NUMBER_MARKS = ",.:"
 DIGITS = "0123456789"
+# The figure space and the figure dash, which hold a digit's place, and the punctuation space, which holds a period's.
+FIGURES = DIGITS + "\u2007\u2012"
+PUNCTUATION_SPACE = "\u2008"
+# The symbols that are set against a number.
+NUMBER_SYMBOLS = (
+    "$\u00a2\u00a3\u00a5\u20ac\u20b9\u00a4%\u00b0#\u2116\u00a7\u2032\u2033\u2034"
+    "+\u2212\u00b1\u00d7\u00f7*\u221a=\u2260\u2248<>\u2264\u2265~-\u2010\u2011\u2013\u2014\u2015/\u2215\u2044\\\u00b7\u2219"
+    "\u00bd\u00bc\u00be\u2153\u2154\u215b\u215c\u215d\u215e"
+)
+# The symbols that stand between two things, and the degree and currency signs, which are kerned beside a Latin letter by their ink.
+CONNECTING_SYMBOLS = (
+    "-\u2010\u2011\u2012\u2013\u2014\u2015/\u2215\u2044\\\u00b7\u2219+\u2212\u00b1\u00d7\u00f7*\u221a=\u2260\u2248<>\u2264\u2265~"
+    "\u00b0$\u00a2\u00a3\u00a5\u20ac\u20b9\u00a4"
+)
 SHAVIAN = [chr(code) for code in range(0x10450, 0x10480)]
 
 
@@ -252,10 +266,10 @@ def test_any_two_letters_stand_where_their_ink_and_their_boxes_let_them(family, 
 
 
 @pytest.mark.parametrize("weight, apart", [("Regular", 1), ("Bold", 2)])
-def test_a_sentence_mark_stands_where_its_ink_and_its_box_let_it(family, weight, apart):
-    """Before and after each Latin letter, with one combining mark or without, each Shavian one, and each digit but for `NUMBER_MARKS`, and never over or under it."""
+def test_a_mark_stands_where_its_ink_and_its_box_let_it(family, weight, apart):
+    """A sentence mark does before and after each Latin letter, with one combining mark or without, each Shavian one, and each digit but for `NUMBER_MARKS`, and is never over or under it. So does each of `CONNECTING_SYMBOLS` beside a Latin letter."""
     font, regular = family[weight], family["Regular"]
-    marks = {mark: regular.inked(regular.cmap[ord(mark)]) for mark in SENTENCE_MARKS}
+    marks = {mark: regular.inked(regular.cmap[ord(mark)]) for mark in SENTENCE_MARKS + CONNECTING_SYMBOLS}
     others = {one: regular.inked(regular.cmap[ord(one)]) for one in [*SHAVIAN, *DIGITS]}
     advances = {mark: font.shape(mark, kern=False)[0][1] / PIXEL for mark in marks}
     astray = {}
@@ -263,7 +277,9 @@ def test_a_sentence_mark_stands_where_its_ink_and_its_box_let_it(family, weight,
         advance = font.shape(letter, kern=False)[0][1] / PIXEL
         kerns = font.beside(letter, list(marks))
         for mark, drawn in marks.items():
-            if letter in DIGITS and mark in NUMBER_MARKS:
+            if (letter in others and mark in CONNECTING_SYMBOLS) or (
+                letter in DIGITS and mark in NUMBER_MARKS
+            ):
                 continue
             for pair, start, wanted in (
                 (letter + mark, advance, placed(ink, drawn, apart, 0)),
@@ -275,18 +291,28 @@ def test_a_sentence_mark_stands_where_its_ink_and_its_box_let_it(family, weight,
 
 
 def test_numbers_line_up_in_a_column(family):
-    """Each digit is as wide as the others, and is kerned alike beside each digit and each of `NUMBER_MARKS`: by a pixel in Regular and not in Bold. A figure space and a figure dash hold a digit's place there, and a punctuation space a period's."""
-    figures = [*DIGITS, "\u2007", "\u2012"]
+    """Each digit is as wide as the others, and is kerned alike beside each digit, each of `NUMBER_MARKS` and each of `NUMBER_SYMBOLS`: by a pixel in Regular and not in Bold. The characters that hold a digit's or a period's place are kerned as those are."""
+    beside = [*FIGURES, *NUMBER_MARKS, PUNCTUATION_SPACE, *NUMBER_SYMBOLS]
     for weight, kern in (("Regular", -1), ("Bold", 0)):
         font = family[weight]
-        assert len({font.shape(figure, kern=False)[0][1] for figure in figures}) == 1
-        for figure in figures:
-            assert set(font.beside(figure, [*figures, *NUMBER_MARKS, "\u2008"]).values()) == {kern}, figure
+        assert len({font.shape(figure, kern=False)[0][1] for figure in FIGURES}) == 1
+        for figure in FIGURES:
+            assert set(font.beside(figure, beside).values()) == {kern}, figure
         columns = ("12.50", "\u20078.47", "\u2007\u2012.\u2012\u2012", "11\u2008\u2007\u2007")
         assert len({sum(glyph[1] for glyph in font.shape(text)) for text in columns}) == 1
 
 
-def test_a_sentence_mark_closes_up_where_there_is_room(family):
+def test_a_digit_keeps_its_distance_from_all_else(family):
+    """From a space, a bracket, a quotation mark, an arrow, and a Quikscript or a Shavian letter, in both orders and both weights."""
+    kerned = {*FIGURES, *SENTENCE_MARKS, PUNCTUATION_SPACE, *NUMBER_SYMBOLS}
+    others = [one for one in family["Regular"].others if one not in kerned]
+    assert set(' ("\u2192\ue650\U00010450') <= set(others)
+    for font in family.values():
+        for digit in DIGITS:
+            assert set(font.beside(digit, others).values()) == {0}, digit
+
+
+def test_a_mark_closes_up_where_there_is_room(family):
     """A pair of boxes a pixel apart is kerned by -1 in Regular and by 0 in Bold."""
     pairs = {
         "g?": -2,
@@ -299,6 +325,14 @@ def test_a_sentence_mark_closes_up_where_there_is_room(family):
         ".T": -2,
         "o,": -2,
         "n,": -1,
+        "l-": -1,
+        "-k": -1,
+        "T-": -2,
+        "d/": -1,
+        "\u00b0C": -2,
+        "S$": -1,
+        "l\u00b7": -1,
+        "\u00b7l": -1,
         "1?": -2,
         "7.": -1,
         "\U0001045a.": -2,
@@ -358,10 +392,10 @@ def test_the_weights_differ_in_kerning_alone(family):
 
 
 def test_a_letter_keeps_its_distance_from_all_that_is_no_letter(family):
-    """From a space, a symbol, a Quikscript letter, a Shavian one and a mark that is none of `SENTENCE_MARKS`, in both orders and both weights."""
+    """From a space, a Quikscript letter, a Shavian one, and a mark or a symbol that is neither a digit nor one of `SENTENCE_MARKS` and `CONNECTING_SYMBOLS`, in both orders and both weights."""
     regular, bold = family["Regular"], family["Bold"]
     assert regular.others == bold.others and set(SENTENCE_MARKS) < set(regular.others)
-    others = [one for one in regular.others if one not in SENTENCE_MARKS + DIGITS]
+    others = [one for one in regular.others if one not in SENTENCE_MARKS + CONNECTING_SYMBOLS + DIGITS]
     assert len(others) > 150
     astray = []
     for letter in [*regular.letters, *regular.typed]:

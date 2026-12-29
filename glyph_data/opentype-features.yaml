@@ -2,7 +2,7 @@
 #
 # A rule applies in Regular and Bold, or in the one that its `weights` names. The values of the rules that take a pair add up.
 #
-# A rule with `apart` in place of `value` sets how many blank pixels there are between the two letters where their ink comes nearest, in each weight it names, whatever the values add up to. Ink is near on level rows and on rows next to each other, so that letters a pixel apart don't touch at a corner either. An accented letter is measured with its accent, and so is a letter with one combining mark typed after it, which is one glyph (`letters_with_marks` in composites.yaml), named as the letter and the mark, `x_uni0303`. Bold is measured before its strokes widen, by half a pixel. Where two such rules take a pair, the later one decides, so a pair that should stand farther apart goes in a rule of its own after them. `closer_by_at_most` keeps a letter out of its neighbor's space: it says how many pixels closer the rule may bring two letters than if the boxes around them were `apart`. At 1 no letter reaches into the box around another, and at 2 it reaches in by a column. Only single glyphs are measured, so where a combining mark that is part of no glyph is between the two letters, or after them, as with a second accent, the pair has the values alone. Between two letters the rules with a `value` therefore decide nothing else, and between a letter and what no rule with `apart` takes, such as a space or a hyphen, they decide everything.
+# A rule with `apart` in place of `value` sets how many blank pixels there are between the two letters where their ink comes nearest, in each weight it names, whatever the values add up to. Ink is near on level rows and on rows next to each other, so that letters a pixel apart don't touch at a corner either. An accented letter is measured with its accent, and so is a letter with one combining mark typed after it, which is one glyph (`letters_with_marks` in composites.yaml), named as the letter and the mark, `x_uni0303`. Bold is measured before its strokes widen, by half a pixel. Where two such rules take a pair, the later one decides, so a pair that should stand farther apart goes in a rule of its own after them. `closer_by_at_most` keeps a letter out of its neighbor's space: it says how many pixels closer the rule may bring two letters than if the boxes around them were `apart`. At 1 no letter reaches into the box around another, and at 2 it reaches in by a column. Only single glyphs are measured, so where a combining mark that is part of no glyph is between the two letters, or after them, as with a second accent, the pair has the values alone. Between two letters the rules with a `value` therefore decide nothing else, and between a letter and what no rule with `apart` takes, such as a space or a bracket, they decide everything.
 kerning:
   leave-space-for-j:
     right: [j]
@@ -92,7 +92,35 @@ kerning:
     right: *narrow_shavian_letters
     apart: {regular: 1, bold: 2}
     closer_by_at_most: 1
-  # The same marks beside Shavian letters.
+  # The hyphens, dashes, slashes, middle dots and signs that stand between two things, as in "well-known", "and/or", "l·l" and "x+1", and the degree and currency signs, as in "20°C" and "US$5", beside a Latin letter. They are kerned as the sentence marks are, before a letter as after one, and none goes over or under it.
+  connecting-symbols-a-pixel-after-letters:
+    weights: [regular]
+    left: *latin_letters
+    right: &connecting_symbols
+      [
+        hyphen, uni2010, uni2011, uni2012, endash, emdash, uni2015, slash, uni2215, fraction, backslash,
+        periodcentered, uni2219,
+        plus, minus, plusminus, multiply, divide, asterisk, radical,
+        equal, notequal, approxequal, less, greater, lessequal, greaterequal, asciitilde,
+        degree, dollar, cent, sterling, yen, Euro, uni20B9, currency,
+      ]
+    value: -1
+  connecting-symbols-a-pixel-before-letters:
+    weights: [regular]
+    left: *connecting_symbols
+    right: *latin_letters
+    value: -1
+  connecting-symbols-after-letters-by-their-ink:
+    left: *latin_letters
+    right: *connecting_symbols
+    apart: {regular: 1, bold: 2}
+    closer_by_at_most: 1
+  connecting-symbols-before-letters-by-their-ink:
+    left: *connecting_symbols
+    right: *latin_letters
+    apart: {regular: 1, bold: 2}
+    closer_by_at_most: 1
+  # The sentence marks beside Shavian letters.
   sentence-marks-a-pixel-after-shavian-letters:
     weights: [regular]
     left: *shavian_letters
@@ -127,6 +155,25 @@ kerning:
   marks-in-numbers-a-pixel-before-digits:
     weights: [regular]
     left: *marks_in_numbers
+    right: *figures
+    value: -1
+  # The symbols that are set against a number, as in "$47", "50%", "5-6" and "2½". They are kerned alike beside every digit too, so that a column of prices or percentages lines up.
+  number-symbols-a-pixel-after-digits:
+    weights: [regular]
+    left: *figures
+    right: &number_symbols
+      [
+        dollar, cent, sterling, yen, Euro, uni20B9, currency,
+        percent, degree, numbersign, numero, section, uni2032, uni2033, uni2034,
+        plus, minus, plusminus, multiply, divide, asterisk, radical,
+        equal, notequal, approxequal, less, greater, lessequal, greaterequal, asciitilde,
+        hyphen, uni2010, uni2011, endash, emdash, uni2015, slash, uni2215, fraction, backslash, periodcentered, uni2219,
+        onehalf, onequarter, threequarters, onethird, twothirds, oneeighth, threeeighths, fiveeighths, seveneighths,
+      ]
+    value: -1
+  number-symbols-a-pixel-before-digits:
+    weights: [regular]
+    left: *number_symbols
     right: *figures
     value: -1
   # The sentence marks that stand outside numbers are kerned by their ink beside a digit, as beside a letter.
