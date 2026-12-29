@@ -2,7 +2,7 @@
 
 A case is a folder of `engine/fixtures/program_runs.py`'s form, and `expect` in each run states what the run is for, as `engine/test_program_runs_commands.py` reads it. A case folder may hold `made.json` as well, the `made` of every run of the case that does not go on in the folder of the run before it, beside the run's own.
 
-`build_into(directory)` writes the session build: `snapshot/before/` and `snapshot/after/`, the small builds of `make_snapshot.write_build`, with `snapshot/spec.json`, the spec of the mini fixture they name (`engine.pipeline.fixtures.mini_spec`); `taken/before.json` and `taken/after.json`, the records of the snapshots the sweep binary takes of them, whose digests name the folders a take of either build writes; and `review-corpus/`, the review corpus build's inputs (`make_review_corpus.write_inputs`), whose `snapshot/` is a snapshot written apart from the sweep binary; and `pins/breaking.otf`, the snapshot's font with a `calt` that turns ·B, ·C and ·D after ·A into their copies, so a pin of one at a break gives another glyph whole than split (`make_review_corpus.write_font`), and `pins/digits.otf`, a font of two digits with no cursive lookup (`write_digits_font`). The fonts of the mini builds are those of the session build `sweep-mini` (`engine/fixtures/sweep_cases.py`), which a `made` names as `sweep-mini:<path>`.
+`build_into(directory)` writes the session build: `snapshot/before/` and `snapshot/after/`, the small builds of `make_snapshot.write_build`, with `snapshot/spec.json`, the spec of the mini fixture they name (`engine.pipeline.fixtures.mini_spec`); `taken/before.json` and `taken/after.json`, the records of the snapshots the sweep binary takes of them, whose digests name the folders a take of either build writes; `combinations/a/` and `combinations/b/`, two builds of ·She, ·Ah, ·Tea and ·It whose tables the kernel builds and whose fonts the emission over them compiles (`write_letters_build`), the second from the spec of the case `combinations/` (`COMBINATIONS_SPEC`) and the first from that spec without ·Tea's refusal to join at the x-height before ·It while ss04 is on (`without_the_refusal`), so the two differ only where ss03 and ss04 are both on; `combinations/unread/`, the first build with the rules of ·Tea with ss05 on and ss03 off left out of its table (`write_without_rules`), so its table does not read as one for every combination of the sets; `taken/combinations-<build>.json` for each of the three, the record of the snapshot the sweep binary takes of it; and `review-corpus/`, the review corpus build's inputs (`make_review_corpus.write_inputs`), whose `snapshot/` is a snapshot written apart from the sweep binary; and `pins/breaking.otf`, the snapshot's font with a `calt` that turns ·B, ·C and ·D after ·A into their copies, so a pin of one at a break gives another glyph whole than split (`make_review_corpus.write_font`), and `pins/digits.otf`, a font of two digits with no cursive lookup (`write_digits_font`). The fonts of the mini builds are those of the session build `sweep-mini` (`engine/fixtures/sweep_cases.py`), which a `made` names as `sweep-mini:<path>`.
 
 `runs(root)` gives every run of the case folders over the session builds under `root`, with these written in its arguments, its input, its files, the names of its files and its `expect`, where `<made>` is a `made` string:
 
@@ -16,6 +16,7 @@ A `made` that ends in `/` names every file under that folder of a session build,
 
 from __future__ import annotations
 
+import copy
 import dataclasses
 import hashlib
 import json
@@ -31,6 +32,13 @@ NAME = "sweep-commands"
 CASES = runs_module.ENGINE / "sweep-blood" / "fixtures" / "runs"
 # What `runs` writes in place of a placeholder, by its kind.
 PLACEHOLDER = re.compile(r"@(SHA256|DIGEST|ID):([^@]+)@")
+# The spec of the second build of `combinations/`, which the case lays in each run's folder, and the provenance of the refusal the first build's spec is without.
+COMBINATIONS_SPEC = CASES / "combinations" / "base" / "spec.json"
+COMBINATIONS_REFUSAL = ("glyph_data/runes/qsTea.yaml", "policy.refuse[8]")
+# The stamp of the builds of `combinations/`.
+LETTERS_STAMP = "few-letters"
+# The inputs of the rules that the build `combinations/unread` is without: those of ·Tea with ss05 on and ss03 off.
+UNREAD_INPUTS = frozenset({"qsTea@ss05", "qsTea@ss05.noentry"})
 
 
 def build_into(directory: Path) -> None:
@@ -47,10 +55,84 @@ def build_into(directory: Path) -> None:
         (directory / "taken" / f"{name}.json").write_bytes(
             (taken.directory / snapshot.RECORD_NAME).read_bytes()
         )
+    write_combinations(directory)
     make_review_corpus.write_inputs(directory / "review-corpus")
     (directory / "pins").mkdir()
     make_review_corpus.write_font(directory / "pins" / "breaking.otf", taller=False, breaking=True)
     write_digits_font(directory / "pins" / "digits.otf")
+
+
+def without_the_refusal(document: dict) -> dict:
+    """The spec dump `document` without ·Tea's last refusal (`COMBINATIONS_REFUSAL`), which keeps ·Tea from joining at the x-height before ·It while ss04 is on; only ·Tea with ss03 on enters at the x-height there."""
+    out = copy.deepcopy(document)
+    refusals = out["runes"]["qsTea"]["policy"]["refuse"]
+    assert refusals[-1]["provenance"] == list(COMBINATIONS_REFUSAL), refusals[-1]["provenance"]
+    refusals.pop()
+    return out
+
+
+def write_letters_build(directory: Path, document: dict) -> None:
+    """Write into `directory` the build of the spec dump `document` as a build leaves what a snapshot takes: the table the kernel builds, stamped `LETTERS_STAMP`, with its windows rows, `Senior-Regular.otf` compiled from the emission over it, and `kern.tsv`."""
+    from engine.pipeline import compile_exec, fixtures, kern, kernel_io, minting, table_build_exec
+
+    directory.mkdir(parents=True)
+    spec = kernel_io.spec_of(json.dumps(document))
+    table_build_exec.write_tables(spec, directory, LETTERS_STAMP, say=lambda line: None)
+    tables = table_build_exec.read_tables(directory)
+    emission = fixtures.emission(spec, directory, inputs=LETTERS_STAMP)
+    compile_exec.build_font(emission.glyphs, emission.code(), directory / "Senior-Regular.otf")
+    resolution = kern.resolve(
+        spec, tables, minting.mint_cell_glyphs(spec, tables[0]), emission.chain.ss10_copies
+    )
+    (directory / kern.KERN_TSV).write_text(kern.kern_tsv(resolution))
+
+
+def write_without_rules(source: Path, directory: Path, inputs: frozenset[str]) -> None:
+    """Copy the build at `source` into `directory` with the table's rules whose input is one of `inputs` left out of its settlement table and of its head line, with their certificates and combination masks, and the windows head stamped over the head file that holds that line, its rows kept."""
+    import gzip
+    import shutil
+
+    from engine.pipeline import row_delta, table
+
+    shutil.copytree(source, directory)
+    settlement = table.settlement_path(directory)
+    lines = settlement.read_text().splitlines(keepends=True)
+    settlement.write_text("".join(line for line in lines if line.split("\t", 1)[0] not in inputs))
+    head_file = table.windows_head_file(directory)
+    marker, _, payload = gzip.decompress(head_file.read_bytes()).decode().partition("\t")
+    head = json.loads(payload)
+    kept = [place for place, rule in enumerate(head["rules"]) if rule[0] not in inputs]
+    head["rules"] = [head["rules"][place] for place in kept]
+    head["certificates"] = [head["certificates"][place] for place in kept]
+    head["combinations"]["rules"] = [head["combinations"]["rules"][place] for place in kept]
+    with open(head_file, "wb") as raw, gzip.GzipFile(filename="", mode="wb", fileobj=raw, mtime=0) as handle:
+        handle.write(f"{marker}\t{json.dumps(head)}\n".encode())
+    path = table.windows_head_path(directory)
+    windows = json.loads(path.read_text())
+    windows["stamps"][table.HEAD_FILE_STAMP] = {
+        "name": head_file.name,
+        "size": head_file.stat().st_size,
+        "sha256": row_delta.file_sha256(head_file),
+    }
+    path.write_text(json.dumps(windows, indent=1) + "\n")
+
+
+def write_combinations(directory: Path) -> None:
+    """Write the builds under `combinations/` and the records of the snapshots the sweep binary takes of them under `taken/combinations-<build>.json`, as the module docstring says."""
+    from engine.pipeline import kernel_io
+    from engine.review import snapshot
+
+    out = directory / "combinations"
+    second = json.loads(COMBINATIONS_SPEC.read_text(encoding="utf-8"))
+    write_letters_build(out / "a", without_the_refusal(second))
+    write_letters_build(out / "b", second)
+    write_without_rules(out / "a", out / "unread", UNREAD_INPUTS)
+    spec = kernel_io.spec_of(json.dumps(second))
+    for name in ("a", "b", "unread"):
+        taken = snapshot.take(out / name, directory / "taken" / f"combinations-{name}-home", spec=spec)
+        (directory / "taken" / f"combinations-{name}.json").write_bytes(
+            (taken.directory / snapshot.RECORD_NAME).read_bytes()
+        )
 
 
 def write_digits_font(path: Path) -> None:

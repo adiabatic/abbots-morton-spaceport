@@ -1,0 +1,399 @@
+[
+ {
+  "name": "take a snapshot of the first build",
+  "arguments": [
+   "snapshot-take",
+   "-"
+  ],
+  "input": "{\"format\": \"ams-snapshot-take-request/2\", \"tables\": \"@AT@/a\", \"home\": \"@AT@/whole\", \"spec\": \"@AT@/spec.json\", \"source\": \"a\", \"python\": \"3.15.2\"}",
+  "expect": {
+   "status": 0,
+   "answer": {
+    "format": "ams-snapshot-take/2",
+    "directory": "@AT@/whole/@ID:sweep-commands:taken/combinations-a.json@",
+    "record/format": "ams-review-snapshot/8",
+    "record/digest": "@DIGEST:sweep-commands:taken/combinations-a.json@",
+    "record/tables_stamp": "few-letters",
+    "record/source": "a",
+    "record/files/Senior-Regular.otf/sha256": "@SHA256:sweep-commands:combinations/a/Senior-Regular.otf@"
+   },
+   "wrote": [
+    "whole/current",
+    "whole/@ID:sweep-commands:taken/combinations-a.json@/Senior-Regular.otf",
+    "whole/@ID:sweep-commands:taken/combinations-a.json@/certificates-every-set.ndjson.gz",
+    "whole/@ID:sweep-commands:taken/combinations-a.json@/joins-every-set.tsv.gz",
+    "whole/@ID:sweep-commands:taken/combinations-a.json@/kern.tsv.gz",
+    "whole/@ID:sweep-commands:taken/combinations-a.json@/settlement-every-set.tsv.gz",
+    "whole/@ID:sweep-commands:taken/combinations-a.json@/snapshot.json",
+    "whole/@ID:sweep-commands:taken/combinations-a.json@/windows/windows-every-set.head.json.gz",
+    "whole/@ID:sweep-commands:taken/combinations-a.json@/windows/windows-every-set.tsv.gz.0.base",
+    "whole/@ID:sweep-commands:taken/combinations-a.json@/windows/windows-every-set.tsv.gz.head"
+   ],
+   "texts": {
+    "whole/current": [
+     "@ID:sweep-commands:taken/combinations-a.json@"
+    ]
+   },
+   "same": {
+    "whole/@ID:sweep-commands:taken/combinations-a.json@/Senior-Regular.otf": "a/Senior-Regular.otf",
+    "whole/@ID:sweep-commands:taken/combinations-a.json@/windows/windows-every-set.tsv.gz.0.base": "a/windows-every-set.tsv.gz.0.base"
+   }
+  },
+  "masks": [
+   "taken_at",
+   "ran_at",
+   "seconds",
+   "diff_seconds",
+   "peak_diff_bytes",
+   "peak_scan_bytes",
+   "locked_s",
+   "exported_at_now",
+   "scan_ms",
+   "generated_at"
+  ]
+ },
+ {
+  "name": "load a snapshot of the older format",
+  "goes_on": true,
+  "arguments": [
+   "snapshot-load",
+   "@AT@/older/000000000006"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "@AT@/older/000000000006 is a 'ams-review-snapshot/6' snapshot, and this reader reads only ams-review-snapshot/8"
+  },
+  "masks": [
+   "taken_at",
+   "ran_at",
+   "seconds",
+   "diff_seconds",
+   "peak_diff_bytes",
+   "peak_scan_bytes",
+   "locked_s",
+   "exported_at_now",
+   "scan_ms",
+   "generated_at"
+  ]
+ },
+ {
+  "name": "sweep the second build against the first",
+  "goes_on": true,
+  "arguments": [
+   "accept-sweep",
+   "-",
+   "--threads=2"
+  ],
+  "input": "{\"format\": \"ams-accept-sweep-request/1\", \"home\": \"@AT@/whole\", \"tables\": \"@AT@/b\", \"record\": \"@AT@/var/review/whole.json\", \"run\": true, \"context\": 0, \"spec\": \"@AT@/spec.json\"}",
+  "expect": {
+   "status": 0,
+   "told": [
+    "found 1 change the corpus build's candidates do not show, under ss03+ss04+ss05"
+   ],
+   "answer": {
+    "format": "ams-accept-sweep/1",
+    "state": "answered",
+    "swept": true,
+    "record/format": "ams-review-accept-sweep/3",
+    "record/key/snapshot": "@DIGEST:sweep-commands:taken/combinations-a.json@",
+    "record/key/font": "@SHA256:sweep-commands:combinations/b/Senior-Regular.otf@",
+    "record/key/tables": "few-letters",
+    "record/key/ordinary_context": 0,
+    "record/key/method": "window-diff/3",
+    "record/cost/configs": 9,
+    "record/changes/0/config": "ss03+ss04+ss05",
+    "record/unwitnessed": [],
+    "record/configs/default": [],
+    "record/configs/ss03": [],
+    "record/configs/ss04": [],
+    "record/configs/ss05": [],
+    "record/configs/ss03+ss05": [],
+    "record/configs/ss07": [],
+    "record/configs/ss03+ss04": [],
+    "record/configs/ss04+ss05": []
+   },
+   "keys": {
+    "record/configs": [
+     "default",
+     "ss03",
+     "ss04",
+     "ss05",
+     "ss03+ss05",
+     "ss07",
+     "ss03+ss04",
+     "ss04+ss05",
+     "ss03+ss04+ss05"
+    ]
+   },
+   "lengths": {
+    "record/configs/ss03+ss04+ss05": 1,
+    "record/changes": 1
+   },
+   "wrote": [
+    "var/review/whole.json"
+   ],
+   "files": {
+    "var/review/whole.json": {
+     "key/snapshot": "@DIGEST:sweep-commands:taken/combinations-a.json@",
+     "key/font": "@SHA256:sweep-commands:combinations/b/Senior-Regular.otf@"
+    }
+   }
+  },
+  "masks": [
+   "taken_at",
+   "ran_at",
+   "seconds",
+   "diff_seconds",
+   "peak_diff_bytes",
+   "peak_scan_bytes",
+   "locked_s",
+   "exported_at_now",
+   "scan_ms",
+   "generated_at"
+  ]
+ },
+ {
+  "name": "its corpus, with the text the sweep found",
+  "goes_on": true,
+  "arguments": [
+   "review-corpus",
+   "-",
+   "--threads=2"
+  ],
+  "input": "{\"format\": \"ams-review-corpus-request/1\", \"out\": \"@AT@/engine/out/review\", \"snapshot\": \"@AT@/whole/@ID:sweep-commands:taken/combinations-a.json@\", \"new\": \"@AT@/b\", \"after_font\": \"@AT@/b/Senior-Regular.otf\", \"spec\": \"@AT@/spec.json\", \"repo_root\": \"@AT@\", \"static_dir\": \"@AT@/static\", \"sweep_record\": \"@AT@/var/review/whole.json\", \"accept_method\": \"window-diff/3\", \"context\": 0, \"batch_size\": 100, \"alphabet\": [32, 183, 8204, 58962, 58992, 58998, 58972], \"repo_head\": \"unknown\", \"commit\": null, \"inputs_fingerprint\": {\"font_inputs\": \"f\", \"review_code\": \"r\", \"static\": \"x\"}, \"resolved\": {\"snapshot\": \"@AT@/whole/@ID:sweep-commands:taken/combinations-a.json@\", \"new\": \"@AT@/b\", \"before_font\": \"@AT@/whole/@ID:sweep-commands:taken/combinations-a.json@/Senior-Regular.otf\", \"after_font\": \"@AT@/b/Senior-Regular.otf\"}}",
+  "expect": {
+   "status": 0,
+   "answer": {
+    "format": "ams-review-corpus-answer/1",
+    "state": "built",
+    "snapshot": "@DIGEST:sweep-commands:taken/combinations-a.json@",
+    "sweep_texts": 1,
+    "pruned": []
+   },
+   "wrote": [
+    "engine/out/review/index.html",
+    "engine/out/review/manifest.json",
+    "engine/out/review/units/settlement.json",
+    "engine/out/review/fonts/before.otf",
+    "engine/out/review/fonts/after.otf"
+   ],
+   "same": {
+    "engine/out/review/index.html": "static/index.html",
+    "engine/out/review/fonts/before.otf": "a/Senior-Regular.otf",
+    "engine/out/review/fonts/after.otf": "b/Senior-Regular.otf"
+   },
+   "files": {
+    "engine/out/review/manifest.json": {
+     "mode": "table-diff",
+     "baseline/digest": "@DIGEST:sweep-commands:taken/combinations-a.json@",
+     "configs": [
+      "default",
+      "ss03",
+      "ss04",
+      "ss05",
+      "ss03+ss05",
+      "ss07"
+     ],
+     "combinations": [
+      "ss03+ss04",
+      "ss03+ss04+ss05"
+     ],
+     "fonts/before/sha256": "@SHA256:sweep-commands:combinations/a/Senior-Regular.otf@",
+     "fonts/after/sha256": "@SHA256:sweep-commands:combinations/b/Senior-Regular.otf@"
+    }
+   }
+  },
+  "masks": [
+   "taken_at",
+   "ran_at",
+   "seconds",
+   "diff_seconds",
+   "peak_diff_bytes",
+   "peak_scan_bytes",
+   "locked_s",
+   "exported_at_now",
+   "scan_ms",
+   "generated_at"
+  ]
+ },
+ {
+  "name": "its corpus without it",
+  "goes_on": true,
+  "arguments": [
+   "review-corpus",
+   "-"
+  ],
+  "input": "{\"format\": \"ams-review-corpus-request/1\", \"out\": \"@AT@/alone\", \"snapshot\": \"@AT@/whole/@ID:sweep-commands:taken/combinations-a.json@\", \"new\": \"@AT@/b\", \"after_font\": \"@AT@/b/Senior-Regular.otf\", \"spec\": \"@AT@/spec.json\", \"repo_root\": \"@AT@\", \"static_dir\": \"@AT@/static\", \"sweep_record\": null, \"accept_method\": \"window-diff/3\", \"context\": 0, \"batch_size\": 100, \"alphabet\": [32, 183, 8204, 58962, 58992, 58998, 58972], \"repo_head\": \"unknown\", \"commit\": null, \"inputs_fingerprint\": {\"font_inputs\": \"f\", \"review_code\": \"r\", \"static\": \"x\"}, \"resolved\": {\"snapshot\": \"@AT@/whole/@ID:sweep-commands:taken/combinations-a.json@\", \"new\": \"@AT@/b\", \"before_font\": \"@AT@/whole/@ID:sweep-commands:taken/combinations-a.json@/Senior-Regular.otf\", \"after_font\": \"@AT@/b/Senior-Regular.otf\"}}",
+  "expect": {
+   "status": 0,
+   "answer": {
+    "format": "ams-review-corpus-answer/1",
+    "state": "built",
+    "snapshot": "@DIGEST:sweep-commands:taken/combinations-a.json@",
+    "sweep_texts": 0,
+    "pruned": []
+   },
+   "wrote": [
+    "alone/index.html",
+    "alone/manifest.json",
+    "alone/units/settlement.json",
+    "alone/fonts/before.otf",
+    "alone/fonts/after.otf"
+   ],
+   "same": {
+    "alone/index.html": "static/index.html",
+    "alone/fonts/before.otf": "a/Senior-Regular.otf",
+    "alone/fonts/after.otf": "b/Senior-Regular.otf"
+   },
+   "files": {
+    "alone/manifest.json": {
+     "mode": "table-diff",
+     "baseline/digest": "@DIGEST:sweep-commands:taken/combinations-a.json@",
+     "configs": [
+      "default",
+      "ss03",
+      "ss04",
+      "ss05",
+      "ss03+ss05",
+      "ss07"
+     ],
+     "combinations": [
+      "ss03+ss04",
+      "ss03+ss04+ss05"
+     ],
+     "fonts/before/sha256": "@SHA256:sweep-commands:combinations/a/Senior-Regular.otf@",
+     "fonts/after/sha256": "@SHA256:sweep-commands:combinations/b/Senior-Regular.otf@"
+    }
+   }
+  },
+  "masks": [
+   "taken_at",
+   "ran_at",
+   "seconds",
+   "diff_seconds",
+   "peak_diff_bytes",
+   "peak_scan_bytes",
+   "locked_s",
+   "exported_at_now",
+   "scan_ms",
+   "generated_at"
+  ]
+ },
+ {
+  "name": "the corpus against a snapshot of the older format",
+  "goes_on": true,
+  "arguments": [
+   "review-corpus",
+   "-",
+   "--threads=2"
+  ],
+  "input": "{\"format\": \"ams-review-corpus-request/1\", \"out\": \"@AT@/engine/out/older\", \"snapshot\": \"@AT@/older/000000000006\", \"new\": \"@AT@/b\", \"after_font\": \"@AT@/b/Senior-Regular.otf\", \"spec\": \"@AT@/spec.json\", \"repo_root\": \"@AT@\", \"static_dir\": \"@AT@/static\", \"sweep_record\": \"@AT@/var/review/whole.json\", \"accept_method\": \"window-diff/3\", \"context\": 0, \"batch_size\": 100, \"alphabet\": [32, 183, 8204, 58962, 58992, 58998, 58972], \"repo_head\": \"unknown\", \"commit\": null, \"inputs_fingerprint\": {\"font_inputs\": \"f\", \"review_code\": \"r\", \"static\": \"x\"}, \"resolved\": {\"snapshot\": \"@AT@/older/000000000006\", \"new\": \"@AT@/b\", \"before_font\": \"@AT@/older/000000000006/Senior-Regular.otf\", \"after_font\": \"@AT@/b/Senior-Regular.otf\"}}",
+  "expect": {
+   "status": 1,
+   "refused": "@AT@/older/000000000006 is a 'ams-review-snapshot/6' snapshot, and this reader reads only ams-review-snapshot/8"
+  },
+  "masks": [
+   "taken_at",
+   "ran_at",
+   "seconds",
+   "diff_seconds",
+   "peak_diff_bytes",
+   "peak_scan_bytes",
+   "locked_s",
+   "exported_at_now",
+   "scan_ms",
+   "generated_at"
+  ]
+ },
+ {
+  "name": "take a snapshot whose table for every combination has no rule for one choice of the sets of ·Tea",
+  "goes_on": true,
+  "arguments": [
+   "snapshot-take",
+   "-"
+  ],
+  "input": "{\"format\": \"ams-snapshot-take-request/2\", \"tables\": \"@AT@/unread\", \"home\": \"@AT@/unread-home\", \"spec\": \"@AT@/spec.json\", \"source\": \"unread\", \"python\": \"3.15.2\"}",
+  "expect": {
+   "status": 0,
+   "answer": {
+    "directory": "@AT@/unread-home/@ID:sweep-commands:taken/combinations-unread.json@",
+    "record/digest": "@DIGEST:sweep-commands:taken/combinations-unread.json@",
+    "record/source": "unread"
+   },
+   "wrote": [
+    "unread-home/current",
+    "unread-home/@ID:sweep-commands:taken/combinations-unread.json@/Senior-Regular.otf",
+    "unread-home/@ID:sweep-commands:taken/combinations-unread.json@/certificates-every-set.ndjson.gz",
+    "unread-home/@ID:sweep-commands:taken/combinations-unread.json@/joins-every-set.tsv.gz",
+    "unread-home/@ID:sweep-commands:taken/combinations-unread.json@/kern.tsv.gz",
+    "unread-home/@ID:sweep-commands:taken/combinations-unread.json@/settlement-every-set.tsv.gz",
+    "unread-home/@ID:sweep-commands:taken/combinations-unread.json@/snapshot.json",
+    "unread-home/@ID:sweep-commands:taken/combinations-unread.json@/windows/windows-every-set.head.json.gz",
+    "unread-home/@ID:sweep-commands:taken/combinations-unread.json@/windows/windows-every-set.tsv.gz.0.base",
+    "unread-home/@ID:sweep-commands:taken/combinations-unread.json@/windows/windows-every-set.tsv.gz.head"
+   ]
+  },
+  "masks": [
+   "taken_at",
+   "ran_at",
+   "seconds",
+   "diff_seconds",
+   "peak_diff_bytes",
+   "peak_scan_bytes",
+   "locked_s",
+   "exported_at_now",
+   "scan_ms",
+   "generated_at"
+  ]
+ },
+ {
+  "name": "sweep the second build against it",
+  "goes_on": true,
+  "arguments": [
+   "accept-sweep",
+   "-"
+  ],
+  "input": "{\"format\": \"ams-accept-sweep-request/1\", \"home\": \"@AT@/unread-home\", \"tables\": \"@AT@/b\", \"record\": \"@AT@/var/review/unread.json\", \"run\": true, \"context\": 0, \"spec\": \"@AT@/spec.json\"}",
+  "expect": {
+   "status": 1,
+   "refused": "@AT@/unread-home/@ID:sweep-commands:taken/combinations-unread.json@/settlement-every-set.tsv.gz: its rules name qsTea under 2 choices of sets, which are not all the ways to turn ss03, ss05 on; take the snapshot again"
+  },
+  "masks": [
+   "taken_at",
+   "ran_at",
+   "seconds",
+   "diff_seconds",
+   "peak_diff_bytes",
+   "peak_scan_bytes",
+   "locked_s",
+   "exported_at_now",
+   "scan_ms",
+   "generated_at"
+  ]
+ },
+ {
+  "name": "the corpus against it",
+  "goes_on": true,
+  "arguments": [
+   "review-corpus",
+   "-"
+  ],
+  "input": "{\"format\": \"ams-review-corpus-request/1\", \"out\": \"@AT@/engine/out/unread\", \"snapshot\": \"@AT@/unread-home/@ID:sweep-commands:taken/combinations-unread.json@\", \"new\": \"@AT@/b\", \"after_font\": \"@AT@/b/Senior-Regular.otf\", \"spec\": \"@AT@/spec.json\", \"repo_root\": \"@AT@\", \"static_dir\": \"@AT@/static\", \"sweep_record\": \"@AT@/var/review/whole.json\", \"accept_method\": \"window-diff/3\", \"context\": 0, \"batch_size\": 100, \"alphabet\": [32, 183, 8204, 58962, 58992, 58998, 58972], \"repo_head\": \"unknown\", \"commit\": null, \"inputs_fingerprint\": {\"font_inputs\": \"f\", \"review_code\": \"r\", \"static\": \"x\"}, \"resolved\": {\"snapshot\": \"@AT@/unread-home/@ID:sweep-commands:taken/combinations-unread.json@\", \"new\": \"@AT@/b\", \"before_font\": \"@AT@/unread-home/@ID:sweep-commands:taken/combinations-unread.json@/Senior-Regular.otf\", \"after_font\": \"@AT@/b/Senior-Regular.otf\"}}",
+  "expect": {
+   "status": 1,
+   "refused": "@AT@/unread-home/@ID:sweep-commands:taken/combinations-unread.json@: its table for every combination of the stylistic sets does not read as one (its rules name qsTea under 2 choices of sets, which are not all the ways to turn ss03, ss05 on); take the snapshot again"
+  },
+  "masks": [
+   "taken_at",
+   "ran_at",
+   "seconds",
+   "diff_seconds",
+   "peak_diff_bytes",
+   "peak_scan_bytes",
+   "locked_s",
+   "exported_at_now",
+   "scan_ms",
+   "generated_at"
+  ]
+ }
+]

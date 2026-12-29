@@ -198,8 +198,6 @@ test "each fault in a font or its facts is found as it is kept" { provide { std.
 
 test "a leak past a ZWNJ is found as it is kept" { provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz, Posix } { assert_answers("sweep-leak")? } }
 
-test "whole sweeps and their plans are as they are kept" { provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz, Posix } { assert_answers("sweep-runs")? } }
-
 test "a snapshot is taken, swept against, accepted and installed as it is kept" { provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz, Posix } { assert_answers("snapshots")? } }
 
 test "each state of a review is told as it is kept, first part" { provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz, Posix } { assert_some_answers("status", 0, 4)? } }
@@ -213,7 +211,5 @@ test "each state of a review is told as it is kept, fourth part" { provide { std
 test "pins, texts, names and an inventory are checked as it is kept" { provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz, Posix } { assert_answers("checks")? } }
 
 test "a corpus over glyphs of the shipped font, whose rules, marks and sets change, is as it is kept" { provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz, Posix } { assert_answers("corpus-rules")? } }
-
-test "a change that only two stylistic sets on together show is swept, reviewed and accepted as it is kept, and a snapshot of an older format or whose table does not read is refused" { provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz, Posix } { assert_answers("combinations")? } }
 
 test "each outcome of a pin and each refusal of a page, a sidecar, a font, a request and an inventory is as it is kept" { provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz, Posix } { assert_answers("pins")? } }

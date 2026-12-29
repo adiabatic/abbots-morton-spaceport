@@ -425,6 +425,10 @@ HEAD_NAME_READERS = {
         "engine/tools/sweep_facts_exec.py",
         "table_field",
     ): "the head file it names to the build binary's sweep facts, which reads it as the glyph chain does, checked against its head's stamps as `_head_file_bytes` checks it",
+    (
+        "engine/fixtures/sweep_commands.py",
+        "write_without_rules",
+    ): "the head file of a copied build that it writes again without some rules, to make a table that does not read as one for every combination of the sets",
 }
 
 

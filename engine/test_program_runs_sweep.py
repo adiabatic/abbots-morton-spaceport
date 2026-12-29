@@ -1,6 +1,6 @@
 """Whole runs of the sweep driver, `ams-sweep sweep-run` with real `sweep-font` units, over the session build `sweep-mini` (`engine/fixtures/sweep_cases.py`), and what HarfBuzz shapes with that build's fonts.
 
-The build is made once a run (`build_once`), and `sweep_mini_fonts` is the folder of its fonts, which `engine/test_shaper.py` reads too. Each run of `sweep_cases.runs` is held to what its perturbation is for (`EXPECTED`): the build as built passes in every mode, and each fault in the facts or the font shows the kinds of divergence it makes, in the configurations that can show it, with an exemplar that shows it. The texts each configuration shaped are counted apart from the driver (`sweep_run_exec.expected_texts`), and the targeted mode's rules apart from it too (`deep_sweep.targeted_rule` over the table's head). Since the build binary and the sweep binary share the kernel and the sweep package, a clean sweep of the build is self-consistency; the tests that shape hand-written texts through uharfbuzz (`Shaper`) hold the fonts to hand-written glyph names and advances.
+The build is made once a run (`build_once`), and `sweep_mini_fonts` is the folder of its fonts, which `engine/test_shaper.py` reads too. Each run of `sweep_cases.runs` is held to what its perturbation is for (`EXPECTED`): the build as built passes in every mode, and each fault in the facts or the font shows the kinds of divergence it makes, in the configurations that can show it, with an exemplar that shows it. The texts each configuration shaped are counted apart from the driver (`sweep_run_exec.expected_texts`), and the targeted mode's rules apart from it too (`deep_sweep.targeted_rule` over the table's head). Since the build binary and the sweep binary share the kernel and the sweep package, a clean sweep of the build is self-consistency; the tests that shape hand-written texts through uharfbuzz (`Shaper`) hold the fonts to hand-written glyph names and advances. What the driver does with its units' answers is held apart from it: a unit program that records each unit (`RECORDER`) shows that the driver runs the units of its plan and answers the merge of what they answered as `_merged` merges it, and that a unit that ends early fails the run.
 """
 
 from __future__ import annotations
@@ -288,3 +288,151 @@ def test_the_heads_of_the_session_build_hold_the_rules_and_certificates_of_the_t
     (decision, _joins), _digest = table_build_exec.build_tables(spec)
     _stamp, read = table.read_windows_head(sweep_mini / "mini" / "heads")
     assert read.rules == decision.rules and read.certificates == decision.certificates
+
+
+# The runs whose units `test_the_driver_answers_the_merge_of_what_its_units_answer` records, one with faults of more than one kind in each mode.
+RECORDED = ("conform-zeroed", "conform-doubled", "deep-shifted", "targeted-shifted")
+# The most divergences a merged result or the summary keeps whole (`EXEMPLAR_LIMIT` in engine/sweep-blood/sweep.blood).
+EXEMPLARS = 20
+# A unit program that runs the sweep binary with the arguments it is given and keeps, in a folder of its own under the folder it names, those arguments, what the unit read on its standard input and what it answered, and then answers that. With a configuration named in its second argument, a unit of that configuration says a line and ends with status 3 before it runs anything.
+RECORDER = """#!/bin/sh
+kept=$(mktemp -d "{folder}/unit.XXXXXX") || exit 9
+printf '%s\\n' "$@" > "$kept/arguments"
+case " $* " in *" --config={dies} "*) echo "ends early" >&2; exit 3 ;; esac
+case " $* " in
+*" --texts=- "*) cat > "$kept/texts"; "{binary}" "$@" < "$kept/texts" > "$kept/answer" ;;
+*) : > "$kept/texts"; "{binary}" "$@" < /dev/null > "$kept/answer" ;;
+esac
+status=$?
+cat "$kept/answer"
+exit $status
+"""
+
+
+def _recorder(folder: Path, dies: str = "") -> Path:
+    from engine.tools import sweep_binary
+
+    folder.mkdir()
+    program = folder / "unit"
+    program.write_text(RECORDER.format(folder=folder, binary=sweep_binary.BINARY, dies=dies or "-"))
+    program.chmod(0o755)
+    return program
+
+
+def _merged(config: str, answers: list[dict]) -> dict:
+    """What a configuration's units answer, merged by hand as `sweep-run` says it merges them: every count summed, each kind's first divergence the earliest of its units' in the sweep's order (length, rank, then place among the text's divergences), the kinds in the order of their first divergences, the exemplars of every unit in the sweep's order (length, then rank), a unit's own order kept between equals, and the first `EXEMPLARS` of them kept, and the modes of all of them, sorted."""
+    first: dict[str, list[int]] = {}
+    counts: dict[str, int] = {}
+    exemplars: list[dict] = []
+    modes: set[str] = set()
+    for answer in answers:
+        assert answer["config"] == config
+        for kind, count in answer["divergences_by_kind"].items():
+            counts[kind] = counts.get(kind, 0) + count
+        for kind, seen in answer["first_seen"].items():
+            first[kind] = min(first[kind], seen) if kind in first else seen
+        exemplars += answer["exemplars"]
+        modes.update(answer["modes"])
+    order = sorted(first, key=lambda kind: first[kind])
+    assert sorted(order) == sorted(counts)
+    return {
+        "config": config,
+        "sequences": sum(answer["sequences"] for answer in answers),
+        "shaping_runs": sum(answer["shaping_runs"] for answer in answers),
+        "divergences_by_kind": {kind: counts[kind] for kind in order},
+        "first_seen": {kind: first[kind] for kind in order},
+        "exemplars": sorted(exemplars, key=lambda exemplar: (exemplar["length"], exemplar["rank"]))[
+            :EXEMPLARS
+        ],
+        "notes": [],
+        "modes": sorted(modes),
+    }
+
+
+def _line(config: str, exemplar: dict) -> str:
+    """A divergence as the summary tells it: its configuration, its text's code points in hexadecimal, at least four digits each, its position, kind, expectation and what was got."""
+    points = ":".join(f"{ord(point):04X}" for point in exemplar["text"])
+    return f"{config} {points} position {exemplar['position']} [{exemplar['kind']}] expected {exemplar['expected']} got {exemplar['got']}"
+
+
+@pytest.mark.usefixtures("one_driver")
+@pytest.mark.parametrize("name", RECORDED)
+def test_the_driver_answers_the_merge_of_what_its_units_answer(sweep_mini, tmp_path, name):
+    """A run whose unit program records each unit's arguments, standard input and answer (`RECORDER`) runs the units its plan lists and no other: one for each planned unit, with the planned arguments and the lifeline's beside them, and in the targeted mode the texts whose SHA-256 the plan gives, each unit answering as many texts as the plan gives it. Its answer is those answers merged by hand (`_merged`), configuration by configuration in the order the answer counts their texts, whichever order the units ended in; its summary counts the texts of one configuration (in the targeted mode those of all), the shaping runs and divergences of all, names the modes of every unit, sorted, as its notes, and tells the first `EXEMPLARS` divergences of the configurations in turn, none where none diverge. It counts the units and is as wide as the request's jobs, or as the units where there are fewer."""
+    import hashlib
+    from collections import Counter
+
+    from engine.tools import sweep_binary, sweep_run_exec
+
+    (run,) = [run for run in sweep_cases.runs(sweep_mini) if run.name == f"{sweep_cases.NAME}/{name}"]
+    at = tmp_path / "run"
+    program_runs.lay(run, at, sweep_cases.made_by(sweep_mini.parent))
+    request = json.loads((at / "request.json").read_text())
+    request["relink_lock"] = str(sweep_binary.LOCK_PATH)
+    request["unit_program"] = str(_recorder(tmp_path / "units"))
+    plan = sweep_run_exec.run(request, say=None, plan=True)
+    assert not list((tmp_path / "units").glob("unit.*"))
+    answer = sweep_run_exec.run(request, say=None)
+    recorded = []
+    for folder in sorted((tmp_path / "units").glob("unit.*")):
+        arguments = (folder / "arguments").read_text().splitlines()
+        lifelines = [argument for argument in arguments if argument.startswith("--lifeline=")]
+        assert len(lifelines) == 1, arguments
+        texts = (folder / "texts").read_bytes()
+        digest = hashlib.sha256(texts).hexdigest() if "--texts=-" in arguments else None
+        unit = [argument for argument in arguments if argument not in lifelines]
+        recorded.append((json.dumps(unit), digest, json.loads((folder / "answer").read_text())))
+    planned = [(json.dumps(unit["arguments"]), unit["digest"]) for unit in plan["units"]]
+    assert Counter((unit, digest) for unit, digest, _answer in recorded) == Counter(planned)
+    answered = {(unit, digest): unit_answer for unit, digest, unit_answer in recorded}
+    by_config: dict[str, list[dict]] = {}
+    for unit in plan["units"]:
+        unit_answer = answered[(json.dumps(unit["arguments"]), unit["digest"])]
+        assert unit_answer["sequences"] == unit["texts"], unit
+        by_config.setdefault(unit["config"], []).append(unit_answer)
+    configs = list(answer["sequences_by_config"])
+    assert set(by_config) <= set(configs)
+    results = [_merged(config, by_config.get(config, [])) for config in configs]
+    assert answer["results"] == results
+    for key in ("divergences_by_kind", "first_seen"):
+        assert [list(result[key]) for result in answer["results"]] == [
+            list(result[key]) for result in results
+        ], key
+    assert {result["config"]: result["sequences"] for result in results} == answer["sequences_by_config"]
+    lines = [_line(result["config"], exemplar) for result in results for exemplar in result["exemplars"]]
+    summary = {
+        "sequences": (
+            sum(result["sequences"] for result in results)
+            if name.startswith("targeted-")
+            else results[0]["sequences"]
+        ),
+        "shaping_runs": sum(result["shaping_runs"] for result in results),
+        "divergences": sum(sum(result["divergences_by_kind"].values()) for result in results),
+        "notes": sorted({mode for result in results for mode in result["modes"]}),
+    }
+    summary["pass"] = summary["divergences"] == 0
+    if lines:
+        summary["divergence_exemplars"] = lines[:EXEMPLARS]
+    assert answer["summary"] == summary
+    assert answer["units"] == len(plan["units"]) == len(recorded)
+    assert answer["width"] == plan["width"] == max(min(request["jobs"], len(plan["units"])), 1)
+    assert answer["summary"]["divergences"] > 0
+
+
+@pytest.mark.usefixtures("one_driver")
+def test_a_unit_that_ends_early_fails_the_run_with_its_configuration_and_its_words(sweep_mini, tmp_path):
+    """A unit of ss10 that says a line and ends with status 3 before it answers fails the run: the driver's error names the unit with its configuration, then the status and the line, and no summary is written."""
+    from engine.tools import sweep_binary, sweep_run_exec
+
+    (run,) = [run for run in sweep_cases.runs(sweep_mini) if run.name == f"{sweep_cases.NAME}/conform-built"]
+    at = tmp_path / "run"
+    program_runs.lay(run, at, sweep_cases.made_by(sweep_mini.parent))
+    request = json.loads((at / "request.json").read_text())
+    request["relink_lock"] = str(sweep_binary.LOCK_PATH)
+    request["unit_program"] = str(_recorder(tmp_path / "units", dies="ss10"))
+    with pytest.raises(sweep_binary.SweepRunError) as failed:
+        sweep_run_exec.run(request, say=None)
+    message = str(failed.value)
+    assert message.startswith("unit ") and "(ss10, " in message, message
+    assert message.endswith("exited 3 on sweep-font: ends early"), message
+    assert not Path(request["summary"]).exists()
