@@ -109,6 +109,7 @@
  },
  {
   "name": "sweep",
+  "told": false,
   "goes_on": true,
   "arguments": [
    "accept-sweep",
@@ -584,6 +585,7 @@
  },
  {
   "name": "sweep of a build against itself",
+  "told": false,
   "goes_on": true,
   "arguments": [
    "accept-sweep",

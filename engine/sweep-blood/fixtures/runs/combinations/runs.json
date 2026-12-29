@@ -78,6 +78,7 @@
  },
  {
   "name": "sweep the second build against the first",
+  "told": false,
   "goes_on": true,
   "arguments": [
    "accept-sweep",
