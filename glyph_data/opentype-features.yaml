@@ -2,7 +2,7 @@
 #
 # A rule applies in Regular and Bold, or in the one that its `weights` names. The values of the rules that take a pair add up.
 #
-# A rule with `apart` in place of `value` sets how many blank pixels there are between the two letters where their ink comes nearest, in each weight it names, whatever the values add up to. Ink is near on level rows and on rows next to each other, so that letters a pixel apart don't touch at a corner either. An accented letter is measured with its accent, and so is a letter with one combining mark typed after it, which is one glyph (`letters_with_marks` in composites.yaml), named as the letter and the mark, `x_uni0303`. Bold is measured before its strokes widen, by half a pixel. Where two such rules take a pair, the later one decides, so a pair that should stand farther apart goes in a rule of its own after them. `closer_by_at_most` keeps a letter out of its neighbor's space: it says how many pixels closer the rule may bring two letters than if the boxes around them were `apart`. At 1 no letter reaches into the box around another, and at 2 it reaches in by a column. Only single glyphs are measured, so where a combining mark that is part of no glyph is between the two letters, or after them, as with a second accent, the pair has the values alone. Between two letters the rules with a `value` therefore decide nothing else, and between a letter and what no rule with `apart` takes, such as a space or a digit, they decide everything.
+# A rule with `apart` in place of `value` sets how many blank pixels there are between the two letters where their ink comes nearest, in each weight it names, whatever the values add up to. Ink is near on level rows and on rows next to each other, so that letters a pixel apart don't touch at a corner either. An accented letter is measured with its accent, and so is a letter with one combining mark typed after it, which is one glyph (`letters_with_marks` in composites.yaml), named as the letter and the mark, `x_uni0303`. Bold is measured before its strokes widen, by half a pixel. Where two such rules take a pair, the later one decides, so a pair that should stand farther apart goes in a rule of its own after them. `closer_by_at_most` keeps a letter out of its neighbor's space: it says how many pixels closer the rule may bring two letters than if the boxes around them were `apart`. At 1 no letter reaches into the box around another, and at 2 it reaches in by a column. Only single glyphs are measured, so where a combining mark that is part of no glyph is between the two letters, or after them, as with a second accent, the pair has the values alone. Between two letters the rules with a `value` therefore decide nothing else, and between a letter and what no rule with `apart` takes, such as a space or a hyphen, they decide everything.
 kerning:
   leave-space-for-j:
     right: [j]
@@ -92,13 +92,94 @@ kerning:
     right: *narrow_shavian_letters
     apart: {regular: 1, bold: 2}
     closer_by_at_most: 1
+  # The same marks beside Shavian letters.
+  sentence-marks-a-pixel-after-shavian-letters:
+    weights: [regular]
+    left: *shavian_letters
+    right: *sentence_marks
+    value: -1
+  sentence-marks-a-pixel-before-shavian-letters:
+    weights: [regular]
+    left: *sentence_marks
+    right: *shavian_letters
+    value: -1
+  sentence-marks-after-shavian-letters-by-their-ink:
+    left: *shavian_letters
+    right: *sentence_marks
+    apart: {regular: 1, bold: 2}
+    closer_by_at_most: 1
+  sentence-marks-before-shavian-letters-by-their-ink:
+    left: *sentence_marks
+    right: *shavian_letters
+    apart: {regular: 1, bold: 2}
+    closer_by_at_most: 1
+  # Regular's digits, a pixel apart as its letters are. All are equally wide and stand alike beside each other, so that numbers in a column line up. So do the spaces and the dash that hold a digit's place, and the marks that stand inside a number, as in "1,234.5" and "12:30", with the space that holds a period's place.
+  digits-a-pixel-apart:
+    weights: [regular]
+    left: &figures [zero, one, two, three, four, five, six, seven, eight, nine, uni2007, uni2012]
+    right: *figures
+    value: -1
+  marks-in-numbers-a-pixel-after-digits:
+    weights: [regular]
+    left: *figures
+    right: &marks_in_numbers [comma, period, colon, uni2008]
+    value: -1
+  marks-in-numbers-a-pixel-before-digits:
+    weights: [regular]
+    left: *marks_in_numbers
+    right: *figures
+    value: -1
+  # The sentence marks that stand outside numbers are kerned by their ink beside a digit, as beside a letter.
+  marks-outside-numbers-after-digits-by-their-ink:
+    left: &digits [zero, one, two, three, four, five, six, seven, eight, nine]
+    right: &marks_outside_numbers [exclam, semicolon, question, ellipsis]
+    apart: {regular: 1, bold: 2}
+    closer_by_at_most: 1
+  marks-outside-numbers-before-digits-by-their-ink:
+    left: *marks_outside_numbers
+    right: *digits
+    apart: {regular: 1, bold: 2}
+    closer_by_at_most: 1
+  # A digit beside a Latin letter is kerned as another letter would be.
+  digits-a-pixel-after-letters:
+    weights: [regular]
+    left: *latin_letters
+    right: *digits
+    value: -1
+  digits-a-pixel-before-letters:
+    weights: [regular]
+    left: *digits
+    right: *latin_letters
+    value: -1
+  digits-after-letters-by-their-ink:
+    left: *latin_letters
+    right: *digits
+    apart: {regular: 1, bold: 2}
+    closer_by_at_most: 2
+  digits-before-letters-by-their-ink:
+    left: *digits
+    right: *latin_letters
+    apart: {regular: 1, bold: 2}
+    closer_by_at_most: 2
+  digits-after-narrow-letters:
+    left: *narrow_latin_letters
+    except_left: *wide_accented_i_and_l
+    right: *digits
+    apart: {regular: 1, bold: 2}
+    closer_by_at_most: 1
+  digits-before-narrow-letters:
+    left: *digits
+    right: *narrow_latin_letters
+    except_right: *wide_accented_i_and_l
+    apart: {regular: 1, bold: 2}
+    closer_by_at_most: 1
   # The tail of a j would touch the ogonek or cedilla of these letters if it came as far under them as under the others.
   clear-of-the-tail-of-j:
     weights: [regular]
     left_family: [Aogonek, Eogonek, aogonek, eogonek, iogonek, uni013C]
     right: [j]
     value: 1
-  # A wide accent on a j, as on ĵ, would touch a letter whose left edge is as high as the accent is. Between two letters the rule decides only where a second accent is typed, and a j without one is no ȷ.
+  # A wide accent on a j, as on ĵ, would touch a letter or a digit whose left edge is as high as the accent is. Before either the rule decides only where a second accent is typed, and a j without one is no ȷ.
   accented-j-clear-of-tall-letters:
     weights: [regular]
     left: [dotlessj]
@@ -109,6 +190,7 @@ kerning:
         Eth, Lslash, Thorn,
         germandbls, lslash, thorn,
         ordfeminine, ordmasculine,
+        zero, one, two, three, four, five, six, seven, eight, nine,
       ]
     value: 1
   f-before-short:

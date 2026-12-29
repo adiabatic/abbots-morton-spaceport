@@ -1,6 +1,6 @@
 """How far apart Latin letters stand in Senior and Junior, and Shavian ones: where their ink comes nearest, a pixel in Regular and two in Bold, before its strokes widen.
 
-Ink is near on level rows of pixels and on rows next to each other, so letters a pixel apart touch at no side and no corner. No letter goes more than a column into the box around another, so some stand farther apart than that. The marks that end a sentence or a part of one stand beside a Latin letter in the same way, but never in its box. A letter with one combining mark typed after it is one glyph, whose ink is the letter's and the mark's. One with more, or with one on a letter that has an accent of its own, is spaced by the boxes around the plain letters.
+Ink is near on level rows of pixels and on rows next to each other, so letters a pixel apart touch at no side and no corner. No letter goes more than a column into the box around another, so some stand farther apart than that. The marks that end a sentence or a part of one stand beside a letter in the same way, but never in its box, and so do those of them that stand outside numbers beside a digit. A digit stands beside a Latin letter as another letter does. Digits stand a pixel apart in Regular and two in Bold, by the boxes around them, and a period, a comma and a colon stand as far from every digit. A letter with one combining mark typed after it is one glyph, whose ink is the letter's and the mark's. One with more, or with one on a letter that has an accent of its own, is spaced by the boxes around the plain letters.
 
 The letters are the ones the fonts map that are neither Quikscript nor Shavian, µ, π, Ω, ℓ, ª and º among them, so a letter that is added to a font and to no kern rule of glyph_data/opentype-features.yaml fails here. Kerning is all that differs between the weights, whose advances are the same.
 """
@@ -29,6 +29,10 @@ TALL = "BDEFGHIJKLMNPRSTUVWXYZbhijklt\u00d0\u00de\u00df\u00fe\u0141\u0142\u00aa\
 SHORT = "acegimnopqrsuvwxyz\u00b5\u00e6\u00f8"
 # The marks that are kerned beside a letter by their ink.
 SENTENCE_MARKS = "!,.:;?\u2026"
+# The ones of them that stand inside a number too.
+NUMBER_MARKS = ",.:"
+DIGITS = "0123456789"
+SHAVIAN = [chr(code) for code in range(0x10450, 0x10480)]
 
 
 def plain(letter: str) -> str:
@@ -220,13 +224,15 @@ def placed(
 def spaced_by_their_ink(
     font: Font, ink: dict[str, dict[int, tuple[int, int]]], apart: int
 ) -> dict[str, float]:
-    """How far each two letters of `ink` are from where they belong in a font, less the pairs that are there. They belong where their ink is `apart` pixels apart, but the boxes around them share no more than a column, or none where one of the two is a pixel or two wide: such a pair stands as close as that lets it, with its ink farther apart. Bold's boxes are measured as Regular draws them, a pixel farther apart."""
+    """How far each two letters of `ink`, or a letter and a digit, are from where they belong in a font, less the pairs that are there. They belong where their ink is `apart` pixels apart, but the boxes around them share no more than a column, or none where one of the two is a pixel or two wide: such a pair stands as close as that lets it, with its ink farther apart. Bold's boxes are measured as Regular draws them, a pixel farther apart."""
     wide = {letter: gap(rows, rows, 0) for letter, rows in ink.items()}
     astray = {}
     for letter in ink:
         advance = font.shape(letter, kern=False)[0][1] / PIXEL
         kerns = font.beside(letter, list(ink))
         for other in ink:
+            if letter in DIGITS and other in DIGITS:
+                continue
             pair, first, second = letter + other, ink[letter], ink[other]
             kern = kerns[pair]
             shared = 0 if max(wide[letter], wide[other]) > -3 else 1
@@ -238,23 +244,27 @@ def spaced_by_their_ink(
 
 @pytest.mark.parametrize("weight, apart", [("Regular", 1), ("Bold", 2)])
 def test_any_two_letters_stand_where_their_ink_and_their_boxes_let_them(family, weight, apart):
-    """Each with one combining mark or without."""
+    """Each with one combining mark or without, and so do a letter and a digit."""
     regular = family["Regular"]
+    digits = {digit: regular.inked(regular.cmap[ord(digit)]) for digit in DIGITS}
     assert len(regular.rows) > 150 and len(regular.typed) > 400
-    assert not spaced_by_their_ink(family[weight], regular.rows | regular.typed, apart)
+    assert not spaced_by_their_ink(family[weight], regular.rows | regular.typed | digits, apart)
 
 
 @pytest.mark.parametrize("weight, apart", [("Regular", 1), ("Bold", 2)])
 def test_a_sentence_mark_stands_where_its_ink_and_its_box_let_it(family, weight, apart):
-    """Before and after each letter, with one combining mark or without, and never over or under it."""
+    """Before and after each Latin letter, with one combining mark or without, each Shavian one, and each digit but for `NUMBER_MARKS`, and never over or under it."""
     font, regular = family[weight], family["Regular"]
     marks = {mark: regular.inked(regular.cmap[ord(mark)]) for mark in SENTENCE_MARKS}
+    others = {one: regular.inked(regular.cmap[ord(one)]) for one in [*SHAVIAN, *DIGITS]}
     advances = {mark: font.shape(mark, kern=False)[0][1] / PIXEL for mark in marks}
     astray = {}
-    for letter, ink in (regular.rows | regular.typed).items():
+    for letter, ink in (regular.rows | regular.typed | others).items():
         advance = font.shape(letter, kern=False)[0][1] / PIXEL
         kerns = font.beside(letter, list(marks))
         for mark, drawn in marks.items():
+            if letter in DIGITS and mark in NUMBER_MARKS:
+                continue
             for pair, start, wanted in (
                 (letter + mark, advance, placed(ink, drawn, apart, 0)),
                 (mark + letter, advances[mark], placed(drawn, ink, apart, 0)),
@@ -264,7 +274,19 @@ def test_a_sentence_mark_stands_where_its_ink_and_its_box_let_it(family, weight,
     assert not astray
 
 
-def test_a_sentence_mark_closes_up_to_a_letter_where_there_is_room(family):
+def test_numbers_line_up_in_a_column(family):
+    """Each digit is as wide as the others, and is kerned alike beside each digit and each of `NUMBER_MARKS`: by a pixel in Regular and not in Bold. A figure space and a figure dash hold a digit's place there, and a punctuation space a period's."""
+    figures = [*DIGITS, "\u2007", "\u2012"]
+    for weight, kern in (("Regular", -1), ("Bold", 0)):
+        font = family[weight]
+        assert len({font.shape(figure, kern=False)[0][1] for figure in figures}) == 1
+        for figure in figures:
+            assert set(font.beside(figure, [*figures, *NUMBER_MARKS, "\u2008"]).values()) == {kern}, figure
+        columns = ("12.50", "\u20078.47", "\u2007\u2012.\u2012\u2012", "11\u2008\u2007\u2007")
+        assert len({sum(glyph[1] for glyph in font.shape(text)) for text in columns}) == 1
+
+
+def test_a_sentence_mark_closes_up_where_there_is_room(family):
     """A pair of boxes a pixel apart is kerned by -1 in Regular and by 0 in Bold."""
     pairs = {
         "g?": -2,
@@ -277,6 +299,9 @@ def test_a_sentence_mark_closes_up_to_a_letter_where_there_is_room(family):
         ".T": -2,
         "o,": -2,
         "n,": -1,
+        "1?": -2,
+        "7.": -1,
+        "\U0001045a.": -2,
     }
     for weight, step in (("Regular", 0), ("Bold", 1)):
         assert {pair: family[weight].kern(pair) - step for pair in pairs} == pairs
@@ -302,23 +327,30 @@ def test_a_letter_goes_under_or_over_its_neighbor_where_there_is_room(family):
         "aj": -2,
         "gj": -1,
         "\u0237i": -1,
+        "2n": -1,
+        "s1": -1,
+        "T4": -1,
+        "r7": -3,
+        "1T": -3,
+        "l7": -1,
     }
-    assert {pair: family["Regular"].kerns[pair] for pair in pairs} == pairs
-    assert {pair: family["Bold"].kerns[pair] for pair in pairs} == {
+    assert {pair: family["Regular"].kern(pair) for pair in pairs} == pairs
+    assert {pair: family["Bold"].kern(pair) for pair in pairs} == {
         pair: kern + 1 for pair, kern in pairs.items()
     }
 
 
 def test_no_two_letters_touch_across_a_third(family):
-    """However far the two reach over and under it."""
+    """However far the two reach over and under it. Digits are among the three."""
     font = family["Regular"]
-    room = {
-        first + second: clearance(font.rows[first], font.rows[second], 0)
-        for first in font.letters
-        for second in font.letters
-    }
-    origins = {pair: font.advances[pair[0]] + kern for pair, kern in font.kerns.items()}
-    assert not crossings(font.letters, room, origins)
+    ones = [*font.letters, *DIGITS]
+    ink = {one: font.inked(font.cmap[ord(one)]) for one in ones}
+    room = {first + second: clearance(ink[first], ink[second], 0) for first in ones for second in ones}
+    origins = {}
+    for one in ones:
+        advance = font.shape(one, kern=False)[0][1] / PIXEL
+        origins |= {pair: advance + kern for pair, kern in font.beside(one, ones).items() if pair[0] == one}
+    assert not crossings(ones, room, origins)
 
 
 def test_the_weights_differ_in_kerning_alone(family):
@@ -326,10 +358,10 @@ def test_the_weights_differ_in_kerning_alone(family):
 
 
 def test_a_letter_keeps_its_distance_from_all_that_is_no_letter(family):
-    """From a space, a digit, a symbol, a Quikscript letter and a mark that is none of `SENTENCE_MARKS`, in both orders and both weights."""
+    """From a space, a symbol, a Quikscript letter, a Shavian one and a mark that is none of `SENTENCE_MARKS`, in both orders and both weights."""
     regular, bold = family["Regular"], family["Bold"]
     assert regular.others == bold.others and set(SENTENCE_MARKS) < set(regular.others)
-    others = [one for one in regular.others if one not in SENTENCE_MARKS]
+    others = [one for one in regular.others if one not in SENTENCE_MARKS + DIGITS]
     assert len(others) > 150
     astray = []
     for letter in [*regular.letters, *regular.typed]:
@@ -378,7 +410,9 @@ def test_a_letter_typed_with_marks_is_spaced_as_its_plain_letter(family):
         ("j\u0308\u0301o", -1, 0),
         ("j\u0308\u0301j", -1, -1),
         ("aj\u0308\u0301", -2, -1),
-        ("a\u0328\u03011", 0, 0),
+        ("a\u0328\u03011", -1, 0),
+        ("5x\u0303\u0301", -1, 0),
+        ("j\u0308\u03015", 0, 0),
         ("x\u0301 ", 0, 0),
         ("g\u0303\u0301?", -1, 0),
         ("?x\u0303\u0301", -1, 0),
@@ -391,6 +425,7 @@ def test_a_letter_typed_with_marks_is_spaced_as_its_plain_letter(family):
         "\u0105\u0301j",
         "j\u0308\u0301i",
         "j\u0308\u0301o",
+        "j\u0308\u03015",
         "di\u0303\u0301",
     ):
         first, second = family["Regular"].text_rows(text)
@@ -399,12 +434,11 @@ def test_a_letter_typed_with_marks_is_spaced_as_its_plain_letter(family):
 
 def test_two_letters_with_an_accent_typed_between_or_after_them_are_spaced_by_their_boxes(family):
     """Whatever the accents, since the font measures single glyphs. Each letter has a cedilla and an ogonek here, which no single glyph of the font has both of, so that a mark is left on its own."""
-    shavian = [chr(code) for code in range(0x10450, 0x10480)]
     for font, letters, kerned in (
         (family["Regular"], family["Regular"].letters, regular_kern),
         (family["Bold"], family["Bold"].letters, bold_kern),
-        (family["Regular"], shavian, lambda first, second: -1),
-        (family["Bold"], shavian, lambda first, second: 0),
+        (family["Regular"], SHAVIAN, lambda first, second: -1),
+        (family["Bold"], SHAVIAN, lambda first, second: 0),
     ):
         marks = "\u0327\u0328"
         for letter in letters:
@@ -421,8 +455,8 @@ def test_two_letters_with_an_accent_typed_between_or_after_them_are_spaced_by_th
 
 
 def test_shavian_letters_are_spaced_as_latin_ones(family):
-    """And no two touch across a third. Each is as far as Bold's from a letter of another script, a space, a digit and a mark."""
-    shavian = [chr(code) for code in range(0x10450, 0x10480)]
+    """And no two touch across a third. Each is as far as Bold's from a letter of another script, a space, a digit and a mark that is none of `SENTENCE_MARKS`."""
+    shavian = SHAVIAN
     regular = family["Regular"]
     ink = {letter: regular.inked(regular.cmap[ord(letter)]) for letter in shavian}
     for weight, apart in (("Regular", 1), ("Bold", 2)):
@@ -434,7 +468,7 @@ def test_shavian_letters_are_spaced_as_latin_ones(family):
             if pair[0] == letter:
                 room[pair], origins[pair] = clearance(ink[letter], ink[pair[1]], 0), advance + kern
     assert not crossings(shavian, room, origins)
-    others = [one for one in family["Regular"].letters + family["Regular"].others if one not in shavian]
+    others = [one for one in regular.letters + regular.others if one not in [*shavian, *SENTENCE_MARKS]]
     for letter in shavian:
         light, heavy = (family[weight].beside(letter, others) for weight in ("Regular", "Bold"))
         assert light == heavy, letter

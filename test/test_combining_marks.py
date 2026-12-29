@@ -183,8 +183,8 @@ def spacing(request: pytest.FixtureRequest) -> Spacing:
 
 # The letters whose ogonek or cedilla the tail of a j would touch if Regular kerned them as it does the letters without it.
 UNDERHUNG = "\u0104\u0105\u0118\u0119\u012f\u013c"
-# The letters that an accent above a j would touch if Regular kerned them as it does after a j without one.
-TALL = "BDEFGHIJKLMNPRSTUVWXYZbhijklt\u00d0\u00de\u00df\u00fe\u0141\u0142\u0237"
+# The letters and digits that an accent above a j would touch if Regular kerned them as it does after a j without one.
+TALL = "BDEFGHIJKLMNPRSTUVWXYZbhijklt\u00d0\u00de\u00df\u00fe\u0141\u0142\u02370123456789"
 
 
 def test_a_letter_kerns_alike_whatever_accents_are_typed_after_it(spacing):
@@ -238,7 +238,7 @@ def test_a_pair_kerns_with_an_accent_typed_on_either_letter(weight):
         (["f\u0301\u0304l", "f\u013c\u0301", "x\u0304\u0301n", "\u00e9\u0304n"], 1 if regular else 0),
         (["j\u0308\u0301o", "j\u0301\u0304n"], 1 if regular else 0),
         (["j\u0308\u0301i", "j\u0301\u0304b"], 0),
-        (["a ", "a\u03011", "\u00e9-"], 0),
+        (["a ", "a\u0301/", "\u00e9-"], 0),
     ]:
         for text in texts:
             assert spacing.kern(text) == -pixels * PIXEL, text
