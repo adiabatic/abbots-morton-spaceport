@@ -949,6 +949,8 @@ glyphs:
       f: 1
       Germandbls: 1
       h: 1
+      Lslash: 1
+      lslash: 1
       M: 1
       m: 1
       Oslash: 1
@@ -1044,6 +1046,8 @@ glyphs:
       f: 1
       h: 1
       l: 1
+      Lslash: 1
+      lslash: 1
       M: 1
       m: 1
       Oslash: 1
@@ -1135,6 +1139,7 @@ glyphs:
       Eth: 1
       Germandbls: 1
       L: 3
+      Lslash: 3
     base_y_adjust:  # past the tops of the strokes at their sides
       N: 1
       W: 1
@@ -1219,6 +1224,7 @@ glyphs:
       t: 1
       z: 2
       L: 2
+      Lslash: 3
       Germandbls: 1
       lacute: -1
       K: 3

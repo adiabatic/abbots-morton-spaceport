@@ -3,7 +3,7 @@
   "font": "target/test-scratch/readback/full-intent-gdef-mark-unclassed/font.otf",
   "checked": {
     "gsub_budget": {
-      "gsub_bytes": 32808,
+      "gsub_bytes": 32848,
       "lookups": 43,
       "subtables": 127,
       "lookuplist_offset_headroom": 64963,
@@ -80,9 +80,9 @@
       "sequences": 1,
       "glyphs": 1
     },
-    "advances": 726,
-    "cmap": 559,
-    "glyph_classes": 292,
+    "advances": 728,
+    "cmap": 561,
+    "glyph_classes": 294,
     "intent_divergences": 1
   },
   "divergences": [

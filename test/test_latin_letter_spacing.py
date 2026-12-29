@@ -24,7 +24,7 @@ CLEAR_OF_J = "gq"
 # The letters whose ogonek or cedilla the tail of a j would touch if it came a pixel closer.
 UNDERHUNG = "\u0104\u0105\u0118\u0119\u012f\u013c"
 # The letters whose left edge is as high as an accent on a dotless j, which some accent would touch if they came a pixel closer.
-TALL = "BDEFGHIJKLMNPRSTUVWXYZbhijklt\u00d0\u00de\u00df\u00fe\u00aa\u00ba"
+TALL = "BDEFGHIJKLMNPRSTUVWXYZbhijklt\u00d0\u00de\u00df\u00fe\u0141\u0142\u00aa\u00ba"
 # The letters that Bold's f leans over.
 SHORT = "acegimnopqrsuvwxyz\u00b5\u00e6\u00f8"
 

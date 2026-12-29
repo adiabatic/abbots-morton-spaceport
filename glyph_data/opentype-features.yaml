@@ -14,8 +14,8 @@ kerning:
       [
         A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q, R, S, T, U, V, W, X, Y, Z,
         a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t, u, v, w, x, y, z,
-        AE, Eth, Germandbls, Oslash, Thorn,
-        ae, eth, germandbls, oslash, thorn,
+        AE, Eth, Germandbls, Lslash, Oslash, Thorn,
+        ae, eth, germandbls, lslash, oslash, thorn,
         ordfeminine, ordmasculine, mu, uni2113, pi, Ohm,
       ]
     right: *latin_letters
@@ -84,8 +84,8 @@ kerning:
       [
         B, D, E, F, G, H, I, J, K, L, M, N, P, R, S, T, U, V, W, X, Y, Z,
         b, h, i, j, k, l, t,
-        Eth, Thorn,
-        germandbls, thorn,
+        Eth, Lslash, Thorn,
+        germandbls, lslash, thorn,
         ordfeminine, ordmasculine,
       ]
     value: 1

@@ -3,7 +3,7 @@
   "font": "target/test-scratch/readback/full-coverage-short/font.otf",
   "checked": {
     "gsub_budget": {
-      "gsub_bytes": 32808,
+      "gsub_bytes": 32848,
       "lookups": 43,
       "subtables": 127,
       "lookuplist_offset_headroom": 64963,

@@ -3,7 +3,7 @@
   "font": "target/test-scratch/readback/full-no-variation/font.otf",
   "checked": {
     "gsub_budget": {
-      "gsub_bytes": 32808,
+      "gsub_bytes": 32848,
       "lookups": 43,
       "subtables": 127,
       "lookuplist_offset_headroom": 64963,
@@ -81,8 +81,8 @@
       "glyphs": 0
     },
     "bold": {
-      "glyphs": 726,
-      "overstruck": 709,
+      "glyphs": 728,
+      "overstruck": 711,
       "overstrike": 25
     }
   },

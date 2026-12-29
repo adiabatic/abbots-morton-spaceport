@@ -841,6 +841,33 @@ glyphs:
       - "#"
       - "#" #
 
+  Lslash.prop:  # Ł U+0141
+    top_mark_y: 9
+    top_mark_x: -2
+    bottom_mark_y: 0
+    bitmap:
+      - " #     "
+      - " #     "
+      - " # #   " #
+      - " ##    "
+      - " #     "
+      - "##     "
+      - " #     "
+      - " ######" #
+
+  lslash.prop:  # ł U+0142
+    top_mark_y: 9
+    bottom_mark_y: 0
+    bitmap:
+      - " # "
+      - " # "
+      - " ##" #
+      - " # "
+      - "## "
+      - " # "
+      - " # "
+      - " # " #
+
   dotlessj.prop:  # ȷ U+0237 (dotless j, base for accented j)
     kerns_as: j  # it stands for a j before an accent above
     top_mark_y: 7

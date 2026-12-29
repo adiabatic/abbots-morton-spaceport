@@ -3,7 +3,7 @@
   "font": "target/test-scratch/readback/full-bold-is-regular/font.otf",
   "checked": {
     "gsub_budget": {
-      "gsub_bytes": 32808,
+      "gsub_bytes": 32848,
       "lookups": 43,
       "subtables": 127,
       "lookuplist_offset_headroom": 64963,
@@ -81,7 +81,7 @@
       "glyphs": 1
     },
     "bold": {
-      "glyphs": 726,
+      "glyphs": 728,
       "overstruck": 0,
       "overstrike": 25
     }
@@ -137,7 +137,7 @@
     "bold: Bold's N is not Regular's outline widened 25 units to the right",
     "bold: Bold's O is not Regular's outline widened 25 units to the right",
     "bold: Bold's P is not Regular's outline widened 25 units to the right",
-    "\u2026 and 660 more"
+    "\u2026 and 662 more"
   ],
-  "divergence_count": 710
+  "divergence_count": 712
 }

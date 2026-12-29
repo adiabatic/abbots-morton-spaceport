@@ -183,7 +183,7 @@ def spacing(request: pytest.FixtureRequest) -> Spacing:
 # The letters whose ogonek or cedilla the tail of a j would touch if Regular kerned them as it does the letters without it.
 UNDERHUNG = "\u0104\u0105\u0118\u0119\u012f\u013c"
 # The letters that an accent above a j would touch if Regular kerned them as it does after a j without one.
-TALL = "BDEFGHIJKLMNPRSTUVWXYZbhijklt\u00d0\u00de\u00df\u00fe\u0237"
+TALL = "BDEFGHIJKLMNPRSTUVWXYZbhijklt\u00d0\u00de\u00df\u00fe\u0141\u0142\u0237"
 
 
 def test_a_letter_kerns_alike_whatever_accents_are_typed_after_it(spacing):

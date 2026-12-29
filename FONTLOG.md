@@ -11,7 +11,7 @@ Much of what goes in a FONTLOG file — other than the changelog — is in the R
 - In Mono, the ring of Å and Ǻ stands clear of the A, as it does in Senior and Junior.
 - Senior and Junior have an Indian rupee sign (₹), drawn as Mono’s is.
 - No font shows a missing-character box for the invisible line and paragraph separators (U+2028 and U+2029), in apps that draw with one font alone.
-- Senior and Junior have over 150 more accented letters, many of them for Central and Eastern European languages, such as Ą ą Ć ć Ę ę Ń ń Ś ś Ź ź Ż ż for Polish (which still lacks Ł ł), Ā ā Ē ē Ī ī Ū ū Ģ ģ Ķ ķ Ļ ļ Ņ ņ for Latvian, and Ů ů for Czech. The rest include letters for Welsh (Ŵ ŷ), Esperanto (Ĉ ĵ, but not yet Ŭ), Māori and romanized Japanese (Ō), Guaraní (Ẽ ỹ), Navajo (Ǫ), Gagauz (Ţ) and older Irish spelling (Ḃ ṡ).
+- Senior and Junior have over 150 more accented letters, many of them for Central and Eastern European languages, such as Ą ą Ć ć Ę ę Ł ł Ń ń Ś ś Ź ź Ż ż for Polish, Ā ā Ē ē Ī ī Ū ū Ģ ģ Ķ ķ Ļ ļ Ņ ņ for Latvian, and Ů ů for Czech. The rest include letters for Welsh (Ŵ ŷ), Esperanto (Ĉ ĵ, but not yet Ŭ), Māori and romanized Japanese (Ō), Guaraní (Ẽ ỹ), Navajo (Ǫ), Gagauz (Ţ) and older Irish spelling (Ḃ ṡ).
 - In Mono, combining accents sit over or under the letter before them, such as in stressed Russian “а́” and Yoruba “ẹ́”. On a Quikscript letter they sit at the height that suits a Short one, so they can run into a Tall or Deep letter.
 - In Mono, Cyrillic і and ј lose their dot under an accent, as i and j do.
 - Mono has no glyph for the soft hyphen (U+00AD), which only marks where a word may break; apps draw the hyphen there themselves.
