@@ -71,8 +71,19 @@ glyphs:
     top: acute
 
   icircumflex.prop:  # î U+00EE
-    base: dotlessi
-    top: asciicircum
+    kerns_as: i
+    top_mark_y: 10
+    bottom_mark_y: 0
+    bitmap:  # its own, since the circumflex's drawing has a blank column, which would leave an extra pixel on the letter's right
+      - " # "
+      - "# #"
+      - "   "
+      - " # " #
+      - " # "
+      - " # "
+      - " # "
+      - " # "
+      - " # " #
 
   idieresis.prop:  # ï U+00EF
     base: dotlessi

@@ -430,8 +430,8 @@ pub fn compile_from(request: CompileRequest, names: Map<str, u32>, sources: Opti
         let featuring = std.sys.Clock.now()
         let kerning: Map<str, KernRule> = if sources is .Some(found) { found.kerning.clone() } else { Map.new() }
         let FontRecords { metadata, glyphs } = records
-        let code = latin_fea(glyphs, kerning, metadata.pixel_size, false)?
-        let bold_code: Vec<FeaStatement> = if by_weight { latin_fea(glyphs, kerning, metadata.pixel_size, true)? } else { [] }
+        let code = latin_fea(glyphs, kerning, metadata.pixel_size, false, request.variant == .Senior)?
+        let bold_code: Vec<FeaStatement> = if by_weight { latin_fea(glyphs, kerning, metadata.pixel_size, true, request.variant == .Senior)? } else { [] }
         let midword: Vec<str> = if quikscript is .Junior(_) && sources is .Some(found) { midword_glyphs(found, names) } else { [] }
         for statement in move Quikscript.code(move quikscript, midword) {
             if by_weight { bold_code.push(statement.clone()) }

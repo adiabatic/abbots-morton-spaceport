@@ -238,7 +238,7 @@ def test_a_pair_kerns_with_an_accent_typed_on_either_letter(weight):
         (["f\u0301\u0304l", "f\u013c\u0301", "x\u0304\u0301n", "\u00e9\u0304n"], 1 if regular else 0),
         (["j\u0308\u0301o", "j\u0301\u0304n"], 1 if regular else 0),
         (["j\u0308\u0301i", "j\u0301\u0304b"], 0),
-        (["a ", "a\u0301\u00b2", "\u00e9\u00b2"], 0),
+        (["a ", "a\u0301\u2192", "\u00e9\u2192"], 0),
     ]:
         for text in texts:
             assert spacing.kern(text) == -pixels * PIXEL, text

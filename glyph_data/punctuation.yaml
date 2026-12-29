@@ -983,6 +983,7 @@ glyphs:
       dotlessi: 1
       dotlessj: 1
       igrave: 1
+      icircumflex: 1
       uni013C: 1
       iogonek.dotless: 1
       Udieresis: 1
@@ -1074,6 +1075,7 @@ glyphs:
     mark_base_x_adjust:  # overrides for combining mark only
       uni0157: 1
       igrave: 1
+      icircumflex: 1
       uni013C: 1
       dotlessi: 1
       dotlessj: 1

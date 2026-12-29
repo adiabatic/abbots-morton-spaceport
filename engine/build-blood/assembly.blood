@@ -439,6 +439,12 @@ priv fn assembly_signed(value: i64, what: str, name: str) -> i16 fails { BuildEr
 /// The glyphs whose bitmaps have twelve rows, the angle parentheses.
 priv const ASSEMBLY_ANGLED: [str; 4] = ["uniE66E", "uniE66F", "qsAngleParenLeft", "qsAngleParenRight"]
 
+/// Whether a glyph is a Quikscript letter or ligature, by its name.
+pub fn assembly_is_quikscript_letter(name: str) -> bool {
+    for angled in ASSEMBLY_ANGLED { if name == angled { return false } }
+    assembly_is_quikscript(name)
+}
+
 /// Refuses a grid whose rows a glyph of this name cannot have.
 priv fn assembly_check_rows(name: str, drawn: Drawn, mono: bool) fails { BuildError } {
     let rows = drawn.grid.height()

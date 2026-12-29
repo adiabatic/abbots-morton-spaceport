@@ -19,7 +19,7 @@ priv fn latin_said(text: str) -> str { latin_said_in(text, false) }
 /// Those of Regular or of Bold.
 priv fn latin_said_in(text: str, bold: bool) -> str {
     let file = parse_glyph_file(text, 0) catch { BuildError { message } => return message }
-    fea_code_json(latin_fea(file.glyphs, file.kerning, 50, bold) catch { BuildError { message } => return message })
+    fea_code_json(latin_fea(file.glyphs, file.kerning, 50, bold, true) catch { BuildError { message } => return message })
 }
 
 priv const NO_CODE: str = "[]\n"
@@ -91,7 +91,7 @@ test "a kern rule that names nothing the font holds is refused" {
     let head = "${LATIN_LETTERS}kerning:\n  space-for-j:\n    right: [j]\n    value: -1\n  k:\n"
     assert latin_said("$head    left: [a, zed]\n    right: [j]\n    value: 1\n") == "the Latin kern rule k names the glyph zed in its `left`, and the font has no glyph of that name"
     assert latin_said("$head    left: [a]\n    right: [j, why]\n    value: 1\n") == "the Latin kern rule k names the glyph why in its `right`, and the font has no glyph of that name"
-    assert latin_said("$head    left: [a]\n    value: 1\n") == "the Latin kern rule k names no right side: it holds none of `right_group`, `right_family`, `right_stance` and `right`"
+    assert latin_said("$head    left: [a]\n    value: 1\n") == "the Latin kern rule k names no right side: it holds none of `right_group`, `right_family`, `right_stance`, `right` and `right_quikscript`"
     for (field, sides) in [("left_family", "left_family: [f, zed]\n    right: [j]"), ("right_family", "left: [a]\n    right_family: [zed, j]"), ("left_stance", "left_stance: [zed]\n    right: [j]"), ("right_stance", "left: [a]\n    right_stance: [j, zed]"), ("except_left", "except_left: [a, zed]\n    right: [j]"), ("except_right", "left: [a]\n    right: [j]\n    except_right: [zed]")] {
         assert latin_said("$head    $sides\n    value: 1\n") == "the Latin kern rule k names zed in its `$field`, and the font has no glyph of that name, with a suffix or without"
     }
@@ -100,6 +100,15 @@ test "a kern rule that names nothing the font holds is refused" {
     assert latin_said("$head    left: [a]\n    right_group: cs\n    value: 1\n") == "the Latin kern rule k names the `right_group` cs, and no glyph of the font has a name that ends in .cs"
     assert latin_said("$head    except_left: [qsPea.half]\n    right: [j]\n    except_right: [qsTea]\n    value: 1\n").contains("\"lookup\":\"kern_k\"")
     assert latin_said(LATIN_LETTERS) == "the glyph j names space-for-j in its `kerning`, and there is no Latin kern rule of that name"
+}
+
+test "a rule with a `right_quikscript` takes Senior's Quikscript letters on its right, but not the parentheses, and writes no lookup in Junior" {
+    let text = "glyphs:\n  a: {bitmap: ['#']}\n  j: {bitmap: ['#']}\n  qsPea: {bitmap: ['#']}\n  qsPea.full: {bitmap: ['#']}\n  qsAngleParenLeft: {bitmap: ['#']}\nkerning:\n  k:\n    left: [a]\n    right_quikscript: true\n    value: -1\n"
+    assert latin_said(text).contains(r#""pos":[["a"],["qsPea","qsPea.full"]],"value":[0,0,-50,0]"#)
+    let file = parse_glyph_file(text, 0) catch { BuildError { .. } => assert false }
+    let junior = fea_code_json(latin_fea(file.glyphs, file.kerning, 50, false, false) catch { BuildError { .. } => assert false })
+    assert !junior.contains("kern_k")
+    assert latin_said(text.replace("right_quikscript: true", "right_quikscript: false")).ends_with("kern rule \"k\"'s `right_quikscript` is not `true`, the one value it takes")
 }
 
 test "a kern value past its field is refused" {

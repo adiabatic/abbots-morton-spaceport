@@ -92,7 +92,7 @@ kerning:
     right: *narrow_shavian_letters
     apart: {regular: 1, bold: 2}
     closer_by_at_most: 1
-  # Symbols beside a Latin letter: the hyphens, dashes, slashes, middle dots and signs that stand between two things, as in "well-known", "and/or", "l·l" and "x+1", and the ones set against a letter or a number, as in "20°C", "US$5" and "C#". They are kerned as the sentence marks are, before a letter as after one, and none goes over or under it.
+  # Symbols beside a Latin letter: the hyphens, dashes, slashes, middle dots and signs that stand between two things, as in "well-known", "and/or", "l·l" and "x+1", and the ones set against a letter or a number, as in "20°C", "US$5", "C#" and "x²". They are kerned as the sentence marks are, before a letter as after one, and none goes over or under it.
   symbols-a-pixel-after-letters:
     weights: [regular]
     left: *latin_letters
@@ -105,6 +105,11 @@ kerning:
         degree, dollar, cent, sterling, yen, Euro, uni20B9, currency,
         percent, numbersign, numero, section, uni2032, uni2033, uni2034,
         onehalf, onequarter, threequarters, onethird, twothirds, oneeighth, threeeighths, fiveeighths, seveneighths,
+        zerosuperior, onesuperior, twosuperior, threesuperior, foursuperior, fivesuperior,
+        sixsuperior, sevensuperior, eightsuperior, ninesuperior,
+        zeroinferior, oneinferior, twoinferior, threeinferior, fourinferior, fiveinferior,
+        sixinferior, seveninferior, eightinferior, nineinferior,
+        ampersand, at, underscore, trademark, registered, copyright, uni2117, dagger, daggerdbl, bullet,
       ]
     value: -1
   symbols-a-pixel-before-letters:
@@ -180,16 +185,9 @@ kerning:
     right: *shavian_letters
     apart: {regular: 1, bold: 2}
     closer_by_at_most: 1
-  # Two marks side by side, as in "(yes).", "?!" and "50%)", in Latin text and in any other. These rules take no two symbols, as in "--" and "->", nor the figure dash, which is kerned as a digit is, nor the middle dot, which is the namer dot too.
-  marks-before-marks-and-symbols-by-their-ink:
-    left: &marks
-      [
-        exclam, comma, period, colon, semicolon, question, ellipsis, exclamdown, questiondown,
-        parenleft, parenright, bracketleft, bracketright, braceleft, braceright,
-        quotesingle, quotedbl, quoteleft, quoteright, quotedblleft, quotedblright, quotesinglbase, quotedblbase,
-        guillemotleft, guillemotright, guilsinglleft, guilsinglright,
-      ]
-    right:
+  # Two marks or symbols side by side, as in "(yes).", "?!", "50%)", "__" and "->", in Latin text and in any other. The figure dash is not among them, being kerned as a digit is, nor is the middle dot, which is the namer dot too.
+  marks-and-symbols-by-their-ink:
+    left: &marks_and_symbols
       [
         exclam, comma, period, colon, semicolon, question, ellipsis, exclamdown, questiondown,
         parenleft, parenright, bracketleft, bracketright, braceleft, braceright,
@@ -201,20 +199,13 @@ kerning:
         degree, dollar, cent, sterling, yen, Euro, uni20B9, currency,
         percent, numbersign, numero, section, uni2032, uni2033, uni2034,
         onehalf, onequarter, threequarters, onethird, twothirds, oneeighth, threeeighths, fiveeighths, seveneighths,
+        zerosuperior, onesuperior, twosuperior, threesuperior, foursuperior, fivesuperior,
+        sixsuperior, sevensuperior, eightsuperior, ninesuperior,
+        zeroinferior, oneinferior, twoinferior, threeinferior, fourinferior, fiveinferior,
+        sixinferior, seveninferior, eightinferior, nineinferior,
+        ampersand, at, underscore, trademark, registered, copyright, uni2117, dagger, daggerdbl, bullet,
       ]
-    apart: {regular: 1, bold: 2}
-    closer_by_at_most: 1
-  symbols-before-marks-by-their-ink:
-    left:
-      [
-        hyphen, uni2010, uni2011, endash, emdash, uni2015, slash, uni2215, fraction, backslash,
-        plus, minus, plusminus, multiply, divide, asterisk, radical,
-        equal, notequal, approxequal, less, greater, lessequal, greaterequal, asciitilde,
-        degree, dollar, cent, sterling, yen, Euro, uni20B9, currency,
-        percent, numbersign, numero, section, uni2032, uni2033, uni2034,
-        onehalf, onequarter, threequarters, onethird, twothirds, oneeighth, threeeighths, fiveeighths, seveneighths,
-      ]
-    right: *marks
+    right: *marks_and_symbols
     apart: {regular: 1, bold: 2}
     closer_by_at_most: 1
   # A quotation mark is high above a period or a comma after it, so the two are as close in Bold as in Regular.
@@ -254,7 +245,7 @@ kerning:
     left: *marks_in_numbers
     right: *figures
     value: -1
-  # The symbols that are set against a number, as in "$47", "50%", "5-6" and "2½". They are kerned alike beside every digit too, so that a column of prices or percentages lines up.
+  # The symbols that are set against a number, as in "$47", "50%", "5-6", "2½" and "10²". They are kerned alike beside every digit too, so that a column of prices or percentages lines up.
   number-symbols-a-pixel-after-digits:
     weights: [regular]
     left: *figures
@@ -266,6 +257,11 @@ kerning:
         equal, notequal, approxequal, less, greater, lessequal, greaterequal, asciitilde,
         hyphen, uni2010, uni2011, endash, emdash, uni2015, slash, uni2215, fraction, backslash, periodcentered, uni2219,
         onehalf, onequarter, threequarters, onethird, twothirds, oneeighth, threeeighths, fiveeighths, seveneighths,
+        zerosuperior, onesuperior, twosuperior, threesuperior, foursuperior, fivesuperior,
+        sixsuperior, sevensuperior, eightsuperior, ninesuperior,
+        zeroinferior, oneinferior, twoinferior, threeinferior, fourinferior, fiveinferior,
+        sixinferior, seveninferior, eightinferior, nineinferior,
+        ampersand, at, underscore, trademark, registered, copyright, uni2117, dagger, daggerdbl, bullet,
       ]
     value: -1
   number-symbols-a-pixel-before-digits:
@@ -273,6 +269,23 @@ kerning:
     left: *number_symbols
     right: *figures
     value: -1
+  # A superscript or a subscript beside a middle dot, as in "x²·y", where the dot is as far from it as from a letter.
+  scripts-before-middle-dots-by-their-ink:
+    left: &scripts
+      [
+        zerosuperior, onesuperior, twosuperior, threesuperior, foursuperior, fivesuperior,
+        sixsuperior, sevensuperior, eightsuperior, ninesuperior,
+        zeroinferior, oneinferior, twoinferior, threeinferior, fourinferior, fiveinferior,
+        sixinferior, seveninferior, eightinferior, nineinferior,
+      ]
+    right: &middle_dots [periodcentered, uni2219]
+    apart: {regular: 1, bold: 2}
+    closer_by_at_most: 1
+  middle-dots-before-scripts-by-their-ink:
+    left: *middle_dots
+    right: *scripts
+    apart: {regular: 1, bold: 2}
+    closer_by_at_most: 1
   # The brackets and quotation marks around a number are kerned alike beside every digit too, as in "(1,234)" and "'90s".
   brackets-and-quotes-a-pixel-after-digits:
     weights: [regular]
@@ -328,6 +341,63 @@ kerning:
     except_right: *wide_accented_i_and_l
     apart: {regular: 1, bold: 2}
     closer_by_at_most: 1
+  # A Shavian letter beside a Latin one or a digit, neither over nor under the other.
+  latin-letters-before-shavian-by-their-ink:
+    left: *latin_letters
+    right: *shavian_letters
+    apart: {regular: 1, bold: 2}
+    closer_by_at_most: 1
+  shavian-letters-before-latin-by-their-ink:
+    left: *shavian_letters
+    right: *latin_letters
+    apart: {regular: 1, bold: 2}
+    closer_by_at_most: 1
+  digits-before-shavian-letters-by-their-ink:
+    left: *digits
+    right: *shavian_letters
+    apart: {regular: 1, bold: 2}
+    closer_by_at_most: 1
+  shavian-letters-before-digits-by-their-ink:
+    left: *shavian_letters
+    right: *digits
+    apart: {regular: 1, bold: 2}
+    closer_by_at_most: 1
+  # The build trims a pixel off the right of each of Senior's Quikscript letters, so what comes after one is a pixel away in Regular and half a pixel in Bold. A Latin or Shavian letter, a digit or a symbol before one is set as close to it, as the other punctuation marks are by their lists in punctuation.yaml.
+  latin-letters-before-quikscript:
+    left: *latin_letters
+    right_quikscript: true
+    value: -1
+  digits-before-quikscript:
+    left: *digits
+    right_quikscript: true
+    value: -1
+  shavian-letters-before-quikscript:
+    left: *shavian_letters
+    right_quikscript: true
+    value: -1
+  symbols-before-quikscript:
+    left:
+      [
+        exclamdown, questiondown, braceleft, braceright, quotesinglbase, quotedblbase,
+        uni2015, fraction, backslash, uni2219,
+        plus, minus, plusminus, multiply, divide, asterisk, radical,
+        equal, notequal, approxequal, less, greater, lessequal, greaterequal, asciitilde,
+        dollar, cent, sterling, yen, Euro, uni20B9, currency,
+        percent, numbersign, numero, section, uni2032, uni2033, uni2034,
+        onehalf, onequarter, threequarters, onethird, twothirds, oneeighth, threeeighths, fiveeighths, seveneighths,
+        ampersand, at, underscore, trademark, registered, copyright, uni2117, dagger, daggerdbl, bullet,
+      ]
+    right_quikscript: true
+    value: -1
+  scripts-before-quikscript:
+    left: *scripts
+    right_quikscript: true
+    value: -1
+  # The degree sign is drawn with a blank column on its right.
+  degree-before-quikscript:
+    left: [degree]
+    right_quikscript: true
+    value: -2
   # The tail of a j would touch the ogonek or cedilla of these letters if it came as far under them as under the others.
   clear-of-the-tail-of-j:
     weights: [regular]

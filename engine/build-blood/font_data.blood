@@ -70,6 +70,8 @@ pub struct KernRule {
     pub except_left: Option<Vec<str>> = .None,
     pub except_right: Option<Vec<str>> = .None,
     pub right_group: Option<str> = .None,
+    /// Whether the right side is Senior's Quikscript letters.
+    pub right_quikscript: bool = false,
     pub value: i64 = 0,
     pub regular: bool = true,
     pub bold: bool = true,
@@ -602,6 +604,10 @@ priv fn font_data_kern_rule(doc: ams_spec.Composed, id: u32, name: str) -> KernR
             "except_left" => { rule.except_left = .Some(font_data_strings(doc, value, what)?) },
             "except_right" => { rule.except_right = .Some(font_data_strings(doc, value, what)?) },
             "right_group" => { rule.right_group = .Some(font_data_string(doc, value, what)?) },
+            "right_quikscript" => {
+                if doc.text(doc.node(value)) != "true" { fail font_data_at(doc, value, "$what is not `true`, the one value it takes") }
+                rule.right_quikscript = true
+            },
             "value" => {
                 rule.value = font_data_integer(doc, value, what)?
                 valued = true

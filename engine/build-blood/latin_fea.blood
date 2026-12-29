@@ -1,8 +1,8 @@
 // The Latin features of a proportional font: the `kern`, `ccmp` and `mark` features the glyph files' records give. A font compiles them ahead of its Quikscript feature code (`compile.blood`).
 //
-// Everything reads the font's records as the proportional fonts hold them (`proportional_records`), in their order, and a pixel's size in font units. `kern` alone depends on the weight, by the rules that do not do the same in both (`weights` and `apart`).
+// Everything reads the font's records as the proportional fonts hold them (`proportional_records`), in their order, and a pixel's size in font units. `kern` alone depends on the weight, by the rules that do not do the same in both (`weights` and `apart`), and on whether the font is Senior, by the rules with a `right_quikscript`.
 //
-// - `kern` is written when the font has a Latin kern rule. Each rule that applies in the weight writes, in order, a lookup `kern_<rule>` that kerns its left glyphs before its right glyphs by `value` pixels, each side a class of glyph names in code point order. The left glyphs are those `left_family` names (every glyph whose name is a listed name or starts with one and a `.`), else those `left_stance` names the same way, else the glyphs `left` lists, else every glyph whose record does not carry the rule's name in its `kerning` list; less those `except_left` names by prefix. The right glyphs are those whose name ends in `.` and `right_group`, else those `right_family` names, else those `right_stance` names, else the glyphs `right` lists; less those `except_right` names, unless the rule has a `right_group`. A rule takes or leaves out a glyph with the glyph that it kerns as, whether by name or by a record's `kerning`: an accented letter that is a composite kerns as its `base`, and a glyph with a `kerns_as` as the one that names, which for its own name is itself alone. The lookups pass over combining marks, which are on no side, so a letter with a mark kerns as the letter without it. A rule with no glyph on a side writes no lookup.
+// - `kern` is written when the font has a Latin kern rule. Each rule that applies in the weight writes, in order, a lookup `kern_<rule>` that kerns its left glyphs before its right glyphs by `value` pixels, each side a class of glyph names in code point order. The left glyphs are those `left_family` names (every glyph whose name is a listed name or starts with one and a `.`), else those `left_stance` names the same way, else the glyphs `left` lists, else every glyph whose record does not carry the rule's name in its `kerning` list; less those `except_left` names by prefix. The right glyphs are those whose name ends in `.` and `right_group`, else those `right_family` names, else those `right_stance` names, else the glyphs `right` lists; less those `except_right` names, unless the rule has a `right_group`. A rule with a `right_quikscript` has Senior's Quikscript letters there and nothing else, and in Junior no glyph. A rule takes or leaves out a glyph with the glyph that it kerns as, whether by name or by a record's `kerning`: an accented letter that is a composite kerns as its `base`, and a glyph with a `kerns_as` as the one that names, which for its own name is itself alone. The lookups pass over combining marks, which are on no side, so a letter with a mark kerns as the letter without it. A rule with no glyph on a side writes no lookup.
 //
 //   A rule with an `apart` names a distance in place of a `value`: each of its pairs is kerned to where the nearest ink of the two glyphs is that many blank pixels apart in Regular's drawing, over the rows of pixels that are level and those next to each other, so that a pair one pixel apart touches at no side and no corner. With a `closer_by_at_most` it brings no pair more than that many pixels closer than the boxes around the two glyphs' ink would be that far apart, which leaves some with their ink farther apart. An accented letter is on a rule's side with its letter, and is measured as it is drawn itself. The last such rule that takes a pair decides, and the values of the other rules are no part of the distance. These rules write one lookup, `ink_kern`, after those of the others, which adds what the other rules' values leave to be added, and which, in a font with marks, passes over none, since an accent typed between or after the two letters is ink that it has not measured. `ink_kern_before_marks` takes that addition back from a pair with a mark after it, so that a pair with a mark in it or after it has the values alone.
 //
@@ -117,7 +117,8 @@ fn latin_takes_left(tag: str, rule: KernRule, kerned: LatinKerned) -> bool {
     !kerned.tags.contains(tag)
 }
 
-fn latin_takes_right(rule: KernRule, kerned: LatinKerned) -> bool {
+fn latin_takes_right(rule: KernRule, kerned: LatinKerned, senior: bool) -> bool {
+    if rule.right_quikscript { return senior && assembly_is_quikscript_letter(kerned.glyph) }
     if rule.right_group is .Some(group) {
         let suffix = ".$group"
         for name in kerned.names { if name.ends_with(suffix) { return true } }
@@ -300,8 +301,8 @@ fn latin_gather(mut held: Vec<(i64, Vec<str>)>, units: i64, names: [str]) {
     held.push((units, names.to_vec()))
 }
 
-/// The `kern` feature of Regular or of Bold, after the lookups that its contextual rules name.
-pub fn latin_kern_fea(kerning: Map<str, KernRule>, glyphs: Map<str, GlyphDef>, pixel: i64, bold: bool) -> Vec<FeaStatement> fails { BuildError } {
+/// The `kern` feature of Regular or of Bold, of Senior or of Junior, after the lookups that its contextual rules name.
+pub fn latin_kern_fea(kerning: Map<str, KernRule>, glyphs: Map<str, GlyphDef>, pixel: i64, bold: bool, senior: bool) -> Vec<FeaStatement> fails { BuildError } {
     let apart: Vec<FeaStatement> = []
     let lookups: Vec<FeaStatement> = []
     let taken: Vec<LatinTaken> = []
@@ -311,13 +312,13 @@ pub fn latin_kern_fea(kerning: Map<str, KernRule>, glyphs: Map<str, GlyphDef>, p
     for i in 0..tags.len() {
         let tag = tags[i].clone()
         latin_check_rule(tag, rules[i], glyphs)?
-        if rules[i].right_group.is_none() && rules[i].right_family.is_none() && rules[i].right_stance.is_none() && rules[i].right.is_none() { fail build_failure("the Latin kern rule $tag names no right side: it holds none of `right_group`, `right_family`, `right_stance` and `right`") }
+        if rules[i].right_group.is_none() && rules[i].right_family.is_none() && rules[i].right_stance.is_none() && rules[i].right.is_none() && !rules[i].right_quikscript { fail build_failure("the Latin kern rule $tag names no right side: it holds none of `right_group`, `right_family`, `right_stance`, `right` and `right_quikscript`") }
         let left: Vec<str> = []
         let right: Vec<str> = []
         let sides = LatinTaken { left: Vec.with_capacity(kerned.len()), right: Vec.with_capacity(kerned.len()), units: 0, apart: rules[i].apart_regular.is_some() || rules[i].apart_bold.is_some(), limit: .None }
         for glyph in kerned {
             let on_left = latin_takes_left(tag, rules[i], glyph)
-            let on_right = latin_takes_right(rules[i], glyph)
+            let on_right = latin_takes_right(rules[i], glyph, senior)
             if on_left { left.push(glyph.glyph.clone()) }
             if on_right { right.push(glyph.glyph.clone()) }
             sides.left.push(on_left)
@@ -676,8 +677,8 @@ pub fn latin_mkmk_fea(glyphs: Map<str, GlyphDef>, pixel: i64) -> Option<FeaState
     .Some(.Feature { tag: "mkmk", statements: out })
 }
 
-/// The Latin features of a font, Regular or Bold, `kern` when it has a Latin kern rule, then `ccmp`, then `mark`, and nothing when the records give none.
-pub fn latin_fea(glyphs: Map<str, GlyphDef>, kerning: Map<str, KernRule>, pixel: i64, bold: bool) -> Vec<FeaStatement> fails { BuildError } {
+/// The Latin features of a font, Regular or Bold, Senior or Junior, `kern` when it has a Latin kern rule, then `ccmp`, then `mark`, and nothing when the records give none.
+pub fn latin_fea(glyphs: Map<str, GlyphDef>, kerning: Map<str, KernRule>, pixel: i64, bold: bool, senior: bool) -> Vec<FeaStatement> fails { BuildError } {
     let names = glyphs.keys_view()
     let records = glyphs.values_view()
     for i in 0..names.len() {
@@ -686,7 +687,7 @@ pub fn latin_fea(glyphs: Map<str, GlyphDef>, kerning: Map<str, KernRule>, pixel:
         }
     }
     let out: Vec<FeaStatement> = []
-    if kerning.len() > 0 { out = latin_kern_fea(kerning, glyphs, pixel, bold)? }
+    if kerning.len() > 0 { out = latin_kern_fea(kerning, glyphs, pixel, bold, senior)? }
     for statement in move latin_ccmp_fea(glyphs) { out.push(statement) }
     if latin_mark_fea(glyphs, pixel) is .Some(feature) { out.push(feature) }
     if latin_mkmk_fea(glyphs, pixel) is .Some(feature) { out.push(feature) }

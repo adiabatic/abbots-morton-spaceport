@@ -50,7 +50,7 @@
     },
     "namer_rows": 4,
     "gpos_features": 4,
-    "gpos_lookups_flag_checked": 20,
+    "gpos_lookups_flag_checked": 26,
     "cursive_anchors": {
       "y0": 93,
       "y5": 85,
@@ -71,8 +71,8 @@
     "foreign_lookups": {
       "gsub_lookups": 6,
       "ccmp": 3,
-      "gpos_lookups": 14,
-      "kern": 1,
+      "gpos_lookups": 20,
+      "kern": 7,
       "mark": 12,
       "mkmk": 1
     },
@@ -83,7 +83,13 @@
   },
   "divergences": [
     "lookupFlag: GPOS lookup 0 carries LookupFlag 0, expected 8",
-    "lookupFlag: GPOS lookup 19 carries LookupFlag 0, expected 8"
+    "lookupFlag: GPOS lookup 1 carries LookupFlag 0, expected 8",
+    "lookupFlag: GPOS lookup 2 carries LookupFlag 0, expected 8",
+    "lookupFlag: GPOS lookup 3 carries LookupFlag 0, expected 8",
+    "lookupFlag: GPOS lookup 4 carries LookupFlag 0, expected 8",
+    "lookupFlag: GPOS lookup 5 carries LookupFlag 0, expected 8",
+    "lookupFlag: GPOS lookup 6 carries LookupFlag 0, expected 8",
+    "lookupFlag: GPOS lookup 25 carries LookupFlag 0, expected 8"
   ],
-  "divergence_count": 2
+  "divergence_count": 8
 }

@@ -18,6 +18,7 @@ Much of what goes in a FONTLOG file — other than the changelog — is in the R
 - In Mono, the text cursor can stand between the l and the dot of Catalan “l·l”, in apps that ask the font where.
 - Mac apps count Mono as a monospaced font, so it shows up among the fixed-width fonts there.
 - In Senior and Junior, į loses its dot under another accent, as i and j do.
+- In Senior and Junior, î has as much room on its right as on its left, not a pixel more.
 - In Senior and Junior, an accented letter takes another accent in its proper place: ą́, ė̃, ū́ and the rest. K and k take accents above too.
 - In Senior and Junior, the grave on ì, į̀, j̀ and l̀ starts left of the stem, so its foot stands over the stem, as the acute’s does on í. The acute on j and the tilde on i and j are centered on the stem too.
 - In Senior and Junior, two accents above a letter stack, as in Lithuanian i̇́ and į̇́, which keep their dot.
@@ -32,11 +33,12 @@ Much of what goes in a FONTLOG file — other than the changelog — is in the R
 - Senior and Junior have a narrow no-break space (U+202F), two pixels wide.
 - In Senior and Junior, Latin letters are kerned by their shapes, accents included. Two letters stand one pixel apart in Regular where they come nearest, corners included, and a pixel and a half in Bold. So “at”, “To” and “LT” close up, and so do the letters around the ï of “naïve”. A letter goes at most one pixel over or under its neighbor, which leaves “LY” a little farther apart.
 - In Senior and Junior, the marks ? ! ¿ ¡ . , : ; and … are kerned beside Latin and Shavian letters by their shapes too, a pixel from the letter in Regular and a pixel and a half in Bold. So “g?”, “e.g.” and “T.” close up. None of these marks goes over or under a letter, so the period of “T.” stands a little farther away than that.
-- In Senior and Junior, hyphens, dashes, slashes, the middle dot, the signs of arithmetic and comparison, currency signs, fractions and the signs ° % # № § ′ ″ and ‴ are kerned beside Latin and Shavian letters in the same way, as in “well-known”, “and/or”, “l·l”, “x+1”, “20°C”, “US$5” and “C#”. So are brackets and quotation marks, the apostrophe among them, as in “(word)” and “don’t”.
-- In Senior and Junior, two of these marks side by side are kerned by their shapes too, as in “(yes).”, “?!” and “50%)”. Two quotation marks, two periods, two symbols, as in “--”, and a middle dot beside a mark are not kerned.
+- In Senior and Junior, hyphens, dashes, slashes, the middle dot, the signs of arithmetic and comparison, currency signs, fractions, superscripts, subscripts and the signs ° % # № § ′ ″ ‴ & @ _ ™ ® © ℗ † ‡ and • are kerned beside Latin and Shavian letters in the same way, as in “well-known”, “and/or”, “l·l”, “x+1”, “20°C”, “US$5”, “C#”, “x²” and “R&D”. So are brackets and quotation marks, the apostrophe among them, as in “(word)” and “don’t”.
+- In Senior and Junior, two of these marks or symbols side by side are kerned by their shapes too, as in “(yes).”, “?!”, “50%)”, “->”, “__” and “x²+y²”. Two quotation marks and two periods are not kerned, nor is a middle dot beside any of these but a superscript or a subscript.
 - In Senior and Junior, digits stand one pixel apart in Regular, not two, and so do the periods, commas and colons in numbers. Every digit is kerned alike, and the figure space, figure dash and punctuation space are kerned with them, so numbers still line up in a column. The symbols set against a number, as in “$47”, “50%”, “20°”, “5-6”, “1/2”, “3×4” and “2½”, are a pixel closer to it in Regular too, and so are brackets and quotation marks. The marks ? ! ¿ ¡ ; and … are kerned beside digits by their shapes in both weights, as in “2026?”, and so are Latin letters, as in “2nd”, “H2O” and “A4”.
 - In Senior and Junior, a letter with two or more accents that has no character of its own, such as x̃́, stands a little farther from its neighbors than its shape needs, but a wide accent can still touch one.
-- In Senior and Junior, Shavian letters are kerned by their shapes in the same way.
+- In Senior and Junior, Shavian letters are kerned by their shapes in the same way, beside Latin letters and digits too.
+- In Senior, a Quikscript letter is as close to a Latin or Shavian letter, a digit, or a symbol such as $, +, % or ² before it as to one after it, a pixel in Regular and half a pixel in Bold.
 
 ### 18.000
 

@@ -96,6 +96,8 @@ pub struct SourceKern {
     pub right_family: Option<Vec<str>> = .None,
     pub right_stance: Option<Vec<str>> = .None,
     pub right_group: Option<str> = .None,
+    /// Whether the rule's right side is every Quikscript letter.
+    pub right_quikscript: bool = false,
     pub except_right: Option<Vec<str>> = .None,
     pub value: i64 = 0,
     pub in_regular: bool = true,
@@ -446,6 +448,9 @@ priv fn source_kern(doc: ams_spec.Composed, id: u32, name: str) -> SourceKern fa
         } else if key == "right_stance" { out.right_stance = .Some(node_texts(doc, pair.value, what)?)
         } else if key == "except_right" { out.except_right = .Some(node_texts(doc, pair.value, what)?)
         } else if key == "right_group" { out.right_group = .Some(node_text(doc, pair.value, what)?)
+        } else if key == "right_quikscript" {
+            if doc.text(doc.node(pair.value)) != "true" { fail at_node(doc.node(pair.value), "$what is not `true`") }
+            out.right_quikscript = true
         } else if key == "value" {
             out.value = node_integer(doc, pair.value, what)?
             given = true
