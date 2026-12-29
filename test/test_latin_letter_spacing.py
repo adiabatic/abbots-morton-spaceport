@@ -43,10 +43,11 @@ NUMBER_SYMBOLS = (
 )
 # The symbols that are kerned beside a letter by their ink.
 SYMBOLS = NUMBER_SYMBOLS + "\u2012"
-# The quotation marks that are not kerned beside each other.
-QUOTES = "'\"\u2018\u2019\u201c\u201d"
+# The quotation marks that stand high, and all of them, which are not kerned beside each other.
+HIGH_QUOTES = "'\"\u2018\u2019\u201c\u201d"
+QUOTES = HIGH_QUOTES + "\u201a\u201e\u00ab\u00bb\u2039\u203a"
 # The brackets and quotation marks, which are kerned beside a letter by their ink.
-BRACKETS_AND_QUOTES = "()[]{}'\"\u2018\u2019\u201c\u201d\u201a\u201e\u00ab\u00bb\u2039\u203a"
+BRACKETS_AND_QUOTES = "()[]{}" + QUOTES
 SHAVIAN = [chr(code) for code in range(0x10450, 0x10480)]
 
 
@@ -294,7 +295,7 @@ def test_a_mark_stands_where_its_ink_and_its_box_let_it(family, weight, apart):
 
 @pytest.mark.parametrize("weight, apart", [("Regular", 1), ("Bold", 2)])
 def test_two_marks_stand_where_their_ink_and_their_boxes_let_them(family, weight, apart):
-    """Side by side, two of `SENTENCE_MARKS` and `BRACKETS_AND_QUOTES`, or one of them and a symbol, neither over nor under the other. Two of `QUOTES`, two of the periods and ellipses, and two symbols stand as they do with no kerning, and so does a mark and a middle dot. One of `QUOTES` is as close to a period, a comma or an ellipsis after it in Bold as in Regular."""
+    """Side by side, two of `SENTENCE_MARKS` and `BRACKETS_AND_QUOTES`, or one of them and a symbol, neither over nor under the other. Two of `QUOTES`, two of the periods and ellipses, and two symbols stand as they do with no kerning, and so does a mark and a middle dot. One of `HIGH_QUOTES` is as close to a period, a comma or an ellipsis after it in Bold as in Regular."""
     font, regular = family[weight], family["Regular"]
     marks, dots = SENTENCE_MARKS + BRACKETS_AND_QUOTES, "\u00b7\u2219"
     ink = {one: regular.inked(regular.cmap[ord(one)]) for one in marks + NUMBER_SYMBOLS}
@@ -312,7 +313,7 @@ def test_two_marks_stand_where_their_ink_and_their_boxes_let_them(family, weight
                 or {first, second} & set(dots)
             ):
                 wanted = 0
-            elif first in QUOTES and second in ",.\u2026":
+            elif first in HIGH_QUOTES and second in ",.\u2026":
                 wanted = -1
             if kerns[pair] != wanted:
                 astray[pair] = kerns[pair] - wanted

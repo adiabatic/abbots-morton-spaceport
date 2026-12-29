@@ -219,13 +219,17 @@ kerning:
     closer_by_at_most: 1
   # A quotation mark is high above a period or a comma after it, so the two are as close in Bold as in Regular.
   quotes-before-low-marks:
-    left: &quotes [quotesingle, quotedbl, quoteleft, quoteright, quotedblleft, quotedblright]
+    left: [quotesingle, quotedbl, quoteleft, quoteright, quotedblleft, quotedblright]
     right: [comma, period, ellipsis]
     apart: {regular: 1, bold: 1}
     closer_by_at_most: 1
-  # Two high quotation marks, as where a quotation ends inside another, would read as one mark a pixel apart, and typed periods stand as far apart as the dots of an ellipsis.
+  # Two quotation marks, as where a quotation starts or ends inside another, would read as one mark a pixel apart, and typed periods stand as far apart as the dots of an ellipsis.
   quotes-apart-from-quotes:
-    left: *quotes
+    left: &quotes
+      [
+        quotesingle, quotedbl, quoteleft, quoteright, quotedblleft, quotedblright, quotesinglbase, quotedblbase,
+        guillemotleft, guillemotright, guilsinglleft, guilsinglright,
+      ]
     right: *quotes
     apart: {regular: 2, bold: 2}
     closer_by_at_most: 0
