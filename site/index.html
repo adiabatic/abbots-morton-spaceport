@@ -12,7 +12,7 @@
     }
 
     body {
-      max-width: 67ch;
+      max-width: calc(67 * 7em / 11);
       font-size: var(--font-size);
     }
 
@@ -43,7 +43,7 @@
     /* In a narrow container, one table holds every row so the columns line up top to bottom. In a wide one, two tables split between ·Roe and ·Loch sit side by side instead. Both layouts hold the same rows. */
     #sample-quikscript-full,
     #sample-quikscript-split table {
-      border-spacing: 1ch 0;
+      border-spacing: calc(7em / 11) 0;
 
       td {
         padding: 0;
@@ -54,7 +54,7 @@
       display: none;
     }
 
-    @container (width > 44ch) {
+    @container (width > calc(44 * 7em / 11)) {
       #sample-quikscript-full {
         display: none;
       }
@@ -63,7 +63,7 @@
         display: flex;
         align-items: start;
         justify-content: center;
-        gap: 0 3ch;
+        gap: 0 calc(3 * 7em / 11);
       }
     }
 
@@ -90,11 +90,11 @@
       }
 
       input[type="text"] {
-        flex: 1 1 14ch;
+        flex: 1 1 calc(14 * 7em / 11);
         min-width: 0;
 
         /* In a narrow panel the box takes a row of its own, and the two buttons share the next. */
-        @container (width < 40ch) {
+        @container (width < calc(40 * 7em / 11)) {
           flex-basis: 100%;
         }
         padding: 0.25em 0.5em;
@@ -119,7 +119,7 @@
       label {
         display: grid;
         grid-template-columns: auto 1fr;
-        gap: 0 1ch;
+        gap: 0 calc(7em / 11);
         align-items: baseline;
         margin-top: 0.125rem;
         cursor: pointer;

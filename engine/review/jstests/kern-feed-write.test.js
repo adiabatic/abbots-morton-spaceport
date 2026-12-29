@@ -10,7 +10,7 @@ const MARKS = [...QUOTES, ...DASHES, 'comma'];
 const LEADS = ['qsZoo[full]', 'qsZoo[half]', 'qsThey_qsZoo', 'qsGay[sole entry=baseline]', 'qsGay[sole entry=none]', 'qsEat', ...MARKS];
 const FOLLOWS = ['qsEat', 'qsPea', 'qsWhy[full exit=none]', 'qsWhy[full exit=x-height]', 'quoteleft', 'comma'];
 const GROUPS = {
-  untightened: MARKS,
+  'every-mark': MARKS,
   dashes: DASHES,
   'curly-quotes': QUOTES,
   'opening-quotes': ['quoteleft', 'quotedblleft'],
@@ -18,7 +18,7 @@ const GROUPS = {
 };
 
 const model = (() => {
-  const doc = { ink_x: 1, configs: ['default'], runes: [], glyphs: [], sides: [], pairs: [], joined: [], texts: [], rune_pairs: [] };
+  const doc = { ink_x: 0, configs: ['default'], runes: [], glyphs: [], sides: [], pairs: [], joined: [], texts: [], rune_pairs: [] };
   const add = (facing) => (name) => {
     const { rune: runeName, stance } = keysOf(name);
     let rune = doc.runes.findIndex((one) => one.name === runeName);
@@ -95,7 +95,8 @@ function valuesOf(records) {
 const record = (owner, lead, follow, by) => ({ owner, lead, follow, by });
 const group = (name, follow, by) => record(name, name, follow, by);
 const letter = (lead, follow, by) => record(keysOf(lead).rune, lead, follow, by);
-const BLANKET = group('untightened', '*', -1);
+// A group's one record for every letter (`{right: {class: runes}}`), under every narrower one.
+const EVERY_LETTER = group('every-mark', '*', -1);
 
 function written(records, writes) {
   const held = [...records];
@@ -130,35 +131,41 @@ test('a side’s name gives its keys', () => {
 });
 
 test('the marks of a whole group take one record of the group', () => {
-  const plan = check([BLANKET], before(QUOTES, 'qsPea'), -2);
+  const plan = check([], before(QUOTES, 'qsPea'), -1);
   assert.deepEqual(scopes(plan), ['curly-quotes|qsPea']);
-  assert.deepEqual(scopes(check([BLANKET], before(QUOTES.filter((name) => name.endsWith('left')), 'qsPea'), -2)), ['opening-quotes|qsPea']);
-  assert.deepEqual(scopes(check([BLANKET], before(DASHES, 'qsWhy[full exit=none]'), -2)), ['dashes|qsWhy[full exit=none]']);
+  assert.deepEqual(scopes(check([], before(QUOTES.filter((name) => name.endsWith('left')), 'qsPea'), -1)), ['opening-quotes|qsPea']);
+  assert.deepEqual(scopes(check([], before(DASHES, 'qsWhy[full exit=none]'), -1)), ['dashes|qsWhy[full exit=none]']);
 });
 
 test('a mark turned off keeps its value, and the narrower group or the mark’s own record is written', () => {
-  assert.deepEqual(scopes(check([BLANKET], before(['quoteleft', 'quotedblleft', 'quoteright'], 'qsPea'), -2)), ['opening-quotes|qsPea', 'quoteright|qsPea']);
-  assert.deepEqual(scopes(check([BLANKET], before(['hyphen', 'endash'], 'qsPea'), -2)), ['hyphen|qsPea', 'endash|qsPea']);
-  assert.deepEqual(scopes(check([BLANKET], before(['hyphen'], 'qsPea'), -2)), ['hyphen|qsPea']);
+  assert.deepEqual(scopes(check([], before(['quoteleft', 'quotedblleft', 'quoteright'], 'qsPea'), -1)), ['opening-quotes|qsPea', 'quoteright|qsPea']);
+  assert.deepEqual(scopes(check([], before(['hyphen', 'endash'], 'qsPea'), -1)), ['hyphen|qsPea', 'endash|qsPea']);
+  assert.deepEqual(scopes(check([], before(['hyphen'], 'qsPea'), -1)), ['hyphen|qsPea']);
+});
+
+test('a group’s record for every letter gives way to a narrower group’s, and to a mark’s own', () => {
+  assert.deepEqual(scopes(check([EVERY_LETTER], before(QUOTES, 'qsPea'), -2)), ['curly-quotes|qsPea']);
+  assert.deepEqual(scopes(check([EVERY_LETTER], before(['quoteleft', 'quotedblleft', 'quoteright'], 'qsPea'), -2)), ['opening-quotes|qsPea', 'quoteright|qsPea']);
+  assert.deepEqual(scopes(check([EVERY_LETTER], before(['hyphen'], 'qsPea'), 0)), ['hyphen|qsPea']);
 });
 
 test('where narrower groups decide every mark of a broad one, each of them is written', () => {
-  const records = [BLANKET, group('opening-quotes', 'qsEat', -3), group('closing-quotes', 'qsEat', -2)];
-  assert.deepEqual(scopes(check(records, before(QUOTES, 'qsEat'), -1)), ['opening-quotes|qsEat', 'closing-quotes|qsEat']);
-  const half = [BLANKET, group('opening-quotes', 'qsEat', -3)];
-  assert.deepEqual(scopes(check(half, before(QUOTES, 'qsEat'), -2)), ['opening-quotes|qsEat', 'closing-quotes|qsEat'], 'of two records either way, the ones that decide all their marks');
+  const records = [group('opening-quotes', 'qsEat', -2), group('closing-quotes', 'qsEat', -1)];
+  assert.deepEqual(scopes(check(records, before(QUOTES, 'qsEat'), 0)), ['opening-quotes|qsEat', 'closing-quotes|qsEat']);
+  const half = [group('opening-quotes', 'qsEat', -2)];
+  assert.deepEqual(scopes(check(half, before(QUOTES, 'qsEat'), -1)), ['opening-quotes|qsEat', 'closing-quotes|qsEat'], 'of two records either way, the ones that decide all their marks');
 });
 
 test('a member with its own record gets one when it is on, and does not stop the group when it is off', () => {
-  const records = [BLANKET, letter('quoteright', 'qsPea', 1)];
-  assert.deepEqual(scopes(check(records, before(QUOTES, 'qsPea'), -2)), ['curly-quotes|qsPea', 'quoteright|qsPea']);
-  assert.deepEqual(scopes(check(records, before(QUOTES.filter((name) => name !== 'quoteright'), 'qsPea'), -2)), ['curly-quotes|qsPea']);
+  const records = [letter('quoteright', 'qsPea', 1)];
+  assert.deepEqual(scopes(check(records, before(QUOTES, 'qsPea'), -1)), ['curly-quotes|qsPea', 'quoteright|qsPea']);
+  assert.deepEqual(scopes(check(records, before(QUOTES.filter((name) => name !== 'quoteright'), 'qsPea'), -1)), ['curly-quotes|qsPea']);
 });
 
 test('a group that refuses edits is passed over', () => {
-  const values = valuesOf([BLANKET]);
+  const values = valuesOf([]);
   values.payload.groups['curly-quotes'].refusal = 'hand-written';
-  assert.deepEqual(scopes(planWrites(model, values, before(QUOTES, 'qsPea'), -2)), ['opening-quotes|qsPea', 'closing-quotes|qsPea']);
+  assert.deepEqual(scopes(planWrites(model, values, before(QUOTES, 'qsPea'), -1)), ['opening-quotes|qsPea', 'closing-quotes|qsPea']);
 });
 
 test('a letter’s record that a ligature would take with it holds the ligature where it is', () => {
@@ -175,7 +182,9 @@ test('two sides of a letter before a mark take a record each, and a letter befor
 });
 
 test('pairs at the value already need no record', () => {
-  assert.deepEqual(planWrites(model, valuesOf([BLANKET]), before(QUOTES, 'qsPea'), -1).writes, []);
+  assert.deepEqual(planWrites(model, valuesOf([]), before(QUOTES, 'qsPea'), 0).writes, []);
+  assert.deepEqual(planWrites(model, valuesOf([group('curly-quotes', 'qsPea', -1)]), before(QUOTES, 'qsPea'), -1).writes, []);
+  assert.deepEqual(planWrites(model, valuesOf([EVERY_LETTER]), before(QUOTES, 'qsPea'), -1).writes, []);
 });
 
 test('a server that reports no groups is asked for no group’s record', () => {
@@ -204,7 +213,7 @@ test('over many sets of records and answers, an answer moves its own pairs and n
   const some = (list) => list.filter(() => random(3) > 0);
   const counts = { planned: 0, refused: 0, groups: 0, holds: 0 };
   for (let round = 0; round < 4000; round += 1) {
-    const records = random(4) > 0 ? [BLANKET] : [];
+    const records = random(4) > 0 ? [EVERY_LETTER] : [];
     for (let left = random(7); left > 0; left -= 1) {
       const follow = random(5) === 0 ? 'qsWhy' : FOLLOWS[random(FOLLOWS.length)];
       const names = Object.keys(GROUPS);

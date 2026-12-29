@@ -28,15 +28,16 @@ const ELL = ['#..', '#..', '#..', '#..', '#..', '###'];
 const SEVEN = ['###', '..#', '..#', '..#', '..#', '..#'];
 const GAMMA = ['###', '#..', '#..', '#..', '#..', '#..'];
 const JAY = ['..#', '..#', '..#', '..#', '..#', '###'];
+const BAR = ['#', '#', '#', '#', '#', '#'];
 const HIGH = ['#', '#'];
 const high = (name, label) => [name, HIGH, { y: 7, mark: true, label }];
 
 function inventoryOf(leads, follows, { manual = [] } = {}) {
-  const doc = { ink_x: 1, configs: ['default'], runes: [], glyphs: [], sides: [], pairs: [], joined: [], texts: [], rune_pairs: [] };
+  const doc = { ink_x: 0, configs: ['default'], runes: [], glyphs: [], sides: [], pairs: [], joined: [], texts: [], rune_pairs: [] };
   const add = (facing) => ([name, rows, { y = 0, mark = false, stance = null, label = null } = {}]) => {
     let rune = doc.runes.findIndex((one) => one.name === name);
     if (rune < 0) rune = doc.runes.push({ name, label: label ?? `·${name.replaceAll('_qs', '+').replace('qs', '')}`, letters: [], ...(mark && { glyph: true }) }) - 1;
-    const glyph = doc.glyphs.push({ name, rune, rows, y, adv: rows[0].length + (mark ? 2 : 1) }) - 1;
+    const glyph = doc.glyphs.push({ name, rune, rows, y, adv: rows[0].length + 1 }) - 1;
     return { side: doc.sides.push({ facing, name: stance ? `${name}[${stance}]` : name, rune, stance }) - 1, glyph };
   };
   const right = leads.map(add('leading'));
@@ -49,8 +50,8 @@ function inventoryOf(leads, follows, { manual = [] } = {}) {
 
 const GROUPS = { 'curly-quotes': { members: ['quoteleft', 'quoteright', 'quotedblleft', 'quotedblright'] }, 'opening-quotes': { members: ['quoteleft', 'quotedblleft'] }, 'closing-quotes': { members: ['quoteright', 'quotedblright'] } };
 
-function valuesOf(by, { decided, tried, kept = [], apart = [], blanket = [], holds = [] } = {}) {
-  const values = Object.entries(by).map(([key, value]) => ({ lead: key.split('|')[0], follow: key.split('|')[1], by: value, deciders: [{ file: 'x.yaml', path: blanket.includes(key) ? 'kern_groups.untightened.kern[0]' : 'kern[0]' }] }));
+function valuesOf(by, { decided, tried, kept = [], apart = [], holds = [] } = {}) {
+  const values = Object.entries(by).map(([key, value]) => ({ lead: key.split('|')[0], follow: key.split('|')[1], by: value, deciders: [{ file: 'x.yaml', path: 'kern[0]' }] }));
   return indexValues({ format: 'ams-kern-values/1', live: { values, error: null }, apart: { pairs: apart }, decided: { facing: {}, letters: {}, ...decided }, tried: { facing: {}, letters: {}, ...tried }, groups: GROUPS, holds, feed: { kept, stale: [], error: null } });
 }
 
@@ -187,12 +188,11 @@ test('skipped cards go to the back in the order they were skipped', () => {
 
 const curly = [high('quoteleft', '‘'), high('quoteright', '’'), high('quotedblleft', '“'), high('quotedblright', '”')];
 const quoted = inventoryOf([...curly, high('asterisk', '*'), high('dagger', '†')], [['qsJay', JAY]]);
-const blanketed = { blanket: quoted.pairKeys };
 
 test('the marks of a family beside a letter are one card, which names them and the groups among them', () => {
-  const card = feedOf(quoted, allAt(quoted, -1), blanketed).find((one) => one.key.startsWith('curly-quotes'));
-  assert.deepEqual([card.key, card.section, card.kind, card.pairs.length], ['curly-quotes:letters:-1:-2', FEED_AFTER_MARKS, 'undone', 4]);
-  assert.equal(questionText(quoted, card), '·Jay after ‘, ’, “ and ” is at the default −1; the spacing rule alone suggests −2.');
+  const card = feedOf(quoted, {}).find((one) => one.key.startsWith('curly-quotes'));
+  assert.deepEqual([card.key, card.section, card.kind, card.pairs.length], ['curly-quotes:letters:0:-1', FEED_AFTER_MARKS, 'undone', 4]);
+  assert.equal(questionText(quoted, card), '·Jay after ‘, ’, “ and ” is not kerned yet; the spacing rule alone suggests −1.');
   const marks = cardMarks(quoted, card);
   assert.deepEqual(marks.map((mark) => [mark.side, mark.name, mark.text, names(quoted, mark.pairs)]), [
     ['lead', 'quoteleft', '‘', ['quoteleft|qsJay']],
@@ -205,17 +205,15 @@ test('the marks of a family beside a letter are one card, which names them and t
 });
 
 test('an answer for some of a card’s marks leaves the rest an open card with the same key and place', () => {
-  const by = allAt(quoted, -1);
-  const before = feedOf(quoted, by, blanketed);
+  const before = feedOf(quoted, {});
   assert.equal(before.length, 3);
   const card = before.find((one) => one.key.startsWith('curly-quotes'));
-  const answered = { ...by, 'quoteleft|qsJay': -2, 'quotedblleft|qsJay': -2 };
-  const parts = { blanket: quoted.pairKeys.filter((key) => answered[key] === -1) };
-  const after = feedOf(quoted, answered, parts, { before });
+  const answered = { 'quoteleft|qsJay': -1, 'quotedblleft|qsJay': -1 };
+  const after = feedOf(quoted, answered, {}, { before });
   assert.deepEqual(keys(after), keys(before));
   const left = after.find((one) => one.key === card.key);
   assert.deepEqual([left.kind, names(quoted, left.pairs)], ['undone', ['quoteright|qsJay', 'quotedblright|qsJay']]);
-  const keeping = feedOf(quoted, answered, { ...parts, kept: [kept('quoteright|qsJay', -1, -2)] }, { before });
+  const keeping = feedOf(quoted, answered, { kept: [kept('quoteright|qsJay', 0, -1)] }, { before });
   assert.deepEqual(names(quoted, keeping.find((one) => one.key === card.key).pairs), ['quotedblright|qsJay'], 'a mark the author keeps is off the card');
 });
 
@@ -229,14 +227,16 @@ test('an answer for some of a letter’s stances leaves the rest an open card wi
 });
 
 test('a family of quotes the author split, opening from closing or single from double, raises no card on membership alone', () => {
-  // The clearance rule gives −2 here, and the marks that differ from it are the only ones with a choice behind them for this letter.
+  // The clearance rule gives −1 here, and the marks that differ from it are the only ones with a choice behind them for this letter.
   const model = inventoryOf(curly, [['qsJay', JAY]]);
-  const opening = { 'quoteleft|qsJay': -3, 'quotedblleft|qsJay': -3, 'quoteright|qsJay': -2, 'quotedblright|qsJay': -2 };
+  const opening = { 'quoteleft|qsJay': -2, 'quotedblleft|qsJay': -2, 'quoteright|qsJay': -1, 'quotedblright|qsJay': -1 };
   assert.deepEqual(feedOf(model, opening), []);
-  const single = { 'quoteleft|qsJay': -3, 'quoteright|qsJay': -3, 'quotedblleft|qsJay': -2, 'quotedblright|qsJay': -2 };
+  const single = { 'quoteleft|qsJay': -2, 'quoteright|qsJay': -2, 'quotedblleft|qsJay': -1, 'quotedblright|qsJay': -1 };
   assert.deepEqual(feedOf(model, single), []);
-  const leftOut = { 'quoteleft|qsJay': -3, 'quotedblleft|qsJay': -3, 'quotedblright|qsJay': -3, 'quoteright|qsJay': -2 };
-  assert.deepEqual(feedOf(model, leftOut, { blanket: ['quoteright|qsJay'] }), [], 'one mark left out of an answer');
+  // Before a stem it gives 0, which is the value of the one mark no record sets.
+  const stem = inventoryOf(curly, [['qsBar', BAR]]);
+  const leftOut = { 'quoteleft|qsBar': -1, 'quotedblleft|qsBar': -1, 'quotedblright|qsBar': -1 };
+  assert.deepEqual(feedOf(stem, leftOut), [], 'one mark left out of an answer');
 });
 
 test('marks beside marks are asked about only when the reader turns their section on', () => {
@@ -249,6 +249,21 @@ test('marks beside marks are asked about only when the reader turns their sectio
   assert.deepEqual(Object.keys(standing), [...FEED_SECTIONS, 'total']);
   assert.equal(standing.total, FEED_SECTIONS.reduce((sum, section) => sum + standing[section], 0));
   for (const section of FEED_SECTIONS) assert.notEqual(feedSectionLabel(section), section);
+});
+
+test('a mark and a letter whose ink comes too near at 0 are asked about, to be set looser', () => {
+  // Half ·Tea stands over the next letter, whose stem starts a pixel left of it and so touches the stem before it.
+  const model = inventoryOf([['colon', BAR, { mark: true, label: ':' }]], [['qsTea', ['#'], { y: 8 }]]);
+  const { doc } = model;
+  Object.assign(doc.sides[1], { bitmap: 'over-next', cells: [1] });
+  doc.glyphs.push({ name: 'next', rune: 1, rows: BAR, y: 0, adv: 2 });
+  doc.texts.push({ manual: false, gaps: [-1], glyphs: [1, 2], x: [0, -1] });
+  doc.joined.push({ member: [1, 2], witness: 0, at: 0 });
+  const [card, ...rest] = feedOf(model, {});
+  assert.deepEqual(rest, []);
+  assert.deepEqual([card.key, card.section, card.kind], ['colons:letters:0:1', FEED_AFTER_MARKS, 'undone']);
+  assert.equal(questionText(model, card), '·Tea after : is not kerned yet; the spacing rule alone suggests +1.');
+  assert.deepEqual(feedOf(model, { 'colon|qsTea': 1 }), []);
 });
 
 test('the letters on one side of a family of marks that the rule speaks for are one card, the most common first', () => {
@@ -293,7 +308,9 @@ test('a letter card’s items are its shapes', () => {
 
 test('a card names every mark it asks about, in a word where the mark does not show well', () => {
   const marks = [high('parenright', ')'), high('bracketright', ']'), high('periodcentered.lowered', 'periodcentered.lowered'), high('qsAngleParenLeft', 'qsAngleParenLeft')];
-  const model = inventoryOf([['qsOne', ELL], high('parenright', ')'), high('bracketright', ']')], marks);
+  // Low marks before the high ones, so that two marks have room between them as a letter and a mark do.
+  const low = (name, label) => [name, HIGH, { mark: true, label }];
+  const model = inventoryOf([['qsOne', ELL], low('parenright', ')'), low('bracketright', ']')], marks);
   const found = new Map(feedOf(model, {}, {}, { sections: FEED_SECTIONS }).map((card) => [card.key, card]));
   const label = (key) => cardLabel(model, found.get(key));
   assert.equal(label('letters:brackets:0:-1'), '·One before ) and ]');

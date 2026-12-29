@@ -9,8 +9,6 @@ namespace ams_build
 
 /// Font units a pixel.
 pub const PIXEL: i64 = 50
-/// How many pixels an anchor's x is shifted by, the ink's offset in its glyph.
-pub const INK_X_OFFSET: i64 = 1
 
 /// The heights of the `curs` lookups in their order, in pixels.
 pub const CURS_HEIGHT_YS: [i64; 4] = [0, 5, 6, 8]
@@ -56,10 +54,10 @@ pub struct KernEnds {
     pub exit: Option<(i64, i64)>,
 }
 
-/// An anchor of a glyph in font units. A coordinate past 64 bits wraps.
+/// An anchor of a glyph in font units. Its x counts from the left of the glyph's drawing, which is the glyph's origin. A coordinate past 64 bits wraps.
 priv fn curs_units(anchor: Option<(i64, i64)>) -> Option<(i64, i64)> {
     let .Some(at) = anchor else { return .None }
-    .Some((at.0.wrapping_add(INK_X_OFFSET).wrapping_mul(PIXEL), at.1.wrapping_mul(PIXEL)))
+    .Some((at.0.wrapping_mul(PIXEL), at.1.wrapping_mul(PIXEL)))
 }
 
 priv fn listed_curs_heights() -> str {

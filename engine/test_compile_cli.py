@@ -465,15 +465,22 @@ def test_a_kern_request_writes_the_fonts_a_whole_compile_writes(recompile, befor
 
 def test_resolved_kern_records_write_the_font_their_statements_do(recompile):
     text = recompile.at("kern.json")
-    lead, follow = "@qs_kern_lead_0", "@qs_kern_follow_0_0"
+    leads, follows = ("@qs_kern_lead_0", "@qs_kern_lead_1"), ("@qs_kern_follow_0_0", "@qs_kern_follow_1_0")
     rules = [
-        {"chain": "pos", "before": [], "at": [[lead, "qs_kern_value_m50"]], "after": [follow]},
-        {"chain": "pos", "before": [], "at": [[lead, "qs_kern_value_m50"]], "after": ["uni200C", follow]},
+        {"chain": "pos", "before": [], "at": [[lead, "qs_kern_value_m50"]], "after": after}
+        for lead, follow in zip(leads, follows)
+        for after in ([follow], ["uni200C", follow])
     ]
     code = [
-        {"lookup": "qs_kern_value_m50", "statements": [{"pos": [["qsPea"]], "value": [0, 0, -50, 0]}]},
-        {"class": lead, "glyphs": ["qsPea"]},
-        {"class": follow, "glyphs": ["qsTea"]},
+        {
+            "lookup": "qs_kern_value_m50",
+            "statements": [{"pos": [["qsPea", "space"]], "value": [0, 0, -50, 0]}],
+        },
+        # The binary kerns the word space beside the records (`set_word_space` in engine/build-blood/kern_stage.blood).
+        {"class": leads[0], "glyphs": ["qsPea"]},
+        {"class": follows[0], "glyphs": ["qsTea", "space"]},
+        {"class": leads[1], "glyphs": ["space"]},
+        {"class": follows[1], "glyphs": ["space"]},
         {"feature": "kern", "statements": [{"lookup": "qs_kern", "skips_marks": True, "statements": rules}]},
     ]
     text.write_text(json.dumps(code))

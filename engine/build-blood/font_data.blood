@@ -70,8 +70,9 @@ pub struct KernRule {
     pub except_left: Option<Vec<str>> = .None,
     pub except_right: Option<Vec<str>> = .None,
     pub right_group: Option<str> = .None,
-    /// Whether the right side is the font's Quikscript letters.
-    pub right_quikscript: bool = false,
+    /// Whether a side is the font's Quikscript letters, or every other glyph, None where the rule does not say.
+    pub left_quikscript: Option<bool> = .None,
+    pub right_quikscript: Option<bool> = .None,
     pub value: i64 = 0,
     pub regular: bool = true,
     pub bold: bool = true,
@@ -86,16 +87,16 @@ pub fn kerns_by_weight(kerning: Map<str, KernRule>) -> bool {
     false
 }
 
-/// Whether a selector names a Quikscript glyph or glyph family.
+/// Whether a selector names a Quikscript letter or ligature, or a family of one. An angle parenthesis is neither.
 priv fn font_data_names_rune(selector: Option<Vec<str>>) -> bool {
     let .Some(names) = selector else { return false }
     for name in names {
-        if name.starts_with("qs") { return true }
+        if assembly_is_quikscript_letter(name) { return true }
     }
     false
 }
 
-/// Whether the rule kerns a Quikscript glyph by name.
+/// Whether the rule kerns a Quikscript letter by name.
 priv fn KernRule.names_a_rune(rule: KernRule) -> bool {
     font_data_names_rune(rule.left) || font_data_names_rune(rule.right) || font_data_names_rune(rule.left_family) || font_data_names_rune(rule.right_family) || font_data_names_rune(rule.left_stance) || font_data_names_rune(rule.right_stance)
 }
@@ -187,7 +188,7 @@ priv fn font_data_joined(names: [str], between: str) -> str {
     out
 }
 
-/// The Latin kern rules that name a Quikscript glyph in a selector that names glyphs, sorted.
+/// The Latin kern rules that name a Quikscript letter in a selector that names glyphs, sorted.
 pub fn FontSources.rules_naming_a_rune(sources: FontSources) -> Vec<str> {
     let naming: Vec<str> = []
     let names = sources.kerning.keys_view()
@@ -264,7 +265,7 @@ pub fn read_sources(paths: [str], names: Map<str, u32>) -> FontSources needs { s
     if with_marks is .Some(listed) { listed.add_records(mut glyphs)? }
     let sources = FontSources { metadata: found, glyphs, kerning }
     let naming = sources.rules_naming_a_rune()
-    if !naming.is_empty() { fail build_failure("the Latin kern rules ${font_data_joined(naming, ", ")} name a Quikscript glyph; the runes' `kern:` blocks own every kern between rune glyphs") }
+    if !naming.is_empty() { fail build_failure("the Latin kern rules ${font_data_joined(naming, ", ")} name a Quikscript letter; the runes' `kern:` blocks own every kern between rune glyphs") }
     sources
 }
 
@@ -572,6 +573,13 @@ priv fn font_data_weights(doc: ams_spec.Composed, id: u32, what: str) -> (bool, 
     (regular, bold)
 }
 
+/// A selector's `true` or `false`.
+priv fn font_data_true_or_false(doc: ams_spec.Composed, id: u32, what: str) -> bool fails { BuildError } {
+    let said = doc.text(doc.node(id))
+    if said != "true" && said != "false" { fail font_data_at(doc, id, "$what is neither `true` nor `false`") }
+    said == "true"
+}
+
 /// The pixels a kern rule's `apart` gives each weight, None for one it does not name.
 priv fn font_data_apart(doc: ams_spec.Composed, id: u32, what: str) -> (Option<i64>, Option<i64>) fails { BuildError } {
     let regular: Option<i64> = .None
@@ -604,10 +612,8 @@ priv fn font_data_kern_rule(doc: ams_spec.Composed, id: u32, name: str) -> KernR
             "except_left" => { rule.except_left = .Some(font_data_strings(doc, value, what)?) },
             "except_right" => { rule.except_right = .Some(font_data_strings(doc, value, what)?) },
             "right_group" => { rule.right_group = .Some(font_data_string(doc, value, what)?) },
-            "right_quikscript" => {
-                if doc.text(doc.node(value)) != "true" { fail font_data_at(doc, value, "$what is not `true`, the one value it takes") }
-                rule.right_quikscript = true
-            },
+            "left_quikscript" => { rule.left_quikscript = .Some(font_data_true_or_false(doc, value, what)?) },
+            "right_quikscript" => { rule.right_quikscript = .Some(font_data_true_or_false(doc, value, what)?) },
             "value" => {
                 rule.value = font_data_integer(doc, value, what)?
                 valued = true

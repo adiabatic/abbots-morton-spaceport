@@ -1,9 +1,9 @@
 // The Latin features the build intends, computed from the glyph files apart from the compile and its feature code, and the font's lookups held to them by what they do to a pair or a glyph, whatever subtables they are written in: what the font lacks, what it does beside, and what it does by another value.
 //
-// - `kern`. A rule adds its value to the advance of each of its left glyphs before each of its right glyphs, and a pair that two rules name takes the sum. A rule with `weights` holds in the weights it lists alone, so that Bold's lookups are held to other rules than Regular's. A family or stance name reaches the glyph of that name and those named with a `.` after it. A rule without a left selector takes every glyph whose record does not list the rule. A rule with a `right_quikscript` takes every Quikscript letter on its right, but not the angle parentheses. A glyph is on a side where one that it kerns as is, unless a name or a record keeps one of them off: a composite kerns as its base, and a glyph whose record names another in `kerns_as` as that one alone. Combining marks are on neither side, and a pair with one counts as moved only by a lookup that does not pass over marks. A rule with an `apart` sets how many blank pixels its weight has between the ink of each of its pairs, whatever the values of the others come to, and the last one that names a pair decides: the pair is moved to where the glyphs' ink, as `readback_ink.blood` draws it for Regular, is that far apart wherever it is level or meets at an edge or a corner, but, where the rule has a `closer_by_at_most`, no more than that many pixels past where the boxes around the ink are that far apart. That holds for two glyphs side by side. With a mark between them or after them the pair has the values alone, which is held as well.
+// - `kern`. A rule adds its value to the advance of each of its left glyphs before each of its right glyphs, and a pair that two rules name takes the sum. A rule with `weights` holds in the weights it lists alone, so that Bold's lookups are held to other rules than Regular's. A family or stance name reaches the glyph of that name and those named with a `.` after it. A rule without a left selector takes every glyph whose record does not list the rule. A rule with a `left_quikscript` or a `right_quikscript` takes every Quikscript letter on that side where it is true, and every other glyph, the angle parentheses among them, where it is false. A glyph is on a side where one that it kerns as is, unless a name or a record keeps one of them off: a composite kerns as its base, and a glyph whose record names another in `kerns_as` as that one alone. Combining marks are on neither side, and a pair with one counts as moved only by a lookup that does not pass over marks. A rule with an `apart` sets how many blank pixels its weight has between the ink of each of its pairs, whatever the values of the others come to, and the last one that names a pair decides: the pair is moved to where the glyphs' ink, as `readback_ink.blood` draws it for Regular, is that far apart wherever it is level or meets at an edge or a corner, but, where the rule has a `closer_by_at_most`, no more than that many pixels past where the boxes around the ink are that far apart. That holds for two glyphs side by side. With a mark between them or after them the pair has the values alone, which is held as well.
 // - `ccmp`. `i` and `j` lose their dot before a top mark, where the font holds both glyphs and a top mark, which is a combining mark whose `y_offset` is not below 0. After that a letter and a combining mark that a composite has as its base and its accent are that composite, unless another mark comes after them.
 // - `mkmk`. A top mark attaches to a top mark before it that has a `top_mark_y`, at that height, in the column where a composite of the two would draw it.
-// - `mark`. A combining mark attaches to every base with an anchor of its side. The base's anchor stands in the middle of the advance the base has before Quikscript glyphs are set closer, moved by the base's own place across and by the mark's adjustments for that base. The mark's anchor is on the origin's vertical, at the bottom of a top mark's bitmap and at the top of any other's.
+// - `mark`. A combining mark attaches to every base with an anchor of its side. The base's anchor stands in the middle of the base's drawing, or of the advance its record gives, moved by the base's own place across and by the mark's adjustments for that base. The mark's anchor is on the origin's vertical, at the bottom of a top mark's bitmap and at the top of any other's.
 namespace ams_build
 
 /// What a Latin kern rule does: each left glyph before each right glyph moves by the value in font units, in Regular, in Bold or in both. A glyph is a place in [`SeniorGlyphs.glyphs`].
@@ -77,8 +77,12 @@ priv fn latin_holds(names: [str], name: str) -> bool {
     false
 }
 
+/// Whether a glyph is a Quikscript letter, and no angle parenthesis, by its name.
+priv fn is_letter(glyph: str) -> bool { glyph.starts_with("qs") && !glyph.starts_with("qsAngleParen") }
+
 /// Whether a kern rule's left selector takes a glyph.
 priv fn SourceKern.names_left(rule: SourceKern, glyph: str) -> bool {
+    if rule.left_quikscript is .Some(letters) { return is_letter(glyph) == letters }
     if rule.left_family is .Some(names) { return reaches(names, glyph) }
     if rule.left_stance is .Some(names) { return reaches(names, glyph) }
     if rule.left is .Some(names) { return latin_holds(names, glyph) }
@@ -88,7 +92,7 @@ priv fn SourceKern.names_left(rule: SourceKern, glyph: str) -> bool {
 /// Whether a kern rule keeps a glyph off its left, by an exception or, where it has no left selector, by the glyph's record.
 priv fn SourceKern.keeps_off_left(rule: SourceKern, glyph: str, record: SourceRecord) -> bool {
     if rule.except_left is .Some(names) { if reaches(names, glyph) { return true } }
-    rule.left_family.is_none() && rule.left_stance.is_none() && rule.left.is_none() && latin_holds(record.kerning, rule.name)
+    rule.left_quikscript.is_none() && rule.left_family.is_none() && rule.left_stance.is_none() && rule.left.is_none() && latin_holds(record.kerning, rule.name)
 }
 
 /// Whether a kern rule keeps a glyph off its right. A group's rule has no exceptions there.
@@ -100,8 +104,8 @@ priv fn SourceKern.keeps_off_right(rule: SourceKern, glyph: str) -> bool {
 
 /// Whether a kern rule's right selector takes a glyph.
 priv fn SourceKern.names_right(rule: SourceKern, glyph: str) -> bool {
-    if rule.right_quikscript { return glyph.starts_with("qs") && !glyph.starts_with("qsAngleParen") }
     if rule.right_group is .Some(group) { return glyph.len() > group.len() && glyph.ends_with(group) && glyph.byte(glyph.len() - group.len() - 1) == '.' }
+    if rule.right_quikscript is .Some(letters) { return is_letter(glyph) == letters }
     if rule.right_family is .Some(names) { return reaches(names, glyph) }
     if rule.right_stance is .Some(names) { return reaches(names, glyph) }
     if rule.right is .Some(names) { return latin_holds(names, glyph) }
@@ -131,11 +135,11 @@ priv fn kerned_places(held: SeniorGlyphs, at: u64) -> Vec<u64> {
 /// Whether a record is of a combining mark that sits on top.
 priv fn is_top_mark(record: SourceRecord) -> bool { record.is_mark && (record.y_offset ?? 0) >= 0 }
 
-/// A base's advance in pixels with a blank pixel on each side, or None for a glyph that neither draws nor gives one.
-priv fn full_advance(record: SourceRecord) -> Option<i64> {
+/// The width in pixels, from a base's origin, that a mark stands in the middle of: the advance its record gives, or its drawing's width, or None for a glyph that has neither.
+priv fn marked_width(record: SourceRecord) -> Option<i64> {
     match record.advance {
         .Whole(pixels) => .Some(pixels),
-        _ => if record.rows() > 0 { .Some(record.width() + 2) } else { .None },
+        _ => if record.rows() > 0 { .Some(record.width()) } else { .None },
     }
 }
 
@@ -182,7 +186,7 @@ priv fn composite_seat(held: SeniorGlyphs, place: u64, mark: SourceRecord, up: M
     let pixel = held.pixel
     let edge = match record.advance {
         .Whole(pixels) => half_down(pixels.saturating_sub(width).saturating_mul(pixel)),
-        _ => pixel,
+        _ => 0,
     }
     .Some(LatinBase { glyph: list_place(place), x: edge.saturating_add(column.saturating_mul(pixel)).saturating_add(overhang(mark).saturating_mul(pixel)), y: row.saturating_mul(pixel) })
 }
@@ -226,11 +230,11 @@ priv fn latin_mark(held: SeniorGlyphs, at: u64, up: Map<u64, u32>) -> LatinMark 
             bases.push(seat)
             continue
         }
-        let .Some(advance) = full_advance(base) else { continue }
+        let .Some(wide) = marked_width(base) else { continue }
         let .Some(up) = if on_top { base.top_mark_y } else { base.bottom_mark_y } else { continue }
         let aside = (if on_top { base.top_mark_x } else { base.bottom_mark_x }) ?? 0
         let name = held.glyphs[place].name
-        let edge = half_down(advance.saturating_sub(record.width())).saturating_add(aside)
+        let edge = half_down(wide.saturating_sub(record.width())).saturating_add(aside)
         let right = mark_move(record.mark_base_x_adjust, record.base_x_adjust, name)
         let raised = mark_move(record.mark_base_y_adjust, record.base_y_adjust, name)
         bases.push(LatinBase { glyph: list_place(place), x: edge.saturating_add(right).saturating_add(overhang(record)).saturating_mul(pixel), y: up.saturating_add(raised).saturating_mul(pixel) })

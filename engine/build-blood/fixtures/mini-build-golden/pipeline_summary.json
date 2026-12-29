@@ -4,7 +4,7 @@
   "total_glyphs": 167,
   "gsub_rule_count": 770,
   "kern_facing_pairs": 306,
-  "kern_rules": 0,
+  "kern_rules": 1,
   "defect_errors": [
     "E-DANGLE dangle:qsDay.full:exit:baseline:reach1: CellId(rune='qsDay', stance='full', entry=None, exit=None, adjustments=()): declined exit at baseline has reaching ink and no unjoined binding",
     "E-DANGLE dangle:qsDay.full.en-y5:exit:baseline:reach1: CellId(rune='qsDay', stance='full', entry='x-height', exit=None, adjustments=()): declined exit at baseline has reaching ink and no unjoined binding",

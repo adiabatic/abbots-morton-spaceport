@@ -6,26 +6,26 @@
     "pass": false,
     "notes": [],
     "divergence_exemplars": [
-      "default E650:E650 position 0 [gap] expected gap 0 at junction (exit (300, 300)) got entry (250, 300) (qsPea.half.ex-y6 -> qsPea.full.en-y6)",
-      "default E650:E653 position 0 [gap] expected gap 0 at junction (exit (300, 0)) got entry (250, 0) (qsPea.full.ex-y0 -> qsDay.half.en-y0)",
-      "default E650:E65A position 0 [gap] expected gap 0 at junction (exit (300, 0)) got entry (250, 0) (qsPea.full.ex-y0 -> qsSee.normal.en-y0)",
-      "default E650:E665 position 0 [gap] expected gap 0 at junction (exit (300, 0)) got entry (250, 0) (qsPea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
-      "default E650:E667 position 0 [gap] expected gap 0 at junction (exit (300, 0)) got entry (250, 0) (qsPea.full.ex-y0 -> qsLow.sole.en-y0)",
-      "default E650:E670 position 0 [gap] expected gap 0 at junction (exit (300, 250)) got entry (250, 250) (qsPea.half.ex-y5 -> qsIt.sole.en-y5)",
-      "default E650:E67A position 0 [gap] expected gap 0 at junction (exit (300, 0)) got entry (250, 0) (qsPea.full.ex-y0 -> qsUtter.mono.en-y0)",
-      "default E652:E653 position 0 [gap] expected gap 0 at junction (exit (150, 0)) got entry (100, 0) (qsTea.full.ex-y0 -> qsDay.half.en-y0.en-ext-1)",
-      "default E652:E65A position 0 [gap] expected gap 0 at junction (exit (150, 0)) got entry (100, 0) (qsTea.full.ex-y0 -> qsSee.normal.en-y0)",
-      "default E652:E665 position 0 [gap] expected gap 0 at junction (exit (150, 0)) got entry (100, 0) (qsTea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
-      "default E652:E667 position 0 [gap] expected gap 0 at junction (exit (150, 0)) got entry (100, 0) (qsTea.full.ex-y0 -> qsLow.sole.en-y0)",
-      "default E652:E670 position 0 [gap] expected gap 0 at junction (exit (150, 250)) got entry (100, 250) (qsTea.half.ex-y5 -> qsIt.sole.en-y5.en-ext-1)",
-      "default E652:E67A position 0 [gap] expected gap 0 at junction (exit (150, 0)) got entry (100, 0) (qsTea.full.ex-y0 -> qsUtter.mono.en-y0)",
-      "default E653:E652 position 0 [gap] expected gap 0 at junction (exit (300, 0)) got entry (250, 0) (qsDay.full.ex-y0 -> qsTea.full.en-y0)",
-      "default E653:E653 position 0 [gap] expected gap 0 at junction (exit (300, 0)) got entry (250, 0) (qsDay.full.ex-y0 -> qsDay.half.en-y0)",
-      "default E653:E65A position 0 [gap] expected gap 0 at junction (exit (300, 0)) got entry (250, 0) (qsDay.full.ex-y0 -> qsSee.normal.en-y0)",
-      "default E653:E665 position 0 [gap] expected gap 0 at junction (exit (300, 0)) got entry (250, 0) (qsDay.full.ex-y0 -> qsMay.loop.en-y0)",
-      "default E653:E667 position 0 [gap] expected gap 0 at junction (exit (300, 0)) got entry (250, 0) (qsDay.full.ex-y0 -> qsLow.sole.en-y0)",
-      "default E653:E670 position 0 [gap] expected gap 0 at junction (exit (300, 0)) got entry (250, 0) (qsDay.full.ex-y0 -> qsIt.sole.en-y0)",
-      "default E65A:E650 position 0 [gap] expected gap 0 at junction (exit (400, 300)) got entry (350, 300) (qsSee.curled-over.ex-y6 -> qsPea.full.en-y6)"
+      "default E650:E650 position 0 [gap] expected gap 0 at junction (exit (250, 300)) got entry (200, 300) (qsPea.half.ex-y6 -> qsPea.full.en-y6)",
+      "default E650:E653 position 0 [gap] expected gap 0 at junction (exit (250, 0)) got entry (200, 0) (qsPea.full.ex-y0 -> qsDay.half.en-y0)",
+      "default E650:E65A position 0 [gap] expected gap 0 at junction (exit (250, 0)) got entry (200, 0) (qsPea.full.ex-y0 -> qsSee.normal.en-y0)",
+      "default E650:E665 position 0 [gap] expected gap 0 at junction (exit (250, 0)) got entry (200, 0) (qsPea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
+      "default E650:E667 position 0 [gap] expected gap 0 at junction (exit (250, 0)) got entry (200, 0) (qsPea.full.ex-y0 -> qsLow.sole.en-y0)",
+      "default E650:E670 position 0 [gap] expected gap 0 at junction (exit (250, 250)) got entry (200, 250) (qsPea.half.ex-y5 -> qsIt.sole.en-y5)",
+      "default E650:E67A position 0 [gap] expected gap 0 at junction (exit (250, 0)) got entry (200, 0) (qsPea.full.ex-y0 -> qsUtter.mono.en-y0)",
+      "default E652:E653 position 0 [gap] expected gap 0 at junction (exit (100, 0)) got entry (50, 0) (qsTea.full.ex-y0 -> qsDay.half.en-y0.en-ext-1)",
+      "default E652:E65A position 0 [gap] expected gap 0 at junction (exit (100, 0)) got entry (50, 0) (qsTea.full.ex-y0 -> qsSee.normal.en-y0)",
+      "default E652:E665 position 0 [gap] expected gap 0 at junction (exit (100, 0)) got entry (50, 0) (qsTea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
+      "default E652:E667 position 0 [gap] expected gap 0 at junction (exit (100, 0)) got entry (50, 0) (qsTea.full.ex-y0 -> qsLow.sole.en-y0)",
+      "default E652:E670 position 0 [gap] expected gap 0 at junction (exit (100, 250)) got entry (50, 250) (qsTea.half.ex-y5 -> qsIt.sole.en-y5.en-ext-1)",
+      "default E652:E67A position 0 [gap] expected gap 0 at junction (exit (100, 0)) got entry (50, 0) (qsTea.full.ex-y0 -> qsUtter.mono.en-y0)",
+      "default E653:E652 position 0 [gap] expected gap 0 at junction (exit (250, 0)) got entry (200, 0) (qsDay.full.ex-y0 -> qsTea.full.en-y0)",
+      "default E653:E653 position 0 [gap] expected gap 0 at junction (exit (250, 0)) got entry (200, 0) (qsDay.full.ex-y0 -> qsDay.half.en-y0)",
+      "default E653:E65A position 0 [gap] expected gap 0 at junction (exit (250, 0)) got entry (200, 0) (qsDay.full.ex-y0 -> qsSee.normal.en-y0)",
+      "default E653:E665 position 0 [gap] expected gap 0 at junction (exit (250, 0)) got entry (200, 0) (qsDay.full.ex-y0 -> qsMay.loop.en-y0)",
+      "default E653:E667 position 0 [gap] expected gap 0 at junction (exit (250, 0)) got entry (200, 0) (qsDay.full.ex-y0 -> qsLow.sole.en-y0)",
+      "default E653:E670 position 0 [gap] expected gap 0 at junction (exit (250, 0)) got entry (200, 0) (qsDay.full.ex-y0 -> qsIt.sole.en-y0)",
+      "default E65A:E650 position 0 [gap] expected gap 0 at junction (exit (350, 300)) got entry (300, 300) (qsSee.curled-over.ex-y6 -> qsPea.full.en-y6)"
     ]
   },
   "sequences_by_config": {
@@ -58,8 +58,8 @@
         {
           "text": "\ue650\ue650",
           "position": 0,
-          "expected": "gap 0 at junction (exit (300, 300))",
-          "got": "entry (250, 300) (qsPea.half.ex-y6 -> qsPea.full.en-y6)",
+          "expected": "gap 0 at junction (exit (250, 300))",
+          "got": "entry (200, 300) (qsPea.half.ex-y6 -> qsPea.full.en-y6)",
           "kind": "gap",
           "length": 2,
           "rank": 39
@@ -67,8 +67,8 @@
         {
           "text": "\ue650\ue653",
           "position": 0,
-          "expected": "gap 0 at junction (exit (300, 0))",
-          "got": "entry (250, 0) (qsPea.full.ex-y0 -> qsDay.half.en-y0)",
+          "expected": "gap 0 at junction (exit (250, 0))",
+          "got": "entry (200, 0) (qsPea.full.ex-y0 -> qsDay.half.en-y0)",
           "kind": "gap",
           "length": 2,
           "rank": 41
@@ -76,8 +76,8 @@
         {
           "text": "\ue650\ue65a",
           "position": 0,
-          "expected": "gap 0 at junction (exit (300, 0))",
-          "got": "entry (250, 0) (qsPea.full.ex-y0 -> qsSee.normal.en-y0)",
+          "expected": "gap 0 at junction (exit (250, 0))",
+          "got": "entry (200, 0) (qsPea.full.ex-y0 -> qsSee.normal.en-y0)",
           "kind": "gap",
           "length": 2,
           "rank": 42
@@ -85,8 +85,8 @@
         {
           "text": "\ue650\ue665",
           "position": 0,
-          "expected": "gap 0 at junction (exit (300, 0))",
-          "got": "entry (250, 0) (qsPea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
+          "expected": "gap 0 at junction (exit (250, 0))",
+          "got": "entry (200, 0) (qsPea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
           "kind": "gap",
           "length": 2,
           "rank": 43
@@ -94,8 +94,8 @@
         {
           "text": "\ue650\ue667",
           "position": 0,
-          "expected": "gap 0 at junction (exit (300, 0))",
-          "got": "entry (250, 0) (qsPea.full.ex-y0 -> qsLow.sole.en-y0)",
+          "expected": "gap 0 at junction (exit (250, 0))",
+          "got": "entry (200, 0) (qsPea.full.ex-y0 -> qsLow.sole.en-y0)",
           "kind": "gap",
           "length": 2,
           "rank": 44
@@ -103,8 +103,8 @@
         {
           "text": "\ue650\ue670",
           "position": 0,
-          "expected": "gap 0 at junction (exit (300, 250))",
-          "got": "entry (250, 250) (qsPea.half.ex-y5 -> qsIt.sole.en-y5)",
+          "expected": "gap 0 at junction (exit (250, 250))",
+          "got": "entry (200, 250) (qsPea.half.ex-y5 -> qsIt.sole.en-y5)",
           "kind": "gap",
           "length": 2,
           "rank": 45
@@ -112,8 +112,8 @@
         {
           "text": "\ue650\ue67a",
           "position": 0,
-          "expected": "gap 0 at junction (exit (300, 0))",
-          "got": "entry (250, 0) (qsPea.full.ex-y0 -> qsUtter.mono.en-y0)",
+          "expected": "gap 0 at junction (exit (250, 0))",
+          "got": "entry (200, 0) (qsPea.full.ex-y0 -> qsUtter.mono.en-y0)",
           "kind": "gap",
           "length": 2,
           "rank": 47
@@ -121,8 +121,8 @@
         {
           "text": "\ue652\ue653",
           "position": 0,
-          "expected": "gap 0 at junction (exit (150, 0))",
-          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsDay.half.en-y0.en-ext-1)",
+          "expected": "gap 0 at junction (exit (100, 0))",
+          "got": "entry (50, 0) (qsTea.full.ex-y0 -> qsDay.half.en-y0.en-ext-1)",
           "kind": "gap",
           "length": 2,
           "rank": 53
@@ -130,8 +130,8 @@
         {
           "text": "\ue652\ue65a",
           "position": 0,
-          "expected": "gap 0 at junction (exit (150, 0))",
-          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsSee.normal.en-y0)",
+          "expected": "gap 0 at junction (exit (100, 0))",
+          "got": "entry (50, 0) (qsTea.full.ex-y0 -> qsSee.normal.en-y0)",
           "kind": "gap",
           "length": 2,
           "rank": 54
@@ -139,8 +139,8 @@
         {
           "text": "\ue652\ue665",
           "position": 0,
-          "expected": "gap 0 at junction (exit (150, 0))",
-          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
+          "expected": "gap 0 at junction (exit (100, 0))",
+          "got": "entry (50, 0) (qsTea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
           "kind": "gap",
           "length": 2,
           "rank": 55
@@ -148,8 +148,8 @@
         {
           "text": "\ue652\ue667",
           "position": 0,
-          "expected": "gap 0 at junction (exit (150, 0))",
-          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsLow.sole.en-y0)",
+          "expected": "gap 0 at junction (exit (100, 0))",
+          "got": "entry (50, 0) (qsTea.full.ex-y0 -> qsLow.sole.en-y0)",
           "kind": "gap",
           "length": 2,
           "rank": 56
@@ -157,8 +157,8 @@
         {
           "text": "\ue652\ue670",
           "position": 0,
-          "expected": "gap 0 at junction (exit (150, 250))",
-          "got": "entry (100, 250) (qsTea.half.ex-y5 -> qsIt.sole.en-y5.en-ext-1)",
+          "expected": "gap 0 at junction (exit (100, 250))",
+          "got": "entry (50, 250) (qsTea.half.ex-y5 -> qsIt.sole.en-y5.en-ext-1)",
           "kind": "gap",
           "length": 2,
           "rank": 57
@@ -166,8 +166,8 @@
         {
           "text": "\ue652\ue67a",
           "position": 0,
-          "expected": "gap 0 at junction (exit (150, 0))",
-          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsUtter.mono.en-y0)",
+          "expected": "gap 0 at junction (exit (100, 0))",
+          "got": "entry (50, 0) (qsTea.full.ex-y0 -> qsUtter.mono.en-y0)",
           "kind": "gap",
           "length": 2,
           "rank": 59
@@ -175,8 +175,8 @@
         {
           "text": "\ue653\ue652",
           "position": 0,
-          "expected": "gap 0 at junction (exit (300, 0))",
-          "got": "entry (250, 0) (qsDay.full.ex-y0 -> qsTea.full.en-y0)",
+          "expected": "gap 0 at junction (exit (250, 0))",
+          "got": "entry (200, 0) (qsDay.full.ex-y0 -> qsTea.full.en-y0)",
           "kind": "gap",
           "length": 2,
           "rank": 64
@@ -184,8 +184,8 @@
         {
           "text": "\ue653\ue653",
           "position": 0,
-          "expected": "gap 0 at junction (exit (300, 0))",
-          "got": "entry (250, 0) (qsDay.full.ex-y0 -> qsDay.half.en-y0)",
+          "expected": "gap 0 at junction (exit (250, 0))",
+          "got": "entry (200, 0) (qsDay.full.ex-y0 -> qsDay.half.en-y0)",
           "kind": "gap",
           "length": 2,
           "rank": 65
@@ -193,8 +193,8 @@
         {
           "text": "\ue653\ue65a",
           "position": 0,
-          "expected": "gap 0 at junction (exit (300, 0))",
-          "got": "entry (250, 0) (qsDay.full.ex-y0 -> qsSee.normal.en-y0)",
+          "expected": "gap 0 at junction (exit (250, 0))",
+          "got": "entry (200, 0) (qsDay.full.ex-y0 -> qsSee.normal.en-y0)",
           "kind": "gap",
           "length": 2,
           "rank": 66
@@ -202,8 +202,8 @@
         {
           "text": "\ue653\ue665",
           "position": 0,
-          "expected": "gap 0 at junction (exit (300, 0))",
-          "got": "entry (250, 0) (qsDay.full.ex-y0 -> qsMay.loop.en-y0)",
+          "expected": "gap 0 at junction (exit (250, 0))",
+          "got": "entry (200, 0) (qsDay.full.ex-y0 -> qsMay.loop.en-y0)",
           "kind": "gap",
           "length": 2,
           "rank": 67
@@ -211,8 +211,8 @@
         {
           "text": "\ue653\ue667",
           "position": 0,
-          "expected": "gap 0 at junction (exit (300, 0))",
-          "got": "entry (250, 0) (qsDay.full.ex-y0 -> qsLow.sole.en-y0)",
+          "expected": "gap 0 at junction (exit (250, 0))",
+          "got": "entry (200, 0) (qsDay.full.ex-y0 -> qsLow.sole.en-y0)",
           "kind": "gap",
           "length": 2,
           "rank": 68
@@ -220,8 +220,8 @@
         {
           "text": "\ue653\ue670",
           "position": 0,
-          "expected": "gap 0 at junction (exit (300, 0))",
-          "got": "entry (250, 0) (qsDay.full.ex-y0 -> qsIt.sole.en-y0)",
+          "expected": "gap 0 at junction (exit (250, 0))",
+          "got": "entry (200, 0) (qsDay.full.ex-y0 -> qsIt.sole.en-y0)",
           "kind": "gap",
           "length": 2,
           "rank": 69
@@ -229,8 +229,8 @@
         {
           "text": "\ue65a\ue650",
           "position": 0,
-          "expected": "gap 0 at junction (exit (400, 300))",
-          "got": "entry (350, 300) (qsSee.curled-over.ex-y6 -> qsPea.full.en-y6)",
+          "expected": "gap 0 at junction (exit (350, 300))",
+          "got": "entry (300, 300) (qsSee.curled-over.ex-y6 -> qsPea.full.en-y6)",
           "kind": "gap",
           "length": 2,
           "rank": 75
@@ -257,8 +257,8 @@
         {
           "text": "\ue652\ue653",
           "position": 0,
-          "expected": "gap 0 at junction (exit (150, 0))",
-          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsDay.half.en-y0.en-ext-1)",
+          "expected": "gap 0 at junction (exit (100, 0))",
+          "got": "entry (50, 0) (qsTea.full.ex-y0 -> qsDay.half.en-y0.en-ext-1)",
           "kind": "gap",
           "length": 2,
           "rank": 53
@@ -266,8 +266,8 @@
         {
           "text": "\ue652\ue65a",
           "position": 0,
-          "expected": "gap 0 at junction (exit (150, 0))",
-          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsSee.normal.en-y0)",
+          "expected": "gap 0 at junction (exit (100, 0))",
+          "got": "entry (50, 0) (qsTea.full.ex-y0 -> qsSee.normal.en-y0)",
           "kind": "gap",
           "length": 2,
           "rank": 54
@@ -275,8 +275,8 @@
         {
           "text": "\ue652\ue665",
           "position": 0,
-          "expected": "gap 0 at junction (exit (150, 0))",
-          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
+          "expected": "gap 0 at junction (exit (100, 0))",
+          "got": "entry (50, 0) (qsTea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
           "kind": "gap",
           "length": 2,
           "rank": 55
@@ -284,8 +284,8 @@
         {
           "text": "\ue652\ue667",
           "position": 0,
-          "expected": "gap 0 at junction (exit (150, 0))",
-          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsLow.sole.en-y0)",
+          "expected": "gap 0 at junction (exit (100, 0))",
+          "got": "entry (50, 0) (qsTea.full.ex-y0 -> qsLow.sole.en-y0)",
           "kind": "gap",
           "length": 2,
           "rank": 56
@@ -293,8 +293,8 @@
         {
           "text": "\ue652\ue670",
           "position": 0,
-          "expected": "gap 0 at junction (exit (150, 250))",
-          "got": "entry (100, 250) (qsTea.half.ex-y5 -> qsIt.sole.en-y5.en-ext-1)",
+          "expected": "gap 0 at junction (exit (100, 250))",
+          "got": "entry (50, 250) (qsTea.half.ex-y5 -> qsIt.sole.en-y5.en-ext-1)",
           "kind": "gap",
           "length": 2,
           "rank": 57
@@ -302,8 +302,8 @@
         {
           "text": "\ue652\ue67a",
           "position": 0,
-          "expected": "gap 0 at junction (exit (150, 0))",
-          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsUtter.mono.en-y0)",
+          "expected": "gap 0 at junction (exit (100, 0))",
+          "got": "entry (50, 0) (qsTea.full.ex-y0 -> qsUtter.mono.en-y0)",
           "kind": "gap",
           "length": 2,
           "rank": 59
@@ -311,8 +311,8 @@
         {
           "text": "\ue653\ue652",
           "position": 0,
-          "expected": "gap 0 at junction (exit (300, 0))",
-          "got": "entry (250, 0) (qsDay.full.ex-y0 -> qsTea.full.en-y0)",
+          "expected": "gap 0 at junction (exit (250, 0))",
+          "got": "entry (200, 0) (qsDay.full.ex-y0 -> qsTea.full.en-y0)",
           "kind": "gap",
           "length": 2,
           "rank": 64
@@ -320,8 +320,8 @@
         {
           "text": "\ue65a\ue652",
           "position": 0,
-          "expected": "gap 0 at junction (exit (350, 400))",
-          "got": "entry (300, 400) (qsSee.normal.ex-y8 -> qsTea.full.en-y8)",
+          "expected": "gap 0 at junction (exit (300, 400))",
+          "got": "entry (250, 400) (qsSee.normal.ex-y8 -> qsTea.full.en-y8)",
           "kind": "gap",
           "length": 2,
           "rank": 76
@@ -329,8 +329,8 @@
         {
           "text": "\ue665\ue652",
           "position": 0,
-          "expected": "gap 0 at junction (exit (400, 250))",
-          "got": "entry (350, 250) (qsMay.loop.ex-y5.ex-ext-1 -> qsTea.half.en-y5)",
+          "expected": "gap 0 at junction (exit (350, 250))",
+          "got": "entry (300, 250) (qsMay.loop.ex-y5.ex-ext-1 -> qsTea.half.en-y5)",
           "kind": "gap",
           "length": 2,
           "rank": 88
@@ -338,8 +338,8 @@
         {
           "text": "\ue667\ue652",
           "position": 0,
-          "expected": "gap 0 at junction (exit (400, 250))",
-          "got": "entry (350, 250) (qsLow.sole.ex-y5.ex-ext-1 -> qsTea.half.en-y5)",
+          "expected": "gap 0 at junction (exit (350, 250))",
+          "got": "entry (300, 250) (qsLow.sole.ex-y5.ex-ext-1 -> qsTea.half.en-y5)",
           "kind": "gap",
           "length": 2,
           "rank": 100
@@ -347,8 +347,8 @@
         {
           "text": "\ue679\ue652",
           "position": 0,
-          "expected": "gap 0 at junction (exit (500, 0))",
-          "got": "entry (450, 0) (qsOy.sole.ex-y0 -> qsTea.full.en-y0)",
+          "expected": "gap 0 at junction (exit (450, 0))",
+          "got": "entry (400, 0) (qsOy.sole.ex-y0 -> qsTea.full.en-y0)",
           "kind": "gap",
           "length": 2,
           "rank": 124
@@ -356,8 +356,8 @@
         {
           "text": "\ue67a\ue652",
           "position": 0,
-          "expected": "gap 0 at junction (exit (400, 250))",
-          "got": "entry (350, 250) (qsUtter.mono.ex-y5.ex-ext-1 -> qsTea.half.en-y5)",
+          "expected": "gap 0 at junction (exit (350, 250))",
+          "got": "entry (300, 250) (qsUtter.mono.ex-y5.ex-ext-1 -> qsTea.half.en-y5)",
           "kind": "gap",
           "length": 2,
           "rank": 136
@@ -365,8 +365,8 @@
         {
           "text": " \ue652\ue653",
           "position": 1,
-          "expected": "gap 0 at junction (exit (500, 0))",
-          "got": "entry (450, 0) (qsTea.full.ex-y0 -> qsDay.half.en-y0.en-ext-1)",
+          "expected": "gap 0 at junction (exit (450, 0))",
+          "got": "entry (400, 0) (qsTea.full.ex-y0 -> qsDay.half.en-y0.en-ext-1)",
           "kind": "gap",
           "length": 3,
           "rank": 53
@@ -374,8 +374,8 @@
         {
           "text": " \ue652\ue65a",
           "position": 1,
-          "expected": "gap 0 at junction (exit (500, 0))",
-          "got": "entry (450, 0) (qsTea.full.ex-y0 -> qsSee.normal.en-y0)",
+          "expected": "gap 0 at junction (exit (450, 0))",
+          "got": "entry (400, 0) (qsTea.full.ex-y0 -> qsSee.normal.en-y0)",
           "kind": "gap",
           "length": 3,
           "rank": 54
@@ -383,8 +383,8 @@
         {
           "text": " \ue652\ue665",
           "position": 1,
-          "expected": "gap 0 at junction (exit (500, 0))",
-          "got": "entry (450, 0) (qsTea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
+          "expected": "gap 0 at junction (exit (450, 0))",
+          "got": "entry (400, 0) (qsTea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
           "kind": "gap",
           "length": 3,
           "rank": 55
@@ -392,8 +392,8 @@
         {
           "text": " \ue652\ue667",
           "position": 1,
-          "expected": "gap 0 at junction (exit (500, 0))",
-          "got": "entry (450, 0) (qsTea.full.ex-y0 -> qsLow.sole.en-y0)",
+          "expected": "gap 0 at junction (exit (450, 0))",
+          "got": "entry (400, 0) (qsTea.full.ex-y0 -> qsLow.sole.en-y0)",
           "kind": "gap",
           "length": 3,
           "rank": 56
@@ -401,8 +401,8 @@
         {
           "text": " \ue652\ue670",
           "position": 1,
-          "expected": "gap 0 at junction (exit (500, 250))",
-          "got": "entry (450, 250) (qsTea.half.ex-y5 -> qsIt.sole.en-y5.en-ext-1)",
+          "expected": "gap 0 at junction (exit (450, 250))",
+          "got": "entry (400, 250) (qsTea.half.ex-y5 -> qsIt.sole.en-y5.en-ext-1)",
           "kind": "gap",
           "length": 3,
           "rank": 57
@@ -410,8 +410,8 @@
         {
           "text": " \ue652\ue67a",
           "position": 1,
-          "expected": "gap 0 at junction (exit (500, 0))",
-          "got": "entry (450, 0) (qsTea.full.ex-y0 -> qsUtter.mono.en-y0)",
+          "expected": "gap 0 at junction (exit (450, 0))",
+          "got": "entry (400, 0) (qsTea.full.ex-y0 -> qsUtter.mono.en-y0)",
           "kind": "gap",
           "length": 3,
           "rank": 59
@@ -419,8 +419,8 @@
         {
           "text": " \ue653\ue652",
           "position": 1,
-          "expected": "gap 0 at junction (exit (650, 0))",
-          "got": "entry (600, 0) (qsDay.full.ex-y0 -> qsTea.full.en-y0)",
+          "expected": "gap 0 at junction (exit (600, 0))",
+          "got": "entry (550, 0) (qsDay.full.ex-y0 -> qsTea.full.en-y0)",
           "kind": "gap",
           "length": 3,
           "rank": 64
@@ -428,8 +428,8 @@
         {
           "text": " \ue65a\ue652",
           "position": 1,
-          "expected": "gap 0 at junction (exit (700, 400))",
-          "got": "entry (650, 400) (qsSee.normal.ex-y8 -> qsTea.full.en-y8)",
+          "expected": "gap 0 at junction (exit (650, 400))",
+          "got": "entry (600, 400) (qsSee.normal.ex-y8 -> qsTea.full.en-y8)",
           "kind": "gap",
           "length": 3,
           "rank": 76
@@ -456,8 +456,8 @@
         {
           "text": "\ue650\ue650",
           "position": 0,
-          "expected": "gap 0 at junction (exit (300, 300))",
-          "got": "entry (250, 300) (qsPea.half.ex-y6 -> qsPea.full.en-y6)",
+          "expected": "gap 0 at junction (exit (250, 300))",
+          "got": "entry (200, 300) (qsPea.half.ex-y6 -> qsPea.full.en-y6)",
           "kind": "gap",
           "length": 2,
           "rank": 39
@@ -465,8 +465,8 @@
         {
           "text": "\ue650\ue653",
           "position": 0,
-          "expected": "gap 0 at junction (exit (300, 0))",
-          "got": "entry (250, 0) (qsPea.full.ex-y0 -> qsDay.half.en-y0)",
+          "expected": "gap 0 at junction (exit (250, 0))",
+          "got": "entry (200, 0) (qsPea.full.ex-y0 -> qsDay.half.en-y0)",
           "kind": "gap",
           "length": 2,
           "rank": 41
@@ -474,8 +474,8 @@
         {
           "text": "\ue650\ue65a",
           "position": 0,
-          "expected": "gap 0 at junction (exit (300, 0))",
-          "got": "entry (250, 0) (qsPea.full.ex-y0 -> qsSee.normal.en-y0)",
+          "expected": "gap 0 at junction (exit (250, 0))",
+          "got": "entry (200, 0) (qsPea.full.ex-y0 -> qsSee.normal.en-y0)",
           "kind": "gap",
           "length": 2,
           "rank": 42
@@ -483,8 +483,8 @@
         {
           "text": "\ue650\ue665",
           "position": 0,
-          "expected": "gap 0 at junction (exit (300, 0))",
-          "got": "entry (250, 0) (qsPea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
+          "expected": "gap 0 at junction (exit (250, 0))",
+          "got": "entry (200, 0) (qsPea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
           "kind": "gap",
           "length": 2,
           "rank": 43
@@ -492,8 +492,8 @@
         {
           "text": "\ue650\ue667",
           "position": 0,
-          "expected": "gap 0 at junction (exit (300, 0))",
-          "got": "entry (250, 0) (qsPea.full.ex-y0 -> qsLow.sole.en-y0)",
+          "expected": "gap 0 at junction (exit (250, 0))",
+          "got": "entry (200, 0) (qsPea.full.ex-y0 -> qsLow.sole.en-y0)",
           "kind": "gap",
           "length": 2,
           "rank": 44
@@ -501,8 +501,8 @@
         {
           "text": "\ue650\ue670",
           "position": 0,
-          "expected": "gap 0 at junction (exit (300, 250))",
-          "got": "entry (250, 250) (qsPea.half.ex-y5 -> qsIt.sole.en-y5)",
+          "expected": "gap 0 at junction (exit (250, 250))",
+          "got": "entry (200, 250) (qsPea.half.ex-y5 -> qsIt.sole.en-y5)",
           "kind": "gap",
           "length": 2,
           "rank": 45
@@ -510,8 +510,8 @@
         {
           "text": "\ue650\ue67a",
           "position": 0,
-          "expected": "gap 0 at junction (exit (300, 0))",
-          "got": "entry (250, 0) (qsPea.full.ex-y0 -> qsUtter.mono.en-y0)",
+          "expected": "gap 0 at junction (exit (250, 0))",
+          "got": "entry (200, 0) (qsPea.full.ex-y0 -> qsUtter.mono.en-y0)",
           "kind": "gap",
           "length": 2,
           "rank": 47
@@ -519,8 +519,8 @@
         {
           "text": "\ue652\ue653",
           "position": 0,
-          "expected": "gap 0 at junction (exit (150, 0))",
-          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsDay.half.en-y0.en-ext-1)",
+          "expected": "gap 0 at junction (exit (100, 0))",
+          "got": "entry (50, 0) (qsTea.full.ex-y0 -> qsDay.half.en-y0.en-ext-1)",
           "kind": "gap",
           "length": 2,
           "rank": 53
@@ -528,8 +528,8 @@
         {
           "text": "\ue652\ue65a",
           "position": 0,
-          "expected": "gap 0 at junction (exit (150, 0))",
-          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsSee.normal.en-y0)",
+          "expected": "gap 0 at junction (exit (100, 0))",
+          "got": "entry (50, 0) (qsTea.full.ex-y0 -> qsSee.normal.en-y0)",
           "kind": "gap",
           "length": 2,
           "rank": 54
@@ -537,8 +537,8 @@
         {
           "text": "\ue652\ue665",
           "position": 0,
-          "expected": "gap 0 at junction (exit (150, 0))",
-          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
+          "expected": "gap 0 at junction (exit (100, 0))",
+          "got": "entry (50, 0) (qsTea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
           "kind": "gap",
           "length": 2,
           "rank": 55
@@ -546,8 +546,8 @@
         {
           "text": "\ue652\ue667",
           "position": 0,
-          "expected": "gap 0 at junction (exit (150, 0))",
-          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsLow.sole.en-y0)",
+          "expected": "gap 0 at junction (exit (100, 0))",
+          "got": "entry (50, 0) (qsTea.full.ex-y0 -> qsLow.sole.en-y0)",
           "kind": "gap",
           "length": 2,
           "rank": 56
@@ -555,8 +555,8 @@
         {
           "text": "\ue652\ue670",
           "position": 0,
-          "expected": "gap 0 at junction (exit (150, 250))",
-          "got": "entry (100, 250) (qsTea.half.ex-y5 -> qsIt.sole.en-y5.en-ext-1)",
+          "expected": "gap 0 at junction (exit (100, 250))",
+          "got": "entry (50, 250) (qsTea.half.ex-y5 -> qsIt.sole.en-y5.en-ext-1)",
           "kind": "gap",
           "length": 2,
           "rank": 57
@@ -564,8 +564,8 @@
         {
           "text": "\ue652\ue67a",
           "position": 0,
-          "expected": "gap 0 at junction (exit (150, 0))",
-          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsUtter.mono.en-y0)",
+          "expected": "gap 0 at junction (exit (100, 0))",
+          "got": "entry (50, 0) (qsTea.full.ex-y0 -> qsUtter.mono.en-y0)",
           "kind": "gap",
           "length": 2,
           "rank": 59
@@ -573,8 +573,8 @@
         {
           "text": "\ue653\ue652",
           "position": 0,
-          "expected": "gap 0 at junction (exit (300, 0))",
-          "got": "entry (250, 0) (qsDay.full.ex-y0 -> qsTea.full.en-y0)",
+          "expected": "gap 0 at junction (exit (250, 0))",
+          "got": "entry (200, 0) (qsDay.full.ex-y0 -> qsTea.full.en-y0)",
           "kind": "gap",
           "length": 2,
           "rank": 64
@@ -582,8 +582,8 @@
         {
           "text": "\ue653\ue653",
           "position": 0,
-          "expected": "gap 0 at junction (exit (300, 0))",
-          "got": "entry (250, 0) (qsDay.full.ex-y0 -> qsDay.half.en-y0)",
+          "expected": "gap 0 at junction (exit (250, 0))",
+          "got": "entry (200, 0) (qsDay.full.ex-y0 -> qsDay.half.en-y0)",
           "kind": "gap",
           "length": 2,
           "rank": 65
@@ -591,8 +591,8 @@
         {
           "text": "\ue653\ue65a",
           "position": 0,
-          "expected": "gap 0 at junction (exit (300, 0))",
-          "got": "entry (250, 0) (qsDay.full.ex-y0 -> qsSee.normal.en-y0)",
+          "expected": "gap 0 at junction (exit (250, 0))",
+          "got": "entry (200, 0) (qsDay.full.ex-y0 -> qsSee.normal.en-y0)",
           "kind": "gap",
           "length": 2,
           "rank": 66
@@ -600,8 +600,8 @@
         {
           "text": "\ue653\ue665",
           "position": 0,
-          "expected": "gap 0 at junction (exit (300, 0))",
-          "got": "entry (250, 0) (qsDay.full.ex-y0 -> qsMay.loop.en-y0)",
+          "expected": "gap 0 at junction (exit (250, 0))",
+          "got": "entry (200, 0) (qsDay.full.ex-y0 -> qsMay.loop.en-y0)",
           "kind": "gap",
           "length": 2,
           "rank": 67
@@ -609,8 +609,8 @@
         {
           "text": "\ue653\ue667",
           "position": 0,
-          "expected": "gap 0 at junction (exit (300, 0))",
-          "got": "entry (250, 0) (qsDay.full.ex-y0 -> qsLow.sole.en-y0)",
+          "expected": "gap 0 at junction (exit (250, 0))",
+          "got": "entry (200, 0) (qsDay.full.ex-y0 -> qsLow.sole.en-y0)",
           "kind": "gap",
           "length": 2,
           "rank": 68
@@ -618,8 +618,8 @@
         {
           "text": "\ue653\ue670",
           "position": 0,
-          "expected": "gap 0 at junction (exit (300, 0))",
-          "got": "entry (250, 0) (qsDay.full.ex-y0 -> qsIt.sole.en-y0)",
+          "expected": "gap 0 at junction (exit (250, 0))",
+          "got": "entry (200, 0) (qsDay.full.ex-y0 -> qsIt.sole.en-y0)",
           "kind": "gap",
           "length": 2,
           "rank": 69
@@ -627,8 +627,8 @@
         {
           "text": "\ue65a\ue650",
           "position": 0,
-          "expected": "gap 0 at junction (exit (400, 300))",
-          "got": "entry (350, 300) (qsSee.curled-over.ex-y6 -> qsPea.full.en-y6)",
+          "expected": "gap 0 at junction (exit (350, 300))",
+          "got": "entry (300, 300) (qsSee.curled-over.ex-y6 -> qsPea.full.en-y6)",
           "kind": "gap",
           "length": 2,
           "rank": 75
@@ -655,8 +655,8 @@
         {
           "text": "\ue650\ue650",
           "position": 0,
-          "expected": "gap 0 at junction (exit (300, 300))",
-          "got": "entry (250, 300) (qsPea.half.ex-y6 -> qsPea.full.en-y6)",
+          "expected": "gap 0 at junction (exit (250, 300))",
+          "got": "entry (200, 300) (qsPea.half.ex-y6 -> qsPea.full.en-y6)",
           "kind": "gap",
           "length": 2,
           "rank": 39
@@ -664,8 +664,8 @@
         {
           "text": "\ue650\ue653",
           "position": 0,
-          "expected": "gap 0 at junction (exit (300, 0))",
-          "got": "entry (250, 0) (qsPea.full.ex-y0 -> qsDay.half.en-y0)",
+          "expected": "gap 0 at junction (exit (250, 0))",
+          "got": "entry (200, 0) (qsPea.full.ex-y0 -> qsDay.half.en-y0)",
           "kind": "gap",
           "length": 2,
           "rank": 41
@@ -673,8 +673,8 @@
         {
           "text": "\ue650\ue65a",
           "position": 0,
-          "expected": "gap 0 at junction (exit (300, 0))",
-          "got": "entry (250, 0) (qsPea.full.ex-y0 -> qsSee.normal.en-y0)",
+          "expected": "gap 0 at junction (exit (250, 0))",
+          "got": "entry (200, 0) (qsPea.full.ex-y0 -> qsSee.normal.en-y0)",
           "kind": "gap",
           "length": 2,
           "rank": 42
@@ -682,8 +682,8 @@
         {
           "text": "\ue650\ue665",
           "position": 0,
-          "expected": "gap 0 at junction (exit (300, 0))",
-          "got": "entry (250, 0) (qsPea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
+          "expected": "gap 0 at junction (exit (250, 0))",
+          "got": "entry (200, 0) (qsPea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
           "kind": "gap",
           "length": 2,
           "rank": 43
@@ -691,8 +691,8 @@
         {
           "text": "\ue650\ue667",
           "position": 0,
-          "expected": "gap 0 at junction (exit (300, 0))",
-          "got": "entry (250, 0) (qsPea.full.ex-y0 -> qsLow.sole.en-y0)",
+          "expected": "gap 0 at junction (exit (250, 0))",
+          "got": "entry (200, 0) (qsPea.full.ex-y0 -> qsLow.sole.en-y0)",
           "kind": "gap",
           "length": 2,
           "rank": 44
@@ -700,8 +700,8 @@
         {
           "text": "\ue650\ue670",
           "position": 0,
-          "expected": "gap 0 at junction (exit (300, 250))",
-          "got": "entry (250, 250) (qsPea.half.ex-y5 -> qsIt.sole.en-y5)",
+          "expected": "gap 0 at junction (exit (250, 250))",
+          "got": "entry (200, 250) (qsPea.half.ex-y5 -> qsIt.sole.en-y5)",
           "kind": "gap",
           "length": 2,
           "rank": 45
@@ -709,8 +709,8 @@
         {
           "text": "\ue650\ue67a",
           "position": 0,
-          "expected": "gap 0 at junction (exit (300, 0))",
-          "got": "entry (250, 0) (qsPea.full.ex-y0 -> qsUtter.mono.en-y0)",
+          "expected": "gap 0 at junction (exit (250, 0))",
+          "got": "entry (200, 0) (qsPea.full.ex-y0 -> qsUtter.mono.en-y0)",
           "kind": "gap",
           "length": 2,
           "rank": 47
@@ -718,8 +718,8 @@
         {
           "text": "\ue652\ue653",
           "position": 0,
-          "expected": "gap 0 at junction (exit (150, 0))",
-          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsDay.half.en-y0.en-ext-1)",
+          "expected": "gap 0 at junction (exit (100, 0))",
+          "got": "entry (50, 0) (qsTea.full.ex-y0 -> qsDay.half.en-y0.en-ext-1)",
           "kind": "gap",
           "length": 2,
           "rank": 53
@@ -727,8 +727,8 @@
         {
           "text": "\ue652\ue65a",
           "position": 0,
-          "expected": "gap 0 at junction (exit (150, 0))",
-          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsSee.normal.en-y0)",
+          "expected": "gap 0 at junction (exit (100, 0))",
+          "got": "entry (50, 0) (qsTea.full.ex-y0 -> qsSee.normal.en-y0)",
           "kind": "gap",
           "length": 2,
           "rank": 54
@@ -736,8 +736,8 @@
         {
           "text": "\ue652\ue665",
           "position": 0,
-          "expected": "gap 0 at junction (exit (150, 0))",
-          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
+          "expected": "gap 0 at junction (exit (100, 0))",
+          "got": "entry (50, 0) (qsTea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
           "kind": "gap",
           "length": 2,
           "rank": 55
@@ -745,8 +745,8 @@
         {
           "text": "\ue652\ue667",
           "position": 0,
-          "expected": "gap 0 at junction (exit (150, 0))",
-          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsLow.sole.en-y0)",
+          "expected": "gap 0 at junction (exit (100, 0))",
+          "got": "entry (50, 0) (qsTea.full.ex-y0 -> qsLow.sole.en-y0)",
           "kind": "gap",
           "length": 2,
           "rank": 56
@@ -754,8 +754,8 @@
         {
           "text": "\ue652\ue670",
           "position": 0,
-          "expected": "gap 0 at junction (exit (150, 250))",
-          "got": "entry (100, 250) (qsTea.half.ex-y5 -> qsIt.sole.en-y5.en-ext-1)",
+          "expected": "gap 0 at junction (exit (100, 250))",
+          "got": "entry (50, 250) (qsTea.half.ex-y5 -> qsIt.sole.en-y5.en-ext-1)",
           "kind": "gap",
           "length": 2,
           "rank": 57
@@ -763,8 +763,8 @@
         {
           "text": "\ue652\ue67a",
           "position": 0,
-          "expected": "gap 0 at junction (exit (150, 0))",
-          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsUtter.mono.en-y0)",
+          "expected": "gap 0 at junction (exit (100, 0))",
+          "got": "entry (50, 0) (qsTea.full.ex-y0 -> qsUtter.mono.en-y0)",
           "kind": "gap",
           "length": 2,
           "rank": 59
@@ -772,8 +772,8 @@
         {
           "text": "\ue653\ue652",
           "position": 0,
-          "expected": "gap 0 at junction (exit (300, 0))",
-          "got": "entry (250, 0) (qsDay.full.ex-y0 -> qsTea.full.en-y0)",
+          "expected": "gap 0 at junction (exit (250, 0))",
+          "got": "entry (200, 0) (qsDay.full.ex-y0 -> qsTea.full.en-y0)",
           "kind": "gap",
           "length": 2,
           "rank": 64
@@ -781,8 +781,8 @@
         {
           "text": "\ue653\ue653",
           "position": 0,
-          "expected": "gap 0 at junction (exit (300, 0))",
-          "got": "entry (250, 0) (qsDay.full.ex-y0 -> qsDay.half.en-y0)",
+          "expected": "gap 0 at junction (exit (250, 0))",
+          "got": "entry (200, 0) (qsDay.full.ex-y0 -> qsDay.half.en-y0)",
           "kind": "gap",
           "length": 2,
           "rank": 65
@@ -790,8 +790,8 @@
         {
           "text": "\ue653\ue65a",
           "position": 0,
-          "expected": "gap 0 at junction (exit (300, 0))",
-          "got": "entry (250, 0) (qsDay.full.ex-y0 -> qsSee.normal.en-y0)",
+          "expected": "gap 0 at junction (exit (250, 0))",
+          "got": "entry (200, 0) (qsDay.full.ex-y0 -> qsSee.normal.en-y0)",
           "kind": "gap",
           "length": 2,
           "rank": 66
@@ -799,8 +799,8 @@
         {
           "text": "\ue653\ue665",
           "position": 0,
-          "expected": "gap 0 at junction (exit (300, 0))",
-          "got": "entry (250, 0) (qsDay.full.ex-y0 -> qsMay.loop.en-y0)",
+          "expected": "gap 0 at junction (exit (250, 0))",
+          "got": "entry (200, 0) (qsDay.full.ex-y0 -> qsMay.loop.en-y0)",
           "kind": "gap",
           "length": 2,
           "rank": 67
@@ -808,8 +808,8 @@
         {
           "text": "\ue653\ue667",
           "position": 0,
-          "expected": "gap 0 at junction (exit (300, 0))",
-          "got": "entry (250, 0) (qsDay.full.ex-y0 -> qsLow.sole.en-y0)",
+          "expected": "gap 0 at junction (exit (250, 0))",
+          "got": "entry (200, 0) (qsDay.full.ex-y0 -> qsLow.sole.en-y0)",
           "kind": "gap",
           "length": 2,
           "rank": 68
@@ -817,8 +817,8 @@
         {
           "text": "\ue653\ue670",
           "position": 0,
-          "expected": "gap 0 at junction (exit (300, 0))",
-          "got": "entry (250, 0) (qsDay.full.ex-y0 -> qsIt.sole.en-y0)",
+          "expected": "gap 0 at junction (exit (250, 0))",
+          "got": "entry (200, 0) (qsDay.full.ex-y0 -> qsIt.sole.en-y0)",
           "kind": "gap",
           "length": 2,
           "rank": 69
@@ -826,8 +826,8 @@
         {
           "text": "\ue65a\ue650",
           "position": 0,
-          "expected": "gap 0 at junction (exit (400, 300))",
-          "got": "entry (350, 300) (qsSee.curled-over.ex-y6 -> qsPea.full.en-y6)",
+          "expected": "gap 0 at junction (exit (350, 300))",
+          "got": "entry (300, 300) (qsSee.curled-over.ex-y6 -> qsPea.full.en-y6)",
           "kind": "gap",
           "length": 2,
           "rank": 75
@@ -854,8 +854,8 @@
         {
           "text": "\ue650\ue650",
           "position": 0,
-          "expected": "gap 0 at junction (exit (300, 300))",
-          "got": "entry (250, 300) (qsPea.half.ex-y6 -> qsPea.full.en-y6)",
+          "expected": "gap 0 at junction (exit (250, 300))",
+          "got": "entry (200, 300) (qsPea.half.ex-y6 -> qsPea.full.en-y6)",
           "kind": "gap",
           "length": 2,
           "rank": 39
@@ -863,8 +863,8 @@
         {
           "text": "\ue650\ue653",
           "position": 0,
-          "expected": "gap 0 at junction (exit (300, 0))",
-          "got": "entry (250, 0) (qsPea.full.ex-y0 -> qsDay.half.en-y0)",
+          "expected": "gap 0 at junction (exit (250, 0))",
+          "got": "entry (200, 0) (qsPea.full.ex-y0 -> qsDay.half.en-y0)",
           "kind": "gap",
           "length": 2,
           "rank": 41
@@ -872,8 +872,8 @@
         {
           "text": "\ue650\ue65a",
           "position": 0,
-          "expected": "gap 0 at junction (exit (300, 0))",
-          "got": "entry (250, 0) (qsPea.full.ex-y0 -> qsSee.normal.en-y0)",
+          "expected": "gap 0 at junction (exit (250, 0))",
+          "got": "entry (200, 0) (qsPea.full.ex-y0 -> qsSee.normal.en-y0)",
           "kind": "gap",
           "length": 2,
           "rank": 42
@@ -881,8 +881,8 @@
         {
           "text": "\ue650\ue665",
           "position": 0,
-          "expected": "gap 0 at junction (exit (300, 0))",
-          "got": "entry (250, 0) (qsPea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
+          "expected": "gap 0 at junction (exit (250, 0))",
+          "got": "entry (200, 0) (qsPea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
           "kind": "gap",
           "length": 2,
           "rank": 43
@@ -890,8 +890,8 @@
         {
           "text": "\ue650\ue667",
           "position": 0,
-          "expected": "gap 0 at junction (exit (300, 0))",
-          "got": "entry (250, 0) (qsPea.full.ex-y0 -> qsLow.sole.en-y0)",
+          "expected": "gap 0 at junction (exit (250, 0))",
+          "got": "entry (200, 0) (qsPea.full.ex-y0 -> qsLow.sole.en-y0)",
           "kind": "gap",
           "length": 2,
           "rank": 44
@@ -899,8 +899,8 @@
         {
           "text": "\ue650\ue670",
           "position": 0,
-          "expected": "gap 0 at junction (exit (300, 250))",
-          "got": "entry (250, 250) (qsPea.half.ex-y5 -> qsIt.sole.en-y5)",
+          "expected": "gap 0 at junction (exit (250, 250))",
+          "got": "entry (200, 250) (qsPea.half.ex-y5 -> qsIt.sole.en-y5)",
           "kind": "gap",
           "length": 2,
           "rank": 45
@@ -908,8 +908,8 @@
         {
           "text": "\ue650\ue67a",
           "position": 0,
-          "expected": "gap 0 at junction (exit (300, 0))",
-          "got": "entry (250, 0) (qsPea.full.ex-y0 -> qsUtter.mono.en-y0)",
+          "expected": "gap 0 at junction (exit (250, 0))",
+          "got": "entry (200, 0) (qsPea.full.ex-y0 -> qsUtter.mono.en-y0)",
           "kind": "gap",
           "length": 2,
           "rank": 47
@@ -917,8 +917,8 @@
         {
           "text": "\ue652\ue653",
           "position": 0,
-          "expected": "gap 0 at junction (exit (150, 0))",
-          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsDay.half.en-y0.en-ext-1)",
+          "expected": "gap 0 at junction (exit (100, 0))",
+          "got": "entry (50, 0) (qsTea.full.ex-y0 -> qsDay.half.en-y0.en-ext-1)",
           "kind": "gap",
           "length": 2,
           "rank": 53
@@ -926,8 +926,8 @@
         {
           "text": "\ue652\ue65a",
           "position": 0,
-          "expected": "gap 0 at junction (exit (150, 0))",
-          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsSee.normal.en-y0)",
+          "expected": "gap 0 at junction (exit (100, 0))",
+          "got": "entry (50, 0) (qsTea.full.ex-y0 -> qsSee.normal.en-y0)",
           "kind": "gap",
           "length": 2,
           "rank": 54
@@ -935,8 +935,8 @@
         {
           "text": "\ue652\ue665",
           "position": 0,
-          "expected": "gap 0 at junction (exit (150, 0))",
-          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
+          "expected": "gap 0 at junction (exit (100, 0))",
+          "got": "entry (50, 0) (qsTea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
           "kind": "gap",
           "length": 2,
           "rank": 55
@@ -944,8 +944,8 @@
         {
           "text": "\ue652\ue667",
           "position": 0,
-          "expected": "gap 0 at junction (exit (150, 0))",
-          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsLow.sole.en-y0)",
+          "expected": "gap 0 at junction (exit (100, 0))",
+          "got": "entry (50, 0) (qsTea.full.ex-y0 -> qsLow.sole.en-y0)",
           "kind": "gap",
           "length": 2,
           "rank": 56
@@ -953,8 +953,8 @@
         {
           "text": "\ue652\ue670",
           "position": 0,
-          "expected": "gap 0 at junction (exit (150, 250))",
-          "got": "entry (100, 250) (qsTea.half.ex-y5 -> qsIt.sole.en-y5.en-ext-1)",
+          "expected": "gap 0 at junction (exit (100, 250))",
+          "got": "entry (50, 250) (qsTea.half.ex-y5 -> qsIt.sole.en-y5.en-ext-1)",
           "kind": "gap",
           "length": 2,
           "rank": 57
@@ -962,8 +962,8 @@
         {
           "text": "\ue652\ue67a",
           "position": 0,
-          "expected": "gap 0 at junction (exit (150, 0))",
-          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsUtter.mono.en-y0)",
+          "expected": "gap 0 at junction (exit (100, 0))",
+          "got": "entry (50, 0) (qsTea.full.ex-y0 -> qsUtter.mono.en-y0)",
           "kind": "gap",
           "length": 2,
           "rank": 59
@@ -971,8 +971,8 @@
         {
           "text": "\ue653\ue652",
           "position": 0,
-          "expected": "gap 0 at junction (exit (300, 0))",
-          "got": "entry (250, 0) (qsDay.full.ex-y0 -> qsTea.full.en-y0)",
+          "expected": "gap 0 at junction (exit (250, 0))",
+          "got": "entry (200, 0) (qsDay.full.ex-y0 -> qsTea.full.en-y0)",
           "kind": "gap",
           "length": 2,
           "rank": 64
@@ -980,8 +980,8 @@
         {
           "text": "\ue653\ue653",
           "position": 0,
-          "expected": "gap 0 at junction (exit (300, 0))",
-          "got": "entry (250, 0) (qsDay.full.ex-y0 -> qsDay.half.en-y0)",
+          "expected": "gap 0 at junction (exit (250, 0))",
+          "got": "entry (200, 0) (qsDay.full.ex-y0 -> qsDay.half.en-y0)",
           "kind": "gap",
           "length": 2,
           "rank": 65
@@ -989,8 +989,8 @@
         {
           "text": "\ue653\ue65a",
           "position": 0,
-          "expected": "gap 0 at junction (exit (300, 0))",
-          "got": "entry (250, 0) (qsDay.full.ex-y0 -> qsSee.normal.en-y0)",
+          "expected": "gap 0 at junction (exit (250, 0))",
+          "got": "entry (200, 0) (qsDay.full.ex-y0 -> qsSee.normal.en-y0)",
           "kind": "gap",
           "length": 2,
           "rank": 66
@@ -998,8 +998,8 @@
         {
           "text": "\ue653\ue665",
           "position": 0,
-          "expected": "gap 0 at junction (exit (300, 0))",
-          "got": "entry (250, 0) (qsDay.full.ex-y0 -> qsMay.loop.en-y0)",
+          "expected": "gap 0 at junction (exit (250, 0))",
+          "got": "entry (200, 0) (qsDay.full.ex-y0 -> qsMay.loop.en-y0)",
           "kind": "gap",
           "length": 2,
           "rank": 67
@@ -1007,8 +1007,8 @@
         {
           "text": "\ue653\ue667",
           "position": 0,
-          "expected": "gap 0 at junction (exit (300, 0))",
-          "got": "entry (250, 0) (qsDay.full.ex-y0 -> qsLow.sole.en-y0)",
+          "expected": "gap 0 at junction (exit (250, 0))",
+          "got": "entry (200, 0) (qsDay.full.ex-y0 -> qsLow.sole.en-y0)",
           "kind": "gap",
           "length": 2,
           "rank": 68
@@ -1016,8 +1016,8 @@
         {
           "text": "\ue653\ue670",
           "position": 0,
-          "expected": "gap 0 at junction (exit (300, 0))",
-          "got": "entry (250, 0) (qsDay.full.ex-y0 -> qsIt.sole.en-y0)",
+          "expected": "gap 0 at junction (exit (250, 0))",
+          "got": "entry (200, 0) (qsDay.full.ex-y0 -> qsIt.sole.en-y0)",
           "kind": "gap",
           "length": 2,
           "rank": 69
@@ -1025,8 +1025,8 @@
         {
           "text": "\ue65a\ue650",
           "position": 0,
-          "expected": "gap 0 at junction (exit (400, 300))",
-          "got": "entry (350, 300) (qsSee.curled-over.ex-y6 -> qsPea.full.en-y6)",
+          "expected": "gap 0 at junction (exit (350, 300))",
+          "got": "entry (300, 300) (qsSee.curled-over.ex-y6 -> qsPea.full.en-y6)",
           "kind": "gap",
           "length": 2,
           "rank": 75
@@ -1053,8 +1053,8 @@
         {
           "text": "\ue650\ue650",
           "position": 0,
-          "expected": "gap 0 at junction (exit (300, 300))",
-          "got": "entry (250, 300) (qsPea.half.ex-y6 -> qsPea.full.en-y6)",
+          "expected": "gap 0 at junction (exit (250, 300))",
+          "got": "entry (200, 300) (qsPea.half.ex-y6 -> qsPea.full.en-y6)",
           "kind": "gap",
           "length": 2,
           "rank": 39
@@ -1062,8 +1062,8 @@
         {
           "text": "\ue650\ue653",
           "position": 0,
-          "expected": "gap 0 at junction (exit (300, 0))",
-          "got": "entry (250, 0) (qsPea.full.ex-y0 -> qsDay.half.en-y0)",
+          "expected": "gap 0 at junction (exit (250, 0))",
+          "got": "entry (200, 0) (qsPea.full.ex-y0 -> qsDay.half.en-y0)",
           "kind": "gap",
           "length": 2,
           "rank": 41
@@ -1071,8 +1071,8 @@
         {
           "text": "\ue650\ue65a",
           "position": 0,
-          "expected": "gap 0 at junction (exit (300, 0))",
-          "got": "entry (250, 0) (qsPea.full.ex-y0 -> qsSee.normal.en-y0)",
+          "expected": "gap 0 at junction (exit (250, 0))",
+          "got": "entry (200, 0) (qsPea.full.ex-y0 -> qsSee.normal.en-y0)",
           "kind": "gap",
           "length": 2,
           "rank": 42
@@ -1080,8 +1080,8 @@
         {
           "text": "\ue650\ue665",
           "position": 0,
-          "expected": "gap 0 at junction (exit (300, 0))",
-          "got": "entry (250, 0) (qsPea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
+          "expected": "gap 0 at junction (exit (250, 0))",
+          "got": "entry (200, 0) (qsPea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
           "kind": "gap",
           "length": 2,
           "rank": 43
@@ -1089,8 +1089,8 @@
         {
           "text": "\ue650\ue667",
           "position": 0,
-          "expected": "gap 0 at junction (exit (300, 0))",
-          "got": "entry (250, 0) (qsPea.full.ex-y0 -> qsLow.sole.en-y0)",
+          "expected": "gap 0 at junction (exit (250, 0))",
+          "got": "entry (200, 0) (qsPea.full.ex-y0 -> qsLow.sole.en-y0)",
           "kind": "gap",
           "length": 2,
           "rank": 44
@@ -1098,8 +1098,8 @@
         {
           "text": "\ue650\ue670",
           "position": 0,
-          "expected": "gap 0 at junction (exit (300, 250))",
-          "got": "entry (250, 250) (qsPea.half.ex-y5 -> qsIt.sole.en-y5)",
+          "expected": "gap 0 at junction (exit (250, 250))",
+          "got": "entry (200, 250) (qsPea.half.ex-y5 -> qsIt.sole.en-y5)",
           "kind": "gap",
           "length": 2,
           "rank": 45
@@ -1107,8 +1107,8 @@
         {
           "text": "\ue650\ue67a",
           "position": 0,
-          "expected": "gap 0 at junction (exit (300, 0))",
-          "got": "entry (250, 0) (qsPea.full.ex-y0 -> qsUtter.mono.en-y0)",
+          "expected": "gap 0 at junction (exit (250, 0))",
+          "got": "entry (200, 0) (qsPea.full.ex-y0 -> qsUtter.mono.en-y0)",
           "kind": "gap",
           "length": 2,
           "rank": 47
@@ -1116,8 +1116,8 @@
         {
           "text": "\ue652\ue653",
           "position": 0,
-          "expected": "gap 0 at junction (exit (150, 0))",
-          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsDay.half.en-y0.en-ext-1)",
+          "expected": "gap 0 at junction (exit (100, 0))",
+          "got": "entry (50, 0) (qsTea.full.ex-y0 -> qsDay.half.en-y0.en-ext-1)",
           "kind": "gap",
           "length": 2,
           "rank": 53
@@ -1125,8 +1125,8 @@
         {
           "text": "\ue652\ue65a",
           "position": 0,
-          "expected": "gap 0 at junction (exit (150, 0))",
-          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsSee.normal.en-y0)",
+          "expected": "gap 0 at junction (exit (100, 0))",
+          "got": "entry (50, 0) (qsTea.full.ex-y0 -> qsSee.normal.en-y0)",
           "kind": "gap",
           "length": 2,
           "rank": 54
@@ -1134,8 +1134,8 @@
         {
           "text": "\ue652\ue665",
           "position": 0,
-          "expected": "gap 0 at junction (exit (150, 0))",
-          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
+          "expected": "gap 0 at junction (exit (100, 0))",
+          "got": "entry (50, 0) (qsTea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
           "kind": "gap",
           "length": 2,
           "rank": 55
@@ -1143,8 +1143,8 @@
         {
           "text": "\ue652\ue667",
           "position": 0,
-          "expected": "gap 0 at junction (exit (150, 0))",
-          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsLow.sole.en-y0)",
+          "expected": "gap 0 at junction (exit (100, 0))",
+          "got": "entry (50, 0) (qsTea.full.ex-y0 -> qsLow.sole.en-y0)",
           "kind": "gap",
           "length": 2,
           "rank": 56
@@ -1152,8 +1152,8 @@
         {
           "text": "\ue652\ue670",
           "position": 0,
-          "expected": "gap 0 at junction (exit (150, 250))",
-          "got": "entry (100, 250) (qsTea.half.ex-y5 -> qsIt.sole.en-y5.en-ext-1)",
+          "expected": "gap 0 at junction (exit (100, 250))",
+          "got": "entry (50, 250) (qsTea.half.ex-y5 -> qsIt.sole.en-y5.en-ext-1)",
           "kind": "gap",
           "length": 2,
           "rank": 57
@@ -1161,8 +1161,8 @@
         {
           "text": "\ue652\ue67a",
           "position": 0,
-          "expected": "gap 0 at junction (exit (150, 0))",
-          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsUtter.mono.en-y0)",
+          "expected": "gap 0 at junction (exit (100, 0))",
+          "got": "entry (50, 0) (qsTea.full.ex-y0 -> qsUtter.mono.en-y0)",
           "kind": "gap",
           "length": 2,
           "rank": 59
@@ -1170,8 +1170,8 @@
         {
           "text": "\ue653\ue652",
           "position": 0,
-          "expected": "gap 0 at junction (exit (300, 0))",
-          "got": "entry (250, 0) (qsDay.full.ex-y0 -> qsTea.full.en-y0)",
+          "expected": "gap 0 at junction (exit (250, 0))",
+          "got": "entry (200, 0) (qsDay.full.ex-y0 -> qsTea.full.en-y0)",
           "kind": "gap",
           "length": 2,
           "rank": 64
@@ -1179,8 +1179,8 @@
         {
           "text": "\ue653\ue653",
           "position": 0,
-          "expected": "gap 0 at junction (exit (300, 0))",
-          "got": "entry (250, 0) (qsDay.full.ex-y0 -> qsDay.half.en-y0)",
+          "expected": "gap 0 at junction (exit (250, 0))",
+          "got": "entry (200, 0) (qsDay.full.ex-y0 -> qsDay.half.en-y0)",
           "kind": "gap",
           "length": 2,
           "rank": 65
@@ -1188,8 +1188,8 @@
         {
           "text": "\ue653\ue65a",
           "position": 0,
-          "expected": "gap 0 at junction (exit (300, 0))",
-          "got": "entry (250, 0) (qsDay.full.ex-y0 -> qsSee.normal.en-y0)",
+          "expected": "gap 0 at junction (exit (250, 0))",
+          "got": "entry (200, 0) (qsDay.full.ex-y0 -> qsSee.normal.en-y0)",
           "kind": "gap",
           "length": 2,
           "rank": 66
@@ -1197,8 +1197,8 @@
         {
           "text": "\ue653\ue665",
           "position": 0,
-          "expected": "gap 0 at junction (exit (300, 0))",
-          "got": "entry (250, 0) (qsDay.full.ex-y0 -> qsMay.loop.en-y0)",
+          "expected": "gap 0 at junction (exit (250, 0))",
+          "got": "entry (200, 0) (qsDay.full.ex-y0 -> qsMay.loop.en-y0)",
           "kind": "gap",
           "length": 2,
           "rank": 67
@@ -1206,8 +1206,8 @@
         {
           "text": "\ue653\ue667",
           "position": 0,
-          "expected": "gap 0 at junction (exit (300, 0))",
-          "got": "entry (250, 0) (qsDay.full.ex-y0 -> qsLow.sole.en-y0)",
+          "expected": "gap 0 at junction (exit (250, 0))",
+          "got": "entry (200, 0) (qsDay.full.ex-y0 -> qsLow.sole.en-y0)",
           "kind": "gap",
           "length": 2,
           "rank": 68
@@ -1215,8 +1215,8 @@
         {
           "text": "\ue653\ue670",
           "position": 0,
-          "expected": "gap 0 at junction (exit (300, 0))",
-          "got": "entry (250, 0) (qsDay.full.ex-y0 -> qsIt.sole.en-y0)",
+          "expected": "gap 0 at junction (exit (250, 0))",
+          "got": "entry (200, 0) (qsDay.full.ex-y0 -> qsIt.sole.en-y0)",
           "kind": "gap",
           "length": 2,
           "rank": 69
@@ -1224,8 +1224,8 @@
         {
           "text": "\ue65a\ue650",
           "position": 0,
-          "expected": "gap 0 at junction (exit (400, 300))",
-          "got": "entry (350, 300) (qsSee.curled-over.ex-y6 -> qsPea.full.en-y6)",
+          "expected": "gap 0 at junction (exit (350, 300))",
+          "got": "entry (300, 300) (qsSee.curled-over.ex-y6 -> qsPea.full.en-y6)",
           "kind": "gap",
           "length": 2,
           "rank": 75
@@ -1262,8 +1262,8 @@
         {
           "text": "\ue650\ue650",
           "position": 0,
-          "expected": "gap 0 at junction (exit (300, 300))",
-          "got": "entry (250, 300) (qsPea.half.ex-y6 -> qsPea.full.en-y6)",
+          "expected": "gap 0 at junction (exit (250, 300))",
+          "got": "entry (200, 300) (qsPea.half.ex-y6 -> qsPea.full.en-y6)",
           "kind": "gap",
           "length": 2,
           "rank": 39
@@ -1271,8 +1271,8 @@
         {
           "text": "\ue650\ue653",
           "position": 0,
-          "expected": "gap 0 at junction (exit (300, 0))",
-          "got": "entry (250, 0) (qsPea.full.ex-y0 -> qsDay.half.en-y0)",
+          "expected": "gap 0 at junction (exit (250, 0))",
+          "got": "entry (200, 0) (qsPea.full.ex-y0 -> qsDay.half.en-y0)",
           "kind": "gap",
           "length": 2,
           "rank": 41
@@ -1280,8 +1280,8 @@
         {
           "text": "\ue650\ue65a",
           "position": 0,
-          "expected": "gap 0 at junction (exit (300, 0))",
-          "got": "entry (250, 0) (qsPea.full.ex-y0 -> qsSee.normal.en-y0)",
+          "expected": "gap 0 at junction (exit (250, 0))",
+          "got": "entry (200, 0) (qsPea.full.ex-y0 -> qsSee.normal.en-y0)",
           "kind": "gap",
           "length": 2,
           "rank": 42
@@ -1289,8 +1289,8 @@
         {
           "text": "\ue650\ue665",
           "position": 0,
-          "expected": "gap 0 at junction (exit (300, 0))",
-          "got": "entry (250, 0) (qsPea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
+          "expected": "gap 0 at junction (exit (250, 0))",
+          "got": "entry (200, 0) (qsPea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
           "kind": "gap",
           "length": 2,
           "rank": 43
@@ -1298,8 +1298,8 @@
         {
           "text": "\ue650\ue667",
           "position": 0,
-          "expected": "gap 0 at junction (exit (300, 0))",
-          "got": "entry (250, 0) (qsPea.full.ex-y0 -> qsLow.sole.en-y0)",
+          "expected": "gap 0 at junction (exit (250, 0))",
+          "got": "entry (200, 0) (qsPea.full.ex-y0 -> qsLow.sole.en-y0)",
           "kind": "gap",
           "length": 2,
           "rank": 44
@@ -1307,8 +1307,8 @@
         {
           "text": "\ue650\ue670",
           "position": 0,
-          "expected": "gap 0 at junction (exit (300, 250))",
-          "got": "entry (250, 250) (qsPea.half.ex-y5 -> qsIt.sole.en-y5)",
+          "expected": "gap 0 at junction (exit (250, 250))",
+          "got": "entry (200, 250) (qsPea.half.ex-y5 -> qsIt.sole.en-y5)",
           "kind": "gap",
           "length": 2,
           "rank": 45
@@ -1316,8 +1316,8 @@
         {
           "text": "\ue650\ue67a",
           "position": 0,
-          "expected": "gap 0 at junction (exit (300, 0))",
-          "got": "entry (250, 0) (qsPea.full.ex-y0 -> qsUtter.mono.en-y0)",
+          "expected": "gap 0 at junction (exit (250, 0))",
+          "got": "entry (200, 0) (qsPea.full.ex-y0 -> qsUtter.mono.en-y0)",
           "kind": "gap",
           "length": 2,
           "rank": 47
@@ -1325,8 +1325,8 @@
         {
           "text": "\ue652\ue653",
           "position": 0,
-          "expected": "gap 0 at junction (exit (150, 0))",
-          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsDay.half.en-y0.en-ext-1)",
+          "expected": "gap 0 at junction (exit (100, 0))",
+          "got": "entry (50, 0) (qsTea.full.ex-y0 -> qsDay.half.en-y0.en-ext-1)",
           "kind": "gap",
           "length": 2,
           "rank": 53
@@ -1334,8 +1334,8 @@
         {
           "text": "\ue652\ue65a",
           "position": 0,
-          "expected": "gap 0 at junction (exit (150, 0))",
-          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsSee.normal.en-y0)",
+          "expected": "gap 0 at junction (exit (100, 0))",
+          "got": "entry (50, 0) (qsTea.full.ex-y0 -> qsSee.normal.en-y0)",
           "kind": "gap",
           "length": 2,
           "rank": 54
@@ -1343,8 +1343,8 @@
         {
           "text": "\ue652\ue665",
           "position": 0,
-          "expected": "gap 0 at junction (exit (150, 0))",
-          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
+          "expected": "gap 0 at junction (exit (100, 0))",
+          "got": "entry (50, 0) (qsTea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
           "kind": "gap",
           "length": 2,
           "rank": 55
@@ -1352,8 +1352,8 @@
         {
           "text": "\ue652\ue667",
           "position": 0,
-          "expected": "gap 0 at junction (exit (150, 0))",
-          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsLow.sole.en-y0)",
+          "expected": "gap 0 at junction (exit (100, 0))",
+          "got": "entry (50, 0) (qsTea.full.ex-y0 -> qsLow.sole.en-y0)",
           "kind": "gap",
           "length": 2,
           "rank": 56
@@ -1361,8 +1361,8 @@
         {
           "text": "\ue652\ue670",
           "position": 0,
-          "expected": "gap 0 at junction (exit (150, 250))",
-          "got": "entry (100, 250) (qsTea.half.ex-y5 -> qsIt.sole.en-y5.en-ext-1)",
+          "expected": "gap 0 at junction (exit (100, 250))",
+          "got": "entry (50, 250) (qsTea.half.ex-y5 -> qsIt.sole.en-y5.en-ext-1)",
           "kind": "gap",
           "length": 2,
           "rank": 57
@@ -1370,8 +1370,8 @@
         {
           "text": "\ue652\ue67a",
           "position": 0,
-          "expected": "gap 0 at junction (exit (150, 0))",
-          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsUtter.mono.en-y0)",
+          "expected": "gap 0 at junction (exit (100, 0))",
+          "got": "entry (50, 0) (qsTea.full.ex-y0 -> qsUtter.mono.en-y0)",
           "kind": "gap",
           "length": 2,
           "rank": 59
@@ -1379,8 +1379,8 @@
         {
           "text": "\ue653\ue652",
           "position": 0,
-          "expected": "gap 0 at junction (exit (300, 0))",
-          "got": "entry (250, 0) (qsDay.full.ex-y0 -> qsTea.full.en-y0)",
+          "expected": "gap 0 at junction (exit (250, 0))",
+          "got": "entry (200, 0) (qsDay.full.ex-y0 -> qsTea.full.en-y0)",
           "kind": "gap",
           "length": 2,
           "rank": 64
@@ -1388,8 +1388,8 @@
         {
           "text": "\ue653\ue653",
           "position": 0,
-          "expected": "gap 0 at junction (exit (300, 0))",
-          "got": "entry (250, 0) (qsDay.full.ex-y0 -> qsDay.half.en-y0)",
+          "expected": "gap 0 at junction (exit (250, 0))",
+          "got": "entry (200, 0) (qsDay.full.ex-y0 -> qsDay.half.en-y0)",
           "kind": "gap",
           "length": 2,
           "rank": 65
@@ -1397,8 +1397,8 @@
         {
           "text": "\ue653\ue65a",
           "position": 0,
-          "expected": "gap 0 at junction (exit (300, 0))",
-          "got": "entry (250, 0) (qsDay.full.ex-y0 -> qsSee.normal.en-y0)",
+          "expected": "gap 0 at junction (exit (250, 0))",
+          "got": "entry (200, 0) (qsDay.full.ex-y0 -> qsSee.normal.en-y0)",
           "kind": "gap",
           "length": 2,
           "rank": 66
@@ -1406,8 +1406,8 @@
         {
           "text": "\ue653\ue665",
           "position": 0,
-          "expected": "gap 0 at junction (exit (300, 0))",
-          "got": "entry (250, 0) (qsDay.full.ex-y0 -> qsMay.loop.en-y0)",
+          "expected": "gap 0 at junction (exit (250, 0))",
+          "got": "entry (200, 0) (qsDay.full.ex-y0 -> qsMay.loop.en-y0)",
           "kind": "gap",
           "length": 2,
           "rank": 67
@@ -1415,8 +1415,8 @@
         {
           "text": "\ue653\ue667",
           "position": 0,
-          "expected": "gap 0 at junction (exit (300, 0))",
-          "got": "entry (250, 0) (qsDay.full.ex-y0 -> qsLow.sole.en-y0)",
+          "expected": "gap 0 at junction (exit (250, 0))",
+          "got": "entry (200, 0) (qsDay.full.ex-y0 -> qsLow.sole.en-y0)",
           "kind": "gap",
           "length": 2,
           "rank": 68
@@ -1424,8 +1424,8 @@
         {
           "text": "\ue653\ue670",
           "position": 0,
-          "expected": "gap 0 at junction (exit (300, 0))",
-          "got": "entry (250, 0) (qsDay.full.ex-y0 -> qsIt.sole.en-y0)",
+          "expected": "gap 0 at junction (exit (250, 0))",
+          "got": "entry (200, 0) (qsDay.full.ex-y0 -> qsIt.sole.en-y0)",
           "kind": "gap",
           "length": 2,
           "rank": 69
@@ -1433,8 +1433,8 @@
         {
           "text": "\ue65a\ue650",
           "position": 0,
-          "expected": "gap 0 at junction (exit (400, 300))",
-          "got": "entry (350, 300) (qsSee.curled-over.ex-y6 -> qsPea.full.en-y6)",
+          "expected": "gap 0 at junction (exit (350, 300))",
+          "got": "entry (300, 300) (qsSee.curled-over.ex-y6 -> qsPea.full.en-y6)",
           "kind": "gap",
           "length": 2,
           "rank": 75
@@ -1461,8 +1461,8 @@
         {
           "text": "\ue650\ue650",
           "position": 0,
-          "expected": "gap 0 at junction (exit (300, 300))",
-          "got": "entry (250, 300) (qsPea.half.ex-y6 -> qsPea.full.en-y6)",
+          "expected": "gap 0 at junction (exit (250, 300))",
+          "got": "entry (200, 300) (qsPea.half.ex-y6 -> qsPea.full.en-y6)",
           "kind": "gap",
           "length": 2,
           "rank": 39
@@ -1470,8 +1470,8 @@
         {
           "text": "\ue650\ue653",
           "position": 0,
-          "expected": "gap 0 at junction (exit (300, 0))",
-          "got": "entry (250, 0) (qsPea.full.ex-y0 -> qsDay.half.en-y0)",
+          "expected": "gap 0 at junction (exit (250, 0))",
+          "got": "entry (200, 0) (qsPea.full.ex-y0 -> qsDay.half.en-y0)",
           "kind": "gap",
           "length": 2,
           "rank": 41
@@ -1479,8 +1479,8 @@
         {
           "text": "\ue650\ue65a",
           "position": 0,
-          "expected": "gap 0 at junction (exit (300, 0))",
-          "got": "entry (250, 0) (qsPea.full.ex-y0 -> qsSee.normal.en-y0)",
+          "expected": "gap 0 at junction (exit (250, 0))",
+          "got": "entry (200, 0) (qsPea.full.ex-y0 -> qsSee.normal.en-y0)",
           "kind": "gap",
           "length": 2,
           "rank": 42
@@ -1488,8 +1488,8 @@
         {
           "text": "\ue650\ue665",
           "position": 0,
-          "expected": "gap 0 at junction (exit (300, 0))",
-          "got": "entry (250, 0) (qsPea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
+          "expected": "gap 0 at junction (exit (250, 0))",
+          "got": "entry (200, 0) (qsPea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
           "kind": "gap",
           "length": 2,
           "rank": 43
@@ -1497,8 +1497,8 @@
         {
           "text": "\ue650\ue667",
           "position": 0,
-          "expected": "gap 0 at junction (exit (300, 0))",
-          "got": "entry (250, 0) (qsPea.full.ex-y0 -> qsLow.sole.en-y0)",
+          "expected": "gap 0 at junction (exit (250, 0))",
+          "got": "entry (200, 0) (qsPea.full.ex-y0 -> qsLow.sole.en-y0)",
           "kind": "gap",
           "length": 2,
           "rank": 44
@@ -1506,8 +1506,8 @@
         {
           "text": "\ue650\ue670",
           "position": 0,
-          "expected": "gap 0 at junction (exit (300, 250))",
-          "got": "entry (250, 250) (qsPea.half.ex-y5 -> qsIt.sole.en-y5)",
+          "expected": "gap 0 at junction (exit (250, 250))",
+          "got": "entry (200, 250) (qsPea.half.ex-y5 -> qsIt.sole.en-y5)",
           "kind": "gap",
           "length": 2,
           "rank": 45
@@ -1515,8 +1515,8 @@
         {
           "text": "\ue650\ue67a",
           "position": 0,
-          "expected": "gap 0 at junction (exit (300, 0))",
-          "got": "entry (250, 0) (qsPea.full.ex-y0 -> qsUtter.mono.en-y0)",
+          "expected": "gap 0 at junction (exit (250, 0))",
+          "got": "entry (200, 0) (qsPea.full.ex-y0 -> qsUtter.mono.en-y0)",
           "kind": "gap",
           "length": 2,
           "rank": 47
@@ -1524,8 +1524,8 @@
         {
           "text": "\ue652\ue653",
           "position": 0,
-          "expected": "gap 0 at junction (exit (150, 0))",
-          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsDay.half.en-y0.en-ext-1)",
+          "expected": "gap 0 at junction (exit (100, 0))",
+          "got": "entry (50, 0) (qsTea.full.ex-y0 -> qsDay.half.en-y0.en-ext-1)",
           "kind": "gap",
           "length": 2,
           "rank": 53
@@ -1533,8 +1533,8 @@
         {
           "text": "\ue652\ue65a",
           "position": 0,
-          "expected": "gap 0 at junction (exit (150, 0))",
-          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsSee.normal.en-y0)",
+          "expected": "gap 0 at junction (exit (100, 0))",
+          "got": "entry (50, 0) (qsTea.full.ex-y0 -> qsSee.normal.en-y0)",
           "kind": "gap",
           "length": 2,
           "rank": 54
@@ -1542,8 +1542,8 @@
         {
           "text": "\ue652\ue665",
           "position": 0,
-          "expected": "gap 0 at junction (exit (150, 0))",
-          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
+          "expected": "gap 0 at junction (exit (100, 0))",
+          "got": "entry (50, 0) (qsTea.full.ex-y0 -> qsMay.loop.en-y0.en-ext-1)",
           "kind": "gap",
           "length": 2,
           "rank": 55
@@ -1551,8 +1551,8 @@
         {
           "text": "\ue652\ue667",
           "position": 0,
-          "expected": "gap 0 at junction (exit (150, 0))",
-          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsLow.sole.en-y0)",
+          "expected": "gap 0 at junction (exit (100, 0))",
+          "got": "entry (50, 0) (qsTea.full.ex-y0 -> qsLow.sole.en-y0)",
           "kind": "gap",
           "length": 2,
           "rank": 56
@@ -1560,8 +1560,8 @@
         {
           "text": "\ue652\ue670",
           "position": 0,
-          "expected": "gap 0 at junction (exit (150, 250))",
-          "got": "entry (100, 250) (qsTea.half.ex-y5 -> qsIt.sole.en-y5.en-ext-1)",
+          "expected": "gap 0 at junction (exit (100, 250))",
+          "got": "entry (50, 250) (qsTea.half.ex-y5 -> qsIt.sole.en-y5.en-ext-1)",
           "kind": "gap",
           "length": 2,
           "rank": 57
@@ -1569,8 +1569,8 @@
         {
           "text": "\ue652\ue67a",
           "position": 0,
-          "expected": "gap 0 at junction (exit (150, 0))",
-          "got": "entry (100, 0) (qsTea.full.ex-y0 -> qsUtter.mono.en-y0)",
+          "expected": "gap 0 at junction (exit (100, 0))",
+          "got": "entry (50, 0) (qsTea.full.ex-y0 -> qsUtter.mono.en-y0)",
           "kind": "gap",
           "length": 2,
           "rank": 59
@@ -1578,8 +1578,8 @@
         {
           "text": "\ue653\ue652",
           "position": 0,
-          "expected": "gap 0 at junction (exit (300, 0))",
-          "got": "entry (250, 0) (qsDay.full.ex-y0 -> qsTea.full.en-y0)",
+          "expected": "gap 0 at junction (exit (250, 0))",
+          "got": "entry (200, 0) (qsDay.full.ex-y0 -> qsTea.full.en-y0)",
           "kind": "gap",
           "length": 2,
           "rank": 64
@@ -1587,8 +1587,8 @@
         {
           "text": "\ue653\ue653",
           "position": 0,
-          "expected": "gap 0 at junction (exit (300, 0))",
-          "got": "entry (250, 0) (qsDay.full.ex-y0 -> qsDay.half.en-y0)",
+          "expected": "gap 0 at junction (exit (250, 0))",
+          "got": "entry (200, 0) (qsDay.full.ex-y0 -> qsDay.half.en-y0)",
           "kind": "gap",
           "length": 2,
           "rank": 65
@@ -1596,8 +1596,8 @@
         {
           "text": "\ue653\ue65a",
           "position": 0,
-          "expected": "gap 0 at junction (exit (300, 0))",
-          "got": "entry (250, 0) (qsDay.full.ex-y0 -> qsSee.normal.en-y0)",
+          "expected": "gap 0 at junction (exit (250, 0))",
+          "got": "entry (200, 0) (qsDay.full.ex-y0 -> qsSee.normal.en-y0)",
           "kind": "gap",
           "length": 2,
           "rank": 66
@@ -1605,8 +1605,8 @@
         {
           "text": "\ue653\ue665",
           "position": 0,
-          "expected": "gap 0 at junction (exit (300, 0))",
-          "got": "entry (250, 0) (qsDay.full.ex-y0 -> qsMay.loop.en-y0)",
+          "expected": "gap 0 at junction (exit (250, 0))",
+          "got": "entry (200, 0) (qsDay.full.ex-y0 -> qsMay.loop.en-y0)",
           "kind": "gap",
           "length": 2,
           "rank": 67
@@ -1614,8 +1614,8 @@
         {
           "text": "\ue653\ue667",
           "position": 0,
-          "expected": "gap 0 at junction (exit (300, 0))",
-          "got": "entry (250, 0) (qsDay.full.ex-y0 -> qsLow.sole.en-y0)",
+          "expected": "gap 0 at junction (exit (250, 0))",
+          "got": "entry (200, 0) (qsDay.full.ex-y0 -> qsLow.sole.en-y0)",
           "kind": "gap",
           "length": 2,
           "rank": 68
@@ -1623,8 +1623,8 @@
         {
           "text": "\ue653\ue670",
           "position": 0,
-          "expected": "gap 0 at junction (exit (300, 0))",
-          "got": "entry (250, 0) (qsDay.full.ex-y0 -> qsIt.sole.en-y0)",
+          "expected": "gap 0 at junction (exit (250, 0))",
+          "got": "entry (200, 0) (qsDay.full.ex-y0 -> qsIt.sole.en-y0)",
           "kind": "gap",
           "length": 2,
           "rank": 69
@@ -1632,8 +1632,8 @@
         {
           "text": "\ue65a\ue650",
           "position": 0,
-          "expected": "gap 0 at junction (exit (400, 300))",
-          "got": "entry (350, 300) (qsSee.curled-over.ex-y6 -> qsPea.full.en-y6)",
+          "expected": "gap 0 at junction (exit (350, 300))",
+          "got": "entry (300, 300) (qsSee.curled-over.ex-y6 -> qsPea.full.en-y6)",
           "kind": "gap",
           "length": 2,
           "rank": 75

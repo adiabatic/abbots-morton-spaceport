@@ -9,7 +9,7 @@
 // **The request** is one JSON object, no object in it holding a key twice, with exactly these fields:
 // - `format`: `ams-compile-kern-request/1`.
 // - `fonts`: `{"regular": {"source", "output"}, "bold": …}`, with `bold` the same or null. A source is a font this program compiled, and its output may be the same path, which rewrites it. The two outputs differ.
-// - `kern`: null for no kerned pair, the path of the kern code as a JSON list of statements (`fea_code.blood`), or the resolution of the kern records that the code is written from, `{"classes", "anchors"}`. `classes` is the document `kern-classes.json` holds (`kern_stage.blood`), and a pair of sides it leaves out has no kern. `anchors` gives each settled cell's glyph that has an anchor its `[entry, exit]`, each `[x, y]` in pixels or null. A resolution whose lookup could move a join is refused, as a build refuses it (`emit_gpos.blood`).
+// - `kern`: null for no kerned pair, the path of the kern code as a JSON list of statements (`fea_code.blood`), or the resolution of the kern records that the code is written from, `{"classes", "anchors"}`. `classes` is the document `kern-classes.json` holds (`kern_stage.blood`), a pair of sides it leaves out has no kern, and the word space's sides are added where it leaves them out (`set_word_space`). `anchors` gives each settled cell's glyph that has an anchor its `[entry, exit]`, each `[x, y]` in pixels or null. A resolution whose lookup could move a join is refused, as a build refuses it (`emit_gpos.blood`).
 //
 // **The answer** is a compile's, and the fonts are put in place as a compile's are (`compile.blood`), so a source rewritten in place is its old bytes or its new ones whole. With `--timings` come `[t] compile_kern_read` (the request, the fonts and the kern code), `compile_kern_features`, `compile_kern_splice`, `compile_kern_write` and `compile_total`.
 namespace ams_build
@@ -130,6 +130,7 @@ pub fn kern_resolution(doc: ams_kernel.Json, node: u32, named: str) -> (KernSide
         let follow = kern_side(mut sides, mut following, false, request_text(doc, doc.item(item, 1), what)?)
         sides.pairs.push((lead, follow, request_integer(doc, doc.item(item, 2), what)?))
     }
+    set_word_space(mut sides)
     let ends: Map<str, KernEnds> = Map.new()
     let anchors = request_field(doc, node, "anchors")
     check_mapping(doc, anchors, "$named.anchors")?

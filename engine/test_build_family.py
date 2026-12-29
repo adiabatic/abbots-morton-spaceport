@@ -150,7 +150,7 @@ class TestJuniorsFeatures:
         assert parts["kern"] == build_family.junior_kern(spec, family)
 
     def test_the_kern_takes_every_letter_cosmetic_copy_and_mark_on_both_sides(self, spec, family):
-        """A copy is kerned as its letter, and a glyph a variation sequence selects is not kerned, as in Senior."""
+        """A copy is kerned as its letter, and a glyph a variation sequence selects leads on a side of its own, in no value here, as in Senior."""
         resolved = build_family.junior_kern(spec, family)
         classes = resolved["classes"]
         selected = {glyph for pairs in family.sequences["junior"].values() for glyph in pairs.values()}
@@ -159,9 +159,13 @@ class TestJuniorsFeatures:
             sides = classes[face]
             marks = set(spec.kern_glyphs) - ({"periodcentered.lowered"} if face == "leading" else set())
             assert set(family.letters) - selected | marks <= set(sides), face
-            assert set(sides) <= set(family.letters) - selected | set(spec.kern_glyphs), face
+            assert set(sides) - set(spec.kern_glyphs) - set(family.letters) == set(), face
+            assert {glyph: sides[glyph] for glyph in selected - set(family.cells) if glyph in sides} == (
+                {glyph: glyph for glyph in selected - set(family.cells)} if face == "leading" else {}
+            )
             assert sides["qsOwe.sole.ss06"] == sides["qsOwe"]
         values = {(lead, follow): by for lead, follow, by in classes["values"]}
+        assert not (selected - set(family.cells)) & {side for pair in values for side in pair}
         assert values[classes["leading"]["qsDay"], classes["following"]["qsPea"]] < 0
 
     def test_kern_records_that_do_not_resolve_are_refused(self, spec, family, monkeypatch):

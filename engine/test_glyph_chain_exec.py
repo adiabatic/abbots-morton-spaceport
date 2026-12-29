@@ -137,15 +137,31 @@ def _table(build: Path) -> tuple[table_module.DecisionTable, table_module.JoinTa
 def _resolves_as_the_review_server_does(
     spec: ResolvedSpec, build: Path, chain: glyph_chain_exec.GlyphChain
 ) -> kern.KernResolution:
-    """The answer's resolution, decoded (`fixtures.kern_resolution`), is the one the kernel's `resolve-kern` gives over the same tables and the binary's minted cells (`kern.resolve`), and the answered `kern.tsv` and `kern-classes.json` are that resolution's."""
+    """The answer's resolution, decoded (`fixtures.kern_resolution`), is the one the kernel's `resolve-kern` gives over the same tables and the binary's minted cells (`kern.resolve`), and the answered `kern.tsv` and `kern-classes.json` are that resolution's, the second with the word space's sides and pairs (`_word_space_added`)."""
     resolution = fixtures.kern_resolution(spec, chain, _table(build))
     cells = chain.glyphs["cells"]
     assert resolution == kern.resolve(spec, _table(build), cells, chain.ss10_copies)
     assert chain.texts["kern_tsv"] == kern.kern_tsv(resolution)
-    assert (
-        chain.texts["kern_classes"] == json.dumps(kern.classes_document(resolution, cells), indent=1) + "\n"
-    )
+    selected = [record.name for record in chain.glyphs["variation"].values()]
+    _word_space_added(chain.texts["kern_classes"], kern.classes_document(resolution, cells), selected)
     return resolution
+
+
+def _word_space_added(text: str, resolved: dict, selected: list[str]) -> None:
+    """`kern-classes.json`'s text is the resolution's document `resolved` with what no kern record decides after it (`set_word_space` in `engine/build-blood/kern_stage.blood`): a pixel less before the word space, after itself and after every Quikscript glyph, those that a variation selector picks among them, and nothing between it and what follows it."""
+    written = json.loads(text)
+    assert text == json.dumps(written, indent=1) + "\n"
+    leading = resolved["leading"] | {name: name for name in selected} | {"space": "space"}
+    following = resolved["following"] | {"space": "space"}
+    assert list(written["leading"].items()) == sorted(leading.items())
+    assert list(written["following"].items()) == sorted(following.items())
+    letters = {side for name, side in leading.items() if name.startswith(("qs", "uniE6"))}
+    count = len(resolved["values"])
+    assert written["values"][:count] == resolved["values"]
+    assert sorted(written["values"][count:]) == sorted(
+        [[side, "space", -1] for side in letters | {"space"}]
+        + [["space", side, 0] for side in set(resolved["following"].values())]
+    )
 
 
 def _mints_as_python_does(spec: ResolvedSpec, build: Path, chain: glyph_chain_exec.GlyphChain) -> None:

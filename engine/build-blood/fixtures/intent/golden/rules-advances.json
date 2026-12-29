@@ -1,9 +1,9 @@
 {
   "advances": {
     ".notdef": 350,
-    "a": 250,
+    "a": 200,
     "acute": 0,
-    "aacute": 250,
+    "aacute": 200,
     "abase": 350,
     "anull": 350,
     "uniE6F0": 250,
@@ -11,7 +11,7 @@
     "nothing": 350,
     "qsPea": 300,
     "qsPea.half": 150,
-    "periodcentered": 150,
+    "periodcentered": 100,
     "space": 350,
     "uni200C": 0
   },

@@ -44,7 +44,13 @@ test "the stage writes each facing pair, each glyph's sides and the breaks a rec
     assert found.tsv.starts_with("$TSV_COMMENT\n$TSV_COLUMNS\n")
     assert found.tsv.contains("qsTea\tqsTea\tqsIt\tqsIt\t-2\tqsTea.yaml:kern[0]\tdefault,ss10,ss12\t\n")
     assert found.classes.starts_with("{\n \"format\": \"ams-kern-classes/2\",\n \"leading\": {\n") && found.classes.ends_with("\n ]\n}\n")
-    assert found.facing_pairs == found.sides.pairs.len() && found.undecided.is_empty()
+    assert found.undecided.is_empty()
+    // After the facing pairs come the word space's: each side that leads and then the space itself a pixel closer to it, and each that follows as far from it as its advance puts it.
+    let spaced: Vec<str> = []
+    for pair in found.sides.pairs[found.facing_pairs..found.sides.pairs.len()] { spaced.push("${found.sides.names[pair.0]} ${found.sides.names[pair.1]} ${pair.2}") }
+    spaced.sort()
+    assert spaced == ["qsIt space -1", "qsOy space -1", "qsTea space -1", "space qsIt 0", "space qsOy 0", "space qsTea 0", "space space -1"]
+    assert !found.tsv.contains("space")
     let moved: u64 = 0
     for member in found.member_values {
         assert member.1 == -2 && pool.resolve(found.cells[member.0.0].rune) == "qsTea" && pool.resolve(found.cells[member.0.1].rune) == "qsIt"
@@ -64,7 +70,7 @@ test "a letter whose isolated cell no text settles is realized once, and its cop
     assert copies == ["qsIt.ss10", "qsOy.ss10", "qsTea.ss10"]
     let named: Vec<str> = []
     for entry in found.sides.leading { named.push("${entry.0}=${found.sides.names[entry.1]}") }
-    assert named == ["qsIt.sole=qsIt", "qsIt.ss10=qsIt", "qsOy.ss10=qsOy", "qsTea.full=qsTea", "qsTea.half=qsTea", "qsTea.ss10=qsTea"]
+    assert named == ["qsIt.sole=qsIt", "qsIt.ss10=qsIt", "qsOy.ss10=qsOy", "qsTea.full=qsTea", "qsTea.half=qsTea", "qsTea.ss10=qsTea", "space=space"]
 }
 
 test "two records that ask for different values are the stage's issue" {

@@ -617,11 +617,11 @@ test('a poll older than a write the view saw is ignored, but a restarted journal
 // A hand-made inventory for the relatives: ·A is a diagonal rising to the right and ·B its mirror image, which is also ·A upside down; ·S is a stem; ·C is ·A with one pixel of its second row from the top a column to the left; ·D is ·A under a Tall stem set far back from its right edge. Each rune has one leading and one following side, and the facing pairs are listed in `RELATIVE_PAIRS`' order.
 const DIAGONAL = ['     #', '    # ', '   #  ', '  #   ', ' #    ', '#     '];
 const RELATIVE_GLYPHS = {
-  qsA: { rows: DIAGONAL, adv: 8 },
-  qsB: { rows: DIAGONAL.map((row) => [...row].reverse().join('')), adv: 8 },
-  qsS: { rows: ['#', '#', '#', '#', '#', '#'], adv: 3 },
-  qsC: { rows: ['     #', '   #  ', '   #  ', '  #   ', ' #    ', '#     '], adv: 8 },
-  qsD: { rows: ['#     ', '#     ', '#     ', ...DIAGONAL], adv: 8 },
+  qsA: { rows: DIAGONAL, adv: 7 },
+  qsB: { rows: DIAGONAL.map((row) => [...row].reverse().join('')), adv: 7 },
+  qsS: { rows: ['#', '#', '#', '#', '#', '#'], adv: 2 },
+  qsC: { rows: ['     #', '   #  ', '   #  ', '  #   ', ' #    ', '#     '], adv: 7 },
+  qsD: { rows: ['#     ', '#     ', '#     ', ...DIAGONAL], adv: 7 },
 };
 const RELATIVE_PAIRS = [
   ['qsA', 'qsS'],
@@ -638,7 +638,7 @@ function relativesModel(glyphs = RELATIVE_GLYPHS, pairs = RELATIVE_PAIRS) {
   const count = names.length;
   const doc = {
     format: INVENTORY_FORMAT,
-    ink_x: 1,
+    ink_x: 0,
     configs: ['default'],
     runes: names.map((name) => ({ name, label: `·${name.slice(2)}`, letters: [], glyph: Boolean(glyphs[name].glyph) })),
     glyphs: names.map((name, index) => ({ name: `${name}.sole`, rune: index, y: 0, ...glyphs[name] })),
@@ -669,10 +669,10 @@ const valuesWith = (by = {}, apart = []) => ({ values: { apart: new Set(apart.ma
 
 test('a junction is every gap between the two sides’ ink on one row or on neighboring rows, with the side bearings summed', () => {
   const gaps = junctionOf(relModel, AS);
-  // ·A's blank right of its ink is 1 on its top row and 6 on its bottom row, and ·S's blank left of its ink is 1 on every row.
-  assert.deepEqual([...gaps.values()].sort((one, other) => one - other).slice(0, 2), [2, 2]);
-  assert.equal(Math.min(...gaps.values()), 2);
-  assert.equal(Math.max(...gaps.values()), 7);
+  // ·A's blank right of its ink is 1 on its top row and 6 on its bottom row, and ·S's ink starts at its pen position on every row.
+  assert.deepEqual([...gaps.values()].sort((one, other) => one - other).slice(0, 2), [1, 1]);
+  assert.equal(Math.min(...gaps.values()), 1);
+  assert.equal(Math.max(...gaps.values()), 6);
   assert.equal(gaps.size, 16);
   assert.equal(junctionOf(relModel, SS).size, 16);
 });
@@ -756,12 +756,12 @@ test('ink set back behind the rest of its side counts only where it comes within
 const BOWL = ['###  ', '#  # ', '#   #', '#   #', '#   #', '#   #'];
 const CAP = [' ## ', '#  #', '#  #'];
 const CORNER_GLYPHS = {
-  qsO: { rows: BOWL, adv: 7 },
-  qsT: { rows: ['#    ', '#    ', '#    ', ...BOWL], adv: 7 },
-  qsV: { rows: ['###  ', '# #  ', '#  # ', '#  # ', '#  # ', '#  # '], adv: 7 },
-  qsP: { rows: CAP, adv: 6, y: 6 },
-  qsQ: { rows: [...CAP, '   #'], adv: 6, y: 5 },
-  qsM: { rows: BOWL.map((row) => [...row].reverse().join('')), adv: 7 },
+  qsO: { rows: BOWL, adv: 6 },
+  qsT: { rows: ['#    ', '#    ', '#    ', ...BOWL], adv: 6 },
+  qsV: { rows: ['###  ', '# #  ', '#  # ', '#  # ', '#  # ', '#  # '], adv: 6 },
+  qsP: { rows: CAP, adv: 5, y: 6 },
+  qsQ: { rows: [...CAP, '   #'], adv: 5, y: 5 },
+  qsM: { rows: BOWL.map((row) => [...row].reverse().join('')), adv: 6 },
 };
 const CORNER_PAIRS = [
   ['qsO', 'qsP'],
@@ -883,10 +883,10 @@ test('two edges are alike once the distance each is set from the junction is tak
 });
 
 test('a pair’s clearance is its closest gap moved by its value, and the value for a clearance undoes that', () => {
-  assert.equal(clearanceOf(relModel, AS, 0), 2);
-  assert.equal(clearanceOf(relModel, AS, -1), 1);
-  assert.equal(valueForClearance(relModel, CS, 1), -1);
-  assert.equal(valueForClearance(relModel, SS, 1), -1);
+  assert.equal(clearanceOf(relModel, AS, 0), 1);
+  assert.equal(clearanceOf(relModel, AS, -1), 0);
+  assert.equal(valueForClearance(relModel, CS, 0), -1);
+  assert.equal(valueForClearance(relModel, SS, 2), 1);
   assert.equal(valueForClearance(relModel, SS, null), null);
 });
 

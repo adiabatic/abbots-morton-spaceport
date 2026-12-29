@@ -46,6 +46,7 @@ MARKED_REGISTRY = (
     )
     + "kern_glyphs: [MARKS]\n"
 )
+# The period and the quotation mark are drawn with a blank column on their right, so that a kern of -1 leaves a pixel between them and a letter.
 PUNCTUATION = textwrap.dedent("""\
     glyphs:
       space:  # U+0020
@@ -58,8 +59,8 @@ PUNCTUATION = textwrap.dedent("""\
 
       period.prop:  # . U+002E
         bitmap:
-          - "#"
-          - "#"
+          - "# "
+          - "# "
 
       periodcentered.prop:  # · U+00B7
         y_offset: 3
@@ -76,9 +77,9 @@ PUNCTUATION = textwrap.dedent("""\
       quotedblleft.prop:  # “ U+201C
         y_offset: 5
         bitmap:
-          - "# #"
-          - "# #"
-          - " ##"
+          - "# # "
+          - "# # "
+          - " ## "
 
       qsAngleParenLeft:  # U+E66E
         y_offset: -3
@@ -174,14 +175,17 @@ class TestTheLoader:
         spec = load(tmp_path)
         assert tuple(spec.kern_glyphs) == MARKS == spec.registry.kern_glyphs
         period = spec.kern_glyphs["period"]
-        assert (period.record.name, period.record.bitmap, period.record.y_offset) == ("period", ("#", "#"), 0)
-        assert period.record.advance_width == 3, "one pixel of ink and a blank pixel on each side"
+        assert (period.record.name, period.record.bitmap, period.record.y_offset) == (
+            "period",
+            ("# ", "# "),
+            0,
+        )
+        assert (
+            period.record.advance_width == 3
+        ), "a pixel of ink, a blank column of its drawing and a blank pixel after it"
         assert spec.kern_glyphs["quotedblleft"].record.advance_width == 5
         assert spec.kern_glyphs["periodcentered.lowered"].record.y_offset == 2
-
-    def test_a_mark_named_as_a_quikscript_glyph_is_trimmed_as_one(self, tmp_path):
-        spec = load(tmp_path)
-        assert spec.kern_glyphs["qsAngleParenLeft"].record.advance_width == 2 + 2 - 1
+        assert spec.kern_glyphs["qsAngleParenLeft"].record.advance_width == 3
 
     def test_a_mark_s_kern_list_loads_as_its_records(self, tmp_path):
         spec = load(
@@ -659,10 +663,10 @@ class TestThePlanAndTheGates:
         assert document["following"]["period"] == "period"
         assert ["qsNo", "period", -1] in document["values"]
 
-    def test_a_kerned_mark_is_placed_at_its_own_advance_untrimmed(self, tmp_path):
+    def test_a_kerned_mark_is_placed_at_its_own_advance(self, tmp_path):
         spec, resolution, cells = self._kerned(tmp_path)
         records = {**resolution.realized, **cells}
-        # The quotation mark is three pixels wide and its advance is 5, so the Tall ·Tea's bar stands one blank column from the mark's last column at -1, beside it at -2 and in it at -3.
+        # The quotation mark is drawn three pixels wide with a blank column after it and its advance is 5, so the Tall ·Tea's bar stands one blank column from the mark's last column at -1, beside it at -2 and in it at -3.
         for by, found in (
             (-1, []),
             (-2, ["contact:quotedblleft:qsTea.full:touch:edges3:kern-2"]),
@@ -701,7 +705,7 @@ class TestTheKeys:
         path = root / "glyph_data" / "punctuation.yaml"
         data = fingerprint.data_path_lines(root, [path])
         kern_lines = fingerprint.kern_lines(root)
-        path.write_text(PUNCTUATION.replace('      - " ##"\n', '      - "## "\n'))
+        path.write_text(PUNCTUATION.replace('      - " ## "\n', '      - "##  "\n'))
         assert fingerprint.data_path_lines(root, [path]) != data
         assert fingerprint.kern_lines(root) == kern_lines
 
@@ -721,7 +725,7 @@ class TestTheWriter:
         block = "kern:\n- {right: {family: qsTea}, by: -1}\n"
         written = located.with_block(block, self.FILE)
         assert (
-            '      - " ##"\n    kern:\n    - {right: {family: qsTea}, by: -1}\n\n  qsAngleParenLeft:'
+            '      - " ## "\n    kern:\n    - {right: {family: qsTea}, by: -1}\n\n  qsAngleParenLeft:'
             in written
         )
         again = kern_writer.locate_glyph(written, "quotedblleft", self.FILE)
@@ -733,7 +737,9 @@ class TestTheWriter:
 
     def test_the_proportional_entry_is_the_one_found(self):
         located = kern_writer.locate_glyph(PUNCTUATION, "period", self.FILE)
-        assert located.prefix.endswith('  period.prop:  # . U+002E\n    bitmap:\n      - "#"\n      - "#"\n')
+        assert located.prefix.endswith(
+            '  period.prop:  # . U+002E\n    bitmap:\n      - "# "\n      - "# "\n'
+        )
 
     def test_the_last_entry_of_the_file_takes_a_list_too(self):
         located = kern_writer.locate_glyph(PUNCTUATION, "qsAngleParenLeft", self.FILE)
@@ -763,8 +769,8 @@ class TestTheWriter:
             ),
             (
                 PUNCTUATION.replace(
-                    '      - "#"\n      - "#"\n\n  periodcentered.prop',
-                    '      - "#"\n      - "#"\n    kern: [{right: {family: qsTea}, by: -1}]\n\n  periodcentered.prop',
+                    '      - "# "\n      - "# "\n\n  periodcentered.prop',
+                    '      - "# "\n      - "# "\n    kern: [{right: {family: qsTea}, by: -1}]\n\n  periodcentered.prop',
                 ),
                 "is not a block list",
             ),
@@ -1084,8 +1090,8 @@ class TestTheRoutes:
 
     def test_a_mark_s_entry_the_writer_cannot_find_is_reported_and_refuses_its_edits(self, tmp_path):
         flow = PUNCTUATION.replace(
-            '  quotedblleft.prop:  # “ U+201C\n    y_offset: 5\n    bitmap:\n      - "# #"\n      - "# #"\n      - " ##"\n',
-            '  quotedblleft.prop: {y_offset: 5, bitmap: ["# #", "# #", " ##"]}\n',
+            '  quotedblleft.prop:  # “ U+201C\n    y_offset: 5\n    bitmap:\n      - "# # "\n      - "# # "\n      - " ## "\n',
+            '  quotedblleft.prop: {y_offset: 5, bitmap: ["# # ", "# # ", " ## "]}\n',
         )
         tree = MarkedTree(tmp_path, punctuation=flow)
         assert (

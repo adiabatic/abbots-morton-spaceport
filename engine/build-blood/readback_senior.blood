@@ -1,7 +1,7 @@
 // The intent of Senior Regular, computed from the records the glyph chain minted, the glyph files, the glyph-name map and the runes' code points: which glyphs the font holds under which names, each one's advance, the cmap, and the GDEF classes. These are the font compile's rules, stated apart from it: nothing here calls the compile or reads a record it made. A rule that changes in the compile on purpose changes here too.
 //
 // - The glyphs. A rune record stands under its name with `.prop` after it for a `qs` glyph, and under its name for any other. A key that ends in `.prop`, or holds `.prop.`, names its glyph without that part and stands in place of the plain record of that name. A rune record stands in place of a glyph file's record of the same glyph. `uni200C` is there with no ink and no width when no rune record has its name, `space` is there seven pixels wide when neither a rune record nor a glyph file's record has its name, and `.notdef` always is. A font of runes alone holds no glyph-file record.
-// - The advances. A record's `advance_width` in pixels, or its drawing's width with a blank pixel on each side, less the pixel by which Senior sets Quikscript glyphs closer; a glyph with neither is seven pixels wide. A composite, a record with a base and no row of its own, is as wide as the widest of its parts, or, where its accent is a combining mark, as the letter's bitmap and the mark's ink together.
+// - The advances. A record's `advance_width` in pixels, or its drawing's width and a blank pixel on its right; a glyph with neither is seven pixels wide. A composite, a record with a base and no row of its own, is as wide as the widest of its parts, or, where its accent is a combining mark, as the letter's bitmap and the mark's ink together.
 // - The cmap. A rune's glyph at the code point its rune file gives, `space` at U+0020, and any other glyph at the code point its name stands for; a glyph whose name still holds a proportional part, at none.
 // - The GDEF classes. A combining mark is of class 3 and a glyph with an anchor of a side that a mark sits on is of class 1, and none is classed where no mark or no anchored glyph exists.
 //
@@ -293,7 +293,7 @@ priv fn SeniorGlyphs.pixels_of(s: SeniorGlyphs, at: u64, marks: Map<u64, u32>) -
     }
     if given.is_some() { return given }
     if height == 0 { return .Some(DEFAULT_PIXELS) }
-    .Some(width + (if name.starts_with("qs") || name.starts_with("uniE6") { 1 } else { 2 }))
+    .Some(width.saturating_add(1))
 }
 
 /// An advance of the intent, or the refusal a given intent's would have.

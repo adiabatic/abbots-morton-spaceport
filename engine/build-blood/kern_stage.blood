@@ -6,12 +6,17 @@
 //
 // **`kern.tsv`** is a comment line, the column line and a row for each facing pair in the resolution's order. A row's `record` lists its deciders joined by `, `, its `configs` lists the reported configurations that reach the pair, then the overlay's, without `every-set`, which is no configuration, and its `mixed` lists which of its two sides are mixed.
 //
-// **`kern-classes.json`** gives each glyph's leading and following side, in glyph name order, and every facing pair's value, 0 included, in the resolution's order: `{"format": "ams-kern-classes/2", "leading": {glyph: side}, "following": {glyph: side}, "values": [[leading side, following side, by], …]}`, with `by` in pixels. The conformance sweep checks every break it shapes against it, and a kern request can carry it (`kern_compile.blood`).
+// **`kern-classes.json`** gives each glyph's leading and following side, in glyph name order, and every facing pair's value, 0 included, in the resolution's order, and then the word space's, after each side of a Quikscript glyph and after itself ([`WORD_SPACE_KERN`]) and before each side that follows, which no kern record decides and `kern.tsv` leaves out: `{"format": "ams-kern-classes/2", "leading": {glyph: side}, "following": {glyph: side}, "values": [[leading side, following side, by], …]}`, with `by` in pixels. The conformance sweep checks every break it shapes against it, and a kern request can carry it (`kern_compile.blood`).
 namespace ams_build
 
 pub const TSV_COMMENT: str = "# kern table: one row per facing pair (engine/pipeline/kern.py gives the columns)"
 pub const TSV_COLUMNS: str = "leading\tleading_side\tfollowing\tfollowing_side\tby\trecord\tconfigs\tmixed"
 pub const CLASSES_FORMAT: str = "ams-kern-classes/2"
+
+/// The glyph of the word space, which is the name of its sides too.
+priv const WORD_SPACE: str = "space"
+/// How many pixels the advance of a Quikscript glyph or of another word space moves before the word space, which is a pixel narrower there than after any other glyph.
+priv const WORD_SPACE_KERN: i64 = -1
 
 /// The resolution as the kern lookup's plan reads it.
 ///
@@ -25,7 +30,7 @@ pub struct KernSides {
     /// Each glyph with a leading side and that side, in glyph name order.
     pub leading: Vec<(str, u32)>,
     pub following: Vec<(str, u32)>,
-    /// Each facing pair: its leading side, its following side and its value in pixels.
+    /// Each facing pair, and after them the word space's pairs ([`set_word_space`]): its leading side, its following side and its value in pixels.
     pub pairs: Vec<(u32, u32, i64)>,
 }
 
@@ -39,6 +44,7 @@ pub struct KernResolved {
     pub ss10_sources: Vec<(ams_kernel.Sym, ams_kernel.KernCell)>,
     /// Every cell an index of the resolution counts through: the settled cells, the realized ones, then the kern glyphs'.
     pub cells: Vec<ams_kernel.KernCell>,
+    /// How many pairs the resolution has, which stand first among the pairs of the sides.
     pub facing_pairs: u64,
     pub tsv: str,
     pub classes: str,
@@ -279,7 +285,40 @@ priv fn stage_sides(pool: ams_kernel.Interner, minted: Minted, built: KernBuilt,
     out.leading = face_sides(pool, minted, built, c, resolution.sides.leading, copies)
     out.following = face_sides(pool, minted, built, c, resolution.sides.following, copies)
     for pair in resolution.pairs { out.pairs.push((pair.leading, pair.following, pair.by)) }
+    // A glyph that a variation selector picks is kerned before the word space alone, so it leads on a side of its own.
+    for glyph in minted.variation.glyphs {
+        let name = pool.resolve(glyph.record.name).to_owned()
+        out.leading.push((name.clone(), out.names.len().to_u32()))
+        out.names.push(name)
+        out.leading_face.push(true)
+    }
+    out.leading.sort_by() { a, b => a.0.cmp(b.0) }
+    set_word_space(mut out)
     out
+}
+
+/// Gives the word space a side on each face, unless it has them. Each side that leads with a Quikscript glyph is paired with it, and it is paired with every side that follows, of which only its own is kerned.
+pub fn set_word_space(mut sides: KernSides) {
+    for entry in sides.following { if entry.0 == WORD_SPACE { return } }
+    let leads: Vec<u32> = []
+    for entry in sides.leading { if assembly_is_quikscript(entry.0) && !leads.contains(entry.1) { leads.push(entry.1) } }
+    if leads.is_empty() { return }
+    leads.sort()
+    let follows: Vec<u32> = []
+    for at in 0..sides.names.len() { if !sides.leading_face[at] { follows.push(at.to_u32()) } }
+    let before = sides.names.len().to_u32()
+    let after = before + 1
+    for leading in [true, false] {
+        sides.names.push(WORD_SPACE.clone())
+        sides.leading_face.push(leading)
+    }
+    sides.leading.push((WORD_SPACE.clone(), before))
+    sides.leading.sort_by() { a, b => a.0.cmp(b.0) }
+    sides.following.push((WORD_SPACE.clone(), after))
+    sides.following.sort_by() { a, b => a.0.cmp(b.0) }
+    for lead in leads { sides.pairs.push((lead, after, WORD_SPACE_KERN)) }
+    for follow in follows { sides.pairs.push((before, follow, 0)) }
+    sides.pairs.push((before, after, WORD_SPACE_KERN))
 }
 
 /// The text of `kern-classes.json`.

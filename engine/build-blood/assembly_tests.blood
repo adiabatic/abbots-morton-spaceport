@@ -38,15 +38,15 @@ priv fn assembly_glyph(font: Assembled, name: str) -> Glyph {
 
 priv fn assembly_box(x_min: i64, y_min: i64, x_max: i64, y_max: i64) -> Option<Bounds> { .Some(Bounds { x_min, y_min, x_max, y_max }) }
 
-test "a Senior font of runes alone orders, draws and tightens its glyphs" {
+test "a Senior font of runes alone orders and draws its glyphs" {
     let runes = [assembly_rune("qsTea_qsOy", ASSEMBLY_LETTER, 0), assembly_rune("qsTea", ASSEMBLY_LETTER, 0), assembly_rune("qsPea.half", ASSEMBLY_LETTER, 0), assembly_rune("qsPea", ASSEMBLY_LETTER, 0), assembly_rune("periodcentered", ["#"], 2)]
     let font = assemble(.Senior, runes, .None, assembly_names(), false, .None)?
     let order = ""
     for glyph in font.glyphs { order.push("${glyph.name} ") }
     assert order == ".notdef space periodcentered uni200C qsPea qsPea.half qsTea qsTea_qsOy "
-    assert font.glyphs[4].advance == 200 && font.glyphs[4].lsb == 50
-    assert outline_text(font.glyphs[4].outline) == "[(150,0)(200,0)(200,150)(100,150)(100,300)(50,300)(50,100)(150,100)]"
-    assert font.glyphs[2].advance == 150 && outline_text(font.glyphs[2].outline) == "[(50,100)(100,100)(100,150)(50,150)]"
+    assert font.glyphs[4].advance == 200 && font.glyphs[4].lsb == 0
+    assert outline_text(font.glyphs[4].outline) == "[(100,0)(150,0)(150,150)(50,150)(50,300)(0,300)(0,100)(100,100)]"
+    assert font.glyphs[2].advance == 100 && outline_text(font.glyphs[2].outline) == "[(0,100)(50,100)(50,150)(0,150)]"
     assert font.glyphs[1].advance == 350 && font.glyphs[3].advance == 0
     assert outline_text(font.glyphs[0].outline) == "[(50,0)(250,0)(250,250)(50,250)]"
     let cmap = ""
@@ -66,11 +66,11 @@ priv fn assembly_of_refused(records: str) -> str {
     ""
 }
 
-test "Senior and Junior take a pixel off a Quikscript glyph's advance, on its right" {
+test "a glyph of Senior and Junior has its ink at its origin and a blank pixel after it" {
     for variant in [Variant.Senior, Variant.Junior] {
         let font = assembly_of(variant, "  space: {advance_width: 7}\n  qsPea.prop: {bitmap: ['##', '##', '##', '##', '##', '##']}\n  a.prop: {bitmap: ['##']}\n")?
         let pea = assembly_glyph(font, "qsPea")
-        assert pea.advance == 150 && pea.lsb == 50 && assembly_glyph(font, "a").advance == 200
+        assert pea.advance == 150 && pea.lsb == 0 && assembly_glyph(font, "a").advance == 150 && assembly_glyph(font, "a").lsb == 0
     }
 }
 
@@ -93,8 +93,8 @@ test "Bold widens the ink and keeps the metrics" {
     let regular = assemble(.Senior, runes, .None, assembly_names(), false, .None)?
     let bold = assemble(.Senior, runes, .None, assembly_names(), true, .None)?
     for i in 0..regular.glyphs.len() { assert regular.glyphs[i].advance == bold.glyphs[i].advance && regular.glyphs[i].lsb == bold.glyphs[i].lsb }
-    assert regular.glyphs[3].bounds() == assembly_box(50, 0, 200, 300)
-    assert bold.glyphs[3].bounds() == assembly_box(50, 0, 225, 300)
+    assert regular.glyphs[3].bounds() == assembly_box(0, 0, 150, 300)
+    assert bold.glyphs[3].bounds() == assembly_box(0, 0, 175, 300)
 }
 
 test "a mark centers on the origin and a composite takes its mark's adjustments" {
@@ -102,16 +102,16 @@ test "a mark centers on the origin and a composite takes its mark's adjustments"
     let mark = assembly_glyph(font, "uni0301")
     assert mark.advance == 0 && mark.lsb == 0 && mark.bounds() == assembly_box(-50, 350, 50, 450)
     let composite = assembly_glyph(font, "uni00C9")
-    assert composite.advance == 250 && composite.bounds() == assembly_box(50, 0, 200, 550)
+    assert composite.advance == 200 && composite.bounds() == assembly_box(0, 0, 150, 550)
     let moved = false
-    for p in composite.outline.points { moved = moved || (p.x == 200 && p.y == 500) }
+    for p in composite.outline.points { moved = moved || (p.x == 150 && p.y == 500) }
     assert moved
 }
 
 test "a proportional record takes the plain record's name, and a composite's base follows it" {
     let font = assembly_junior("  a: {bitmap: ['#']}\n  a.prop: {bitmap: ['###'], bottom_mark_y: 0}\n  acute: {bitmap: ['#']}\n  uni0105.prop: {base: a.prop, bottom: acute}\n")?
-    assert assembly_glyph(font, "a").advance == 250
-    assert assembly_glyph(font, "uni0105").bounds() == assembly_box(50, -50, 200, 50)
+    assert assembly_glyph(font, "a").advance == 200
+    assert assembly_glyph(font, "uni0105").bounds() == assembly_box(0, -50, 150, 50)
 }
 
 test "two glyphs at one code point are refused" {
@@ -256,7 +256,7 @@ test "an accent lands where its mark attaches" {
 test "a composite of a letter and a combining mark draws the two where the mark attaches, and is wider than the letter by the ink that reaches past it" {
     let body = "  l.prop: {bitmap: ['#'], top_mark_y: 2}\n  j.prop: {bitmap: ['  #'], top_mark_y: 2, top_mark_x: 1}\n  w.prop: {bitmap: ['#####'], top_mark_y: 2}\n  uni0303.prop: {bitmap: [' # #', '# # '], is_mark: true, advance_width: 0, base_x_adjust: {l: 1, j: 3}, mark_base_x_adjust: {j: 1}, mark_base_y_adjust: {w: 1}}\n  uni0307.prop: {bitmap: ['  #  '], is_mark: true, advance_width: 0}\n"
     // The composite's advance, and how many pixels right of the letter's own place the letter is in it.
-    let cases: [(str, str, u16, i64); 5] = [("l", "uni0303", 300, 1), ("j", "uni0303", 350, 0), ("w", "uni0303", 350, 0), ("l", "uni0307", 150, 0), ("w", "uni0307", 350, 0)]
+    let cases: [(str, str, u16, i64); 5] = [("l", "uni0303", 250, 1), ("j", "uni0303", 300, 0), ("w", "uni0303", 300, 0), ("l", "uni0307", 100, 0), ("w", "uni0307", 300, 0)]
     for (letter, mark, advance, shift) in cases {
         let whole_body = "$body  both.prop: {base: $letter, top: $mark}\n"
         let font = assembly_junior(whole_body)?
@@ -275,7 +275,7 @@ test "a composite of a letter and a combining mark draws the two where the mark 
 }
 
 test "the advance a combining mark is refused with is that of its bitmap, its record or its blank" {
-    for (fields, advance) in [("bitmap: ['##']", 200u64), ("bitmap: ['##'], advance_width: 1", 50), ("bitmap: []", 350)] {
+    for (fields, advance) in [("bitmap: ['##']", 150u64), ("bitmap: ['##'], advance_width: 1", 50), ("bitmap: []", 350)] {
         assert assembly_refused("  uni0301.prop: {$fields, is_mark: true}\n") == "the combining mark 'uni0301' has an advance of $advance units, where a mark takes none: give its record `advance_width: 0`"
     }
 }

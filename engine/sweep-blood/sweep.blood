@@ -254,13 +254,13 @@ priv fn next_slot(index: u64, hidden: [bool]) -> u64 {
     at
 }
 
-/// The kern the font adds to a slot's advance before the slot `following`: zero at the end of the text and beside a boundary's glyph that has no side there, and None when the two glyphs are no facing pair.
+/// The kern the font adds to a slot's advance before the slot `following`: zero at the end of the text, beside a boundary's glyph that has no side there and between two boundaries' glyphs that are no facing pair, and None when any other two are none.
 @inline
 priv fn kern_after(shaped: [Glyph], index: u64, following: u64, kern: Kern, boundary: [bool]) -> Option<i64> {
     if following >= shaped.len() { return .Some(0) }
     let left = shaped[index].id
     let right = shaped[following].id
-    if kern.between(left, right) is .Some(value) { if !(boundary[left] && boundary[right]) { return .Some(value) } }
+    if kern.between(left, right) is .Some(value) { return .Some(value) }
     let bare = (boundary[left] && kern.leading[left] == NO_SIDE) || (boundary[right] && kern.following[right] == NO_SIDE)
     if bare || (boundary[left] && boundary[right]) { .Some(0) } else { .None }
 }
@@ -384,7 +384,7 @@ pub struct SplitSlot {
     pub y_offset: i32,
 }
 
-/// The shaped text less its splitters' slots must match `split`, the slots of its segments each shaped alone, in outline, advance and offsets. The kern a slot carries across hidden slots is taken off its advance first.
+/// The shaped text less its splitters' slots must match `split`, the slots of its segments each shaped alone, in outline, advance and offsets. The kern a slot carries before a splitter's slot or across hidden slots is taken off its advance first.
 @overflow(wrap)
 pub fn check_split_buffer(shaped: [Glyph], hidden: [bool], split: [SplitSlot], facts: Facts, mut sink: Divergences) {
     let kept: u64 = 0
@@ -396,7 +396,8 @@ pub fn check_split_buffer(shaped: [Glyph], hidden: [bool], split: [SplitSlot], f
             let alone = split[kept]
             let advance = whole.x_advance.to_i64()
             let following = next_slot(at, hidden)
-            if following > at + 1 && following < shaped.len() { if facts.kern is .Some(kern) { advance -= kern_after(shaped, at, following, kern, facts.boundary) ?? 0 } }
+            let split_here = following < shaped.len() && (following > at + 1 || is_splitter_slot(sink.text, shaped[following], facts))
+            if split_here { if facts.kern is .Some(kern) { advance -= kern_after(shaped, at, following, kern, facts.boundary) ?? 0 } }
             let same = facts.outlines[whole.id] == facts.outlines[alone.id] && advance == alone.x_advance.to_i64() && whole.x_offset == alone.x_offset && whole.y_offset == alone.y_offset
             if !same { first = at }
         }

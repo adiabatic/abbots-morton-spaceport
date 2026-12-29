@@ -39,6 +39,21 @@ test('a glyph’s squares sit right of its pen position by the drawing’s left 
     { x: 6, y: 0 },
     { x: 7, y: -1 },
   ]);
+  assert.deepEqual(glyphSquares(glyph, 5, 0), [
+    { x: 5, y: 0 },
+    { x: 6, y: -1 },
+  ]);
+});
+
+test('an inventory that does not say how far right of its pen position a drawing starts has it start there', () => {
+  const { ink_x: _inkX, ...rest } = inventory;
+  const silent = indexInventory(rest);
+  const zero = indexInventory({ ...inventory, ink_x: 0 });
+  const [pair] = inventory.pairs;
+  assert.deepEqual(pairDrawList(silent, pair.member, 0), pairDrawList(zero, pair.member, 0));
+  assert.equal(pairDrawList(silent, pair.member, 0).minX, 0);
+  assert.equal(gridCellPixels(silent), gridCellPixels(zero));
+  assert.deepEqual([...sideEdge(silent, 0)], [...sideEdge(zero, 0)]);
 });
 
 test('a text is drawn at the inventory’s positions with each break shifted, the junction’s glyphs marked', () => {
@@ -59,17 +74,17 @@ test('a text is drawn at the inventory’s positions with each break shifted, th
 
 test('ink two glyphs share is drawn as a hit in both', () => {
   const glyphs = [
-    { name: 'a', rune: 0, rows: ['##'], y: 0, adv: 2 },
+    { name: 'a', rune: 0, rows: ['##'], y: 0, adv: 3 },
     { name: 'b', rune: 0, rows: ['#'], y: 0, adv: 2 },
   ];
   const tiny = indexInventory({ ...inventory, glyphs, pairs: [], rune_pairs: [], texts: [] });
-  const draw = pairDrawList(tiny, [0, 1], -1);
+  const draw = pairDrawList(tiny, [0, 1], -2);
   assert.deepEqual(
     draw.squares.map((square) => [square.x, square.role]),
     [
-      [1, 'lead'],
-      [2, 'hit'],
-      [2, 'hit'],
+      [0, 'lead'],
+      [1, 'hit'],
+      [1, 'hit'],
     ],
   );
   assert.equal(draw.closest.gap, -1);
@@ -146,7 +161,7 @@ test('a clip leaves out every square that would not lie wholly inside it, so a w
 
 // A half letter over the letter that joins it, and the same mirrored: each is kerned by itself, and the letter beyond it comes nearer the break than its own ink does.
 const apart = indexInventory({
-  ink_x: 1,
+  ink_x: 0,
   runes: [{ name: 'qsLlan' }, { name: 'qsTea' }, { name: 'qsRoe' }],
   glyphs: [
     { name: 'low', rune: 0, rows: ['  ', '  ', '##'], y: 0, adv: 3 },
@@ -187,10 +202,10 @@ test('a shape kerned by itself is drawn with the nearest letter that joins it, w
   assert.deepEqual([alone.squares.length, alone.closest.shared], [3, false]);
   const over = pairDrawList(apart, [0, 2], 0);
   // Of the two letters that join it, the one a pixel further left meets the leading letter's foot first.
-  assert.deepEqual(over.squares.filter((square) => square.role === 'other').map(({ x, y }) => `${x},${y}`), ['3,2', '4,1', '3,0', '4,0']);
+  assert.deepEqual(over.squares.filter((square) => square.role === 'other').map(({ x, y }) => `${x},${y}`), ['2,2', '3,1', '2,0', '3,0']);
   assert.deepEqual([over.closest.gap, over.closest.y], [0, 0]);
   const under = pairDrawList(apart, [4, 0], 0);
-  assert.deepEqual([under.minX, under.closest.gap, under.closest.y], [0, 1, 0]);
+  assert.deepEqual([under.minX, under.closest.gap, under.closest.y], [-1, 1, 0]);
 });
 
 test('the space of a shape kerned by itself counts the letters that join it', () => {
@@ -198,8 +213,8 @@ test('the space of a shape kerned by itself counts the letters that join it', ()
   assert.equal(clearanceOf(apart, 1, 0), 0);
   assert.equal(clearanceOf(apart, 1, -1), -1);
   assert.equal(clearanceOf(apart, 2, 0), 1);
-  assert.deepEqual([...sideEdge(apart, 2)], [[2, 0], [1, 1], [0, 0]]);
-  assert.deepEqual([...sideEdge(apart, 1)], [[2, 1]]);
+  assert.deepEqual([...sideEdge(apart, 2)], [[2, -1], [1, 0], [0, -1]]);
+  assert.deepEqual([...sideEdge(apart, 1)], [[2, 0]]);
 });
 
 test('a text counts the letter that joins a shape kerned by itself', () => {

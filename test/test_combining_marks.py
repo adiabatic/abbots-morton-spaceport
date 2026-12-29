@@ -226,22 +226,23 @@ def test_a_letter_kerns_alike_whatever_accents_are_typed_after_it(spacing):
 
 @pytest.mark.parametrize("weight", ["Regular", "Bold"])
 def test_a_pair_kerns_with_an_accent_typed_on_either_letter(weight):
-    """The kerning of a few pairs by number, so that the comparison above cannot pass by finding none. The font has no single glyph for the letter and its accents in any of them, but in the last row, where no letter stands beside another."""
+    """The kerning of a few pairs by number, so that the comparison above cannot pass by finding none. The font has no single glyph for the letter and its accents in any of them, but in the last two rows, where no letter stands beside another."""
     font = PROPORTIONAL_FONTS[0]
     spacing = Spacing(font.with_name(font.name.replace("Regular", weight)))
     regular = weight == "Regular"
     for texts, pixels in [
-        (["A\u0304\u0301j", "Aj\u0302\u0301", "x\u0308\u0301j"], 2 if regular else 1),
-        (["\u013c\u0301j", "\u0105\u0301j", "\u0119\u0301j", "\u012f\u0301j"], 1),
-        (["f\u0301\u0304e", "fe\u030b\u0301", "f\u0113\u0301"], 1),
-        (["g\u0301\u0304j", "\u0121\u0301j", "\u0123\u0301j", "q\u0304\u0301j"], 1 if regular else 0),
-        (["f\u0301\u0304l", "f\u013c\u0301", "x\u0304\u0301n", "\u00e9\u0304n"], 1 if regular else 0),
-        (["j\u0308\u0301o", "j\u0301\u0304n"], 1 if regular else 0),
-        (["j\u0308\u0301i", "j\u0301\u0304b"], 0),
-        (["a ", "a\u0301\u2192", "\u00e9\u2192"], 0),
+        (["A\u0304\u0301j", "Aj\u0302\u0301", "x\u0308\u0301j"], -1 if regular else 0),
+        (["\u013c\u0301j", "\u0105\u0301j", "\u0119\u0301j", "\u012f\u0301j"], 0),
+        (["f\u0301\u0304e", "fe\u030b\u0301", "f\u0113\u0301"], 0),
+        (["g\u0301\u0304j", "\u0121\u0301j", "\u0123\u0301j", "q\u0304\u0301j"], 0 if regular else 1),
+        (["f\u0301\u0304l", "f\u013c\u0301", "x\u0304\u0301n", "\u00e9\u0304n"], 0 if regular else 1),
+        (["j\u0308\u0301o", "j\u0301\u0304n"], 0 if regular else 1),
+        (["j\u0308\u0301i", "j\u0301\u0304b"], 1),
+        (["a\u0301\u2192", "\u00e9\u2192"], 1),
+        (["a "], 0),
     ]:
         for text in texts:
-            assert spacing.kern(text) == -pixels * PIXEL, text
+            assert spacing.kern(text) == pixels * PIXEL, text
 
 
 def test_quikscript_letters_kern_across_an_accent_as_across_a_break():
@@ -323,7 +324,7 @@ def test_an_accented_letter_holds_another_accent(path):
         accent = {(x + advance + place.x_offset, y + place.y_offset) for x, y in inked[mark]}
         faults = {
             "touches the letter": accent & inked[letter],
-            "is beside the letter": {x for x, _ in accent if not -PIXEL <= x < advance + PIXEL},
+            "is beside the letter": {x for x, _ in accent if not -2 * PIXEL <= x < advance + PIXEL},
             "is off the pixels": (
                 {x for x, y in accent if x % PIXEL and (x - PIXEL // 2, y) not in accent}
                 if text[0] not in "\u00ec\u013c"
@@ -393,7 +394,7 @@ def test_no_accent_above_touches_its_letter(path):
                     read += 1
                     if neighbors(cells) & under:
                         astray.append(f"{text!r} touches")
-                    if path != MONO and not all(-PIXEL <= x < pen + PIXEL for x, _ in cells):
+                    if path != MONO and not all(-2 * PIXEL <= x < pen + PIXEL for x, _ in cells):
                         astray.append(f"{text!r} has its accent beside it")
                 under |= cells
     assert read > 2000

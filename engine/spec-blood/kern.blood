@@ -250,7 +250,6 @@ priv fn glyph_record(t: Tree, c: FileContext, name: str, definition: Ref, where_
         c.error(mut report, where_.clone(), "the kern glyph $shown carries ${std.text.join(extra.names, ", ")}; a kern glyph takes its advance and its ink position from its drawing alone")
         return .None
     }
-    let tightened = name.starts_with("qs") || name.starts_with("uniE6")
     let y_offset = t.get(definition, "y_offset")
     let offset = if y_offset == ABSENT { Option<i64>.Some(0) } else { t.opt_int(y_offset) }
     .Some(GlyphRecord {
@@ -258,7 +257,7 @@ priv fn glyph_record(t: Tree, c: FileContext, name: str, definition: Ref, where_
         bitmap: t.as_tuple(t.get(definition, "bitmap")),
         y_offset: offset,
         y_offset_kind: t.kind(y_offset),
-        advance_width: width.to_i64() + if tightened { 1 } else { 2 },
+        advance_width: width.to_i64() + 1,
         provenance: "${c.file}:$where_",
     })
 }

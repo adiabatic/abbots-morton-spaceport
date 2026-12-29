@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { indexInventory, indexValues } from '../static/kern.js';
 import { BY_PRECEDENTS, BY_RULE, QUIKSCRIPT, UNSET_WEIGHT, alikeContext, alikeIndex, handSetValue, hasRoom, markGroups, meetingOf, precedentsOf, suggest, triedValues } from '../static/kern-alike.js';
 
-// Small hand-made inventories. A letter's drawing is its rows from the top one down, the bottom one on row `y`; every letter that leads faces every one that follows. A letter's right side is trimmed by a pixel, so two straight strokes start a pixel apart, and a mark's is not.
+// Small hand-made inventories. A letter's drawing is its rows from the top one down, the bottom one on row `y`; every letter that leads faces every one that follows. A letter's or a mark's ink starts at its pen position and its advance leaves a pixel after its ink, so two straight strokes start a pixel apart.
 const ELL = ['#..', '#..', '#..', '#..', '#..', '###'];
 const SEVEN = ['###', '..#', '..#', '..#', '..#', '..#'];
 const GAMMA = ['###', '#..', '#..', '#..', '#..', '#..'];
@@ -11,11 +11,11 @@ const JAY = ['..#', '..#', '..#', '..#', '..#', '###'];
 const BAR = ['#', '#', '#', '#', '#', '#'];
 
 function inventoryOf(leads, follows) {
-  const doc = { ink_x: 1, configs: ['default'], runes: [], glyphs: [], sides: [], pairs: [], joined: [], texts: [], rune_pairs: [] };
+  const doc = { ink_x: 0, configs: ['default'], runes: [], glyphs: [], sides: [], pairs: [], joined: [], texts: [], rune_pairs: [] };
   const add = (facing) => ([name, rows, { y = 0, mark = false, stance = null } = {}]) => {
     let rune = doc.runes.findIndex((one) => one.name === name);
     if (rune < 0) rune = doc.runes.push({ name, label: name, letters: [], ...(mark && { glyph: true }) }) - 1;
-    const glyph = doc.glyphs.push({ name, rune, rows, y, adv: rows[0].length + (mark ? 2 : 1) }) - 1;
+    const glyph = doc.glyphs.push({ name, rune, rows, y, adv: rows[0].length + 1 }) - 1;
     return { side: doc.sides.push({ facing, name: stance ? `${name}[${stance}]` : name, rune, stance }) - 1, glyph };
   };
   const right = leads.map(add('leading'));
@@ -24,9 +24,9 @@ function inventoryOf(leads, follows) {
   return indexInventory(doc);
 }
 
-// The values by pair key, as `GET /kern` gives them, with the other parts of its answer a test needs. `blanket` lists the pairs that only the record for every letter after a mark sets.
-function valuesOf(by, { decided, kept, apart = [], blanket = [], holds } = {}) {
-  const values = Object.entries(by).map(([key, value]) => ({ lead: key.split('|')[0], follow: key.split('|')[1], by: value, deciders: [{ file: 'x.yaml', path: blanket.includes(key) ? 'kern_groups.untightened.kern[0]' : 'kern[0]' }] }));
+// The values a record sets, 0 among them, by pair key, as `GET /kern` gives them, with the other parts of its answer a test needs.
+function valuesOf(by, { decided, kept, apart = [], holds } = {}) {
+  const values = Object.entries(by).map(([key, value]) => ({ lead: key.split('|')[0], follow: key.split('|')[1], by: value, deciders: [{ file: 'x.yaml', path: 'kern[0]' }] }));
   const payload = { format: 'ams-kern-values/1', live: { values, error: null }, apart: { pairs: apart }, ...(holds && { holds }), ...(decided && { decided: { facing: {}, letters: {}, ...decided } }), ...(kept && { feed: { kept, stale: [], error: null } }) };
   return indexValues(payload);
 }
@@ -116,6 +116,15 @@ test('an upside-down pair is weaker evidence, and weaker still outside the Short
   assert.deepEqual([outside.relation, outside.distance, outside.weight], ['flip', 0, QUIKSCRIPT.flipOutside]);
 });
 
+test('a row set back as far as its side’s cap counts as one without ink, and a pixel nearer it does not', () => {
+  const lead = inventoryOf([['qsOne', ['......', '######']], ['qsTwo', ['#.....', '######']], ['qsSix', ['.#....', '######']]], [['qsSeven', SEVEN]]);
+  const leadDistance = (name) => precedent(lead, contextOf(lead, {}), 'qsOne|qsSeven', `${name}|qsSeven`).distance;
+  assert.deepEqual([leadDistance('qsTwo'), leadDistance('qsSix')], [0, 1]);
+  const follow = inventoryOf([['qsOne', ['##.', '##.']]], [['qsSeven', ['.....', '#####']], ['qsTen', ['....#', '#####']], ['qsAce', ['...#.', '#####']]]);
+  const followDistance = (name) => precedent(follow, contextOf(follow, {}), 'qsOne|qsSeven', `qsOne|${name}`).distance;
+  assert.deepEqual([followDistance('qsTen'), followDistance('qsAce')], [0, 1]);
+});
+
 test('a letter of no known alphabet takes no suggestion and is no precedent for Quikscript', () => {
   const model = inventoryOf([['qsOne', ELL], ['L', ELL]], [['qsSeven', SEVEN], ['seven', SEVEN]]);
   const context = contextOf(model, { 'L|seven': -2, 'L|qsSeven': -2, 'qsOne|seven': -2 });
@@ -152,9 +161,14 @@ test('beside a mark one precedent that agrees with the rule is two thirds of a c
   assert.deepEqual([one.value, one.basis, one.votes, one.share], [-1, BY_PRECEDENTS, 1, 1]);
   assert.ok(Math.abs(one.confidence - 2 / 3) < 1e-9);
   assert.ok(Math.abs(found({ 'qsTwo|quoteright': -1, 'qsSix|quoteright': -1 }).confidence - 4 / 5) < 1e-9);
-  const after = inventoryOf([high('quoteleft')], [['qsJay', JAY], ['qsJug', JAY]]);
-  const unset = contextOf(after, { 'quoteleft|qsJug': -2 }, { blanket: ['quoteleft|qsJug'] });
-  assert.deepEqual([suggest(after, at(after, 'quoteleft|qsJay'), unset).basis, suggest(after, at(after, 'quoteleft|qsJay'), unset).confidence], [BY_RULE, null]);
+  // The rule gives −1 after the quote for ·Jay and ·Jug, whose unset 0 is another value, and 0 for ·Bar and ·Bat, whose unset 0 agrees with it.
+  const after = inventoryOf([high('quoteleft')], [['qsJay', JAY], ['qsJug', JAY], ['qsBar', BAR], ['qsBat', BAR]]);
+  const unset = contextOf(after, {});
+  for (const [own, other, value] of [['quoteleft|qsJay', 'quoteleft|qsJug', -1], ['quoteleft|qsBar', 'quoteleft|qsBat', 0]]) {
+    assert.equal(precedent(after, unset, own, other).weight, UNSET_WEIGHT);
+    const { value: suggested, basis, confidence } = suggest(after, at(after, own), unset);
+    assert.deepEqual([suggested, basis, confidence], [value, BY_RULE, null], own);
+  }
 });
 
 test('a suggestion that only the rule’s vote decides, the chosen precedents giving another value as much weight, is outweighed', () => {
@@ -167,32 +181,59 @@ test('a suggestion that only the rule’s vote decides, the chosen precedents gi
   assert.deepEqual(outweighed({}), [-1, false]);
 });
 
-test('after a dash or a curly quote the blanket pixel is a tenth of a decision and never one, and after any other mark it is nothing', () => {
-  const model = inventoryOf(['quoteleft', 'asterisk'].map(high), [['qsJay', JAY]]);
-  const by = { 'quoteleft|qsJay': -1, 'asterisk|qsJay': -1 };
-  const context = contextOf(model, by, { blanket: Object.keys(by) });
-  assert.equal(context.trust[at(model, 'quoteleft|qsJay')], UNSET_WEIGHT);
-  assert.equal(context.trust[at(model, 'asterisk|qsJay')], 0);
+test('after a dash or a curly quote a 0 that no record sets is a tenth of a decision and never one, after any other mark it is nothing, and a 0 a record sets is a choice', () => {
+  const model = inventoryOf([...['quoteleft', 'endash', 'asterisk'].map(high), ['qsOne', ELL]], [['qsJay', JAY], high('quoteright')]);
+  const context = contextOf(model, {});
+  const trust = (key) => context.trust[at(model, key)];
+  assert.deepEqual(['quoteleft|qsJay', 'endash|qsJay', 'asterisk|qsJay', 'qsOne|quoteright'].map(trust), [UNSET_WEIGHT, UNSET_WEIGHT, 0, 0]);
   for (const id of model.pairKeys.keys()) assert.equal(context.decided(id), false);
-  assert.equal(contextOf(model, by).decided(at(model, 'asterisk|qsJay')), true, 'a record of the pair’s own is a choice');
+  const set = contextOf(model, { 'quoteleft|qsJay': 0, 'asterisk|qsJay': 0, 'qsOne|quoteright': 0 });
+  for (const [id, key] of model.pairKeys.entries()) assert.equal(set.decided(id), ['quoteleft|qsJay', 'asterisk|qsJay', 'qsOne|quoteright'].includes(key), key);
+  assert.equal(set.trust[at(model, 'asterisk|qsJay')], 1);
+});
+
+test('beside a mark the clearance rule sets ink that comes too near at 0 looser, no precedent votes for more than that, and such a pair is itself one', () => {
+  // A shape kerned by itself, high up, and the letter that joins it: a stem that reaches a pixel past it toward the mark.
+  const joined = (model, facing) => {
+    const { doc } = model;
+    // `inventoryOf` numbers a side and its one glyph alike.
+    const shape = doc.sides.findIndex((one) => one.facing === facing && !doc.runes[one.rune].glyph);
+    const stem = doc.glyphs.push({ name: 'stem', rune: doc.sides[shape].rune, rows: BAR, y: 0, adv: 2 }) - 1;
+    const member = facing === 'following' ? [shape, stem] : [stem, shape];
+    Object.assign(doc.sides[shape], { bitmap: facing === 'following' ? 'over-next' : 'under-last', cells: [shape] });
+    doc.joined.push({ member, witness: doc.texts.push({ glyphs: member, x: [0, -1], gaps: [-1] }) - 1, at: 0 });
+    return model;
+  };
+  const marks = ['colon', 'period'].map((name) => [name, BAR, { mark: true }]);
+  const after = joined(inventoryOf(marks, [['qsTea', ['#'], { y: 8 }]]), 'following');
+  const before = joined(inventoryOf([['qsTea', ['#'], { y: 8 }]], marks), 'leading');
+  for (const [model, own, other] of [[after, 'colon|qsTea', 'period|qsTea'], [before, 'qsTea|colon', 'qsTea|period']]) {
+    assert.equal(alikeIndex(model).closest[at(model, own)], 0);
+    assert.equal(hasRoom(model, at(model, own)), true);
+    const alone = suggest(model, at(model, own), contextOf(model, {}));
+    assert.deepEqual([alone.value, alone.rule, alone.basis], [1, 1, BY_RULE]);
+    for (const by of [1, 2]) assert.equal(precedent(model, contextOf(model, { [other]: by }), own, other).gives, 1);
+    assert.equal(suggest(model, at(model, own), contextOf(model, { [other]: 1 })).basis, BY_PRECEDENTS);
+  }
 });
 
 test('a letter before a mark and the same edges after one are precedents seen in a mirror', () => {
   const model = inventoryOf([['qsOne', ELL], high('asterisk')], [high('asterisk'), ['qsJay', JAY]]);
-  const found = precedent(model, contextOf(model, { 'asterisk|qsJay': -3 }), 'qsOne|asterisk', 'asterisk|qsJay');
-  assert.deepEqual([found.relation, found.weight, found.gives], ['mirror', 0.5, -2], 'the rule gives −2 after the mark, whose side is not trimmed, and −1 before it, and the author went a pixel closer');
+  const found = precedent(model, contextOf(model, { 'asterisk|qsJay': -2 }), 'qsOne|asterisk', 'asterisk|qsJay');
+  assert.deepEqual([found.relation, found.weight, found.gives], ['mirror', 0.5, -2], 'the rule gives −1 on either side of the mark, and the author went a pixel closer');
 });
 
 test('a mark set apart from the rest of its family takes no vote from them and gives them none, while those at one value still agree', () => {
   const model = inventoryOf(['quoteleft', 'quotedblleft', 'quoteright', 'quotedblright'].map(high), [['qsJay', JAY], ['qsJug', JAY]]);
-  const by = { 'quoteleft|qsJay': -3, 'quotedblleft|qsJay': -3, 'quoteright|qsJay': -2, 'quotedblright|qsJay': -2 };
+  const by = { 'quoteleft|qsJay': -2, 'quotedblleft|qsJay': -2, 'quoteright|qsJay': -1, 'quotedblright|qsJay': -1 };
   const context = contextOf(model, by);
   const evidence = (key) => precedentsOf(model, at(model, key), context).map((one) => model.pairKeys[one.id]).filter((other) => other.endsWith('qsJay'));
   assert.deepEqual(evidence('quoteleft|qsJay'), ['quotedblleft|qsJay']);
   assert.deepEqual(evidence('quoteright|qsJay'), ['quotedblright|qsJay']);
   for (const [key, value] of Object.entries(by)) assert.equal(suggest(model, at(model, key), context).value, value, key);
   assert.equal(evidence('quoteleft|qsJug').length, 4, 'another letter hears all four');
-  const left = contextOf(model, { ...by, 'quoteright|qsJay': -1, 'quotedblright|qsJay': -1 }, { blanket: ['quoteright|qsJay'] });
+  const { 'quoteright|qsJay': _unset, ...others } = by;
+  const left = contextOf(model, { ...others, 'quotedblright|qsJay': 0 });
   assert.deepEqual(precedentsOf(model, at(model, 'quoteright|qsJay'), left).filter((one) => model.pairKeys[one.id].endsWith('qsJay')), [], 'a mark left out of an answer is neither called back by the rest nor held where it is by one kept there');
 });
 

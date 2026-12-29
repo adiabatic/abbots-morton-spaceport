@@ -24,7 +24,7 @@
         "inked": false
       },
       "space": {
-        "advance": 200,
+        "advance": 250,
         "inked": false
       }
     },
@@ -58,11 +58,11 @@
       "y8": 19
     },
     "kern": {
-      "rules": 4,
-      "adjacent_rules": 2,
-      "one_zwnj_rules": 2,
+      "rules": 6,
+      "adjacent_rules": 3,
+      "one_zwnj_rules": 3,
       "value_lookups": 1,
-      "pairs": 156,
+      "pairs": 211,
       "values": [
         "qs_kern_value_m50"
       ]
@@ -86,7 +86,7 @@
     "intent_divergences": 1
   },
   "divergences": [
-    "advance: u1F310 advances 550 in hmtx, where the build intends 500"
+    "advance: u1F310 advances 500 in hmtx, where the build intends 450"
   ],
   "divergence_count": 1
 }

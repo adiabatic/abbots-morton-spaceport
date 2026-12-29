@@ -2,30 +2,30 @@
   "summary": {
     "sequences": 1884,
     "shaping_runs": 15228,
-    "divergences": 268,
+    "divergences": 4151,
     "pass": false,
     "notes": [],
     "divergence_exemplars": [
+      "default 0020:0020 position 0 [kern] expected advance 350 (space: hmtx plus kern 0) got advance 300",
+      "default E650:0020 position 0 [split] expected qsPea.full (split halves) got qsPea.full (full)",
+      "default E650:0020 position 0 [kern] expected advance 250 (qsPea.full: hmtx plus kern 0) got advance 200",
+      "default E652:0020 position 0 [split] expected qsTea.full (split halves) got qsTea.full (full)",
+      "default E652:0020 position 0 [kern] expected advance 100 (qsTea.full: hmtx plus kern 0) got advance 50",
+      "default E653:0020 position 0 [split] expected qsDay.full (split halves) got qsDay.full (full)",
+      "default E653:0020 position 0 [kern] expected advance 250 (qsDay.full: hmtx plus kern 0) got advance 200",
+      "default E65A:0020 position 0 [split] expected qsSee.normal (split halves) got qsSee.normal (full)",
+      "default E65A:0020 position 0 [kern] expected advance 300 (qsSee.normal: hmtx plus kern 0) got advance 250",
+      "default E665:0020 position 0 [split] expected qsMay.loop (split halves) got qsMay.loop (full)",
+      "default E665:0020 position 0 [kern] expected advance 300 (qsMay.loop: hmtx plus kern 0) got advance 250",
+      "default E667:0020 position 0 [split] expected qsLow.sole (split halves) got qsLow.sole (full)",
+      "default E667:0020 position 0 [kern] expected advance 300 (qsLow.sole: hmtx plus kern 0) got advance 250",
+      "default E670:0020 position 0 [split] expected qsIt.sole (split halves) got qsIt.sole (full)",
+      "default E670:0020 position 0 [kern] expected advance 100 (qsIt.sole: hmtx plus kern 0) got advance 50",
       "default E670:E650 position 0 [kern] expected advance 100 (qsIt.sole: hmtx plus kern 0) got advance 50",
-      "default 0020:E670:E650 position 1 [kern] expected advance 100 (qsIt.sole: hmtx plus kern 0) got advance 50",
-      "default 00B7:E670:E650 position 1 [kern] expected advance 100 (qsIt.sole: hmtx plus kern 0) got advance 50",
-      "default 200C:E670:E650 position 1 [kern] expected advance 100 (qsIt.sole.locked: hmtx plus kern 0) got advance 50",
-      "default E650:200C:E653 position 0 [split] expected qsPea.full (split halves) got qsPea.full (full)",
-      "default E650:200C:E653 position 0 [kern] expected advance 250 (qsPea.full: hmtx plus kern 0) got advance 200",
-      "default E650:200C:E667 position 0 [split] expected qsPea.full (split halves) got qsPea.full (full)",
-      "default E650:200C:E667 position 0 [kern] expected advance 250 (qsPea.full: hmtx plus kern 0) got advance 200",
-      "default E650:200C:E670 position 0 [split] expected qsPea.full (split halves) got qsPea.full (full)",
-      "default E650:200C:E670 position 0 [kern] expected advance 250 (qsPea.full: hmtx plus kern 0) got advance 200",
-      "default E650:E670:E650 position 1 [kern] expected advance 100 (qsIt.sole.en-y5: hmtx plus kern 0) got advance 50",
-      "default E652:E670:E650 position 1 [kern] expected advance 150 (qsIt.sole.en-y5.en-ext-1: hmtx plus kern 0) got advance 100",
-      "default E653:E670:E650 position 1 [kern] expected advance 100 (qsIt.sole.en-y0: hmtx plus kern 0) got advance 50",
-      "default E65A:E670:E650 position 1 [kern] expected advance 100 (qsIt.sole: hmtx plus kern 0) got advance 50",
-      "default E665:E670:E650 position 1 [kern] expected advance 100 (qsIt.sole.en-y5: hmtx plus kern 0) got advance 50",
-      "default E667:E670:E650 position 1 [kern] expected advance 100 (qsIt.sole.en-y5: hmtx plus kern 0) got advance 50",
-      "default E670:200C:E650 position 0 [split] expected qsIt.sole (split halves) got qsIt.sole (full)",
-      "default E670:200C:E650 position 0 [kern] expected advance 100 (qsIt.sole: hmtx plus kern 0) got advance 50",
-      "default E670:E650:0020 position 0 [kern] expected advance 100 (qsIt.sole: hmtx plus kern 0) got advance 50",
-      "default E670:E650:00B7 position 0 [kern] expected advance 100 (qsIt.sole: hmtx plus kern 0) got advance 50"
+      "default E679:0020 position 0 [split] expected qsOy.sole (split halves) got qsOy.sole (full)",
+      "default E679:0020 position 0 [kern] expected advance 450 (qsOy.sole: hmtx plus kern 0) got advance 400",
+      "default E67A:0020 position 0 [split] expected qsUtter.mono (split halves) got qsUtter.mono (full)",
+      "default E67A:0020 position 0 [kern] expected advance 300 (qsUtter.mono: hmtx plus kern 0) got advance 250"
     ]
   },
   "sequences_by_config": {
@@ -45,22 +45,157 @@
       "sequences": 1884,
       "shaping_runs": 1884,
       "divergences_by_kind": {
-        "kern": 29,
-        "split": 4
+        "kern": 278,
+        "split": 238
       },
       "first_seen": {
         "kern": [
           2,
-          111,
+          0,
           0
         ],
         "split": [
-          3,
-          461,
+          2,
+          36,
           0
         ]
       },
       "exemplars": [
+        {
+          "text": "  ",
+          "position": 0,
+          "expected": "advance 350 (space: hmtx plus kern 0)",
+          "got": "advance 300",
+          "kind": "kern",
+          "length": 2,
+          "rank": 0
+        },
+        {
+          "text": "\ue650 ",
+          "position": 0,
+          "expected": "qsPea.full (split halves)",
+          "got": "qsPea.full (full)",
+          "kind": "split",
+          "length": 2,
+          "rank": 36
+        },
+        {
+          "text": "\ue650 ",
+          "position": 0,
+          "expected": "advance 250 (qsPea.full: hmtx plus kern 0)",
+          "got": "advance 200",
+          "kind": "kern",
+          "length": 2,
+          "rank": 36
+        },
+        {
+          "text": "\ue652 ",
+          "position": 0,
+          "expected": "qsTea.full (split halves)",
+          "got": "qsTea.full (full)",
+          "kind": "split",
+          "length": 2,
+          "rank": 48
+        },
+        {
+          "text": "\ue652 ",
+          "position": 0,
+          "expected": "advance 100 (qsTea.full: hmtx plus kern 0)",
+          "got": "advance 50",
+          "kind": "kern",
+          "length": 2,
+          "rank": 48
+        },
+        {
+          "text": "\ue653 ",
+          "position": 0,
+          "expected": "qsDay.full (split halves)",
+          "got": "qsDay.full (full)",
+          "kind": "split",
+          "length": 2,
+          "rank": 60
+        },
+        {
+          "text": "\ue653 ",
+          "position": 0,
+          "expected": "advance 250 (qsDay.full: hmtx plus kern 0)",
+          "got": "advance 200",
+          "kind": "kern",
+          "length": 2,
+          "rank": 60
+        },
+        {
+          "text": "\ue65a ",
+          "position": 0,
+          "expected": "qsSee.normal (split halves)",
+          "got": "qsSee.normal (full)",
+          "kind": "split",
+          "length": 2,
+          "rank": 72
+        },
+        {
+          "text": "\ue65a ",
+          "position": 0,
+          "expected": "advance 300 (qsSee.normal: hmtx plus kern 0)",
+          "got": "advance 250",
+          "kind": "kern",
+          "length": 2,
+          "rank": 72
+        },
+        {
+          "text": "\ue665 ",
+          "position": 0,
+          "expected": "qsMay.loop (split halves)",
+          "got": "qsMay.loop (full)",
+          "kind": "split",
+          "length": 2,
+          "rank": 84
+        },
+        {
+          "text": "\ue665 ",
+          "position": 0,
+          "expected": "advance 300 (qsMay.loop: hmtx plus kern 0)",
+          "got": "advance 250",
+          "kind": "kern",
+          "length": 2,
+          "rank": 84
+        },
+        {
+          "text": "\ue667 ",
+          "position": 0,
+          "expected": "qsLow.sole (split halves)",
+          "got": "qsLow.sole (full)",
+          "kind": "split",
+          "length": 2,
+          "rank": 96
+        },
+        {
+          "text": "\ue667 ",
+          "position": 0,
+          "expected": "advance 300 (qsLow.sole: hmtx plus kern 0)",
+          "got": "advance 250",
+          "kind": "kern",
+          "length": 2,
+          "rank": 96
+        },
+        {
+          "text": "\ue670 ",
+          "position": 0,
+          "expected": "qsIt.sole (split halves)",
+          "got": "qsIt.sole (full)",
+          "kind": "split",
+          "length": 2,
+          "rank": 108
+        },
+        {
+          "text": "\ue670 ",
+          "position": 0,
+          "expected": "advance 100 (qsIt.sole: hmtx plus kern 0)",
+          "got": "advance 50",
+          "kind": "kern",
+          "length": 2,
+          "rank": 108
+        },
         {
           "text": "\ue670\ue650",
           "position": 0,
@@ -71,175 +206,40 @@
           "rank": 111
         },
         {
-          "text": " \ue670\ue650",
-          "position": 1,
-          "expected": "advance 100 (qsIt.sole: hmtx plus kern 0)",
-          "got": "advance 50",
-          "kind": "kern",
-          "length": 3,
-          "rank": 111
-        },
-        {
-          "text": "\u00b7\ue670\ue650",
-          "position": 1,
-          "expected": "advance 100 (qsIt.sole: hmtx plus kern 0)",
-          "got": "advance 50",
-          "kind": "kern",
-          "length": 3,
-          "rank": 255
-        },
-        {
-          "text": "\u200c\ue670\ue650",
-          "position": 1,
-          "expected": "advance 100 (qsIt.sole.locked: hmtx plus kern 0)",
-          "got": "advance 50",
-          "kind": "kern",
-          "length": 3,
-          "rank": 399
-        },
-        {
-          "text": "\ue650\u200c\ue653",
+          "text": "\ue679 ",
           "position": 0,
-          "expected": "qsPea.full (split halves)",
-          "got": "qsPea.full (full)",
+          "expected": "qsOy.sole (split halves)",
+          "got": "qsOy.sole (full)",
           "kind": "split",
-          "length": 3,
-          "rank": 461
+          "length": 2,
+          "rank": 120
         },
         {
-          "text": "\ue650\u200c\ue653",
+          "text": "\ue679 ",
           "position": 0,
-          "expected": "advance 250 (qsPea.full: hmtx plus kern 0)",
-          "got": "advance 200",
+          "expected": "advance 450 (qsOy.sole: hmtx plus kern 0)",
+          "got": "advance 400",
           "kind": "kern",
-          "length": 3,
-          "rank": 461
+          "length": 2,
+          "rank": 120
         },
         {
-          "text": "\ue650\u200c\ue667",
+          "text": "\ue67a ",
           "position": 0,
-          "expected": "qsPea.full (split halves)",
-          "got": "qsPea.full (full)",
+          "expected": "qsUtter.mono (split halves)",
+          "got": "qsUtter.mono (full)",
           "kind": "split",
-          "length": 3,
-          "rank": 464
+          "length": 2,
+          "rank": 132
         },
         {
-          "text": "\ue650\u200c\ue667",
+          "text": "\ue67a ",
           "position": 0,
-          "expected": "advance 250 (qsPea.full: hmtx plus kern 0)",
-          "got": "advance 200",
+          "expected": "advance 300 (qsUtter.mono: hmtx plus kern 0)",
+          "got": "advance 250",
           "kind": "kern",
-          "length": 3,
-          "rank": 464
-        },
-        {
-          "text": "\ue650\u200c\ue670",
-          "position": 0,
-          "expected": "qsPea.full (split halves)",
-          "got": "qsPea.full (full)",
-          "kind": "split",
-          "length": 3,
-          "rank": 465
-        },
-        {
-          "text": "\ue650\u200c\ue670",
-          "position": 0,
-          "expected": "advance 250 (qsPea.full: hmtx plus kern 0)",
-          "got": "advance 200",
-          "kind": "kern",
-          "length": 3,
-          "rank": 465
-        },
-        {
-          "text": "\ue650\ue670\ue650",
-          "position": 1,
-          "expected": "advance 100 (qsIt.sole.en-y5: hmtx plus kern 0)",
-          "got": "advance 50",
-          "kind": "kern",
-          "length": 3,
-          "rank": 543
-        },
-        {
-          "text": "\ue652\ue670\ue650",
-          "position": 1,
-          "expected": "advance 150 (qsIt.sole.en-y5.en-ext-1: hmtx plus kern 0)",
-          "got": "advance 100",
-          "kind": "kern",
-          "length": 3,
-          "rank": 687
-        },
-        {
-          "text": "\ue653\ue670\ue650",
-          "position": 1,
-          "expected": "advance 100 (qsIt.sole.en-y0: hmtx plus kern 0)",
-          "got": "advance 50",
-          "kind": "kern",
-          "length": 3,
-          "rank": 831
-        },
-        {
-          "text": "\ue65a\ue670\ue650",
-          "position": 1,
-          "expected": "advance 100 (qsIt.sole: hmtx plus kern 0)",
-          "got": "advance 50",
-          "kind": "kern",
-          "length": 3,
-          "rank": 975
-        },
-        {
-          "text": "\ue665\ue670\ue650",
-          "position": 1,
-          "expected": "advance 100 (qsIt.sole.en-y5: hmtx plus kern 0)",
-          "got": "advance 50",
-          "kind": "kern",
-          "length": 3,
-          "rank": 1119
-        },
-        {
-          "text": "\ue667\ue670\ue650",
-          "position": 1,
-          "expected": "advance 100 (qsIt.sole.en-y5: hmtx plus kern 0)",
-          "got": "advance 50",
-          "kind": "kern",
-          "length": 3,
-          "rank": 1263
-        },
-        {
-          "text": "\ue670\u200c\ue650",
-          "position": 0,
-          "expected": "qsIt.sole (split halves)",
-          "got": "qsIt.sole (full)",
-          "kind": "split",
-          "length": 3,
-          "rank": 1323
-        },
-        {
-          "text": "\ue670\u200c\ue650",
-          "position": 0,
-          "expected": "advance 100 (qsIt.sole: hmtx plus kern 0)",
-          "got": "advance 50",
-          "kind": "kern",
-          "length": 3,
-          "rank": 1323
-        },
-        {
-          "text": "\ue670\ue650 ",
-          "position": 0,
-          "expected": "advance 100 (qsIt.sole: hmtx plus kern 0)",
-          "got": "advance 50",
-          "kind": "kern",
-          "length": 3,
-          "rank": 1332
-        },
-        {
-          "text": "\ue670\ue650\u00b7",
-          "position": 0,
-          "expected": "advance 100 (qsIt.sole: hmtx plus kern 0)",
-          "got": "advance 50",
-          "kind": "kern",
-          "length": 3,
-          "rank": 1333
+          "length": 2,
+          "rank": 132
         }
       ],
       "notes": [],
@@ -250,22 +250,157 @@
       "sequences": 1884,
       "shaping_runs": 1884,
       "divergences_by_kind": {
-        "kern": 29,
-        "split": 4
+        "kern": 278,
+        "split": 238
       },
       "first_seen": {
         "kern": [
           2,
-          111,
+          0,
           0
         ],
         "split": [
-          3,
-          461,
+          2,
+          36,
           0
         ]
       },
       "exemplars": [
+        {
+          "text": "  ",
+          "position": 0,
+          "expected": "advance 350 (space: hmtx plus kern 0)",
+          "got": "advance 300",
+          "kind": "kern",
+          "length": 2,
+          "rank": 0
+        },
+        {
+          "text": "\ue650 ",
+          "position": 0,
+          "expected": "qsPea.full (split halves)",
+          "got": "qsPea.full (full)",
+          "kind": "split",
+          "length": 2,
+          "rank": 36
+        },
+        {
+          "text": "\ue650 ",
+          "position": 0,
+          "expected": "advance 250 (qsPea.full: hmtx plus kern 0)",
+          "got": "advance 200",
+          "kind": "kern",
+          "length": 2,
+          "rank": 36
+        },
+        {
+          "text": "\ue652 ",
+          "position": 0,
+          "expected": "qsTea.full (split halves)",
+          "got": "qsTea.full (full)",
+          "kind": "split",
+          "length": 2,
+          "rank": 48
+        },
+        {
+          "text": "\ue652 ",
+          "position": 0,
+          "expected": "advance 100 (qsTea.full: hmtx plus kern 0)",
+          "got": "advance 50",
+          "kind": "kern",
+          "length": 2,
+          "rank": 48
+        },
+        {
+          "text": "\ue653 ",
+          "position": 0,
+          "expected": "qsDay.full (split halves)",
+          "got": "qsDay.full (full)",
+          "kind": "split",
+          "length": 2,
+          "rank": 60
+        },
+        {
+          "text": "\ue653 ",
+          "position": 0,
+          "expected": "advance 250 (qsDay.full: hmtx plus kern 0)",
+          "got": "advance 200",
+          "kind": "kern",
+          "length": 2,
+          "rank": 60
+        },
+        {
+          "text": "\ue65a ",
+          "position": 0,
+          "expected": "qsSee.normal (split halves)",
+          "got": "qsSee.normal (full)",
+          "kind": "split",
+          "length": 2,
+          "rank": 72
+        },
+        {
+          "text": "\ue65a ",
+          "position": 0,
+          "expected": "advance 300 (qsSee.normal: hmtx plus kern 0)",
+          "got": "advance 250",
+          "kind": "kern",
+          "length": 2,
+          "rank": 72
+        },
+        {
+          "text": "\ue665 ",
+          "position": 0,
+          "expected": "qsMay.loop (split halves)",
+          "got": "qsMay.loop (full)",
+          "kind": "split",
+          "length": 2,
+          "rank": 84
+        },
+        {
+          "text": "\ue665 ",
+          "position": 0,
+          "expected": "advance 300 (qsMay.loop: hmtx plus kern 0)",
+          "got": "advance 250",
+          "kind": "kern",
+          "length": 2,
+          "rank": 84
+        },
+        {
+          "text": "\ue667 ",
+          "position": 0,
+          "expected": "qsLow.sole (split halves)",
+          "got": "qsLow.sole (full)",
+          "kind": "split",
+          "length": 2,
+          "rank": 96
+        },
+        {
+          "text": "\ue667 ",
+          "position": 0,
+          "expected": "advance 300 (qsLow.sole: hmtx plus kern 0)",
+          "got": "advance 250",
+          "kind": "kern",
+          "length": 2,
+          "rank": 96
+        },
+        {
+          "text": "\ue670 ",
+          "position": 0,
+          "expected": "qsIt.sole (split halves)",
+          "got": "qsIt.sole (full)",
+          "kind": "split",
+          "length": 2,
+          "rank": 108
+        },
+        {
+          "text": "\ue670 ",
+          "position": 0,
+          "expected": "advance 100 (qsIt.sole: hmtx plus kern 0)",
+          "got": "advance 50",
+          "kind": "kern",
+          "length": 2,
+          "rank": 108
+        },
         {
           "text": "\ue670\ue650",
           "position": 0,
@@ -276,175 +411,40 @@
           "rank": 111
         },
         {
-          "text": " \ue670\ue650",
-          "position": 1,
-          "expected": "advance 100 (qsIt.sole: hmtx plus kern 0)",
-          "got": "advance 50",
-          "kind": "kern",
-          "length": 3,
-          "rank": 111
-        },
-        {
-          "text": "\u00b7\ue670\ue650",
-          "position": 1,
-          "expected": "advance 100 (qsIt.sole: hmtx plus kern 0)",
-          "got": "advance 50",
-          "kind": "kern",
-          "length": 3,
-          "rank": 255
-        },
-        {
-          "text": "\u200c\ue670\ue650",
-          "position": 1,
-          "expected": "advance 100 (qsIt.sole.locked: hmtx plus kern 0)",
-          "got": "advance 50",
-          "kind": "kern",
-          "length": 3,
-          "rank": 399
-        },
-        {
-          "text": "\ue650\u200c\ue653",
+          "text": "\ue679 ",
           "position": 0,
-          "expected": "qsPea.full (split halves)",
-          "got": "qsPea.full (full)",
+          "expected": "qsOy.sole (split halves)",
+          "got": "qsOy.sole (full)",
           "kind": "split",
-          "length": 3,
-          "rank": 461
+          "length": 2,
+          "rank": 120
         },
         {
-          "text": "\ue650\u200c\ue653",
+          "text": "\ue679 ",
           "position": 0,
-          "expected": "advance 250 (qsPea.full: hmtx plus kern 0)",
-          "got": "advance 200",
+          "expected": "advance 450 (qsOy.sole: hmtx plus kern 0)",
+          "got": "advance 400",
           "kind": "kern",
-          "length": 3,
-          "rank": 461
+          "length": 2,
+          "rank": 120
         },
         {
-          "text": "\ue650\u200c\ue667",
+          "text": "\ue67a ",
           "position": 0,
-          "expected": "qsPea.full (split halves)",
-          "got": "qsPea.full (full)",
+          "expected": "qsUtter.mono (split halves)",
+          "got": "qsUtter.mono (full)",
           "kind": "split",
-          "length": 3,
-          "rank": 464
+          "length": 2,
+          "rank": 132
         },
         {
-          "text": "\ue650\u200c\ue667",
+          "text": "\ue67a ",
           "position": 0,
-          "expected": "advance 250 (qsPea.full: hmtx plus kern 0)",
-          "got": "advance 200",
+          "expected": "advance 300 (qsUtter.mono: hmtx plus kern 0)",
+          "got": "advance 250",
           "kind": "kern",
-          "length": 3,
-          "rank": 464
-        },
-        {
-          "text": "\ue650\u200c\ue670",
-          "position": 0,
-          "expected": "qsPea.full (split halves)",
-          "got": "qsPea.full (full)",
-          "kind": "split",
-          "length": 3,
-          "rank": 465
-        },
-        {
-          "text": "\ue650\u200c\ue670",
-          "position": 0,
-          "expected": "advance 250 (qsPea.full: hmtx plus kern 0)",
-          "got": "advance 200",
-          "kind": "kern",
-          "length": 3,
-          "rank": 465
-        },
-        {
-          "text": "\ue650\ue670\ue650",
-          "position": 1,
-          "expected": "advance 100 (qsIt.sole.en-y5: hmtx plus kern 0)",
-          "got": "advance 50",
-          "kind": "kern",
-          "length": 3,
-          "rank": 543
-        },
-        {
-          "text": "\ue652\ue670\ue650",
-          "position": 1,
-          "expected": "advance 150 (qsIt.sole.en-y5.en-ext-1: hmtx plus kern 0)",
-          "got": "advance 100",
-          "kind": "kern",
-          "length": 3,
-          "rank": 687
-        },
-        {
-          "text": "\ue653\ue670\ue650",
-          "position": 1,
-          "expected": "advance 100 (qsIt.sole.en-y0: hmtx plus kern 0)",
-          "got": "advance 50",
-          "kind": "kern",
-          "length": 3,
-          "rank": 831
-        },
-        {
-          "text": "\ue65a\ue670\ue650",
-          "position": 1,
-          "expected": "advance 100 (qsIt.sole: hmtx plus kern 0)",
-          "got": "advance 50",
-          "kind": "kern",
-          "length": 3,
-          "rank": 975
-        },
-        {
-          "text": "\ue665\ue670\ue650",
-          "position": 1,
-          "expected": "advance 100 (qsIt.sole.en-y5: hmtx plus kern 0)",
-          "got": "advance 50",
-          "kind": "kern",
-          "length": 3,
-          "rank": 1119
-        },
-        {
-          "text": "\ue667\ue670\ue650",
-          "position": 1,
-          "expected": "advance 100 (qsIt.sole.en-y5: hmtx plus kern 0)",
-          "got": "advance 50",
-          "kind": "kern",
-          "length": 3,
-          "rank": 1263
-        },
-        {
-          "text": "\ue670\u200c\ue650",
-          "position": 0,
-          "expected": "qsIt.sole (split halves)",
-          "got": "qsIt.sole (full)",
-          "kind": "split",
-          "length": 3,
-          "rank": 1323
-        },
-        {
-          "text": "\ue670\u200c\ue650",
-          "position": 0,
-          "expected": "advance 100 (qsIt.sole: hmtx plus kern 0)",
-          "got": "advance 50",
-          "kind": "kern",
-          "length": 3,
-          "rank": 1323
-        },
-        {
-          "text": "\ue670\ue650 ",
-          "position": 0,
-          "expected": "advance 100 (qsIt.sole: hmtx plus kern 0)",
-          "got": "advance 50",
-          "kind": "kern",
-          "length": 3,
-          "rank": 1332
-        },
-        {
-          "text": "\ue670\ue650\u00b7",
-          "position": 0,
-          "expected": "advance 100 (qsIt.sole: hmtx plus kern 0)",
-          "got": "advance 50",
-          "kind": "kern",
-          "length": 3,
-          "rank": 1333
+          "length": 2,
+          "rank": 132
         }
       ],
       "notes": [],
@@ -455,22 +455,157 @@
       "sequences": 1884,
       "shaping_runs": 1884,
       "divergences_by_kind": {
-        "kern": 29,
-        "split": 4
+        "kern": 278,
+        "split": 238
       },
       "first_seen": {
         "kern": [
           2,
-          111,
+          0,
           0
         ],
         "split": [
-          3,
-          461,
+          2,
+          36,
           0
         ]
       },
       "exemplars": [
+        {
+          "text": "  ",
+          "position": 0,
+          "expected": "advance 350 (space: hmtx plus kern 0)",
+          "got": "advance 300",
+          "kind": "kern",
+          "length": 2,
+          "rank": 0
+        },
+        {
+          "text": "\ue650 ",
+          "position": 0,
+          "expected": "qsPea.full (split halves)",
+          "got": "qsPea.full (full)",
+          "kind": "split",
+          "length": 2,
+          "rank": 36
+        },
+        {
+          "text": "\ue650 ",
+          "position": 0,
+          "expected": "advance 250 (qsPea.full: hmtx plus kern 0)",
+          "got": "advance 200",
+          "kind": "kern",
+          "length": 2,
+          "rank": 36
+        },
+        {
+          "text": "\ue652 ",
+          "position": 0,
+          "expected": "qsTea.full (split halves)",
+          "got": "qsTea.full (full)",
+          "kind": "split",
+          "length": 2,
+          "rank": 48
+        },
+        {
+          "text": "\ue652 ",
+          "position": 0,
+          "expected": "advance 100 (qsTea.full: hmtx plus kern 0)",
+          "got": "advance 50",
+          "kind": "kern",
+          "length": 2,
+          "rank": 48
+        },
+        {
+          "text": "\ue653 ",
+          "position": 0,
+          "expected": "qsDay.full (split halves)",
+          "got": "qsDay.full (full)",
+          "kind": "split",
+          "length": 2,
+          "rank": 60
+        },
+        {
+          "text": "\ue653 ",
+          "position": 0,
+          "expected": "advance 250 (qsDay.full: hmtx plus kern 0)",
+          "got": "advance 200",
+          "kind": "kern",
+          "length": 2,
+          "rank": 60
+        },
+        {
+          "text": "\ue65a ",
+          "position": 0,
+          "expected": "qsSee.normal (split halves)",
+          "got": "qsSee.normal (full)",
+          "kind": "split",
+          "length": 2,
+          "rank": 72
+        },
+        {
+          "text": "\ue65a ",
+          "position": 0,
+          "expected": "advance 300 (qsSee.normal: hmtx plus kern 0)",
+          "got": "advance 250",
+          "kind": "kern",
+          "length": 2,
+          "rank": 72
+        },
+        {
+          "text": "\ue665 ",
+          "position": 0,
+          "expected": "qsMay.loop (split halves)",
+          "got": "qsMay.loop (full)",
+          "kind": "split",
+          "length": 2,
+          "rank": 84
+        },
+        {
+          "text": "\ue665 ",
+          "position": 0,
+          "expected": "advance 300 (qsMay.loop: hmtx plus kern 0)",
+          "got": "advance 250",
+          "kind": "kern",
+          "length": 2,
+          "rank": 84
+        },
+        {
+          "text": "\ue667 ",
+          "position": 0,
+          "expected": "qsLow.sole (split halves)",
+          "got": "qsLow.sole (full)",
+          "kind": "split",
+          "length": 2,
+          "rank": 96
+        },
+        {
+          "text": "\ue667 ",
+          "position": 0,
+          "expected": "advance 300 (qsLow.sole: hmtx plus kern 0)",
+          "got": "advance 250",
+          "kind": "kern",
+          "length": 2,
+          "rank": 96
+        },
+        {
+          "text": "\ue670 ",
+          "position": 0,
+          "expected": "qsIt.sole (split halves)",
+          "got": "qsIt.sole (full)",
+          "kind": "split",
+          "length": 2,
+          "rank": 108
+        },
+        {
+          "text": "\ue670 ",
+          "position": 0,
+          "expected": "advance 100 (qsIt.sole: hmtx plus kern 0)",
+          "got": "advance 50",
+          "kind": "kern",
+          "length": 2,
+          "rank": 108
+        },
         {
           "text": "\ue670\ue650",
           "position": 0,
@@ -481,175 +616,40 @@
           "rank": 111
         },
         {
-          "text": " \ue670\ue650",
-          "position": 1,
-          "expected": "advance 100 (qsIt.sole: hmtx plus kern 0)",
-          "got": "advance 50",
-          "kind": "kern",
-          "length": 3,
-          "rank": 111
-        },
-        {
-          "text": "\u00b7\ue670\ue650",
-          "position": 1,
-          "expected": "advance 100 (qsIt.sole: hmtx plus kern 0)",
-          "got": "advance 50",
-          "kind": "kern",
-          "length": 3,
-          "rank": 255
-        },
-        {
-          "text": "\u200c\ue670\ue650",
-          "position": 1,
-          "expected": "advance 100 (qsIt.sole.locked: hmtx plus kern 0)",
-          "got": "advance 50",
-          "kind": "kern",
-          "length": 3,
-          "rank": 399
-        },
-        {
-          "text": "\ue650\u200c\ue653",
+          "text": "\ue679 ",
           "position": 0,
-          "expected": "qsPea.full (split halves)",
-          "got": "qsPea.full (full)",
+          "expected": "qsOy.sole (split halves)",
+          "got": "qsOy.sole (full)",
           "kind": "split",
-          "length": 3,
-          "rank": 461
+          "length": 2,
+          "rank": 120
         },
         {
-          "text": "\ue650\u200c\ue653",
+          "text": "\ue679 ",
           "position": 0,
-          "expected": "advance 250 (qsPea.full: hmtx plus kern 0)",
-          "got": "advance 200",
+          "expected": "advance 450 (qsOy.sole: hmtx plus kern 0)",
+          "got": "advance 400",
           "kind": "kern",
-          "length": 3,
-          "rank": 461
+          "length": 2,
+          "rank": 120
         },
         {
-          "text": "\ue650\u200c\ue667",
+          "text": "\ue67a ",
           "position": 0,
-          "expected": "qsPea.full (split halves)",
-          "got": "qsPea.full (full)",
+          "expected": "qsUtter.mono (split halves)",
+          "got": "qsUtter.mono (full)",
           "kind": "split",
-          "length": 3,
-          "rank": 464
+          "length": 2,
+          "rank": 132
         },
         {
-          "text": "\ue650\u200c\ue667",
+          "text": "\ue67a ",
           "position": 0,
-          "expected": "advance 250 (qsPea.full: hmtx plus kern 0)",
-          "got": "advance 200",
+          "expected": "advance 300 (qsUtter.mono: hmtx plus kern 0)",
+          "got": "advance 250",
           "kind": "kern",
-          "length": 3,
-          "rank": 464
-        },
-        {
-          "text": "\ue650\u200c\ue670",
-          "position": 0,
-          "expected": "qsPea.full (split halves)",
-          "got": "qsPea.full (full)",
-          "kind": "split",
-          "length": 3,
-          "rank": 465
-        },
-        {
-          "text": "\ue650\u200c\ue670",
-          "position": 0,
-          "expected": "advance 250 (qsPea.full: hmtx plus kern 0)",
-          "got": "advance 200",
-          "kind": "kern",
-          "length": 3,
-          "rank": 465
-        },
-        {
-          "text": "\ue650\ue670\ue650",
-          "position": 1,
-          "expected": "advance 100 (qsIt.sole.en-y5: hmtx plus kern 0)",
-          "got": "advance 50",
-          "kind": "kern",
-          "length": 3,
-          "rank": 543
-        },
-        {
-          "text": "\ue652\ue670\ue650",
-          "position": 1,
-          "expected": "advance 150 (qsIt.sole.en-y5.en-ext-1: hmtx plus kern 0)",
-          "got": "advance 100",
-          "kind": "kern",
-          "length": 3,
-          "rank": 687
-        },
-        {
-          "text": "\ue653\ue670\ue650",
-          "position": 1,
-          "expected": "advance 100 (qsIt.sole.en-y0: hmtx plus kern 0)",
-          "got": "advance 50",
-          "kind": "kern",
-          "length": 3,
-          "rank": 831
-        },
-        {
-          "text": "\ue65a\ue670\ue650",
-          "position": 1,
-          "expected": "advance 100 (qsIt.sole: hmtx plus kern 0)",
-          "got": "advance 50",
-          "kind": "kern",
-          "length": 3,
-          "rank": 975
-        },
-        {
-          "text": "\ue665\ue670\ue650",
-          "position": 1,
-          "expected": "advance 100 (qsIt.sole.en-y5: hmtx plus kern 0)",
-          "got": "advance 50",
-          "kind": "kern",
-          "length": 3,
-          "rank": 1119
-        },
-        {
-          "text": "\ue667\ue670\ue650",
-          "position": 1,
-          "expected": "advance 100 (qsIt.sole.en-y5: hmtx plus kern 0)",
-          "got": "advance 50",
-          "kind": "kern",
-          "length": 3,
-          "rank": 1263
-        },
-        {
-          "text": "\ue670\u200c\ue650",
-          "position": 0,
-          "expected": "qsIt.sole (split halves)",
-          "got": "qsIt.sole (full)",
-          "kind": "split",
-          "length": 3,
-          "rank": 1323
-        },
-        {
-          "text": "\ue670\u200c\ue650",
-          "position": 0,
-          "expected": "advance 100 (qsIt.sole: hmtx plus kern 0)",
-          "got": "advance 50",
-          "kind": "kern",
-          "length": 3,
-          "rank": 1323
-        },
-        {
-          "text": "\ue670\ue650 ",
-          "position": 0,
-          "expected": "advance 100 (qsIt.sole: hmtx plus kern 0)",
-          "got": "advance 50",
-          "kind": "kern",
-          "length": 3,
-          "rank": 1332
-        },
-        {
-          "text": "\ue670\ue650\u00b7",
-          "position": 0,
-          "expected": "advance 100 (qsIt.sole: hmtx plus kern 0)",
-          "got": "advance 50",
-          "kind": "kern",
-          "length": 3,
-          "rank": 1333
+          "length": 2,
+          "rank": 132
         }
       ],
       "notes": [],
@@ -660,22 +660,157 @@
       "sequences": 1884,
       "shaping_runs": 1884,
       "divergences_by_kind": {
-        "kern": 29,
-        "split": 4
+        "kern": 278,
+        "split": 238
       },
       "first_seen": {
         "kern": [
           2,
-          111,
+          0,
           0
         ],
         "split": [
-          3,
-          461,
+          2,
+          36,
           0
         ]
       },
       "exemplars": [
+        {
+          "text": "  ",
+          "position": 0,
+          "expected": "advance 350 (space: hmtx plus kern 0)",
+          "got": "advance 300",
+          "kind": "kern",
+          "length": 2,
+          "rank": 0
+        },
+        {
+          "text": "\ue650 ",
+          "position": 0,
+          "expected": "qsPea.full (split halves)",
+          "got": "qsPea.full (full)",
+          "kind": "split",
+          "length": 2,
+          "rank": 36
+        },
+        {
+          "text": "\ue650 ",
+          "position": 0,
+          "expected": "advance 250 (qsPea.full: hmtx plus kern 0)",
+          "got": "advance 200",
+          "kind": "kern",
+          "length": 2,
+          "rank": 36
+        },
+        {
+          "text": "\ue652 ",
+          "position": 0,
+          "expected": "qsTea.full (split halves)",
+          "got": "qsTea.full (full)",
+          "kind": "split",
+          "length": 2,
+          "rank": 48
+        },
+        {
+          "text": "\ue652 ",
+          "position": 0,
+          "expected": "advance 100 (qsTea.full: hmtx plus kern 0)",
+          "got": "advance 50",
+          "kind": "kern",
+          "length": 2,
+          "rank": 48
+        },
+        {
+          "text": "\ue653 ",
+          "position": 0,
+          "expected": "qsDay.full (split halves)",
+          "got": "qsDay.full (full)",
+          "kind": "split",
+          "length": 2,
+          "rank": 60
+        },
+        {
+          "text": "\ue653 ",
+          "position": 0,
+          "expected": "advance 250 (qsDay.full: hmtx plus kern 0)",
+          "got": "advance 200",
+          "kind": "kern",
+          "length": 2,
+          "rank": 60
+        },
+        {
+          "text": "\ue65a ",
+          "position": 0,
+          "expected": "qsSee.normal (split halves)",
+          "got": "qsSee.normal (full)",
+          "kind": "split",
+          "length": 2,
+          "rank": 72
+        },
+        {
+          "text": "\ue65a ",
+          "position": 0,
+          "expected": "advance 300 (qsSee.normal: hmtx plus kern 0)",
+          "got": "advance 250",
+          "kind": "kern",
+          "length": 2,
+          "rank": 72
+        },
+        {
+          "text": "\ue665 ",
+          "position": 0,
+          "expected": "qsMay.loop (split halves)",
+          "got": "qsMay.loop (full)",
+          "kind": "split",
+          "length": 2,
+          "rank": 84
+        },
+        {
+          "text": "\ue665 ",
+          "position": 0,
+          "expected": "advance 300 (qsMay.loop: hmtx plus kern 0)",
+          "got": "advance 250",
+          "kind": "kern",
+          "length": 2,
+          "rank": 84
+        },
+        {
+          "text": "\ue667 ",
+          "position": 0,
+          "expected": "qsLow.sole (split halves)",
+          "got": "qsLow.sole (full)",
+          "kind": "split",
+          "length": 2,
+          "rank": 96
+        },
+        {
+          "text": "\ue667 ",
+          "position": 0,
+          "expected": "advance 300 (qsLow.sole: hmtx plus kern 0)",
+          "got": "advance 250",
+          "kind": "kern",
+          "length": 2,
+          "rank": 96
+        },
+        {
+          "text": "\ue670 ",
+          "position": 0,
+          "expected": "qsIt.sole (split halves)",
+          "got": "qsIt.sole (full)",
+          "kind": "split",
+          "length": 2,
+          "rank": 108
+        },
+        {
+          "text": "\ue670 ",
+          "position": 0,
+          "expected": "advance 100 (qsIt.sole: hmtx plus kern 0)",
+          "got": "advance 50",
+          "kind": "kern",
+          "length": 2,
+          "rank": 108
+        },
         {
           "text": "\ue670\ue650",
           "position": 0,
@@ -686,175 +821,40 @@
           "rank": 111
         },
         {
-          "text": " \ue670\ue650",
-          "position": 1,
-          "expected": "advance 100 (qsIt.sole: hmtx plus kern 0)",
-          "got": "advance 50",
-          "kind": "kern",
-          "length": 3,
-          "rank": 111
-        },
-        {
-          "text": "\u00b7\ue670\ue650",
-          "position": 1,
-          "expected": "advance 100 (qsIt.sole: hmtx plus kern 0)",
-          "got": "advance 50",
-          "kind": "kern",
-          "length": 3,
-          "rank": 255
-        },
-        {
-          "text": "\u200c\ue670\ue650",
-          "position": 1,
-          "expected": "advance 100 (qsIt.sole.locked: hmtx plus kern 0)",
-          "got": "advance 50",
-          "kind": "kern",
-          "length": 3,
-          "rank": 399
-        },
-        {
-          "text": "\ue650\u200c\ue653",
+          "text": "\ue679 ",
           "position": 0,
-          "expected": "qsPea.full (split halves)",
-          "got": "qsPea.full (full)",
+          "expected": "qsOy.sole (split halves)",
+          "got": "qsOy.sole (full)",
           "kind": "split",
-          "length": 3,
-          "rank": 461
+          "length": 2,
+          "rank": 120
         },
         {
-          "text": "\ue650\u200c\ue653",
+          "text": "\ue679 ",
           "position": 0,
-          "expected": "advance 250 (qsPea.full: hmtx plus kern 0)",
-          "got": "advance 200",
+          "expected": "advance 450 (qsOy.sole: hmtx plus kern 0)",
+          "got": "advance 400",
           "kind": "kern",
-          "length": 3,
-          "rank": 461
+          "length": 2,
+          "rank": 120
         },
         {
-          "text": "\ue650\u200c\ue667",
+          "text": "\ue67a ",
           "position": 0,
-          "expected": "qsPea.full (split halves)",
-          "got": "qsPea.full (full)",
+          "expected": "qsUtter.mono (split halves)",
+          "got": "qsUtter.mono (full)",
           "kind": "split",
-          "length": 3,
-          "rank": 464
+          "length": 2,
+          "rank": 132
         },
         {
-          "text": "\ue650\u200c\ue667",
+          "text": "\ue67a ",
           "position": 0,
-          "expected": "advance 250 (qsPea.full: hmtx plus kern 0)",
-          "got": "advance 200",
+          "expected": "advance 300 (qsUtter.mono: hmtx plus kern 0)",
+          "got": "advance 250",
           "kind": "kern",
-          "length": 3,
-          "rank": 464
-        },
-        {
-          "text": "\ue650\u200c\ue670",
-          "position": 0,
-          "expected": "qsPea.full (split halves)",
-          "got": "qsPea.full (full)",
-          "kind": "split",
-          "length": 3,
-          "rank": 465
-        },
-        {
-          "text": "\ue650\u200c\ue670",
-          "position": 0,
-          "expected": "advance 250 (qsPea.full: hmtx plus kern 0)",
-          "got": "advance 200",
-          "kind": "kern",
-          "length": 3,
-          "rank": 465
-        },
-        {
-          "text": "\ue650\ue670\ue650",
-          "position": 1,
-          "expected": "advance 100 (qsIt.sole.en-y5: hmtx plus kern 0)",
-          "got": "advance 50",
-          "kind": "kern",
-          "length": 3,
-          "rank": 543
-        },
-        {
-          "text": "\ue652\ue670\ue650",
-          "position": 1,
-          "expected": "advance 150 (qsIt.sole.en-y5.en-ext-1: hmtx plus kern 0)",
-          "got": "advance 100",
-          "kind": "kern",
-          "length": 3,
-          "rank": 687
-        },
-        {
-          "text": "\ue653\ue670\ue650",
-          "position": 1,
-          "expected": "advance 100 (qsIt.sole.en-y0: hmtx plus kern 0)",
-          "got": "advance 50",
-          "kind": "kern",
-          "length": 3,
-          "rank": 831
-        },
-        {
-          "text": "\ue65a\ue670\ue650",
-          "position": 1,
-          "expected": "advance 100 (qsIt.sole: hmtx plus kern 0)",
-          "got": "advance 50",
-          "kind": "kern",
-          "length": 3,
-          "rank": 975
-        },
-        {
-          "text": "\ue665\ue670\ue650",
-          "position": 1,
-          "expected": "advance 100 (qsIt.sole.en-y5: hmtx plus kern 0)",
-          "got": "advance 50",
-          "kind": "kern",
-          "length": 3,
-          "rank": 1119
-        },
-        {
-          "text": "\ue667\ue670\ue650",
-          "position": 1,
-          "expected": "advance 100 (qsIt.sole.en-y5: hmtx plus kern 0)",
-          "got": "advance 50",
-          "kind": "kern",
-          "length": 3,
-          "rank": 1263
-        },
-        {
-          "text": "\ue670\u200c\ue650",
-          "position": 0,
-          "expected": "qsIt.sole (split halves)",
-          "got": "qsIt.sole (full)",
-          "kind": "split",
-          "length": 3,
-          "rank": 1323
-        },
-        {
-          "text": "\ue670\u200c\ue650",
-          "position": 0,
-          "expected": "advance 100 (qsIt.sole: hmtx plus kern 0)",
-          "got": "advance 50",
-          "kind": "kern",
-          "length": 3,
-          "rank": 1323
-        },
-        {
-          "text": "\ue670\ue650 ",
-          "position": 0,
-          "expected": "advance 100 (qsIt.sole: hmtx plus kern 0)",
-          "got": "advance 50",
-          "kind": "kern",
-          "length": 3,
-          "rank": 1332
-        },
-        {
-          "text": "\ue670\ue650\u00b7",
-          "position": 0,
-          "expected": "advance 100 (qsIt.sole: hmtx plus kern 0)",
-          "got": "advance 50",
-          "kind": "kern",
-          "length": 3,
-          "rank": 1333
+          "length": 2,
+          "rank": 132
         }
       ],
       "notes": [],
@@ -865,22 +865,157 @@
       "sequences": 1884,
       "shaping_runs": 1884,
       "divergences_by_kind": {
-        "kern": 29,
-        "split": 4
+        "kern": 278,
+        "split": 238
       },
       "first_seen": {
         "kern": [
           2,
-          111,
+          0,
           0
         ],
         "split": [
-          3,
-          461,
+          2,
+          36,
           0
         ]
       },
       "exemplars": [
+        {
+          "text": "  ",
+          "position": 0,
+          "expected": "advance 350 (space: hmtx plus kern 0)",
+          "got": "advance 300",
+          "kind": "kern",
+          "length": 2,
+          "rank": 0
+        },
+        {
+          "text": "\ue650 ",
+          "position": 0,
+          "expected": "qsPea.full (split halves)",
+          "got": "qsPea.full (full)",
+          "kind": "split",
+          "length": 2,
+          "rank": 36
+        },
+        {
+          "text": "\ue650 ",
+          "position": 0,
+          "expected": "advance 250 (qsPea.full: hmtx plus kern 0)",
+          "got": "advance 200",
+          "kind": "kern",
+          "length": 2,
+          "rank": 36
+        },
+        {
+          "text": "\ue652 ",
+          "position": 0,
+          "expected": "qsTea.full (split halves)",
+          "got": "qsTea.full (full)",
+          "kind": "split",
+          "length": 2,
+          "rank": 48
+        },
+        {
+          "text": "\ue652 ",
+          "position": 0,
+          "expected": "advance 100 (qsTea.full: hmtx plus kern 0)",
+          "got": "advance 50",
+          "kind": "kern",
+          "length": 2,
+          "rank": 48
+        },
+        {
+          "text": "\ue653 ",
+          "position": 0,
+          "expected": "qsDay.full (split halves)",
+          "got": "qsDay.full (full)",
+          "kind": "split",
+          "length": 2,
+          "rank": 60
+        },
+        {
+          "text": "\ue653 ",
+          "position": 0,
+          "expected": "advance 250 (qsDay.full: hmtx plus kern 0)",
+          "got": "advance 200",
+          "kind": "kern",
+          "length": 2,
+          "rank": 60
+        },
+        {
+          "text": "\ue65a ",
+          "position": 0,
+          "expected": "qsSee.normal (split halves)",
+          "got": "qsSee.normal (full)",
+          "kind": "split",
+          "length": 2,
+          "rank": 72
+        },
+        {
+          "text": "\ue65a ",
+          "position": 0,
+          "expected": "advance 300 (qsSee.normal: hmtx plus kern 0)",
+          "got": "advance 250",
+          "kind": "kern",
+          "length": 2,
+          "rank": 72
+        },
+        {
+          "text": "\ue665 ",
+          "position": 0,
+          "expected": "qsMay.loop (split halves)",
+          "got": "qsMay.loop (full)",
+          "kind": "split",
+          "length": 2,
+          "rank": 84
+        },
+        {
+          "text": "\ue665 ",
+          "position": 0,
+          "expected": "advance 300 (qsMay.loop: hmtx plus kern 0)",
+          "got": "advance 250",
+          "kind": "kern",
+          "length": 2,
+          "rank": 84
+        },
+        {
+          "text": "\ue667 ",
+          "position": 0,
+          "expected": "qsLow.sole (split halves)",
+          "got": "qsLow.sole (full)",
+          "kind": "split",
+          "length": 2,
+          "rank": 96
+        },
+        {
+          "text": "\ue667 ",
+          "position": 0,
+          "expected": "advance 300 (qsLow.sole: hmtx plus kern 0)",
+          "got": "advance 250",
+          "kind": "kern",
+          "length": 2,
+          "rank": 96
+        },
+        {
+          "text": "\ue670 ",
+          "position": 0,
+          "expected": "qsIt.sole (split halves)",
+          "got": "qsIt.sole (full)",
+          "kind": "split",
+          "length": 2,
+          "rank": 108
+        },
+        {
+          "text": "\ue670 ",
+          "position": 0,
+          "expected": "advance 100 (qsIt.sole: hmtx plus kern 0)",
+          "got": "advance 50",
+          "kind": "kern",
+          "length": 2,
+          "rank": 108
+        },
         {
           "text": "\ue670\ue650",
           "position": 0,
@@ -891,175 +1026,40 @@
           "rank": 111
         },
         {
-          "text": " \ue670\ue650",
-          "position": 1,
-          "expected": "advance 100 (qsIt.sole: hmtx plus kern 0)",
-          "got": "advance 50",
-          "kind": "kern",
-          "length": 3,
-          "rank": 111
-        },
-        {
-          "text": "\u00b7\ue670\ue650",
-          "position": 1,
-          "expected": "advance 100 (qsIt.sole: hmtx plus kern 0)",
-          "got": "advance 50",
-          "kind": "kern",
-          "length": 3,
-          "rank": 255
-        },
-        {
-          "text": "\u200c\ue670\ue650",
-          "position": 1,
-          "expected": "advance 100 (qsIt.sole.locked: hmtx plus kern 0)",
-          "got": "advance 50",
-          "kind": "kern",
-          "length": 3,
-          "rank": 399
-        },
-        {
-          "text": "\ue650\u200c\ue653",
+          "text": "\ue679 ",
           "position": 0,
-          "expected": "qsPea.full (split halves)",
-          "got": "qsPea.full (full)",
+          "expected": "qsOy.sole (split halves)",
+          "got": "qsOy.sole (full)",
           "kind": "split",
-          "length": 3,
-          "rank": 461
+          "length": 2,
+          "rank": 120
         },
         {
-          "text": "\ue650\u200c\ue653",
+          "text": "\ue679 ",
           "position": 0,
-          "expected": "advance 250 (qsPea.full: hmtx plus kern 0)",
-          "got": "advance 200",
+          "expected": "advance 450 (qsOy.sole: hmtx plus kern 0)",
+          "got": "advance 400",
           "kind": "kern",
-          "length": 3,
-          "rank": 461
+          "length": 2,
+          "rank": 120
         },
         {
-          "text": "\ue650\u200c\ue667",
+          "text": "\ue67a ",
           "position": 0,
-          "expected": "qsPea.full (split halves)",
-          "got": "qsPea.full (full)",
+          "expected": "qsUtter.mono (split halves)",
+          "got": "qsUtter.mono (full)",
           "kind": "split",
-          "length": 3,
-          "rank": 464
+          "length": 2,
+          "rank": 132
         },
         {
-          "text": "\ue650\u200c\ue667",
+          "text": "\ue67a ",
           "position": 0,
-          "expected": "advance 250 (qsPea.full: hmtx plus kern 0)",
-          "got": "advance 200",
+          "expected": "advance 300 (qsUtter.mono: hmtx plus kern 0)",
+          "got": "advance 250",
           "kind": "kern",
-          "length": 3,
-          "rank": 464
-        },
-        {
-          "text": "\ue650\u200c\ue670",
-          "position": 0,
-          "expected": "qsPea.full (split halves)",
-          "got": "qsPea.full (full)",
-          "kind": "split",
-          "length": 3,
-          "rank": 465
-        },
-        {
-          "text": "\ue650\u200c\ue670",
-          "position": 0,
-          "expected": "advance 250 (qsPea.full: hmtx plus kern 0)",
-          "got": "advance 200",
-          "kind": "kern",
-          "length": 3,
-          "rank": 465
-        },
-        {
-          "text": "\ue650\ue670\ue650",
-          "position": 1,
-          "expected": "advance 100 (qsIt.sole.en-y5: hmtx plus kern 0)",
-          "got": "advance 50",
-          "kind": "kern",
-          "length": 3,
-          "rank": 543
-        },
-        {
-          "text": "\ue652\ue670\ue650",
-          "position": 1,
-          "expected": "advance 150 (qsIt.sole.en-y5.en-ext-1: hmtx plus kern 0)",
-          "got": "advance 100",
-          "kind": "kern",
-          "length": 3,
-          "rank": 687
-        },
-        {
-          "text": "\ue653\ue670\ue650",
-          "position": 1,
-          "expected": "advance 100 (qsIt.sole.en-y0: hmtx plus kern 0)",
-          "got": "advance 50",
-          "kind": "kern",
-          "length": 3,
-          "rank": 831
-        },
-        {
-          "text": "\ue65a\ue670\ue650",
-          "position": 1,
-          "expected": "advance 100 (qsIt.sole: hmtx plus kern 0)",
-          "got": "advance 50",
-          "kind": "kern",
-          "length": 3,
-          "rank": 975
-        },
-        {
-          "text": "\ue665\ue670\ue650",
-          "position": 1,
-          "expected": "advance 100 (qsIt.sole.en-y5: hmtx plus kern 0)",
-          "got": "advance 50",
-          "kind": "kern",
-          "length": 3,
-          "rank": 1119
-        },
-        {
-          "text": "\ue667\ue670\ue650",
-          "position": 1,
-          "expected": "advance 100 (qsIt.sole.en-y5: hmtx plus kern 0)",
-          "got": "advance 50",
-          "kind": "kern",
-          "length": 3,
-          "rank": 1263
-        },
-        {
-          "text": "\ue670\u200c\ue650",
-          "position": 0,
-          "expected": "qsIt.sole (split halves)",
-          "got": "qsIt.sole (full)",
-          "kind": "split",
-          "length": 3,
-          "rank": 1323
-        },
-        {
-          "text": "\ue670\u200c\ue650",
-          "position": 0,
-          "expected": "advance 100 (qsIt.sole: hmtx plus kern 0)",
-          "got": "advance 50",
-          "kind": "kern",
-          "length": 3,
-          "rank": 1323
-        },
-        {
-          "text": "\ue670\ue650 ",
-          "position": 0,
-          "expected": "advance 100 (qsIt.sole: hmtx plus kern 0)",
-          "got": "advance 50",
-          "kind": "kern",
-          "length": 3,
-          "rank": 1332
-        },
-        {
-          "text": "\ue670\ue650\u00b7",
-          "position": 0,
-          "expected": "advance 100 (qsIt.sole: hmtx plus kern 0)",
-          "got": "advance 50",
-          "kind": "kern",
-          "length": 3,
-          "rank": 1333
+          "length": 2,
+          "rank": 132
         }
       ],
       "notes": [],
@@ -1070,22 +1070,157 @@
       "sequences": 1884,
       "shaping_runs": 1884,
       "divergences_by_kind": {
-        "kern": 29,
-        "split": 4
+        "kern": 278,
+        "split": 238
       },
       "first_seen": {
         "kern": [
           2,
-          111,
+          0,
           0
         ],
         "split": [
-          3,
-          461,
+          2,
+          36,
           0
         ]
       },
       "exemplars": [
+        {
+          "text": "  ",
+          "position": 0,
+          "expected": "advance 350 (space: hmtx plus kern 0)",
+          "got": "advance 300",
+          "kind": "kern",
+          "length": 2,
+          "rank": 0
+        },
+        {
+          "text": "\ue650 ",
+          "position": 0,
+          "expected": "qsPea.full (split halves)",
+          "got": "qsPea.full (full)",
+          "kind": "split",
+          "length": 2,
+          "rank": 36
+        },
+        {
+          "text": "\ue650 ",
+          "position": 0,
+          "expected": "advance 250 (qsPea.full: hmtx plus kern 0)",
+          "got": "advance 200",
+          "kind": "kern",
+          "length": 2,
+          "rank": 36
+        },
+        {
+          "text": "\ue652 ",
+          "position": 0,
+          "expected": "qsTea.full (split halves)",
+          "got": "qsTea.full (full)",
+          "kind": "split",
+          "length": 2,
+          "rank": 48
+        },
+        {
+          "text": "\ue652 ",
+          "position": 0,
+          "expected": "advance 100 (qsTea.full: hmtx plus kern 0)",
+          "got": "advance 50",
+          "kind": "kern",
+          "length": 2,
+          "rank": 48
+        },
+        {
+          "text": "\ue653 ",
+          "position": 0,
+          "expected": "qsDay.full (split halves)",
+          "got": "qsDay.full (full)",
+          "kind": "split",
+          "length": 2,
+          "rank": 60
+        },
+        {
+          "text": "\ue653 ",
+          "position": 0,
+          "expected": "advance 250 (qsDay.full: hmtx plus kern 0)",
+          "got": "advance 200",
+          "kind": "kern",
+          "length": 2,
+          "rank": 60
+        },
+        {
+          "text": "\ue65a ",
+          "position": 0,
+          "expected": "qsSee.normal (split halves)",
+          "got": "qsSee.normal (full)",
+          "kind": "split",
+          "length": 2,
+          "rank": 72
+        },
+        {
+          "text": "\ue65a ",
+          "position": 0,
+          "expected": "advance 300 (qsSee.normal: hmtx plus kern 0)",
+          "got": "advance 250",
+          "kind": "kern",
+          "length": 2,
+          "rank": 72
+        },
+        {
+          "text": "\ue665 ",
+          "position": 0,
+          "expected": "qsMay.loop (split halves)",
+          "got": "qsMay.loop (full)",
+          "kind": "split",
+          "length": 2,
+          "rank": 84
+        },
+        {
+          "text": "\ue665 ",
+          "position": 0,
+          "expected": "advance 300 (qsMay.loop: hmtx plus kern 0)",
+          "got": "advance 250",
+          "kind": "kern",
+          "length": 2,
+          "rank": 84
+        },
+        {
+          "text": "\ue667 ",
+          "position": 0,
+          "expected": "qsLow.sole (split halves)",
+          "got": "qsLow.sole (full)",
+          "kind": "split",
+          "length": 2,
+          "rank": 96
+        },
+        {
+          "text": "\ue667 ",
+          "position": 0,
+          "expected": "advance 300 (qsLow.sole: hmtx plus kern 0)",
+          "got": "advance 250",
+          "kind": "kern",
+          "length": 2,
+          "rank": 96
+        },
+        {
+          "text": "\ue670 ",
+          "position": 0,
+          "expected": "qsIt.sole (split halves)",
+          "got": "qsIt.sole (full)",
+          "kind": "split",
+          "length": 2,
+          "rank": 108
+        },
+        {
+          "text": "\ue670 ",
+          "position": 0,
+          "expected": "advance 100 (qsIt.sole: hmtx plus kern 0)",
+          "got": "advance 50",
+          "kind": "kern",
+          "length": 2,
+          "rank": 108
+        },
         {
           "text": "\ue670\ue650",
           "position": 0,
@@ -1096,175 +1231,40 @@
           "rank": 111
         },
         {
-          "text": " \ue670\ue650",
-          "position": 1,
-          "expected": "advance 100 (qsIt.sole: hmtx plus kern 0)",
-          "got": "advance 50",
-          "kind": "kern",
-          "length": 3,
-          "rank": 111
-        },
-        {
-          "text": "\u00b7\ue670\ue650",
-          "position": 1,
-          "expected": "advance 100 (qsIt.sole: hmtx plus kern 0)",
-          "got": "advance 50",
-          "kind": "kern",
-          "length": 3,
-          "rank": 255
-        },
-        {
-          "text": "\u200c\ue670\ue650",
-          "position": 1,
-          "expected": "advance 100 (qsIt.sole.locked: hmtx plus kern 0)",
-          "got": "advance 50",
-          "kind": "kern",
-          "length": 3,
-          "rank": 399
-        },
-        {
-          "text": "\ue650\u200c\ue653",
+          "text": "\ue679 ",
           "position": 0,
-          "expected": "qsPea.full (split halves)",
-          "got": "qsPea.full (full)",
+          "expected": "qsOy.sole (split halves)",
+          "got": "qsOy.sole (full)",
           "kind": "split",
-          "length": 3,
-          "rank": 461
+          "length": 2,
+          "rank": 120
         },
         {
-          "text": "\ue650\u200c\ue653",
+          "text": "\ue679 ",
           "position": 0,
-          "expected": "advance 250 (qsPea.full: hmtx plus kern 0)",
-          "got": "advance 200",
+          "expected": "advance 450 (qsOy.sole: hmtx plus kern 0)",
+          "got": "advance 400",
           "kind": "kern",
-          "length": 3,
-          "rank": 461
+          "length": 2,
+          "rank": 120
         },
         {
-          "text": "\ue650\u200c\ue667",
+          "text": "\ue67a ",
           "position": 0,
-          "expected": "qsPea.full (split halves)",
-          "got": "qsPea.full (full)",
+          "expected": "qsUtter.mono (split halves)",
+          "got": "qsUtter.mono (full)",
           "kind": "split",
-          "length": 3,
-          "rank": 464
+          "length": 2,
+          "rank": 132
         },
         {
-          "text": "\ue650\u200c\ue667",
+          "text": "\ue67a ",
           "position": 0,
-          "expected": "advance 250 (qsPea.full: hmtx plus kern 0)",
-          "got": "advance 200",
+          "expected": "advance 300 (qsUtter.mono: hmtx plus kern 0)",
+          "got": "advance 250",
           "kind": "kern",
-          "length": 3,
-          "rank": 464
-        },
-        {
-          "text": "\ue650\u200c\ue670",
-          "position": 0,
-          "expected": "qsPea.full (split halves)",
-          "got": "qsPea.full (full)",
-          "kind": "split",
-          "length": 3,
-          "rank": 465
-        },
-        {
-          "text": "\ue650\u200c\ue670",
-          "position": 0,
-          "expected": "advance 250 (qsPea.full: hmtx plus kern 0)",
-          "got": "advance 200",
-          "kind": "kern",
-          "length": 3,
-          "rank": 465
-        },
-        {
-          "text": "\ue650\ue670\ue650",
-          "position": 1,
-          "expected": "advance 100 (qsIt.sole.en-y5: hmtx plus kern 0)",
-          "got": "advance 50",
-          "kind": "kern",
-          "length": 3,
-          "rank": 543
-        },
-        {
-          "text": "\ue652\ue670\ue650",
-          "position": 1,
-          "expected": "advance 150 (qsIt.sole.en-y5.en-ext-1: hmtx plus kern 0)",
-          "got": "advance 100",
-          "kind": "kern",
-          "length": 3,
-          "rank": 687
-        },
-        {
-          "text": "\ue653\ue670\ue650",
-          "position": 1,
-          "expected": "advance 100 (qsIt.sole.en-y0: hmtx plus kern 0)",
-          "got": "advance 50",
-          "kind": "kern",
-          "length": 3,
-          "rank": 831
-        },
-        {
-          "text": "\ue65a\ue670\ue650",
-          "position": 1,
-          "expected": "advance 100 (qsIt.sole: hmtx plus kern 0)",
-          "got": "advance 50",
-          "kind": "kern",
-          "length": 3,
-          "rank": 975
-        },
-        {
-          "text": "\ue665\ue670\ue650",
-          "position": 1,
-          "expected": "advance 100 (qsIt.sole.en-y5: hmtx plus kern 0)",
-          "got": "advance 50",
-          "kind": "kern",
-          "length": 3,
-          "rank": 1119
-        },
-        {
-          "text": "\ue667\ue670\ue650",
-          "position": 1,
-          "expected": "advance 100 (qsIt.sole.en-y5: hmtx plus kern 0)",
-          "got": "advance 50",
-          "kind": "kern",
-          "length": 3,
-          "rank": 1263
-        },
-        {
-          "text": "\ue670\u200c\ue650",
-          "position": 0,
-          "expected": "qsIt.sole (split halves)",
-          "got": "qsIt.sole (full)",
-          "kind": "split",
-          "length": 3,
-          "rank": 1323
-        },
-        {
-          "text": "\ue670\u200c\ue650",
-          "position": 0,
-          "expected": "advance 100 (qsIt.sole: hmtx plus kern 0)",
-          "got": "advance 50",
-          "kind": "kern",
-          "length": 3,
-          "rank": 1323
-        },
-        {
-          "text": "\ue670\ue650 ",
-          "position": 0,
-          "expected": "advance 100 (qsIt.sole: hmtx plus kern 0)",
-          "got": "advance 50",
-          "kind": "kern",
-          "length": 3,
-          "rank": 1332
-        },
-        {
-          "text": "\ue670\ue650\u00b7",
-          "position": 0,
-          "expected": "advance 100 (qsIt.sole: hmtx plus kern 0)",
-          "got": "advance 50",
-          "kind": "kern",
-          "length": 3,
-          "rank": 1333
+          "length": 2,
+          "rank": 132
         }
       ],
       "notes": [],
@@ -1275,16 +1275,49 @@
       "sequences": 156,
       "shaping_runs": 156,
       "divergences_by_kind": {
-        "overlay-position": 4
+        "overlay-position": 14,
+        "split": 9
       },
       "first_seen": {
         "overlay-position": [
           2,
-          41,
+          0,
+          0
+        ],
+        "split": [
+          2,
+          36,
           0
         ]
       },
       "exemplars": [
+        {
+          "text": "  ",
+          "position": 0,
+          "expected": "offset (0, 0) advance 350 (space)",
+          "got": "offset (0, 0) advance 300",
+          "kind": "overlay-position",
+          "length": 2,
+          "rank": 0
+        },
+        {
+          "text": "\ue650 ",
+          "position": 0,
+          "expected": "qsPea.ss10 (split halves)",
+          "got": "qsPea.ss10 (full)",
+          "kind": "split",
+          "length": 2,
+          "rank": 36
+        },
+        {
+          "text": "\ue650 ",
+          "position": 0,
+          "expected": "offset (0, 0) advance 250 (qsPea.ss10)",
+          "got": "offset (0, 0) advance 200",
+          "kind": "overlay-position",
+          "length": 2,
+          "rank": 36
+        },
         {
           "text": "\ue650\ue653",
           "position": 0,
@@ -1313,6 +1346,114 @@
           "rank": 45
         },
         {
+          "text": "\ue652 ",
+          "position": 0,
+          "expected": "qsTea.ss10 (split halves)",
+          "got": "qsTea.ss10 (full)",
+          "kind": "split",
+          "length": 2,
+          "rank": 48
+        },
+        {
+          "text": "\ue652 ",
+          "position": 0,
+          "expected": "offset (0, 0) advance 100 (qsTea.ss10)",
+          "got": "offset (0, 0) advance 50",
+          "kind": "overlay-position",
+          "length": 2,
+          "rank": 48
+        },
+        {
+          "text": "\ue653 ",
+          "position": 0,
+          "expected": "qsDay.ss10 (split halves)",
+          "got": "qsDay.ss10 (full)",
+          "kind": "split",
+          "length": 2,
+          "rank": 60
+        },
+        {
+          "text": "\ue653 ",
+          "position": 0,
+          "expected": "offset (0, 0) advance 250 (qsDay.ss10)",
+          "got": "offset (0, 0) advance 200",
+          "kind": "overlay-position",
+          "length": 2,
+          "rank": 60
+        },
+        {
+          "text": "\ue65a ",
+          "position": 0,
+          "expected": "qsSee.ss10 (split halves)",
+          "got": "qsSee.ss10 (full)",
+          "kind": "split",
+          "length": 2,
+          "rank": 72
+        },
+        {
+          "text": "\ue65a ",
+          "position": 0,
+          "expected": "offset (0, 0) advance 300 (qsSee.ss10)",
+          "got": "offset (0, 0) advance 250",
+          "kind": "overlay-position",
+          "length": 2,
+          "rank": 72
+        },
+        {
+          "text": "\ue665 ",
+          "position": 0,
+          "expected": "qsMay.ss10 (split halves)",
+          "got": "qsMay.ss10 (full)",
+          "kind": "split",
+          "length": 2,
+          "rank": 84
+        },
+        {
+          "text": "\ue665 ",
+          "position": 0,
+          "expected": "offset (0, 0) advance 300 (qsMay.ss10)",
+          "got": "offset (0, 0) advance 250",
+          "kind": "overlay-position",
+          "length": 2,
+          "rank": 84
+        },
+        {
+          "text": "\ue667 ",
+          "position": 0,
+          "expected": "qsLow.ss10 (split halves)",
+          "got": "qsLow.ss10 (full)",
+          "kind": "split",
+          "length": 2,
+          "rank": 96
+        },
+        {
+          "text": "\ue667 ",
+          "position": 0,
+          "expected": "offset (0, 0) advance 300 (qsLow.ss10)",
+          "got": "offset (0, 0) advance 250",
+          "kind": "overlay-position",
+          "length": 2,
+          "rank": 96
+        },
+        {
+          "text": "\ue670 ",
+          "position": 0,
+          "expected": "qsIt.ss10 (split halves)",
+          "got": "qsIt.ss10 (full)",
+          "kind": "split",
+          "length": 2,
+          "rank": 108
+        },
+        {
+          "text": "\ue670 ",
+          "position": 0,
+          "expected": "offset (0, 0) advance 100 (qsIt.ss10)",
+          "got": "offset (0, 0) advance 50",
+          "kind": "overlay-position",
+          "length": 2,
+          "rank": 108
+        },
+        {
           "text": "\ue670\ue650",
           "position": 0,
           "expected": "offset (0, 0) advance 100 (qsIt.ss10)",
@@ -1320,6 +1461,15 @@
           "kind": "overlay-position",
           "length": 2,
           "rank": 111
+        },
+        {
+          "text": "\ue679 ",
+          "position": 0,
+          "expected": "qsOy.ss10 (split halves)",
+          "got": "qsOy.ss10 (full)",
+          "kind": "split",
+          "length": 2,
+          "rank": 120
         }
       ],
       "notes": [],
@@ -1330,22 +1480,157 @@
       "sequences": 1884,
       "shaping_runs": 1884,
       "divergences_by_kind": {
-        "kern": 29,
-        "split": 4
+        "kern": 278,
+        "split": 238
       },
       "first_seen": {
         "kern": [
           2,
-          111,
+          0,
           0
         ],
         "split": [
-          3,
-          461,
+          2,
+          36,
           0
         ]
       },
       "exemplars": [
+        {
+          "text": "  ",
+          "position": 0,
+          "expected": "advance 350 (space: hmtx plus kern 0)",
+          "got": "advance 300",
+          "kind": "kern",
+          "length": 2,
+          "rank": 0
+        },
+        {
+          "text": "\ue650 ",
+          "position": 0,
+          "expected": "qsPea.full (split halves)",
+          "got": "qsPea.full (full)",
+          "kind": "split",
+          "length": 2,
+          "rank": 36
+        },
+        {
+          "text": "\ue650 ",
+          "position": 0,
+          "expected": "advance 250 (qsPea.full: hmtx plus kern 0)",
+          "got": "advance 200",
+          "kind": "kern",
+          "length": 2,
+          "rank": 36
+        },
+        {
+          "text": "\ue652 ",
+          "position": 0,
+          "expected": "qsTea.full (split halves)",
+          "got": "qsTea.full (full)",
+          "kind": "split",
+          "length": 2,
+          "rank": 48
+        },
+        {
+          "text": "\ue652 ",
+          "position": 0,
+          "expected": "advance 100 (qsTea.full: hmtx plus kern 0)",
+          "got": "advance 50",
+          "kind": "kern",
+          "length": 2,
+          "rank": 48
+        },
+        {
+          "text": "\ue653 ",
+          "position": 0,
+          "expected": "qsDay.full.ss06 (split halves)",
+          "got": "qsDay.full.ss06 (full)",
+          "kind": "split",
+          "length": 2,
+          "rank": 60
+        },
+        {
+          "text": "\ue653 ",
+          "position": 0,
+          "expected": "advance 250 (qsDay.full.ss06: hmtx plus kern 0)",
+          "got": "advance 200",
+          "kind": "kern",
+          "length": 2,
+          "rank": 60
+        },
+        {
+          "text": "\ue65a ",
+          "position": 0,
+          "expected": "qsSee.normal (split halves)",
+          "got": "qsSee.normal (full)",
+          "kind": "split",
+          "length": 2,
+          "rank": 72
+        },
+        {
+          "text": "\ue65a ",
+          "position": 0,
+          "expected": "advance 300 (qsSee.normal: hmtx plus kern 0)",
+          "got": "advance 250",
+          "kind": "kern",
+          "length": 2,
+          "rank": 72
+        },
+        {
+          "text": "\ue665 ",
+          "position": 0,
+          "expected": "qsMay.loop (split halves)",
+          "got": "qsMay.loop (full)",
+          "kind": "split",
+          "length": 2,
+          "rank": 84
+        },
+        {
+          "text": "\ue665 ",
+          "position": 0,
+          "expected": "advance 300 (qsMay.loop: hmtx plus kern 0)",
+          "got": "advance 250",
+          "kind": "kern",
+          "length": 2,
+          "rank": 84
+        },
+        {
+          "text": "\ue667 ",
+          "position": 0,
+          "expected": "qsLow.sole (split halves)",
+          "got": "qsLow.sole (full)",
+          "kind": "split",
+          "length": 2,
+          "rank": 96
+        },
+        {
+          "text": "\ue667 ",
+          "position": 0,
+          "expected": "advance 300 (qsLow.sole: hmtx plus kern 0)",
+          "got": "advance 250",
+          "kind": "kern",
+          "length": 2,
+          "rank": 96
+        },
+        {
+          "text": "\ue670 ",
+          "position": 0,
+          "expected": "qsIt.sole (split halves)",
+          "got": "qsIt.sole (full)",
+          "kind": "split",
+          "length": 2,
+          "rank": 108
+        },
+        {
+          "text": "\ue670 ",
+          "position": 0,
+          "expected": "advance 100 (qsIt.sole: hmtx plus kern 0)",
+          "got": "advance 50",
+          "kind": "kern",
+          "length": 2,
+          "rank": 108
+        },
         {
           "text": "\ue670\ue650",
           "position": 0,
@@ -1356,175 +1641,40 @@
           "rank": 111
         },
         {
-          "text": " \ue670\ue650",
-          "position": 1,
-          "expected": "advance 100 (qsIt.sole: hmtx plus kern 0)",
-          "got": "advance 50",
-          "kind": "kern",
-          "length": 3,
-          "rank": 111
-        },
-        {
-          "text": "\u00b7\ue670\ue650",
-          "position": 1,
-          "expected": "advance 100 (qsIt.sole: hmtx plus kern 0)",
-          "got": "advance 50",
-          "kind": "kern",
-          "length": 3,
-          "rank": 255
-        },
-        {
-          "text": "\u200c\ue670\ue650",
-          "position": 1,
-          "expected": "advance 100 (qsIt.sole.locked: hmtx plus kern 0)",
-          "got": "advance 50",
-          "kind": "kern",
-          "length": 3,
-          "rank": 399
-        },
-        {
-          "text": "\ue650\u200c\ue653",
+          "text": "\ue679 ",
           "position": 0,
-          "expected": "qsPea.full (split halves)",
-          "got": "qsPea.full (full)",
+          "expected": "qsOy.sole (split halves)",
+          "got": "qsOy.sole (full)",
           "kind": "split",
-          "length": 3,
-          "rank": 461
+          "length": 2,
+          "rank": 120
         },
         {
-          "text": "\ue650\u200c\ue653",
+          "text": "\ue679 ",
           "position": 0,
-          "expected": "advance 250 (qsPea.full: hmtx plus kern 0)",
-          "got": "advance 200",
+          "expected": "advance 450 (qsOy.sole: hmtx plus kern 0)",
+          "got": "advance 400",
           "kind": "kern",
-          "length": 3,
-          "rank": 461
+          "length": 2,
+          "rank": 120
         },
         {
-          "text": "\ue650\u200c\ue667",
+          "text": "\ue67a ",
           "position": 0,
-          "expected": "qsPea.full (split halves)",
-          "got": "qsPea.full (full)",
+          "expected": "qsUtter.mono (split halves)",
+          "got": "qsUtter.mono (full)",
           "kind": "split",
-          "length": 3,
-          "rank": 464
+          "length": 2,
+          "rank": 132
         },
         {
-          "text": "\ue650\u200c\ue667",
+          "text": "\ue67a ",
           "position": 0,
-          "expected": "advance 250 (qsPea.full: hmtx plus kern 0)",
-          "got": "advance 200",
+          "expected": "advance 300 (qsUtter.mono: hmtx plus kern 0)",
+          "got": "advance 250",
           "kind": "kern",
-          "length": 3,
-          "rank": 464
-        },
-        {
-          "text": "\ue650\u200c\ue670",
-          "position": 0,
-          "expected": "qsPea.full (split halves)",
-          "got": "qsPea.full (full)",
-          "kind": "split",
-          "length": 3,
-          "rank": 465
-        },
-        {
-          "text": "\ue650\u200c\ue670",
-          "position": 0,
-          "expected": "advance 250 (qsPea.full: hmtx plus kern 0)",
-          "got": "advance 200",
-          "kind": "kern",
-          "length": 3,
-          "rank": 465
-        },
-        {
-          "text": "\ue650\ue670\ue650",
-          "position": 1,
-          "expected": "advance 100 (qsIt.sole.en-y5: hmtx plus kern 0)",
-          "got": "advance 50",
-          "kind": "kern",
-          "length": 3,
-          "rank": 543
-        },
-        {
-          "text": "\ue652\ue670\ue650",
-          "position": 1,
-          "expected": "advance 150 (qsIt.sole.en-y5.en-ext-1: hmtx plus kern 0)",
-          "got": "advance 100",
-          "kind": "kern",
-          "length": 3,
-          "rank": 687
-        },
-        {
-          "text": "\ue653\ue670\ue650",
-          "position": 1,
-          "expected": "advance 100 (qsIt.sole.en-y0: hmtx plus kern 0)",
-          "got": "advance 50",
-          "kind": "kern",
-          "length": 3,
-          "rank": 831
-        },
-        {
-          "text": "\ue65a\ue670\ue650",
-          "position": 1,
-          "expected": "advance 100 (qsIt.sole: hmtx plus kern 0)",
-          "got": "advance 50",
-          "kind": "kern",
-          "length": 3,
-          "rank": 975
-        },
-        {
-          "text": "\ue665\ue670\ue650",
-          "position": 1,
-          "expected": "advance 100 (qsIt.sole.en-y5: hmtx plus kern 0)",
-          "got": "advance 50",
-          "kind": "kern",
-          "length": 3,
-          "rank": 1119
-        },
-        {
-          "text": "\ue667\ue670\ue650",
-          "position": 1,
-          "expected": "advance 100 (qsIt.sole.en-y5: hmtx plus kern 0)",
-          "got": "advance 50",
-          "kind": "kern",
-          "length": 3,
-          "rank": 1263
-        },
-        {
-          "text": "\ue670\u200c\ue650",
-          "position": 0,
-          "expected": "qsIt.sole (split halves)",
-          "got": "qsIt.sole (full)",
-          "kind": "split",
-          "length": 3,
-          "rank": 1323
-        },
-        {
-          "text": "\ue670\u200c\ue650",
-          "position": 0,
-          "expected": "advance 100 (qsIt.sole: hmtx plus kern 0)",
-          "got": "advance 50",
-          "kind": "kern",
-          "length": 3,
-          "rank": 1323
-        },
-        {
-          "text": "\ue670\ue650 ",
-          "position": 0,
-          "expected": "advance 100 (qsIt.sole: hmtx plus kern 0)",
-          "got": "advance 50",
-          "kind": "kern",
-          "length": 3,
-          "rank": 1332
-        },
-        {
-          "text": "\ue670\ue650\u00b7",
-          "position": 0,
-          "expected": "advance 100 (qsIt.sole: hmtx plus kern 0)",
-          "got": "advance 50",
-          "kind": "kern",
-          "length": 3,
-          "rank": 1333
+          "length": 2,
+          "rank": 132
         }
       ],
       "notes": [],
@@ -1535,22 +1685,157 @@
       "sequences": 1884,
       "shaping_runs": 1884,
       "divergences_by_kind": {
-        "kern": 29,
-        "split": 4
+        "kern": 278,
+        "split": 238
       },
       "first_seen": {
         "kern": [
           2,
-          111,
+          0,
           0
         ],
         "split": [
-          3,
-          461,
+          2,
+          36,
           0
         ]
       },
       "exemplars": [
+        {
+          "text": "  ",
+          "position": 0,
+          "expected": "advance 350 (space: hmtx plus kern 0)",
+          "got": "advance 300",
+          "kind": "kern",
+          "length": 2,
+          "rank": 0
+        },
+        {
+          "text": "\ue650 ",
+          "position": 0,
+          "expected": "qsPea.full (split halves)",
+          "got": "qsPea.full (full)",
+          "kind": "split",
+          "length": 2,
+          "rank": 36
+        },
+        {
+          "text": "\ue650 ",
+          "position": 0,
+          "expected": "advance 250 (qsPea.full: hmtx plus kern 0)",
+          "got": "advance 200",
+          "kind": "kern",
+          "length": 2,
+          "rank": 36
+        },
+        {
+          "text": "\ue652 ",
+          "position": 0,
+          "expected": "qsTea.full (split halves)",
+          "got": "qsTea.full (full)",
+          "kind": "split",
+          "length": 2,
+          "rank": 48
+        },
+        {
+          "text": "\ue652 ",
+          "position": 0,
+          "expected": "advance 100 (qsTea.full: hmtx plus kern 0)",
+          "got": "advance 50",
+          "kind": "kern",
+          "length": 2,
+          "rank": 48
+        },
+        {
+          "text": "\ue653 ",
+          "position": 0,
+          "expected": "qsDay.full.ss06 (split halves)",
+          "got": "qsDay.full.ss06 (full)",
+          "kind": "split",
+          "length": 2,
+          "rank": 60
+        },
+        {
+          "text": "\ue653 ",
+          "position": 0,
+          "expected": "advance 250 (qsDay.full.ss06: hmtx plus kern 0)",
+          "got": "advance 200",
+          "kind": "kern",
+          "length": 2,
+          "rank": 60
+        },
+        {
+          "text": "\ue65a ",
+          "position": 0,
+          "expected": "qsSee.normal (split halves)",
+          "got": "qsSee.normal (full)",
+          "kind": "split",
+          "length": 2,
+          "rank": 72
+        },
+        {
+          "text": "\ue65a ",
+          "position": 0,
+          "expected": "advance 300 (qsSee.normal: hmtx plus kern 0)",
+          "got": "advance 250",
+          "kind": "kern",
+          "length": 2,
+          "rank": 72
+        },
+        {
+          "text": "\ue665 ",
+          "position": 0,
+          "expected": "qsMay.loop (split halves)",
+          "got": "qsMay.loop (full)",
+          "kind": "split",
+          "length": 2,
+          "rank": 84
+        },
+        {
+          "text": "\ue665 ",
+          "position": 0,
+          "expected": "advance 300 (qsMay.loop: hmtx plus kern 0)",
+          "got": "advance 250",
+          "kind": "kern",
+          "length": 2,
+          "rank": 84
+        },
+        {
+          "text": "\ue667 ",
+          "position": 0,
+          "expected": "qsLow.sole (split halves)",
+          "got": "qsLow.sole (full)",
+          "kind": "split",
+          "length": 2,
+          "rank": 96
+        },
+        {
+          "text": "\ue667 ",
+          "position": 0,
+          "expected": "advance 300 (qsLow.sole: hmtx plus kern 0)",
+          "got": "advance 250",
+          "kind": "kern",
+          "length": 2,
+          "rank": 96
+        },
+        {
+          "text": "\ue670 ",
+          "position": 0,
+          "expected": "qsIt.sole (split halves)",
+          "got": "qsIt.sole (full)",
+          "kind": "split",
+          "length": 2,
+          "rank": 108
+        },
+        {
+          "text": "\ue670 ",
+          "position": 0,
+          "expected": "advance 100 (qsIt.sole: hmtx plus kern 0)",
+          "got": "advance 50",
+          "kind": "kern",
+          "length": 2,
+          "rank": 108
+        },
         {
           "text": "\ue670\ue650",
           "position": 0,
@@ -1561,175 +1846,40 @@
           "rank": 111
         },
         {
-          "text": " \ue670\ue650",
-          "position": 1,
-          "expected": "advance 100 (qsIt.sole: hmtx plus kern 0)",
-          "got": "advance 50",
-          "kind": "kern",
-          "length": 3,
-          "rank": 111
-        },
-        {
-          "text": "\u00b7\ue670\ue650",
-          "position": 1,
-          "expected": "advance 100 (qsIt.sole: hmtx plus kern 0)",
-          "got": "advance 50",
-          "kind": "kern",
-          "length": 3,
-          "rank": 255
-        },
-        {
-          "text": "\u200c\ue670\ue650",
-          "position": 1,
-          "expected": "advance 100 (qsIt.sole.locked: hmtx plus kern 0)",
-          "got": "advance 50",
-          "kind": "kern",
-          "length": 3,
-          "rank": 399
-        },
-        {
-          "text": "\ue650\u200c\ue653",
+          "text": "\ue679 ",
           "position": 0,
-          "expected": "qsPea.full (split halves)",
-          "got": "qsPea.full (full)",
+          "expected": "qsOy.sole (split halves)",
+          "got": "qsOy.sole (full)",
           "kind": "split",
-          "length": 3,
-          "rank": 461
+          "length": 2,
+          "rank": 120
         },
         {
-          "text": "\ue650\u200c\ue653",
+          "text": "\ue679 ",
           "position": 0,
-          "expected": "advance 250 (qsPea.full: hmtx plus kern 0)",
-          "got": "advance 200",
+          "expected": "advance 450 (qsOy.sole: hmtx plus kern 0)",
+          "got": "advance 400",
           "kind": "kern",
-          "length": 3,
-          "rank": 461
+          "length": 2,
+          "rank": 120
         },
         {
-          "text": "\ue650\u200c\ue667",
+          "text": "\ue67a ",
           "position": 0,
-          "expected": "qsPea.full (split halves)",
-          "got": "qsPea.full (full)",
+          "expected": "qsUtter.mono (split halves)",
+          "got": "qsUtter.mono (full)",
           "kind": "split",
-          "length": 3,
-          "rank": 464
+          "length": 2,
+          "rank": 132
         },
         {
-          "text": "\ue650\u200c\ue667",
+          "text": "\ue67a ",
           "position": 0,
-          "expected": "advance 250 (qsPea.full: hmtx plus kern 0)",
-          "got": "advance 200",
+          "expected": "advance 300 (qsUtter.mono: hmtx plus kern 0)",
+          "got": "advance 250",
           "kind": "kern",
-          "length": 3,
-          "rank": 464
-        },
-        {
-          "text": "\ue650\u200c\ue670",
-          "position": 0,
-          "expected": "qsPea.full (split halves)",
-          "got": "qsPea.full (full)",
-          "kind": "split",
-          "length": 3,
-          "rank": 465
-        },
-        {
-          "text": "\ue650\u200c\ue670",
-          "position": 0,
-          "expected": "advance 250 (qsPea.full: hmtx plus kern 0)",
-          "got": "advance 200",
-          "kind": "kern",
-          "length": 3,
-          "rank": 465
-        },
-        {
-          "text": "\ue650\ue670\ue650",
-          "position": 1,
-          "expected": "advance 100 (qsIt.sole.en-y5: hmtx plus kern 0)",
-          "got": "advance 50",
-          "kind": "kern",
-          "length": 3,
-          "rank": 543
-        },
-        {
-          "text": "\ue652\ue670\ue650",
-          "position": 1,
-          "expected": "advance 150 (qsIt.sole.en-y5.en-ext-1: hmtx plus kern 0)",
-          "got": "advance 100",
-          "kind": "kern",
-          "length": 3,
-          "rank": 687
-        },
-        {
-          "text": "\ue653\ue670\ue650",
-          "position": 1,
-          "expected": "advance 100 (qsIt.sole.en-y0: hmtx plus kern 0)",
-          "got": "advance 50",
-          "kind": "kern",
-          "length": 3,
-          "rank": 831
-        },
-        {
-          "text": "\ue65a\ue670\ue650",
-          "position": 1,
-          "expected": "advance 100 (qsIt.sole: hmtx plus kern 0)",
-          "got": "advance 50",
-          "kind": "kern",
-          "length": 3,
-          "rank": 975
-        },
-        {
-          "text": "\ue665\ue670\ue650",
-          "position": 1,
-          "expected": "advance 100 (qsIt.sole.en-y5: hmtx plus kern 0)",
-          "got": "advance 50",
-          "kind": "kern",
-          "length": 3,
-          "rank": 1119
-        },
-        {
-          "text": "\ue667\ue670\ue650",
-          "position": 1,
-          "expected": "advance 100 (qsIt.sole.en-y5: hmtx plus kern 0)",
-          "got": "advance 50",
-          "kind": "kern",
-          "length": 3,
-          "rank": 1263
-        },
-        {
-          "text": "\ue670\u200c\ue650",
-          "position": 0,
-          "expected": "qsIt.sole (split halves)",
-          "got": "qsIt.sole (full)",
-          "kind": "split",
-          "length": 3,
-          "rank": 1323
-        },
-        {
-          "text": "\ue670\u200c\ue650",
-          "position": 0,
-          "expected": "advance 100 (qsIt.sole: hmtx plus kern 0)",
-          "got": "advance 50",
-          "kind": "kern",
-          "length": 3,
-          "rank": 1323
-        },
-        {
-          "text": "\ue670\ue650 ",
-          "position": 0,
-          "expected": "advance 100 (qsIt.sole: hmtx plus kern 0)",
-          "got": "advance 50",
-          "kind": "kern",
-          "length": 3,
-          "rank": 1332
-        },
-        {
-          "text": "\ue670\ue650\u00b7",
-          "position": 0,
-          "expected": "advance 100 (qsIt.sole: hmtx plus kern 0)",
-          "got": "advance 50",
-          "kind": "kern",
-          "length": 3,
-          "rank": 1333
+          "length": 2,
+          "rank": 132
         }
       ],
       "notes": [],
@@ -1737,5 +1887,5 @@
     }
   ],
   "targeted": null,
-  "summary_file": "{\n  \"font\": \"<font>\",\n  \"sequences\": 1884,\n  \"shaping_runs\": 15228,\n  \"divergences\": 268,\n  \"divergences_by_kind\": {\n    \"kern\": 232,\n    \"split\": 32,\n    \"overlay-position\": 4\n  },\n  \"pass\": false,\n  \"notes\": []\n}\n"
+  "summary_file": "{\n  \"font\": \"<font>\",\n  \"sequences\": 1884,\n  \"shaping_runs\": 15228,\n  \"divergences\": 4151,\n  \"divergences_by_kind\": {\n    \"kern\": 2224,\n    \"split\": 1913,\n    \"overlay-position\": 14\n  },\n  \"pass\": false,\n  \"notes\": []\n}\n"
 }

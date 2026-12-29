@@ -145,7 +145,7 @@ def family_glyphs(spec: ResolvedSpec) -> FamilyGlyphs:
 
 
 def junior_kern(spec: ResolvedSpec, family: FamilyGlyphs) -> dict[str, Any]:
-    """The resolution of the spec's kern records over Junior's glyphs, as a kern request carries it (`kern.lookup_document`): every letter and cosmetic copy beside every other and beside the kern glyphs, in the values Senior has between its unjoined copies under ss10. A glyph that a variation sequence selects is not kerned, as in Senior.
+    """The resolution of the spec's kern records over Junior's glyphs, as a kern request carries it (`kern.lookup_document`): every letter and cosmetic copy beside every other and beside the kern glyphs, in the values Senior has between its unjoined copies under ss10. A glyph that a variation sequence selects is kerned before the word space alone, as in Senior, so it leads on a side of its own.
 
     The kernel resolves the records over a table's breaks (`kern.resolve`). Junior has no settlement table, so the one given here has no join row and lists every drawn cell beside every boundary, which makes each pair of them a break. The spec is given as narrowed, since most records are for joined forms and ligatures that Junior lacks, and a record that matches nothing is an error otherwise.
 
@@ -166,6 +166,8 @@ def junior_kern(spec: ResolvedSpec, family: FamilyGlyphs) -> dict[str, Any]:
         marks = {name: name for name in document["classes"][face] if name in spec.kern_glyphs}
         letters = {glyph: sides[cell].name for glyph, cell in family.cells.items()}
         document["classes"][face] = marks | letters
+    selected = [glyph for glyph in family.letters if glyph not in family.cells]
+    document["classes"]["leading"] |= {glyph: glyph for glyph in selected}
     return document
 
 

@@ -9,10 +9,10 @@
 // The sides come in a fixed order: each face's runes in the order the merged breaks first meet them, and each rune's cells sorted by name, then grouped by stance, far-side state and bound drawing, each group where its first cell comes, the copies' sides after the rune's others. A following face's exits therefore come in the order of the cells' entries.
 namespace ams_kernel
 
-/// The blank pixels the font compiles on each side of a letter's drawing.
-pub const INK_X_OFFSET: i64 = 1
-/// The pixel the font compile trims from a letter's computed advance.
-pub const SENIOR_TIGHTENING: i64 = 1
+/// The blank pixels the font compiles left of a letter's drawing.
+pub const INK_X_OFFSET: i64 = 0
+/// The blank pixels it compiles right of one, inside the letter's advance.
+pub const INK_SPACING: i64 = 1
 
 /// The drawings a `kern_apart` record binds, as the spec loader names them (`engine/spec-blood/load.blood`).
 pub const OVER_NEXT: str = "over-next"
@@ -121,7 +121,7 @@ pub fn kern_cell_label(index: Index, pool: Interner, cell: KernCell) -> str fail
     label
 }
 
-/// The advance the font compile gives a drawing: its own when it has one, as a kern glyph's does, and otherwise its widest row plus the blank pixels on each side, less the pixel the compile trims.
+/// The advance the font compile gives a drawing: its own when it has one, as a kern glyph's does, and otherwise its widest row plus the blank pixels on each side.
 @overflow(wrap)
 pub fn advance(pool: Interner, record: GlyphRecord) -> i64 {
     if record.advance_width is .Some(width) { return width }
@@ -131,7 +131,7 @@ pub fn advance(pool: Interner, record: GlyphRecord) -> i64 {
         for pixel in pool.resolve(row).chars() { count += 1 }
         width = std.num.max(width, count)
     }
-    width + 2 * INK_X_OFFSET - SENIOR_TIGHTENING
+    INK_X_OFFSET + width + INK_SPACING
 }
 
 /// Appends a drawing's edge on one face, for each bitmap row with ink in ascending y the row's y and its distance from the facing side, two words each. A column counts characters, not bytes.

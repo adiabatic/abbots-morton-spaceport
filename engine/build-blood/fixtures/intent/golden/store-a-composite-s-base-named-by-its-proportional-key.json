@@ -1,10 +1,10 @@
 {
   "advances": {
     ".notdef": 350,
-    "a": 200,
-    "acute": 150,
-    "aacute": 200,
-    "agrave": 200,
+    "a": 150,
+    "acute": 100,
+    "aacute": 150,
+    "agrave": 150,
     "space": 350,
     "uni200C": 0
   },

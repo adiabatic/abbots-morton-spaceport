@@ -55,7 +55,8 @@ QUOTES = HIGH_QUOTES + "\u201a\u201e\u00ab\u00bb\u2039\u203a"
 # The brackets and quotation marks, which are kerned beside a letter by their ink.
 BRACKETS_AND_QUOTES = "()[]{}" + QUOTES
 SHAVIAN = [chr(code) for code in range(0x10450, 0x10480)]
-# The Quikscript letters. Of the code points among them, U+E66D is unassigned, and U+E66E and U+E66F are the angle parentheses.
+ANGLE_PARENTHESES = "\ue66e\ue66f"
+# The Quikscript letters. Of the code points among them, U+E66D is unassigned, and two are the angle parentheses.
 QUIKSCRIPT = [chr(code) for code in range(0xE650, 0xE67F) if code not in (0xE66D, 0xE66E, 0xE66F)]
 # The marks that glyph_data/punctuation.yaml kerns before Quikscript letters, most of them closer to some letters than to others.
 KERNED_BY_QUIKSCRIPT_LETTER = "!,.:;?\u2026()[]'\"\u2018\u2019\u201c\u201d\u00ab\u00bb\u2039\u203a-\u2010\u2011\u2012\u2013\u2014/\u2215\u00b7"
@@ -70,15 +71,21 @@ def plain(letter: str) -> str:
 def bold_kern(first: str, second: str) -> int:
     """How many pixels Bold kerns two Latin letters where an accent typed separately is between them or after them."""
     if plain(second) == "j":
-        return 0 if plain(first) in CLEAR_OF_J else -1
-    return -1 if plain(first) == "f" and plain(second) in SHORT else 0
+        return 1 if plain(first) in CLEAR_OF_J else 0
+    return 0 if plain(first) == "f" and plain(second) in SHORT else 1
 
 
 def regular_kern(first: str, second: str) -> int:
     """How many pixels Regular kerns two Latin letters where an accent typed separately is between them or after them. An accented j is a ȷ with an accent on it."""
     if first in ("\u0237", "\u0135") and plain(second) in TALL:
-        return -1 if plain(second) == "j" else 0
-    return -2 if plain(second) == "j" and plain(first) not in CLEAR_OF_J and first not in UNDERHUNG else -1
+        return 0 if plain(second) == "j" else 1
+    return -1 if plain(second) == "j" and plain(first) not in CLEAR_OF_J and first not in UNDERHUNG else 0
+
+
+def unclosed_kern(pair: str) -> int:
+    """How many pixels both weights kern a pair that is not closed up. The boxes around two glyphs' ink stand two pixels apart, of which one is the blank pixel on the first one's right. A space has its room in its own width, but for the figure space and the punctuation space, which are kerned as a digit and a period. What follows an angle parenthesis is a pixel from it."""
+    room = unicodedata.category(pair[0])[0] == "Z" and pair[0] not in FIGURES + PUNCTUATION_SPACE
+    return 0 if room or pair[0] in ANGLE_PARENTHESES or pair[-1] in " \u00a0" else 1
 
 
 class Font:
@@ -305,7 +312,7 @@ def test_a_mark_stands_where_its_ink_and_its_box_let_it(family, weight, apart):
 
 @pytest.mark.parametrize("weight, apart", [("Regular", 1), ("Bold", 2)])
 def test_two_marks_or_symbols_stand_where_their_ink_and_their_boxes_let_them(family, weight, apart):
-    """Side by side, two of `SENTENCE_MARKS`, `BRACKETS_AND_QUOTES` and `NUMBER_SYMBOLS`, neither over nor under the other. Two of `QUOTES` and two of the periods and ellipses stand as they do with no kerning, and so does a middle dot beside anything but one of `SCRIPTS`. One of `HIGH_QUOTES` is as close to a period, a comma or an ellipsis after it in Bold as in Regular."""
+    """Side by side, two of `SENTENCE_MARKS`, `BRACKETS_AND_QUOTES` and `NUMBER_SYMBOLS`, neither over nor under the other. Two of `QUOTES` and two of the periods and ellipses are not closed up, and neither is a middle dot beside anything but one of `SCRIPTS`. One of `HIGH_QUOTES` is as close to a period, a comma or an ellipsis after it in Bold as in Regular."""
     font, regular = family[weight], family["Regular"]
     marks, dots = SENTENCE_MARKS + BRACKETS_AND_QUOTES, "\u00b7\u2219"
     ink = {one: regular.inked(regular.cmap[ord(one)]) for one in marks + NUMBER_SYMBOLS}
@@ -321,18 +328,18 @@ def test_two_marks_or_symbols_stand_where_their_ink_and_their_boxes_let_them(fam
                 or {first, second} <= {".", "\u2026"}
                 or ({first, second} & set(dots) and not {first, second} & set(SCRIPTS))
             ):
-                wanted = 0
+                wanted = unclosed_kern(pair)
             elif first in HIGH_QUOTES and second in ",.\u2026":
-                wanted = -1
+                wanted = 0
             if kerns[pair] != wanted:
                 astray[pair] = kerns[pair] - wanted
     assert not astray
 
 
 def test_numbers_line_up_in_a_column(family):
-    """Each digit is as wide as the others, and is kerned alike beside each digit, each of `NUMBER_MARKS`, each of `NUMBER_SYMBOLS` and each of `BRACKETS_AND_QUOTES`: by a pixel in Regular and not in Bold. The characters that hold a digit's or a period's place are kerned as those are."""
+    """Each digit is as wide as the others, and is kerned alike beside each digit, each of `NUMBER_MARKS`, each of `NUMBER_SYMBOLS` and each of `BRACKETS_AND_QUOTES`: not at all in Regular and by a pixel in Bold. The characters that hold a digit's or a period's place are kerned as those are."""
     beside = [*FIGURES, *NUMBER_MARKS, PUNCTUATION_SPACE, *NUMBER_SYMBOLS, *BRACKETS_AND_QUOTES]
-    for weight, kern in (("Regular", -1), ("Bold", 0)):
+    for weight, kern in (("Regular", 0), ("Bold", 1)):
         font = family[weight]
         assert len({font.shape(figure, kern=False)[0][1] for figure in FIGURES}) == 1
         for figure in FIGURES:
@@ -414,76 +421,79 @@ def test_a_digit_keeps_its_distance_from_all_else(family):
     assert set(" |\u2192") <= set(others)
     for font in family.values():
         for digit in DIGITS:
-            assert set(font.beside(digit, others).values()) == {0}, digit
+            astray = {
+                pair: kern for pair, kern in font.beside(digit, others).items() if kern != unclosed_kern(pair)
+            }
+            assert not astray
 
 
 def test_a_mark_closes_up_where_there_is_room(family):
-    """A pair of boxes a pixel apart is kerned by -1 in Regular and by 0 in Bold."""
+    """A pair of boxes a pixel apart is not kerned in Regular and is kerned by 1 in Bold."""
     pairs = {
-        "g?": -2,
-        "d?": -1,
-        "?a": -1,
-        "g!": -1,
-        "g.": -1,
-        ".g": -1,
-        "T.": -2,
-        ".T": -2,
-        "o,": -2,
-        "n,": -1,
-        "l-": -1,
-        "-k": -1,
-        "T-": -2,
-        "d/": -1,
-        "\u00b0C": -2,
-        "S$": -1,
-        "l\u00b7": -1,
-        "\u00b7l": -1,
-        "(a": -2,
-        "n\u2019": -1,
-        "C#": -2,
-        "\u00bfQ": -2,
-        ").": -1,
-        ".\u201d": -1,
-        "?!": -1,
-        "\U00010451-": -1,
-        "__": -1,
-        "--": -1,
-        "->": -2,
-        "\u2019t": -1,
-        "1?": -2,
-        "7.": -1,
-        "\U0001045a.": -2,
+        "g?": -1,
+        "d?": 0,
+        "?a": 0,
+        "g!": 0,
+        "g.": 0,
+        ".g": 0,
+        "T.": -1,
+        ".T": -1,
+        "o,": -1,
+        "n,": 0,
+        "l-": 0,
+        "-k": 0,
+        "T-": -1,
+        "d/": 0,
+        "\u00b0C": -1,
+        "S$": 0,
+        "l\u00b7": 0,
+        "\u00b7l": 0,
+        "(a": -1,
+        "n\u2019": 0,
+        "C#": -1,
+        "\u00bfQ": -1,
+        ").": 0,
+        ".\u201d": 0,
+        "?!": 0,
+        "\U00010451-": 0,
+        "__": 0,
+        "--": 0,
+        "->": -1,
+        "\u2019t": 0,
+        "1?": -1,
+        "7.": 0,
+        "\U0001045a.": -1,
     }
     for weight, step in (("Regular", 0), ("Bold", 1)):
         assert {pair: family[weight].kern(pair) - step for pair in pairs} == pairs
 
 
 def test_a_letter_goes_under_or_over_its_neighbor_where_there_is_room(family):
-    """A pair of boxes a pixel apart is kerned by -1 in Regular and by 0 in Bold. An accent keeps its letter from going where the letter without it goes, and an accent wider than its letter lets the letters beside it under it."""
+    """A pair of boxes a pixel apart is not kerned in Regular and is kerned by 1 in Bold. An accent keeps its letter from going where the letter without it goes, and an accent wider than its letter lets the letters beside it under it."""
     pairs = {
-        "nn": -1,
-        "at": -2,
-        "a\u00ef": -2,
-        "\u00efv": -2,
-        "\u00ef\u00ef": -1,
-        "To": -3,
-        "T\u00f6": -2,
-        "T\u014d": -2,
-        "a\u0135": -2,
-        "LY": -3,
-        "rJ": -3,
-        "L\u00aa": -3,
-        "T\u0131": -2,
-        "fi": -1,
-        "aj": -2,
-        "gj": -1,
-        "\u0237i": -1,
-        "2n": -1,
-        "s1": -1,
-        "T4": -1,
-        "r7": -3,
-        "1T": -3,
-        "l7": -1,
+        "nn": 0,
+        "at": -1,
+        "a\u00ef": -1,
+        "\u00efv": -1,
+        "\u00ef\u00ef": 0,
+        "To": -2,
+        "T\u00f6": -1,
+        "T\u014d": -1,
+        "a\u0135": -1,
+        "LY": -2,
+        "rJ": -2,
+        "L\u00aa": -2,
+        "T\u0131": -1,
+        "fi": 0,
+        "aj": -1,
+        "gj": 0,
+        "\u0237i": 0,
+        "2n": 0,
+        "s1": 0,
+        "T4": 0,
+        "r7": -2,
+        "1T": -2,
+        "l7": 0,
     }
     assert {pair: family["Regular"].kern(pair) for pair in pairs} == pairs
     assert {pair: family["Bold"].kern(pair) for pair in pairs} == {
@@ -504,8 +514,8 @@ def test_no_two_letters_touch_across_a_third(family):
     assert not crossings(ones, room, origins)
 
 
-def test_a_letter_has_as_much_room_on_its_left_as_on_its_right(family):
-    """A pixel on each side of its ink, accents included, which is what stands beside a space."""
+def test_a_letter_starts_at_its_origin_and_has_a_pixel_of_room_on_its_right(family):
+    """By the box around its ink, accents included."""
     font = family["Regular"]
     room = {
         letter: (
@@ -514,7 +524,7 @@ def test_a_letter_has_as_much_room_on_its_left_as_on_its_right(family):
         )
         for letter, ink in font.rows.items()
     }
-    assert {letter for letter, sides in room.items() if sides != (1, 1)} == set()
+    assert {letter for letter, sides in room.items() if sides != (0, 1)} == set()
 
 
 def test_the_weights_differ_in_kerning_alone(family):
@@ -532,7 +542,7 @@ def test_a_letter_keeps_its_distance_from_all_that_is_no_letter(family):
     for letter in [*regular.letters, *regular.typed]:
         light, heavy = regular.beside(letter, others), bold.beside(letter, others)
         for pair, kern in heavy.items():
-            wanted = -1 if pair.endswith(letter) and plain(letter) == "j" else 0
+            wanted = unclosed_kern(pair) - (pair.endswith(letter) and plain(letter) == "j")
             if not kern == light[pair] == wanted:
                 astray.append(pair)
     assert not astray, f"{len(astray)} pairs: {astray[:40]}"
@@ -555,35 +565,35 @@ def test_a_mark_is_ink_of_the_letter_before_it(family):
     ):
         first, second = family["Regular"].text_rows(text)
         assert clearance(first, second, 0) == 1, text
-    assert family["Regular"].kern("i\u030an") == family["Regular"].kern("\u00efn") == -2
+    assert family["Regular"].kern("i\u030an") == family["Regular"].kern("\u00efn") == -1
 
 
 def test_a_letter_typed_with_marks_is_spaced_as_its_plain_letter(family):
     """By number, over the two marks between the two letters or after them, or the one on an accented letter, and beside what is no letter."""
     for text, light, heavy in [
-        ("x\u0303\u0301j", -2, -1),
-        ("aj\u0303\u0301", -2, -1),
-        ("a\u0304\u0301n", -1, 0),
-        ("f\u0301\u0304i", -1, -1),
-        ("di\u0303\u0301", -1, 0),
-        ("\u012f\u0301n", -1, 0),
-        ("\u012f\u0301j", -1, -1),
-        ("\u0105\u0301j", -1, -1),
-        ("\u0105\u0301\u0237", -1, -1),
-        ("j\u0308\u0301i", 0, 0),
-        ("j\u0302\u0301L", 0, 0),
-        ("j\u0308\u0301o", -1, 0),
-        ("j\u0308\u0301j", -1, -1),
-        ("aj\u0308\u0301", -2, -1),
-        ("a\u0328\u03011", -1, 0),
-        ("5x\u0303\u0301", -1, 0),
-        ("\u201cx\u0303\u0301", 0, 0),
-        ("x\u0303\u0301)", 0, 0),
-        ("j\u0308\u03015", 0, 0),
+        ("x\u0303\u0301j", -1, 0),
+        ("aj\u0303\u0301", -1, 0),
+        ("a\u0304\u0301n", 0, 1),
+        ("f\u0301\u0304i", 0, 0),
+        ("di\u0303\u0301", 0, 1),
+        ("\u012f\u0301n", 0, 1),
+        ("\u012f\u0301j", 0, 0),
+        ("\u0105\u0301j", 0, 0),
+        ("\u0105\u0301\u0237", 0, 0),
+        ("j\u0308\u0301i", 1, 1),
+        ("j\u0302\u0301L", 1, 1),
+        ("j\u0308\u0301o", 0, 1),
+        ("j\u0308\u0301j", 0, 0),
+        ("aj\u0308\u0301", -1, 0),
+        ("a\u0328\u03011", 0, 1),
+        ("5x\u0303\u0301", 0, 1),
+        ("\u201cx\u0303\u0301", 1, 1),
+        ("x\u0303\u0301)", 1, 1),
+        ("j\u0308\u03015", 1, 1),
         ("x\u0301 ", 0, 0),
-        ("g\u0303\u0301?", -1, 0),
-        ("?x\u0303\u0301", -1, 0),
-        ("e\u0304\u0301.", -1, 0),
+        ("g\u0303\u0301?", 0, 1),
+        ("?x\u0303\u0301", 0, 1),
+        ("e\u0304\u0301.", 0, 1),
     ]:
         assert (family["Regular"].kern(text), family["Bold"].kern(text)) == (light, heavy), text
     for text in (
@@ -604,8 +614,8 @@ def test_two_letters_with_an_accent_typed_between_or_after_them_are_spaced_by_th
     for font, letters, kerned in (
         (family["Regular"], family["Regular"].letters, regular_kern),
         (family["Bold"], family["Bold"].letters, bold_kern),
-        (family["Regular"], SHAVIAN, lambda first, second: -1),
-        (family["Bold"], SHAVIAN, lambda first, second: 0),
+        (family["Regular"], SHAVIAN, lambda first, second: 0),
+        (family["Bold"], SHAVIAN, lambda first, second: 1),
     ):
         marks = "\u0327\u0328"
         for letter in letters:

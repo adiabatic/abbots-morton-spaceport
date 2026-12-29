@@ -34,9 +34,9 @@ priv fn emission_parts(fixture: str, file: str) -> Vec<str> {
     match "$fixture $file" {
         "letters substitution.json" => [r#"{"lookup":"qs_ss03_marker","statements":["#, r#"{"sub":["qsTea.ss02"],"by":"qsTea.ss02_ss03"}"#, r#"{"lookup":"qs_namer_dot_word_start","statements":["#, r#""before":[["A","a","eacute","one"]],"at":[["periodcentered"]]"#, r#"{"sub":["qsIt.sole"],"by":"qsIt.sole.ss06"}"#, r#"{"feature":"ss10","statements":["#],
         "letters kern.json" => [r#"{"feature":"kern","statements":["#, r#"{"class":"@qs_kern_follow_0_0","glyphs":["qsIt.sole","qsIt.sole.locked","qsIt.sole.locked.ss06","qsIt.sole.ss06","qsIt.ss10"]}"#],
-        "letters cursive.json" => [r#"{"feature":"curs","statements":["#, r#"{"cursive":"qsIt.sole.en-y0","entry":[50,0],"exit":null}"#],
+        "letters cursive.json" => [r#"{"feature":"curs","statements":["#, r#"{"cursive":"qsIt.sole.en-y0","entry":[0,0],"exit":null}"#],
         "letters behavior_classes.json" => [r#""format": "ams-behavior-classes/1""#, r#""cosmetic-substitution""#, r#""namer-dot""#, r#""ss10-input""#],
-        "marked kern.json" => [r#"{"pos":[["period","quotedblleft"]],"value":[0,0,-100,0]}"#, r#"{"class":"@qs_kern_lead_1","glyphs":["qsDay_qsUtter.full","#],
+        "marked kern.json" => [r#"{"pos":[["period","quotedblleft"]],"value":[0,0,-100,0]}"#, r#"{"class":"@qs_kern_lead_2","glyphs":["qsDay_qsUtter.full","#],
         "letters plan.json" => ["\"qsTea.ss03.noentry\":\"qsTea.ss03\""],
         "letters context.tsv" => ["rename\tqsTea@ss03\tqsTea.ss03\n"],
         "marked substitution.json" => [r#""by":"qsDay_qsUtter"}"#],

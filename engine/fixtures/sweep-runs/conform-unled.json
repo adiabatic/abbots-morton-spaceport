@@ -2,30 +2,30 @@
   "summary": {
     "sequences": 1884,
     "shaping_runs": 15228,
-    "divergences": 6346,
+    "divergences": 10009,
     "pass": false,
     "notes": [],
     "divergence_exemplars": [
+      "default 0020:0020 position 0 [kern] expected advance 350 (space: hmtx plus kern 0) got advance 300",
+      "default E650:0020 position 0 [split] expected qsPea.full (split halves) got qsPea.full (full)",
+      "default E650:0020 position 0 [kern-side] expected a facing pair in kern-classes.json for qsPea.full | space got no facing pair of their sides",
       "default E650:E652 position 0 [kern-side] expected a facing pair in kern-classes.json for qsPea.full | qsTea.full got no facing pair of their sides",
       "default E650:E679 position 0 [kern-side] expected a facing pair in kern-classes.json for qsPea.full | qsOy.sole got no facing pair of their sides",
+      "default E652:0020 position 0 [split] expected qsTea.full (split halves) got qsTea.full (full)",
+      "default E652:0020 position 0 [kern-side] expected a facing pair in kern-classes.json for qsTea.full | space got no facing pair of their sides",
       "default E652:E650 position 0 [kern-side] expected a facing pair in kern-classes.json for qsTea.full | qsPea.full got no facing pair of their sides",
       "default E652:E652 position 0 [kern-side] expected a facing pair in kern-classes.json for qsTea.full | qsTea.full got no facing pair of their sides",
+      "default E653:0020 position 0 [split] expected qsDay.full (split halves) got qsDay.full (full)",
+      "default E653:0020 position 0 [kern-side] expected a facing pair in kern-classes.json for qsDay.full | space got no facing pair of their sides",
       "default E653:E650 position 0 [kern-side] expected a facing pair in kern-classes.json for qsDay.full | qsPea.full got no facing pair of their sides",
       "default E653:E679 position 0 [kern-side] expected a facing pair in kern-classes.json for qsDay.full | qsOy.sole got no facing pair of their sides",
+      "default E65A:0020 position 0 [split] expected qsSee.normal (split halves) got qsSee.normal (full)",
+      "default E65A:0020 position 0 [kern-side] expected a facing pair in kern-classes.json for qsSee.normal | space got no facing pair of their sides",
       "default E65A:E653 position 0 [kern-side] expected a facing pair in kern-classes.json for qsSee.normal | qsDay.full got no facing pair of their sides",
       "default E65A:E65A position 0 [kern-side] expected a facing pair in kern-classes.json for qsSee.normal | qsSee.normal got no facing pair of their sides",
       "default E65A:E665 position 0 [kern-side] expected a facing pair in kern-classes.json for qsSee.normal | qsMay.loop got no facing pair of their sides",
       "default E65A:E670 position 0 [kern-side] expected a facing pair in kern-classes.json for qsSee.normal | qsIt.sole got no facing pair of their sides",
-      "default E65A:E679 position 0 [kern-side] expected a facing pair in kern-classes.json for qsSee.normal | qsOy.sole got no facing pair of their sides",
-      "default E65A:E67A position 0 [kern-side] expected a facing pair in kern-classes.json for qsSee.normal | qsUtter.mono got no facing pair of their sides",
-      "default E665:E652 position 0 [kern-side] expected a facing pair in kern-classes.json for qsMay.loop | qsTea.full got no facing pair of their sides",
-      "default E665:E67A position 0 [kern-side] expected a facing pair in kern-classes.json for qsMay.loop | qsUtter.mono got no facing pair of their sides",
-      "default E667:E650 position 0 [kern-side] expected a facing pair in kern-classes.json for qsLow.sole | qsPea.full got no facing pair of their sides",
-      "default E667:E652 position 0 [kern-side] expected a facing pair in kern-classes.json for qsLow.sole | qsTea.full got no facing pair of their sides",
-      "default E667:E65A position 0 [kern-side] expected a facing pair in kern-classes.json for qsLow.sole | qsSee.normal got no facing pair of their sides",
-      "default E667:E665 position 0 [kern-side] expected a facing pair in kern-classes.json for qsLow.sole | qsMay.loop got no facing pair of their sides",
-      "default E667:E667 position 0 [kern-side] expected a facing pair in kern-classes.json for qsLow.sole | qsLow.sole got no facing pair of their sides",
-      "default E667:E679 position 0 [kern-side] expected a facing pair in kern-classes.json for qsLow.sole | qsOy.sole got no facing pair of their sides"
+      "default E65A:E679 position 0 [kern-side] expected a facing pair in kern-classes.json for qsSee.normal | qsOy.sole got no facing pair of their sides"
     ]
   },
   "sequences_by_config": {
@@ -45,22 +45,55 @@
       "sequences": 1884,
       "shaping_runs": 1884,
       "divergences_by_kind": {
-        "kern-side": 788,
-        "split": 4
+        "kern": 16,
+        "split": 238,
+        "kern-side": 993
       },
       "first_seen": {
-        "kern-side": [
+        "kern": [
           2,
-          40,
+          0,
           0
         ],
         "split": [
-          3,
-          461,
+          2,
+          36,
           0
+        ],
+        "kern-side": [
+          2,
+          36,
+          1
         ]
       },
       "exemplars": [
+        {
+          "text": "  ",
+          "position": 0,
+          "expected": "advance 350 (space: hmtx plus kern 0)",
+          "got": "advance 300",
+          "kind": "kern",
+          "length": 2,
+          "rank": 0
+        },
+        {
+          "text": "\ue650 ",
+          "position": 0,
+          "expected": "qsPea.full (split halves)",
+          "got": "qsPea.full (full)",
+          "kind": "split",
+          "length": 2,
+          "rank": 36
+        },
+        {
+          "text": "\ue650 ",
+          "position": 0,
+          "expected": "a facing pair in kern-classes.json for qsPea.full | space",
+          "got": "no facing pair of their sides",
+          "kind": "kern-side",
+          "length": 2,
+          "rank": 36
+        },
         {
           "text": "\ue650\ue652",
           "position": 0,
@@ -78,6 +111,24 @@
           "kind": "kern-side",
           "length": 2,
           "rank": 46
+        },
+        {
+          "text": "\ue652 ",
+          "position": 0,
+          "expected": "qsTea.full (split halves)",
+          "got": "qsTea.full (full)",
+          "kind": "split",
+          "length": 2,
+          "rank": 48
+        },
+        {
+          "text": "\ue652 ",
+          "position": 0,
+          "expected": "a facing pair in kern-classes.json for qsTea.full | space",
+          "got": "no facing pair of their sides",
+          "kind": "kern-side",
+          "length": 2,
+          "rank": 48
         },
         {
           "text": "\ue652\ue650",
@@ -98,6 +149,24 @@
           "rank": 52
         },
         {
+          "text": "\ue653 ",
+          "position": 0,
+          "expected": "qsDay.full (split halves)",
+          "got": "qsDay.full (full)",
+          "kind": "split",
+          "length": 2,
+          "rank": 60
+        },
+        {
+          "text": "\ue653 ",
+          "position": 0,
+          "expected": "a facing pair in kern-classes.json for qsDay.full | space",
+          "got": "no facing pair of their sides",
+          "kind": "kern-side",
+          "length": 2,
+          "rank": 60
+        },
+        {
           "text": "\ue653\ue650",
           "position": 0,
           "expected": "a facing pair in kern-classes.json for qsDay.full | qsPea.full",
@@ -114,6 +183,24 @@
           "kind": "kern-side",
           "length": 2,
           "rank": 70
+        },
+        {
+          "text": "\ue65a ",
+          "position": 0,
+          "expected": "qsSee.normal (split halves)",
+          "got": "qsSee.normal (full)",
+          "kind": "split",
+          "length": 2,
+          "rank": 72
+        },
+        {
+          "text": "\ue65a ",
+          "position": 0,
+          "expected": "a facing pair in kern-classes.json for qsSee.normal | space",
+          "got": "no facing pair of their sides",
+          "kind": "kern-side",
+          "length": 2,
+          "rank": 72
         },
         {
           "text": "\ue65a\ue653",
@@ -159,87 +246,6 @@
           "kind": "kern-side",
           "length": 2,
           "rank": 82
-        },
-        {
-          "text": "\ue65a\ue67a",
-          "position": 0,
-          "expected": "a facing pair in kern-classes.json for qsSee.normal | qsUtter.mono",
-          "got": "no facing pair of their sides",
-          "kind": "kern-side",
-          "length": 2,
-          "rank": 83
-        },
-        {
-          "text": "\ue665\ue652",
-          "position": 0,
-          "expected": "a facing pair in kern-classes.json for qsMay.loop | qsTea.full",
-          "got": "no facing pair of their sides",
-          "kind": "kern-side",
-          "length": 2,
-          "rank": 88
-        },
-        {
-          "text": "\ue665\ue67a",
-          "position": 0,
-          "expected": "a facing pair in kern-classes.json for qsMay.loop | qsUtter.mono",
-          "got": "no facing pair of their sides",
-          "kind": "kern-side",
-          "length": 2,
-          "rank": 95
-        },
-        {
-          "text": "\ue667\ue650",
-          "position": 0,
-          "expected": "a facing pair in kern-classes.json for qsLow.sole | qsPea.full",
-          "got": "no facing pair of their sides",
-          "kind": "kern-side",
-          "length": 2,
-          "rank": 99
-        },
-        {
-          "text": "\ue667\ue652",
-          "position": 0,
-          "expected": "a facing pair in kern-classes.json for qsLow.sole | qsTea.full",
-          "got": "no facing pair of their sides",
-          "kind": "kern-side",
-          "length": 2,
-          "rank": 100
-        },
-        {
-          "text": "\ue667\ue65a",
-          "position": 0,
-          "expected": "a facing pair in kern-classes.json for qsLow.sole | qsSee.normal",
-          "got": "no facing pair of their sides",
-          "kind": "kern-side",
-          "length": 2,
-          "rank": 102
-        },
-        {
-          "text": "\ue667\ue665",
-          "position": 0,
-          "expected": "a facing pair in kern-classes.json for qsLow.sole | qsMay.loop",
-          "got": "no facing pair of their sides",
-          "kind": "kern-side",
-          "length": 2,
-          "rank": 103
-        },
-        {
-          "text": "\ue667\ue667",
-          "position": 0,
-          "expected": "a facing pair in kern-classes.json for qsLow.sole | qsLow.sole",
-          "got": "no facing pair of their sides",
-          "kind": "kern-side",
-          "length": 2,
-          "rank": 104
-        },
-        {
-          "text": "\ue667\ue679",
-          "position": 0,
-          "expected": "a facing pair in kern-classes.json for qsLow.sole | qsOy.sole",
-          "got": "no facing pair of their sides",
-          "kind": "kern-side",
-          "length": 2,
-          "rank": 106
         }
       ],
       "notes": [],
@@ -250,22 +256,55 @@
       "sequences": 1884,
       "shaping_runs": 1884,
       "divergences_by_kind": {
-        "kern-side": 755,
-        "split": 4
+        "kern": 16,
+        "split": 238,
+        "kern-side": 962
       },
       "first_seen": {
-        "kern-side": [
+        "kern": [
           2,
-          40,
+          0,
           0
         ],
         "split": [
-          3,
-          461,
+          2,
+          36,
           0
+        ],
+        "kern-side": [
+          2,
+          36,
+          1
         ]
       },
       "exemplars": [
+        {
+          "text": "  ",
+          "position": 0,
+          "expected": "advance 350 (space: hmtx plus kern 0)",
+          "got": "advance 300",
+          "kind": "kern",
+          "length": 2,
+          "rank": 0
+        },
+        {
+          "text": "\ue650 ",
+          "position": 0,
+          "expected": "qsPea.full (split halves)",
+          "got": "qsPea.full (full)",
+          "kind": "split",
+          "length": 2,
+          "rank": 36
+        },
+        {
+          "text": "\ue650 ",
+          "position": 0,
+          "expected": "a facing pair in kern-classes.json for qsPea.full | space",
+          "got": "no facing pair of their sides",
+          "kind": "kern-side",
+          "length": 2,
+          "rank": 36
+        },
         {
           "text": "\ue650\ue652",
           "position": 0,
@@ -283,6 +322,24 @@
           "kind": "kern-side",
           "length": 2,
           "rank": 46
+        },
+        {
+          "text": "\ue652 ",
+          "position": 0,
+          "expected": "qsTea.full (split halves)",
+          "got": "qsTea.full (full)",
+          "kind": "split",
+          "length": 2,
+          "rank": 48
+        },
+        {
+          "text": "\ue652 ",
+          "position": 0,
+          "expected": "a facing pair in kern-classes.json for qsTea.full | space",
+          "got": "no facing pair of their sides",
+          "kind": "kern-side",
+          "length": 2,
+          "rank": 48
         },
         {
           "text": "\ue652\ue650",
@@ -303,6 +360,24 @@
           "rank": 52
         },
         {
+          "text": "\ue653 ",
+          "position": 0,
+          "expected": "qsDay.full (split halves)",
+          "got": "qsDay.full (full)",
+          "kind": "split",
+          "length": 2,
+          "rank": 60
+        },
+        {
+          "text": "\ue653 ",
+          "position": 0,
+          "expected": "a facing pair in kern-classes.json for qsDay.full | space",
+          "got": "no facing pair of their sides",
+          "kind": "kern-side",
+          "length": 2,
+          "rank": 60
+        },
+        {
           "text": "\ue653\ue650",
           "position": 0,
           "expected": "a facing pair in kern-classes.json for qsDay.full | qsPea.full",
@@ -319,6 +394,24 @@
           "kind": "kern-side",
           "length": 2,
           "rank": 70
+        },
+        {
+          "text": "\ue65a ",
+          "position": 0,
+          "expected": "qsSee.normal (split halves)",
+          "got": "qsSee.normal (full)",
+          "kind": "split",
+          "length": 2,
+          "rank": 72
+        },
+        {
+          "text": "\ue65a ",
+          "position": 0,
+          "expected": "a facing pair in kern-classes.json for qsSee.normal | space",
+          "got": "no facing pair of their sides",
+          "kind": "kern-side",
+          "length": 2,
+          "rank": 72
         },
         {
           "text": "\ue65a\ue653",
@@ -364,87 +457,6 @@
           "kind": "kern-side",
           "length": 2,
           "rank": 82
-        },
-        {
-          "text": "\ue65a\ue67a",
-          "position": 0,
-          "expected": "a facing pair in kern-classes.json for qsSee.normal | qsUtter.mono",
-          "got": "no facing pair of their sides",
-          "kind": "kern-side",
-          "length": 2,
-          "rank": 83
-        },
-        {
-          "text": "\ue665\ue67a",
-          "position": 0,
-          "expected": "a facing pair in kern-classes.json for qsMay.loop | qsUtter.mono",
-          "got": "no facing pair of their sides",
-          "kind": "kern-side",
-          "length": 2,
-          "rank": 95
-        },
-        {
-          "text": "\ue667\ue650",
-          "position": 0,
-          "expected": "a facing pair in kern-classes.json for qsLow.sole | qsPea.full",
-          "got": "no facing pair of their sides",
-          "kind": "kern-side",
-          "length": 2,
-          "rank": 99
-        },
-        {
-          "text": "\ue667\ue65a",
-          "position": 0,
-          "expected": "a facing pair in kern-classes.json for qsLow.sole | qsSee.normal",
-          "got": "no facing pair of their sides",
-          "kind": "kern-side",
-          "length": 2,
-          "rank": 102
-        },
-        {
-          "text": "\ue667\ue665",
-          "position": 0,
-          "expected": "a facing pair in kern-classes.json for qsLow.sole | qsMay.loop",
-          "got": "no facing pair of their sides",
-          "kind": "kern-side",
-          "length": 2,
-          "rank": 103
-        },
-        {
-          "text": "\ue667\ue667",
-          "position": 0,
-          "expected": "a facing pair in kern-classes.json for qsLow.sole | qsLow.sole",
-          "got": "no facing pair of their sides",
-          "kind": "kern-side",
-          "length": 2,
-          "rank": 104
-        },
-        {
-          "text": "\ue667\ue679",
-          "position": 0,
-          "expected": "a facing pair in kern-classes.json for qsLow.sole | qsOy.sole",
-          "got": "no facing pair of their sides",
-          "kind": "kern-side",
-          "length": 2,
-          "rank": 106
-        },
-        {
-          "text": "\ue667\ue67a",
-          "position": 0,
-          "expected": "a facing pair in kern-classes.json for qsLow.sole | qsUtter.mono",
-          "got": "no facing pair of their sides",
-          "kind": "kern-side",
-          "length": 2,
-          "rank": 107
-        },
-        {
-          "text": "\ue670\ue650",
-          "position": 0,
-          "expected": "a facing pair in kern-classes.json for qsIt.sole | qsPea.full",
-          "got": "no facing pair of their sides",
-          "kind": "kern-side",
-          "length": 2,
-          "rank": 111
         }
       ],
       "notes": [],
@@ -455,22 +467,55 @@
       "sequences": 1884,
       "shaping_runs": 1884,
       "divergences_by_kind": {
-        "kern-side": 783,
-        "split": 4
+        "kern": 16,
+        "split": 238,
+        "kern-side": 988
       },
       "first_seen": {
-        "kern-side": [
+        "kern": [
           2,
-          40,
+          0,
           0
         ],
         "split": [
-          3,
-          461,
+          2,
+          36,
           0
+        ],
+        "kern-side": [
+          2,
+          36,
+          1
         ]
       },
       "exemplars": [
+        {
+          "text": "  ",
+          "position": 0,
+          "expected": "advance 350 (space: hmtx plus kern 0)",
+          "got": "advance 300",
+          "kind": "kern",
+          "length": 2,
+          "rank": 0
+        },
+        {
+          "text": "\ue650 ",
+          "position": 0,
+          "expected": "qsPea.full (split halves)",
+          "got": "qsPea.full (full)",
+          "kind": "split",
+          "length": 2,
+          "rank": 36
+        },
+        {
+          "text": "\ue650 ",
+          "position": 0,
+          "expected": "a facing pair in kern-classes.json for qsPea.full | space",
+          "got": "no facing pair of their sides",
+          "kind": "kern-side",
+          "length": 2,
+          "rank": 36
+        },
         {
           "text": "\ue650\ue652",
           "position": 0,
@@ -488,6 +533,24 @@
           "kind": "kern-side",
           "length": 2,
           "rank": 46
+        },
+        {
+          "text": "\ue652 ",
+          "position": 0,
+          "expected": "qsTea.full (split halves)",
+          "got": "qsTea.full (full)",
+          "kind": "split",
+          "length": 2,
+          "rank": 48
+        },
+        {
+          "text": "\ue652 ",
+          "position": 0,
+          "expected": "a facing pair in kern-classes.json for qsTea.full | space",
+          "got": "no facing pair of their sides",
+          "kind": "kern-side",
+          "length": 2,
+          "rank": 48
         },
         {
           "text": "\ue652\ue650",
@@ -508,6 +571,24 @@
           "rank": 52
         },
         {
+          "text": "\ue653 ",
+          "position": 0,
+          "expected": "qsDay.full (split halves)",
+          "got": "qsDay.full (full)",
+          "kind": "split",
+          "length": 2,
+          "rank": 60
+        },
+        {
+          "text": "\ue653 ",
+          "position": 0,
+          "expected": "a facing pair in kern-classes.json for qsDay.full | space",
+          "got": "no facing pair of their sides",
+          "kind": "kern-side",
+          "length": 2,
+          "rank": 60
+        },
+        {
           "text": "\ue653\ue650",
           "position": 0,
           "expected": "a facing pair in kern-classes.json for qsDay.full | qsPea.full",
@@ -524,6 +605,24 @@
           "kind": "kern-side",
           "length": 2,
           "rank": 70
+        },
+        {
+          "text": "\ue65a ",
+          "position": 0,
+          "expected": "qsSee.normal (split halves)",
+          "got": "qsSee.normal (full)",
+          "kind": "split",
+          "length": 2,
+          "rank": 72
+        },
+        {
+          "text": "\ue65a ",
+          "position": 0,
+          "expected": "a facing pair in kern-classes.json for qsSee.normal | space",
+          "got": "no facing pair of their sides",
+          "kind": "kern-side",
+          "length": 2,
+          "rank": 72
         },
         {
           "text": "\ue65a\ue653",
@@ -569,87 +668,6 @@
           "kind": "kern-side",
           "length": 2,
           "rank": 82
-        },
-        {
-          "text": "\ue65a\ue67a",
-          "position": 0,
-          "expected": "a facing pair in kern-classes.json for qsSee.normal | qsUtter.mono",
-          "got": "no facing pair of their sides",
-          "kind": "kern-side",
-          "length": 2,
-          "rank": 83
-        },
-        {
-          "text": "\ue665\ue652",
-          "position": 0,
-          "expected": "a facing pair in kern-classes.json for qsMay.loop | qsTea.full",
-          "got": "no facing pair of their sides",
-          "kind": "kern-side",
-          "length": 2,
-          "rank": 88
-        },
-        {
-          "text": "\ue665\ue67a",
-          "position": 0,
-          "expected": "a facing pair in kern-classes.json for qsMay.loop | qsUtter.mono",
-          "got": "no facing pair of their sides",
-          "kind": "kern-side",
-          "length": 2,
-          "rank": 95
-        },
-        {
-          "text": "\ue667\ue650",
-          "position": 0,
-          "expected": "a facing pair in kern-classes.json for qsLow.sole | qsPea.full",
-          "got": "no facing pair of their sides",
-          "kind": "kern-side",
-          "length": 2,
-          "rank": 99
-        },
-        {
-          "text": "\ue667\ue652",
-          "position": 0,
-          "expected": "a facing pair in kern-classes.json for qsLow.sole | qsTea.full",
-          "got": "no facing pair of their sides",
-          "kind": "kern-side",
-          "length": 2,
-          "rank": 100
-        },
-        {
-          "text": "\ue667\ue65a",
-          "position": 0,
-          "expected": "a facing pair in kern-classes.json for qsLow.sole | qsSee.normal",
-          "got": "no facing pair of their sides",
-          "kind": "kern-side",
-          "length": 2,
-          "rank": 102
-        },
-        {
-          "text": "\ue667\ue665",
-          "position": 0,
-          "expected": "a facing pair in kern-classes.json for qsLow.sole | qsMay.loop",
-          "got": "no facing pair of their sides",
-          "kind": "kern-side",
-          "length": 2,
-          "rank": 103
-        },
-        {
-          "text": "\ue667\ue667",
-          "position": 0,
-          "expected": "a facing pair in kern-classes.json for qsLow.sole | qsLow.sole",
-          "got": "no facing pair of their sides",
-          "kind": "kern-side",
-          "length": 2,
-          "rank": 104
-        },
-        {
-          "text": "\ue667\ue679",
-          "position": 0,
-          "expected": "a facing pair in kern-classes.json for qsLow.sole | qsOy.sole",
-          "got": "no facing pair of their sides",
-          "kind": "kern-side",
-          "length": 2,
-          "rank": 106
         }
       ],
       "notes": [],
@@ -660,22 +678,55 @@
       "sequences": 1884,
       "shaping_runs": 1884,
       "divergences_by_kind": {
-        "kern-side": 788,
-        "split": 4
+        "kern": 16,
+        "split": 238,
+        "kern-side": 993
       },
       "first_seen": {
-        "kern-side": [
+        "kern": [
           2,
-          40,
+          0,
           0
         ],
         "split": [
-          3,
-          461,
+          2,
+          36,
           0
+        ],
+        "kern-side": [
+          2,
+          36,
+          1
         ]
       },
       "exemplars": [
+        {
+          "text": "  ",
+          "position": 0,
+          "expected": "advance 350 (space: hmtx plus kern 0)",
+          "got": "advance 300",
+          "kind": "kern",
+          "length": 2,
+          "rank": 0
+        },
+        {
+          "text": "\ue650 ",
+          "position": 0,
+          "expected": "qsPea.full (split halves)",
+          "got": "qsPea.full (full)",
+          "kind": "split",
+          "length": 2,
+          "rank": 36
+        },
+        {
+          "text": "\ue650 ",
+          "position": 0,
+          "expected": "a facing pair in kern-classes.json for qsPea.full | space",
+          "got": "no facing pair of their sides",
+          "kind": "kern-side",
+          "length": 2,
+          "rank": 36
+        },
         {
           "text": "\ue650\ue652",
           "position": 0,
@@ -693,6 +744,24 @@
           "kind": "kern-side",
           "length": 2,
           "rank": 46
+        },
+        {
+          "text": "\ue652 ",
+          "position": 0,
+          "expected": "qsTea.full (split halves)",
+          "got": "qsTea.full (full)",
+          "kind": "split",
+          "length": 2,
+          "rank": 48
+        },
+        {
+          "text": "\ue652 ",
+          "position": 0,
+          "expected": "a facing pair in kern-classes.json for qsTea.full | space",
+          "got": "no facing pair of their sides",
+          "kind": "kern-side",
+          "length": 2,
+          "rank": 48
         },
         {
           "text": "\ue652\ue650",
@@ -713,6 +782,24 @@
           "rank": 52
         },
         {
+          "text": "\ue653 ",
+          "position": 0,
+          "expected": "qsDay.full (split halves)",
+          "got": "qsDay.full (full)",
+          "kind": "split",
+          "length": 2,
+          "rank": 60
+        },
+        {
+          "text": "\ue653 ",
+          "position": 0,
+          "expected": "a facing pair in kern-classes.json for qsDay.full | space",
+          "got": "no facing pair of their sides",
+          "kind": "kern-side",
+          "length": 2,
+          "rank": 60
+        },
+        {
           "text": "\ue653\ue650",
           "position": 0,
           "expected": "a facing pair in kern-classes.json for qsDay.full | qsPea.full",
@@ -729,6 +816,24 @@
           "kind": "kern-side",
           "length": 2,
           "rank": 70
+        },
+        {
+          "text": "\ue65a ",
+          "position": 0,
+          "expected": "qsSee.normal (split halves)",
+          "got": "qsSee.normal (full)",
+          "kind": "split",
+          "length": 2,
+          "rank": 72
+        },
+        {
+          "text": "\ue65a ",
+          "position": 0,
+          "expected": "a facing pair in kern-classes.json for qsSee.normal | space",
+          "got": "no facing pair of their sides",
+          "kind": "kern-side",
+          "length": 2,
+          "rank": 72
         },
         {
           "text": "\ue65a\ue653",
@@ -774,87 +879,6 @@
           "kind": "kern-side",
           "length": 2,
           "rank": 82
-        },
-        {
-          "text": "\ue65a\ue67a",
-          "position": 0,
-          "expected": "a facing pair in kern-classes.json for qsSee.normal | qsUtter.mono",
-          "got": "no facing pair of their sides",
-          "kind": "kern-side",
-          "length": 2,
-          "rank": 83
-        },
-        {
-          "text": "\ue665\ue652",
-          "position": 0,
-          "expected": "a facing pair in kern-classes.json for qsMay.loop | qsTea.full",
-          "got": "no facing pair of their sides",
-          "kind": "kern-side",
-          "length": 2,
-          "rank": 88
-        },
-        {
-          "text": "\ue665\ue67a",
-          "position": 0,
-          "expected": "a facing pair in kern-classes.json for qsMay.loop | qsUtter.mono",
-          "got": "no facing pair of their sides",
-          "kind": "kern-side",
-          "length": 2,
-          "rank": 95
-        },
-        {
-          "text": "\ue667\ue650",
-          "position": 0,
-          "expected": "a facing pair in kern-classes.json for qsLow.sole | qsPea.full",
-          "got": "no facing pair of their sides",
-          "kind": "kern-side",
-          "length": 2,
-          "rank": 99
-        },
-        {
-          "text": "\ue667\ue652",
-          "position": 0,
-          "expected": "a facing pair in kern-classes.json for qsLow.sole | qsTea.full",
-          "got": "no facing pair of their sides",
-          "kind": "kern-side",
-          "length": 2,
-          "rank": 100
-        },
-        {
-          "text": "\ue667\ue65a",
-          "position": 0,
-          "expected": "a facing pair in kern-classes.json for qsLow.sole | qsSee.normal",
-          "got": "no facing pair of their sides",
-          "kind": "kern-side",
-          "length": 2,
-          "rank": 102
-        },
-        {
-          "text": "\ue667\ue665",
-          "position": 0,
-          "expected": "a facing pair in kern-classes.json for qsLow.sole | qsMay.loop",
-          "got": "no facing pair of their sides",
-          "kind": "kern-side",
-          "length": 2,
-          "rank": 103
-        },
-        {
-          "text": "\ue667\ue667",
-          "position": 0,
-          "expected": "a facing pair in kern-classes.json for qsLow.sole | qsLow.sole",
-          "got": "no facing pair of their sides",
-          "kind": "kern-side",
-          "length": 2,
-          "rank": 104
-        },
-        {
-          "text": "\ue667\ue679",
-          "position": 0,
-          "expected": "a facing pair in kern-classes.json for qsLow.sole | qsOy.sole",
-          "got": "no facing pair of their sides",
-          "kind": "kern-side",
-          "length": 2,
-          "rank": 106
         }
       ],
       "notes": [],
@@ -865,22 +889,55 @@
       "sequences": 1884,
       "shaping_runs": 1884,
       "divergences_by_kind": {
-        "kern-side": 755,
-        "split": 4
+        "kern": 16,
+        "split": 238,
+        "kern-side": 962
       },
       "first_seen": {
-        "kern-side": [
+        "kern": [
           2,
-          40,
+          0,
           0
         ],
         "split": [
-          3,
-          461,
+          2,
+          36,
           0
+        ],
+        "kern-side": [
+          2,
+          36,
+          1
         ]
       },
       "exemplars": [
+        {
+          "text": "  ",
+          "position": 0,
+          "expected": "advance 350 (space: hmtx plus kern 0)",
+          "got": "advance 300",
+          "kind": "kern",
+          "length": 2,
+          "rank": 0
+        },
+        {
+          "text": "\ue650 ",
+          "position": 0,
+          "expected": "qsPea.full (split halves)",
+          "got": "qsPea.full (full)",
+          "kind": "split",
+          "length": 2,
+          "rank": 36
+        },
+        {
+          "text": "\ue650 ",
+          "position": 0,
+          "expected": "a facing pair in kern-classes.json for qsPea.full | space",
+          "got": "no facing pair of their sides",
+          "kind": "kern-side",
+          "length": 2,
+          "rank": 36
+        },
         {
           "text": "\ue650\ue652",
           "position": 0,
@@ -898,6 +955,24 @@
           "kind": "kern-side",
           "length": 2,
           "rank": 46
+        },
+        {
+          "text": "\ue652 ",
+          "position": 0,
+          "expected": "qsTea.full (split halves)",
+          "got": "qsTea.full (full)",
+          "kind": "split",
+          "length": 2,
+          "rank": 48
+        },
+        {
+          "text": "\ue652 ",
+          "position": 0,
+          "expected": "a facing pair in kern-classes.json for qsTea.full | space",
+          "got": "no facing pair of their sides",
+          "kind": "kern-side",
+          "length": 2,
+          "rank": 48
         },
         {
           "text": "\ue652\ue650",
@@ -918,6 +993,24 @@
           "rank": 52
         },
         {
+          "text": "\ue653 ",
+          "position": 0,
+          "expected": "qsDay.full (split halves)",
+          "got": "qsDay.full (full)",
+          "kind": "split",
+          "length": 2,
+          "rank": 60
+        },
+        {
+          "text": "\ue653 ",
+          "position": 0,
+          "expected": "a facing pair in kern-classes.json for qsDay.full | space",
+          "got": "no facing pair of their sides",
+          "kind": "kern-side",
+          "length": 2,
+          "rank": 60
+        },
+        {
           "text": "\ue653\ue650",
           "position": 0,
           "expected": "a facing pair in kern-classes.json for qsDay.full | qsPea.full",
@@ -934,6 +1027,24 @@
           "kind": "kern-side",
           "length": 2,
           "rank": 70
+        },
+        {
+          "text": "\ue65a ",
+          "position": 0,
+          "expected": "qsSee.normal (split halves)",
+          "got": "qsSee.normal (full)",
+          "kind": "split",
+          "length": 2,
+          "rank": 72
+        },
+        {
+          "text": "\ue65a ",
+          "position": 0,
+          "expected": "a facing pair in kern-classes.json for qsSee.normal | space",
+          "got": "no facing pair of their sides",
+          "kind": "kern-side",
+          "length": 2,
+          "rank": 72
         },
         {
           "text": "\ue65a\ue653",
@@ -979,87 +1090,6 @@
           "kind": "kern-side",
           "length": 2,
           "rank": 82
-        },
-        {
-          "text": "\ue65a\ue67a",
-          "position": 0,
-          "expected": "a facing pair in kern-classes.json for qsSee.normal | qsUtter.mono",
-          "got": "no facing pair of their sides",
-          "kind": "kern-side",
-          "length": 2,
-          "rank": 83
-        },
-        {
-          "text": "\ue665\ue67a",
-          "position": 0,
-          "expected": "a facing pair in kern-classes.json for qsMay.loop | qsUtter.mono",
-          "got": "no facing pair of their sides",
-          "kind": "kern-side",
-          "length": 2,
-          "rank": 95
-        },
-        {
-          "text": "\ue667\ue650",
-          "position": 0,
-          "expected": "a facing pair in kern-classes.json for qsLow.sole | qsPea.full",
-          "got": "no facing pair of their sides",
-          "kind": "kern-side",
-          "length": 2,
-          "rank": 99
-        },
-        {
-          "text": "\ue667\ue65a",
-          "position": 0,
-          "expected": "a facing pair in kern-classes.json for qsLow.sole | qsSee.normal",
-          "got": "no facing pair of their sides",
-          "kind": "kern-side",
-          "length": 2,
-          "rank": 102
-        },
-        {
-          "text": "\ue667\ue665",
-          "position": 0,
-          "expected": "a facing pair in kern-classes.json for qsLow.sole | qsMay.loop",
-          "got": "no facing pair of their sides",
-          "kind": "kern-side",
-          "length": 2,
-          "rank": 103
-        },
-        {
-          "text": "\ue667\ue667",
-          "position": 0,
-          "expected": "a facing pair in kern-classes.json for qsLow.sole | qsLow.sole",
-          "got": "no facing pair of their sides",
-          "kind": "kern-side",
-          "length": 2,
-          "rank": 104
-        },
-        {
-          "text": "\ue667\ue679",
-          "position": 0,
-          "expected": "a facing pair in kern-classes.json for qsLow.sole | qsOy.sole",
-          "got": "no facing pair of their sides",
-          "kind": "kern-side",
-          "length": 2,
-          "rank": 106
-        },
-        {
-          "text": "\ue667\ue67a",
-          "position": 0,
-          "expected": "a facing pair in kern-classes.json for qsLow.sole | qsUtter.mono",
-          "got": "no facing pair of their sides",
-          "kind": "kern-side",
-          "length": 2,
-          "rank": 107
-        },
-        {
-          "text": "\ue670\ue650",
-          "position": 0,
-          "expected": "a facing pair in kern-classes.json for qsIt.sole | qsPea.full",
-          "got": "no facing pair of their sides",
-          "kind": "kern-side",
-          "length": 2,
-          "rank": 111
         }
       ],
       "notes": [],
@@ -1070,22 +1100,55 @@
       "sequences": 1884,
       "shaping_runs": 1884,
       "divergences_by_kind": {
-        "kern-side": 788,
-        "split": 4
+        "kern": 16,
+        "split": 238,
+        "kern-side": 993
       },
       "first_seen": {
-        "kern-side": [
+        "kern": [
           2,
-          40,
+          0,
           0
         ],
         "split": [
-          3,
-          461,
+          2,
+          36,
           0
+        ],
+        "kern-side": [
+          2,
+          36,
+          1
         ]
       },
       "exemplars": [
+        {
+          "text": "  ",
+          "position": 0,
+          "expected": "advance 350 (space: hmtx plus kern 0)",
+          "got": "advance 300",
+          "kind": "kern",
+          "length": 2,
+          "rank": 0
+        },
+        {
+          "text": "\ue650 ",
+          "position": 0,
+          "expected": "qsPea.full (split halves)",
+          "got": "qsPea.full (full)",
+          "kind": "split",
+          "length": 2,
+          "rank": 36
+        },
+        {
+          "text": "\ue650 ",
+          "position": 0,
+          "expected": "a facing pair in kern-classes.json for qsPea.full | space",
+          "got": "no facing pair of their sides",
+          "kind": "kern-side",
+          "length": 2,
+          "rank": 36
+        },
         {
           "text": "\ue650\ue652",
           "position": 0,
@@ -1103,6 +1166,24 @@
           "kind": "kern-side",
           "length": 2,
           "rank": 46
+        },
+        {
+          "text": "\ue652 ",
+          "position": 0,
+          "expected": "qsTea.full (split halves)",
+          "got": "qsTea.full (full)",
+          "kind": "split",
+          "length": 2,
+          "rank": 48
+        },
+        {
+          "text": "\ue652 ",
+          "position": 0,
+          "expected": "a facing pair in kern-classes.json for qsTea.full | space",
+          "got": "no facing pair of their sides",
+          "kind": "kern-side",
+          "length": 2,
+          "rank": 48
         },
         {
           "text": "\ue652\ue650",
@@ -1123,6 +1204,24 @@
           "rank": 52
         },
         {
+          "text": "\ue653 ",
+          "position": 0,
+          "expected": "qsDay.full (split halves)",
+          "got": "qsDay.full (full)",
+          "kind": "split",
+          "length": 2,
+          "rank": 60
+        },
+        {
+          "text": "\ue653 ",
+          "position": 0,
+          "expected": "a facing pair in kern-classes.json for qsDay.full | space",
+          "got": "no facing pair of their sides",
+          "kind": "kern-side",
+          "length": 2,
+          "rank": 60
+        },
+        {
           "text": "\ue653\ue650",
           "position": 0,
           "expected": "a facing pair in kern-classes.json for qsDay.full | qsPea.full",
@@ -1139,6 +1238,24 @@
           "kind": "kern-side",
           "length": 2,
           "rank": 70
+        },
+        {
+          "text": "\ue65a ",
+          "position": 0,
+          "expected": "qsSee.normal (split halves)",
+          "got": "qsSee.normal (full)",
+          "kind": "split",
+          "length": 2,
+          "rank": 72
+        },
+        {
+          "text": "\ue65a ",
+          "position": 0,
+          "expected": "a facing pair in kern-classes.json for qsSee.normal | space",
+          "got": "no facing pair of their sides",
+          "kind": "kern-side",
+          "length": 2,
+          "rank": 72
         },
         {
           "text": "\ue65a\ue653",
@@ -1184,87 +1301,6 @@
           "kind": "kern-side",
           "length": 2,
           "rank": 82
-        },
-        {
-          "text": "\ue65a\ue67a",
-          "position": 0,
-          "expected": "a facing pair in kern-classes.json for qsSee.normal | qsUtter.mono",
-          "got": "no facing pair of their sides",
-          "kind": "kern-side",
-          "length": 2,
-          "rank": 83
-        },
-        {
-          "text": "\ue665\ue652",
-          "position": 0,
-          "expected": "a facing pair in kern-classes.json for qsMay.loop | qsTea.full",
-          "got": "no facing pair of their sides",
-          "kind": "kern-side",
-          "length": 2,
-          "rank": 88
-        },
-        {
-          "text": "\ue665\ue67a",
-          "position": 0,
-          "expected": "a facing pair in kern-classes.json for qsMay.loop | qsUtter.mono",
-          "got": "no facing pair of their sides",
-          "kind": "kern-side",
-          "length": 2,
-          "rank": 95
-        },
-        {
-          "text": "\ue667\ue650",
-          "position": 0,
-          "expected": "a facing pair in kern-classes.json for qsLow.sole | qsPea.full",
-          "got": "no facing pair of their sides",
-          "kind": "kern-side",
-          "length": 2,
-          "rank": 99
-        },
-        {
-          "text": "\ue667\ue652",
-          "position": 0,
-          "expected": "a facing pair in kern-classes.json for qsLow.sole | qsTea.full",
-          "got": "no facing pair of their sides",
-          "kind": "kern-side",
-          "length": 2,
-          "rank": 100
-        },
-        {
-          "text": "\ue667\ue65a",
-          "position": 0,
-          "expected": "a facing pair in kern-classes.json for qsLow.sole | qsSee.normal",
-          "got": "no facing pair of their sides",
-          "kind": "kern-side",
-          "length": 2,
-          "rank": 102
-        },
-        {
-          "text": "\ue667\ue665",
-          "position": 0,
-          "expected": "a facing pair in kern-classes.json for qsLow.sole | qsMay.loop",
-          "got": "no facing pair of their sides",
-          "kind": "kern-side",
-          "length": 2,
-          "rank": 103
-        },
-        {
-          "text": "\ue667\ue667",
-          "position": 0,
-          "expected": "a facing pair in kern-classes.json for qsLow.sole | qsLow.sole",
-          "got": "no facing pair of their sides",
-          "kind": "kern-side",
-          "length": 2,
-          "rank": 104
-        },
-        {
-          "text": "\ue667\ue679",
-          "position": 0,
-          "expected": "a facing pair in kern-classes.json for qsLow.sole | qsOy.sole",
-          "got": "no facing pair of their sides",
-          "kind": "kern-side",
-          "length": 2,
-          "rank": 106
         }
       ],
       "notes": [],
@@ -1275,16 +1311,55 @@
       "sequences": 156,
       "shaping_runs": 156,
       "divergences_by_kind": {
-        "kern-side": 81
+        "overlay-position": 1,
+        "split": 9,
+        "kern-side": 90
       },
       "first_seen": {
+        "overlay-position": [
+          2,
+          0,
+          0
+        ],
+        "split": [
+          2,
+          36,
+          0
+        ],
         "kern-side": [
           2,
-          39,
-          0
+          36,
+          1
         ]
       },
       "exemplars": [
+        {
+          "text": "  ",
+          "position": 0,
+          "expected": "offset (0, 0) advance 350 (space)",
+          "got": "offset (0, 0) advance 300",
+          "kind": "overlay-position",
+          "length": 2,
+          "rank": 0
+        },
+        {
+          "text": "\ue650 ",
+          "position": 0,
+          "expected": "qsPea.ss10 (split halves)",
+          "got": "qsPea.ss10 (full)",
+          "kind": "split",
+          "length": 2,
+          "rank": 36
+        },
+        {
+          "text": "\ue650 ",
+          "position": 0,
+          "expected": "a facing pair in kern-classes.json for qsPea.ss10 | space",
+          "got": "no facing pair of their sides",
+          "kind": "kern-side",
+          "length": 2,
+          "rank": 36
+        },
         {
           "text": "\ue650\ue650",
           "position": 0,
@@ -1367,6 +1442,24 @@
           "rank": 47
         },
         {
+          "text": "\ue652 ",
+          "position": 0,
+          "expected": "qsTea.ss10 (split halves)",
+          "got": "qsTea.ss10 (full)",
+          "kind": "split",
+          "length": 2,
+          "rank": 48
+        },
+        {
+          "text": "\ue652 ",
+          "position": 0,
+          "expected": "a facing pair in kern-classes.json for qsTea.ss10 | space",
+          "got": "no facing pair of their sides",
+          "kind": "kern-side",
+          "length": 2,
+          "rank": 48
+        },
+        {
           "text": "\ue652\ue650",
           "position": 0,
           "expected": "a facing pair in kern-classes.json for qsTea.ss10 | qsPea.ss10",
@@ -1419,51 +1512,6 @@
           "kind": "kern-side",
           "length": 2,
           "rank": 56
-        },
-        {
-          "text": "\ue652\ue670",
-          "position": 0,
-          "expected": "a facing pair in kern-classes.json for qsTea.ss10 | qsIt.ss10",
-          "got": "no facing pair of their sides",
-          "kind": "kern-side",
-          "length": 2,
-          "rank": 57
-        },
-        {
-          "text": "\ue652\ue679",
-          "position": 0,
-          "expected": "a facing pair in kern-classes.json for qsTea.ss10 | qsOy.ss10",
-          "got": "no facing pair of their sides",
-          "kind": "kern-side",
-          "length": 2,
-          "rank": 58
-        },
-        {
-          "text": "\ue652\ue67a",
-          "position": 0,
-          "expected": "a facing pair in kern-classes.json for qsTea.ss10 | qsUtter.ss10",
-          "got": "no facing pair of their sides",
-          "kind": "kern-side",
-          "length": 2,
-          "rank": 59
-        },
-        {
-          "text": "\ue653\ue650",
-          "position": 0,
-          "expected": "a facing pair in kern-classes.json for qsDay.ss10 | qsPea.ss10",
-          "got": "no facing pair of their sides",
-          "kind": "kern-side",
-          "length": 2,
-          "rank": 63
-        },
-        {
-          "text": "\ue653\ue652",
-          "position": 0,
-          "expected": "a facing pair in kern-classes.json for qsDay.ss10 | qsTea.ss10",
-          "got": "no facing pair of their sides",
-          "kind": "kern-side",
-          "length": 2,
-          "rank": 64
         }
       ],
       "notes": [],
@@ -1474,22 +1522,55 @@
       "sequences": 1884,
       "shaping_runs": 1884,
       "divergences_by_kind": {
-        "kern-side": 788,
-        "split": 4
+        "kern": 16,
+        "split": 238,
+        "kern-side": 993
       },
       "first_seen": {
-        "kern-side": [
+        "kern": [
           2,
-          40,
+          0,
           0
         ],
         "split": [
-          3,
-          461,
+          2,
+          36,
           0
+        ],
+        "kern-side": [
+          2,
+          36,
+          1
         ]
       },
       "exemplars": [
+        {
+          "text": "  ",
+          "position": 0,
+          "expected": "advance 350 (space: hmtx plus kern 0)",
+          "got": "advance 300",
+          "kind": "kern",
+          "length": 2,
+          "rank": 0
+        },
+        {
+          "text": "\ue650 ",
+          "position": 0,
+          "expected": "qsPea.full (split halves)",
+          "got": "qsPea.full (full)",
+          "kind": "split",
+          "length": 2,
+          "rank": 36
+        },
+        {
+          "text": "\ue650 ",
+          "position": 0,
+          "expected": "a facing pair in kern-classes.json for qsPea.full | space",
+          "got": "no facing pair of their sides",
+          "kind": "kern-side",
+          "length": 2,
+          "rank": 36
+        },
         {
           "text": "\ue650\ue652",
           "position": 0,
@@ -1507,6 +1588,24 @@
           "kind": "kern-side",
           "length": 2,
           "rank": 46
+        },
+        {
+          "text": "\ue652 ",
+          "position": 0,
+          "expected": "qsTea.full (split halves)",
+          "got": "qsTea.full (full)",
+          "kind": "split",
+          "length": 2,
+          "rank": 48
+        },
+        {
+          "text": "\ue652 ",
+          "position": 0,
+          "expected": "a facing pair in kern-classes.json for qsTea.full | space",
+          "got": "no facing pair of their sides",
+          "kind": "kern-side",
+          "length": 2,
+          "rank": 48
         },
         {
           "text": "\ue652\ue650",
@@ -1527,6 +1626,24 @@
           "rank": 52
         },
         {
+          "text": "\ue653 ",
+          "position": 0,
+          "expected": "qsDay.full.ss06 (split halves)",
+          "got": "qsDay.full.ss06 (full)",
+          "kind": "split",
+          "length": 2,
+          "rank": 60
+        },
+        {
+          "text": "\ue653 ",
+          "position": 0,
+          "expected": "a facing pair in kern-classes.json for qsDay.full.ss06 | space",
+          "got": "no facing pair of their sides",
+          "kind": "kern-side",
+          "length": 2,
+          "rank": 60
+        },
+        {
           "text": "\ue653\ue650",
           "position": 0,
           "expected": "a facing pair in kern-classes.json for qsDay.full.ss06 | qsPea.full",
@@ -1543,6 +1660,24 @@
           "kind": "kern-side",
           "length": 2,
           "rank": 70
+        },
+        {
+          "text": "\ue65a ",
+          "position": 0,
+          "expected": "qsSee.normal (split halves)",
+          "got": "qsSee.normal (full)",
+          "kind": "split",
+          "length": 2,
+          "rank": 72
+        },
+        {
+          "text": "\ue65a ",
+          "position": 0,
+          "expected": "a facing pair in kern-classes.json for qsSee.normal | space",
+          "got": "no facing pair of their sides",
+          "kind": "kern-side",
+          "length": 2,
+          "rank": 72
         },
         {
           "text": "\ue65a\ue653",
@@ -1588,87 +1723,6 @@
           "kind": "kern-side",
           "length": 2,
           "rank": 82
-        },
-        {
-          "text": "\ue65a\ue67a",
-          "position": 0,
-          "expected": "a facing pair in kern-classes.json for qsSee.normal | qsUtter.mono",
-          "got": "no facing pair of their sides",
-          "kind": "kern-side",
-          "length": 2,
-          "rank": 83
-        },
-        {
-          "text": "\ue665\ue652",
-          "position": 0,
-          "expected": "a facing pair in kern-classes.json for qsMay.loop | qsTea.full",
-          "got": "no facing pair of their sides",
-          "kind": "kern-side",
-          "length": 2,
-          "rank": 88
-        },
-        {
-          "text": "\ue665\ue67a",
-          "position": 0,
-          "expected": "a facing pair in kern-classes.json for qsMay.loop | qsUtter.mono",
-          "got": "no facing pair of their sides",
-          "kind": "kern-side",
-          "length": 2,
-          "rank": 95
-        },
-        {
-          "text": "\ue667\ue650",
-          "position": 0,
-          "expected": "a facing pair in kern-classes.json for qsLow.sole | qsPea.full",
-          "got": "no facing pair of their sides",
-          "kind": "kern-side",
-          "length": 2,
-          "rank": 99
-        },
-        {
-          "text": "\ue667\ue652",
-          "position": 0,
-          "expected": "a facing pair in kern-classes.json for qsLow.sole | qsTea.full",
-          "got": "no facing pair of their sides",
-          "kind": "kern-side",
-          "length": 2,
-          "rank": 100
-        },
-        {
-          "text": "\ue667\ue65a",
-          "position": 0,
-          "expected": "a facing pair in kern-classes.json for qsLow.sole | qsSee.normal",
-          "got": "no facing pair of their sides",
-          "kind": "kern-side",
-          "length": 2,
-          "rank": 102
-        },
-        {
-          "text": "\ue667\ue665",
-          "position": 0,
-          "expected": "a facing pair in kern-classes.json for qsLow.sole | qsMay.loop",
-          "got": "no facing pair of their sides",
-          "kind": "kern-side",
-          "length": 2,
-          "rank": 103
-        },
-        {
-          "text": "\ue667\ue667",
-          "position": 0,
-          "expected": "a facing pair in kern-classes.json for qsLow.sole | qsLow.sole",
-          "got": "no facing pair of their sides",
-          "kind": "kern-side",
-          "length": 2,
-          "rank": 104
-        },
-        {
-          "text": "\ue667\ue679",
-          "position": 0,
-          "expected": "a facing pair in kern-classes.json for qsLow.sole | qsOy.sole",
-          "got": "no facing pair of their sides",
-          "kind": "kern-side",
-          "length": 2,
-          "rank": 106
         }
       ],
       "notes": [],
@@ -1679,22 +1733,55 @@
       "sequences": 1884,
       "shaping_runs": 1884,
       "divergences_by_kind": {
-        "kern-side": 788,
-        "split": 4
+        "kern": 16,
+        "split": 238,
+        "kern-side": 993
       },
       "first_seen": {
-        "kern-side": [
+        "kern": [
           2,
-          40,
+          0,
           0
         ],
         "split": [
-          3,
-          461,
+          2,
+          36,
           0
+        ],
+        "kern-side": [
+          2,
+          36,
+          1
         ]
       },
       "exemplars": [
+        {
+          "text": "  ",
+          "position": 0,
+          "expected": "advance 350 (space: hmtx plus kern 0)",
+          "got": "advance 300",
+          "kind": "kern",
+          "length": 2,
+          "rank": 0
+        },
+        {
+          "text": "\ue650 ",
+          "position": 0,
+          "expected": "qsPea.full (split halves)",
+          "got": "qsPea.full (full)",
+          "kind": "split",
+          "length": 2,
+          "rank": 36
+        },
+        {
+          "text": "\ue650 ",
+          "position": 0,
+          "expected": "a facing pair in kern-classes.json for qsPea.full | space",
+          "got": "no facing pair of their sides",
+          "kind": "kern-side",
+          "length": 2,
+          "rank": 36
+        },
         {
           "text": "\ue650\ue652",
           "position": 0,
@@ -1712,6 +1799,24 @@
           "kind": "kern-side",
           "length": 2,
           "rank": 46
+        },
+        {
+          "text": "\ue652 ",
+          "position": 0,
+          "expected": "qsTea.full (split halves)",
+          "got": "qsTea.full (full)",
+          "kind": "split",
+          "length": 2,
+          "rank": 48
+        },
+        {
+          "text": "\ue652 ",
+          "position": 0,
+          "expected": "a facing pair in kern-classes.json for qsTea.full | space",
+          "got": "no facing pair of their sides",
+          "kind": "kern-side",
+          "length": 2,
+          "rank": 48
         },
         {
           "text": "\ue652\ue650",
@@ -1732,6 +1837,24 @@
           "rank": 52
         },
         {
+          "text": "\ue653 ",
+          "position": 0,
+          "expected": "qsDay.full.ss06 (split halves)",
+          "got": "qsDay.full.ss06 (full)",
+          "kind": "split",
+          "length": 2,
+          "rank": 60
+        },
+        {
+          "text": "\ue653 ",
+          "position": 0,
+          "expected": "a facing pair in kern-classes.json for qsDay.full.ss06 | space",
+          "got": "no facing pair of their sides",
+          "kind": "kern-side",
+          "length": 2,
+          "rank": 60
+        },
+        {
           "text": "\ue653\ue650",
           "position": 0,
           "expected": "a facing pair in kern-classes.json for qsDay.full.ss06 | qsPea.full",
@@ -1748,6 +1871,24 @@
           "kind": "kern-side",
           "length": 2,
           "rank": 70
+        },
+        {
+          "text": "\ue65a ",
+          "position": 0,
+          "expected": "qsSee.normal (split halves)",
+          "got": "qsSee.normal (full)",
+          "kind": "split",
+          "length": 2,
+          "rank": 72
+        },
+        {
+          "text": "\ue65a ",
+          "position": 0,
+          "expected": "a facing pair in kern-classes.json for qsSee.normal | space",
+          "got": "no facing pair of their sides",
+          "kind": "kern-side",
+          "length": 2,
+          "rank": 72
         },
         {
           "text": "\ue65a\ue653",
@@ -1793,87 +1934,6 @@
           "kind": "kern-side",
           "length": 2,
           "rank": 82
-        },
-        {
-          "text": "\ue65a\ue67a",
-          "position": 0,
-          "expected": "a facing pair in kern-classes.json for qsSee.normal | qsUtter.mono",
-          "got": "no facing pair of their sides",
-          "kind": "kern-side",
-          "length": 2,
-          "rank": 83
-        },
-        {
-          "text": "\ue665\ue652",
-          "position": 0,
-          "expected": "a facing pair in kern-classes.json for qsMay.loop | qsTea.full",
-          "got": "no facing pair of their sides",
-          "kind": "kern-side",
-          "length": 2,
-          "rank": 88
-        },
-        {
-          "text": "\ue665\ue67a",
-          "position": 0,
-          "expected": "a facing pair in kern-classes.json for qsMay.loop | qsUtter.mono",
-          "got": "no facing pair of their sides",
-          "kind": "kern-side",
-          "length": 2,
-          "rank": 95
-        },
-        {
-          "text": "\ue667\ue650",
-          "position": 0,
-          "expected": "a facing pair in kern-classes.json for qsLow.sole | qsPea.full",
-          "got": "no facing pair of their sides",
-          "kind": "kern-side",
-          "length": 2,
-          "rank": 99
-        },
-        {
-          "text": "\ue667\ue652",
-          "position": 0,
-          "expected": "a facing pair in kern-classes.json for qsLow.sole | qsTea.full",
-          "got": "no facing pair of their sides",
-          "kind": "kern-side",
-          "length": 2,
-          "rank": 100
-        },
-        {
-          "text": "\ue667\ue65a",
-          "position": 0,
-          "expected": "a facing pair in kern-classes.json for qsLow.sole | qsSee.normal",
-          "got": "no facing pair of their sides",
-          "kind": "kern-side",
-          "length": 2,
-          "rank": 102
-        },
-        {
-          "text": "\ue667\ue665",
-          "position": 0,
-          "expected": "a facing pair in kern-classes.json for qsLow.sole | qsMay.loop",
-          "got": "no facing pair of their sides",
-          "kind": "kern-side",
-          "length": 2,
-          "rank": 103
-        },
-        {
-          "text": "\ue667\ue667",
-          "position": 0,
-          "expected": "a facing pair in kern-classes.json for qsLow.sole | qsLow.sole",
-          "got": "no facing pair of their sides",
-          "kind": "kern-side",
-          "length": 2,
-          "rank": 104
-        },
-        {
-          "text": "\ue667\ue679",
-          "position": 0,
-          "expected": "a facing pair in kern-classes.json for qsLow.sole | qsOy.sole",
-          "got": "no facing pair of their sides",
-          "kind": "kern-side",
-          "length": 2,
-          "rank": 106
         }
       ],
       "notes": [],
@@ -1881,5 +1941,5 @@
     }
   ],
   "targeted": null,
-  "summary_file": "{\n  \"font\": \"<font>\",\n  \"sequences\": 1884,\n  \"shaping_runs\": 15228,\n  \"divergences\": 6346,\n  \"divergences_by_kind\": {\n    \"kern-side\": 6314,\n    \"split\": 32\n  },\n  \"pass\": false,\n  \"notes\": []\n}\n"
+  "summary_file": "{\n  \"font\": \"<font>\",\n  \"sequences\": 1884,\n  \"shaping_runs\": 15228,\n  \"divergences\": 10009,\n  \"divergences_by_kind\": {\n    \"kern\": 128,\n    \"split\": 1913,\n    \"kern-side\": 7967,\n    \"overlay-position\": 1\n  },\n  \"pass\": false,\n  \"notes\": []\n}\n"
 }

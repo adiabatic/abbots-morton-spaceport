@@ -346,11 +346,12 @@ priv fn chain_phase(index: ams_kernel.Index, asked: AfterAsked, mut request: Aft
     }
     summary.built = .Some(SummaryBuilt { gsub_rule_count: emitted.gsub_rule_count, kern_rules: emitted.kern_rules, font: request.fonts.regular.clone(), bold_font: request.fonts.bold.clone() })
     let subject = AfterSubject { font: request.fonts.regular.clone(), bold: request.fonts.bold.clone(), plan, variations, runes }
-    let KernResolved { classes, sides, .. } = resolved
+    let KernResolved { classes, sides, facing_pairs, .. } = resolved
     let minting: Option<AfterMinting> = .None
     if request.inventory.is_some() {
         let facing: Vec<(str, str)> = []
-        for pair in sides.pairs { facing.push((sides.names[pair.0].clone(), sides.names[pair.1].clone())) }
+        // The word space's pairs stand after the ones the inventory lists.
+        for pair in sides.pairs[0..facing_pairs] { facing.push((sides.names[pair.0].clone(), sides.names[pair.1].clone())) }
         let Minted { cells, raw, .. } = minted
         let .Some(kept) = table else { assert false }
         let .Some(joined) = joins else { assert false }

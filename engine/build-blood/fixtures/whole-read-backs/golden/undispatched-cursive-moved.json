@@ -48,14 +48,23 @@
       "format3": 0
     },
     "namer_rows": 2,
-    "gpos_features": 1,
-    "gpos_lookups_flag_checked": 3,
+    "gpos_features": 2,
+    "gpos_lookups_flag_checked": 5,
     "cursive_anchors": {
       "y0": 13,
       "y5": 12,
       "y8": 9
     },
-    "kern": {},
+    "kern": {
+      "rules": 2,
+      "adjacent_rules": 1,
+      "one_zwnj_rules": 1,
+      "value_lookups": 1,
+      "pairs": 9,
+      "values": [
+        "qs_kern_value_m50"
+      ]
+    },
     "anchorless_copies": 2,
     "foreign_lookups": {
       "gsub_lookups": 0,
@@ -68,7 +77,7 @@
     }
   },
   "divergences": [
-    "cursive y0: qsTea.full.en-y0 is anchored ((100, 0), None), expected ((50, 0), None)"
+    "cursive y0: qsTea.full.en-y0 is anchored ((50, 0), None), expected ((0, 0), None)"
   ],
   "divergence_count": 1
 }

@@ -134,11 +134,11 @@ priv fn read_facts_sides(doc: ams_kernel.Json, top: u32, key: str) -> Vec<(str, 
     out
 }
 
-/// An anchor in font units: `x` counts from the left of the glyph's first pixel, which the compile puts one pixel in. One past 64 bits is refused, by its cell and its field.
+/// An anchor in font units: `x` counts from the left of the glyph's first pixel, which the compile puts at the origin. One past 64 bits is refused, by its cell and its field.
 pub fn facts_anchor(anchor: Option<(i64, i64)>, label: str, field: str) -> Option<(i64, i64)> fails { BuildError } {
     let .Some((x, y)) = anchor else { return .None }
     try {
-        let across = std.i64.checked_mul(std.i64.checked_add(x, ams_kernel.INK_X_OFFSET)?, FACTS_PIXEL)?
+        let across = std.i64.checked_mul(x, FACTS_PIXEL)?
         return .Some((across, std.i64.checked_mul(y, FACTS_PIXEL)?))
     } catch { _ => fail build_failure("the settled cell $label's $field anchor ($x, $y) is past the 64-bit integers the facts hold in font units") }
 }

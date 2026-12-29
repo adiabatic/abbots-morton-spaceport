@@ -116,13 +116,13 @@ priv fn right_refusal(name: str) -> str {
 /// Holds an intent to what its case is there to show, whatever its golden says, and answers whether there is such a thing.
 priv fn intent_shown(name: str, intent: str) -> bool {
     if name == "rules-advances" {
-        assert answer_at(intent, ["advances", "aacute"]) == "250" && answer_at(intent, ["advances", "qsPea"]) == "300"
+        assert answer_at(intent, ["advances", "aacute"]) == "200" && answer_at(intent, ["advances", "qsPea"]) == "300"
     } else if name == "store-accents-moved-by-their-mark-s-adjustment" {
         assert answer_at(intent, ["glyph_classes", "uni0301"]) == "3"
     } else if name == "rules-null-metadata" {
         assert answer_at(intent, ["advances", ".notdef"]) == "350"
     } else if name == "rules-proportional-name-unmapped" {
-        assert answer_at(intent, ["advances", "w.prop"]) == "250" && answer_at(intent, ["cmap"]) == "[[32,\"space\"],[119,\"w\"],[8204,\"uni200C\"]]"
+        assert answer_at(intent, ["advances", "w.prop"]) == "200" && answer_at(intent, ["cmap"]) == "[[32,\"space\"],[119,\"w\"],[8204,\"uni200C\"]]"
     } else if name == "rules-proportional-rune-name" {
         assert answer_at(intent, ["advances", "a.prop"]) == "absent" && answer_at(intent, ["cmap"]) == "[[32,\"space\"],[97,\"a\"],[8204,\"uni200C\"]]"
     } else if name == "rules-proportional-rune-names-over-glyph-files" {
@@ -370,14 +370,14 @@ test "a read-back measures the ink that a rule sets apart, and holds a pair with
             ("$ink", "$ink", "[]"),
             ("$value$ink", "$value$ink", "[]"),
             (ink.replace("apart:", "closer_by_at_most: 0, apart:"), ink.replace("apart:", "closer_by_at_most: 0, apart:"), "[]"),
-            ("$ink", ink.replace("apart:", "closer_by_at_most: 0, apart:"), "pair(s), ['L T'], by -100, where the glyph files' rules move them by -50"),
+            ("$ink", ink.replace("apart:", "closer_by_at_most: 0, apart:"), "pair(s), ['L T'], by -50, where the glyph files' rules move them by 0"),
             // The accent is ink too, so the T is a pixel farther from the accented letter.
             ("$ink  over: {left: [aacute], right: [T], value: -1}\n", "$ink", "with a mark between the two"),
             ("$value$ink", "$ink", "with a mark after them, ['L L', 'L T', 'L aacute', 'T L', 'T T'], by -50, where the glyph files' rules move them by 0"),
             ("$ink", "$value$ink", "with a mark between the two, ['L L', 'L T', 'L aacute', 'T L', 'T T'], by 0, where the glyph files' rules move them by -50"),
-            ("$ink", ink.replace("regular: 1", "regular: 2"), "pair(s), ['L T'], by -100, where the glyph files' rules move them by -50"),
-            ("$ink", "$ink  over: {left: [L], right: [T], apart: {regular: 3, bold: 2}}\n", "['L T'], by -100, where the glyph files' rules move them by 0"),
-            ("  all: {left: [L], right: [T], value: -2}\n", "  all: {left: [L], right: [T], apart: {regular: 1, bold: 1}}\n", "with a mark after them, ['L T', 'aacute T'], by -100, where the glyph files' rules move them by 0"),
+            ("$ink", ink.replace("regular: 1", "regular: 2"), "pair(s), ['L T'], by -50, where the glyph files' rules move them by 0"),
+            ("$ink", "$ink  over: {left: [L], right: [T], apart: {regular: 3, bold: 2}}\n", "['L T'], by -50, where the glyph files' rules move them by 50"),
+            ("  all: {left: [L], right: [T], value: -1}\n", "  all: {left: [L], right: [T], apart: {regular: 1, bold: 1}}\n", "with a mark after them, ['L T'], by -50, where the glyph files' rules move them by 0"),
         ] {
             std.sys.Fs.write_atomic(store, "$letters$made")?
             assert checkout_compiled(held)? == ""
@@ -412,7 +412,7 @@ test "a read-back finds the lookup that spaces a pair before a mark where it doe
             // The lookup passes over the marks that its rules wait for.
             (code.replace(undoing, "$undoing\"skips_marks\":true,"), "and passes over marks, so none of its rules meets the mark after a pair"),
             // A rule that moves nothing stands before the one that moves the pair.
-            (code.replace("$undoing\"statements\":[", "$undoing\"statements\":[$shadow").replace("{\"lookup\":\"ink_kern_undo_p100", r#"{"lookup":"idle","statements":[{"pos":["o"],"value":[0,0,-50,0]}]},{"lookup":"ink_kern_undo_p100"#), "with a mark after them, ['L T'], by -100, where the glyph files' rules move them by 0"),
+            (code.replace("$undoing\"statements\":[", "$undoing\"statements\":[$shadow").replace("{\"lookup\":\"ink_kern_undo_p50", r#"{"lookup":"idle","statements":[{"pos":["o"],"value":[0,0,-50,0]}]},{"lookup":"ink_kern_undo_p50"#), "with a mark after them, ['L T'], by -50, where the glyph files' rules move them by 0"),
         ] {
             assert kern == "" || made != code
             std.sys.Fs.write_atomic(store, "$INK_LETTERS  none: {left: [L], right: [T], value: 0}\n")?

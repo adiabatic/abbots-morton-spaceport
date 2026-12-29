@@ -765,7 +765,7 @@ export function beyondOf(model, glyphId, leading) {
 // A glyph's blanks at a break (`edgeBlanks`), the letters beyond it included: on each row, the least blank of any of them.
 export function glyphBlanks(model, glyphId, leading) {
   const { doc } = model;
-  const inkX = doc.ink_x ?? 1;
+  const inkX = doc.ink_x ?? 0;
   const blanks = edgeBlanks(doc.glyphs[glyphId], inkX, leading);
   for (const { glyph, dx } of beyondOf(model, glyphId, leading)) {
     const other = doc.glyphs[glyph];

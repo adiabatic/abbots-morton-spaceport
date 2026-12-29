@@ -604,10 +604,10 @@ def test_a_change_beside_the_tables_and_the_letters_is_a_unit_the_owner_judges(w
     assert corpus.unshown == lines
 
 
-def _with_a_acute(accent: str = "   ##") -> Font:
+def _with_a_acute(accent: str = "  ##") -> Font:
     """The accepted font with a glyph for á, as wide as the `a` and drawn over its whole advance, with `accent` as its top row. The default is where the font without the glyph attaches the accent to the `a`."""
-    rows = (accent, *["     "] * 9, " ### ", " # # ", " ### ")
-    return _font(glyphs=(*LATIN, GlyphRecord(name="aacute", bitmap=rows, advance_width=5)))
+    rows = (accent, *["    "] * 9, "### ", "# # ", "### ")
+    return _font(glyphs=(*LATIN, GlyphRecord(name="aacute", bitmap=rows, advance_width=4)))
 
 
 def _machine_approved(corpus: Corpus, unit: dict) -> bool:
@@ -631,7 +631,7 @@ def test_an_added_character_that_draws_as_its_parts_did_is_machine_approved(worl
 
 
 def test_an_added_character_that_draws_otherwise_than_its_parts_is_judged(world, tmp_path):
-    corpus = _against(world, _built(tmp_path / "new", "fp-new", font=_with_a_acute("  ## ")))
+    corpus = _against(world, _built(tmp_path / "new", "fp-new", font=_with_a_acute(" ## ")))
     unit = corpus.one("glyph at U+00E1: none -> aacute")
     assert not _machine_approved(corpus, unit)
     assert "same picture" not in unit["summary"] + unit["explain"]

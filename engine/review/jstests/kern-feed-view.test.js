@@ -10,7 +10,7 @@ const model = (() => {
   const side = (facing, rune, name, stance = null) => ({ facing, name, rune, stance });
   const pair = (lead, follow, witness = null, at = 0) => ({ lead, follow, member: [0, 0], reach: ['word'], configs: [0], witness, at });
   return indexInventory({
-    ink_x: 1,
+    ink_x: 0,
     configs: ['default'],
     runes: [
       { name: 'qsPea', label: '·Pea', letters: [] },

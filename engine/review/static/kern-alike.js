@@ -2,9 +2,9 @@
 //
 // Both matchers read a pair as its two facing edges: on each row, the blank pixels from each side's ink to the junction at a value of 0. They differ in what they measure and in what a precedent votes for, and each keeps its own constants.
 //
-// Two letters (`LETTER_MEASURE`): go down the rows and add up how many pixels the two pairs' edges differ, with blank past `cap` px counted as `cap`, a row whose ink faces nothing counted at `loneRow`, and `gapCost` px for each pixel of difference in the closest gap. Up to `limit` px in all the pairs are alike, upside down too, and a precedent votes for its own value. Precedents where the same two letters meet at the break share one vote.
+// Two letters (`LETTER_MEASURE`): go down the rows and add up how many pixels the two pairs' edges differ, with blank past a side's `cap` counted as that `cap`, a row whose ink faces nothing counted at `loneRow`, and `gapCost` px for each pixel of difference in the closest gap. Up to `limit` px in all the pairs are alike, upside down too, and a precedent votes for its own value. Precedents where the same two letters meet at the break share one vote.
 //
-// A mark on either side (`MARK_MEASURE`): a clearance rule gives a value, and each precedent votes for that value moved by as much as its own value differs from the rule's. So a precedent compares taste and not raw values, which differ by a pixel between the two orders because a letter's right side is trimmed by a pixel and a mark's is not. All the marks of a family beside one letter share one vote.
+// A mark on either side (`MARK_MEASURE`): a clearance rule gives a value, and each precedent votes for that value moved by as much as its own value differs from the rule's. So a precedent compares taste and not raw values, which depend on how much room each pair's shapes leave. All the marks of a family beside one letter share one vote.
 //
 // The geometry never changes for an inventory, so `alikeIndex` works it out once for a model. A context (`alikeContext`) holds one state of the values and the author's answers; build a new one after every answer.
 
@@ -15,8 +15,8 @@ export const QUIKSCRIPT = { name: 'Quikscript', holds: (rune) => rune.name.start
 // The alphabets the matcher knows. A letter of none of them, and a pair of letters of two of them, takes no suggestion and is no precedent, and pairs of one alphabet are never precedents for another's.
 export const SCRIPTS = [QUIKSCRIPT];
 
-// `falloff`: a precedent weighs exp(-distance / falloff). `doubt`: added to the total weight before the winning share is taken, so that one distant precedent never looks certain.
-export const LETTER_MEASURE = { cap: 5, loneRow: 0.25, gapCost: 3, limit: 9, falloff: 2, doubt: 0.1 };
+// `cap`: the blank at which a row counts as one without ink, on the leading side, whose blank holds the pixel a glyph's advance leaves after its ink, and on the following side. `falloff`: a precedent weighs exp(-distance / falloff). `doubt`: added to the total weight before the winning share is taken, so that one distant precedent never looks certain.
+export const LETTER_MEASURE = { cap: { lead: 6, follow: 4 }, loneRow: 0.25, gapCost: 3, limit: 9, falloff: 2, doubt: 0.1 };
 // `rows`: what a pixel of difference on a row costs, by how many rows it is from the nearest row the facing side inks. `gapCost`: what a pixel of difference between the closest gaps costs, both measured with the two sides' front ink in line. `need[k]`: the blank columns the rule keeps between ink `k` rows apart, rows further apart being free, and `overlap`, how many columns one side's front ink may reach past the other's. `ruleWeight`: the weight of the rule's own vote, that of a precedent at distance 0 in the same family and order being 1. `family`, `order` and `mirror`: the weight of a precedent of the same order and family of marks, of the same order and another family, and of the other order seen in a mirror.
 export const MARK_MEASURE = { cap: 5, rows: [1, 1, 0.5, 0.25, 0.25], gapCost: 2, limit: 5, need: [1, 1, 1, 0], overlap: 0, ruleWeight: 0.5, family: 1, order: 0.5, mirror: 0.5 };
 // What a suggestion beside a mark rests on: precedents whose value the author chose, or the clearance rule alone, which is an extrapolation for every mark but the dashes and the curly quotes.
@@ -42,8 +42,6 @@ export const MARK_FAMILIES = {
 };
 // The families the author has kerned letter by letter, as `<mark before the letter>|`: an unset value there counts `UNSET_WEIGHT`, since the letter was at least passed over. Punctuation is unfinished, so an unset value beside any other mark counts nothing, and none anywhere is a decision.
 export const PASSED_OVER = new Set(['dashes|', 'curly quotes|']);
-// The record that sets every letter a pixel closer after a mark: the mark-side counterpart of the pixel trimmed off each letter's right side, so no decision about any one letter.
-export const BLANKET = 'kern_groups.untightened.';
 
 const familyByMark = new Map(Object.entries(MARK_FAMILIES).flatMap(([family, names]) => names.map((name) => [name, family])));
 const indexes = new WeakMap();
@@ -118,10 +116,15 @@ export function alikeIndex(model) {
   return index;
 }
 
-// Whether a pair has a choice of value: a closest gap of 2 px or more at a value of 0, or no ink facing any other.
+// Whether a closest gap and a clearance rule's value (0 between letters, which have none) leave a choice of value: 2 px or more at a value of 0, no ink facing any other, or a rule that sets the pair looser than 0.
+function leavesRoom(closest, rule) {
+  return closest === null || closest >= 2 || rule > 0;
+}
+
+// Whether a pair has a choice of value (`leavesRoom`).
 export function hasRoom(model, pairId) {
-  const closest = alikeIndex(model).closest[pairId];
-  return closest === null || closest >= 2;
+  const { closest, marks } = alikeIndex(model);
+  return leavesRoom(closest[pairId], marks.rule[pairId]);
 }
 
 // Two letters.
@@ -145,13 +148,14 @@ function lettersIndex(shared) {
 function letterLinks(shared, script, ids, links) {
   if (ids.length === 0) return;
   const { cap, loneRow, gapCost, limit, falloff } = LETTER_MEASURE;
+  const caps = [cap.lead, cap.follow];
   const { doc } = shared.model;
   const low = Math.min(shared.low, script.flipSum - (shared.low + shared.span - 1));
   const span = script.flipSum - low - low + 1;
   const width = 2 * span;
-  const blank = new Float64Array(ids.length * width).fill(cap);
+  const blank = Float64Array.from({ length: ids.length * width }, (_none, at) => caps[at % width < span ? 0 : 1]);
   const counts = new Float64Array(ids.length * width);
-  const turnedBlank = new Float64Array(ids.length * width).fill(cap);
+  const turnedBlank = Float64Array.from(blank);
   const turnedCounts = new Float64Array(ids.length * width);
   const inside = new Uint8Array(ids.length).fill(1);
   for (const [at, id] of ids.entries()) {
@@ -161,7 +165,7 @@ function letterLinks(shared, script, ids, links) {
         let gap = Infinity;
         for (const step of [-1, 0, 1]) if (other.has(y + step)) gap = Math.min(gap, own + other.get(y + step));
         const base = at * width + side * span - low;
-        blank[base + y] = turnedBlank[base + script.flipSum - y] = Math.min(own, cap);
+        blank[base + y] = turnedBlank[base + script.flipSum - y] = Math.min(own, caps[side]);
         counts[base + y] = turnedCounts[base + script.flipSum - y] = gap < Infinity ? 1 : loneRow;
         if (gap <= shared.closest[id] + 1 && (y < script.short[0] || y > script.short[1])) inside[at] = 0;
       }
@@ -288,7 +292,7 @@ function familyKeys(model, pairId) {
   return [...(lead.glyph ? [`${markFamily(lead.name)}|${pair.follow}`] : []), ...(follow.glyph ? [`${pair.lead}|${markFamily(follow.name)}`] : [])];
 }
 
-// A pair's edges as the mark measure compares them: each side's blank behind that side's own front ink, by row, with what a pixel costs on each row, and the closest gap with the two fronts in line. `rule` is the tightest value at or below 0 that keeps every clearance.
+// A pair's edges as the mark measure compares them: each side's blank behind that side's own front ink, by row, with what a pixel costs on each row, and the closest gap with the two fronts in line. `rule` is the tightest value that keeps every clearance, which is above 0 where the ink comes too near at 0.
 function shapeOf(shared, pairId) {
   const { cap, rows, need, overlap } = MARK_MEASURE;
   const { lead, follow } = shared.edges[pairId];
@@ -309,7 +313,7 @@ function shapeOf(shared, pairId) {
   const blanks = [dense(lead, fronts[0]), dense(follow, fronts[1])];
   const gap = shared.closest[pairId] === null ? null : shared.closest[pairId] - box;
   const inked = [lead, follow].map((edge) => [...edge.keys()].sort((one, two) => one - two).join());
-  return { blanks, costs: [costs(follow), costs(lead)], gap, rule: slack > 0 ? -slack : 0, key: `${blanks[0].join()} ${blanks[1].join()} ${inked.join(' ')} ${gap}` };
+  return { blanks, costs: [costs(follow), costs(lead)], gap, rule: 0 - slack, key: `${blanks[0].join()} ${blanks[1].join()} ${inked.join(' ')} ${gap}` };
 }
 
 // How far the edges of shape `two` are from those of `one`, which sets what each row costs, or Infinity past the measure's limit; `mirrored` exchanges the two sides of `two`.
@@ -347,7 +351,7 @@ function placeLinks(marks, at) {
     for (const [index, distance] of near) {
       for (const place of marks.shapes[index].places) {
         const other = marks.places[place];
-        if (other.script !== own.script || (other.closest !== null && other.closest < 2)) continue;
+        if (other.script !== own.script || !leavesRoom(other.closest, other.rule)) continue;
         if (mirrored ? other.section === own.section || other.section === SECTION_MARKS : other.section !== own.section) continue;
         const source = mirrored ? 'mirror' : other.families === own.families ? 'family' : 'order';
         own.links.push({ place, relation: mirrored ? 'mirror' : 'same', distance, weight: MARK_MEASURE[source] / (1 + distance) ** 2 });
@@ -357,10 +361,10 @@ function placeLinks(marks, at) {
   return own.links;
 }
 
-// The value a mark's precedent votes for: the rule's, moved by the precedent's departure from it, never above 0 and never leaving a closest gap under 1 px.
+// The value a mark's precedent votes for: the rule's, moved by the precedent's departure from it, never looser than both 0 and the rule's and never leaving a closest gap under 1 px.
 function markVote(place, departure) {
   const floor = place.closest === null ? -Infinity : 1 - place.closest;
-  return Math.min(0, Math.max(floor, place.rule + departure));
+  return Math.min(Math.max(0, place.rule), Math.max(floor, place.rule + departure));
 }
 
 // The pairs that are no evidence for a pair because they are the same letter beside another mark of its family. An answer can leave some marks of a family out on purpose, so the rest of a family never says that one mark should be moved, nor that a mark still open should stay. Those at the value the author chose for the pair do count: they show that the family splits there.
@@ -479,7 +483,7 @@ export function triedValues(model, values, pairId, value) {
   return [...new Set([...(tried?.facing?.[model.pairKeys[pairId]] ?? []), ...(tried?.letters?.[letters] ?? [])])].filter((one) => one !== value);
 }
 
-// One state of the values and the author's answers, for `suggest` and `precedentsOf`. `valueOf(pairId)` gives the values shown, the view's unconfirmed edits among them, and `values` (`indexValues`) the apart marks, the deciding records and the server's `decided` and `feed`, either of which may be missing. `decided(id)`: whether the author chose the pair's value. They did when they set the pair by hand, kept its value in the feed, or gave it one in an edit the server has not confirmed; between letters, also when it is any value but 0; beside a mark, also when a record other than the blanket one sets it. A held pair (`isHeld`) is theirs only when they kept its value or an unconfirmed edit moves it. `trust` is each pair's weight as evidence: 1 for a chosen value, none for a pair marked apart or held, and `UNSET_WEIGHT` for the rest, or nothing beside a mark outside `PASSED_OVER`.
+// One state of the values and the author's answers, for `suggest` and `precedentsOf`. `valueOf(pairId)` gives the values shown, the view's unconfirmed edits among them, and `values` (`indexValues`) the apart marks, the deciding records and the server's `decided` and `feed`, either of which may be missing. `decided(id)`: whether the author chose the pair's value. They did when they set the pair by hand, kept its value in the feed, or gave it one in an edit the server has not confirmed; between letters, also when it is any value but 0; beside a mark, also when any record sets it, a record of 0 included. A held pair (`isHeld`) is theirs only when they kept its value or an unconfirmed edit moves it. `trust` is each pair's weight as evidence: 1 for a chosen value, none for a pair marked apart or held, and `UNSET_WEIGHT` for the rest, or nothing beside a mark outside `PASSED_OVER`.
 export function alikeContext(model, values, valueOf) {
   const index = alikeIndex(model);
   const count = model.doc.pairs.length;
@@ -492,7 +496,7 @@ export function alikeContext(model, values, valueOf) {
     if (isHeld(model, values, id)) return false;
     if (index.section[id] === SECTION_LETTERS && value[id] !== 0) return true;
     if (handSetValue(model, values, id) !== undefined) return true;
-    return index.section[id] !== SECTION_LETTERS && decidersOf(model, values, id).some((decider) => !decider.path.startsWith(BLANKET));
+    return index.section[id] !== SECTION_LETTERS && decidersOf(model, values, id).length > 0;
   };
   const unsetWeight = (id) => {
     if (index.section[id] === SECTION_LETTERS) return UNSET_WEIGHT;

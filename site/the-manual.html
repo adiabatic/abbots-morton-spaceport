@@ -12,7 +12,7 @@
       }
 
       body {
-        max-width: 80ch;
+        max-width: calc(80 * 7em / 11);
         font-size: var(--font-size);
         /* 14/11 is the natural line-height: ascender (11px) + descender (3px) = 14px, over 11px per em (550 UPM / 50 units per pixel). */
         line-height: calc((14 + 2) / 11);
@@ -32,6 +32,15 @@
         text-decoration: underline;
       }
 
+      /* A Sans letter's advance ends in the blank pixel before the next letter, so a line under or through letters stops short of it, on each line of text it covers. */
+      u,
+      em,
+      del,
+      .underline {
+        text-decoration-inset: 0 var(--line-trim, 0px);
+        box-decoration-break: clone;
+      }
+
       .alphabet {
         font-size: var(--font-size);
         font-weight: var(--font-weight, 400);
@@ -41,12 +50,12 @@
         td,
         th {
           vertical-align: baseline;
-          padding-inline: 0.5ch;
+          padding-inline: calc(0.5 * 7em / 11);
         }
 
         td {
           text-align: center;
-          min-width: 2.5ch;
+          min-width: calc(2.5 * 7em / 11);
         }
 
         td:empty {
@@ -555,7 +564,7 @@
 
     <section class="panel" id="pdf-page-4">
       <h2 id="preface" hidden>Preface</h2>
-      <div style="max-width: 35ch">
+      <div style="max-width: calc(35 * 7em / 11)">
         <p>
           The front cover has seven words in a new alphabet of 40 letters. Can seven words be written with less labour,
           in less space, as neatly, using letters that could be typed? The more advantages a new alphabet offers, the
@@ -794,7 +803,7 @@
         <style>
           @scope {
             /* too big to fit? shrink it */
-            @container (width < 71ch) {
+            @container (width < calc(71 * 7em / 11)) {
               :scope {
                 font-size: 0.5em;
               }
@@ -802,7 +811,7 @@
 
             td:nth-last-child(2) {
               text-align: right;
-              padding-left: 1ch;
+              padding-left: calc(7em / 11);
             }
           }
         </style>
@@ -837,7 +846,7 @@
         Quickscript makes both savings. It has both <u>simpler</u> and <u>fewer</u> letters. Given any truly comparable
         experience of both Quickscript and Orthodox writing, the reduction of penwork should be:
       </p>
-      <table style="margin-left: 4ch">
+      <table style="margin-left: calc(4 * 7em / 11)">
         <tr>
           <td style="text-align: left">In Junior Quickscript (Section I only)</td>
           <td style="text-align: right">35 to 40 %</td>
@@ -1273,7 +1282,7 @@
         <style>
           @scope {
             :scope {
-              border-spacing: 2ch 0;
+              border-spacing: calc(2 * 7em / 11) 0;
             }
           }
         </style>
@@ -2489,7 +2498,7 @@
       <p>How — or why — should we spell any sound of <u>e</u> in such words as:</p>
 
       <div
-        style="display: grid; grid-template-columns: repeat(auto-fill, minmax(8ch, 1fr)); gap: 1ch; margin-inline: 10%"
+        style="display: grid; grid-template-columns: repeat(auto-fill, minmax(calc(8 * 7em / 11), 1fr)); gap: calc(7em / 11); margin-inline: 10%"
       >
         <div>rac<u>e</u>s</div>
         <div>kiss<u>e</u>s</div>
@@ -2637,8 +2646,8 @@
       <div
         style="
           display: grid;
-          grid-template-columns: repeat(auto-fill, minmax(6ch, 1fr));
-          column-gap: 1.5ch;
+          grid-template-columns: repeat(auto-fill, minmax(calc(6 * 7em / 11), 1fr));
+          column-gap: calc(1.5 * 7em / 11);
           margin-inline: 5%;
         "
       >
@@ -2669,8 +2678,8 @@
       <div
         style="
           display: grid;
-          grid-template-columns: repeat(auto-fill, minmax(8ch, 1fr));
-          column-gap: 1.5ch;
+          grid-template-columns: repeat(auto-fill, minmax(calc(8 * 7em / 11), 1fr));
+          column-gap: calc(1.5 * 7em / 11);
           margin-inline: 5%;
         "
       >
@@ -2700,8 +2709,8 @@
       <div
         style="
           display: grid;
-          grid-template-columns: repeat(auto-fill, minmax(12ch, 1fr));
-          column-gap: 1.5ch;
+          grid-template-columns: repeat(auto-fill, minmax(calc(12 * 7em / 11), 1fr));
+          column-gap: calc(1.5 * 7em / 11);
           margin-inline: 5%;
         "
       >
@@ -3327,7 +3336,7 @@
             :scope {
               display: flex;
               flex-wrap: wrap;
-              column-gap: 3ch;
+              column-gap: calc(3 * 7em / 11);
             }
           }
         </style>
@@ -4230,10 +4239,10 @@
             :scope {
               display: grid;
               grid-template-columns: 1fr 1fr;
-              gap: 0.5rem 2ch;
+              gap: 0.5rem calc(2 * 7em / 11);
             }
 
-            @container (width < 60ch) {
+            @container (width < calc(60 * 7em / 11)) {
               :scope {
                 grid-template-columns: 1fr;
               }

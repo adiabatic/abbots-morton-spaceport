@@ -102,10 +102,12 @@ test "a kern rule that names nothing the font holds is refused" {
     assert latin_said(LATIN_LETTERS) == "the glyph j names space-for-j in its `kerning`, and there is no Latin kern rule of that name"
 }
 
-test "a rule with a `right_quikscript` takes the Quikscript letters on its right, but not the parentheses" {
+test "a rule with a `right_quikscript` takes the Quikscript letters on its right, but not the parentheses, or all the other glyphs" {
     let text = "glyphs:\n  a: {bitmap: ['#']}\n  j: {bitmap: ['#']}\n  qsPea: {bitmap: ['#']}\n  qsPea.full: {bitmap: ['#']}\n  qsAngleParenLeft: {bitmap: ['#']}\nkerning:\n  k:\n    left: [a]\n    right_quikscript: true\n    value: -1\n"
     assert latin_said(text).contains(r#""pos":[["a"],["qsPea","qsPea.full"]],"value":[0,0,-50,0]"#)
-    assert latin_said(text.replace("right_quikscript: true", "right_quikscript: false")).ends_with("kern rule \"k\"'s `right_quikscript` is not `true`, the one value it takes")
+    assert latin_said(text.replace("right_quikscript: true", "right_quikscript: false")).contains(r#""pos":[["a"],["a","j","qsAngleParenLeft"]],"value":[0,0,-50,0]"#)
+    assert latin_said(text.replace("left: [a]", "left_quikscript: true")).contains(r#""pos":[["qsPea","qsPea.full"],["qsPea","qsPea.full"]],"value":[0,0,-50,0]"#)
+    assert latin_said(text.replace("right_quikscript: true", "right_quikscript: 1")).contains("`right_quikscript`")
 }
 
 test "a kern value past its field is refused" {
@@ -141,30 +143,31 @@ priv fn ink_kerned(rules: str, bold: bool) -> (Vec<str>, Vec<str>) fails { Build
 
 test "a rule with an `apart` kerns each pair to where the nearest ink is that far apart, on level rows and on those beside them" {
     let rule = "  k: {left: [L, T], right: [L, T], apart: {regular: 1, bold: 2}}\n"
-    // The boxes of any two are two pixels apart. The T goes a pixel farther over the foot of the L, where its stem comes to stand a pixel from it, but not over the foot of the L with a bar, whose accent is on the row above the T's bar.
-    assert ink_kerned(rule, false)?.0 == ["L L -50", "L Lbar -50", "L T -100", "Lbar L -50", "Lbar Lbar -50", "Lbar T -50", "T L -50", "T Lbar -50", "T T -50"]
-    // Bold is measured as Regular is drawn, so here only the pair that goes closer than the boxes moves.
-    assert ink_kerned(rule, true)?.0 == ["L T -50"]
+    // The boxes of any two are a pixel apart. The T goes a pixel farther over the foot of the L, where its stem comes to stand a pixel from it, but not over the foot of the L with a bar, whose accent is on the row above the T's bar.
+    assert ink_kerned(rule, false)?.0 == ["L T -50"]
+    // Bold is measured as Regular is drawn, so here every pair moves but the one that goes closer than the boxes.
+    let bold: Vec<str> = ["L L 50", "L Lbar 50", "Lbar L 50", "Lbar Lbar 50", "Lbar T 50", "T L 50", "T Lbar 50", "T T 50"]
+    assert ink_kerned(rule, true)?.0 == bold
     // The other rules' values are part of what moves a pair, whatever they are.
-    assert ink_kerned("  all: {left: [L, T], right: [L, T], value: -1}\n  one: {left: [T], right: [L], value: 3}\n$rule", false)?.0 == ["L T -50", "T L -150", "T Lbar -150"]
+    assert ink_kerned("  all: {left: [L, T], right: [L, T], value: -1}\n  one: {left: [T], right: [L], value: 3}\n$rule", false)?.0 == ["L L 50", "L Lbar 50", "Lbar L 50", "Lbar Lbar 50", "Lbar T 50", "T L -100", "T Lbar -100", "T T 50"]
     // Of two such rules that take a pair the later one decides, and an accented letter goes by its own name where it is named.
-    assert ink_kerned("$rule  over: {left: [L], right: [T], apart: {regular: 2}}\n", false)?.0.contains("L T -50")
-    assert ink_kerned("$rule  over: {left: [L], right: [T], apart: {regular: 2}}\n", true)?.0 == ["L T -50"]
-    assert ink_kerned("$rule  over: {left: [Lbar], right: [T], apart: {regular: 0}}\n", false)?.0.contains("Lbar T -100")
+    assert ink_kerned("$rule  over: {left: [L], right: [T], apart: {regular: 3}}\n", false)?.0.contains("L T 50")
+    assert ink_kerned("$rule  over: {left: [L], right: [T], apart: {regular: 3}}\n", true)?.0 == bold
+    assert ink_kerned("$rule  over: {left: [Lbar], right: [T], apart: {regular: 0}}\n", false)?.0.contains("Lbar T -50")
     // A pair comes no closer than the limit lets it, counted from where the boxes are that far apart, and a later rule brings its own limit or none.
     let boxed = rule.replace("apart:", "closer_by_at_most: 0, apart:")
-    assert ink_kerned(boxed, false)?.0.contains("L T -50") && ink_kerned(boxed.replace("most: 0", "most: 1"), false)?.0.contains("L T -100")
-    assert ink_kerned(boxed, true)?.0.is_empty()
-    assert ink_kerned("$boxed  over: {left: [L], right: [T], apart: {regular: 1}}\n", false)?.0.contains("L T -100")
+    assert ink_kerned(boxed, false)?.0.is_empty() && ink_kerned(boxed.replace("most: 0", "most: 1"), false)?.0 == ["L T -50"]
+    assert ink_kerned(boxed, true)?.0.contains("L T 50")
+    assert ink_kerned("$boxed  over: {left: [L], right: [T], apart: {regular: 1}}\n", false)?.0 == ["L T -50"]
     // Where no rows are near, the boxes stand for the ink.
-    assert ink_kerned("  k: {left: [T], right: [low], apart: {regular: 1}}\n", false)?.0 == ["T low -50"]
+    assert ink_kerned("  k: {left: [T], right: [low], apart: {regular: 2}}\n", false)?.0 == ["T low 50"]
 }
 
 test "a pair with a mark after it has what the other rules give it" {
-    let (pairs, undone) = ink_kerned("  all: {left: [L, T], right: [L, T], value: -1}\n  k: {left: [L, T], right: [L, T], apart: {regular: 1}}\n", false)?
+    let (pairs, undone) = ink_kerned("  all: {left: [L, T], right: [L, T], value: -1}\n  k: {left: [L, T], right: [L, T], apart: {regular: 0}}\n", false)?
     assert pairs == ["L T -50"]
     assert undone == [r#"{"chain":"pos","before":[],"at":[[["L"],"ink_kern_undo_p50"]],"after":[["T"],["uni0304","uni0331"]]}"#]
-    assert latin_said("${INKED}kerning:\n  k: {left: [L], right: [T], apart: {regular: 1}}\n").contains(r#"{"lookup":"ink_kern_undo_p100","statements":[{"pos":[["L"]],"value":[0,0,100,0]}]}"#)
+    assert latin_said("${INKED}kerning:\n  k: {left: [L], right: [T], apart: {regular: 0}}\n").contains(r#"{"lookup":"ink_kern_undo_p100","statements":[{"pos":[["L"]],"value":[0,0,100,0]}]}"#)
     // A font without marks has none to take it back before.
     assert !latin_said("glyphs:\n  a: {bitmap: ['#']}\nkerning: {k: {left: [a], right: [a], apart: {regular: 1}}}\n").contains("undo")
 }
@@ -206,21 +209,21 @@ test "a letter and the mark that a composite has as its accent are that composit
 
 test "marks attach at their bases' anchors" {
     let text = LATIN_LETTERS.replace("    kerning: [space-for-j]\n", "")
-    assert latin_part(text, "mark")?.1 == r#"{"feature":"mark","statements":[{"mark_class":"@mark_top","glyphs":"uni0300","anchor":[0,350]},{"mark_class":"@mark_bottom","glyphs":"uni0323","anchor":[0,-50]},{"mark_class":"@mark_uni0301","glyphs":"uni0301","anchor":[0,350]},{"lookup":"mark_top","statements":[{"base":"a","anchors":[[150,300,"@mark_top"]]},{"base":"i","anchors":[[150,350,"@mark_top"]]}]},{"lookup":"mark_bottom","statements":[{"base":"a","anchors":[[150,-50,"@mark_bottom"]]},{"base":"o.sc","anchors":[[100,-100,"@mark_bottom"]]}]},{"lookup":"mark_uni0301","statements":[{"base":"a","anchors":[[250,350,"@mark_uni0301"]]},{"base":"i","anchors":[[100,350,"@mark_uni0301"]]}]}]}"#
+    assert latin_part(text, "mark")?.1 == r#"{"feature":"mark","statements":[{"mark_class":"@mark_top","glyphs":"uni0300","anchor":[0,350]},{"mark_class":"@mark_bottom","glyphs":"uni0323","anchor":[0,-50]},{"mark_class":"@mark_uni0301","glyphs":"uni0301","anchor":[0,350]},{"lookup":"mark_top","statements":[{"base":"a","anchors":[[100,300,"@mark_top"]]},{"base":"i","anchors":[[100,350,"@mark_top"]]}]},{"lookup":"mark_bottom","statements":[{"base":"a","anchors":[[100,-50,"@mark_bottom"]]},{"base":"o.sc","anchors":[[100,-100,"@mark_bottom"]]}]},{"lookup":"mark_uni0301","statements":[{"base":"a","anchors":[[200,350,"@mark_uni0301"]]},{"base":"i","anchors":[[50,350,"@mark_uni0301"]]}]}]}"#
     assert latin_said("glyphs:\n  a:\n    bitmap: [\"#\"]\n    top_mark_y: 6\n") == NO_CODE
 }
 
 test "an anchor past the ends of a 64-bit number wraps, and its field refuses it" {
     let font = "glyphs:\n  a:\n    bitmap: ['##']\n    top_mark_y: PLACE\n  uni0301:\n    is_mark: true\n    bitmap: ['#']\n    advance_width: 0\n"
-    assert latin_said(font.replace("PLACE", "288230376151711744")).contains(r#"{"base":"a","anchors":[[100,-4035225266123964416,"@mark_top"]]}"#)
-    assert latin_said(font.replace("PLACE", "9223372036854775807")).contains(r#"{"base":"a","anchors":[[100,-50,"@mark_top"]]}"#)
+    assert latin_said(font.replace("PLACE", "288230376151711744")).contains(r#"{"base":"a","anchors":[[50,-4035225266123964416,"@mark_top"]]}"#)
+    assert latin_said(font.replace("PLACE", "9223372036854775807")).contains(r#"{"base":"a","anchors":[[50,-50,"@mark_top"]]}"#)
     assert latin_half(-9223372036854775807 - 1) == -4611686018427387904 && latin_half(-3) == -2 && latin_half(3) == 1
 }
 
 test "a mark moves over each base by the number the base has in the list for combining marks alone, or else in the other" {
     let font = "glyphs:\n  a: &BASE\n    bitmap: ['##']\n    top_mark_y: 6\n  b: *BASE\n  c: *BASE\n  uni0301:\n    is_mark: true\n    bitmap: ['#']\n    advance_width: 0\n    base_x_adjust: {a: 1, b: 2}\n    mark_base_x_adjust: {b: 0}\n    base_y_adjust: {c: -1}\n"
     let said = latin_said(font)
-    assert said.contains(r#"{"base":"a","anchors":[[150,300,"@mark_uni0301"]]}"#) && said.contains(r#"{"base":"b","anchors":[[100,300,"@mark_uni0301"]]}"#) && said.contains(r#"{"base":"c","anchors":[[100,250,"@mark_uni0301"]]}"#)
+    assert said.contains(r#"{"base":"a","anchors":[[100,300,"@mark_uni0301"]]}"#) && said.contains(r#"{"base":"b","anchors":[[50,300,"@mark_uni0301"]]}"#) && said.contains(r#"{"base":"c","anchors":[[50,250,"@mark_uni0301"]]}"#)
 }
 
 test "marks of odd and of even widths each keep to the pixel grid over bases of either" {
@@ -228,10 +231,10 @@ test "marks of odd and of even widths each keep to the pixel grid over bases of 
     let said = latin_said(font)
     // The ink of a mark two wide starts a pixel left of its anchor, and that of one three wide two pixels.
     for line in [
-        r#"{"base":"a","anchors":[[100,300,"@mark_top"]]}"#,
-        r#"{"base":"b","anchors":[[100,300,"@mark_top"]]}"#,
-        r#"{"base":"a","anchors":[[100,300,"@mark_uni0304"]]}"#,
-        r#"{"base":"b","anchors":[[150,300,"@mark_uni0304"]]}"#,
+        r#"{"base":"a","anchors":[[50,300,"@mark_top"]]}"#,
+        r#"{"base":"b","anchors":[[50,300,"@mark_top"]]}"#,
+        r#"{"base":"a","anchors":[[50,300,"@mark_uni0304"]]}"#,
+        r#"{"base":"b","anchors":[[100,300,"@mark_uni0304"]]}"#,
     ] { std.test.assert_eq_str(line, if said.contains(line) { line } else { said }, line) }
 }
 
@@ -246,12 +249,12 @@ test "a mark on an accented letter sits as on its base, or a blank row past the 
     let said = latin_said(font)
     // The accent's blank row above its ink does not count. The acute is two pixels wide, so whole pixels put it elsewhere than the macron, which has a class of its own for that.
     for line in [
-        r#"{"base":"oacute","anchors":[[100,450,"@mark_top"]]}"#,
-        r#"{"base":"oogonek","anchors":[[100,300,"@mark_top"]]}"#,
-        r#"{"base":"oacute","anchors":[[150,450,"@mark_uni0304"]]}"#,
-        r#"{"base":"oogonek","anchors":[[150,300,"@mark_uni0304"]]}"#,
-        r#"{"base":"oacute","anchors":[[150,-50,"@mark_bottom"]]}"#,
-        r#"{"base":"oogonek","anchors":[[150,-200,"@mark_bottom"]]}"#,
+        r#"{"base":"oacute","anchors":[[50,450,"@mark_top"]]}"#,
+        r#"{"base":"oogonek","anchors":[[50,300,"@mark_top"]]}"#,
+        r#"{"base":"oacute","anchors":[[100,450,"@mark_uni0304"]]}"#,
+        r#"{"base":"oogonek","anchors":[[100,300,"@mark_uni0304"]]}"#,
+        r#"{"base":"oacute","anchors":[[100,-50,"@mark_bottom"]]}"#,
+        r#"{"base":"oogonek","anchors":[[100,-200,"@mark_bottom"]]}"#,
     ] { std.test.assert_eq_str(line, if said.contains(line) { line } else { said }, line) }
     assert !said.contains("oboth")
 }

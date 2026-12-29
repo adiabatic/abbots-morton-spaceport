@@ -57,7 +57,7 @@
   color-scheme: light dark;
 }
 
-/* Every page's base size: a font pixel is 1/11 em, so 22px draws each font pixel as 2×2 screen pixels. The size control changes `--font-size`, never this. */
+/* Every page's base size: a font pixel is 1/11 em, so 22px draws each font pixel as 2×2 screen pixels. The size control changes `--font-size`, never this. A length counted in letters is a multiple of 7em / 11, a cell of Mono, and not of the `ch` unit, which is a pixel narrower in Sans than in Mono. */
 html {
   font-family: var(--font-stack);
   font-size: 22px;
@@ -111,10 +111,12 @@ footer {
 
 .force-junior {
   font-family: "Abbots Morton Spaceport Sans Junior", "Departure Mono", monospace;
+  --line-trim: calc(1em / 11);
 }
 
 .force-senior {
   font-family: "Abbots Morton Spaceport Sans Senior", "Departure Mono", monospace;
+  --line-trim: calc(1em / 11);
 }
 
 .sample {
@@ -160,7 +162,7 @@ hgroup {
   font-size: var(--font-size);
   font-weight: var(--font-weight, 400);
   margin-inline: auto;
-  border-spacing: .5ch 0;
+  border-spacing: calc(0.5 * 7em / 11) 0;
 
   td {
     text-align: center;
@@ -188,7 +190,7 @@ hgroup {
   }
 
   dt {
-    width: 10ch;
+    width: calc(10 * 7em / 11);
     flex-shrink: 0;
   }
 
@@ -204,7 +206,7 @@ hgroup {
     break-before: column;
   }
 
-  @container (width < 42ch) {
+  @container (width < calc(42 * 7em / 11)) {
     columns: 2;
 
     div.word-list__col-break {
@@ -212,7 +214,7 @@ hgroup {
     }
   }
 
-  @container (width < 30ch) {
+  @container (width < calc(30 * 7em / 11)) {
     columns: 1;
   }
 }
@@ -221,14 +223,14 @@ hgroup {
   columns: 2;
 
   &.word-list dt {
-    width: 16ch;
+    width: calc(16 * 7em / 11);
   }
 
   .word-list__col-break {
     break-before: column;
   }
 
-  @container (width < 50ch) {
+  @container (width < calc(50 * 7em / 11)) {
     columns: 1;
 
     div.word-list__col-break {
@@ -287,7 +289,7 @@ dt.highlighted,
 
   #font-toggle,
   #level-toggle {
-    min-width: 10ch;
+    min-width: calc(10 * 7em / 11);
   }
 
   .size-control {
@@ -324,7 +326,7 @@ dt.highlighted,
 
     .size-display {
       flex: 1;
-      min-width: 5ch;
+      min-width: calc(5 * 7em / 11);
       text-align: center;
     }
   }

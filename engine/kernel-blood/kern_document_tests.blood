@@ -108,7 +108,7 @@ test "the document is laid out byte for byte" {
         whole_side("following", "qsNo", 1, 2), whole_side("following", "qsIt", 2, 0),
     ]
     let expected: Vec<str> = [
-        r#"{"format":"ams-kern-inventory/1","stamp":{"tables":"tables-1","manual":"manual-1"},"ink_x":1,"configs":["default","ss10","ss12"],"#,
+        r#"{"format":"ams-kern-inventory/1","stamp":{"tables":"tables-1","manual":"manual-1"},"ink_x":0,"configs":["default","ss10","ss12"],"#,
         r#""runes":[{"name":"qsTea","label":"·Tea","letters":[58962]},{"name":"qsNo","label":"·No","letters":[58982]},{"name":"qsIt","label":"·It","letters":[58992]},{"name":"qsIt_qsNo","label":"·It+No","letters":[58992,58982]}],"#,
         r####""glyphs":[{"name":"qsIt.sole","rune":2,"rows":["#"],"y":0,"adv":2},{"name":"qsIt.sole.ex-y0","rune":2,"rows":["# "],"y":0,"adv":3},{"name":"qsNo.loop","rune":1,"rows":["##"],"y":0,"adv":3},{"name":"qsNo.loop.en-y0","rune":1,"rows":["##"],"y":0,"adv":3},{"name":"qsTea.full","rune":0,"rows":["###"],"y":0,"adv":4}],"####,
         fill(r#""sides":[@],"#, [std.text.join(sides, ",")]),

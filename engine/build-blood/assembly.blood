@@ -10,7 +10,7 @@
 //
 // # Outlines and metrics
 //
-// A glyph draws its bitmap's filled pixels. A composite, which has a `base` and no bitmap, draws its base's bitmap with its `top` and then its `bottom` accent laid over it at the base's anchors, each accent moved as the `mark` feature moves the combining mark whose bitmap is the accent's. An accent that is a combining mark itself is where the `mark` feature puts it, and the composite is as wide as the base and the ink of the mark together. An advance is the record's, or the bitmap's width and two pixels (seven pixels in Mono), less one in Senior and Junior for a Quikscript glyph, whose ink keeps its place. The ink is centered in the advance before that pixel is taken, and on the origin when the advance is 0, with an odd pixel to the left of it, so that it keeps to the pixel grid. A combining mark in Mono, which advances nothing either, has its ink where it would be in the cell before it. Bold widens every pixel to the right by half a pixel before the union, and changes no advance, bearing or anchor.
+// A glyph draws its bitmap's filled pixels. A composite, which has a `base` and no bitmap, draws its base's bitmap with its `top` and then its `bottom` accent laid over it at the base's anchors, each accent moved as the `mark` feature moves the combining mark whose bitmap is the accent's. An accent that is a combining mark itself is where the `mark` feature puts it, and the composite is as wide as the base and the ink of the mark together. A glyph of Senior or Junior has its ink at its origin and advances its bitmap's width and one pixel, the blank one between it and the next glyph, so a line under or through a letter starts where the letter does. One of Mono advances seven pixels, with its ink centered in them, and so has a record with an advance its ink centered in that, or on the origin when it is 0. An odd pixel is on the left of the origin and on the right in an advance, so that the ink keeps to the pixel grid. A combining mark in Mono, which advances nothing either, has its ink where it would be in the cell before it. Bold widens every pixel to the right by half a pixel before the union, and changes no advance, bearing or anchor.
 //
 // # What it refuses
 //
@@ -477,6 +477,9 @@ priv fn assembly_pixels(name: str, glyph: GlyphDef, glyphs: Map<str, GlyphDef>, 
     Drawn { grid: parse_grid(glyph.rows()), y_offset: glyph.y_offset ?? 0 }
 }
 
+/// The blank pixels right of a glyph's ink in Senior and Junior, which its advance takes in.
+priv const ASSEMBLY_SPACING: i64 = 1
+
 /// Where a proportional glyph has ink in Regular, in font units: how far it advances, the row of pixels above the baseline that `rows` begins at, and for each row from there up its first pixel's left edge and its last one's right edge, counted from the origin, or None for a blank row.
 pub struct InkRows { pub advance: i64, pub bottom: i64, pub rows: Vec<Option<(i64, i64)>> }
 
@@ -490,8 +493,9 @@ pub fn proportional_ink(glyphs: Map<str, GlyphDef>, places: [u64], pixel: i64) -
     for place in places {
         let drawn = assembly_pixels(keys[place], held[place], glyphs, marks, true)?
         let ink = drawn.grid.width() * pixel
-        let advance = if held[place].advance_width is .Some(width) { width * pixel } else { ink + 2 * pixel }
-        let edge = assembly_half(advance - ink)
+        let given = held[place].advance_width
+        let advance = if given is .Some(width) { width * pixel } else { ink + ASSEMBLY_SPACING * pixel }
+        let edge = if given.is_some() { assembly_half(advance - ink) } else { 0 }
         let height = drawn.grid.height().to_u64()
         let rows: Vec<Option<(i64, i64)>> = Vec.with_capacity(height)
         for up in 0..height {
@@ -522,11 +526,9 @@ priv fn assembly_draw(name: str, glyph: GlyphDef, glyphs: Map<str, GlyphDef>, ma
     assembly_check_rows(name, drawn, mono)?
     let pixels = rectangles(drawn.grid, pen.pixel, pen.pixel, drawn.y_offset)
     let ink = drawn.grid.width() * pen.pixel
-    let advance = if glyph.advance_width is .Some(width) { width * pen.pixel } else if mono { 7 * pen.pixel } else { ink + 2 * pen.pixel }
+    let advance = if glyph.advance_width is .Some(width) { width * pen.pixel } else if mono { 7 * pen.pixel } else { ink + ASSEMBLY_SPACING * pen.pixel }
     let cell = DEPARTURE_CELLS * pen.pixel
-    let x_offset = if mono && glyph.is_mark { assembly_half(cell - ink) - cell } else if advance == 0 { assembly_half(0 - drawn.grid.width()) * pen.pixel } else { assembly_half(advance - ink) }
-    // The pixel comes off the right side bearing after the centering, so the ink keeps its place on the pixel grid and only the advance shrinks.
-    if !mono && glyph.advance_width.is_none() && assembly_is_quikscript(name) { advance -= pen.pixel }
+    let x_offset = if mono && glyph.is_mark { assembly_half(cell - ink) - cell } else if advance == 0 { assembly_half(0 - drawn.grid.width()) * pen.pixel } else if mono || glyph.advance_width.is_some() { assembly_half(advance - ink) } else { 0 }
     let lsb: i64 = 0
     if advance != 0 || mono {
         if !pixels.is_empty() { lsb = pixels[0].x }

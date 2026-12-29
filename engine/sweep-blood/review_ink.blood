@@ -4,6 +4,8 @@
 //
 // **Ink.** A run's ink is a piece for each glyph with a shape, in run order: the shape, where it lies in the run, and its origin's X. A text's ink is identical when both runs' pieces, without that origin, are the same whatever their order and the runs are as wide. A shape's picture is the cells of the 50-unit pixel grid that it fills under nonzero winding; a shape with a curve or a point off the grid has none, and neither has a piece placed off it.
 //
+// **The common shift** ([`common_shift`]) is how much farther right of its origin every glyph has its ink in the after font than in the before font, and 0 unless it is the same for them all. A delta and a picture leave it out, since it moves a whole line and no glyph beside another. Whether a text's ink is identical does not.
+//
 // **A delta** ([`InkFonts.config_diff`]) is what only the before run draws, what only the after run draws, and how far a tail of the run slid. Where every piece has a picture it is read from the two runs' cells: the longest tail whose cells in the after run are those in the before run moved by whole columns is put back, that move is the shift, and the cells that then differ are moved so that the least column is 0. Otherwise it is read from the pieces: a prefix that is equal and a suffix that slid as one are dropped, and the pieces that are left and have no equal in the other run are moved so that the least X is 0. An id is made from the hash of its `repr`.
 //
 // **A glyph's facts** are its outline, its advance and left side bearing, and its cursive anchors: a pair of entry and exit for each record of a cursive GPOS lookup, leaving out the lookups that the `kern` feature alone reaches. Pairs are held in the order of their `repr`, each once, without the lookup they are in, which a change elsewhere in the font may renumber.
@@ -357,6 +359,8 @@ pub struct InkFonts {
     /// Every glyph name of either font.
     pub names: ams_kernel.Interner,
     priv shapes: InkShapes,
+    /// The after font's [`common_shift`].
+    priv shift: i64,
     /// Each configuration shaped under, with whether `kern` was on, and its features.
     priv settings: Vec<(str, bool)>,
     priv features: Vec<Vec<Feature>>,
@@ -405,6 +409,24 @@ priv fn open_ink_side(path: str, mut names: ams_kernel.Interner, mut shapes: Ink
     InkSide { path: path.clone(), font, order, ids, shaper, classifier, keys, facts: .None }
 }
 
+/// How far right the after font moves the ink of every glyph in the glyph's own frame. It is 0 where two glyphs differ in that, or where fewer than two can say: a glyph says when both fonts name it, draw it in one shape and advance after it. `.notdef` has no say.
+priv fn common_shift(sides: [InkSide]) -> i64 fails { SweepError } {
+    let metrics = sides[1].font.horizontal_metrics() catch { FontFault { message } => fail sweep_failure("${sides[1].path}: the hmtx table: $message") }
+    let shift: Option<i64> = .None
+    let said: u64 = 0
+    for old in 1..sides[0].order.len() {
+        let .Some(new) = sides[1].id_of(sides[0].order[old]) else { continue }
+        let before = sides[0].keys[old]
+        let after = sides[1].keys[new]
+        if before.shape == 0 || before.shape != after.shape || (sides[1].font.advance_width(metrics, new) ?? 0) == 0 { continue }
+        let moved = after.x - before.x
+        if moved == 0 || (shift ?? moved) != moved { return 0 }
+        shift = .Some(moved)
+        said += 1
+    }
+    if said < 2 { 0 } else { shift ?? 0 }
+}
+
 /// Opens the snapshot's font and the new build's. [`InkFonts.close`] gives HarfBuzz's memory back.
 pub fn InkFonts.open(before: str, after: str) -> InkFonts needs { std.sys.Host, Harfbuzz } fails { SweepError } {
     let names = ams_kernel.Interner.new()
@@ -418,7 +440,13 @@ pub fn InkFonts.open(before: str, after: str) -> InkFonts needs { std.sys.Host, 
         },
     }
     sides.push(second)
-    InkFonts { sides, names, shapes, settings: [], features: [], shaped: ams_kernel.ListPool.new(), pairs: [.None], glyphs: [] }
+    let shift = common_shift(sides) catch {
+        SweepError { message } => {
+            for side in move sides { side.shaper.close() }
+            fail sweep_failure(message)
+        },
+    }
+    InkFonts { sides, names, shapes, shift, settings: [], features: [], shaped: ams_kernel.ListPool.new(), pairs: [.None], glyphs: [] }
 }
 
 pub fn InkFonts.close(move f: InkFonts) needs { Harfbuzz } { for side in move f.sides { side.shaper.close() } }
@@ -586,7 +614,7 @@ pub fn InkFonts.ink_identical(mut f: InkFonts, text: [u32], configs: [str], kern
     true
 }
 
-/// Whether every configuration's delta is the identity and its runs are as wide.
+/// Whether every configuration's delta, which leaves the common shift out, is the identity and its runs are as wide.
 pub fn InkFonts.picture_identical(mut f: InkFonts, text: [u32], configs: [str], kerning: bool) -> bool needs { Harfbuzz } fails { SweepError } {
     for config in configs {
         let pair = f.runs(text, config, kerning)?
@@ -608,7 +636,7 @@ priv fn InkFonts.push_pictures(f: InkFonts, pieces: [InkPiece], mut cells: Vec<u
     true
 }
 
-/// The ink delta of a text under one configuration.
+/// The ink delta of a text under one configuration, without the common shift.
 pub fn InkFonts.config_diff(mut f: InkFonts, text: [u32], config: str, kerning: bool) -> InkDelta needs { Harfbuzz } fails { SweepError } {
     let pair = f.runs(text, config, kerning)?
     f.pair_diff(pair)
@@ -617,6 +645,7 @@ pub fn InkFonts.config_diff(mut f: InkFonts, text: [u32], config: str, kerning: 
 priv fn InkFonts.pair_diff(f: InkFonts, pair: RunPair) -> InkDelta {
     let before = f.run_ink(0, f.run(pair, 0))
     let after = f.run_ink(1, f.run(pair, 1))
+    for piece in mut after { piece.x -= f.shift }
     if same_ink(before, after) { return InkDelta.identity() }
     let before_cells: Vec<u64> = []
     let after_cells: Vec<u64> = []

@@ -1,13 +1,13 @@
 {
   "advances": {
     ".notdef": 350,
-    "b": 250,
-    "d": 200,
-    "f.alt": 300,
-    "f": 150,
+    "b": 200,
+    "d": 150,
+    "f.alt": 250,
+    "f": 100,
     "space": 150,
-    "periodcentered": 200,
-    "periodcentered.lowered": 150,
+    "periodcentered": 150,
+    "periodcentered.lowered": 100,
     "qsPea": 300,
     "uni200C": 0
   },

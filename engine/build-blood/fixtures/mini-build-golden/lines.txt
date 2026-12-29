@@ -7,7 +7,7 @@
 [t] emission *s
 [t] compile_font *s
 [t] glyph_chain_total *s
-[t] glyph_chain *s facing_pairs=306 kern_rules=0 rss_gb=*
+[t] glyph_chain *s facing_pairs=306 kern_rules=1 rss_gb=*
 [warn] no window uses these (unused_records in pipeline_summary.json): glyph_data/runes/qsUtter.yaml:policy.prefer[5], qsMay.grounded-loop.entries.x-height.scope, qsMay.loop.entries.x-height.scope, qsOy.sole.entries.x-height.scope, qsPea.full.entries.x-height.scope, qsPea.half.entries.x-height.scope, qsPea.half.exits.x-height.scope, qsPea.half.exits.y6.scope, and 3 more
 [phase] font_intent
 [t] font_intent *s

@@ -300,7 +300,7 @@ def build_mini(directory: Path) -> SimpleNamespace:
     cell_glyphs = minting.mint_cell_glyphs(spec, tables[0])
     plain = fixtures.emission(spec, built, inputs=STAMP)
     spec = _redrawn(spec, cell_glyphs)
-    emission = fixtures.emission(spec, built, inputs=STAMP)
+    emission = fixtures.emission(spec, built, inputs=STAMP, answered=("kern_classes",))
     assert emission.chain.glyphs["cosmetic"] and set(emission.chain.cosmetic_substitutions) == {"ss06"}
     glyphs, code = emission.glyphs, emission.code()
     font = compile_exec.build_font(glyphs, code, directory / "SeniorSweep.otf")
@@ -318,9 +318,8 @@ def build_mini(directory: Path) -> SimpleNamespace:
         ],
         directory / "SeniorUncosmetic.otf",
     )
-    resolution = kern.resolve(spec, tables, cell_glyphs, emission.chain.ss10_copies)
     classes = directory / kern.KERN_CLASSES_JSON
-    classes.write_text(json.dumps(kern.classes_document(resolution, cell_glyphs), indent=1) + "\n")
+    classes.write_text(emission.chain.texts["kern_classes"])
     return SimpleNamespace(
         spec=spec,
         font=font,
@@ -342,12 +341,12 @@ def leaky_spec():
 
 
 def build_leaky(directory: Path) -> SimpleNamespace:
-    """`leaky_spec`, with its table built by the kernel and no kern lookup, compiled into `directory` four ways: as built (`font`), with one join row copied ahead of its boundary row (`misordered`, `_misordered`), with the ZWNJ lock leaving the ligature without an entry raw (`unlocked`, `_without_the_lock_on`), and with both (`misordered_unlocked`). `misordered_unlocked_whole` is that last font with its settlement lookup kept whole, holding its own rules in their order, which is how a lookup that holds its own rules reads a ZWNJ after the input (`_kept_whole`)."""
+    """`leaky_spec`, with its table built by the kernel and no kern lookup, not even the word space's, compiled into `directory` four ways: as built (`font`), with one join row copied ahead of its boundary row (`misordered`, `_misordered`), with the ZWNJ lock leaving the ligature without an entry raw (`unlocked`, `_without_the_lock_on`), and with both (`misordered_unlocked`). `misordered_unlocked_whole` is that last font with its settlement lookup kept whole, holding its own rules in their order, which is how a lookup that holds its own rules reads a ZWNJ after the input (`_kept_whole`)."""
     spec = leaky_spec()
     built = directory / "tables"
     tables, _digest = table_build_exec.build_tables(spec, built, inputs=STAMP)
     emission = fixtures.emission(spec, built, inputs=STAMP)
-    assert not json.loads(emission.texts["kern"])
+    assert not any(rune.kern.records for rune in spec.runes.values()), "the fonts leave the kern lookup out"
     code, gpos_code = json.loads(emission.texts["substitution"]), json.loads(emission.texts["cursive"])
     leak = _misordered(spec, emission)
     entryless = _entryless(spec)

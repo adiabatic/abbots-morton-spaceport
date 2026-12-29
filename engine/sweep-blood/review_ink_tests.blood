@@ -268,6 +268,24 @@ test "an overlap taken away changes the ink and not the picture, unless the run 
     }
 }
 
+test "a shift that every glyph shares moves no picture, and one that a glyph lacks moves them all" {
+    provide { std.sys.Host, Harfbuzz } {
+        let before = ink_font(["qsA 150 50-100", "qsB 200 50-150", "space 200"], [])
+        let text: [u32; 3] = [0xE001, 0x20, 0xE002]
+        let moved = open_ink_fonts(before, ink_font(["qsA 150 0-50", "qsB 200 0-100", "space 200"], []))?
+        assert ink_reading(mut moved, text)? == "false true 0 ((), (), 0)"
+        moved.close()
+        // The gap after ·A is a pixel narrower, whatever the shift.
+        let closer = open_ink_fonts(before, ink_font(["qsA 100 0-50", "qsB 200 0-100", "space 200"], []))?
+        assert ink_reading(mut closer, text)? == "false false -50 ((), (), -1)"
+        closer.close()
+        // ·B alone moves, so the ink that moved is a change even where ·B stands alone.
+        let one = open_ink_fonts(before, ink_font(["qsA 150 50-100", "qsB 200 0-100", "space 200"], []))?
+        assert !one.picture_identical([0xE002], ["default"], false)? && !one.picture_identical(text, ["default"], false)?
+        one.close()
+    }
+}
+
 // ·B lies half a pixel off the grid in one font, and has an edge off it in the other.
 test "a delta off the grid is read from the outlines" {
     provide { std.sys.Host, Harfbuzz } {

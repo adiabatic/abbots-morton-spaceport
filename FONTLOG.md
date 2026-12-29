@@ -28,7 +28,8 @@ Much of what goes in a FONTLOG file — other than the changelog — is in the R
 - In Senior and Junior, an accent typed as a separate character always keeps to the pixel grid; on some letters and most symbols it stood half a pixel to the side.
 - In Senior and Junior, the tilde of ñ is a pixel farther right, as on Ñ and õ, and that of ã a pixel farther left. The acute of Í and Ó is a pixel farther right. A circumflex typed after n or z is centered over it.
 - In Mono, the ogonek of ę hangs from the right of the e, as in Senior and Junior, not the middle.
-- In Senior and Junior, a space is four pixels wide, not seven, in Quikscript and Latin text alike. So is a no-break space.
+- In Senior and Junior, an underline, a strikeout or a highlight starts where its first letter does, not a pixel to the left of it. The blank pixel between two letters belongs to the letter before it, so text also starts a pixel farther left in its line, right at the margin.
+- In Senior and Junior, words stand three pixels closer together, in Quikscript and Latin text alike, whether a space or a no-break space is between them.
 - In Senior and Junior, the other spaces are sized to the fonts’ 11-pixel em: an em space is 11 pixels wide and not seven, an en space six and not five, a third of an em four, a quarter of an em three, a sixth of an em two, and a thin space two. A figure space is as wide as a digit, and a punctuation space as wide as a period.
 - Senior and Junior have a narrow no-break space (U+202F), two pixels wide.
 - In Senior and Junior, Latin letters are kerned by their shapes, accents included. Two letters stand one pixel apart in Regular where they come nearest, corners included, and a pixel and a half in Bold. So “at”, “To” and “LT” close up, and so do the letters around the ï of “naïve”. A letter goes at most one pixel over or under its neighbor, which leaves “LY” a little farther apart.
@@ -39,7 +40,7 @@ Much of what goes in a FONTLOG file — other than the changelog — is in the R
 - In Senior and Junior, a letter with two or more accents that has no character of its own, such as x̃́, stands a little farther from its neighbors than its shape needs, but a wide accent can still touch one.
 - In Senior and Junior, Shavian letters are kerned by their shapes in the same way, beside Latin letters and digits too.
 - In Junior, Quikscript letters stand as Senior sets letters that don’t join: one pixel apart in Regular, not two, and half a pixel in Bold, not one and a half. Pairs whose shapes leave room are closer than that, and in some, such as ·Day·Ox and ·Et·Pea, one letter reaches over or under the other. Letters stand as close to punctuation marks as they do in Senior, too.
-- In Senior and Junior, a Quikscript letter is as close to a Latin or Shavian letter, a digit, or a symbol such as $, +, % or ² before it as to one after it, a pixel in Regular and half a pixel in Bold.
+- In Senior and Junior, a Quikscript letter is as close to a Latin or Shavian letter, a digit or a symbol before it as to one after it, a pixel in Regular and half a pixel in Bold.
 
 ### 18.000
 

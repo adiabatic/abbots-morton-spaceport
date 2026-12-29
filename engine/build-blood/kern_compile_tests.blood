@@ -172,11 +172,14 @@ test "a kern request names its fonts and its code" {
 
 test "a resolution gives the code a build writes" {
     let sides = KernSides { names: ["qsPea", "qsTea", "qsOy", "qsPea"], leading_face: [true, true, false, false], leading: [("qsPea", 0), ("qsTea", 1)], following: [("qsOy", 2), ("qsPea", 3)], pairs: [(0, 2, -1), (1, 2, 0)] }
+    set_word_space(mut sides)
     let text = requested_kern(recompile_request(KERN_RESOLVED))
     assert text == fea_code_json(emit_kern(kern_plan(sides, Map.new())?))
-    assert text.contains(r#"{"pos":[["qsPea"]],"value":[0,0,-50,0]}"#)
+    assert text.contains(r#"{"pos":[["qsPea","qsTea","space"]],"value":[0,0,-50,0]}"#) && text.contains(r#""glyphs":["qsOy","space"]"#)
     provide { std.sys.Clock = std.sys.Clock.Fixed } { assert recompiled(recompiled_whole(RECOMPILED_KERN)?, text)? == recompiled_whole(text)? }
-    assert requested_kern(recompile_request(KERN_RESOLVED.replace("[\"qsPea\",\"qsOy\",-1],[\"qsTea\",\"qsOy\",0]", ""))) == "[]\n"
+    // Without a value of its own it kerns before the word space alone.
+    let bare = requested_kern(recompile_request(KERN_RESOLVED.replace("[\"qsPea\",\"qsOy\",-1],[\"qsTea\",\"qsOy\",0]", "")))
+    assert bare.contains(r#"{"class":"@qs_kern_follow_0_0","glyphs":["space"]}"#) && !bare.contains("qsOy")
 }
 
 /// The kern code of the resolution with these anchors, or what refuses it.
@@ -185,7 +188,9 @@ priv fn anchored_kern(anchors: str) -> str { requested_kern(recompile_request(KE
 test "a resolution that could move a join is refused" {
     assert anchored_kern("\"qsOy\":[[0,5],null]").starts_with("qsOy carries a cursive entry anchor at (0, 5) but follows")
     assert anchored_kern("\"qsPea\":[null,[3,0]]").starts_with("qsPea exits at (3, 0) but a kern record adjusts it")
-    for anchors in ["\"qsOy\":[null,[3,0]]", "\"qsPea\":[[0,5],null]", "\"qsTea\":[[0,5],[3,0]]"] { assert anchored_kern(anchors) == anchored_kern("") }
+    // ·Tea has no kern of its own here, but the word space is after every leading side.
+    assert anchored_kern("\"qsTea\":[[0,5],[3,0]]").starts_with("qsTea exits at (3, 0) but a kern record adjusts it")
+    for anchors in ["\"qsOy\":[null,[3,0]]", "\"qsPea\":[[0,5],null]"] { assert anchored_kern(anchors) == anchored_kern("") }
 }
 
 test "a resolution out of shape is refused" {

@@ -2,16 +2,16 @@
   "mini": {
     "spec": "6b381f9513b7d4c4",
     "fonts": {
-      "built": "95d6c166ecdf5d52",
-      "doubled": "22d6c023e26b7d55",
-      "swapped": "dc168d94d02f808f",
-      "uncosmetic": "fa7e953e5a89580d"
+      "built": "ad7ef2e34472b59c",
+      "doubled": "9d4bbf88aa8c1e0c",
+      "swapped": "0e672dfa85e6b822",
+      "uncosmetic": "3441c228ccb30a09"
     },
     "facts": {
-      "built": "26609f0740a0de4b",
-      "doubled": "26609f0740a0de4b",
-      "swapped": "26609f0740a0de4b",
-      "uncosmetic": "26609f0740a0de4b"
+      "built": "2182422030078130",
+      "doubled": "2182422030078130",
+      "swapped": "2182422030078130",
+      "uncosmetic": "2182422030078130"
     },
     "listed": [
       "\ue670\ue652\ue679",
@@ -436,25 +436,25 @@
       "\ue653\ue67a"
     ],
     "heads": {
-      "windows-every-set.head.json.gz": "7f7ab03faaf803ca",
-      "windows-every-set.tsv.gz.head": "8111d0fa854c4f04"
+      "windows-every-set.head.json.gz": "ab562b5aa9abfff3",
+      "windows-every-set.tsv.gz.head": "87d354717e2a9452"
     }
   },
   "leaky": {
     "spec": "a82bada7746e2073",
     "fonts": {
-      "built": "f79bebf3677410f8",
-      "misordered": "87578f7a88c6525d",
-      "unlocked": "5dfb2b4c51f9da72",
-      "misordered_unlocked": "d61234df80804acf",
-      "misordered_unlocked_whole": "9ae0183964d9fafe"
+      "built": "0c2d1a4fd67bb58e",
+      "misordered": "d3848d2d8f419bfa",
+      "unlocked": "5e0d15fddc94d0e2",
+      "misordered_unlocked": "a45a9bb2a81574b3",
+      "misordered_unlocked_whole": "4f76f599611bb6ca"
     },
     "facts": {
-      "built": "e6c0e2f64be2c7a7",
-      "misordered": "e6c0e2f64be2c7a7",
-      "unlocked": "e6c0e2f64be2c7a7",
-      "misordered_unlocked": "e6c0e2f64be2c7a7",
-      "misordered_unlocked_whole": "e6c0e2f64be2c7a7"
+      "built": "6569474abfd43d5b",
+      "misordered": "6569474abfd43d5b",
+      "unlocked": "6569474abfd43d5b",
+      "misordered_unlocked": "6569474abfd43d5b",
+      "misordered_unlocked_whole": "6569474abfd43d5b"
     },
     "listed": [
       "\ue670\ue652\ue679",
@@ -960,8 +960,8 @@
       58968
     ],
     "heads": {
-      "windows-every-set.head.json.gz": "ee2fc0436a3de30b",
-      "windows-every-set.tsv.gz.head": "3174abc825fb58a7"
+      "windows-every-set.head.json.gz": "5d7bec17012c97fb",
+      "windows-every-set.tsv.gz.head": "53ba70d5b8e465df"
     }
   }
 }

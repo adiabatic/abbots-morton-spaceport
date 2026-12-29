@@ -92,7 +92,7 @@ test "a glyph is registered at each height it has an anchor at, and a locked one
     let ys: Vec<i64> = []
     for height in heights { ys.push(height.y) }
     assert ys == [0, 5, 6, 8] && heights[2].glyphs.is_empty()
-    assert code_texts([emit_curs(c.pool, heights)])[0] == r#"{"feature":"curs","statements":[{"lookup":"qs_cursive_y0","statements":[{"cursive":"copy","entry":null,"exit":null},{"cursive":"crossing","entry":null,"exit":[100,0]},{"cursive":"locked","entry":null,"exit":null}]},{"lookup":"qs_cursive_y5","statements":[{"cursive":"copy","entry":null,"exit":null},{"cursive":"coverage","entry":null,"exit":[200,250]},{"cursive":"crossing","entry":[50,250],"exit":null},{"cursive":"locked","entry":null,"exit":null}]},{"lookup":"qs_cursive_y8","statements":[{"cursive":"coverage","entry":[50,400],"exit":null}]}]}"#
+    assert code_texts([emit_curs(c.pool, heights)])[0] == r#"{"feature":"curs","statements":[{"lookup":"qs_cursive_y0","statements":[{"cursive":"copy","entry":null,"exit":null},{"cursive":"crossing","entry":null,"exit":[50,0]},{"cursive":"locked","entry":null,"exit":null}]},{"lookup":"qs_cursive_y5","statements":[{"cursive":"copy","entry":null,"exit":null},{"cursive":"coverage","entry":null,"exit":[150,250]},{"cursive":"crossing","entry":[0,250],"exit":null},{"cursive":"locked","entry":null,"exit":null}]},{"lookup":"qs_cursive_y8","statements":[{"cursive":"coverage","entry":[0,400],"exit":null}]}]}"#
 }
 
 test "an anchor at a height that has no lookup is refused" {
@@ -124,9 +124,9 @@ test "a glyph of a later group takes the place of an earlier one's of the same c
 }
 
 test "an anchor past 64 bits in font units wraps" {
-    assert curs_units(.None).is_none() && curs_units(.Some((0, 5))) == .Some((50, 250)) && curs_units(.Some((-1, -1))) == .Some((0, -50))
-    assert curs_units(.Some((4_611_686_018_427_387_904, 4_611_686_018_427_387_904))) == .Some((-9_223_372_036_854_775_758, -9_223_372_036_854_775_807 - 1))
-    assert curs_units(.Some((9_223_372_036_854_775_807, 9_223_372_036_854_775_807))) == .Some((0, -50))
+    assert curs_units(.None).is_none() && curs_units(.Some((0, 5))) == .Some((0, 250)) && curs_units(.Some((-1, -1))) == .Some((-50, -50))
+    assert curs_units(.Some((4_611_686_018_427_387_904, 4_611_686_018_427_387_904))) == .Some((-9_223_372_036_854_775_807 - 1, -9_223_372_036_854_775_807 - 1))
+    assert curs_units(.Some((9_223_372_036_854_775_807, 9_223_372_036_854_775_807))) == .Some((-50, -50))
 }
 
 /// The plan of these kern pairs, each a leading and a following side with its value, as each rule's leading class, its following class and its value. A side `Lx` has the glyphs `x.b` and `x.a`, listed in that order.

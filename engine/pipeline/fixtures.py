@@ -63,7 +63,6 @@ from engine.pipeline.model import (
 from engine.pipeline.settle import cell_label
 
 PIXEL = 50
-INK_X_OFFSET = 1
 
 
 def _prov(file: str, path: str) -> Provenance:
@@ -1665,6 +1664,7 @@ def emission(
     inputs: str,
     midword: Collection[str] = (),
     extras: Mapping[str, Any] | None = None,
+    answered: Sequence[str] = (),
 ) -> Emission:
     """Run `ams-build`'s glyph chain and emission (`ams-build glyph-chain`, `engine/build-blood/glyph_chain.blood` and `engine/build-blood/emit.blood`) over the table under `directory`, which a table build left there with the stamp `inputs`, and return what it gives, for the tests that compile a font of their own and for the fixtures' writers. `midword` names the glyphs after which the namer dot keeps its height, and `extras` request fields in place of the ones `spec` gives. The chain refuses what a build's does, a letter whose isolated cell has a live side among it, which ·May's has in `mini_spec`. Raises as `glyph_chain_exec.decode_answer` does for a refusal of the chain."""
     from engine.pipeline import after_tables_exec, build_exec, glyph_chain_exec, kernel_exec
@@ -1675,6 +1675,7 @@ def emission(
         inputs,
         namer_dots=glyph_chain_exec.namer_dot_glyphs(),
         allow=(),
+        answered=answered,
         emit={
             "midword": sorted(midword),
             "labels": feature_labels(spec),
@@ -1690,7 +1691,7 @@ def emission(
         path.write_text(json.dumps(request))
         answer = json.loads(build_exec.run(["glyph-chain", str(kernel_exec._spec_dump(spec)), str(path)]))
     emitted = answer.pop("emission", None)
-    chain = glyph_chain_exec.decode_answer(answer)
+    chain = glyph_chain_exec.decode_answer(answer, answered)
     if "refused" in emitted:
         error, message = emitted["refused"]
         return Emission(chain, {}, None, 0, 0, (error, message))

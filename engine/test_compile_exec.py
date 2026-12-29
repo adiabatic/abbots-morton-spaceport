@@ -261,7 +261,7 @@ def _open(path) -> Any:
 
 
 def _rune_owned(name: str) -> bool:
-    """A glyph whose drawing or advance Senior's compile owns: the rune glyphs, and every glyph whose name carries the `qs` or `uniE6` prefix, whose advance the compile trims by a pixel, the angle parentheses among them."""
+    """A glyph whose drawing or advance Senior's compile owns: the rune glyphs, and every glyph whose name carries the `qs` or `uniE6` prefix, the angle parentheses among them."""
     return name.startswith(("qs", "uniE6"))
 
 
@@ -366,7 +366,7 @@ class TestTheFullFont:
         names = {name for name in built.getGlyphOrder() if not _rune_owned(name)}
         assert names == {name for name in junior.getGlyphOrder() if not _rune_owned(name)}
         assert [name for name in sorted(names) if _drawing(built, name) != _drawing(junior, name)] == []
-        assert built["hmtx"]["space"][0] == 4 * fixtures.PIXEL
+        assert built["hmtx"]["space"][0] == 5 * fixtures.PIXEL
         for name in ("qsAngleParenLeft", "qsAngleParenRight"):
             assert _drawing(built, name) == _drawing(junior, name)
 
@@ -391,7 +391,7 @@ class TestTheFullFont:
         assert max(features["GSUB"]["ccmp"]) < min(features["GSUB"]["calt"])
 
     def test_a_rune_glyph_advances_as_in_the_mini_font(self, full):
-        """Each rune glyph advances as it does in a font without the non-Quikscript part, so the one pixel the compile trims from a `qs` glyph's advance comes off the same way in both."""
+        """Each rune glyph advances as it does in a font without the non-Quikscript part."""
         built, mini = _open(full.regular), _open(full.mini)
         runes = [name for name in mini.getGlyphOrder() if name.startswith("qs")]
         assert runes

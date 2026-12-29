@@ -23,7 +23,7 @@ export function glyphSquares(glyph, originX, inkX) {
 
 // The squares of glyphs at the given pen positions, each in the role the junction at `focusGap` gives it: `lead` left of it, `follow` right of it, `other` elsewhere, and `hit` where two glyphs ink one pixel. The ink of a letter that joins a shape kerned by itself (`beyondOf`) counts as that shape's side of the junction. Returns the squares, their horizontal extent and the closest ink across the focused junction.
 function placedSquares(model, glyphIds, positions, focusGap) {
-  const inkX = model.doc.ink_x ?? 1;
+  const inkX = model.doc.ink_x ?? 0;
   const squares = [];
   const owner = new Map();
   const sides = { lead: [], follow: [] };
@@ -74,7 +74,7 @@ function nearestBeyond(model, glyphId, facing, leading) {
   let nearest = null;
   let least = Infinity;
   for (const one of beyondOf(model, glyphId, leading)) {
-    const squares = glyphSquares(model.doc.glyphs[one.glyph], one.dx, model.doc.ink_x ?? 1);
+    const squares = glyphSquares(model.doc.glyphs[one.glyph], one.dx, model.doc.ink_x ?? 0);
     let gap = Infinity;
     for (const { x, y } of squares) for (const step of [-1, 0, 1]) if (across.has(y + step)) gap = Math.min(gap, (leading ? -x : x) + across.get(y + step));
     if (nearest === null || gap < least) {
@@ -116,7 +116,7 @@ export function drawingsOf(pair) {
 
 // The widest a grid cell's two glyphs can be at a value of 0, in pixels: the leading glyph's advance and the following glyph's drawing. `listed` holds the entries of a list, whose facing pairs the grid's cells need not draw.
 export function gridCellPixels(model, listed = []) {
-  const inkX = model.doc.ink_x ?? 1;
+  const inkX = model.doc.ink_x ?? 0;
   let widest = 0;
   for (const entry of [...model.doc.rune_pairs, ...listed]) {
     if (entry.pairs.length === 0) continue;

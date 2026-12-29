@@ -342,7 +342,7 @@ class TestTheKernLookup:
         plain = shaper.shape(IT + PEA, none, kern=False)[0]["x_advance"]
         assert shaper.shape(IT + PEA, none)[0]["x_advance"] == plain - 50
         assert shaper.shape(IT + ZWNJ + PEA, none)[0]["x_advance"] == plain - 50
-        assert shaper.shape(IT + ZWNJ + " " + PEA, none)[0]["x_advance"] == plain
+        assert shaper.shape(IT + ZWNJ + " " + PEA, none)[0]["x_advance"] == plain - 50, "before the space"
         assert shaper.shape(IT + ZWNJ, none)[0]["x_advance"] == plain
         ss10 = frozenset({"ss10"})
         copy = shaper.shape(IT + PEA, ss10, kern=False)[0]["x_advance"]
@@ -479,7 +479,7 @@ class TestTheFullFont:
         assert checked["variation_sequences"] == {"sequences": 1, "glyphs": 1}
         assert checked["bold"]["overstruck"] > 0
         # Regular and Bold kern Latin letters by rules of their own.
-        assert 0 < checked["bold"]["kern_pairs"] < checked["latin"]["kern_pairs"]
+        assert 0 < checked["latin"]["kern_pairs"] < checked["bold"]["kern_pairs"]
         assert answer.coverage is None
         short = json.dumps({"glyphs": {name: {} for name in glyphs[1:]} | {"qsGone": {}}})
         answer = _read_back(full.font, full.emission, coverage=(short, runes))

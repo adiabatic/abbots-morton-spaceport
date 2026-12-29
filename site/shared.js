@@ -150,6 +150,8 @@ export function initToggles(opts = {}) {
 
     document.documentElement.style.setProperty('--font-stack', fontStack);
     applyFontSmoothing(document.documentElement, fontStack);
+    // How far short of its last letter's advance an underline stops: the blank pixel that ends a Sans letter. A Mono letter, Departure Mono's included, has blank pixels on both sides.
+    document.documentElement.style.setProperty('--line-trim', isSans && !dmFirst ? 'calc(1em / 11)' : '0px');
     document.documentElement.style.setProperty('--font-weight', String(weights[weightIndex]));
     // Departure Mono has no Bold, so in Mono Bold what it draws stays Regular beside the letters AMS Mono Bold draws.
     document.documentElement.style.setProperty('--font-synthesis-weight', isSans || weightIndex === 0 ? 'auto' : 'none');

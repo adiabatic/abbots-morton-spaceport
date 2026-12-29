@@ -102,11 +102,11 @@ priv fn facts_anchor_read(x: i64, y: i64) -> str {
 }
 
 test "an anchor past 64 bits in font units is refused" {
-    assert facts_anchor_read(2, -3) == "150 -150" && facts_anchor(.None, "c", "exit")? == .None
+    assert facts_anchor_read(2, -3) == "100 -150" && facts_anchor(.None, "c", "exit")? == .None
     assert facts_anchor_read(9223372036854775807, 0) == "the settled cell qsTea.full's exit anchor (9223372036854775807, 0) is past the 64-bit integers the facts hold in font units"
     assert facts_anchor_read(0, -4611686018427387904).contains("is past the 64-bit integers")
     let last = 9223372036854775807i64 / 50
-    assert facts_anchor_read(last - 1, 0) == "${last * 50} 0" && facts_anchor_read(last, 0).contains("is past the 64-bit integers")
+    assert facts_anchor_read(last, 0) == "${last * 50} 0" && facts_anchor_read(last + 1, 0).contains("is past the 64-bit integers")
 }
 
 priv fn facts_write_refusal(path: str, text: str) -> str needs { ams_sweep.Posix, std.sys.Fs } {

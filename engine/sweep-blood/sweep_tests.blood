@@ -235,7 +235,7 @@ test "two letters whose points are at two heights kern, and a letter without a s
     assert told(missed) == ["kern-side@0: a facing pair in kern-classes.json for b | a / no facing pair of their sides"]
 }
 
-test "a boundary's glyph kerns once it has a side" {
+test "a boundary's glyph kerns once it has a side, beside another boundary's too" {
     let boundary = [true, true, false, false, true, true]
     let kern = Kern.new([NO_SIDE, NO_SIDE, 0, NO_SIDE, NO_SIDE, 4], [NO_SIDE, NO_SIDE, 3, NO_SIDE, NO_SIDE, 5])
     kern.put(0, 5, -50)
@@ -243,7 +243,7 @@ test "a boundary's glyph kerns once it has a side" {
     kern.put(4, 5, -7)
     let dotted = [slot_at(2, 0, 250, 0), slot_at(5, 1, 200, 0), slot_at(5, 2, 200, 0), slot_at(2, 3, 300, 0), slot_at(4, 4, 200, 0)]
     assert kern_after(dotted, 0, 1, kern, boundary) == .Some(-50) && kern_after(dotted, 2, 3, kern, boundary) == .Some(-100)
-    assert kern_after(dotted, 1, 2, kern, boundary) == .Some(0) && kern_after(dotted, 3, 4, kern, boundary) == .Some(0) && kern_after(dotted, 4, 5, kern, boundary) == .Some(0)
+    assert kern_after(dotted, 1, 2, kern, boundary) == .Some(-7) && kern_after(dotted, 3, 4, kern, boundary) == .Some(0) && kern_after(dotted, 4, 5, kern, boundary) == .Some(0)
     let missed = Kern.new([NO_SIDE, NO_SIDE, 0, NO_SIDE, NO_SIDE, NO_SIDE], [NO_SIDE, NO_SIDE, NO_SIDE, NO_SIDE, NO_SIDE, 5])
     assert kern_after(dotted, 0, 1, missed, boundary).is_none()
 }
