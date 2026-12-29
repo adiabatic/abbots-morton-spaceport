@@ -106,6 +106,30 @@ test "a pair that comes under a flag that nothing else says has the flag beside 
     assert pairs_reading([0, 8], "f|a|advance -50", [(false, "f|b|advance -9")]).contains("$came by lookups that skip marks (flag 8)")
 }
 
+/// The lines about `kern` in two fonts whose contextual lookup of it ahead of the `curs` lookup and whose one after that have these digests, where a row of the kern table changed as well.
+priv fn contextual_lines(old: (str, str), new: (str, str)) -> str {
+    let fonts: Vec<FontLayout> = []
+    for (latin, letters) in [old.clone(), new.clone()] {
+        let lookups: Vec<FontLookup> = []
+        for (digest, contextual) in [(latin.clone(), true), ("curs", false), (letters.clone(), true)] { lookups.push(FontLookup { flag: LookupFlag { bits: 0, mark_set: 0 }, digest: digest.clone(), contextual: if contextual { .Some(digest.clone()) } else { .None }, rules: [], pairs: [] }) }
+        fonts.push(FontLayout { lookups: move lookups, features: [FontFeature { tag: "curs", lookups: [1], label: "" }, FontFeature { tag: "kern", lookups: [0, 2], label: "" }], scripts: [], unread: [] })
+    }
+    let rest = Rest { book: RuleBook.new(test_ranks("a b")), tables: [], names: [], substitutions: [], positions: move fonts, definitions: [] }
+    let already = AlreadyShown.new()
+    already.kern_rows = true
+    let lines: Vec<str> = []
+    rest.feature_lines(true, "kern", already, shown_groups(already, 2), false, mut lines)
+    std.text.join(lines, "; ")
+}
+
+test "a contextual rule of the Latin kerning has a line whatever row of the kern table changed" {
+    let latin = "GPOS kern: the contextual rules of its Latin lookups differ, which space a pair with an accent after it, and no unit shows them"
+    assert contextual_lines(("one", "two"), ("other", "two")) == latin
+    assert contextual_lines(("one", "two"), ("other", "three")) == latin
+    // The changed row shows the kern table's.
+    assert contextual_lines(("one", "two"), ("one", "three")) == ""
+}
+
 test "a line names the pairs that no unit shows" {
     let rest = Rest { book: RuleBook.new(test_ranks("a b c j k")), tables: [], names: [], substitutions: [], positions: [], definitions: [] }
     for (shown, line) in [("03 04 13 14 23 24", "0: "), ("03 04 14", "3: b before j, no kerning -> advance -50; c before j, k, no kerning -> advance -50")] {
@@ -135,7 +159,12 @@ test "a difference's units show a sample of its texts" {
         grids.push(move texts)
     }
     let few: Vec<Vec<u32>> = [[0x61, 0x41], [0x61, 0x42], [0x61, 0x43], [0x62, 0x41], [0x63, 0x41]]
-    assert sampled(grids[0]) == few && sampled(grids[1]).len() == 24
+    let many = sampled(grids[1])
+    assert sampled(grids[0]) == few && many.len() == 40
+    // The first letter leads 26 of the 51 texts to choose from, and the sample reaches the end of the rest.
+    let led: u64 = 0
+    for text in many { if text[0] == 0x61 { led += 1 } }
+    assert led == 21 && many[39][0] == 0x79
     // Letters and digits come before the rest.
     assert sampled([[0x21, 0x61], [0x62, 0x61]])[0] == [0x62u32, 0x61]
 }

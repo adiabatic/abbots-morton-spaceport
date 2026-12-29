@@ -4,11 +4,11 @@
 //
 // Sets: what a stylistic set that settles nothing does to a character alone, or after a ZWNJ, where the two fonts draw it differently under the set and not only as they do without it.
 //
-// Pairs: where a rule that every run is shaped with differs, other than the letters' settling, the cursive attachment and the contextual kerning, every ordered pair of the characters outside Quikscript is shaped with kerning on. The pairs moved from one placement to another share units, and so do the ones composed otherwise. A unit shows a few of them, says how many there are, and lists them all in its explain panel and its identity.
+// Pairs: where a rule that every run is shaped with differs, other than the letters' settling, the cursive attachment and the contextual lookups of `kern`, every ordered pair of the characters outside Quikscript is shaped with kerning on. The pairs moved from one placement to another share units, and so do the ones composed otherwise. A unit shows a few of them, says how many there are, and lists them all in its explain panel and its identity.
 //
 // Contexts: where a rule of `calt` that changes a glyph of no letter differs, such as the namer dot's, every text of three characters around each character it changes is shaped, and the texts whose middle is drawn otherwise share units as the pairs do.
 //
-// Lines: GSUB and GPOS are compared feature by feature (`font_rules.blood`), and the other tables by what `font_facts.blood` reads of them. A changed rule gets a line unless something shows it: a changed table row, for a rule that settles a letter; a glyph unit, for a cursive anchor; a changed kern row, for the contextual kerning; and else a text of a unit, or a changed pair or context, that holds a glyph of each of the rule's positions. Where two rules differ in the glyphs of one position, the line names those that came and went there and that nothing shows. Pair adjustments are compared by what they do to each two glyphs side by side, whatever classes and lookups hold them, so a lookup's flag counts there only where it skips one of the two. What a changed flag does to longer texts, such as a kern past an accent, is one line for the feature, which says how many pairs the flag governs ([`Rest.flag_lines`]). Tables whose bytes differ where nothing read of them does share the last line.
+// Lines: GSUB and GPOS are compared feature by feature (`font_rules.blood`), and the other tables by what `font_facts.blood` reads of them. A changed rule gets a line unless something shows it: a changed table row, for a rule that settles a letter; a glyph unit, for a cursive anchor; a changed kern row, for the kern table's contextual kerning, which stands after the `curs` lookups; and else a text of a unit, or a changed pair or context, that holds a glyph of each of the rule's positions. Where two rules differ in the glyphs of one position, the line names those that came and went there and that nothing shows. Pair adjustments are compared by what they do to each two glyphs side by side, whatever classes and lookups hold them, so a lookup's flag counts there only where it skips one of the two. A contextual lookup of `kern` ahead of the `curs` lookups is of the Latin kerning, which it changes where an accent follows a pair, and it gets a line of its own whatever row changed. What a changed flag does to longer texts, such as a kern past an accent, is one line for the feature, which says how many pairs the flag governs ([`Rest.flag_lines`]). Tables whose bytes differ where nothing read of them does share the last line.
 namespace ams_sweep
 
 /// The features that HarfBuzz applies to a run with nothing asked, whose lookups every configuration runs.
@@ -16,7 +16,7 @@ priv const UNASKED: [str; 14] = ["abvm", "blwm", "calt", "ccmp", "clig", "curs",
 
 /// How many texts one unit shows, and how many units one difference has at most.
 priv const TEXTS_A_UNIT: u64 = 8
-priv const UNITS_A_DIFFERENCE: u64 = 3
+priv const UNITS_A_DIFFERENCE: u64 = 5
 
 /// What the corpus shows already, as [`Rest.lines`] reads it.
 pub struct AlreadyShown {
@@ -166,7 +166,7 @@ priv fn Rest.digests(rest: Rest, positions: bool, side: u64, tag: str, direct: b
 /// Whether both fonts' lookups of a feature hold the same things in the same order.
 priv fn Rest.alike(rest: Rest, positions: bool, tag: str, direct: bool) -> bool { rest.digests(positions, 0, tag, direct) == rest.digests(positions, 1, tag, direct) }
 
-/// Whether a lookup that every run is shaped with differs, outside `calt`, `curs` and the contextual lookups of `kern`, which are the kern table's.
+/// Whether a lookup that every run is shaped with differs, outside `calt`, `curs` and the contextual lookups of `kern`, which no pair of characters alone reaches.
 priv fn Rest.direct_rules_moved(rest: Rest) -> bool {
     for positions in [false, true] { for tag in UNASKED { if tag != "calt" && tag != "curs" && !rest.alike(positions, tag, tag == "kern") { return true } } }
     false
@@ -235,7 +235,7 @@ priv fn Rest.changed_inputs(rest: Rest) -> Vec<bool> {
 /// Which groups of glyphs that something shows hold each glyph.
 priv struct ShownGroups { of: Vec<Vec<u32>> }
 
-priv fn shown_groups(already: AlreadyShown, glyphs: u64) -> ShownGroups {
+fn shown_groups(already: AlreadyShown, glyphs: u64) -> ShownGroups {
     let out = ShownGroups { of: [] }
     for _ in 0..glyphs { out.of.push([]) }
     for group in 0..already.groups.len() { for name in already.groups.get(group.to_u32()) { out.of[name].push(group.to_u32()) } }
@@ -722,16 +722,21 @@ priv fn Rest.grouping(rest: Rest, positions: bool, side: u64, tag: str, lone: Se
     out
 }
 
-/// The digests of the contextual rules that a feature's lookups do not spell out.
-priv fn Rest.contextual(rest: Rest, positions: bool, side: u64, tag: str) -> Vec<str> {
+/// The digests of the contextual rules that a feature's lookups do not spell out: those of the Latin kerning, which are in the `kern` lookups ahead of every `curs` lookup, where `latin` asks for them, and else the others.
+priv fn Rest.contextual(rest: Rest, positions: bool, side: u64, tag: str, latin: bool) -> Vec<str> {
     let layout: view FontLayout = rest.layouts(positions)[side]
     let out: Vec<str> = []
-    if layout.feature(tag) is .Some(at) { for lookup in layout.features[at].lookups { if layout.lookups[lookup].contextual is .Some(digest) { out.push(digest.clone()) } } }
+    let first: u32 = 0
+    if positions && tag == "kern" { if layout.feature("curs") is .Some(at) {
+        first = std.u32.MAX
+        for lookup in layout.features[at].lookups { first = std.num.min(first, lookup) }
+    } }
+    if layout.feature(tag) is .Some(at) { for lookup in layout.features[at].lookups { if layout.lookups[lookup].contextual is .Some(digest) { if (lookup < first) == latin { out.push(digest.clone()) } } } }
     out
 }
 
 /// The lines of one feature that the two fonts' lookups do not run alike.
-priv fn Rest.feature_lines(mut rest: Rest, positions: bool, tag: str, already: AlreadyShown, shown: ShownGroups, settling: bool, mut lines: Vec<str>) {
+fn Rest.feature_lines(mut rest: Rest, positions: bool, tag: str, already: AlreadyShown, shown: ShownGroups, settling: bool, mut lines: Vec<str>) {
     let table = if positions { "GPOS" } else { "GSUB" }
     // A changed row shows what settles a letter, and nothing else.
     let by_row = settling && already.rows
@@ -749,14 +754,16 @@ priv fn Rest.feature_lines(mut rest: Rest, positions: bool, tag: str, already: A
     let flagged = rest.flag_lines(positions, tag, mut pairs)
     let (count, said) = rest.unshown_pairs(mut pairs, already.pairs)
     if count > 0 { lines.push("$table $tag: ${counted(count, "pair")} of glyphs no unit shows: ${some_of(said)}") }
-    let moved = rest.contextual(positions, 0, tag) != rest.contextual(positions, 1, tag)
+    let moved = rest.contextual(positions, 0, tag, false) != rest.contextual(positions, 1, tag, false)
+    let latin = rest.contextual(positions, 0, tag, true) != rest.contextual(positions, 1, tag, true)
     let kerning = positions && tag == "kern"
     if moved && !by_row && !(kerning && already.kern_rows) {
         let why = if settling { "with no changed row in the settlement or join tables" } else if kerning { "with no changed row in the kern table" } else { "and no unit shows them" }
         lines.push("$table $tag: its contextual rules differ, $why")
     }
+    if latin { lines.push("$table $tag: the contextual rules of its Latin lookups differ, which space a pair with an accent after it, and no unit shows them") }
     for line in flagged { lines.push(line.clone()) }
-    let same = every.is_empty() && !any_pairs && !moved && flagged.is_empty()
+    let same = every.is_empty() && !any_pairs && !moved && !latin && flagged.is_empty()
     if same || rest.grouping(positions, 0, tag, lone, by_row) != rest.grouping(positions, 1, tag, lone, by_row) { lines.push("$table $tag: its lookups hold the same rules in another order, grouping or with other flags") }
 }
 
@@ -1253,7 +1260,7 @@ priv fn same_middles(old: [InkGlyph], new: [InkGlyph]) -> bool {
     }
 }
 
-/// The texts of a difference that its units show: first the ones of letters and digits alone, each only if it has a character at a place where no text before it has it.
+/// The texts of a difference that its units show: first the ones of letters and digits alone, each only if it has a character at a place where no text before it has it. Where those are more than the units hold, they show some from all along that order, so that no script is left out for coming last in it.
 priv fn sampled(texts: [Vec<u32>]) -> Vec<Vec<u32>> {
     let ordered: Vec<(bool, u64)> = []
     for at in 0..texts.len() {
@@ -1268,9 +1275,12 @@ priv fn sampled(texts: [Vec<u32>]) -> Vec<Vec<u32>> {
         let fresh = false
         for place in 0..texts[at].len() { if seen.insert((place, texts[at][place])) { fresh = true } }
         if fresh { out.push(texts[at].clone()) }
-        if out.len() == TEXTS_A_UNIT * UNITS_A_DIFFERENCE { break }
     }
-    out
+    let most = TEXTS_A_UNIT * UNITS_A_DIFFERENCE
+    if out.len() <= most { return out }
+    let spread: Vec<Vec<u32>> = Vec.with_capacity(most)
+    for at in 0..most { spread.push(out[at * out.len() / most].clone()) }
+    spread
 }
 
 /// One difference between the fonts over many short texts, as its units say it.
