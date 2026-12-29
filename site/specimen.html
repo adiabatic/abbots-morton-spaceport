@@ -98,7 +98,7 @@
   </head>
   <body>
     <div class="toggle-buttons">
-      <button id="kern-toggle">No kerning</button>
+      <button id="kern-toggle">Yes kerning</button>
       <button id="fallback-toggle" title="Highlight characters rendered by a fallback font">No fallback HL</button>
     </div>
     <h1>Specimen</h1>
@@ -995,9 +995,9 @@
       const specimenSections = document.querySelectorAll(".specimen-section");
 
       const kernToggle = document.getElementById("kern-toggle");
-      let kerningEnabled = false;
+      let kerningEnabled = true;
       for (const section of specimenSections) {
-        section.style.fontKerning = "none";
+        section.style.fontKerning = "normal";
       }
 
       kernToggle.addEventListener("click", () => {
