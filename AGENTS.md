@@ -2,11 +2,11 @@
 
 - Ask clarifying questions when there are multiple valid ways to do something.
 - Never commit without explicit user approval: show the changes and wait for the go-ahead.
-- No worktrees in this repository unless explicitly asked.
+- Use a worktree in this repository only when several agents edit files at the same time, in a workflow or not, or when explicitly asked. Work done one piece at a time stays in the main checkout.
 - When creating a GitHub tracking issue with sub-issues, add the sub-issues in the order that suits the set (priority or dependency order, whichever fits) and do not repeat the list in the tracking issue body; the sub-issue list is the list.
 - Never write a machine's hostname in code, docs, commit messages, or GitHub issues and pull requests. Name a machine by its model instead ("the M4 Pro Mac mini").
 - `tmp/` is scratch and may be wiped between change sets; `var/` (gitignored too) holds what outlives a run: the cycle's build logs and hand-kept archives under `var/keep/`. Anything that must survive a `tmp/` wipe goes under `var/`.
-- Never write a `why:` in `glyph_data/runes/qs*.yaml`: there it is the user's rationale in the user's voice.
+- Never write a `why:` in `glyph_data/runes/qs*.yaml`, not even by copying in the user's own words: there it is the user's rationale in the user's voice, and only the user types it.
 - After any glyph or code change, run `make test`; `make test-engine` gates anything under `engine/` except the Blood packages' own tests (`engine/*-blood/`), which locally only `make blood-check` runs.
 - Accept review units with `make review-accept ARGS=--apply` only when the user says so.
 
@@ -73,7 +73,6 @@ These are the user's preferences, not exact rules. When you can't tell whether a
 ## Workflows
 
 - When using a workflow to do a bunch of things (say, a bunch of GitHub sub-issues), ignore the “don’t commit” instruction and commit at will.
-- Feel free to use worktrees to parallelize work when using a workflow to do a bunch of things.
 - When using workflows to do things, make sure to clean up generated files in between tasks.
 - When using a workflow with multiple steps, add a way for me to signal “gracefully finish the sub-issues you’re working on, but don’t start any more”.
 - Use as many sub-agents as you like in a workflow, but no more than 12 total runnning concurrently at a time (I don’t want to run out of my 5h limit and get paused). Don’t skimp on testing/judging/verifying-type agents. If that means the best idea is to fix sub-issues one at a time, then do that.

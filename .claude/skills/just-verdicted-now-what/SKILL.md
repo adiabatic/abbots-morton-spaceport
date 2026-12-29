@@ -10,7 +10,7 @@ The user has verdicted the review app's table diff, the accepted build against t
 
 - Never write the verdict store, a `verdicts-*.json` or `engine/review-snapshot.json` by hand, never run `make review-accept`, and never rebuild the review corpus by hand (`review.build`). The `make artifact-cycle` pass in step 4 builds the corpus and lands it, carrying the store onto it by unit id, while the review server keeps running.
 - Never invent a verdict. A unit without a verdict stays without one.
-- Never author `why:` text. Copy the user's note verbatim onto the one record it describes. Where a record shape has no `why:` slot, put the note in a `#` comment on the record.
+- Never write a `why:`, and never copy a verdict's note into a rune file, as a `why:` or as a `#` comment: only the user types those. When the change needs a record whose `why:` the schema requires (an `absolute` prefer or a `resolve`), ask the user to type it.
 
 ## Steps
 
