@@ -6,6 +6,7 @@ ignores:
   - ".uv-cache/**"
   - "tmp/**"
   - "var/**"
+  - ".claude/skills/blood/**"
 
 config:
   line-length: false

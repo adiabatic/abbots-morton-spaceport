@@ -18,6 +18,9 @@ import subprocess
 import sys
 import time
 import tokenize
+
+# `lint` runs the rules on threads, and some import a module that declares a dataclass. `dataclass` looks `typing` up without waiting for it to load, so it fails while another thread is importing it; loaded here, it is whole before a thread starts.
+import typing  # noqa: F401
 from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from dataclasses import dataclass
@@ -26,6 +29,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
+
+BLOOD_SKILL = ".claude/skills/blood/"
+# The folders whose files are copied unmodified from another project, which no text rule reads.
+VENDORED_PREFIXES = (BLOOD_SKILL,)
 
 
 @dataclass(frozen=True, order=True)
@@ -40,12 +47,16 @@ class Violation:
 
 
 class Tree:
-    """The files one run reads, repo-relative: the ones `files` names, or every file of the checkout at `root` (`checkout`), in which case `whole` is true. Texts are read once and cached; a file that is not UTF-8 has no text."""
+    """The files one run reads, repo-relative: the ones `files` names, or every file of the checkout at `root` (`checkout`), in which case `whole` is true, less those under `VENDORED_PREFIXES` either way. Texts are read once and cached; a file that is not UTF-8 has no text."""
 
     def __init__(self, root: Path, files: Iterable[str] | None = None) -> None:
         self.root = root
         self.whole = files is None
-        self._files = sorted(files) if files is not None else None
+        self._files = (
+            sorted(rel for rel in files if not rel.startswith(VENDORED_PREFIXES))
+            if files is not None
+            else None
+        )
         self._checkout: list[str] | None = None
         self._texts: dict[str, str | None] = {}
 
@@ -66,7 +77,7 @@ class Tree:
 
     def files(self) -> list[str]:
         if self._files is None:
-            self._files = self.checkout()
+            self._files = [rel for rel in self.checkout() if not rel.startswith(VENDORED_PREFIXES)]
         return self._files
 
     def matching(self, *patterns: str) -> list[str]:
@@ -572,6 +583,32 @@ def rule_versions(tree: Tree) -> Iterator[Violation]:
         yield version_violation(problem, files)
 
 
+# --- blood-skill ----------------------------------------------------------------------------------
+
+
+def rule_blood_skill(tree: Tree) -> Iterator[Violation]:
+    """The Blood skill is the copy that ships with the Blood version `engine/package.lock` pins, by the `.version` file the toolchain keeps beside it. A run over some files checks it only when it includes the lock."""
+    from engine.tools import blood_build
+
+    lock = blood_build.LOCK_FILE.as_posix()
+    if lock not in tree.files():
+        return
+    try:
+        pinned = blood_build.locked_version(tree.text(lock) or "", lock)
+    except blood_build.BloodError as error:
+        yield Violation(lock, 1, "blood-skill", str(error))
+        return
+    stamp = f"{BLOOD_SKILL}.version"
+    copied = (tree.text(stamp) or "").strip()
+    if copied != pinned:
+        yield Violation(
+            stamp,
+            1,
+            "blood-skill",
+            f"the Blood skill here is {f'of Blood {copied}' if copied else 'of no stated version'}, and {lock} pins {pinned}; replace `{BLOOD_SKILL}` with the skill in that version's toolchain, as HACKING.md says",
+        )
+
+
 # --- rune-reflow ----------------------------------------------------------------------------------
 
 
@@ -611,6 +648,7 @@ RULES: dict[str, Callable[[Tree], Iterable[Violation]]] = {
     "note-files": rule_note_files,
     "doc-refs": rule_doc_refs,
     "versions": rule_versions,
+    "blood-skill": rule_blood_skill,
     "rune-reflow": rule_rune_reflow,
 }
 

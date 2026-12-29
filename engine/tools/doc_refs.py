@@ -2,7 +2,7 @@
 
 Run it from the repository root as `uv run python -m engine.tools.doc_refs` (`make doc-refs`). It reads the files `git ls-files` lists, prints `path:line: message` for each reference that names nothing and for each `UNTRACKED_PATHS` or `EXTERNAL_NAMES` entry that no reference uses (at the entry's line in this module), then a line counting the references it checked by kind, and exits 1 when it printed a problem. `--unchecked` also lists the section citations that name no doc. It reads no build output. `make lint` runs the same check as its `doc-refs` rule (`engine/tools/repo_lint.py`), over the files the lint reads, and prints no counts; it reports unused entries only in a run over every file (`make lint`, not the edit hook's run over one file), since a run over some files cannot tell whether the others use an entry.
 
-What it reads as prose: Markdown outside fenced code blocks, and the whole of every Python, JavaScript, YAML and TOML file, every JSON schema, the Makefile and the workflows, with two exceptions. In a Python test module (`test_*.py`, `conftest.py`, and the fixture trees) only docstrings and comments count, since its other strings are fixtures, and a path its own code also names is a fixture it makes. In JavaScript a backtick opens a template literal, so backticked references count only in comments. A Blood file (`.blood`) is read for its comments alone, `//` and `///`, and what stands inside a string is no comment. `FONTLOG.md` is not read: its released entries are never edited. A line is the unit of context, since no prose here is hard-wrapped.
+What it reads as prose: Markdown outside fenced code blocks, and the whole of every Python, JavaScript, YAML and TOML file, every JSON schema, the Makefile and the workflows, with two exceptions. In a Python test module (`test_*.py`, `conftest.py`, and the fixture trees) only docstrings and comments count, since its other strings are fixtures, and a path its own code also names is a fixture it makes. In JavaScript a backtick opens a template literal, so backticked references count only in comments. A Blood file (`.blood`) is read for its comments alone, `//` and `///`, and what stands inside a string is no comment. `FONTLOG.md` is not read: its released entries are never edited. Nor is the Blood skill in `.claude/skills/blood/`, which is copied unmodified from the Blood toolchain. A line is the unit of context, since no prose here is hard-wrapped.
 
 The kinds of reference, and what each accepts:
 
@@ -95,7 +95,7 @@ def _held(path: str, mention: str) -> bool:
 
 _SCANNED_SUFFIXES = (".md", ".py", ".blood", ".js", ".yaml", ".yml", ".toml", ".schema.json")
 _SKIPPED = ("FONTLOG.md",)
-_SKIPPED_PREFIXES = ("reference/", "typings/")
+_SKIPPED_PREFIXES = ("reference/", "typings/", ".claude/skills/blood/")
 # The extensions that mark a dotted name as a file name rather than a code symbol.
 _FILE_EXTENSIONS = frozenset(
     "py pyi js blood swift md json yaml yml tsv txt toml otf ttf css html gz lock log ndjson pdf png fea bin woff woff2 ps1 typ svg jsonl sh csv zip patch head".split()

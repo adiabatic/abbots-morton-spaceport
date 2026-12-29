@@ -187,6 +187,11 @@ def test_fenced_code_and_the_fontlog_are_not_read(tmp_path):
     )
 
 
+def test_the_blood_skill_is_not_read(tmp_path):
+    skill = {".claude/skills/blood/SKILL.md": "Run `tools/gone.py` on `gone.blood`.\n"}
+    assert _problems(tmp_path, skill) == []
+
+
 # --- section citations
 
 

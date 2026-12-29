@@ -329,6 +329,14 @@ def test_the_prose_rules_skip_reference_material_and_the_lints_own_files(tmp_pat
     assert _found(tree, "iso-abbrev") == [("doc/a.md", 1)]
 
 
+def test_no_rule_reads_the_blood_skill(tmp_path):
+    files = {".claude/skills/blood/references/a.md": "iso\n", "doc/a.md": "iso\n"}
+    _repo(tmp_path, files)
+    assert rl.Tree(tmp_path).files() == ["doc/a.md"]
+    assert rl.Tree(tmp_path, files).files() == ["doc/a.md"]
+    assert rl.Tree(tmp_path).checkout() == sorted(files)
+
+
 # --- bare-tilde ---
 
 
@@ -600,6 +608,44 @@ def test_a_rune_that_is_not_in_the_reflowed_layout_is_found(tmp_path):
     assert "uv run python tools/reflow_yaml.py glyph_data/runes/qsNo.yaml" in violation.message
 
 
+# --- blood-skill ---
+
+
+def _blood_lock(version: str) -> str:
+    return f'url: "https://github.com/anomalyco/blood.git"\n      ref: "refs/tags/v{version}"\n'
+
+
+def test_a_blood_skill_of_the_pinned_version_passes(tmp_path):
+    root = _repo(
+        tmp_path,
+        {"engine/package.lock": _blood_lock("0.0.26"), ".claude/skills/blood/.version": "0.0.26\n"},
+    )
+    assert rl.lint(rl.Tree(root), ["blood-skill"]) == []
+
+
+@pytest.mark.parametrize(
+    ("skill", "said"),
+    [
+        ({".claude/skills/blood/.version": "0.0.24\n"}, "of Blood 0.0.24"),
+        ({}, "of no stated version"),
+    ],
+)
+def test_a_blood_skill_of_another_version_is_found(tmp_path, skill, said):
+    root = _repo(tmp_path, {"engine/package.lock": _blood_lock("0.0.26"), "doc/a.md": "A.\n", **skill})
+    for tree in (rl.Tree(root), rl.Tree(root, ["engine/package.lock"])):
+        (violation,) = rl.lint(tree, ["blood-skill"])
+        assert violation.path == ".claude/skills/blood/.version"
+        assert said in violation.message
+        assert "engine/package.lock pins 0.0.26" in violation.message
+    assert rl.lint(rl.Tree(root, ["doc/a.md"]), ["blood-skill"]) == []
+
+
+def test_a_lock_that_pins_no_blood_release_is_found_in_the_lock(tmp_path):
+    root = _repo(tmp_path, {"engine/package.lock": "packages: []\n"})
+    (violation,) = rl.lint(rl.Tree(root), ["blood-skill"])
+    assert violation.path == "engine/package.lock"
+
+
 # --- lint, main and the hook ---
 
 
@@ -607,6 +653,13 @@ def test_lint_returns_the_rules_in_order(tmp_path):
     tree = _tree(tmp_path, {"doc/a.md": "Para\ngraph about iso.\n", "doc/X-REPORT.md": "x\n"})
     found = rl.lint(tree, ["note-files", "md-hard-wrap", "iso-abbrev"])
     assert [violation.rule for violation in found] == ["md-hard-wrap", "iso-abbrev", "note-files"]
+
+
+def test_typing_is_loaded_before_a_rule_runs():
+    """A rule's import of a module that declares a dataclass fails while another rule's thread is still loading `typing`."""
+    code = "import sys, engine.tools.repo_lint; print('typing' in sys.modules)"
+    result = subprocess.run([sys.executable, "-c", code], cwd=rl.ROOT, capture_output=True, text=True)
+    assert result.stdout == "True\n", result.stderr
 
 
 def test_main_exits_1_and_prints_each_violation(tmp_path, monkeypatch, capsys):
