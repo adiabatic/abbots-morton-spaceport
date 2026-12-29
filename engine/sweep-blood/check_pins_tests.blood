@@ -102,18 +102,18 @@ priv fn pin_said(doc: ams_kernel.Json, place: str) -> str {
         let fonts: Vec<str> = []
         for run in 0..doc.len(runs) {
             let font = doc.text(field_of(doc, doc.item(runs, run), "font")).to_owned()
-            for set in kept_list(doc, field_of(doc, doc.item(runs, run), "features")) { font.push("+$set") }
+            for set in json_texts(doc, field_of(doc, doc.item(runs, run), "features")) { font.push("+$set") }
             fonts.push(font)
         }
         let out = "${std.text.join(fonts, " ")}, ${doc.text(field_of(doc, pin, "checked_runs"))} checked"
-        let sets = kept_list(doc, field_of(doc, pin, "features"))
+        let sets = json_texts(doc, field_of(doc, pin, "features"))
         if !sets.is_empty() { out.push(", sets ${std.text.join(sets, " ")}") }
         let errors = doc.len(field_of(doc, pin, "errors"))
         if errors > 0 { out.push(", errors $errors") }
         let skipped = doc.len(field_of(doc, pin, "skipped_runs"))
         if skipped > 0 { out.push(", skipped $skipped") }
         if doc.kind(field_of(doc, pin, "pending")) != .Null { out.push(", pending") }
-        for fault in kept_list(doc, field_of(doc, pin, "vocabulary")) { out.push("\n$fault") }
+        for fault in json_texts(doc, field_of(doc, pin, "vocabulary")) { out.push("\n$fault") }
         return out
     }
     "no pin at $place"

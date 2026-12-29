@@ -1,4 +1,4 @@
-"""The form of a run of a Blood program over readable inputs, a case folder's reader, the reader of the gzipped kept runs, and the runs of both for `make blood-compare ARGS=--runs` (`engine/tools/blood_compare.py`), which runs them with the programs of two commits and compares what they leave.
+"""The form of a run of a Blood program over readable inputs, a case folder's reader, and the runs of the case folders that need no build for `make blood-compare ARGS=--runs` (`engine/tools/blood_compare.py`), which runs them with the programs of two commits and compares what they leave.
 
 A case is a folder: `base/` holds the files every run starts from, as real files, and `runs.json` holds the runs, as a list. One run:
 
@@ -19,13 +19,12 @@ A case is a folder: `base/` holds the files every run starts from, as real files
 - `program` names the program, by default the one of the package whose `fixtures/` holds the case (`ams-build` or `ams-sweep`); `masks` names the keys whose values a run measures or takes from the clock, and `told: false` marks a run whose standard error says what differs from run to run.
 - `expect` states what the run is for. This module does not read it.
 
-`program_runs` gives every case under the folders of `LAID_HERE` and every kept case of `KEPT`, the gzipped whole runs of the sweep program that `engine/sweep-blood/kept_answers_tests.blood` holds it to, as runs of this form. The sweep cases under `engine/sweep-blood/fixtures/runs/` read files of session builds, so `engine/fixtures/sweep_commands.py`, which makes those builds, gives them. `engine/fixtures/large_layouts.py` gives the compiles of generated layout tables in this form too. The edits that the compile case folders name are those of `engine/fixtures/compile_edits.py`, which `program_runs` imports. `engine/fixtures/output_runs.py` makes runs of this form from the fixtures of other Blood tests.
+`program_runs` gives every case under the folders of `LAID_HERE` as runs of this form. The sweep cases under `engine/sweep-blood/fixtures/runs/` read files of session builds, so `engine/fixtures/sweep_commands.py`, which makes those builds, gives them. `engine/fixtures/large_layouts.py` gives the compiles of generated layout tables in this form too. The edits that the compile case folders name are those of `engine/fixtures/compile_edits.py`, which `program_runs` imports. `engine/fixtures/output_runs.py` makes runs of this form from the fixtures of other Blood tests.
 """
 
 from __future__ import annotations
 
 import copy
-import gzip
 import json
 import os
 from collections.abc import Callable, Mapping
@@ -46,10 +45,6 @@ CASES = {
 }
 # The folders of `CASES` whose cases `program_runs` gives, which read no file of a session build.
 LAID_HERE = (ENGINE / "build-blood" / "fixtures" / "compile-runs",)
-# The folders of gzipped whole runs, with the program each runs.
-KEPT = {
-    ENGINE / "sweep-blood" / "fixtures" / "kept": "ams-sweep",
-}
 # The edits that a `made` of the form `edit:<function>:<from>` names, filled by `register_edit` in the modules that define them.
 EDITS: dict[str, Callable[[bytes], bytes]] = {}
 
@@ -224,36 +219,8 @@ def lay(run: ProgramRun, at: Path, made_by: Callable[[str], bytes], *, place: st
         os.utime(path, (TIME, TIME))
 
 
-def read_kept(path: Path, program: str) -> list[ProgramRun]:
-    """The runs of the kept case `path`, a gzipped JSON object whose files and standard input hold one character for each byte (`make_kept_answers.py` beside it describes it), with what it keeps of each answer left out. The input is read back as UTF-8, with any other byte as a lone surrogate."""
-    kept = json.loads(gzip.decompress(path.read_bytes()))
-    case = f"{_case_name(path.parent)}/{path.name.removesuffix('.json.gz')}"
-    shared = {name: text.encode("latin-1") for name, text in kept["files"].items()}
-    runs = []
-    for run in kept["runs"]:
-        own = {name: text.encode("latin-1") for name, text in run["files"].items()}
-        goes_on = bool(run.get("goes_on", False))
-        files = own if goes_on else {**shared, **own}
-        runs.append(
-            ProgramRun(
-                name=f"{case}/{run['name']}",
-                program=program,
-                arguments=tuple(run["arguments"]),
-                input=run.get("input", "").encode("latin-1").decode(errors="surrogateescape"),
-                goes_on=goes_on,
-                files=files,
-                made={},
-                expect={},
-                masks=tuple(kept.get("masks", ())),
-                told=run.get("told", "") is not None,
-                executable=frozenset(name for name, data in files.items() if data.startswith(b"#!")),
-            )
-        )
-    return runs
-
-
 def program_runs(scratch: Path) -> list[ProgramRun]:
-    """Every run of the case folders under `LAID_HERE` and of the kept cases under `KEPT`, case by case in the order of their names. `scratch` is unused: these cases need no build."""
+    """Every run of the case folders under `LAID_HERE`, case by case in the order of their names. `scratch` is unused: these cases need no build."""
     del scratch
     # The edits the compile case folders name in `made`, which this registers.
     from engine.fixtures import compile_edits  # noqa: F401
@@ -262,7 +229,4 @@ def program_runs(scratch: Path) -> list[ProgramRun]:
     for home in LAID_HERE:
         for folder in sorted(home.glob("*/runs.json")):
             runs += read_case(folder.parent)
-    for home, program in KEPT.items():
-        for path in sorted(home.glob("*.json.gz")):
-            runs += read_kept(path, program)
     return runs

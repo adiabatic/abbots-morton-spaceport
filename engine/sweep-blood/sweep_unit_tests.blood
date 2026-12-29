@@ -1,13 +1,6 @@
 // Whole units of `sweep-font` over plain files: the segments a unit keeps, which no command shows, and the facts that `ams-build sweep-facts` writes. `engine/test_program_runs_units.py` runs whole units over the session build `sweep-mini` of `engine/fixtures/sweep_cases.py`.
 namespace ams_sweep
 
-/// Lays the files of a kept case into a folder.
-priv fn lay_case(name: str, at: str) needs { std.sys.Host, Posix } fails { SweepError, std.sys.IoError, std.os.Errno, std.Malformed, ams_kernel.JsonError } {
-    let packed = std.sys.Fs.read(sweep_package_file("fixtures/kept/$name.json.gz"))?
-    let doc = ams_kernel.parse_json(std.text.from_utf8(gunzip(packed)?)?)?
-    lay_files(doc, field_of(doc, doc.root, "files"), at)?
-}
-
 /// How many slots a unit keeps of the segments it shaped for a list, which is clean.
 priv fn segments_kept(texts: str) -> u64 needs { std.sys.Host, Harfbuzz } fails { SweepError } {
     let index = read_sweep_index(sweep_package_file("../build-blood/fixtures/sweep-facts/spec.json"))?

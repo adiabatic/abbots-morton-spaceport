@@ -155,6 +155,9 @@
  {
   "name": "its corpus, with the text the sweep found",
   "goes_on": true,
+  "made": {
+   "whole/@ID:sweep-commands:taken/combinations-a.json@/snapshot.json": "sweep-commands:taken/combinations-a.json"
+  },
   "arguments": [
    "review-corpus",
    "-",

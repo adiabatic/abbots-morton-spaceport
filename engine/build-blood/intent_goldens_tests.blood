@@ -156,14 +156,14 @@ test "each checkout gives the intent, or the refusal, of its golden" {
                     if leave_golden_json("$INTENT_CASES/golden/$name.json", text, 2) { continue }
                     goldens.push("$name.json")
                     let golden = ams_kernel.parse_json(std.sys.Fs.read_text("$folder/golden/$name.json")?)?
-                    assert_kept_text(name, text, ams_sweep.json_line(golden, golden.root))
+                    assert_same_text(name, text, ams_sweep.json_line(golden, golden.root))
                 },
                 .Err(error) => {
                     let refusal = "${error.message.replace(held.root, "<root>")}\n"
-                    assert_kept_text(name, refusal, "${right_refusal(name)}\n")
+                    assert_same_text(name, refusal, "${right_refusal(name)}\n")
                     if leave_golden("$INTENT_CASES/golden/$name.refused", refusal) { continue }
                     goldens.push("$name.refused")
-                    assert_kept_text(name, refusal, std.sys.Fs.read_text("$folder/golden/$name.refused")?)
+                    assert_same_text(name, refusal, std.sys.Fs.read_text("$folder/golden/$name.refused")?)
                 },
             }
         }
@@ -194,10 +194,10 @@ test "the font compiled from each checkout holds the intent of the checkout" {
                 assert refused.contains(part)
                 continue
             }
-            assert_kept_text("$name: the compile's refusal", refused, "")
+            assert_same_text("$name: the compile's refusal", refused, "")
             let told = checkout_read_back(held)?
             assert !told.starts_with("refused: ")
-            assert_kept_text(name, intent_differs(told)?, "")
+            assert_same_text(name, intent_differs(told)?, "")
         }
     }
 }
@@ -221,7 +221,7 @@ test "the compile and the intent refuse a document that is a list, and two glyph
             assert !std.sys.Fs.exists("${held.root}/R.otf")? && !std.sys.Fs.exists("${held.root}/B.otf")?
             let read = checkout_read_back(held)?
             for part in parts { assert compiled.contains(part) && read.contains(part) }
-            if name == "refused-document-list" { assert_kept_text(name, read, "refused: $compiled") }
+            if name == "refused-document-list" { assert_same_text(name, read, "refused: $compiled") }
             ran += 1
         }
         assert ran == 3
@@ -317,7 +317,7 @@ test "the fonts compiled from the seeded stores hold the intents of the stores" 
                 assert told.contains("both name") && told.contains("of which the compile keeps only the later")
                 continue
             }
-            assert_kept_text(name, intent_differs(told)?, "")
+            assert_same_text(name, intent_differs(told)?, "")
             fonts += 1
             let answer = ams_kernel.parse_json(told)?
             let report = ams_kernel.parse_json(answer.text(ams_sweep.field_of(answer, answer.root, "summary")))?
@@ -376,7 +376,7 @@ test "a read-back given the sources says what one given their intent says, and t
                 },
                 _ => {
                     let .Some(node) = held else { assert false }
-                    assert_kept_text(key.to_owned(), ams_sweep.json_line(given, node), ams_sweep.json_line(report, report.value(checked, at)))
+                    assert_same_text(key.to_owned(), ams_sweep.json_line(given, node), ams_sweep.json_line(report, report.value(checked, at)))
                 },
             }
         }

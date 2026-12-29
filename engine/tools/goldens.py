@@ -8,16 +8,15 @@ Whether a case passes or is refused is written by hand, in its file of cases or 
 
 A test that writes goldens has two tags, `@tag("golden", "golden-<group>")`. With `VARIABLE` naming an empty folder, such a test leaves there what it would hold to its golden (`engine/build-blood/golden_files_tests.blood`), and this module puts it in place only once every one of them has compiled and passed. A file in a folder of goldens (`_FOLDER`) that no test of the group left is one whose case is gone, and it is deleted. Then the same tests run again without the variable, against what is written. A few other tests read some of the goldens too, and `make blood-check` runs those. All of it runs the Blood sources as they stand.
 
-What is left is one JSON object to a file. `file` is the golden, by its path from `engine/`, and its `text` is the whole of it, unpacked where the golden's name ends in `.gz`. A file of cases holds answers among its inputs, so an answer names the object at `at`, a path of keys and list positions, and either the members to `set` there and the ones it is to be `without`, or a member, `edits`, that holds `text` as edits of the golden `base`. Such a file cannot be made anew when it is gone, because the inputs are nobody's answer.
+What is left is one JSON object to a file. `file` is the golden, by its path from `engine/`, and its `text` is the whole of it. A file of cases holds answers among its inputs, so an answer names the object at `at`, a path of keys and list positions, and either the members to `set` there and the ones it is to be `without`, or a member, `edits`, that holds `text` as edits of the golden `base`. Such a file cannot be made anew when it is gone, because the inputs are nobody's answer.
 
-Other expected values have another origin and are not written here: the kept answers of the sweep program's whole runs (`engine/sweep-blood/fixtures/make_kept_answers.py`), the spec loader's cases, the `expect` members in `readback/cases.json`, whose `said` phrases are clauses taken from the read-back's report when each case was written and kept by hand, and the ones that say what is right whatever the code answers, such as `engine/build-blood/fixtures/windows-parts/*.json`, the phrases of refusals, the `expect` members in `whole-read-backs/cases.json` and in the `runs.json` of each case folder of `engine/build-blood/fixtures/compile-runs/`, the verdicts of the pins (`engine/sweep-blood/fixtures/pins/verdicts.txt`), or a text in a test's source.
+Other expected values have another origin and are not written here: the spec loader's cases, the `expect` members in `readback/cases.json`, whose `said` phrases are clauses taken from the read-back's report when each case was written and kept by hand, and the ones that say what is right whatever the code answers, such as `engine/build-blood/fixtures/windows-parts/*.json`, the phrases of refusals, the `expect` members in `whole-read-backs/cases.json` and in the `runs.json` of each case folder of `engine/build-blood/fixtures/compile-runs/` and `engine/sweep-blood/fixtures/runs/`, the verdicts of the pins (`engine/sweep-blood/fixtures/pins/verdicts.txt`), or a text in a test's source.
 """
 
 from __future__ import annotations
 
 import argparse
 import difflib
-import gzip
 import json
 import os
 import re
@@ -108,12 +107,11 @@ def edits_of(base: str, text: str) -> list[list[Any]]:
     ]
 
 
-def _unpacked(path: Path) -> str | None:
-    """The text of the file at `path`, or None when it is not there or does not unpack."""
+def _text(path: Path) -> str | None:
+    """The text of the file at `path`, or None when it is not there or is not UTF-8."""
     try:
-        held = path.read_bytes()
-        return (gzip.decompress(held) if path.suffix == ".gz" else held).decode()
-    except OSError, EOFError, ValueError:
+        return path.read_bytes().decode()
+    except OSError, ValueError:
         return None
 
 
@@ -138,7 +136,7 @@ def texts(root: Path, left: Iterable[Mapping[str, Any]]) -> dict[str, str]:
         else:
             out[item["file"]] = item["text"]
     for file, items in answers.items():
-        text = _unpacked(root / blood_build.WORKSPACE / file)
+        text = _text(root / blood_build.WORKSPACE / file)
         if text is None:
             raise GoldenError(
                 f"{file} holds the inputs of its cases, and it is missing or does not read: restore it with git first"
@@ -156,7 +154,7 @@ def texts(root: Path, left: Iterable[Mapping[str, Any]]) -> dict[str, str]:
                 held.pop(name, None)
             if "edits" in item:
                 name, base = item["edits"], out.get(item["base"])
-                if base is None and (base := _unpacked(root / blood_build.WORKSPACE / item["base"])) is None:
+                if base is None and (base := _text(root / blood_build.WORKSPACE / item["base"])) is None:
                     raise GoldenError(f"{item['base']}, which {file} edits, is missing")
                 if edited(base, held.get(name, [])) != item["text"]:
                     held[name] = edits_of(base, item["text"])
@@ -188,13 +186,10 @@ def put(root: Path, made: Mapping[str, str | None]) -> list[str]:
             if there:
                 path.unlink()
                 lines.append(f"removed: {path.relative_to(root)}")
-        elif not there or _unpacked(path) != text:
+        elif not there or _text(path) != text:
             path.parent.mkdir(parents=True, exist_ok=True)
-            data = text.encode()
             beside = path.with_name(f"{path.name}.new")
-            beside.write_bytes(
-                gzip.compress(data, compresslevel=9, mtime=0) if path.suffix == ".gz" else data
-            )
+            beside.write_bytes(text.encode())
             beside.replace(path)
             lines.append(f"{'changed' if there else 'new'}: {path.relative_to(root)}")
     return lines
