@@ -26,6 +26,17 @@ Git holds the history, so a checked-in note earns its place only by recording th
   - No “used to” / “no longer” / “retired” / “now” narration; rewrite the current state in place.
   - The before-and-after belongs in the commit message.
 
+## Kerning
+
+These are the user's preferences, not exact rules. When you can't tell whether a pair looks right, show it to the user and ask.
+
+- Letters look one pixel apart.
+- Letters' pixels don't touch, even diagonally, except where the letters join.
+- A letter doesn't invade its neighbor's personal space, even where it could go closer without touching.
+- Pairs with similar shapes are kerned alike. An exception needs a reason in the shapes: the bottom right of ·Roe is like ·At's, but not ·Ox's.
+- Diacritical marks count as part of the letter's shape, wherever they are: above, below or through it. How close the ã of "fã" goes to the f depends on the tilde, and how close a j goes under ą depends on the ogonek. A mark touches nothing it shouldn't, and a letter may move in around one that isn't in its way, as in "naïve".
+- When a punctuation mark is between two letters, like the hyphen in "a-b", the gaps on its two sides look the same size, and it touches neither letter. Marks of one family, such as the dashes, usually share a value, but ask before applying one to the whole family.
+
 ## Performance
 
 - `doc/parallelism.md` says how to override a fan-out's width for a run and has the coding guidance on speed, working sets and SSD writes.
