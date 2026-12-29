@@ -160,11 +160,11 @@ test "a difference's units show a sample of its texts" {
     }
     let few: Vec<Vec<u32>> = [[0x61, 0x41], [0x61, 0x42], [0x61, 0x43], [0x62, 0x41], [0x63, 0x41]]
     let many = sampled(grids[1])
-    assert sampled(grids[0]) == few && many.len() == 40
+    assert sampled(grids[0]) == few && many.len() == UNITS_A_DIFFERENCE
     // The first letter leads 26 of the 51 texts to choose from, and the sample reaches the end of the rest.
     let led: u64 = 0
     for text in many { if text[0] == 0x61 { led += 1 } }
-    assert led == 21 && many[39][0] == 0x79
+    assert led == 7 && many[11][0] == 0x76
     // Letters and digits come before the rest.
     assert sampled([[0x21, 0x61], [0x62, 0x61]])[0] == [0x62u32, 0x61]
 }
@@ -246,18 +246,18 @@ test "each text of a difference has one unit whose verdict is for it" {
     for lead in 0x41u32..0x4B { for accent in [0x300u32, 0x301] { texts.push([lead, accent]) } }
     let sample = sampled(texts)
     let shares = shared_out(texts, sample)
-    assert sample.len() == 11 && shares.len() == 2
+    assert sample.len() == 11 && shares.len() == 11
     let held: Set<Vec<u32>> = Set.new()
     for at in 0..shares.len() {
         // A unit answers for what it shows, first.
-        for place in 0..std.num.min(TEXTS_A_UNIT, sample.len() - at * TEXTS_A_UNIT) { assert shares[at][place] == sample[at * TEXTS_A_UNIT + place] }
+        assert shares[at][0] == sample[at]
         for text in shares[at] { assert held.insert(text.clone()) }
     }
     assert held.len() == texts.len()
     // A text that no unit shows goes with its accent, and one that joins moves no other.
-    assert shares[0].contains([0x4A, 0x301]) && !shares[1].contains([0x4A, 0x301])
+    assert shares[1].contains([0x4A, 0x301]) && !shares[0].contains([0x4A, 0x301])
     let more = texts.clone()
     more.push([0x4A, 0x302])
     let wider = shared_out(more, sampled(more))
-    assert wider[0] == shares[0]
+    assert wider[0] == shares[0] && wider[1] == shares[1]
 }

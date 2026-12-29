@@ -404,7 +404,8 @@ priv fn find_units(request: CorpusRequest, snapshot: Snapshot, sweep: Option<Swe
         already.redrawn = already.redrawn || !codes.is_empty()
         extra.append_copy(codes)
         extra.append_copy(held.set_units(mut book, mut fonts, sets)?)
-        extra.append_copy(held.pair_units(mut book, mut fonts, mut already)?)
+        let pairs = held.pair_units(mut book, mut fonts, mut already, extra)?
+        extra.append_copy(pairs)
         extra.append_copy(held.context_units(mut book, mut fonts, mut already)?)
     }
     let new_kern = path_in(request.new, "kern.tsv")

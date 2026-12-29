@@ -57,6 +57,9 @@ RETRY_AFTER_S = 1
 NAMER_DOT = 0x00B7
 NAMER_DOT_STAND_IN = 0xF8FF
 BROWSER_FONT_ROUTE = r"/fonts/browser/(before|after)\.otf"
+REFERENCE_FONT_ROUTE = (
+    r"/fonts/browser/reference/(Inter-Regular\.otf|NotoSans-Regular\.ttf|Andika-Regular\.ttf)"
+)
 MISSING_FONT_ROUTE = r"/fonts/browser/(before|after)-missing\.otf"
 LIVE_KERN_FONT_ROUTE = r"/fonts/browser/after-live-kern\.otf"
 STORE_LOCKED = {
@@ -378,6 +381,13 @@ def main() -> None:
             self.set_header("Content-Type", "font/otf")
             self.finish(body)
 
+    class ReferenceFontHandler(RequestHandler):
+        """Serve a font of the checkout's reference/ that shows where an accent usually goes (`REFERENCE_FONTS` in engine/review/static/render.js)."""
+
+        def get(self, name: str) -> None:
+            self.set_header("Content-Type", f"font/{name[-3:]}")
+            self.finish((REPO_ROOT / "reference" / name).read_bytes())
+
     class LiveKernFontHandler(RequestHandler):
         """Serve the corpus's fonts/after.otf with its rune kern lookup rebuilt from the kern values the rune files on disk resolve to and the namer dot's stand-in mapped (`KernRoutes.live_font`), for the app's preview box. `X-AMS-Kern-Values` says whether it carries the live values or the After font's own, and `X-AMS-Kern-Reason`, percent-encoded, why not; a request whose `If-None-Match` names the answer's ETag gets a 304."""
 
@@ -414,6 +424,7 @@ def main() -> None:
                 (LIVE_KERN_FONT_ROUTE, LiveKernFontHandler),
                 (BROWSER_FONT_ROUTE, BrowserFontHandler),
                 (MISSING_FONT_ROUTE, MissingFontHandler),
+                (REFERENCE_FONT_ROUTE, ReferenceFontHandler),
             ] + super().get_web_handlers(script)
 
     server = ReviewServer()

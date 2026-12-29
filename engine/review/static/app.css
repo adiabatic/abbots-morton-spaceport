@@ -14,6 +14,27 @@
 }
 
 @font-face {
+  font-family: "AMS Review Inter";
+  src: url("fonts/browser/reference/Inter-Regular.otf") format("opentype");
+  font-weight: 400;
+  font-style: normal;
+}
+
+@font-face {
+  font-family: "AMS Review Noto Sans";
+  src: url("fonts/browser/reference/NotoSans-Regular.ttf") format("truetype");
+  font-weight: 400;
+  font-style: normal;
+}
+
+@font-face {
+  font-family: "AMS Review Andika";
+  src: url("fonts/browser/reference/Andika-Regular.ttf") format("truetype");
+  font-weight: 400;
+  font-style: normal;
+}
+
+@font-face {
   /* The characters only the other side's font has, drawn as this side's .notdef (`missing_character_font` in engine/review/serve.py). */
   font-family: "AMS Review Before Missing";
   src: url("fonts/browser/before-missing.otf") format("opentype");
@@ -1621,7 +1642,7 @@ details.group {
   }
 }
 
-/* The unit's text in the Mac's system font (`withReference` in static/app.js), at the size of the magnified samples and without the stylistic sets of the sample it stands in. */
+/* The unit's text in the fonts that show where its accents usually go (`withReferences` in static/app.js), at the size of the magnified samples and without the stylistic sets of the sample it stands in. */
 .reference {
   flex: 0 1 auto;
   min-width: 0;
@@ -1632,9 +1653,27 @@ details.group {
   white-space: pre;
   overflow-x: auto;
 
+  &.inter {
+    font-family: "AMS Review Inter", monospace;
+  }
+
+  &.noto-sans {
+    font-family: "AMS Review Noto Sans", monospace;
+  }
+
+  &.andika {
+    font-family: "AMS Review Andika", monospace;
+  }
+
   &.several {
     font-size: 22px;
   }
+}
+
+.no-reference {
+  flex: 0 1 10rem;
+  font: 11px/1rem var(--chrome-font);
+  opacity: 0.7;
 }
 
 /* Room for the accents that reach past a line's box, where the samples' scrolling boxes would cut them off (`accentClasses` in static/render.js). One accent on a letter reaches a fraction of a pixel past it, a second above up to 0.4em, and a second below up to 0.3em. The room above is whole pixels of the font, and the rest half ones, so that the magnified text and its grid land on the same screen pixels. San Francisco's accent alone also reaches past the text's end. */

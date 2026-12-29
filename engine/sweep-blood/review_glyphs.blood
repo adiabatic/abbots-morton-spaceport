@@ -1,6 +1,6 @@
 // The review units of the glyphs whose facts differ between the fonts or that one font alone has, and of the facing pairs whose kern value moved.
 //
-// A glyph unit's text is the first of these whose run holds the glyph: one of its eight shortest certificates, in the font and the configuration of the table that settles to it; a code point that either font's character map gives it, alone, or twice where its advance or bearing changed, so that the text shows where the next one lands; one of the kerning inventory's eight shortest texts with it. The unit is under every settled configuration whose run holds it. Failing those, under each set that settles nothing: its rune's letters alone, then after a ZWNJ, then the shortest certificates of the glyph it is a copy of, which is its name less the set's suffix. Failing those too, it is under every combination of the stylistic sets whose run holds it of one of the eight shortest certificates that settle to it in either build's table for every combination. Failing that, it has no text.
+// A glyph unit's text is the first of these whose run holds the glyph: one of its eight shortest certificates, in the font and the configuration of the table that settles to it; a code point that either font's character map gives it, alone, or twice where its advance or bearing changed, so that the text shows where the next one lands; one of the kerning inventory's eight shortest texts with it. The unit is under every settled configuration whose run holds it. Failing those, under each set that settles nothing: its rune's letters alone, then after a ZWNJ, then the shortest certificates of the glyph it is a copy of, which is its name less the set's suffix. Failing those too, it is under every combination of the stylistic sets whose run holds it of one of the eight shortest certificates that settle to it in either build's table for every combination. Failing that, it is the characters that its name is made of, such as an x and a combining tilde for `x_uni0303`, where their run holds it. Failing that, it has no text.
 //
 // A kern unit's text is the kerning inventory's witness of its pair, where the inventory's pairs are the new table's rows side for side, and else the letters of its two runes.
 namespace ams_sweep
@@ -276,6 +276,16 @@ priv fn GlyphSearch.combined_text(s: GlyphSearch, book: ReviewBook, mut fonts: I
     .None
 }
 
+/// The characters that a glyph's name is made of, and the settled configurations whose run of them holds it.
+priv fn GlyphSearch.typed_text(s: GlyphSearch, mut book: ReviewBook, mut fonts: InkFonts, glyph: u32) -> Option<(u32, Vec<u32>)> needs { Harfbuzz } fails { SweepError } {
+    let name = book.name(glyph).to_owned()
+    let typed: Vec<u32> = []
+    for part in name.split("_") { if s.codes.get_view(book.id(part)) is .Some(codes) { typed.push(codes[0]) } else { return .None } }
+    let settled: Vec<u32> = book.lists.get(book.settled).to_vec()
+    let configs = book.glyph_configs(mut fonts, typed, glyph, settled)?
+    if configs.is_empty() { .None } else { .Some((book.texts.intern(typed), configs)) }
+}
+
 /// Adds a glyph's change to the book.
 pub fn ReviewBook.add_glyph(mut b: ReviewBook, change: GlyphChange) -> Subject {
     let old = if change.old.is_empty() { 0 } else { b.id(change.old) }
@@ -301,6 +311,8 @@ pub fn GlyphSearch.units(s: GlyphSearch, mut book: ReviewBook, mut fonts: InkFon
             out.push(book.unit(.Glyph, subject, book.lists.intern([set]), found.text, kinds, found.found_by))
         } else if s.combined_text(book, mut fonts, glyph)? is .Some((text, configs)) {
             out.push(book.unit(.Glyph, subject, book.lists.intern(configs), text, kinds, "the shortest certificate of the table for every combination that settles to it"))
+        } else if s.typed_text(mut book, mut fonts, glyph)? is .Some((text, configs)) {
+            out.push(book.unit(.Glyph, subject, book.lists.intern(configs), text, kinds, "the characters its name is made of"))
         } else {
             out.push(book.unit(.Glyph, subject, book.settled, 0, kinds, "no text: no certificate, code point, kerning-inventory text or set holds it"))
         }

@@ -134,6 +134,29 @@ test "a glyph that only a combination settles to is shown by the shortest certif
     }
 }
 
+test "a glyph of a letter and the mark after it is shown by the two, where a run of them holds it" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz } {
+        let old = ink_font(["x 100 0-50", "uni0303 0 0-50"], [])
+        let new = ink_font(["x 100 0-50", "uni0303 0 0-50", "x_uni0303 100 0-50", "x_uni0304 100 0-50", "uni0303_x 100 0-50"], [])
+        let fonts = open_ink_fonts(old, new)?
+        defer fonts.close()
+        let book = ReviewBook.over(fonts.names)
+        for config in SETTLED_CONFIGS {
+            put_runs(mut fonts, mut book, [0xE001, 0xE002], config, "x@0 uni0303@0", "x_uni0303@0")?
+            put_runs(mut fonts, mut book, [0xE002, 0xE001], config, "uni0303@0 x@1", "uni0303@0 x@1")?
+        }
+        let search = GlyphSearch { certificates: [], ranges: Map.new(), codes: Map.new(), sets: [], combinations: [], combined: [] }
+        search.codes.insert(book.id("x"), [0xE001])
+        search.codes.insert(book.id("uni0303"), [0xE002])
+        let changes: Vec<GlyphChange> = []
+        for name in ["x_uni0303", "x_uni0304", "uni0303_x"] { changes.push(GlyphChange { name: name.clone(), old: "", new: "n", differs: ["added"] }) }
+        let units = search.units(mut book, mut fonts, changes, [])?
+        assert book.texts.get(units[0].text) == [0xE001, 0xE002] && book.name(units[0].found_by) == "the characters its name is made of"
+        // The font has no glyph of the other's mark, and draws the last one's characters as two.
+        assert units[1].text == 0 && units[2].text == 0
+    }
+}
+
 test "a change that two combinations show in different texts is one unit where the first one's text shows it under both" {
     provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz } {
         let fonts = open_ink_fonts(ink_font(["qsIt 100 0-50"], []), ink_font(["qsIt 100 0-50"], []))?

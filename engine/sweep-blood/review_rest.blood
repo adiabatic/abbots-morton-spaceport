@@ -4,7 +4,7 @@
 //
 // Sets: what a stylistic set that settles nothing does to a character alone, or after a ZWNJ, where the two fonts draw it differently under the set and not only as they do without it.
 //
-// Pairs: where a rule that every run is shaped with differs, other than the letters' settling, the cursive attachment and the contextual lookups of `kern`, every ordered pair of the characters outside Quikscript is shaped with kerning on. The pairs moved from one placement to another share units, and so do the ones composed otherwise. A unit shows a few of them, says how many there are, and lists them all in its explain panel and its identity.
+// Pairs: where a rule that every run is shaped with differs, other than the letters' settling, the cursive attachment and the contextual lookups of `kern`, every ordered pair of the characters outside Quikscript is shaped with kerning on. A unit shows one pair. Of the pairs moved from one placement to another, some have one, which says how many there are and lists them all in its explain panel and its identity. A pair composed otherwise has one, which a machine check approves where it draws as it did, unless it is one glyph that has a unit.
 //
 // Contexts: where a rule of `calt` that changes a glyph of no letter differs, such as the namer dot's, every text of three characters around each character it changes is shaped, and the texts whose middle is drawn otherwise share units as the pairs do.
 //
@@ -15,8 +15,7 @@ namespace ams_sweep
 priv const UNASKED: [str; 14] = ["abvm", "blwm", "calt", "ccmp", "clig", "curs", "dist", "kern", "liga", "locl", "mark", "mkmk", "rclt", "rlig"]
 
 /// How many texts one unit shows, and how many units one difference has at most.
-priv const TEXTS_A_UNIT: u64 = 8
-priv const UNITS_A_DIFFERENCE: u64 = 5
+priv const UNITS_A_DIFFERENCE: u64 = 12
 
 /// What the corpus shows already, as [`Rest.lines`] reads it.
 pub struct AlreadyShown {
@@ -1164,13 +1163,15 @@ priv fn TextGroups.add(mut g: TextGroups, key: [u64], text: [u32]) {
     g.texts[id].push(text.to_vec())
 }
 
-/// The units of the pairs outside Quikscript that a rule every run is shaped with places or composes differently.
-pub fn Rest.pair_units(rest: Rest, mut book: ReviewBook, mut fonts: InkFonts, mut already: AlreadyShown) -> Vec<ReviewUnit> needs { Harfbuzz } fails { SweepError } {
+/// The units of the pairs outside Quikscript that a rule every run is shaped with places or composes differently, but for one that is a single glyph in either font which one of `units` shows.
+pub fn Rest.pair_units(rest: Rest, mut book: ReviewBook, mut fonts: InkFonts, mut already: AlreadyShown, units: [ReviewUnit]) -> Vec<ReviewUnit> needs { Harfbuzz } fails { SweepError } {
     let out: Vec<ReviewUnit> = []
     if !rest.direct_rules_moved() { return out }
     let shared = rest.shared_codes(fonts)?
     let moved = TextGroups { keys: ams_kernel.ListPool.new(), texts: [] }
     let composed: Vec<ComposedPair> = []
+    let alone: Set<u32> = Set.new()
+    for unit in units { if unit.text != 0 { for at in 0..unit.part_count() { for (name, _) in book.named_glyphs(book.part(unit, at).subject) { let _ = alone.insert(name) } } } }
     let key: Vec<u64> = []
     for lead in 0..shared.codes.len() {
         if family_of(shared.codes[lead]).is_some() { continue }
@@ -1184,7 +1185,8 @@ pub fn Rest.pair_units(rest: Rest, mut book: ReviewBook, mut fonts: InkFonts, mu
             let middle = key.len()
             push_placement(mut key, fonts.placement(1, new)?)
             if !same_glyphs(old, new) && !(rest.is_plain(old, mapped, 0) && rest.is_plain(new, mapped, 1)) {
-                composed.push(ComposedPair { text, old: fonts.run_names(old, .None), new: fonts.run_names(new, .None) })
+                let shown = (old.len() == 1 && alone.contains(book.id(fonts.name(old[0].name)))) || (new.len() == 1 && alone.contains(book.id(fonts.name(new[0].name))))
+                if !shown { composed.push(ComposedPair { text, old: fonts.run_names(old, .None), new: fonts.run_names(new, .None) }) }
             } else if key[0..middle] != key[middle..] {
                 moved.add(key, text)
             } else {
@@ -1260,7 +1262,7 @@ priv fn same_middles(old: [InkGlyph], new: [InkGlyph]) -> bool {
     }
 }
 
-/// The texts of a difference that its units show: first the ones of letters and digits alone, each only if it has a character at a place where no text before it has it. Where those are more than the units hold, they show some from all along that order, so that no script is left out for coming last in it.
+/// The texts of a difference that its units show, one each: first the ones of letters and digits alone, each only if it has a character at a place where no text before it has it. Where those are more than the units hold, they show some from all along that order, so that no script is left out for coming last in it.
 priv fn sampled(texts: [Vec<u32>]) -> Vec<Vec<u32>> {
     let ordered: Vec<(bool, u64)> = []
     for at in 0..texts.len() {
@@ -1276,10 +1278,9 @@ priv fn sampled(texts: [Vec<u32>]) -> Vec<Vec<u32>> {
         for place in 0..texts[at].len() { if seen.insert((place, texts[at][place])) { fresh = true } }
         if fresh { out.push(texts[at].clone()) }
     }
-    let most = TEXTS_A_UNIT * UNITS_A_DIFFERENCE
-    if out.len() <= most { return out }
-    let spread: Vec<Vec<u32>> = Vec.with_capacity(most)
-    for at in 0..most { spread.push(out[at * out.len() / most].clone()) }
+    if out.len() <= UNITS_A_DIFFERENCE { return out }
+    let spread: Vec<Vec<u32>> = Vec.with_capacity(UNITS_A_DIFFERENCE)
+    for at in 0..UNITS_A_DIFFERENCE { spread.push(out[at * out.len() / UNITS_A_DIFFERENCE].clone()) }
     spread
 }
 
@@ -1296,33 +1297,31 @@ priv struct TextDifference {
     by: str,
 }
 
-/// The texts of a difference shared out among the chunks of its sample, so that each has one unit whose verdict is for it: the chunk that shows it, or else the first that shows its last character at the same place, which of a letter and an accent is the accent, or else any other of its characters. The first chunk takes what is left.
+/// The texts of a difference shared out among those of its sample, so that each has one unit whose verdict is for it: the unit that shows it, or else the first that shows its last character at the same place, which of a letter and an accent is the accent, or else any other of its characters. The first unit takes what is left.
 priv fn shared_out(texts: [Vec<u32>], sample: [Vec<u32>]) -> Vec<Vec<Vec<u32>>> {
     let out: Vec<Vec<Vec<u32>>> = []
     let shown: Map<Vec<u32>, u64> = Map.new()
     let placed: Map<(u64, u32), u64> = Map.new()
     for at in 0..sample.len() {
-        let chunk = at / TEXTS_A_UNIT
-        if chunk == out.len() { out.push([]) }
-        out[chunk].push(sample[at].clone())
-        shown.insert(sample[at].clone(), chunk)
-        for place in 0..sample[at].len() { if !placed.contains((place, sample[at][place])) { placed.insert((place, sample[at][place]), chunk) } }
+        out.push([sample[at].clone()])
+        shown.insert(sample[at].clone(), at)
+        for place in 0..sample[at].len() { if !placed.contains((place, sample[at][place])) { placed.insert((place, sample[at][place]), at) } }
     }
     for text in texts {
         if shown.contains(text) { continue }
-        let chunk: Option<u64> = .None
+        let unit: Option<u64> = .None
         let place = text.len()
-        while place > 0 && chunk.is_none() {
+        while place > 0 && unit.is_none() {
             place -= 1
-            chunk = placed.lookup((place, text[place]))
+            unit = placed.lookup((place, text[place]))
         }
-        out[chunk ?? 0].push(text.clone())
+        out[unit ?? 0].push(text.clone())
     }
     out
 }
 
-/// How a sentence says which of a difference's units it is of, and that its verdict is for `own` of the texts, `held` of which it shows.
-priv fn of_the_units(at: u64, count: u64, held: u64, own: u64, noun: str) -> str { "This is unit ${at + 1} of the $count that show them, with $held of the ${noun}s, and its verdict is for ${if own == held { "those" } else { "those and for ${own - held} more that share a character with one of them" }}" }
+/// How a sentence says which of a difference's units it is of, and that its verdict is for `own` of the texts, one of which it shows.
+priv fn of_the_units(at: u64, count: u64, own: u64) -> str { "This is unit ${at + 1} of the $count that show them, and its verdict is for this one${if own == 1 { "" } else { " and for ${own - 1} more that share a character with it" }}" }
 
 /// Texts with spaces between, as a row key and an explain panel have them.
 priv fn spelled_texts(texts: [Vec<u32>]) -> str {
@@ -1334,25 +1333,13 @@ priv fn spelled_texts(texts: [Vec<u32>]) -> str {
     out
 }
 
-/// Texts with a space between, as one text.
-priv fn chunk_text(texts: [Vec<u32>]) -> Vec<u32> {
-    let out: Vec<u32> = []
-    for at in 0..texts.len() {
-        if at > 0 { out.push(0x20) }
-        for point in texts[at] { out.push(point) }
-    }
-    out
-}
-
 /// The units of the texts of one difference.
 priv fn ReviewBook.difference_units(mut b: ReviewBook, move d: TextDifference, texts: [Vec<u32>], mut out: Vec<ReviewUnit>) {
     let sample = sampled(texts)
-    let count = (sample.len() + TEXTS_A_UNIT - 1) / TEXTS_A_UNIT
     let shares = shared_out(texts, sample)
-    for at in 0..count {
-        let chunk = sample[at * TEXTS_A_UNIT..std.num.min((at + 1) * TEXTS_A_UNIT, sample.len())]
-        let sentence = "${counted(texts.len(), d.noun)}${d.how} ${if texts.len() == 1 { "is" } else { "are" }} ${d.verb}: ${d.after}, where the accepted build has ${d.before}. ${of_the_units(at, count, chunk.len(), shares[at].len(), d.noun)}"
-        out.push(b.shown_unit(ShownChange { what: "${d.what} ${spelled_texts(chunk)}", old: d.before.clone(), new: d.after.clone(), sentence, lead: chunk[0][0], texts: .Some(spelled_texts(texts)), own: shares[at].clone(), kerned: d.kerned }, b.settled, chunk_text(chunk), "changed", d.by, true))
+    for at in 0..sample.len() {
+        let sentence = "${counted(texts.len(), d.noun)}${d.how} ${if texts.len() == 1 { "is" } else { "are" }} ${d.verb}: ${d.after}, where the accepted build has ${d.before}. ${of_the_units(at, sample.len(), shares[at].len())}"
+        out.push(b.shown_unit(ShownChange { what: "${d.what} ${plus_points(sample[at])}", old: d.before.clone(), new: d.after.clone(), sentence, lead: sample[at][0], texts: .Some(spelled_texts(texts)), own: shares[at].clone(), kerned: d.kerned }, b.settled, sample[at], "changed", d.by, true))
     }
 }
 
@@ -1363,33 +1350,10 @@ priv struct ComposedPair {
     new: str,
 }
 
-/// The units of the pairs that either font composes, each with the glyphs it is in both.
+/// A unit for each pair that either font composes, with the glyphs it is in both.
 priv fn ReviewBook.composed_units(mut b: ReviewBook, pairs: [ComposedPair], by: str, mut out: Vec<ReviewUnit>) {
-    if pairs.is_empty() { return }
-    let texts: Vec<Vec<u32>> = []
-    let places: Map<(u32, u32), u64> = Map.new()
-    let every: str = ""
-    for at in 0..pairs.len() {
-        texts.push([pairs[at].text[0], pairs[at].text[1]])
-        places.insert((pairs[at].text[0], pairs[at].text[1]), at)
-        if at > 0 { every.push(", ") }
-        every.push("${plus_points(pairs[at].text)} ${pairs[at].old} -> ${pairs[at].new}")
-    }
-    let sample = sampled(texts)
-    let count = (sample.len() + TEXTS_A_UNIT - 1) / TEXTS_A_UNIT
-    let shares = shared_out(texts, sample)
-    for at in 0..count {
-        let chunk = sample[at * TEXTS_A_UNIT..std.num.min((at + 1) * TEXTS_A_UNIT, sample.len())]
-        let old: Vec<str> = []
-        let new: Vec<str> = []
-        let became: Vec<str> = []
-        for place in 0..chunk.len() {
-            let pair: view ComposedPair = pairs[places.lookup((chunk[place][0], chunk[place][1])) ?? 0]
-            old.push(pair.old.clone())
-            new.push(pair.new.clone())
-            became.push("${plus_points(pair.text)} is ${pair.new}, where the accepted build has ${pair.old}")
-        }
-        let sentence = "${counted(pairs.len(), "pair")} outside Quikscript ${if pairs.len() == 1 { "is" } else { "are" }} composed differently: ${std.text.join(became, "; ")}. ${of_the_units(at, count, chunk.len(), shares[at].len(), "pair")}"
-        out.push(b.shown_unit(ShownChange { what: "pairs ${spelled_texts(chunk)}", old: std.text.join(old, ", "), new: std.text.join(new, ", "), sentence, lead: chunk[0][0], texts: .Some(every.clone()), own: shares[at].clone(), kerned: true }, b.settled, chunk_text(chunk), "changed", by, true))
+    for pair in pairs {
+        let sentence = "${plus_points(pair.text)} is ${pair.new}, where the accepted build has ${pair.old}"
+        out.push(b.shown_unit(ShownChange { what: "pairs ${plus_points(pair.text)}", old: pair.old.clone(), new: pair.new.clone(), sentence, lead: pair.text[0], texts: .Some("${plus_points(pair.text)} ${pair.old} -> ${pair.new}"), own: [[pair.text[0], pair.text[1]]], kerned: true }, b.settled, pair.text, "changed", by, false))
     }
 }

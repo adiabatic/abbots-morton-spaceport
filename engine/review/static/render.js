@@ -115,12 +115,45 @@ export function accentClasses(unit) {
   return classes;
 }
 
-// What San Francisco can show the usual form of in a unit's text, or null: of a unit of characters outside Quikscript, the words that draw something and whose accents all compose with their letters. San Francisco has no place for the accent of a letter that Unicode has no single character for, such as H̄, and draws it at the letter's right edge. Quikscript's letters are private-use code points, which it lacks or gives pictures of its own.
-export function referenceText(unit) {
-  if (unit?.group !== 'non-quikscript' || typeof unit.text_entities !== 'string') return null;
+// Whether a font places every accent of a word, given in NFC, that does not compose with its letter: `cedilla` and `ogonek` are the letters it places those under, and `above` the accents it places over every letter but those in `notAbove`.
+const accentPlacer = ({ cedilla = '', ogonek, above, notAbove }) => {
+  const placedBelow = new RegExp(`(?<=[${cedilla}])\u0327|(?<=[${ogonek}]\u0327?)\u0328`, 'gu');
+  const placedAbove = new RegExp(`(?<=(?![${notAbove}])\\p{L}\\p{M}*)[${above}]`, 'gu');
+  return (word) => !/\p{M}/u.test(word.normalize('NFD').replace(placedBelow, '').normalize('NFC').replace(placedAbove, ''));
+};
+const interPlaces = accentPlacer({ ogonek: 'QYy\u00D8\u00F8\u0131', above: '\u0300-\u0304\u0307\u0308\u030A', notAbove: '\\p{Script=Greek}\u00B5\u0135\u00DE\u00DF\u00F0\u00FE\u1E9E\u2113' });
+const notoSansPlaces = accentPlacer({ cedilla: 'ACDEGHIKLNORSTUacdeghiklnorstu', ogonek: 'A-Za-z\u00C6\u00D0\u00D8\u00DE\u00DF\u00E6\u00F0\u00F8\u00FE\u0131\u0237', above: '\u0300-\u0304\u0307\u0308\u030A\u030B', notAbove: '\\p{Script=Greek}\u00AA\u00B5\u00BA\u1E9E\u2113' });
+const INTER_LACKS = /[\p{Script=Shavian}\u2215\u2219\u2324\u23FB\u25CC\u2610-\u2612\u2669\u2699\u276C-\u276F\u{1F310}]/u;
+
+// The fonts that show where an accent usually goes in a text outside Quikscript, at the right of a unit's after sample, each with whether it can show a word, given in NFC. San Francisco has no place for the accent of a letter that Unicode has no single character for, such as H̄, and draws it at the letter's right edge. The rest are in reference/. Noto Sans is version 1.06, since version 2 centers a cedilla or an ogonek under a letter it has no place for one on, such as M. A `fallback` font shows only the words that no other font can.
+export const REFERENCE_FONTS = [
+  { name: 'San Francisco', className: 'san-francisco', shows: (word) => !/\p{M}/u.test(word) },
+  { name: 'Inter', className: 'inter', shows: (word) => !INTER_LACKS.test(word) && interPlaces(word) },
+  // It places no cedilla under a letter with another accent, such as Ó.
+  { name: 'Noto Sans', className: 'noto-sans', fallback: true, shows: (word) => !/\P{ASCII}\u0327/u.test(word) && notoSansPlaces(word) },
+  {
+    name: 'Andika',
+    className: 'andika',
+    fallback: true,
+    shows: accentPlacer({ cedilla: 'ACDEGHIKLMNORSTUVa-ik-npr-vxz\u00E6\u0131', ogonek: 'AEIJOUVYaeijmouvy\u00E6\u00F8\u0131\u0237', above: '\u0300-\u0304\u0307\u0308\u030A\u030B', notAbove: '\u00AA\u00B5\u00BA\u0393-\u03A9\u1F00-\u1FFF\u2113' }),
+  },
+];
+
+// The texts that show where the accents of a unit's text usually go, each with its font, and whether some letter's accent has no place in any of the fonts. The texts are the words that draw something and that the font can show. Quikscript's letters are private-use code points, which the fonts lack or give pictures of their own.
+export function references(unit) {
+  if (unit?.group !== 'non-quikscript' || typeof unit.text_entities !== 'string') return { shown: [], unplaced: false };
   const text = unit.text_entities.replace(/&#x([0-9a-f]+);/giu, (_entity, hex) => String.fromCodePoint(Number.parseInt(hex, 16)));
-  const words = text.normalize('NFC').split(' ').filter((word) => /[^\p{Z}\p{C}\p{Default_Ignorable_Code_Point}]/u.test(word) && !/[\p{M}\p{Co}]/u.test(word));
-  return words.length ? words.join(' ') : null;
+  let words = text.normalize('NFC').split(' ').filter((word) => /[^\p{Z}\p{C}\p{Default_Ignorable_Code_Point}]/u.test(word) && !/\p{Co}/u.test(word));
+  const shown = [];
+  for (const fallback of [false, true]) {
+    const fonts = REFERENCE_FONTS.filter((font) => Boolean(font.fallback) === fallback);
+    for (const font of fonts) {
+      const held = words.filter(font.shows);
+      if (held.length) shown.push({ font, text: held.join(' ') });
+    }
+    words = words.filter((word) => !fonts.some((font) => font.shows(word)));
+  }
+  return { shown, unplaced: words.some((word) => /\p{L}\p{M}/u.test(word)) };
 }
 
 const MACHINE_CHECKS = ['ink_identical', 'picture_identical'];

@@ -896,9 +896,11 @@ def test_a_namer_dot_rule_changed_beside_a_changed_row_is_a_unit(world, tmp_path
     font = _font(midword=tuple(name for name in ACCEPTED.midword if name != "five"))
     corpus = _against(world, _built(tmp_path / "new", "fp-new", spec, font), spec)
     assert _keys(corpus, "join ")
-    (key,) = _keys(corpus, "glyph contexts ")
-    assert key.startswith("glyph contexts U+0035+00B7+E667") and key.endswith(f": {DOT} -> {MARK}")
-    unit = corpus.one("glyph contexts ")
+    keys = _keys(corpus, "glyph contexts ")
+    assert all(
+        key.startswith("glyph contexts U+0035+00B7+") and key.endswith(f": {DOT} -> {MARK}") for key in keys
+    )
+    unit = corpus.one("glyph contexts U+0035+00B7+E667")
     assert unit in corpus.human and unit["kerning"] is False
     assert (
         "of three characters are drawn differently in the middle: periodcentered.lowered, where the accepted build has periodcentered"
@@ -923,7 +925,7 @@ def test_an_accent_attached_where_a_glyph_was_composed_is_units_and_no_line(tmp_
         spec=kernable_spec(),
     )
     corpus = _against((tmp_path, None, taken), _built(tmp_path / "new", "fp-new", font=attached))
-    assert corpus.one("glyph pairs U+0065+0301: eacute -> e uni0301")
+    assert corpus.one("glyph eacute: ")["codepoints"] == "00E9"
     assert corpus.unshown == []
 
 
@@ -951,8 +953,8 @@ def test_a_pair_kerned_otherwise_in_the_texts_of_a_changed_dot_rule_is_a_line(tm
     midword = tuple(name for name in ACCEPTED.midword if name != "five")
     font = _font(midword=midword, more=kern(-100))
     corpus = _against((tmp_path, None, taken), _built(tmp_path / "new", "fp-new", font=font))
-    unit = corpus.one("glyph contexts ")
-    assert unit["kerning"] is False and "U+0035+00B7+E667" in unit["explain"]
+    unit = corpus.one("glyph contexts U+0035+00B7+E667")
+    assert unit["kerning"] is False
     assert corpus.unshown == [
         "GPOS kern: 2 pairs of glyphs no unit shows: periodcentered.lowered before qsLow, qsLow.sole, advance -1 -> advance -2"
     ]
@@ -1158,8 +1160,10 @@ def test_a_kern_lookup_s_flag_alone_is_never_silent(world, tmp_path, flag):
     kern = [line for line in corpus.unshown if line.startswith("GPOS kern: ")]
     if flag == 2:
         # The bases are skipped, and both glyphs of each pair are bases.
-        (unit,) = corpus.human
-        assert unit["row_key"] == "glyph pairs U+0066+0061 U+00B7+00B7: the first's advance -1 -> unadjusted"
+        assert sorted(unit["row_key"] for unit in corpus.human) == [
+            f"glyph pairs {pair}: the first's advance -1 -> unadjusted"
+            for pair in ("U+0066+0061", "U+00B7+00B7")
+        ]
         assert kern == []
     else:
         assert corpus.units == []

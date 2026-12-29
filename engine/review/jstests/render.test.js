@@ -56,7 +56,7 @@ import {
   searchHaystack,
   searchUnits,
   drawnWithKerning,
-  referenceText,
+  references,
   accentClasses,
 } from '../static/render.js';
 
@@ -548,19 +548,30 @@ test('accentClasses says where the accents of a text need room', () => {
   assert.deepEqual(classes(null), [], 'a unit of a glyph no text draws');
 });
 
-test('referenceText gives what San Francisco can show of a unit outside Quikscript', () => {
+test('references gives the fonts that can show where the accents of a unit outside Quikscript go', () => {
   const unit = { group: 'non-quikscript', text_entities: '&#x0105;' };
-  const shown = (text_entities) => referenceText({ ...unit, text_entities });
-  assert.equal(referenceText(unit), '\u0105');
-  assert.equal(shown('&#x0061;&#x0328;&#x0020;&#x0065;'), '\u0105 e', 'an accent composes with its letter');
-  assert.equal(shown('&#x0048;&#x0304;&#x0020;&#x0048;&#x0307;'), '\u1E22', 'a word whose accent has no place in San Francisco is left out');
-  assert.equal(shown('&#x0048;&#x0304;'), null);
-  assert.equal(shown('&#xE650;'), null, 'San Francisco has no Quikscript letters');
-  assert.equal(shown('&#x2028;'), null, 'a separator draws nothing');
-  assert.equal(shown('&#x0020;&#x200C;'), null);
-  assert.equal(shown(null), null, 'a unit of a glyph no text draws');
-  assert.equal(referenceText({ ...unit, group: 'qsPea:qsTea' }), null);
-  assert.equal(referenceText(null), null);
+  const held = (record) => {
+    const { shown, unplaced } = references(record);
+    return [...shown.map(({ font, text }) => `${font.name}: ${text}`), ...(unplaced ? ['unplaced'] : [])];
+  };
+  const shown = (text_entities) => held({ ...unit, text_entities });
+  assert.deepEqual(shown('&#x0061;&#x0328;&#x0020;&#x0065;'), ['San Francisco: \u0105 e', 'Inter: \u0105 e'], 'an accent composes with its letter');
+  assert.deepEqual(shown('&#x0048;&#x0304;&#x0020;&#x0048;&#x0307;'), ['San Francisco: \u1E22', 'Inter: H\u0304 \u1E22'], 'San Francisco leaves out a word whose accent it has no place for');
+  assert.deepEqual(shown('&#x0059;&#x0328;&#x0301;'), ['Inter: \u00DD\u0328'], 'Inter has a place for an ogonek on Y');
+  assert.deepEqual(shown('&#x0068;&#x0328;'), ['Noto Sans: h\u0328'], 'the other fonts show what these two cannot');
+  assert.deepEqual(shown('&#x004D;&#x0327;'), ['Andika: M\u0327']);
+  assert.deepEqual(shown('&#x0053;&#x030B;'), ['Noto Sans: S\u030B', 'Andika: S\u030B']);
+  assert.deepEqual(shown('&#x00D3;&#x0327;'), ['Andika: \u00D3\u0327'], 'Noto Sans has no place for a cedilla under a letter with another accent');
+  assert.deepEqual(shown('&#x0057;&#x0327;'), ['unplaced']);
+  assert.deepEqual(shown('&#x2126;&#x0302;'), ['unplaced'], 'no font has a place on a Greek letter');
+  assert.deepEqual(shown('&#x0302;'), [], 'an accent alone has no letter to be placed on');
+  assert.deepEqual(shown('&#x10450;'), ['San Francisco: \u{10450}'], 'Inter has no Shavian letters');
+  assert.deepEqual(shown('&#xE650;'), [], 'no font has Quikscript letters');
+  assert.deepEqual(shown('&#x2028;'), [], 'a separator draws nothing');
+  assert.deepEqual(shown('&#x0020;&#x200C;'), []);
+  assert.deepEqual(shown(null), [], 'a unit of a glyph no text draws');
+  assert.deepEqual(held({ ...unit, group: 'qsPea:qsTea' }), []);
+  assert.deepEqual(held(null), []);
 });
 
 test('drawnWithKerning is true only on a unit that says it shows a kern value', () => {

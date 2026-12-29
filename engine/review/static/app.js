@@ -90,7 +90,7 @@ import {
   tokenSeparators,
   searchUnits,
   drawnWithKerning,
-  referenceText,
+  references,
   accentClasses,
 } from './render.js';
 import { deepLinkMove, emptyCorpus, indexCorpus, machineFolds, unitsInView, worklistUnits } from './corpus.js';
@@ -361,16 +361,18 @@ function buildSample(unit, side, featureSettings) {
   return sample;
 }
 
-// Puts the unit's text in San Francisco, which shows where an accent usually goes, at the right of its after sample, unless San Francisco says nothing of the unit (`referenceText`).
-function withReference(sample, unit) {
-  const text = referenceText(unit);
-  if (text === null) return sample;
-  const reference = el('div', 'reference', text);
-  reference.title = 'San Francisco';
+// Puts the unit's text in each font that shows where its accents usually go (`references`), with the font's name on hover, at the right of its after sample, or says that no font does.
+function withReferences(sample, unit) {
+  const { shown, unplaced } = references(unit);
   // A text of several words goes under the small runs at their size, so that it takes no width from the magnified cell.
   const several = sample.querySelector('.run').textContent.includes(' ');
-  reference.classList.toggle('several', several);
-  (several ? sample.querySelector('.plain-stack') : sample).append(reference);
+  for (const { font, text } of shown) {
+    const reference = el('div', `reference ${font.className}`, text);
+    reference.title = font.name;
+    reference.classList.toggle('several', several);
+    (several ? sample.querySelector('.plain-stack') : sample).append(reference);
+  }
+  if (unplaced && shown.length === 0) sample.append(el('div', 'no-reference', 'No reference font has a place for this accent.'));
   return sample;
 }
 
@@ -479,7 +481,7 @@ function buildRow(unit) {
   noteArea.append(note, el('time', 'verdict-at'));
 
   const groups = renderGroupsOf(unit);
-  row.append(label, buildSample(unit, 'before', groups[0].featureSettings), withReference(buildSample(unit, 'after', groups[0].featureSettings), unit));
+  row.append(label, buildSample(unit, 'before', groups[0].featureSettings), withReferences(buildSample(unit, 'after', groups[0].featureSettings), unit));
   for (const group of groups) {
     if (group.primary) continue;
     const extra = el('div', 'render-group');
@@ -1117,7 +1119,7 @@ function buildClusterCard(cluster, position) {
     pair.append(el('div', 'config-label', group.label));
     pair.append(buildSample(cluster.exemplar, 'before', group.featureSettings));
     const after = buildSample(cluster.exemplar, 'after', group.featureSettings);
-    pair.append(group.primary ? withReference(after, cluster.exemplar) : after);
+    pair.append(group.primary ? withReferences(after, cluster.exemplar) : after);
     card.append(pair);
   }
   const judge = el('p', 'representatives');
