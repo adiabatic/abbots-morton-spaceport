@@ -1,13 +1,12 @@
-"""Write the inputs of the review corpus build's golden test (`engine/test_review_corpus.py`) into `review-corpus/` beside this file: a snapshot and a build whose only table is the same one for every combination of the stylistic sets, so the table diff finds no change, and whose fonts and kern tables differ.
+"""Write the inputs of the review corpus build's golden test (`engine/test_review_corpus.py`), a snapshot and a build whose only table is the same one for every combination of the stylistic sets, so the table diff finds no change, and whose fonts and kern tables differ. `write_inputs(out)` writes them under `out` when a test runs (`golden_inputs` there):
 
 - `snapshot/`: `Senior-Regular.otf`, a font of five letters and three copies with four cursive lookups at heights 0, 5, 6 and 8, one of them an extension lookup; `kern.tsv.gz`, a kern table of three pairs gzipped with no name and a zero time in its header; the table for every combination as a snapshot holds it, its settlement and join tables gzipped alike, its rules' certificates, which have no text, and its windows output in `windows/`; and `snapshot.json`, the record `snapshot.load` checks, its files' content and its digest as `engine/test_review_snapshot.py` computes them apart from the sweep binary (`content`, `record_digest`).
 - `new/`: `Senior-Regular.otf`, the same font with ·C (`qsC`) a pixel taller and a lookup that moves ·A's and ·B's cursive anchors, which the junction classifier refuses; `kern.tsv`, the kern table with one value moved, one pair gone, one added, and one between two glyphs outside Quikscript; `kern-inventory.json`, whose pairs are that table's rows, the first with a witness; and the table for every combination, which `make_snapshot.write_table` writes.
 - `static/`: two app files, one in a subdirectory, and a dot file the copy leaves out, and no `index.html`, so the build writes its placeholder.
-- `outlines/`: fonts of a few hand-written charstrings with a local and a global subroutine, which the font compile never writes and the facts refuse (`engine/test_shaper.py`): the shapes (`SHAPES`), and one font a construct an outline reader may refuse (`REFUSED`).
 
-`golden/` is the corpus `build.build_table_diff` writes of the first three, in the form `engine/test_review_corpus.py` holds a build to (`golden_corpus` there).
+`review-corpus/` beside this file holds what is checked in: `outlines/`, fonts of a few hand-written charstrings with a local and a global subroutine, which the font compile never writes and the facts refuse (`engine/test_shaper.py`): the shapes (`SHAPES`), and one font a construct an outline reader may refuse (`REFUSED`); and `golden/`, the corpus `build.build_table_diff` writes of the inputs, in the form `engine/test_review_corpus.py` holds a build to (`golden_corpus` there).
 
-Run it from the repository root, after a change to it, with `uv run python -m engine.fixtures.make_review_corpus`. With `--golden` it writes the golden corpus again as well, through the sweep binary, for a change to the inputs or to what the build writes: read the corpus's diff against that change. `engine/test_fixture_writers.py` holds the inputs and `outlines/` to what it writes.
+Run it from the repository root, after a change to the outline fonts, with `uv run python -m engine.fixtures.make_review_corpus`, which writes `outlines/` again. With `--golden` it writes the golden corpus again as well, through the sweep binary, for a change to the inputs or to what the build writes: read the corpus's diff against that change. `engine/test_fixture_writers.py` holds `outlines/` to what it writes.
 """
 
 from __future__ import annotations
@@ -90,6 +89,8 @@ FOUR = (
 FEATURE = "feature curs {\n    lookup y0;\n    lookup y5;\n    lookup y6;\n    lookup y8;\n} curs;\n"
 # The font has a GSUB table too.
 SS01 = "feature ss01 {\n    sub qsB by qsB.alt;\n} ss01;\n"
+# The `calt` of `write_font`'s `breaking` font.
+BREAKING = "lookup alternates {\n    sub qsB by qsB.alt;\n    sub qsC by qsC.alt;\n    sub qsD by qsD.alt;\n} alternates;\nfeature calt {\n    sub qsA [qsB qsC qsD]' lookup alternates;\n} calt;\n"
 MOVED = "lookup moved {\n    pos cursive qsA <anchor 0 250> <anchor 500 250>;\n    pos cursive qsB <anchor 0 300> <anchor NULL>;\n} moved;\n"
 
 
@@ -101,7 +102,8 @@ def _save(builder: FontBuilder, path: Path) -> None:
     builder.save(str(path))
 
 
-def _font(path: Path, taller: bool) -> None:
+def write_font(path: Path, taller: bool, breaking: bool = False) -> None:
+    """Write the snapshot's font at `path`, or with `taller` the new build's. With `breaking` it has a `calt` as well that turns ·B, ·C and ·D after ·A into their copies (`BREAKING`), for the pins of `engine/sweep-blood/fixtures/runs/checks/`."""
     letters = [
         (name, point, (50, 0, 300, 300) if taller and name == "qsC" else box) for name, point, box in LETTERS
     ]
@@ -126,6 +128,8 @@ def _font(path: Path, taller: bool) -> None:
     fea = FOUR + FEATURE + SS01
     if taller:
         fea = FOUR + MOVED + FEATURE.replace("lookup y8;", "lookup moved;") + SS01
+    if breaking:
+        fea += BREAKING
     addOpenTypeFeaturesFromString(builder.font, fea)
     _save(builder, path)
 
@@ -258,9 +262,8 @@ def _program_font(path: Path, programs: dict) -> None:
     _save(builder, path)
 
 
-def _outline_fonts() -> None:
-    """Write the fonts of hand-written charstrings under `review-corpus/outlines/`: the shapes font, and one font a refusal."""
-    directory = OUT / "outlines"
+def write_outlines(directory: Path) -> None:
+    """Write the fonts of hand-written charstrings into `directory`, which it empties first: the shapes font, and one font a refusal."""
     shutil.rmtree(directory, ignore_errors=True)
     directory.mkdir(parents=True)
     _program_font(directory / "shapes.otf", SHAPES)
@@ -285,9 +288,9 @@ def _pack(path: Path, data: bytes) -> None:
             packed.write(data)
 
 
-def _write_every_set() -> dict:
-    """Write the table for every combination of the stylistic sets into the build and, as a take lays it out, into the snapshot, and return the head of its windows rows."""
-    build, held, name = OUT / "new", OUT / "snapshot", table.TABLE
+def _write_every_set(out: Path) -> dict:
+    """Write the table for every combination of the stylistic sets into the build under `out` and, as a take lays it out, into the snapshot, and return the head of its windows rows."""
+    build, held, name = out / "new", out / "snapshot", table.TABLE
     make_snapshot.write_table(build, after=False)
     settlement = table.settlement_path(build).read_bytes()
     rules = [line for line in settlement.splitlines()[2:] if line]
@@ -301,19 +304,15 @@ def _write_every_set() -> dict:
     return json.loads(table.windows_head_path(build).read_text(encoding="utf-8"))
 
 
-def write_inputs() -> None:
-    """Write every input of the build, and the outline fonts."""
-    _outline_fonts()
-    shutil.rmtree(OUT / "snapshot", ignore_errors=True)
-    shutil.rmtree(OUT / "new", ignore_errors=True)
-    shutil.rmtree(OUT / "static", ignore_errors=True)
+def write_inputs(out: Path) -> Path:
+    """Write every input of the build under `out`, which holds none of them yet, and return `out`."""
     for directory in ("snapshot", "new", "static/sub"):
-        (OUT / directory).mkdir(parents=True)
-    _font(OUT / "snapshot" / snapshot.FONT_NAME, taller=False)
-    _font(OUT / "new" / snapshot.FONT_NAME, taller=True)
-    _pack(OUT / "snapshot" / snapshot.KERN_NAME, _table(OLD_KERN).encode())
-    head = _write_every_set()
-    (OUT / "new" / "kern.tsv").write_text(_table(NEW_KERN), encoding="utf-8")
+        (out / directory).mkdir(parents=True)
+    write_font(out / "snapshot" / snapshot.FONT_NAME, taller=False)
+    write_font(out / "new" / snapshot.FONT_NAME, taller=True)
+    _pack(out / "snapshot" / snapshot.KERN_NAME, _table(OLD_KERN).encode())
+    head = _write_every_set(out)
+    (out / "new" / "kern.tsv").write_text(_table(NEW_KERN), encoding="utf-8")
     sides = ["qsPea", "qsTea", "qsDay", "qsKey", "exclam"]
     inventory = {
         "sides": [{"name": side} for side in sides],
@@ -326,15 +325,15 @@ def write_inputs() -> None:
         "configs": ["default"],
         "glyphs": [{"name": "qsA"}, {"name": "qsC"}],
     }
-    (OUT / "new" / "kern-inventory.json").write_text(json.dumps(inventory, indent=1) + "\n", encoding="utf-8")
-    (OUT / "static" / "app.js").write_text("// the app\n", encoding="utf-8")
-    (OUT / "static" / "sub" / "style.css").write_text("/* a style */\n", encoding="utf-8")
-    (OUT / "static" / ".hidden").write_text("left out\n", encoding="utf-8")
+    (out / "new" / "kern-inventory.json").write_text(json.dumps(inventory, indent=1) + "\n", encoding="utf-8")
+    (out / "static" / "app.js").write_text("// the app\n", encoding="utf-8")
+    (out / "static" / "sub" / "style.css").write_text("/* a style */\n", encoding="utf-8")
+    (out / "static" / ".hidden").write_text("left out\n", encoding="utf-8")
     files = {}
     tables = [f"{name}-{table.TABLE}.tsv.gz" for name in ("settlement", "joins")]
     certificates = f"certificates-{table.TABLE}.ndjson.gz"
     for name in (snapshot.FONT_NAME, snapshot.KERN_NAME, *tables, certificates):
-        digest, length = content(OUT / "snapshot" / name)
+        digest, length = content(out / "snapshot" / name)
         files[name] = {"sha256": digest, "bytes": length}
     record = {
         "format": snapshot.SNAPSHOT_FORMAT,
@@ -347,17 +346,18 @@ def write_inputs() -> None:
         "windows": {table.TABLE: {"table_digest": head["stamps"]["table_digest"]}},
     }
     record["digest"] = record_digest(record)
-    (OUT / "snapshot" / snapshot.RECORD_NAME).write_text(
+    (out / "snapshot" / snapshot.RECORD_NAME).write_text(
         json.dumps(record, indent=1) + "\n", encoding="utf-8"
     )
-    snapshot.load(OUT / "snapshot")
+    snapshot.load(out / "snapshot")
+    return out
 
 
 def main(argv: list[str] | None = None) -> None:
-    parser = argparse.ArgumentParser(description="Write the inputs of the review corpus build's golden test.")
+    parser = argparse.ArgumentParser(description="Write the outline fonts of the review corpus fixtures.")
     parser.add_argument("--golden", action="store_true", help="write the golden corpus again too")
     args = parser.parse_args(argv)
-    write_inputs()
+    write_outlines(OUT / "outlines")
     if args.golden:
         write_golden()
 

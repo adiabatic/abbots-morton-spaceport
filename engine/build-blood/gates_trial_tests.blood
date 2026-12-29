@@ -28,7 +28,7 @@ priv fn trial_runes(request: str, index: ams_kernel.Index) -> str {
 }
 
 /// A trial over the table of `fixtures/check-sets/table/`, which the stand-in build writes from its files and the set-table check holds to its spec: a base of its rows with, where `segment` asks for it, a segment that adds one of them again, and an answer to each question that passes.
-pub fn GatesTrial.new(root: str, segment: bool) -> GatesTrial needs { std.sys.Host, ams_sweep.Posix, KernelPosix } fails { std.sys.IoError, BuildError, ams_kernel.JsonError, ams_kernel.IngestError, std.os.Errno, ams_sweep.SweepError, std.Malformed } {
+pub fn GatesTrial.new(root: str, segment: bool) -> GatesTrial needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix, KernelPosix } fails { std.sys.IoError, BuildError, ams_kernel.JsonError, ams_kernel.IngestError, std.os.Errno, ams_sweep.SweepError, std.Malformed } {
     let bench = WholeBench.new(root)?
     let table = ams_kernel.EVERY_SET
     let gates = run_section_text(bench.request, "gates", "after_tables").replace("\"shipped\":null", "\"shipped\":\"$root/shipped\"")

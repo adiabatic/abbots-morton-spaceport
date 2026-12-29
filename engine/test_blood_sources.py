@@ -150,8 +150,8 @@ def moved(tree, standing) -> Iterator[Callable[..., set[str]]]:
 
 @pytest.mark.parametrize("package", blood_build.PACKAGES)
 def test_an_edit_to_a_package_moves_every_key_over_the_programs_code(package, standing, moved):
-    """The font, the tables, the review data, the gates' greens and the review server that the old code made or ran under are all taken for old after an edit to a package. An edit outside the kernel's package leaves the stamps over the kernel alone."""
-    kernel = package == "kernel-blood"
+    """The font, the tables, the review data, the gates' greens and the review server that the old code made or ran under are all taken for old after an edit to a package. An edit outside the packages of `ams-kernel` leaves the stamps over the kernel alone."""
+    kernel = package in blood_build.PROGRAMS["ams-kernel"].packages
     assert KERNEL_ALONE < set(standing)
     expected = set(standing) if kernel else set(standing) - KERNEL_ALONE
     assert moved(_add_code, f"engine/{package}/main.blood") == expected
@@ -208,7 +208,7 @@ def test_after_an_edit_to_a_package_the_tables_are_built_again():
 MANIFEST_FIELDS = {
     "Workspace": {"members"},
     "Package": {"name", "version", "entry", "deps", "ffi"},
-    "Dep": {"name", "source"},
+    "Dep": {"name", "source", "allow_ffi"},
     "Path": {"path"},
     "Ffi": {"symbols", "common", "macos", "linux"},
     "Link": {"c_sources", "include_dirs", "c_flags", "libs"},
@@ -329,7 +329,7 @@ def test_the_programs_call_c_from_the_files_that_declare_it(code):
     """The calls that the compiler cannot check stand in the files that declare the C library's, HarfBuzz's and the kernel's allocator setting, and nothing else asks for the compiler's unsafe service."""
     assert _naming(code, r"\bextern service\b") == {
         "build-blood/kernel_proc.blood": 1,
-        "kernel-blood/main.blood": 1,
+        "kernel-main-blood/main.blood": 1,
         "sweep-blood/hb.blood": 1,
         "sweep-blood/posix.blood": 1,
     }

@@ -1,0 +1,3093 @@
+[
+ {
+  "name": "one glyph by a class of one",
+  "files": {
+   "text.json": "[{\"feature\":\"ss01\",\"statements\":[{\"sub\":[\"a\"],\"by\":[\"b\"]},{\"sub\":[[\"c\",\"d\"]],\"by\":[\"e\"]},{\"sub\":[[\"f\"]],\"by\":[\"g\"]},{\"sub\":[[\"h\"]],\"by\":\"i\"}]}]\n"
+  },
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "R.otf"
+   ],
+   "printed": [
+    "[\"GSUB\","
+   ],
+   "tables": {
+    "R.otf": {
+     "lookup_types": {
+      "GSUB": [
+       1
+      ]
+     },
+     "table_features": {
+      "GSUB": {
+       "ss01": [
+        0
+       ]
+      }
+     },
+     "shapes": [
+      {
+       "text": "a c d f h",
+       "features": {
+        "ss01": true
+       },
+       "gives": [
+        "b",
+        "e",
+        "e",
+        "g",
+        "i"
+       ]
+      }
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "names",
+  "files": {
+   "text.json": "[{\"feature\":\"ss01\",\"statements\":[{\"sub\":[\"aZz09.zZ_x\"],\"by\":\"a\"},{\"sub\":[\"b-c\"],\"by\":\"a.b-c\"},{\"sub\":[[\"x-y\",\"a.b-c\"]],\"by\":[\"b\",\"c\"]}]}]\n"
+  },
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "R.otf"
+   ],
+   "printed": [
+    "[\"GSUB\","
+   ],
+   "tables": {
+    "R.otf": {
+     "lookup_types": {
+      "GSUB": [
+       1
+      ]
+     },
+     "table_features": {
+      "GSUB": {
+       "ss01": [
+        0
+       ]
+      }
+     },
+     "shapes": [
+      {
+       "text": "aZz09.zZ_x b-c x-y a.b-c",
+       "features": {
+        "ss01": true
+       },
+       "gives": [
+        "a",
+        "a.b-c",
+        "b",
+        "c"
+       ]
+      }
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "value of a class pair by glyph",
+  "files": {
+   "text.json": "[{\"feature\":\"kern\",\"statements\":[{\"pos\":[[\"a\",\"b\",\"c\"],\"d\"],\"value\":[0,0,5,0]},{\"pos\":[\"a\",[\"d\",\"e\"]],\"value\":[0,0,6,0]},{\"pos\":[\"a\",\"d\"],\"value\":[0,0,7,0]}]}]\n"
+  },
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "R.otf"
+   ],
+   "printed": [
+    "[\"GPOS\","
+   ],
+   "tables": {
+    "R.otf": {
+     "lookup_types": {
+      "GPOS": [
+       2
+      ]
+     },
+     "table_features": {
+      "GPOS": {
+       "kern": [
+        0
+       ]
+      }
+     },
+     "shapes": [
+      {
+       "text": "a d",
+       "features": {
+        "kern": true
+       },
+       "gives": [
+        "a dx=7",
+        "d"
+       ]
+      },
+      {
+       "text": "a e",
+       "features": {
+        "kern": true
+       },
+       "gives": [
+        "a",
+        "e"
+       ]
+      },
+      {
+       "text": "b d",
+       "features": {
+        "kern": true
+       },
+       "gives": [
+        "b dx=5",
+        "d"
+       ]
+      },
+      {
+       "text": "c d",
+       "features": {
+        "kern": true
+       },
+       "gives": [
+        "c dx=5",
+        "d"
+       ]
+      },
+      {
+       "text": "b e",
+       "features": {
+        "kern": true
+       },
+       "gives": [
+        "b",
+        "e"
+       ]
+      }
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "ignore of a class",
+  "files": {
+   "text.json": "[{\"lookup\":\"L\",\"statements\":[{\"sub\":[\"a\"],\"by\":\"b\"},{\"sub\":[\"c\"],\"by\":\"d\"}]},\n{\"feature\":\"ss01\",\"statements\":[{\"chain\":\"sub\",\"before\":[[\"e\",\"f\"]],\"at\":[[\"a\"]],\"after\":[[\"b\",\"c\"]]},{\"chain\":\"sub\",\"before\":[],\"at\":[[\"a\",\"L\"]],\"after\":[]},{\"chain\":\"sub\",\"before\":[],\"at\":[[\"c\",\"L\"]],\"after\":[]}]}]\n"
+  },
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "R.otf"
+   ],
+   "printed": [
+    "[\"GSUB\","
+   ],
+   "tables": {
+    "R.otf": {
+     "lookup_types": {
+      "GSUB": [
+       1,
+       6
+      ]
+     },
+     "table_features": {
+      "GSUB": {
+       "ss01": [
+        1
+       ]
+      }
+     },
+     "shapes": [
+      {
+       "text": "e a b",
+       "features": {
+        "ss01": true
+       },
+       "gives": [
+        "e",
+        "a",
+        "b"
+       ]
+      },
+      {
+       "text": "a",
+       "features": {
+        "ss01": true
+       },
+       "gives": [
+        "b"
+       ]
+      },
+      {
+       "text": "e a",
+       "features": {
+        "ss01": true
+       },
+       "gives": [
+        "e",
+        "b"
+       ]
+      },
+      {
+       "text": "c",
+       "features": {
+        "ss01": true
+       },
+       "gives": [
+        "d"
+       ]
+      },
+      {
+       "text": "f a c",
+       "features": {
+        "ss01": true
+       },
+       "gives": [
+        "f",
+        "a",
+        "d"
+       ]
+      }
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "ignore of two marked",
+  "files": {
+   "text.json": "[{\"lookup\":\"L\",\"statements\":[{\"sub\":[\"a\"],\"by\":\"b\"},{\"sub\":[\"c\"],\"by\":\"d\"}]},\n{\"feature\":\"ss01\",\"statements\":[{\"chain\":\"sub\",\"before\":[],\"at\":[[\"a\"],[\"c\"]],\"after\":[\"d\"]},{\"chain\":\"sub\",\"before\":[],\"at\":[[\"a\",\"L\"],[\"c\",\"L\"]],\"after\":[]}]}]\n"
+  },
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "R.otf"
+   ],
+   "printed": [
+    "[\"GSUB\","
+   ],
+   "tables": {
+    "R.otf": {
+     "lookup_types": {
+      "GSUB": [
+       1,
+       6
+      ]
+     },
+     "table_features": {
+      "GSUB": {
+       "ss01": [
+        1
+       ]
+      }
+     },
+     "shapes": [
+      {
+       "text": "a c d",
+       "features": {
+        "ss01": true
+       },
+       "gives": [
+        "a",
+        "c",
+        "d"
+       ]
+      },
+      {
+       "text": "a c",
+       "features": {
+        "ss01": true
+       },
+       "gives": [
+        "b",
+        "d"
+       ]
+      },
+      {
+       "text": "a c e",
+       "features": {
+        "ss01": true
+       },
+       "gives": [
+        "b",
+        "d",
+        "e"
+       ]
+      }
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "no systems",
+  "files": {
+   "text.json": "[{\"feature\":\"ss01\",\"statements\":[{\"sub\":[\"a\"],\"by\":\"b\"}]},\n{\"feature\":\"ss02\",\"statements\":[{\"sub\":[\"a\"],\"by\":\"c\"}]}]\n"
+  },
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "R.otf"
+   ],
+   "printed": [
+    "[\"GSUB\","
+   ],
+   "tables": {
+    "R.otf": {
+     "lookup_types": {
+      "GSUB": [
+       1,
+       1
+      ]
+     },
+     "table_features": {
+      "GSUB": {
+       "ss01": [
+        0
+       ],
+       "ss02": [
+        1
+       ]
+      }
+     },
+     "shapes": [
+      {
+       "text": "a",
+       "features": {
+        "ss01": true,
+        "ss02": false
+       },
+       "gives": [
+        "b"
+       ]
+      },
+      {
+       "text": "a",
+       "features": {
+        "ss01": false,
+        "ss02": true
+       },
+       "gives": [
+        "c"
+       ]
+      }
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "comments",
+  "files": {
+   "text.json": "[{\"feature\":\"ss01\",\"statements\":[{\"sub\":[\"a\"],\"by\":\"b\"}]}]\n"
+  },
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "R.otf"
+   ],
+   "printed": [
+    "[\"GSUB\","
+   ],
+   "tables": {
+    "R.otf": {
+     "lookup_types": {
+      "GSUB": [
+       1
+      ]
+     },
+     "table_features": {
+      "GSUB": {
+       "ss01": [
+        0
+       ]
+      }
+     },
+     "shapes": [
+      {
+       "text": "a",
+       "features": {
+        "ss01": true
+       },
+       "gives": [
+        "b"
+       ]
+      }
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "carriage returns",
+  "files": {
+   "text.json": "[{\"feature\":\"ss01\",\"statements\":[{\"sub\":[\"a\"],\"by\":\"b\"},{\"sub\":[\"c\"],\"by\":\"d\"}]}]\n"
+  },
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "R.otf"
+   ],
+   "printed": [
+    "[\"GSUB\","
+   ],
+   "tables": {
+    "R.otf": {
+     "lookup_types": {
+      "GSUB": [
+       1
+      ]
+     },
+     "table_features": {
+      "GSUB": {
+       "ss01": [
+        0
+       ]
+      }
+     },
+     "shapes": [
+      {
+       "text": "a c",
+       "features": {
+        "ss01": true
+       },
+       "gives": [
+        "b",
+        "d"
+       ]
+      }
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "nothing",
+  "files": {
+   "text.json": "[]\n"
+  },
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "lookup_types": {
+      "GSUB": [],
+      "GPOS": []
+     },
+     "table_features": {}
+    }
+   }
+  }
+ },
+ {
+  "name": "a comment",
+  "files": {
+   "text.json": "[]\n"
+  },
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "lookup_types": {
+      "GSUB": [],
+      "GPOS": []
+     },
+     "table_features": {}
+    }
+   }
+  }
+ },
+ {
+  "name": "ligatures of classes",
+  "files": {
+   "text.json": "[{\"feature\":\"liga\",\"statements\":[{\"sub\":[[\"a\",\"b\"],[\"c\",\"d\"]],\"by\":\"e\"},{\"sub\":[\"f\",\"i\"],\"by\":\"f_i\"},{\"sub\":[\"f\",\"f\",\"i\"],\"by\":\"f_f_i\"}]}]\n"
+  },
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "R.otf"
+   ],
+   "printed": [
+    "[\"GSUB\","
+   ],
+   "tables": {
+    "R.otf": {
+     "lookup_types": {
+      "GSUB": [
+       4
+      ]
+     },
+     "table_features": {
+      "GSUB": {
+       "liga": [
+        0
+       ]
+      }
+     },
+     "shapes": [
+      {
+       "text": "a c",
+       "features": {
+        "liga": true
+       },
+       "gives": [
+        "e"
+       ]
+      },
+      {
+       "text": "b d",
+       "features": {
+        "liga": true
+       },
+       "gives": [
+        "e"
+       ]
+      },
+      {
+       "text": "a d",
+       "features": {
+        "liga": true
+       },
+       "gives": [
+        "e"
+       ]
+      },
+      {
+       "text": "f i",
+       "features": {
+        "liga": true
+       },
+       "gives": [
+        "f_i"
+       ]
+      },
+      {
+       "text": "f f i",
+       "features": {
+        "liga": true
+       },
+       "gives": [
+        "f_f_i"
+       ]
+      }
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "ligatures and single rules",
+  "files": {
+   "text.json": "[{\"feature\":\"liga\",\"statements\":[{\"sub\":[\"f\",\"i\"],\"by\":\"f_i\"},{\"sub\":[\"a\"],\"by\":\"b\"}]}]\n"
+  },
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "R.otf"
+   ],
+   "printed": [
+    "[\"GSUB\","
+   ],
+   "tables": {
+    "R.otf": {
+     "lookup_types": {
+      "GSUB": [
+       4
+      ]
+     },
+     "table_features": {
+      "GSUB": {
+       "liga": [
+        0
+       ]
+      }
+     },
+     "shapes": [
+      {
+       "text": "f i a",
+       "features": {
+        "liga": true
+       },
+       "gives": [
+        "f_i",
+        "b"
+       ]
+      }
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "contexts and single rules",
+  "files": {
+   "text.json": "[{\"lookup\":\"L\",\"statements\":[{\"sub\":[\"a\"],\"by\":\"b\"},{\"sub\":[\"c\"],\"by\":\"d\"}]},\n{\"feature\":\"calt\",\"statements\":[{\"chain\":\"sub\",\"before\":[],\"at\":[[\"a\",\"L\"]],\"after\":[\"b\"]},{\"sub\":[\"e\"],\"by\":\"f\"},{\"sub\":[\"g\"],\"by\":\"h\"}]}]\n"
+  },
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "R.otf"
+   ],
+   "printed": [
+    "[\"GSUB\","
+   ],
+   "tables": {
+    "R.otf": {
+     "lookup_types": {
+      "GSUB": [
+       1,
+       6,
+       1
+      ]
+     },
+     "table_features": {
+      "GSUB": {
+       "calt": [
+        1,
+        2
+       ]
+      }
+     },
+     "shapes": [
+      {
+       "text": "a b e g",
+       "features": {
+        "calt": true
+       },
+       "gives": [
+        "b",
+        "b",
+        "f",
+        "h"
+       ]
+      },
+      {
+       "text": "a c",
+       "features": {
+        "calt": true
+       },
+       "gives": [
+        "a",
+        "c"
+       ]
+      }
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "a context of no neighbors",
+  "files": {
+   "text.json": "[{\"lookup\":\"L\",\"statements\":[{\"sub\":[\"a\"],\"by\":\"b\"},{\"sub\":[\"c\"],\"by\":\"d\"}]},\n{\"feature\":\"calt\",\"statements\":[{\"chain\":\"sub\",\"before\":[],\"at\":[[\"a\",\"L\"],[\"c\",\"L\"]],\"after\":[]}]}]\n"
+  },
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "R.otf"
+   ],
+   "printed": [
+    "[\"GSUB\","
+   ],
+   "tables": {
+    "R.otf": {
+     "lookup_types": {
+      "GSUB": [
+       1,
+       5
+      ]
+     },
+     "table_features": {
+      "GSUB": {
+       "calt": [
+        1
+       ]
+      }
+     },
+     "shapes": [
+      {
+       "text": "a c",
+       "features": {
+        "calt": true
+       },
+       "gives": [
+        "b",
+        "d"
+       ]
+      },
+      {
+       "text": "a b",
+       "features": {
+        "calt": true
+       },
+       "gives": [
+        "a",
+        "b"
+       ]
+      }
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "two calls of a glyph",
+  "files": {
+   "text.json": "[{\"lookup\":\"L\",\"statements\":[{\"sub\":[\"a\"],\"by\":\"b\"},{\"sub\":[\"c\"],\"by\":\"d\"}]},\n{\"lookup\":\"M\",\"statements\":[{\"sub\":[\"b\"],\"by\":\"e\"}]},\n{\"feature\":\"calt\",\"statements\":[{\"chain\":\"sub\",\"before\":[],\"at\":[[\"a\",\"L\",\"M\"]],\"after\":[\"c\"]}]}]\n"
+  },
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "R.otf"
+   ],
+   "printed": [
+    "[\"GSUB\","
+   ],
+   "tables": {
+    "R.otf": {
+     "lookup_types": {
+      "GSUB": [
+       1,
+       1,
+       6
+      ]
+     },
+     "table_features": {
+      "GSUB": {
+       "calt": [
+        2
+       ]
+      }
+     },
+     "shapes": [
+      {
+       "text": "a c",
+       "features": {
+        "calt": true
+       },
+       "gives": [
+        "e",
+        "c"
+       ]
+      },
+      {
+       "text": "a d",
+       "features": {
+        "calt": true
+       },
+       "gives": [
+        "a",
+        "d"
+       ]
+      }
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "calls in a row",
+  "files": {
+   "text.json": "[{\"lookup\":\"L\",\"statements\":[{\"sub\":[\"a\"],\"by\":\"b\"},{\"sub\":[\"c\"],\"by\":\"d\"}]},\n{\"feature\":\"calt\",\"statements\":[{\"chain\":\"sub\",\"before\":[],\"at\":[[\"a\",\"L\"],[\"b\"],[\"c\",\"L\"]],\"after\":[\"d\"]}]}]\n"
+  },
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "R.otf"
+   ],
+   "printed": [
+    "[\"GSUB\","
+   ],
+   "tables": {
+    "R.otf": {
+     "lookup_types": {
+      "GSUB": [
+       1,
+       6
+      ]
+     },
+     "table_features": {
+      "GSUB": {
+       "calt": [
+        1
+       ]
+      }
+     },
+     "shapes": [
+      {
+       "text": "a b c d",
+       "features": {
+        "calt": true
+       },
+       "gives": [
+        "b",
+        "b",
+        "d",
+        "d"
+       ]
+      },
+      {
+       "text": "a b c",
+       "features": {
+        "calt": true
+       },
+       "gives": [
+        "a",
+        "b",
+        "c"
+       ]
+      }
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "inline ligature",
+  "files": {
+   "text.json": "[{\"feature\":\"calt\",\"statements\":[{\"chain\":\"sub\",\"before\":[\"a\"],\"at\":[[\"b\"],[\"c\"]],\"after\":[\"d\"],\"by\":\"e\"}]}]\n"
+  },
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "R.otf"
+   ],
+   "printed": [
+    "[\"GSUB\","
+   ],
+   "tables": {
+    "R.otf": {
+     "lookup_types": {
+      "GSUB": [
+       6,
+       4
+      ]
+     },
+     "table_features": {
+      "GSUB": {
+       "calt": [
+        0
+       ]
+      }
+     },
+     "shapes": [
+      {
+       "text": "a b c d",
+       "features": {
+        "calt": true
+       },
+       "gives": [
+        "a",
+        "e",
+        "d"
+       ]
+      },
+      {
+       "text": "b c d",
+       "features": {
+        "calt": true
+       },
+       "gives": [
+        "b",
+        "c",
+        "d"
+       ]
+      }
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "inline rules that share",
+  "files": {
+   "text.json": "[{\"feature\":\"calt\",\"statements\":[{\"chain\":\"sub\",\"before\":[\"a\"],\"at\":[[\"b\"]],\"after\":[\"d\"],\"by\":\"e\"},{\"chain\":\"sub\",\"before\":[\"g\"],\"at\":[[\"b\"]],\"after\":[],\"by\":\"e\"},{\"chain\":\"sub\",\"before\":[\"h\"],\"at\":[[\"b\"]],\"after\":[],\"by\":\"f\"},{\"chain\":\"sub\",\"before\":[\"i\"],\"at\":[[\"c\"]],\"after\":[],\"by\":\"e\"},{\"chain\":\"sub\",\"before\":[],\"at\":[[[\"j\",\"k\"]]],\"after\":[\"l\"],\"by\":[\"m\",\"n\"]}]}]\n"
+  },
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "R.otf"
+   ],
+   "printed": [
+    "[\"GSUB\","
+   ],
+   "tables": {
+    "R.otf": {
+     "lookup_types": {
+      "GSUB": [
+       6,
+       1,
+       1
+      ]
+     },
+     "table_features": {
+      "GSUB": {
+       "calt": [
+        0
+       ]
+      }
+     },
+     "shapes": [
+      {
+       "text": "a b d",
+       "features": {
+        "calt": true
+       },
+       "gives": [
+        "a",
+        "e",
+        "d"
+       ]
+      },
+      {
+       "text": "g b",
+       "features": {
+        "calt": true
+       },
+       "gives": [
+        "g",
+        "e"
+       ]
+      },
+      {
+       "text": "h b",
+       "features": {
+        "calt": true
+       },
+       "gives": [
+        "h",
+        "f"
+       ]
+      },
+      {
+       "text": "i c",
+       "features": {
+        "calt": true
+       },
+       "gives": [
+        "i",
+        "e"
+       ]
+      },
+      {
+       "text": "j l",
+       "features": {
+        "calt": true
+       },
+       "gives": [
+        "m",
+        "l"
+       ]
+      },
+      {
+       "text": "k l",
+       "features": {
+        "calt": true
+       },
+       "gives": [
+        "n",
+        "l"
+       ]
+      },
+      {
+       "text": "a b",
+       "features": {
+        "calt": true
+       },
+       "gives": [
+        "a",
+        "b"
+       ]
+      }
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "values that repeat",
+  "files": {
+   "text.json": "[{\"feature\":\"ss01\",\"statements\":[{\"pos\":[\"a\"],\"value\":[0,0,10,0]},{\"pos\":[\"b\"],\"value\":[0,0,10,0]},{\"pos\":[\"c\"],\"value\":[0,0,10,0]},{\"pos\":[\"d\"],\"value\":[0,0,20,0]},{\"pos\":[\"e\"],\"value\":[0,0,10,0]}]}]\n"
+  },
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "R.otf"
+   ],
+   "printed": [
+    "[\"GPOS\","
+   ],
+   "tables": {
+    "R.otf": {
+     "lookup_types": {
+      "GPOS": [
+       1
+      ]
+     },
+     "table_features": {
+      "GPOS": {
+       "ss01": [
+        0
+       ]
+      }
+     },
+     "shapes": [
+      {
+       "text": "a b c d e",
+       "features": {
+        "ss01": true
+       },
+       "gives": [
+        "a dx=10",
+        "b dx=10",
+        "c dx=10",
+        "d dx=20",
+        "e dx=10"
+       ]
+      }
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "glyph pairs before class pairs",
+  "files": {
+   "text.json": "[{\"feature\":\"kern\",\"statements\":[{\"pos\":[\"a\",\"b\"],\"value\":[0,0,10,0]},{\"pos\":[[\"a\",\"c\"],[\"b\",\"d\"]],\"value\":[0,0,20,0]},{\"pos\":[[\"e\",\"f\"],[\"b\",\"d\"]],\"value\":[0,0,30,0]},{\"pos\":[[\"a\",\"c\"],[\"g\",\"h\"]],\"value\":[0,0,40,0]},{\"pos\":[[\"a\",\"e\"],[\"g\",\"h\"]],\"value\":[0,0,50,0]}]}]\n"
+  },
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "R.otf"
+   ],
+   "printed": [
+    "[\"GPOS\","
+   ],
+   "tables": {
+    "R.otf": {
+     "lookup_types": {
+      "GPOS": [
+       2
+      ]
+     },
+     "table_features": {
+      "GPOS": {
+       "kern": [
+        0
+       ]
+      }
+     },
+     "shapes": [
+      {
+       "text": "a b",
+       "features": {
+        "kern": true
+       },
+       "gives": [
+        "a dx=10",
+        "b"
+       ]
+      },
+      {
+       "text": "a d",
+       "features": {
+        "kern": true
+       },
+       "gives": [
+        "a dx=20",
+        "d"
+       ]
+      },
+      {
+       "text": "c b",
+       "features": {
+        "kern": true
+       },
+       "gives": [
+        "c dx=20",
+        "b"
+       ]
+      },
+      {
+       "text": "e b",
+       "features": {
+        "kern": true
+       },
+       "gives": [
+        "e dx=30",
+        "b"
+       ]
+      },
+      {
+       "text": "a g",
+       "features": {
+        "kern": true
+       },
+       "gives": [
+        "a dx=40",
+        "g"
+       ]
+      },
+      {
+       "text": "c h",
+       "features": {
+        "kern": true
+       },
+       "gives": [
+        "c dx=40",
+        "h"
+       ]
+      },
+      {
+       "text": "e g",
+       "features": {
+        "kern": true
+       },
+       "gives": [
+        "e",
+        "g"
+       ]
+      },
+      {
+       "text": "f g",
+       "features": {
+        "kern": true
+       },
+       "gives": [
+        "f",
+        "g"
+       ]
+      }
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "classes that overlap",
+  "files": {
+   "text.json": "[{\"feature\":\"kern\",\"statements\":[{\"pos\":[[\"a\",\"b\"],[\"c\",\"d\"]],\"value\":[0,0,10,0]},{\"pos\":[[\"b\",\"e\"],[\"c\",\"f\"]],\"value\":[0,0,20,0]},{\"pos\":[[\"a\",\"b\"],[\"f\",\"g\"]],\"value\":[0,0,30,0]}]}]\n"
+  },
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "R.otf"
+   ],
+   "printed": [
+    "[\"GPOS\","
+   ],
+   "tables": {
+    "R.otf": {
+     "lookup_types": {
+      "GPOS": [
+       2
+      ]
+     },
+     "table_features": {
+      "GPOS": {
+       "kern": [
+        0
+       ]
+      }
+     },
+     "shapes": [
+      {
+       "text": "a c",
+       "features": {
+        "kern": true
+       },
+       "gives": [
+        "a dx=10",
+        "c"
+       ]
+      },
+      {
+       "text": "b c",
+       "features": {
+        "kern": true
+       },
+       "gives": [
+        "b dx=10",
+        "c"
+       ]
+      },
+      {
+       "text": "e c",
+       "features": {
+        "kern": true
+       },
+       "gives": [
+        "e dx=20",
+        "c"
+       ]
+      },
+      {
+       "text": "b f",
+       "features": {
+        "kern": true
+       },
+       "gives": [
+        "b",
+        "f"
+       ]
+      },
+      {
+       "text": "a f",
+       "features": {
+        "kern": true
+       },
+       "gives": [
+        "a",
+        "f"
+       ]
+      },
+      {
+       "text": "e f",
+       "features": {
+        "kern": true
+       },
+       "gives": [
+        "e dx=20",
+        "f"
+       ]
+      },
+      {
+       "text": "a g",
+       "features": {
+        "kern": true
+       },
+       "gives": [
+        "a",
+        "g"
+       ]
+      }
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "zero pairs",
+  "files": {
+   "text.json": "[{\"feature\":\"kern\",\"statements\":[{\"pos\":[\"a\",\"b\"],\"value\":[0,0,0,0]},{\"pos\":[[\"c\",\"d\"],[\"e\",\"f\"]],\"value\":[0,0,0,0]},{\"pos\":[[\"c\",\"d\"],[\"g\"]],\"value\":[0,0,10,0]}]}]\n"
+  },
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "R.otf"
+   ],
+   "printed": [
+    "[\"GPOS\","
+   ],
+   "tables": {
+    "R.otf": {
+     "lookup_types": {
+      "GPOS": [
+       2
+      ]
+     },
+     "table_features": {
+      "GPOS": {
+       "kern": [
+        0
+       ]
+      }
+     },
+     "pairs": {
+      "kern": {
+       "a b": "XAdvance=0",
+       "c e": "XAdvance=0",
+       "c g": "XAdvance=10",
+       "d f": "XAdvance=0"
+      }
+     },
+     "shapes": [
+      {
+       "text": "a b",
+       "features": {
+        "kern": true
+       },
+       "gives": [
+        "a",
+        "b"
+       ]
+      },
+      {
+       "text": "c e",
+       "features": {
+        "kern": true
+       },
+       "gives": [
+        "c",
+        "e"
+       ]
+      },
+      {
+       "text": "c g",
+       "features": {
+        "kern": true
+       },
+       "gives": [
+        "c dx=10",
+        "g"
+       ]
+      },
+      {
+       "text": "d g",
+       "features": {
+        "kern": true
+       },
+       "gives": [
+        "d dx=10",
+        "g"
+       ]
+      },
+      {
+       "text": "d f",
+       "features": {
+        "kern": true
+       },
+       "gives": [
+        "d",
+        "f"
+       ]
+      }
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "a zero pair before a class pair that holds it",
+  "files": {
+   "text.json": "[{\"feature\":\"kern\",\"statements\":[{\"pos\":[\"a\",\"b\"],\"value\":[0,0,0,0]},{\"pos\":[\"a\",\"c\"],\"value\":[0,0,5,0]},{\"pos\":[[\"a\",\"c\"],[\"b\",\"d\"]],\"value\":[0,0,10,0]}]}]\n"
+  },
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "R.otf"
+   ],
+   "printed": [
+    "[\"GPOS\","
+   ],
+   "tables": {
+    "R.otf": {
+     "lookup_types": {
+      "GPOS": [
+       2
+      ]
+     },
+     "table_features": {
+      "GPOS": {
+       "kern": [
+        0
+       ]
+      }
+     },
+     "pairs": {
+      "kern": {
+       "a b": "XAdvance=0",
+       "a c": "XAdvance=5",
+       "a d": "XAdvance=10",
+       "c b": "XAdvance=10"
+      }
+     },
+     "shapes": [
+      {
+       "text": "a b",
+       "features": {
+        "kern": true
+       },
+       "gives": [
+        "a",
+        "b"
+       ]
+      },
+      {
+       "text": "a c",
+       "features": {
+        "kern": true
+       },
+       "gives": [
+        "a dx=5",
+        "c"
+       ]
+      },
+      {
+       "text": "a d",
+       "features": {
+        "kern": true
+       },
+       "gives": [
+        "a dx=10",
+        "d"
+       ]
+      },
+      {
+       "text": "c b",
+       "features": {
+        "kern": true
+       },
+       "gives": [
+        "c dx=10",
+        "b"
+       ]
+      }
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "marks in two classes",
+  "files": {
+   "text.json": "[{\"mark_class\":\"@T\",\"glyphs\":\"acute\",\"anchor\":[1,2]},\n{\"mark_class\":\"@U\",\"glyphs\":\"acute\",\"anchor\":[1,2]},\n{\"feature\":\"mark\",\"statements\":[{\"base\":\"a\",\"anchors\":[[1,1,\"@T\"],[1,1,\"@U\"]]}]}]\n"
+  },
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "statement 1 of the feature `mark`: the glyph `acute` of the mark class `@U` is in another mark class of the lookup"
+  }
+ },
+ {
+  "name": "cursive",
+  "files": {
+   "text.json": "[{\"feature\":\"curs\",\"statements\":[{\"cursive\":\"a\",\"entry\":[1,2],\"exit\":null},{\"cursive\":[\"b\",\"c\"],\"entry\":[1,2],\"exit\":[3,4]},{\"cursive\":\"d\",\"entry\":null,\"exit\":[3,4]},{\"cursive\":\"e\",\"entry\":null,\"exit\":null}]}]\n"
+  },
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "R.otf"
+   ],
+   "printed": [
+    "[\"GPOS\","
+   ],
+   "tables": {
+    "R.otf": {
+     "lookup_types": {
+      "GPOS": [
+       3
+      ]
+     },
+     "table_features": {
+      "GPOS": {
+       "curs": [
+        0
+       ]
+      }
+     },
+     "shapes": [
+      {
+       "text": "a b c d e",
+       "features": {
+        "curs": true
+       },
+       "gives": [
+        "a",
+        "b dx=-97",
+        "c dx=-1 ox=-1 oy=2",
+        "d",
+        "e"
+       ]
+      },
+      {
+       "text": "d a",
+       "features": {
+        "curs": true
+       },
+       "gives": [
+        "d dx=-97",
+        "a dx=-1 ox=-1 oy=2"
+       ]
+      },
+      {
+       "text": "b c",
+       "features": {
+        "curs": true
+       },
+       "gives": [
+        "b dx=-97",
+        "c dx=-1 ox=-1 oy=2"
+       ]
+      }
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "a mark class that no lookup names",
+  "files": {
+   "text.json": "[{\"mark_class\":\"@top\",\"glyphs\":\"acute\",\"anchor\":[0,300]},\n{\"mark_class\":\"@below\",\"glyphs\":\"uni0327\",\"anchor\":[0,0]},\n{\"feature\":\"mark\",\"statements\":[{\"base\":\"a\",\"anchors\":[[50,300,\"@top\"]]}]}]\n"
+  },
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "R.otf"
+   ],
+   "printed": [
+    "[\"GPOS\","
+   ],
+   "tables": {
+    "R.otf": {
+     "lookup_types": {
+      "GPOS": [
+       4
+      ]
+     },
+     "table_features": {
+      "GPOS": {
+       "mark": [
+        0
+       ]
+      }
+     },
+     "classes": {
+      "a": 1,
+      "b": 0,
+      "acute": 3,
+      "uni0327": 3
+     },
+     "shapes": [
+      {
+       "text": "a acute",
+       "features": {
+        "mark": true
+       },
+       "gives": [
+        "a",
+        "acute dx=-100 ox=-50"
+       ]
+      },
+      {
+       "text": "a uni0327",
+       "features": {
+        "mark": true
+       },
+       "gives": [
+        "a",
+        "uni0327 dx=-100"
+       ]
+      },
+      {
+       "text": "b acute",
+       "features": {
+        "mark": true
+       },
+       "gives": [
+        "b",
+        "acute dx=-100"
+       ]
+      }
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "extension",
+  "files": {
+   "text.json": "[{\"lookup\":\"L\",\"statements\":[{\"sub\":[\"a\"],\"by\":\"b\"}],\"extension\":true},\n{\"feature\":\"ss01\",\"statements\":[{\"use\":\"L\"}]}]\n"
+  },
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "R.otf"
+   ],
+   "printed": [
+    "[\"GSUB\","
+   ],
+   "tables": {
+    "R.otf": {
+     "lookup_types": {
+      "GSUB": [
+       [
+        7,
+        1
+       ]
+      ]
+     },
+     "table_features": {
+      "GSUB": {
+       "ss01": [
+        0
+       ]
+      }
+     },
+     "shapes": [
+      {
+       "text": "a",
+       "features": {
+        "ss01": true
+       },
+       "gives": [
+        "b"
+       ]
+      }
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "features spread",
+  "files": {
+   "text.json": "[{\"feature\":\"ss01\",\"statements\":[{\"sub\":[\"a\"],\"by\":\"b\"}]},\n{\"feature\":\"ss02\",\"statements\":[{\"sub\":[\"c\"],\"by\":\"d\"}]},\n{\"feature\":\"ss01\",\"statements\":[{\"sub\":[\"e\"],\"by\":\"f\"}]}]\n"
+  },
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "R.otf"
+   ],
+   "printed": [
+    "[\"GSUB\","
+   ],
+   "tables": {
+    "R.otf": {
+     "lookup_types": {
+      "GSUB": [
+       1,
+       1,
+       1
+      ]
+     },
+     "table_features": {
+      "GSUB": {
+       "ss01": [
+        0,
+        2
+       ],
+       "ss02": [
+        1
+       ]
+      }
+     },
+     "shapes": [
+      {
+       "text": "a c e",
+       "features": {
+        "ss01": true,
+        "ss02": false
+       },
+       "gives": [
+        "b",
+        "c",
+        "f"
+       ]
+      },
+      {
+       "text": "a c e",
+       "features": {
+        "ss01": false,
+        "ss02": true
+       },
+       "gives": [
+        "a",
+        "d",
+        "e"
+       ]
+      }
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "feature order",
+  "files": {
+   "text.json": "[{\"feature\":\"zero\",\"statements\":[{\"sub\":[\"a\"],\"by\":\"b\"}]},\n{\"feature\":\"calt\",\"statements\":[{\"sub\":[\"c\"],\"by\":\"d\"}]},\n{\"feature\":\"kern\",\"statements\":[{\"pos\":[\"a\",\"b\"],\"value\":[0,0,5,0]}]},\n{\"feature\":\"ccmp\",\"statements\":[{\"sub\":[\"e\"],\"by\":\"f\"}]}]\n"
+  },
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "R.otf"
+   ],
+   "printed": [
+    "[\"GPOS\",",
+    "[\"GSUB\","
+   ],
+   "tables": {
+    "R.otf": {
+     "lookup_types": {
+      "GSUB": [
+       1,
+       1,
+       1
+      ],
+      "GPOS": [
+       2
+      ]
+     },
+     "table_features": {
+      "GSUB": {
+       "calt": [
+        1
+       ],
+       "ccmp": [
+        2
+       ],
+       "zero": [
+        0
+       ]
+      },
+      "GPOS": {
+       "kern": [
+        0
+       ]
+      }
+     },
+     "shapes": [
+      {
+       "text": "a",
+       "features": {
+        "calt": false,
+        "ccmp": false,
+        "kern": false,
+        "zero": true
+       },
+       "gives": [
+        "b"
+       ]
+      },
+      {
+       "text": "c",
+       "features": {
+        "calt": true,
+        "ccmp": false,
+        "kern": false,
+        "zero": false
+       },
+       "gives": [
+        "d"
+       ]
+      },
+      {
+       "text": "e",
+       "features": {
+        "calt": false,
+        "ccmp": true,
+        "kern": false,
+        "zero": false
+       },
+       "gives": [
+        "f"
+       ]
+      },
+      {
+       "text": "a b",
+       "features": {
+        "calt": false,
+        "ccmp": false,
+        "kern": true,
+        "zero": false
+       },
+       "gives": [
+        "a dx=5",
+        "b"
+       ]
+      }
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "one lookup, two features",
+  "files": {
+   "text.json": "[{\"lookup\":\"L\",\"statements\":[{\"sub\":[\"a\"],\"by\":\"b\"},{\"sub\":[\"c\"],\"by\":\"d\"}]},\n{\"feature\":\"ss01\",\"statements\":[{\"use\":\"L\"}]},\n{\"feature\":\"ss02\",\"statements\":[{\"use\":\"L\"}]}]\n"
+  },
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "R.otf"
+   ],
+   "printed": [
+    "[\"GSUB\","
+   ],
+   "tables": {
+    "R.otf": {
+     "lookup_types": {
+      "GSUB": [
+       1
+      ]
+     },
+     "table_features": {
+      "GSUB": {
+       "ss01": [
+        0
+       ],
+       "ss02": [
+        0
+       ]
+      }
+     },
+     "shapes": [
+      {
+       "text": "a c",
+       "features": {
+        "ss01": true,
+        "ss02": false
+       },
+       "gives": [
+        "b",
+        "d"
+       ]
+      },
+      {
+       "text": "a c",
+       "features": {
+        "ss01": false,
+        "ss02": true
+       },
+       "gives": [
+        "b",
+        "d"
+       ]
+      }
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "lookups in features",
+  "files": {
+   "text.json": "[{\"feature\":\"ss01\",\"statements\":[{\"lookup\":\"X\",\"statements\":[{\"sub\":[\"a\"],\"by\":\"b\"}]}]},\n{\"feature\":\"ss02\",\"statements\":[{\"use\":\"X\"}]}]\n"
+  },
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "R.otf"
+   ],
+   "printed": [
+    "[\"GSUB\","
+   ],
+   "tables": {
+    "R.otf": {
+     "lookup_types": {
+      "GSUB": [
+       1
+      ]
+     },
+     "table_features": {
+      "GSUB": {
+       "ss01": [
+        0
+       ],
+       "ss02": [
+        0
+       ]
+      }
+     },
+     "shapes": [
+      {
+       "text": "a",
+       "features": {
+        "ss01": true,
+        "ss02": false
+       },
+       "gives": [
+        "b"
+       ]
+      },
+      {
+       "text": "a",
+       "features": {
+        "ss01": false,
+        "ss02": true
+       },
+       "gives": [
+        "b"
+       ]
+      }
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "unknown glyph",
+  "files": {
+   "text.json": "[{\"feature\":\"ss01\",\"statements\":[{\"sub\":[\"nosuch\"],\"by\":\"a\"}]}]\n"
+  },
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "statement 1 of the feature `ss01`: the font has no glyph `nosuch`"
+  }
+ },
+ {
+  "name": "a lookup of two kinds",
+  "files": {
+   "text.json": "[{\"lookup\":\"L\",\"statements\":[{\"sub\":[\"a\"],\"by\":\"b\"},{\"sub\":[\"c\",\"d\"],\"by\":\"e\"},{\"pos\":[\"a\"],\"value\":[0,0,5,0]}]}]\n"
+  },
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "statement 3 of the lookup `L`: a rule of another type than the rules before it in its lookup"
+  }
+ },
+ {
+  "name": "a lookup of two kinds in a feature",
+  "files": {
+   "text.json": "[{\"feature\":\"vert\",\"statements\":[{\"lookup\":\"L\",\"statements\":[{\"pos\":[\"a\"],\"value\":[0,0,10,0]},{\"pos\":[\"b\",\"c\"],\"value\":[0,0,5,0]}]}]}]\n"
+  },
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "statement 2 of the lookup `L` of the feature `vert`: a rule of another type than the rules before it in its lookup"
+  }
+ },
+ {
+  "name": "a ligature substituted twice in one lookup, by another glyph",
+  "files": {
+   "text.json": "[{\"feature\":\"liga\",\"statements\":[{\"sub\":[\"f\",\"i\"],\"by\":\"f_i\"},{\"sub\":[\"f\",\"i\"],\"by\":\"f_f_i\"}]}]\n"
+  },
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "statement 2 of the feature `liga`: the glyphs of a ligature that starts with `f` are substituted a second time in one lookup, by another glyph"
+  }
+ },
+ {
+  "name": "a rule twice",
+  "files": {
+   "text.json": "[{\"feature\":\"ss01\",\"statements\":[{\"sub\":[\"a\"],\"by\":\"b\"},{\"sub\":[\"a\"],\"by\":\"b\"}]}]\n"
+  },
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "R.otf"
+   ],
+   "printed": [
+    "[\"GSUB\","
+   ],
+   "tables": {
+    "R.otf": {
+     "lookup_types": {
+      "GSUB": [
+       1
+      ]
+     },
+     "table_features": {
+      "GSUB": {
+       "ss01": [
+        0
+       ]
+      }
+     },
+     "shapes": [
+      {
+       "text": "a",
+       "features": {
+        "ss01": true
+       },
+       "gives": [
+        "b"
+       ]
+      }
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "a rule against another",
+  "files": {
+   "text.json": "[{\"feature\":\"ss01\",\"statements\":[{\"sub\":[\"a\"],\"by\":\"b\"},{\"sub\":[\"a\"],\"by\":\"c\"}]}]\n"
+  },
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "statement 2 of the feature `ss01`: the glyph `a` is substituted a second time in one lookup, by another glyph"
+  }
+ },
+ {
+  "name": "substitutes of both kinds in one feature",
+  "files": {
+   "text.json": "[{\"feature\":\"ss01\",\"statements\":[{\"sub\":[\"a\"],\"by\":\"b\"},{\"pos\":[\"a\"],\"value\":[0,0,5,0]}]}]\n"
+  },
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "R.otf"
+   ],
+   "printed": [
+    "[\"GPOS\",",
+    "[\"GSUB\","
+   ],
+   "tables": {
+    "R.otf": {
+     "lookup_types": {
+      "GSUB": [
+       1
+      ],
+      "GPOS": [
+       1
+      ]
+     },
+     "table_features": {
+      "GSUB": {
+       "ss01": [
+        0
+       ]
+      },
+      "GPOS": {
+       "ss01": [
+        0
+       ]
+      }
+     },
+     "shapes": [
+      {
+       "text": "a",
+       "features": {
+        "ss01": true
+       },
+       "gives": [
+        "b"
+       ]
+      },
+      {
+       "text": "b",
+       "features": {
+        "ss01": true
+       },
+       "gives": [
+        "b"
+       ]
+      }
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "a call of positioning",
+  "files": {
+   "text.json": "[{\"lookup\":\"P\",\"statements\":[{\"pos\":[\"a\"],\"value\":[0,0,5,0]}]},\n{\"feature\":\"ss01\",\"statements\":[{\"chain\":\"sub\",\"before\":[],\"at\":[[\"a\",\"P\"]],\"after\":[\"b\"]}]}]\n"
+  },
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "statement 1 of the feature `ss01`: a contextual substitution names the positioning lookup `P`"
+  }
+ },
+ {
+  "name": "a break",
+  "files": {
+   "text.json": "[{\"feature\":\"ss01\",\"statements\":[{\"sub\":[\"a\"],\"by\":\"b\"},\"subtable\",{\"sub\":[\"c\"],\"by\":\"d\"}]}]\n"
+  },
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "R.otf"
+   ],
+   "printed": [
+    "[\"GSUB\","
+   ],
+   "tables": {
+    "R.otf": {
+     "lookup_types": {
+      "GSUB": [
+       1
+      ]
+     },
+     "table_features": {
+      "GSUB": {
+       "ss01": [
+        0
+       ]
+      }
+     },
+     "subtables": {
+      "GSUB": [
+       2
+      ]
+     },
+     "shapes": [
+      {
+       "text": "a c",
+       "features": {
+        "ss01": true
+       },
+       "gives": [
+        "b",
+        "d"
+       ]
+      }
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "a break in contexts",
+  "files": {
+   "text.json": "[{\"lookup\":\"L\",\"statements\":[{\"sub\":[\"a\"],\"by\":\"b\"},{\"sub\":[\"c\"],\"by\":\"d\"}]},\n{\"feature\":\"calt\",\"statements\":[{\"chain\":\"sub\",\"before\":[],\"at\":[[\"a\",\"L\"]],\"after\":[\"b\"]},\"subtable\",{\"chain\":\"sub\",\"before\":[],\"at\":[[\"c\",\"L\"]],\"after\":[\"b\"]},{\"chain\":\"sub\",\"before\":[],\"at\":[[\"c\",\"L\"]],\"after\":[\"d\"]}]}]\n"
+  },
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "R.otf"
+   ],
+   "printed": [
+    "[\"GSUB\","
+   ],
+   "tables": {
+    "R.otf": {
+     "lookup_types": {
+      "GSUB": [
+       1,
+       6
+      ]
+     },
+     "table_features": {
+      "GSUB": {
+       "calt": [
+        1
+       ]
+      }
+     },
+     "subtables": {
+      "GSUB": [
+       1,
+       2
+      ]
+     },
+     "shapes": [
+      {
+       "text": "a b",
+       "features": {
+        "calt": true
+       },
+       "gives": [
+        "b",
+        "b"
+       ]
+      },
+      {
+       "text": "c b",
+       "features": {
+        "calt": true
+       },
+       "gives": [
+        "d",
+        "b"
+       ]
+      },
+      {
+       "text": "c d",
+       "features": {
+        "calt": true
+       },
+       "gives": [
+        "d",
+        "d"
+       ]
+      },
+      {
+       "text": "a d",
+       "features": {
+        "calt": true
+       },
+       "gives": [
+        "a",
+        "d"
+       ]
+      }
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "breaks in pairs",
+  "files": {
+   "text.json": "[{\"feature\":\"kern\",\"statements\":[{\"pos\":[[\"a\",\"b\"],[\"c\",\"d\"]],\"value\":[0,0,5,0]},\"subtable\",{\"pos\":[[\"a\",\"b\"],[\"e\",\"f\"]],\"value\":[0,0,6,0]}]}]\n"
+  },
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "R.otf"
+   ],
+   "printed": [
+    "[\"GPOS\","
+   ],
+   "tables": {
+    "R.otf": {
+     "lookup_types": {
+      "GPOS": [
+       2
+      ]
+     },
+     "table_features": {
+      "GPOS": {
+       "kern": [
+        0
+       ]
+      }
+     },
+     "subtables": {
+      "GPOS": [
+       2
+      ]
+     },
+     "shapes": [
+      {
+       "text": "a c",
+       "features": {
+        "kern": true
+       },
+       "gives": [
+        "a dx=5",
+        "c"
+       ]
+      },
+      {
+       "text": "a e",
+       "features": {
+        "kern": true
+       },
+       "gives": [
+        "a",
+        "e"
+       ]
+      },
+      {
+       "text": "b f",
+       "features": {
+        "kern": true
+       },
+       "gives": [
+        "b",
+        "f"
+       ]
+      }
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "dispatch of ignored rules",
+  "files": {
+   "text.json": "[{\"lookup\":\"L\",\"statements\":[{\"sub\":[\"a\"],\"by\":\"b\"},{\"sub\":[\"c\"],\"by\":\"d\"}]},\n{\"lookup\":\"S\",\"statements\":[{\"chain\":\"sub\",\"before\":[[\"e\",\"f\",\"j\"]],\"at\":[[\"a\"]],\"after\":[]},\"subtable\",{\"chain\":\"sub\",\"before\":[[\"g\",\"h\"]],\"at\":[[\"a\",\"L\"]],\"after\":[[\"j\",\"i\"]]},{\"chain\":\"sub\",\"before\":[],\"at\":[[\"c\",\"L\"]],\"after\":[[\"j\"]]},{\"chain\":\"sub\",\"before\":[[\"e\",\"f\",\"k\"]],\"at\":[[\"a\"]],\"after\":[]},\"subtable\",{\"chain\":\"sub\",\"before\":[[\"g\",\"h\"]],\"at\":[[\"a\",\"L\"]],\"after\":[[\"k\",\"i\"]]},{\"chain\":\"sub\",\"before\":[],\"at\":[[\"c\",\"L\"]],\"after\":[[\"k\"]]},{\"chain\":\"sub\",\"before\":[[\"e\",\"f\",\"l\"]],\"at\":[[\"a\"]],\"after\":[]},\"subtable\",{\"chain\":\"sub\",\"before\":[[\"g\",\"h\"]],\"at\":[[\"a\",\"L\"]],\"after\":[[\"l\",\"i\"]]},{\"chain\":\"sub\",\"before\":[],\"at\":[[\"c\",\"L\"]],\"after\":[[\"l\"]]},{\"chain\":\"sub\",\"before\":[[\"e\",\"f\",\"m\"]],\"at\":[[\"a\"]],\"after\":[]},\"subtable\",{\"chain\":\"sub\",\"before\":[[\"g\",\"h\"]],\"at\":[[\"a\",\"L\"]],\"after\":[[\"m\",\"i\"]]},{\"chain\":\"sub\",\"before\":[],\"at\":[[\"c\",\"L\"]],\"after\":[[\"m\"]]},{\"chain\":\"sub\",\"before\":[[\"e\",\"f\",\"n\"]],\"at\":[[\"a\"]],\"after\":[]},\"subtable\",{\"chain\":\"sub\",\"before\":[[\"g\",\"h\"]],\"at\":[[\"a\",\"L\"]],\"after\":[[\"n\",\"i\"]]},{\"chain\":\"sub\",\"before\":[],\"at\":[[\"c\",\"L\"]],\"after\":[[\"n\"]]},{\"chain\":\"sub\",\"before\":[[\"e\",\"f\",\"o\"]],\"at\":[[\"a\"]],\"after\":[]},\"subtable\",{\"chain\":\"sub\",\"before\":[[\"g\",\"h\"]],\"at\":[[\"a\",\"L\"]],\"after\":[[\"o\",\"i\"]]},{\"chain\":\"sub\",\"before\":[],\"at\":[[\"c\",\"L\"]],\"after\":[[\"o\"]]}]},\n{\"feature\":\"calt\",\"statements\":[{\"use\":\"S\"}]}]\n"
+  },
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "R.otf"
+   ],
+   "printed": [
+    "[\"GSUB\","
+   ],
+   "tables": {
+    "R.otf": {
+     "lookup_types": {
+      "GSUB": [
+       1,
+       6
+      ]
+     },
+     "table_features": {
+      "GSUB": {
+       "calt": [
+        1
+       ]
+      }
+     },
+     "shapes": [
+      {
+       "text": "e a",
+       "features": {
+        "calt": true
+       },
+       "gives": [
+        "e",
+        "a"
+       ]
+      },
+      {
+       "text": "g a j",
+       "features": {
+        "calt": true
+       },
+       "gives": [
+        "g",
+        "b",
+        "j"
+       ]
+      },
+      {
+       "text": "c j",
+       "features": {
+        "calt": true
+       },
+       "gives": [
+        "d",
+        "j"
+       ]
+      },
+      {
+       "text": "a",
+       "features": {
+        "calt": true
+       },
+       "gives": [
+        "a"
+       ]
+      },
+      {
+       "text": "g a",
+       "features": {
+        "calt": true
+       },
+       "gives": [
+        "g",
+        "a"
+       ]
+      },
+      {
+       "text": "f a",
+       "features": {
+        "calt": true
+       },
+       "gives": [
+        "f",
+        "a"
+       ]
+      },
+      {
+       "text": "g a i",
+       "features": {
+        "calt": true
+       },
+       "gives": [
+        "g",
+        "b",
+        "i"
+       ]
+      },
+      {
+       "text": "g a k",
+       "features": {
+        "calt": true
+       },
+       "gives": [
+        "g",
+        "b",
+        "k"
+       ]
+      },
+      {
+       "text": "c o",
+       "features": {
+        "calt": true
+       },
+       "gives": [
+        "d",
+        "o"
+       ]
+      }
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "inline ligatures that share",
+  "files": {
+   "text.json": "[{\"feature\":\"calt\",\"statements\":[{\"chain\":\"sub\",\"before\":[],\"at\":[[\"a\"],[\"b\"]],\"after\":[\"c\"],\"by\":\"d\"},{\"chain\":\"sub\",\"before\":[],\"at\":[[\"a\"],[\"b\"]],\"after\":[\"e\"],\"by\":\"f\"},{\"chain\":\"sub\",\"before\":[],\"at\":[[\"a\"],[\"b\"]],\"after\":[\"g\"],\"by\":\"h\"},{\"chain\":\"sub\",\"before\":[],\"at\":[[[\"a\",\"c\"]],[\"b\"]],\"after\":[\"i\"],\"by\":\"j\"},{\"chain\":\"sub\",\"before\":[],\"at\":[[[\"a\",\"c\"]],[\"b\"]],\"after\":[\"k\"],\"by\":\"d\"},{\"chain\":\"sub\",\"before\":[],\"at\":[[\"c\"],[\"b\"]],\"after\":[\"l\"],\"by\":\"j\"}]}]\n"
+  },
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "R.otf"
+   ],
+   "printed": [
+    "[\"GSUB\","
+   ],
+   "tables": {
+    "R.otf": {
+     "lookup_types": {
+      "GSUB": [
+       6,
+       4,
+       4,
+       4,
+       4
+      ]
+     },
+     "table_features": {
+      "GSUB": {
+       "calt": [
+        0
+       ]
+      }
+     },
+     "shapes": [
+      {
+       "text": "a b c",
+       "features": {
+        "calt": true
+       },
+       "gives": [
+        "d",
+        "c"
+       ]
+      },
+      {
+       "text": "a b e",
+       "features": {
+        "calt": true
+       },
+       "gives": [
+        "f",
+        "e"
+       ]
+      },
+      {
+       "text": "a b g",
+       "features": {
+        "calt": true
+       },
+       "gives": [
+        "h",
+        "g"
+       ]
+      },
+      {
+       "text": "c b i",
+       "features": {
+        "calt": true
+       },
+       "gives": [
+        "j",
+        "i"
+       ]
+      },
+      {
+       "text": "a b k",
+       "features": {
+        "calt": true
+       },
+       "gives": [
+        "d",
+        "k"
+       ]
+      },
+      {
+       "text": "c b k",
+       "features": {
+        "calt": true
+       },
+       "gives": [
+        "d",
+        "k"
+       ]
+      },
+      {
+       "text": "c b l",
+       "features": {
+        "calt": true
+       },
+       "gives": [
+        "j",
+        "l"
+       ]
+      },
+      {
+       "text": "a b l",
+       "features": {
+        "calt": true
+       },
+       "gives": [
+        "a",
+        "b",
+        "l"
+       ]
+      }
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "inline ligatures of classes",
+  "files": {
+   "text.json": "[{\"feature\":\"calt\",\"statements\":[{\"chain\":\"sub\",\"before\":[],\"at\":[[[\"a\",\"b\"]],[[\"c\",\"d\"]]],\"after\":[\"e\"],\"by\":\"f\"},{\"chain\":\"sub\",\"before\":[],\"at\":[[[\"a\",\"b\"]],[\"c\"]],\"after\":[\"g\"],\"by\":\"h\"},{\"chain\":\"sub\",\"before\":[],\"at\":[[[\"b\",\"a\"]],[[\"d\",\"c\"]]],\"after\":[\"h\"],\"by\":\"f\"},{\"chain\":\"sub\",\"before\":[],\"at\":[[\"a\"],[\"c\"],[\"d\"]],\"after\":[\"i\"],\"by\":\"j\"},{\"chain\":\"sub\",\"before\":[],\"at\":[[\"a\"],[\"c\"]],\"after\":[\"i\"],\"by\":\"h\"},{\"chain\":\"sub\",\"before\":[],\"at\":[[\"b\"],[\"c\"]],\"after\":[\"j\"],\"by\":\"f\"}]}]\n"
+  },
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "R.otf"
+   ],
+   "printed": [
+    "[\"GSUB\","
+   ],
+   "tables": {
+    "R.otf": {
+     "lookup_types": {
+      "GSUB": [
+       6,
+       4,
+       4
+      ]
+     },
+     "table_features": {
+      "GSUB": {
+       "calt": [
+        0
+       ]
+      }
+     },
+     "shapes": [
+      {
+       "text": "a d e",
+       "features": {
+        "calt": true
+       },
+       "gives": [
+        "f",
+        "e"
+       ]
+      },
+      {
+       "text": "b c g",
+       "features": {
+        "calt": true
+       },
+       "gives": [
+        "h",
+        "g"
+       ]
+      },
+      {
+       "text": "a c h",
+       "features": {
+        "calt": true
+       },
+       "gives": [
+        "f",
+        "h"
+       ]
+      },
+      {
+       "text": "a c d i",
+       "features": {
+        "calt": true
+       },
+       "gives": [
+        "j",
+        "i"
+       ]
+      },
+      {
+       "text": "a c i",
+       "features": {
+        "calt": true
+       },
+       "gives": [
+        "h",
+        "i"
+       ]
+      },
+      {
+       "text": "b c j",
+       "features": {
+        "calt": true
+       },
+       "gives": [
+        "f",
+        "j"
+       ]
+      }
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "substitutions in contexts that share neighbors",
+  "files": {
+   "text.json": "[{\"lookup\":\"L\",\"statements\":[{\"sub\":[\"a\"],\"by\":\"b\"},{\"sub\":[\"b\"],\"by\":\"c\"},{\"sub\":[\"c\"],\"by\":\"d\"}]},\n{\"lookup\":\"M\",\"statements\":[{\"sub\":[\"a\"],\"by\":\"c\"},{\"sub\":[\"b\"],\"by\":\"d\"},{\"sub\":[\"c\"],\"by\":\"a\"}]},\n{\"lookup\":\"P\",\"statements\":[{\"pos\":[[\"a\",\"b\",\"c\"]],\"value\":[0,0,7,0]}]},\n{\"lookup\":\"Q\",\"statements\":[{\"pos\":[[\"a\",\"b\",\"c\"]],\"value\":[0,0,9,0]}]},\n{\"feature\":\"calt\",\"statements\":[{\"chain\":\"sub\",\"before\":[\"c\"],\"at\":[[\"b\",\"L\"]],\"after\":[\"a\"]},{\"chain\":\"sub\",\"before\":[\"c\",\"c\"],\"at\":[[\"b\",\"L\"]],\"after\":[\"a\"]},{\"chain\":\"sub\",\"before\":[\"c\",\"c\"],\"at\":[[\"c\",\"L\"]],\"after\":[\"a\",\"a\"]},{\"chain\":\"sub\",\"before\":[\"a\",\"c\",\"c\"],\"at\":[[[\"a\",\"b\"],\"L\"]],\"after\":[\"a\",\"a\"]},{\"chain\":\"sub\",\"before\":[\"a\",\"c\",\"c\"],\"at\":[[[\"a\",\"b\"],\"L\"]],\"after\":[\"a\",\"a\",[\"b\",\"c\"]]},{\"chain\":\"sub\",\"before\":[\"a\",\"a\",[\"b\",\"c\"]],\"at\":[[[\"a\",\"b\"],\"L\"]],\"after\":[\"a\",\"c\",\"c\"]},{\"chain\":\"sub\",\"before\":[\"a\",\"a\",[\"b\",\"c\"]],\"at\":[[\"c\",\"L\"]],\"after\":[\"a\",\"c\",\"c\"]},{\"chain\":\"sub\",\"before\":[\"a\",\"a\",[\"b\",\"c\"]],\"at\":[[\"a\",\"M\"]],\"after\":[\"a\",\"c\",\"c\"]},{\"chain\":\"sub\",\"before\":[\"a\",\"a\",[\"b\",\"c\"]],\"at\":[[\"c\",\"M\"]],\"after\":[\"a\",\"c\"]},{\"chain\":\"sub\",\"before\":[\"a\",\"a\",[\"b\",\"c\"]],\"at\":[[\"a\",\"L\"]],\"after\":[\"a\",\"c\"]},{\"chain\":\"sub\",\"before\":[\"a\",\"a\",[\"b\",\"c\"]],\"at\":[[\"a\",\"L\"]],\"after\":[\"a\"]},{\"chain\":\"sub\",\"before\":[\"a\",[\"b\",\"c\"]],\"at\":[[\"b\",\"L\"]],\"after\":[\"a\"]},{\"chain\":\"sub\",\"before\":[\"a\",[\"b\",\"c\"]],\"at\":[[[\"a\",\"b\"],\"L\"]],\"after\":[\"a\"]},{\"chain\":\"sub\",\"before\":[[\"b\",\"c\"]],\"at\":[[\"b\",\"L\"]],\"after\":[\"a\"]},{\"chain\":\"sub\",\"before\":[[\"b\",\"c\"]],\"at\":[[[\"a\",\"b\"],\"L\"]],\"after\":[\"a\"]},{\"chain\":\"sub\",\"before\":[[\"b\",\"c\"]],\"at\":[[[\"a\",\"b\"],\"L\"]],\"after\":[\"a\"]},{\"chain\":\"sub\",\"before\":[[\"b\",\"c\"]],\"at\":[[\"c\",\"M\"]],\"after\":[\"a\"]},{\"chain\":\"sub\",\"before\":[\"b\",[\"b\",\"c\"]],\"at\":[[\"a\",\"M\"]],\"after\":[\"a\"]},{\"chain\":\"sub\",\"before\":[[\"b\",\"c\"],\"b\",[\"b\",\"c\"]],\"at\":[[\"c\",\"M\"]],\"after\":[\"a\"]},{\"chain\":\"sub\",\"before\":[[\"b\",\"c\"],\"b\",[\"b\",\"c\"]],\"at\":[[\"b\",\"L\"]],\"after\":[\"a\"]},{\"chain\":\"sub\",\"before\":[[\"b\",\"c\"],\"b\",[\"b\",\"c\"]],\"at\":[[\"a\",\"L\"]],\"after\":[]},{\"chain\":\"sub\",\"before\":[\"b\",[\"b\",\"c\"]],\"at\":[[\"c\",\"L\"]],\"after\":[]},{\"chain\":\"sub\",\"before\":[[\"a\",\"b\"],\"b\",[\"b\",\"c\"]],\"at\":[[[\"a\",\"b\"],\"L\"]],\"after\":[]},{\"chain\":\"sub\",\"before\":[[\"a\",\"b\"],\"b\",[\"b\",\"c\"]],\"at\":[[[\"a\",\"b\"],\"L\"]],\"after\":[\"c\"]},{\"chain\":\"sub\",\"before\":[[\"a\",\"b\"],\"b\",[\"b\",\"c\"]],\"at\":[[\"c\",\"M\"]],\"after\":[\"c\"]},{\"chain\":\"sub\",\"before\":[[\"a\",\"b\"],\"b\",[\"b\",\"c\"]],\"at\":[[\"c\",\"M\"]],\"after\":[\"c\",\"a\"]}]}]\n"
+  },
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "R.otf"
+   ],
+   "printed": [
+    "[\"GSUB\","
+   ],
+   "tables": {
+    "R.otf": {
+     "lookup_types": {
+      "GSUB": [
+       1,
+       1,
+       6
+      ],
+      "GPOS": [
+       1,
+       1
+      ]
+     },
+     "table_features": {
+      "GSUB": {
+       "calt": [
+        2
+       ]
+      }
+     },
+     "shapes": [
+      {
+       "text": "c b a",
+       "features": {
+        "calt": true
+       },
+       "gives": [
+        "c",
+        "c",
+        "a"
+       ]
+      },
+      {
+       "text": "c c c a a",
+       "features": {
+        "calt": true
+       },
+       "gives": [
+        "c",
+        "c",
+        "d",
+        "a",
+        "a"
+       ]
+      }
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "positionings in contexts that share neighbors",
+  "files": {
+   "text.json": "[{\"lookup\":\"L\",\"statements\":[{\"sub\":[\"a\"],\"by\":\"b\"},{\"sub\":[\"b\"],\"by\":\"c\"},{\"sub\":[\"c\"],\"by\":\"d\"}]},\n{\"lookup\":\"M\",\"statements\":[{\"sub\":[\"a\"],\"by\":\"c\"},{\"sub\":[\"b\"],\"by\":\"d\"},{\"sub\":[\"c\"],\"by\":\"a\"}]},\n{\"lookup\":\"P\",\"statements\":[{\"pos\":[[\"a\",\"b\",\"c\"]],\"value\":[0,0,7,0]}]},\n{\"lookup\":\"Q\",\"statements\":[{\"pos\":[[\"a\",\"b\",\"c\"]],\"value\":[0,0,9,0]}]},\n{\"feature\":\"kern\",\"statements\":[{\"chain\":\"pos\",\"before\":[],\"at\":[[\"b\",\"P\"]],\"after\":[\"a\"]},{\"chain\":\"pos\",\"before\":[\"c\"],\"at\":[[\"a\",\"P\"]],\"after\":[\"a\"]},{\"chain\":\"pos\",\"before\":[\"c\"],\"at\":[[\"b\",\"P\"]],\"after\":[\"a\"]},{\"chain\":\"pos\",\"before\":[\"c\"],\"at\":[[[\"a\",\"b\"],\"P\"]],\"after\":[\"a\"]},{\"chain\":\"pos\",\"before\":[\"c\"],\"at\":[[\"a\",\"P\"]],\"after\":[\"a\"]},{\"chain\":\"pos\",\"before\":[\"c\"],\"at\":[[[\"a\",\"b\"],\"Q\"]],\"after\":[\"a\"]},{\"chain\":\"pos\",\"before\":[],\"at\":[[\"c\",\"Q\"]],\"after\":[\"a\"]},{\"chain\":\"pos\",\"before\":[],\"at\":[[[\"a\",\"b\"],\"Q\"]],\"after\":[\"a\"]},{\"chain\":\"pos\",\"before\":[\"a\"],\"at\":[[\"a\",\"Q\"]],\"after\":[]},{\"chain\":\"pos\",\"before\":[\"a\"],\"at\":[[\"b\",\"Q\"]],\"after\":[]},{\"chain\":\"pos\",\"before\":[\"a\"],\"at\":[[\"c\",\"Q\"]],\"after\":[\"c\"]},{\"chain\":\"pos\",\"before\":[\"a\"],\"at\":[[\"c\",\"Q\"]],\"after\":[\"c\"]},{\"chain\":\"pos\",\"before\":[\"a\"],\"at\":[[\"c\",\"Q\"]],\"after\":[]},{\"chain\":\"pos\",\"before\":[],\"at\":[[\"c\",\"Q\"]],\"after\":[\"b\"]},{\"chain\":\"pos\",\"before\":[],\"at\":[[[\"a\",\"b\"],\"Q\"]],\"after\":[\"b\",[\"b\",\"c\"]]},{\"chain\":\"pos\",\"before\":[],\"at\":[[\"b\",\"Q\"]],\"after\":[\"b\",[\"b\",\"c\"]]},{\"chain\":\"pos\",\"before\":[],\"at\":[[\"a\",\"P\"]],\"after\":[\"b\",[\"b\",\"c\"]]},{\"chain\":\"pos\",\"before\":[],\"at\":[[[\"a\",\"b\"],\"P\"]],\"after\":[\"b\",[\"b\",\"c\"],\"a\"]},\"subtable\",{\"chain\":\"pos\",\"before\":[\"b\",[\"b\",\"c\"],\"a\"],\"at\":[[\"b\",\"P\"]],\"after\":[]},{\"chain\":\"pos\",\"before\":[\"b\",[\"b\",\"c\"],\"a\"],\"at\":[[\"a\",\"P\"]],\"after\":[\"c\"]},{\"chain\":\"pos\",\"before\":[\"b\",[\"b\",\"c\"],\"a\"],\"at\":[[\"a\",\"P\"]],\"after\":[]},{\"chain\":\"pos\",\"before\":[\"b\",[\"b\",\"c\"],\"a\"],\"at\":[[\"a\",\"P\"]],\"after\":[]},{\"chain\":\"pos\",\"before\":[[\"b\",\"c\"],\"a\"],\"at\":[[\"a\",\"P\"]],\"after\":[]},{\"chain\":\"pos\",\"before\":[[\"b\",\"c\"],\"a\"],\"at\":[[\"a\",\"P\"]],\"after\":[]},{\"chain\":\"pos\",\"before\":[[\"b\",\"c\"],\"a\"],\"at\":[[[\"a\",\"b\"],\"Q\"]],\"after\":[]},{\"chain\":\"pos\",\"before\":[],\"at\":[[[\"a\",\"b\"],\"Q\"]],\"after\":[[\"b\",\"c\"],\"a\"]}]}]\n"
+  },
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "R.otf"
+   ],
+   "printed": [
+    "[\"GPOS\","
+   ],
+   "tables": {
+    "R.otf": {
+     "lookup_types": {
+      "GSUB": [
+       1,
+       1
+      ],
+      "GPOS": [
+       1,
+       1,
+       8
+      ]
+     },
+     "table_features": {
+      "GPOS": {
+       "kern": [
+        2
+       ]
+      }
+     },
+     "shapes": [
+      {
+       "text": "b a",
+       "features": {
+        "kern": true
+       },
+       "gives": [
+        "b dx=7",
+        "a"
+       ]
+      },
+      {
+       "text": "c a a",
+       "features": {
+        "kern": true
+       },
+       "gives": [
+        "c dx=9",
+        "a dx=7",
+        "a dx=9"
+       ]
+      },
+      {
+       "text": "c b a",
+       "features": {
+        "kern": true
+       },
+       "gives": [
+        "c dx=9",
+        "b dx=7",
+        "a"
+       ]
+      },
+      {
+       "text": "c c a",
+       "features": {
+        "kern": true
+       },
+       "gives": [
+        "c",
+        "c dx=9",
+        "a"
+       ]
+      }
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "text of a value of 32,767",
+  "files": {
+   "text.json": "[{\"feature\":\"cpsp\",\"statements\":[{\"pos\":[\"a\"],\"value\":[0,0,32767,0]},{\"pos\":[\"b\"],\"value\":[0,0,-32768,0]},{\"pos\":[\"c\"],\"value\":[-32768,32767,0,0]}]}]\n"
+  },
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "R.otf"
+   ],
+   "printed": [
+    "[\"GPOS\","
+   ],
+   "tables": {
+    "R.otf": {
+     "lookup_types": {
+      "GPOS": [
+       1
+      ]
+     },
+     "table_features": {
+      "GPOS": {
+       "cpsp": [
+        0
+       ]
+      }
+     },
+     "shapes": [
+      {
+       "text": "a b c",
+       "features": {
+        "cpsp": true
+       },
+       "gives": [
+        "a dx=32767",
+        "b dx=-32768",
+        "c ox=-32768 oy=32767"
+       ]
+      }
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "text of a value past 32,767",
+  "files": {
+   "text.json": "[{\"feature\":\"cpsp\",\"statements\":[{\"pos\":[\"a\"],\"value\":[0,0,32768,0]}]}]\n"
+  },
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "statement 1 of the feature `cpsp`: the number 32768 does not fit its 16-bit field, -32,768 to 32,767"
+  }
+ },
+ {
+  "name": "text of a value below -32,768",
+  "files": {
+   "text.json": "[{\"feature\":\"cpsp\",\"statements\":[{\"pos\":[\"a\"],\"value\":[0,0,-32769,0]}]}]\n"
+  },
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "statement 1 of the feature `cpsp`: the number -32769 does not fit its 16-bit field, -32,768 to 32,767"
+  }
+ },
+ {
+  "name": "text of an anchor past 32,767",
+  "files": {
+   "text.json": "[{\"feature\":\"curs\",\"statements\":[{\"cursive\":\"a\",\"entry\":[32768,0],\"exit\":null}]}]\n"
+  },
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "statement 1 of the feature `curs`: the number 32768 does not fit its 16-bit field, -32,768 to 32,767"
+  }
+ },
+ {
+  "name": "a contextual positioning that names a substitution lookup",
+  "files": {
+   "text.json": "[{\"lookup\":\"E\",\"statements\":[{\"sub\":[\"a\"],\"by\":\"b\"}]},\n{\"feature\":\"salt\",\"statements\":[{\"chain\":\"pos\",\"before\":[],\"at\":[[\"a\",\"E\"]],\"after\":[\"b\"]}]}]\n"
+  },
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "a contextual positioning names the substitution lookup `E`"
+  }
+ },
+ {
+  "name": "a class of no glyph",
+  "files": {
+   "text.json": "[{\"class\":\"@e\",\"glyphs\":[]},\n{\"feature\":\"salt\",\"statements\":[{\"chain\":\"sub\",\"before\":[],\"at\":[[\"a\"]],\"after\":[\"@e\"],\"by\":\"b\"}]}]\n"
+  },
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "a glyph class holds no glyph"
+  }
+ },
+ {
+  "name": "a glyph positioned twice in one lookup, by another value",
+  "files": {
+   "text.json": "[{\"feature\":\"kern\",\"statements\":[{\"pos\":[\"a\"],\"value\":[0,0,5,0]},{\"pos\":[\"a\"],\"value\":[0,0,6,0]}]}]\n"
+  },
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "the glyph `a` is positioned a second time in one lookup, by another value"
+  }
+ },
+ {
+  "name": "a context that calls a lookup of no rule",
+  "files": {
+   "text.json": "[{\"lookup\":\"E\",\"statements\":[\"subtable\"]},\n{\"feature\":\"ss01\",\"statements\":[{\"chain\":\"sub\",\"before\":[],\"at\":[[\"a\",\"E\"]],\"after\":[\"b\"]}]}]\n"
+  },
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "the lookup `E` holds no rule"
+  }
+ }
+]

@@ -565,7 +565,7 @@ def _toy_rule(input_glyph: str, backtrack, look4, outcome: str) -> table.Rule:
 
 
 def toy_table(look4=("qsTea", "space"), outcome="qsFee.sole.ex-y0") -> table.DecisionTable:
-    """The table holds one settle:bk1-la4 rule, whose backtrack class names ·Tea twice (two settled glyphs) and ·Fee once, and whose lookahead names the ·Tea·Fee ligature, an ss03 marker tag, and the space, beside a rule with no backtrack and one with no fourth lookahead slot. `engine/fixtures/make_sweep_mini.py` writes its head, with `toy_spec`, into `engine/fixtures/sweep-mini/`; the sweep package's tests hold the driver's targeted plan to it."""
+    """The table holds one settle:bk1-la4 rule, whose backtrack class names ·Tea twice (two settled glyphs) and ·Fee once, and whose lookahead names the ·Tea·Fee ligature, an ss03 marker tag, and the space, beside a rule with no backtrack and one with no fourth lookahead slot."""
     targeted = _toy_rule(
         "qsFee", ("qsTea.full.ex-y5", "qsTea.full.ex-y0", "qsFee.sole.ex-y0"), look4, outcome
     )

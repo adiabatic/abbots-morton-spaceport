@@ -1,6 +1,5 @@
-"""Tests for the reader of the programs' runs, `engine/fixtures/program_runs.py`: a case folder's named edits of its base, the files a run lays and where, what it makes through its caller, the kept cases read as runs, and the refusals of a case that cannot be read."""
+"""Tests for the reader of the programs' runs, `engine/fixtures/program_runs.py`: a case folder's named edits of its base, the files a run lays and where, what it makes through its caller, the case folders read as runs, and the refusals of a case that cannot be read."""
 
-import gzip
 import json
 import os
 
@@ -73,16 +72,16 @@ def test_a_case_lays_its_base_with_each_runs_named_edits(tmp_path):
     assert (at / "base.otf").read_bytes() == b"font"
     assert os.access(at / "tool", os.X_OK) and not os.access(at / "letters.yaml", os.X_OK)
     assert {(at / name).stat().st_mtime for name in ("tool", "base.otf")} == {program_runs.TIME}
-    kept = tmp_path / "kept"
-    program_runs.lay(first, kept, lambda _made: b"", place=program_runs.AT)
-    assert (kept / "extra.yaml").read_text() == "at @AT@\n"
+    unplaced = tmp_path / "unplaced"
+    program_runs.lay(first, unplaced, lambda _made: b"", place=program_runs.AT)
+    assert (unplaced / "extra.yaml").read_text() == "at @AT@\n"
 
 
 def test_a_case_folder_under_a_package_runs_its_program(tmp_path, monkeypatch):
     home = tmp_path / "sweep-blood" / "fixtures" / "runs"
     monkeypatch.setattr(program_runs, "ENGINE", tmp_path)
     monkeypatch.setattr(program_runs, "CASES", {home: "ams-sweep"})
-    monkeypatch.setattr(program_runs, "KEPT", {})
+    monkeypatch.setattr(program_runs, "LAID_HERE", (home,))
     write_case(home / "land", [{"name": "carry", "arguments": ["land"]}], {"a.txt": "a"})
     (run,) = program_runs.program_runs(tmp_path / "scratch")
     assert (run.name, run.program, run.files) == (
@@ -143,50 +142,12 @@ def test_an_edit_is_registered_once():
         del program_runs.EDITS["test-reversed"]
 
 
-def test_a_kept_case_is_read_as_its_runs_without_their_answers(tmp_path):
-    kept = {
-        "about": "a case",
-        "masks": ["seconds"],
-        "files": {"f.otf": "\x00\xff", "page.html": "@AT@"},
-        "runs": [
-            {
-                "name": "first",
-                "files": {},
-                "arguments": ["shape", "@AT@/f.otf"],
-                "input": "",
-                "goes_on": False,
-                "told": "",
-                "status": 0,
-            },
-            {
-                "name": "second",
-                "files": {"more.txt": "é"},
-                "arguments": [],
-                "input": "x",
-                "goes_on": True,
-                "told": None,
-            },
-        ],
-    }
-    path = tmp_path / "shape.json.gz"
-    path.write_bytes(gzip.compress(json.dumps(kept).encode()))
-    first, second = program_runs.read_kept(path, "ams-sweep")
-    assert first.name == f"{tmp_path.name}/shape/first" and first.program == "ams-sweep"
-    assert first.files == {"f.otf": b"\x00\xff", "page.html": b"@AT@"}
-    assert (first.masks, first.told, first.expect) == (("seconds",), True, {})
-    assert second.goes_on and second.files == {"more.txt": b"\xe9"} and not second.told
-    built = {"files": {"request.json": "{}"}, "runs": [{"name": "r", "files": {"a": "b"}, "refused": True}]}
-    path = tmp_path / "rules.json.gz"
-    path.write_bytes(gzip.compress(json.dumps(built).encode()))
-    (run,) = program_runs.read_kept(path, "ams-build")
-    assert run.arguments == ("compile", "@AT@/request.json")
-    assert run.files == {"request.json": b"{}", "a": b"b"}
-
-
-def test_the_kept_cases_of_both_packages_are_read():
+def test_the_case_folders_are_read():
     runs = program_runs.program_runs(program_runs.ENGINE)
     cases = {run.case for run in runs}
-    for home in program_runs.KEPT:
-        for path in home.glob("*.json.gz"):
-            assert f"{program_runs._case_name(home)}/{path.name.removesuffix('.json.gz')}" in cases
+    for home in program_runs.LAID_HERE:
+        folders = list(home.glob("*/runs.json"))
+        assert folders
+        for folder in folders:
+            assert program_runs._case_name(folder.parent) in cases
     assert len({run.name for run in runs}) == len(runs)

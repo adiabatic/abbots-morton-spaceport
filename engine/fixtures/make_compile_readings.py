@@ -1,6 +1,6 @@
 """Write what fontTools reads in the fonts of `ams-build compile`, which `engine/test_compile_readings.py` holds the program's fonts to: `engine/fixtures/compile/<case>.json`, one file for each of `CASES`.
 
-A case is a kept run of `engine/build-blood/fixtures/kept/`, which holds its inputs, its request, and the bytes its fonts have. The bytes say that a font is the one it was; a reading says what the font holds, in words a person can check against the case's inputs: the glyphs, their metrics and their contours, the cmap, the names, the fields of `head`, `hhea`, `maxp`, `OS/2`, `post`, `gasp` and the CFF, and every rule of the layout. `reading` makes it, and reads the font through fontTools alone.
+A case is a run of a case folder of `engine/build-blood/fixtures/compile-runs/` (`engine/fixtures/program_runs.py`), whose `expect` names the case under `reading`. A reading says what the font holds, in words a person can check against the case's inputs: the glyphs, their metrics and their contours, the cmap, the names, the fields of `head`, `hhea`, `maxp`, `OS/2`, `post`, `gasp` and the CFF, and every rule of the layout. `reading` makes it, and reads the font through fontTools alone.
 
 A file holds under `both` what Regular and Bold agree on, and under `Regular` and `Bold` the rest. Mono's leaves out the glyphs and the layout tables that Mono takes from Departure Mono, which the test holds to Departure Mono itself.
 
@@ -9,7 +9,6 @@ Run it from the repository root, `uv run python -m engine.fixtures.make_compile_
 
 from __future__ import annotations
 
-import gzip
 import json
 import logging
 import tempfile
@@ -20,26 +19,27 @@ from fontTools.pens.recordingPen import RecordingPen
 from fontTools.ttLib import TTFont
 from fontTools.ttLib.tables import otBase, otTables
 
+from engine.fixtures import program_runs
 from engine.pipeline import build_exec
 
 ENGINE = Path(__file__).resolve().parents[1]
-KEPT = ENGINE / "build-blood" / "fixtures" / "kept"
+RUNS = ENGINE / "build-blood" / "fixtures" / "compile-runs"
 OUT = Path(__file__).resolve().parent / "compile"
 DEPARTURE = ENGINE.parent / "reference" / "DepartureMono-Regular.otf"
 
 STYLES = {"Regular": "R.otf", "Bold": "B.otf"}
-# Each case, with the file of `KEPT` that holds its run and the run's name there.
+# Each case, with the case folder of `RUNS` that holds its run and the run's name there.
 CASES = {
-    "runes": ("fonts", "gold runes"),
-    "full": ("fonts", "gold full"),
-    "senior": ("fonts", "gold senior"),
-    "senior-kern": ("fonts", "gold senior-kern"),
-    "dispatch": ("dispatch", "gold dispatch"),
-    "junior": ("junior", "gold junior"),
-    "junior-features": ("junior", "gold junior-features"),
-    "junior-parts": ("junior", "gold junior-parts"),
-    "junior-kerned": ("junior", "junior kerned"),
-    "mono": ("mono", "gold mono, over the whole of Departure Mono"),
+    "runes": ("fonts", "runes alone"),
+    "full": ("fonts", "no layout"),
+    "senior": ("fonts", "Senior"),
+    "senior-kern": ("fonts", "Senior with other rune kerning"),
+    "dispatch": ("dispatch", "the settlement lookup of every kind of context"),
+    "junior": ("junior", "the layout of a compiled Junior, copied"),
+    "junior-features": ("junior", "feature code of Junior's own"),
+    "junior-parts": ("junior", "the parts of Junior's feature code"),
+    "junior-kerned": ("junior", "Junior with its Quikscript letters kerned"),
+    "mono": ("mono", "over the whole of Departure Mono"),
 }
 # The fields of a font's tables that follow its bytes and not what it holds.
 PACKING_FIELDS = {"head": {"checkSumAdjustment"}, "CFF ": {"charset", "CharStrings", "Private"}}
@@ -62,13 +62,31 @@ BY_GLYPH = (
 
 def compile_case(case: str, directory: Path) -> dict[str, Path]:
     """Lay the case's inputs in `directory`, compile them, and return the font of each style."""
-    file, name = CASES[case]
-    held = json.loads(gzip.decompress((KEPT / f"{file}.json.gz").read_bytes()))
-    (run,) = (run for run in held["runs"] if run["name"] == name)
-    for path, text in (held["files"] | run["files"]).items():
-        (directory / path).write_bytes(text.replace("@AT@", str(directory)).encode("latin-1"))
-    build_exec.run(["compile", str(directory / "request.json")])
+    folder, name = CASES[case]
+    run = lay_run(folder, name, directory)
+    build_exec.run([argument.replace(program_runs.AT, str(directory)) for argument in run.arguments])
     return {style: directory / path for style, path in STYLES.items()}
+
+
+def lay_run(folder: str, name: str, directory: Path) -> program_runs.ProgramRun:
+    """Lay the run `name` of the case folder `folder` in `directory` and return it. A file that an earlier run of the case writes is made by compiling that run, in a folder beside `directory`."""
+    run = next(run for run in program_runs.read_case(RUNS / folder) if run.name.rpartition("/")[2] == name)
+
+    def made(text: str) -> bytes:
+        kind, _, rest = text.partition(":")
+        if kind == "checkout":
+            return program_runs.checkout_file(rest)
+        if kind != "compile":
+            raise ValueError(f"{run.name} reads {text}, which no compile makes")
+        earlier, _, file = rest.partition("/")
+        at = directory.parent / f"{directory.name}.{len(list(directory.parent.glob(f'{directory.name}.*')))}"
+        laid = lay_run(folder, earlier, at)
+        build_exec.run([argument.replace(program_runs.AT, str(at)) for argument in laid.arguments])
+        return (at / file).read_bytes()
+
+    directory.mkdir(parents=True, exist_ok=True)
+    program_runs.lay(run, directory, made)
+    return run
 
 
 def _fields(font: TTFont, tag: str) -> dict[str, Any]:

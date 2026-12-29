@@ -1,0 +1,9 @@
+Package {
+    name: "ams_kernel_main"
+    version: "0.1.0"
+    entry: "ams_kernel_main.main"
+    deps: [
+        Dep { name: "ams_kernel", source: .Path { path: "../kernel-blood" } }
+    ]
+    ffi: Ffi { symbols: ["mallopt"] }
+}

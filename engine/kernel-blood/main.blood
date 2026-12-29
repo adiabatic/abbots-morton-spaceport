@@ -390,26 +390,3 @@ pub fn run(arguments: [str]) -> u8 needs { std.sys.Host, std.tasks.Tasks } {
         run_planned(arguments[0], flags)
     }
 }
-
-/// The setting of the C library's allocator that the kernel changes, under its own name.
-priv extern service Allocator {
-    @target(os = "linux")
-    fn mallopt(setting: i32, value: i32) -> i32 = "mallopt"
-}
-
-/// `M_ARENA_MAX` of glibc's `malloc.h`.
-priv const MALLOPT_ARENA_MAX: i32 = -8
-
-/// Has every thread take its memory from one pool. glibc gives threads pools of their own, and what one thread frees in its pool no other takes, which costs a build of the whole alphabet about a gigabyte at eight threads. The threads allocate seldom enough that sharing takes no time that shows.
-priv fn take_one_pool() needs { Allocator } {
-    if std.os.linux() { let _ = Allocator.mallopt(MALLOPT_ARENA_MAX, 1) }
-}
-
-pub fn main() -> u8 {
-    provide { std.sys.Host, std.tasks.PoolTasks, Allocator } {
-        take_one_pool()
-        settle_streams()
-        // The usage answers a command line that is not text, as it does no command line.
-        run(read_arguments() ?? [])
-    }
-}

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import gzip
 import json
 import re
 import subprocess
@@ -17,7 +16,6 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = "build-blood/fixtures"
 CASES = f"{FIXTURES}/some/cases.json"
 WHOLE = f"{FIXTURES}/some/summary.json"
-PACKED = f"{FIXTURES}/some/answer.json.gz"
 SUMMARY = '{\n  "pass": true,\n  "count": 0,\n  "name": "·Tea"\n}\n'
 LISTED = """{"a group":[
 {"name":"one","files":{"r":[[1,"a","b"]]},"refused":"no"},
@@ -28,7 +26,7 @@ LISTED = """{"a group":[
 
 @pytest.fixture
 def root(tmp_path: Path) -> Path:
-    """A checkout with a group of one test file, a golden, a packed one and a file of cases."""
+    """A checkout with a group of one test file, a golden and a file of cases."""
     tests = tmp_path / "engine" / "build-blood" / "some_tests.blood"
     tests.parent.mkdir(parents=True)
     tests.write_text(
@@ -37,7 +35,6 @@ def root(tmp_path: Path) -> Path:
     for file, data in (
         (CASES, LISTED.encode()),
         (WHOLE, SUMMARY.encode()),
-        (PACKED, gzip.compress(b"{}\n", mtime=0)),
     ):
         path = tmp_path / "engine" / file
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -70,7 +67,6 @@ def _held(root: Path) -> dict[str, bytes]:
 
 def test_a_group_is_the_files_whose_tests_carry_its_tag(root):
     assert goldens.groups(root) == {
-        "mini-build": ["engine/test_after_tables_cli.py"],
         "other": ["engine/build-blood/some_tests.blood"],
         "some": ["engine/build-blood/some_tests.blood"],
     }
@@ -82,27 +78,24 @@ def test_the_checked_in_groups_have_their_tests():
     for path in (REPO_ROOT / "engine").glob("*-blood/*_tests.blood"):
         text = path.read_text(encoding="utf-8")
         assert text.count('"golden-') == len(goldens._TAGGED.findall(text)), path.name
-    for test in goldens.PYTHON_GROUPS.values():
-        file, name = test.split("::")
-        assert f"def {name}(" in (REPO_ROOT / file).read_text()
 
 
 def test_only_a_golden_that_is_another_is_written_and_named(root, runs):
     new = f"{FIXTURES}/some/new.json"
     runs["left"] = [
         {"file": WHOLE, "text": SUMMARY},
-        {"file": PACKED, "text": '{"a": 1}\n'},
+        {"file": CASES, "text": LISTED.replace('"no"', '"·It"')},
         {"file": new, "text": "new\n"},
     ]
     before = _held(root)
     assert goldens.write(root, ["some"]) == [
-        f"changed: engine/{PACKED}",
+        f"changed: engine/{CASES}",
         f"new: engine/{new}",
         "files held: 3; new, changed or removed: 2",
     ]
     after = _held(root)
     assert (
-        gzip.decompress(after.pop(f"engine/{PACKED}")) == b'{"a": 1}\n'
+        after.pop(f"engine/{CASES}") == LISTED.replace('"no"', '"·It"').encode()
         and after.pop(f"engine/{new}") == b"new\n"
     )
     assert after == {name: data for name, data in before.items() if name in after}
@@ -223,7 +216,7 @@ def test_a_failed_run_or_one_that_leaves_nothing_writes_nothing(root, runs):
         goldens.write(root, ["some"])
     with pytest.raises(
         goldens.GoldenError,
-        match="no group none: the groups are mini-build, other, some",
+        match="no group none: the groups are other, some",
     ):
         goldens.write(root, ["some", "none"])
     assert _held(root) == before
@@ -238,13 +231,6 @@ def test_a_test_that_fails_with_the_written_goldens_is_no_success(root, runs):
     ):
         goldens.write(root, ["some"])
     assert (root / "engine" / WHOLE).read_text() == "another"
-
-
-def test_a_python_test_leaves_its_golden_only_where_it_is_asked(tmp_path, monkeypatch):
-    monkeypatch.setenv(goldens.VARIABLE, str(tmp_path))
-    assert not goldens.leave(None, WHOLE, "a")
-    assert goldens.leave(str(tmp_path), WHOLE, "a")
-    assert [json.loads(path.read_text()) for path in tmp_path.iterdir()] == [{"file": WHOLE, "text": "a"}]
 
 
 def test_every_file_of_cases_is_in_a_form_the_tool_writes():
@@ -263,7 +249,7 @@ def test_every_file_of_cases_is_in_a_form_the_tool_writes():
             )
     assert len(named) > 5
     for file in sorted(named):
-        text = goldens._unpacked(home / file)
+        text = goldens._text(home / file)
         assert text is not None, file
         goldens._is_by_line(file, text)
 
@@ -289,16 +275,12 @@ def test_a_run_is_the_tagged_tests_uncached_in_blood(root, monkeypatch, tmp_path
     monkeypatch.setattr(blood_harfbuzz, "ensure_package_source", lambda root: None)
     folder = tmp_path_factory.mktemp("left")
     for given in (folder, None):
-        goldens.run_tests(root, ["mini-build", "some"], given)
-        left = None if given is None else str(given)
-        leaving = [] if given is None else [f"--leave-goldens={given}"]
+        goldens.run_tests(root, ["some"], given)
         assert ran == [
-            (["test", "--all-reaching", "--tag", "golden-some"], left),
-            (["-m", "pytest", "-q", *leaving, goldens.PYTHON_GROUPS["mini-build"]], left),
+            (["test", "--all-reaching", "--tag", "golden-some"], None if given is None else str(given))
         ]
         ran.clear()
     goldens.run_tests(root, list(goldens.groups(root)), None)
-    (blood, _), _python = ran
-    assert blood == ["test", "--all-reaching", "--tag", "golden"]
+    assert ran == [(["test", "--all-reaching", "--tag", "golden"], None)]
     with pytest.raises(goldens.GoldenError, match="^what it said$"):
         goldens.run_tests(root, ["other"], folder)

@@ -1,6 +1,6 @@
 """The fonts of `ams-build compile` hold what the kept readings say: every case of `engine/fixtures/make_compile_readings.py`, compiled by the program and read through fontTools, a reader the program shares no code with, against `engine/fixtures/compile/<case>.json`.
 
-`engine/build-blood/fixtures/kept/` keeps the bytes of the same fonts, which tell that a font changed; a reading tells what changed, and can be checked by eye. What Mono takes from Departure Mono, its glyphs and its layout tables, is held to `reference/DepartureMono-Regular.otf` itself. The last tests show that a reading notices a change to each part of a font.
+Each case is a run of a case folder of `engine/build-blood/fixtures/compile-runs/`, whose bytes `make blood-compare ARGS=--runs` compares between two commits; a reading tells what a font holds, and can be checked by eye. What Mono takes from Departure Mono, its glyphs and its layout tables, is held to `reference/DepartureMono-Regular.otf` itself. The last tests show that a reading notices a change to each part of a font.
 """
 
 from __future__ import annotations

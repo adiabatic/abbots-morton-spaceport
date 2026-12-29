@@ -1,0 +1,165 @@
+[
+ {
+  "name": "misordered, list",
+  "arguments": [
+   "sweep-font",
+   "@AT@/spec.json",
+   "@AT@/misordered.json",
+   "@AT@/misordered.otf",
+   "--config=default",
+   "--texts=-"
+  ],
+  "input": "E653 E665 200C E652 E679\n0020 E653 E665 200C E652 E679\n00B7 E653 E665 200C E652 E679\n200C E653 E665 200C E652 E679\nE650 E653 E665 200C E652 E679\nE652 E653 E665 200C E652 E679\nE653 E653 E665 200C E652 E679\nE65A E653 E665 200C E652 E679\nE665 E653 E665 200C E652 E679\nE667 E653 E665 200C E652 E679\nE670 E653 E665 200C E652 E679\nE679 E653 E665 200C E652 E679\nE67A E653 E665 200C E652 E679\nE665 E665 200C E652 E679\n0020 E665 E665 200C E652 E679\n00B7 E665 E665 200C E652 E679\n200C E665 E665 200C E652 E679\nE650 E665 E665 200C E652 E679\nE652 E665 E665 200C E652 E679\nE653 E665 E665 200C E652 E679\nE65A E665 E665 200C E652 E679\nE665 E665 E665 200C E652 E679\nE667 E665 E665 200C E652 E679\nE670 E665 E665 200C E652 E679\nE679 E665 E665 200C E652 E679\nE67A E665 E665 200C E652 E679\nE670 E665 200C E652 E679\n0020 E670 E665 200C E652 E679\n00B7 E670 E665 200C E652 E679\n200C E670 E665 200C E652 E679\nE650 E670 E665 200C E652 E679\nE652 E670 E665 200C E652 E679\nE653 E670 E665 200C E652 E679\nE65A E670 E665 200C E652 E679\nE665 E670 E665 200C E652 E679\nE667 E670 E665 200C E652 E679\nE670 E670 E665 200C E652 E679\nE679 E670 E665 200C E652 E679\nE67A E670 E665 200C E652 E679\nE679 E665 200C E652 E679\n0020 E679 E665 200C E652 E679\n00B7 E679 E665 200C E652 E679\n200C E679 E665 200C E652 E679\nE650 E679 E665 200C E652 E679\nE652 E679 E665 200C E652 E679\nE653 E679 E665 200C E652 E679\nE65A E679 E665 200C E652 E679\nE665 E679 E665 200C E652 E679\nE667 E679 E665 200C E652 E679\nE670 E679 E665 200C E652 E679\nE679 E679 E665 200C E652 E679\nE67A E679 E665 200C E652 E679\nE67A E665 200C E652 E679\n0020 E67A E665 200C E652 E679\n00B7 E67A E665 200C E652 E679\n200C E67A E665 200C E652 E679\nE650 E67A E665 200C E652 E679\nE652 E67A E665 200C E652 E679\nE653 E67A E665 200C E652 E679\nE65A E67A E665 200C E652 E679\nE665 E67A E665 200C E652 E679\nE667 E67A E665 200C E652 E679\nE670 E67A E665 200C E652 E679\nE679 E67A E665 200C E652 E679\nE67A E67A E665 200C E652 E679\nE670 E652 E679\nE653 E67A E667\nE679 E679 E65A E653 200C E653\nE653 E665 0020 0020 E679\nE653 E67A 00B7\nE67A E679 E679 0020 200C\n0020\nE67A E665\nE650 E65A 0020 E653 0020\nE667 0020\nE650 E667\nE670 E652\nE652 E679 E653\nE650 0020\nE67A 0020\n0020 200C\nE650 E667 00B7 E665 200C\n200C E653\nE665 200C 200C\nE653 200C E653 E650 E667 E65A E667\n00B7 E665\nE665 E67A E667 E670 E667\nE652 E667 E650 200C E670 200C\nE652 E667 00B7 E65A\nE679 0020 E652 E652 E650 E652\nE67A E653 E67A\nE65A E67A 00B7 200C E679 E67A\nE652 E679 E670\nE650 E665 E652 200C\nE653 E67A E67A\n0020 E65A\nE653 E67A\nE665 E67A E652\nE653 E67A E665\n00B7 00B7\nE667 00B7 E650 E667 0020 E653\nE652 E67A E670\nE665 E67A E667 0020 00B7 0020\nE65A E65A\nE653 E67A 0020\n",
+  "expect": {
+   "status": 0,
+   "answer": {
+    "config": "default",
+    "sequences": 105,
+    "shaping_runs": 105
+   },
+   "keys": {
+    "divergences_by_kind": []
+   }
+  }
+ },
+ {
+  "name": "misordered, two letters",
+  "goes_on": true,
+  "arguments": [
+   "sweep-font",
+   "@AT@/spec.json",
+   "@AT@/misordered.json",
+   "@AT@/misordered.otf",
+   "--config=default",
+   "--max-length=2"
+  ],
+  "expect": {
+   "status": 0,
+   "answer": {
+    "config": "default",
+    "sequences": 156,
+    "shaping_runs": 156
+   },
+   "keys": {
+    "divergences_by_kind": []
+   }
+  }
+ },
+ {
+  "name": "misordered_unlocked_whole, list",
+  "goes_on": true,
+  "arguments": [
+   "sweep-font",
+   "@AT@/spec.json",
+   "@AT@/misordered_unlocked_whole.json",
+   "@AT@/misordered_unlocked_whole.otf",
+   "--config=default",
+   "--texts=-"
+  ],
+  "input": "E653 E665 200C E652 E679\n0020 E653 E665 200C E652 E679\n00B7 E653 E665 200C E652 E679\n200C E653 E665 200C E652 E679\nE650 E653 E665 200C E652 E679\nE652 E653 E665 200C E652 E679\nE653 E653 E665 200C E652 E679\nE65A E653 E665 200C E652 E679\nE665 E653 E665 200C E652 E679\nE667 E653 E665 200C E652 E679\nE670 E653 E665 200C E652 E679\nE679 E653 E665 200C E652 E679\nE67A E653 E665 200C E652 E679\nE665 E665 200C E652 E679\n0020 E665 E665 200C E652 E679\n00B7 E665 E665 200C E652 E679\n200C E665 E665 200C E652 E679\nE650 E665 E665 200C E652 E679\nE652 E665 E665 200C E652 E679\nE653 E665 E665 200C E652 E679\nE65A E665 E665 200C E652 E679\nE665 E665 E665 200C E652 E679\nE667 E665 E665 200C E652 E679\nE670 E665 E665 200C E652 E679\nE679 E665 E665 200C E652 E679\nE67A E665 E665 200C E652 E679\nE670 E665 200C E652 E679\n0020 E670 E665 200C E652 E679\n00B7 E670 E665 200C E652 E679\n200C E670 E665 200C E652 E679\nE650 E670 E665 200C E652 E679\nE652 E670 E665 200C E652 E679\nE653 E670 E665 200C E652 E679\nE65A E670 E665 200C E652 E679\nE665 E670 E665 200C E652 E679\nE667 E670 E665 200C E652 E679\nE670 E670 E665 200C E652 E679\nE679 E670 E665 200C E652 E679\nE67A E670 E665 200C E652 E679\nE679 E665 200C E652 E679\n0020 E679 E665 200C E652 E679\n00B7 E679 E665 200C E652 E679\n200C E679 E665 200C E652 E679\nE650 E679 E665 200C E652 E679\nE652 E679 E665 200C E652 E679\nE653 E679 E665 200C E652 E679\nE65A E679 E665 200C E652 E679\nE665 E679 E665 200C E652 E679\nE667 E679 E665 200C E652 E679\nE670 E679 E665 200C E652 E679\nE679 E679 E665 200C E652 E679\nE67A E679 E665 200C E652 E679\nE67A E665 200C E652 E679\n0020 E67A E665 200C E652 E679\n00B7 E67A E665 200C E652 E679\n200C E67A E665 200C E652 E679\nE650 E67A E665 200C E652 E679\nE652 E67A E665 200C E652 E679\nE653 E67A E665 200C E652 E679\nE65A E67A E665 200C E652 E679\nE665 E67A E665 200C E652 E679\nE667 E67A E665 200C E652 E679\nE670 E67A E665 200C E652 E679\nE679 E67A E665 200C E652 E679\nE67A E67A E665 200C E652 E679\nE670 E652 E679\nE653 E67A E667\nE679 E679 E65A E653 200C E653\nE653 E665 0020 0020 E679\nE653 E67A 00B7\nE67A E679 E679 0020 200C\n0020\nE67A E665\nE650 E65A 0020 E653 0020\nE667 0020\nE650 E667\nE670 E652\nE652 E679 E653\nE650 0020\nE67A 0020\n0020 200C\nE650 E667 00B7 E665 200C\n200C E653\nE665 200C 200C\nE653 200C E653 E650 E667 E65A E667\n00B7 E665\nE665 E67A E667 E670 E667\nE652 E667 E650 200C E670 200C\nE652 E667 00B7 E65A\nE679 0020 E652 E652 E650 E652\nE67A E653 E67A\nE65A E67A 00B7 200C E679 E67A\nE652 E679 E670\nE650 E665 E652 200C\nE653 E67A E67A\n0020 E65A\nE653 E67A\nE665 E67A E652\nE653 E67A E665\n00B7 00B7\nE667 00B7 E650 E667 0020 E653\nE652 E67A E670\nE665 E67A E667 0020 00B7 0020\nE65A E65A\nE653 E67A 0020\n",
+  "expect": {
+   "status": 0,
+   "answer": {
+    "config": "default",
+    "sequences": 105,
+    "shaping_runs": 105,
+    "exemplars/0/kind": "split",
+    "exemplars/0/position": 1,
+    "exemplars/0/expected": "qsMay.loop.en-y0 (split halves)",
+    "exemplars/0/got": "qsMay.loop.en-y0.ex-bind-pulled-back (full)",
+    "exemplars/1/expected": "qsMay.loop.en-y0",
+    "exemplars/1/got": "qsMay.loop.en-y0.ex-bind-pulled-back"
+   },
+   "keys": {
+    "divergences_by_kind": [
+     "split",
+     "name"
+    ]
+   }
+  }
+ },
+ {
+  "name": "misordered_unlocked_whole, two letters",
+  "goes_on": true,
+  "arguments": [
+   "sweep-font",
+   "@AT@/spec.json",
+   "@AT@/misordered_unlocked_whole.json",
+   "@AT@/misordered_unlocked_whole.otf",
+   "--config=default",
+   "--max-length=2"
+  ],
+  "expect": {
+   "status": 0,
+   "answer": {
+    "config": "default",
+    "sequences": 156,
+    "shaping_runs": 156
+   },
+   "keys": {
+    "divergences_by_kind": []
+   }
+  }
+ },
+ {
+  "name": "misordered, the ligature after a ZWNJ, without it, and its first letter alone after it",
+  "goes_on": true,
+  "arguments": [
+   "sweep-font",
+   "@AT@/spec.json",
+   "@AT@/misordered.json",
+   "@AT@/misordered.otf",
+   "--config=default",
+   "--texts=-"
+  ],
+  "input": "E653 E665 200C E652 E679\nE653 E665 E652 E679\nE653 E665 200C E652\n",
+  "expect": {
+   "status": 0,
+   "answer": {
+    "sequences": 3,
+    "shaping_runs": 3
+   },
+   "keys": {
+    "divergences_by_kind": [],
+    "first_seen": []
+   }
+  }
+ },
+ {
+  "name": "misordered_unlocked_whole, the ligature after a ZWNJ, without it, and its first letter alone after it",
+  "goes_on": true,
+  "arguments": [
+   "sweep-font",
+   "@AT@/spec.json",
+   "@AT@/misordered_unlocked_whole.json",
+   "@AT@/misordered_unlocked_whole.otf",
+   "--config=default",
+   "--texts=-"
+  ],
+  "input": "E653 E665 200C E652 E679\nE653 E665 E652 E679\nE653 E665 200C E652\n",
+  "expect": {
+   "status": 0,
+   "answer": {
+    "sequences": 3,
+    "shaping_runs": 3,
+    "divergences_by_kind": {
+     "split": 1,
+     "name": 1
+    },
+    "exemplars/0/text": "‌",
+    "exemplars/0/position": 1,
+    "exemplars/0/kind": "split",
+    "exemplars/0/expected": "qsMay.loop.en-y0 (split halves)",
+    "exemplars/0/got": "qsMay.loop.en-y0.ex-bind-pulled-back (full)",
+    "exemplars/1/text": "‌",
+    "exemplars/1/position": 1,
+    "exemplars/1/kind": "name",
+    "exemplars/1/expected": "qsMay.loop.en-y0",
+    "exemplars/1/got": "qsMay.loop.en-y0.ex-bind-pulled-back"
+   },
+   "lengths": {
+    "exemplars": 2
+   }
+  }
+ }
+]

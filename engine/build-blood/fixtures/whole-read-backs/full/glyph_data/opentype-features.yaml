@@ -1,0 +1,452 @@
+# A rule takes an accented letter wherever it takes the letter without the accent, so a rule names plain letters alone. That goes for a letter typed with combining marks and for a composite (a record with a `base`). A record that draws an accented letter whole, or a letter's dotless form, names the letter in `kerns_as`. An accented letter that is to be kerned apart from its letter names itself there, and a rule then takes it by its own name. A rule that names an accented letter takes that letter and not the one without the accent.
+#
+# A rule applies in Regular and Bold, or in the one that its `weights` names. The values of the rules that take a pair add up.
+#
+# A rule with `apart` in place of `value` sets how many blank pixels there are between the two letters where their ink comes nearest, in each weight it names, whatever the values add up to. Ink is near on level rows and on rows next to each other, so that letters a pixel apart don't touch at a corner either. An accented letter is measured with its accent, and so is a letter with one combining mark typed after it, which is one glyph (`letters_with_marks` in composites.yaml), named as the letter and the mark, `x_uni0303`. Bold is measured before its strokes widen, by half a pixel. Where two such rules take a pair, the later one decides, so a pair that should stand farther apart goes in a rule of its own after them. `closer_by_at_most` keeps a letter out of its neighbor's space: it says how many pixels closer the rule may bring two letters than if the boxes around them were `apart`. At 1 no letter reaches into the box around another, and at 2 it reaches in by a column. Only single glyphs are measured, so where a combining mark that is part of no glyph is between the two letters, or after them, as with a second accent, the pair has the values alone. Between two letters the rules with a `value` therefore decide nothing else, and between a letter and what no rule with `apart` takes, such as a space, they decide everything.
+kerning:
+  # A glyph's advance leaves one blank pixel after it, which is as far apart as Quikscript letters stand. Every two other glyphs are a pixel farther apart than that before the rules below bring them closer, and so is a glyph before any space but the word space and the no-break space.
+  others-a-pixel-farther-apart:
+    left_quikscript: false
+    except_left:
+      [
+        qsAngleParenLeft, qsAngleParenRight, periodcentered,
+        space, uni00A0, uni2000, uni2001, uni2002, uni2003, uni2004, uni2005, uni2006, uni2009, uni200A, uni200C,
+        uni2028, uni2029, uni202F,
+      ]
+    right_quikscript: false
+    except_right: [space, uni00A0]
+    value: 1
+  # The middle dot is the namer dot too, and punctuation.yaml spaces it beside what stands next to it in Quikscript text.
+  middle-dots-a-pixel-farther-from-others:
+    left_family: [periodcentered]
+    right_quikscript: false
+    except_right: [space, uni00A0, uni200C, periodcentered, qsAngleParenLeft, qsAngleParenRight]
+    value: 1
+  # The word space and the no-break space are a pixel narrower after a Quikscript letter, an angle parenthesis or another space than after any other glyph. The build spaces a word space after a letter, a parenthesis or a word space itself (`WORD_SPACE_KERN` in engine/build-blood/kern_stage.blood).
+  no-break-spaces-after-quikscript:
+    left_quikscript: true
+    right: [uni00A0]
+    value: -1
+  no-break-spaces-after-angle-parentheses-and-word-spaces:
+    left: [qsAngleParenLeft, qsAngleParenRight, space]
+    right: [uni00A0]
+    value: -1
+  one-width-spaces-after-other-spaces:
+    left:
+      [
+        uni00A0, uni2000, uni2001, uni2002, uni2003, uni2004, uni2005, uni2006, uni2009, uni200A,
+        uni2028, uni2029, uni202F,
+      ]
+    right: [space, uni00A0]
+    value: -1
+  leave-space-for-j:
+    right: [j]
+    value: -1
+  # The boxes around Regular's letters stand a pixel apart: every letter that is neither Quikscript nor Shavian, µ, π and Ω among them. `letters-by-their-ink` then sets the letters by what they draw.
+  letters-a-pixel-apart:
+    weights: [regular]
+    left: &latin_letters
+      [
+        A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q, R, S, T, U, V, W, X, Y, Z,
+        a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t, u, v, w, x, y, z,
+        AE, Eth, Germandbls, Lslash, Oslash, Thorn,
+        ae, eth, germandbls, lslash, oslash, thorn,
+        ordfeminine, ordmasculine, mu, uni2113, pi, Ohm,
+      ]
+    right: *latin_letters
+    value: -1
+  letters-by-their-ink:
+    left: *latin_letters
+    right: *latin_letters
+    apart: {regular: 1, bold: 2}
+    closer_by_at_most: 2
+  # A letter a pixel or two wide would be all under or over its neighbor. An i or an l with an accent three pixels wide or wider is not that narrow.
+  narrow-letters-before-others:
+    left: &narrow_latin_letters [i, iogonek, l]
+    except_left: &wide_accented_i_and_l
+      [
+        icircumflex, idieresis, itilde, imacron, ibreve,
+        dotlessi_uni0302, dotlessi_uni0303, dotlessi_uni0304, dotlessi_uni0306, dotlessi_uni0308, dotlessi_uni030A,
+        dotlessi_uni030B,
+        l_uni0302, l_uni0303, l_uni0304, l_uni0306, l_uni0308, l_uni030A, l_uni030B,
+      ]
+    right: *latin_letters
+    apart: {regular: 1, bold: 2}
+    closer_by_at_most: 1
+  narrow-letters-after-others:
+    left: *latin_letters
+    right: *narrow_latin_letters
+    except_right: *wide_accented_i_and_l
+    apart: {regular: 1, bold: 2}
+    closer_by_at_most: 1
+  # The marks that end a sentence or a part of one, or open one as ¿ does, beside a letter, in the same two steps. They are kerned before a letter as after one, so that a mark between two letters, as in "e.g.", is as far from both. None goes over or under a letter: a dot or a comma would be all under or over it, as an i would.
+  sentence-marks-a-pixel-after-letters:
+    weights: [regular]
+    left: *latin_letters
+    right: &sentence_marks [exclam, comma, period, colon, semicolon, question, ellipsis, exclamdown, questiondown]
+    value: -1
+  sentence-marks-a-pixel-before-letters:
+    weights: [regular]
+    left: *sentence_marks
+    right: *latin_letters
+    value: -1
+  sentence-marks-after-letters-by-their-ink:
+    left: *latin_letters
+    right: *sentence_marks
+    apart: {regular: 1, bold: 2}
+    closer_by_at_most: 1
+  sentence-marks-before-letters-by-their-ink:
+    left: *sentence_marks
+    right: *latin_letters
+    apart: {regular: 1, bold: 2}
+    closer_by_at_most: 1
+  # Regular's Shavian letters, in the same two steps.
+  shavian-letters-a-pixel-apart:
+    weights: [regular]
+    left: &shavian_letters
+      [
+        u10450, u10451, u10452, u10453, u10454, u10455, u10456, u10457, u10458, u10459, u1045A, u1045B,
+        u1045C, u1045D, u1045E, u1045F, u10460, u10461, u10462, u10463, u10464, u10465, u10466, u10467,
+        u10468, u10469, u1046A, u1046B, u1046C, u1046D, u1046E, u1046F, u10470, u10471, u10472, u10473,
+        u10474, u10475, u10476, u10477, u10478, u10479, u1047A, u1047B, u1047C, u1047D, u1047E, u1047F,
+      ]
+    right: *shavian_letters
+    value: -1
+  shavian-letters-by-their-ink:
+    left: *shavian_letters
+    right: *shavian_letters
+    apart: {regular: 1, bold: 2}
+    closer_by_at_most: 2
+  narrow-shavian-letters-before-others:
+    left: &narrow_shavian_letters [u10466, u10470]
+    right: *shavian_letters
+    apart: {regular: 1, bold: 2}
+    closer_by_at_most: 1
+  narrow-shavian-letters-after-others:
+    left: *shavian_letters
+    right: *narrow_shavian_letters
+    apart: {regular: 1, bold: 2}
+    closer_by_at_most: 1
+  # Symbols beside a Latin letter: the hyphens, dashes, slashes, middle dots and signs that stand between two things, as in "well-known", "and/or", "l·l" and "x+1", and the ones set against a letter or a number, as in "20°C", "US$5", "C#" and "x²". They are kerned as the sentence marks are, before a letter as after one, and none goes over or under it.
+  symbols-a-pixel-after-letters:
+    weights: [regular]
+    left: *latin_letters
+    right: &symbols
+      [
+        hyphen, uni2010, uni2011, uni2012, endash, emdash, uni2015, slash, uni2215, fraction, backslash,
+        periodcentered, uni2219,
+        plus, minus, plusminus, multiply, divide, asterisk, radical,
+        equal, notequal, approxequal, less, greater, lessequal, greaterequal, asciitilde,
+        degree, dollar, cent, sterling, yen, Euro, uni20B9, currency,
+        percent, numbersign, numero, section, uni2032, uni2033, uni2034,
+        onehalf, onequarter, threequarters, onethird, twothirds, oneeighth, threeeighths, fiveeighths, seveneighths,
+        zerosuperior, onesuperior, twosuperior, threesuperior, foursuperior, fivesuperior,
+        sixsuperior, sevensuperior, eightsuperior, ninesuperior,
+        zeroinferior, oneinferior, twoinferior, threeinferior, fourinferior, fiveinferior,
+        sixinferior, seveninferior, eightinferior, nineinferior,
+        ampersand, at, underscore, trademark, registered, copyright, uni2117, dagger, daggerdbl, bullet,
+      ]
+    value: -1
+  symbols-a-pixel-before-letters:
+    weights: [regular]
+    left: *symbols
+    right: *latin_letters
+    value: -1
+  symbols-after-letters-by-their-ink:
+    left: *latin_letters
+    right: *symbols
+    apart: {regular: 1, bold: 2}
+    closer_by_at_most: 1
+  symbols-before-letters-by-their-ink:
+    left: *symbols
+    right: *latin_letters
+    apart: {regular: 1, bold: 2}
+    closer_by_at_most: 1
+  # Brackets and quotation marks beside a Latin letter, in the same way. No rule with a `value` takes them beside a letter, so where no single glyph has all the accents of the letter they come no closer to it: a quotation mark is as high as an accent, and an accent can be wider than its letter.
+  brackets-and-quotes-after-letters-by-their-ink:
+    left: *latin_letters
+    right: &brackets_and_quotes
+      [
+        parenleft, parenright, bracketleft, bracketright, braceleft, braceright,
+        quotesingle, quotedbl, quoteleft, quoteright, quotedblleft, quotedblright, quotesinglbase, quotedblbase,
+        guillemotleft, guillemotright, guilsinglleft, guilsinglright,
+      ]
+    apart: {regular: 1, bold: 2}
+    closer_by_at_most: 1
+  brackets-and-quotes-before-letters-by-their-ink:
+    left: *brackets_and_quotes
+    right: *latin_letters
+    apart: {regular: 1, bold: 2}
+    closer_by_at_most: 1
+  # The sentence marks beside Shavian letters.
+  sentence-marks-a-pixel-after-shavian-letters:
+    weights: [regular]
+    left: *shavian_letters
+    right: *sentence_marks
+    value: -1
+  sentence-marks-a-pixel-before-shavian-letters:
+    weights: [regular]
+    left: *sentence_marks
+    right: *shavian_letters
+    value: -1
+  sentence-marks-after-shavian-letters-by-their-ink:
+    left: *shavian_letters
+    right: *sentence_marks
+    apart: {regular: 1, bold: 2}
+    closer_by_at_most: 1
+  sentence-marks-before-shavian-letters-by-their-ink:
+    left: *sentence_marks
+    right: *shavian_letters
+    apart: {regular: 1, bold: 2}
+    closer_by_at_most: 1
+  # Symbols, brackets and quotation marks beside Shavian letters.
+  symbols-after-shavian-letters-by-their-ink:
+    left: *shavian_letters
+    right: *symbols
+    apart: {regular: 1, bold: 2}
+    closer_by_at_most: 1
+  symbols-before-shavian-letters-by-their-ink:
+    left: *symbols
+    right: *shavian_letters
+    apart: {regular: 1, bold: 2}
+    closer_by_at_most: 1
+  brackets-and-quotes-after-shavian-letters-by-their-ink:
+    left: *shavian_letters
+    right: *brackets_and_quotes
+    apart: {regular: 1, bold: 2}
+    closer_by_at_most: 1
+  brackets-and-quotes-before-shavian-letters-by-their-ink:
+    left: *brackets_and_quotes
+    right: *shavian_letters
+    apart: {regular: 1, bold: 2}
+    closer_by_at_most: 1
+  # Two marks or symbols side by side, as in "(yes).", "?!", "50%)", "__" and "->", in Latin text and in any other. The figure dash is not among them, being kerned as a digit is, nor is the middle dot, which is the namer dot too.
+  marks-and-symbols-by-their-ink:
+    left: &marks_and_symbols
+      [
+        exclam, comma, period, colon, semicolon, question, ellipsis, exclamdown, questiondown,
+        parenleft, parenright, bracketleft, bracketright, braceleft, braceright,
+        quotesingle, quotedbl, quoteleft, quoteright, quotedblleft, quotedblright, quotesinglbase, quotedblbase,
+        guillemotleft, guillemotright, guilsinglleft, guilsinglright,
+        hyphen, uni2010, uni2011, endash, emdash, uni2015, slash, uni2215, fraction, backslash,
+        plus, minus, plusminus, multiply, divide, asterisk, radical,
+        equal, notequal, approxequal, less, greater, lessequal, greaterequal, asciitilde,
+        degree, dollar, cent, sterling, yen, Euro, uni20B9, currency,
+        percent, numbersign, numero, section, uni2032, uni2033, uni2034,
+        onehalf, onequarter, threequarters, onethird, twothirds, oneeighth, threeeighths, fiveeighths, seveneighths,
+        zerosuperior, onesuperior, twosuperior, threesuperior, foursuperior, fivesuperior,
+        sixsuperior, sevensuperior, eightsuperior, ninesuperior,
+        zeroinferior, oneinferior, twoinferior, threeinferior, fourinferior, fiveinferior,
+        sixinferior, seveninferior, eightinferior, nineinferior,
+        ampersand, at, underscore, trademark, registered, copyright, uni2117, dagger, daggerdbl, bullet,
+      ]
+    right: *marks_and_symbols
+    apart: {regular: 1, bold: 2}
+    closer_by_at_most: 1
+  # A quotation mark is high above a period or a comma after it, so the two are as close in Bold as in Regular.
+  quotes-before-low-marks:
+    left: [quotesingle, quotedbl, quoteleft, quoteright, quotedblleft, quotedblright]
+    right: [comma, period, ellipsis]
+    apart: {regular: 1, bold: 1}
+    closer_by_at_most: 1
+  # Two quotation marks, as where a quotation starts or ends inside another, would read as one mark a pixel apart, and typed periods stand as far apart as the dots of an ellipsis.
+  quotes-apart-from-quotes:
+    left: &quotes
+      [
+        quotesingle, quotedbl, quoteleft, quoteright, quotedblleft, quotedblright, quotesinglbase, quotedblbase,
+        guillemotleft, guillemotright, guilsinglleft, guilsinglright,
+      ]
+    right: *quotes
+    apart: {regular: 2, bold: 2}
+    closer_by_at_most: 0
+  dots-as-far-apart-as-in-an-ellipsis:
+    left: &dots [period, ellipsis]
+    right: *dots
+    apart: {regular: 2, bold: 2}
+    closer_by_at_most: 0
+  # Regular's digits, a pixel apart as its letters are. All are equally wide and stand alike beside each other, so that numbers in a column line up. So do the spaces and the dash that hold a digit's place, and the marks that stand inside a number, as in "1,234.5" and "12:30", with the space that holds a period's place.
+  digits-a-pixel-apart:
+    weights: [regular]
+    left: &figures [zero, one, two, three, four, five, six, seven, eight, nine, uni2007, uni2012]
+    right: *figures
+    value: -1
+  marks-in-numbers-a-pixel-after-digits:
+    weights: [regular]
+    left: *figures
+    right: &marks_in_numbers [comma, period, colon, uni2008]
+    value: -1
+  marks-in-numbers-a-pixel-before-digits:
+    weights: [regular]
+    left: *marks_in_numbers
+    right: *figures
+    value: -1
+  # The symbols that are set against a number, as in "$47", "50%", "5-6", "2½" and "10²". They are kerned alike beside every digit too, so that a column of prices or percentages lines up.
+  number-symbols-a-pixel-after-digits:
+    weights: [regular]
+    left: *figures
+    right: &number_symbols
+      [
+        dollar, cent, sterling, yen, Euro, uni20B9, currency,
+        percent, degree, numbersign, numero, section, uni2032, uni2033, uni2034,
+        plus, minus, plusminus, multiply, divide, asterisk, radical,
+        equal, notequal, approxequal, less, greater, lessequal, greaterequal, asciitilde,
+        hyphen, uni2010, uni2011, endash, emdash, uni2015, slash, uni2215, fraction, backslash, periodcentered, uni2219,
+        onehalf, onequarter, threequarters, onethird, twothirds, oneeighth, threeeighths, fiveeighths, seveneighths,
+        zerosuperior, onesuperior, twosuperior, threesuperior, foursuperior, fivesuperior,
+        sixsuperior, sevensuperior, eightsuperior, ninesuperior,
+        zeroinferior, oneinferior, twoinferior, threeinferior, fourinferior, fiveinferior,
+        sixinferior, seveninferior, eightinferior, nineinferior,
+        ampersand, at, underscore, trademark, registered, copyright, uni2117, dagger, daggerdbl, bullet,
+      ]
+    value: -1
+  number-symbols-a-pixel-before-digits:
+    weights: [regular]
+    left: *number_symbols
+    right: *figures
+    value: -1
+  # A superscript or a subscript beside a middle dot, as in "x²·y", where the dot is as far from it as from a letter.
+  scripts-before-middle-dots-by-their-ink:
+    left: &scripts
+      [
+        zerosuperior, onesuperior, twosuperior, threesuperior, foursuperior, fivesuperior,
+        sixsuperior, sevensuperior, eightsuperior, ninesuperior,
+        zeroinferior, oneinferior, twoinferior, threeinferior, fourinferior, fiveinferior,
+        sixinferior, seveninferior, eightinferior, nineinferior,
+      ]
+    right: &middle_dots [periodcentered, uni2219]
+    apart: {regular: 1, bold: 2}
+    closer_by_at_most: 1
+  middle-dots-before-scripts-by-their-ink:
+    left: *middle_dots
+    right: *scripts
+    apart: {regular: 1, bold: 2}
+    closer_by_at_most: 1
+  # The brackets and quotation marks around a number are kerned alike beside every digit too, as in "(1,234)" and "'90s".
+  brackets-and-quotes-a-pixel-after-digits:
+    weights: [regular]
+    left: *figures
+    right: *brackets_and_quotes
+    value: -1
+  brackets-and-quotes-a-pixel-before-digits:
+    weights: [regular]
+    left: *brackets_and_quotes
+    right: *figures
+    value: -1
+  # The sentence marks that stand outside numbers are kerned by their ink beside a digit, as beside a letter.
+  marks-outside-numbers-after-digits-by-their-ink:
+    left: &digits [zero, one, two, three, four, five, six, seven, eight, nine]
+    right: &marks_outside_numbers [exclam, semicolon, question, ellipsis, exclamdown, questiondown]
+    apart: {regular: 1, bold: 2}
+    closer_by_at_most: 1
+  marks-outside-numbers-before-digits-by-their-ink:
+    left: *marks_outside_numbers
+    right: *digits
+    apart: {regular: 1, bold: 2}
+    closer_by_at_most: 1
+  # A digit beside a Latin letter is kerned as another letter would be.
+  digits-a-pixel-after-letters:
+    weights: [regular]
+    left: *latin_letters
+    right: *digits
+    value: -1
+  digits-a-pixel-before-letters:
+    weights: [regular]
+    left: *digits
+    right: *latin_letters
+    value: -1
+  digits-after-letters-by-their-ink:
+    left: *latin_letters
+    right: *digits
+    apart: {regular: 1, bold: 2}
+    closer_by_at_most: 2
+  digits-before-letters-by-their-ink:
+    left: *digits
+    right: *latin_letters
+    apart: {regular: 1, bold: 2}
+    closer_by_at_most: 2
+  digits-after-narrow-letters:
+    left: *narrow_latin_letters
+    except_left: *wide_accented_i_and_l
+    right: *digits
+    apart: {regular: 1, bold: 2}
+    closer_by_at_most: 1
+  digits-before-narrow-letters:
+    left: *digits
+    right: *narrow_latin_letters
+    except_right: *wide_accented_i_and_l
+    apart: {regular: 1, bold: 2}
+    closer_by_at_most: 1
+  # A Shavian letter beside a Latin one or a digit, neither over nor under the other.
+  latin-letters-before-shavian-by-their-ink:
+    left: *latin_letters
+    right: *shavian_letters
+    apart: {regular: 1, bold: 2}
+    closer_by_at_most: 1
+  shavian-letters-before-latin-by-their-ink:
+    left: *shavian_letters
+    right: *latin_letters
+    apart: {regular: 1, bold: 2}
+    closer_by_at_most: 1
+  digits-before-shavian-letters-by-their-ink:
+    left: *digits
+    right: *shavian_letters
+    apart: {regular: 1, bold: 2}
+    closer_by_at_most: 1
+  shavian-letters-before-digits-by-their-ink:
+    left: *shavian_letters
+    right: *digits
+    apart: {regular: 1, bold: 2}
+    closer_by_at_most: 1
+  # The degree sign is drawn with a blank column on its right.
+  degree-before-quikscript:
+    left: [degree]
+    right_quikscript: true
+    value: -1
+  # The tail of a j would touch the ogonek or cedilla of these letters if it came as far under them as under the others.
+  clear-of-the-tail-of-j:
+    weights: [regular]
+    left_family: [Aogonek, Eogonek, aogonek, eogonek, iogonek, uni013C]
+    right: [j]
+    value: 1
+  # A wide accent on a j, as on ĵ, would touch a letter or a digit whose left edge is as high as the accent is. Before either the rule decides only where a second accent is typed, and a j without one is no ȷ.
+  accented-j-clear-of-tall-letters:
+    weights: [regular]
+    left: [dotlessj]
+    right:
+      [
+        B, D, E, F, G, H, I, J, K, L, M, N, P, R, S, T, U, V, W, X, Y, Z,
+        b, h, i, j, k, l, t,
+        Eth, Lslash, Thorn,
+        germandbls, lslash, thorn,
+        ordfeminine, ordmasculine,
+        zero, one, two, three, four, five, six, seven, eight, nine,
+      ]
+    value: 1
+  f-before-short:
+    weights: [bold]
+    left: [f]
+    right:
+      # x-height letters
+      - a
+      - ae
+      - c
+      - e
+      - i
+      - m
+      - n
+      - o
+      - oslash
+      - r
+      - s
+      - u
+      - v
+      - w
+      - x
+      - z
+      # descender letters (no ascender)
+      - g
+      - mu
+      - p
+      - q
+      - y
+    value: -1

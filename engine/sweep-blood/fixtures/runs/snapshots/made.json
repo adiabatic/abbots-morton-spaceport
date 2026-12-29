@@ -1,0 +1,5 @@
+{
+ "before/": "sweep-commands:snapshot/before/",
+ "after/": "sweep-commands:snapshot/after/",
+ "spec.json": "sweep-commands:snapshot/spec.json"
+}

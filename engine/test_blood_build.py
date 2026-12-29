@@ -95,7 +95,7 @@ def test_a_program_is_built_from_the_packages_its_manifest_names():
         return found
 
     for name, program in blood_build.PROGRAMS.items():
-        home = f"{name.removeprefix('ams-')}-blood"
+        home = named[program.entry.removesuffix(".main")]
         assert f'entry: "{program.entry}"' in manifests[home]
         assert set(program.packages) == linked(home)
         assert program.harfbuzz is ("sweep-blood" in program.packages)
@@ -103,20 +103,26 @@ def test_a_program_is_built_from_the_packages_its_manifest_names():
 
 
 @pytest.mark.parametrize(
-    ("program", "files", "counted"),
+    ("program", "package", "files", "counted"),
     [
         (
             "ams-kernel",
+            "kernel-blood",
             ("main_tests.blood", ".blood/kept.blood", "notes.txt"),
             ("below/part.blood", "harfbuzz/part.blood", "main.blood", "package.blood"),
         ),
-        ("ams-sweep", ("harfbuzz/src/part.blood",), ("harfbuzz/part.blood", "main.blood", "package.blood")),
+        (
+            "ams-sweep",
+            "sweep-blood",
+            ("harfbuzz/src/part.blood",),
+            ("harfbuzz/part.blood", "main.blood", "package.blood"),
+        ),
     ],
     ids=["the kernel", "the sweep"],
 )
-def test_the_sources_are_the_packages_files_without_their_tests(program, files, counted, tmp_path):
+def test_the_sources_are_the_packages_files_without_their_tests(program, package, files, counted, tmp_path):
     """The HarfBuzz source, which its pin names, is left out where the sweep package holds it, and nowhere else."""
-    home = tmp_path / "engine" / blood_build.PROGRAMS[program].packages[0]
+    home = tmp_path / "engine" / package
     for name in (*files, *counted):
         path = home / name
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -449,7 +455,7 @@ def write_glyph_names(root: Path, text: str, held: str | None = None) -> None:
 
 @pytest.fixture
 def checkout(tmp_path, monkeypatch) -> Path:
-    """A checkout with the four packages and a compiler of the pinned version on the PATH."""
+    """A checkout with the packages and a compiler of the pinned version on the PATH."""
     engine = tmp_path / "engine"
     for package in blood_build.PACKAGES:
         (engine / package).mkdir(parents=True)
@@ -607,7 +613,7 @@ def test_other_compiler_arguments_compile_a_program_again(checkout, monkeypatch)
     monkeypatch.setattr(blood_build, "_arguments", lambda _name, output: ["build", "other", "-o", output])
     assert not kernel_exec.runs_other_code()
     kernel_exec.build_binary()
-    assert [line.split()[0] for line in compiles(checkout)] == ["ams_kernel.main", "other"]
+    assert [line.split()[0] for line in compiles(checkout)] == ["ams_kernel_main.main", "other"]
     kernel_exec.build_binary()
     assert len(compiles(checkout)) == 2
 

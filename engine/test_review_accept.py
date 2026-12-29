@@ -22,6 +22,7 @@ from typing import Any, cast
 import pytest
 from fontTools.ttLib import TTFont
 
+from engine.fixtures import make_snapshot
 from engine.pipeline import build_lock, fingerprint, fixtures, table_build_exec
 from engine.pipeline import table as table_module
 from engine.review import accept, accept_sweep, snapshot, status
@@ -1258,8 +1259,7 @@ def _run_binary(argv: list[str], *, timeout: float = 60, **options) -> subproces
     return subprocess.CompletedProcess(argv, process.returncode, out, err)
 
 
-# A small build `engine/fixtures/make_snapshot.py` writes, and the mini fixture spec's dump, which `engine/fixtures/make_mini_spec.py` writes.
-ACCEPT_BUILD = REPO_ROOT / "engine" / "fixtures" / "snapshot" / "after"
+# The mini fixture spec's dump, which `engine/fixtures/make_mini_spec.py` writes.
 SPEC_DUMP = REPO_ROOT / "engine" / "build-blood" / "fixtures" / "mini-spec.json"
 ACCEPT_STORE = (
     b'{"format": "ams-review-verdicts/1", "manifest_generated_at": "S", "exported_at": "S", "verdicts": [\n'
@@ -1280,9 +1280,62 @@ def _shown(tables: Path) -> dict:
     }
 
 
+def _build_windows(build: Path) -> dict[tuple[str, ...], str]:
+    """The window rows of a build's table as its readers take them, its base merged with its segments (`table.materialized_windows`), each outcome by its key."""
+    lines = table_module.materialized_windows(build, sha256=True)
+    next(lines)
+    next(lines)
+    fields = [row.decode().rstrip("\n").split("\t") for row in lines]
+    return {tuple(row[:-1]): row[-1] for row in fields}
+
+
+def test_the_accepted_build_differs_from_the_one_before_as_its_writer_says(tmp_path):
+    """`after`, the build the accept's tests accept, differs from `before` (`make_snapshot.write_build`) as the pipeline's readers read the two: its segment drops the window of ·Day+Utter before a space, adds one of ·May after the edge and before ·May, and settles ·Tea half after ·Day+Utter and ·May, once by the deep class; its join of ·May to ·Tea is a pixel longer; and its rule for ·Tea after ·Day+Utter and before ·May is joint and settles ·Tea half. Every other window is the same, and `before` has a base alone."""
+    builds = {}
+    for name, after in (("before", False), ("after", True)):
+        make_snapshot.write_build(tmp_path / name, after=after)
+        builds[name] = tmp_path / name
+    before, after = (_build_windows(builds[name]) for name in ("before", "after"))
+    assert not table_module.windows_head(builds["before"]).segments
+    assert len(table_module.windows_head(builds["after"]).segments) == 1
+    na = ("#NA",) * 3
+    spaced = ("qsDay_qsUtter", "space", "qsTea", *na)
+    added = ("qsMay", "#EDGE", "qsMay", *na)
+    deep = ("qsTea", "qsDay_qsUtter.full", "qsMay", "qsTea", make_snapshot.CLASS, "#NA")
+    longer = ("qsTea", "qsDay_qsUtter.full", "qsMay", "qsTea", "qsDay_qsUtter", "qsTea")
+    assert spaced in before and spaced not in after
+    assert added not in before and after[added] == "qsMay.a"
+    assert (before[deep], after[deep]) == ("qsTea.full", "qsTea.half")
+    assert longer not in before and after[longer] == "qsTea.half"
+    kept = set(before) - {spaced, deep}
+    assert {key: after[key] for key in kept} == {key: before[key] for key in kept}
+    assert set(after) == kept | {added, deep, longer}
+    joins = {
+        name: table_module.read_join_tsv(table_module.joins_path(build)) for name, build in builds.items()
+    }
+    extension = {
+        name: {(row.left, row.right): row.extension for row in table.rows} for name, table in joins.items()
+    }
+    assert (
+        extension["before"][("qsMay.a", "qsTea.full")],
+        extension["after"][("qsMay.a", "qsTea.full")],
+    ) == (0, 1)
+    assert extension["before"][("qsTea.full", "qsMay.a")] == extension["after"][("qsTea.full", "qsMay.a")]
+    rules = {
+        name: [
+            line.split("\t")
+            for line in table_module.settlement_path(build).read_text().splitlines()
+            if line.startswith("qsTea\tqsDay_qsUtter.full\tqsMay\t")
+        ]
+        for name, build in builds.items()
+    }
+    assert [(rule[6], rule[7]) for rule in rules["before"]] == [("qsTea.full", "-")]
+    assert [(rule[6], rule[7]) for rule in rules["after"]] == [("qsTea.half", "joint")]
+
+
 def _accept_places(root: Path, *, older_files: int = 0, accepted: bool = False) -> dict:
-    """A checkout the accept writes into: a copy of the fixture build (`ACCEPT_BUILD`), a corpus manifest that shows it and names two human units, and a store approving both. With `accepted`, the ordinary case: an accept already ran, so a snapshot is current and the pointer names it, and the build has moved on since (its `kern.tsv` edited), so the next take installs another snapshot. With `older_files`, fifteen older snapshot directories of that many files each, which the take's install prunes after its commit, beside a current one (the accepted snapshot, or with none accepted a stand-in)."""
-    shutil.copytree(ACCEPT_BUILD, root / "build")
+    """A checkout the accept writes into: the fixture build `after` (`make_snapshot.write_build`), a corpus manifest that shows it and names two human units, and a store approving both. With `accepted`, the ordinary case: an accept already ran, so a snapshot is current and the pointer names it, and the build has moved on since (its `kern.tsv` edited), so the next take installs another snapshot. With `older_files`, fifteen older snapshot directories of that many files each, which the take's install prunes after its commit, beside a current one (the accepted snapshot, or with none accepted a stand-in)."""
+    make_snapshot.write_build(root / "build", after=True)
     _write_json(root / "engine" / "out" / "review" / "manifest.json", _shown(root / "build"))
     (root / AUTOSAVE_NAME).write_bytes(ACCEPT_STORE)
     places = dict(
@@ -1599,9 +1652,9 @@ sys.exit(
 
 
 def _stopped_checkout(root: Path, *, older: int) -> dict:
-    """A checkout that already has an accepted snapshot: a copy of the fixture build (`ACCEPT_BUILD`), a corpus manifest that shows it naming two human units, and a store approving both, accepted once in this process, after which the store is approved again and the build's kern table edited, so the next accept takes another snapshot. Beside the accepted one, `older` files in each of fifteen older snapshot directories give the take's prune, after its commit, time to be stopped in."""
+    """A checkout that already has an accepted snapshot: the fixture build `after` (`make_snapshot.write_build`), a corpus manifest that shows it naming two human units, and a store approving both, accepted once in this process, after which the store is approved again and the build's kern table edited, so the next accept takes another snapshot. Beside the accepted one, `older` files in each of fifteen older snapshot directories give the take's prune, after its commit, time to be stopped in."""
     tables = root / "build"
-    shutil.copytree(ACCEPT_BUILD, tables)
+    make_snapshot.write_build(tables, after=True)
     _write_json(root / "engine" / "out" / "review" / "manifest.json", _shown(tables))
     (root / AUTOSAVE_NAME).write_bytes(ACCEPT_STORE)
     places = dict(

@@ -1,12 +1,19 @@
 // The tests of `after-tables` over `fixtures/mini-build`, the tables of a few runes with a request whose marks `@IN@` and `@OUT@` stand for its two directories: what a run writes and in which order, what it leaves when it ends early, and what it answers.
 //
-// The spec, the join tables, the Manual's page and the glyph-name map are those of `fixtures/kern-inventory/mini-kernable/`, and the head file holds the line of the table for every combination of its stylistic sets, which the kernel builds from that spec (`head-every-set.txt`). The glyph files (`letters.yaml`, `metadata.yaml`, `names.yaml`) and the request are edited by hand. `engine/test_after_tables_cli.py` runs the program over the same build and holds it to `fixtures/mini-build-golden/`, the program's own output with the paths and the seconds masked (`uv run python -m engine.tools.goldens mini-build`).
+// The spec, the join tables, the Manual's page and the glyph-name map are those of `fixtures/kern-inventory/mini-kernable/`, and a run's folder holds the table as a build leaves it (`write_mini_table`): the head file holds the line of the table for every combination of its stylistic sets, which the kernel builds from that spec (`fixtures/kern-inventory/mini-kernable/head-every-set.txt`), and the windows head names it. The glyph files (`letters.yaml`, `metadata.yaml`, `names.yaml`) and the request are edited by hand. `engine/test_after_tables_cli.py` runs the program over the same build and holds it to what a run of each of its parts writes and to the files, phases and lines that a run is for.
 namespace ams_build
 
 priv const MINI_BUILD: str = "fixtures/mini-build"
+/// The table's files that a run reads beside those of `fixtures/mini-build`, which `write_mini_table` writes: the head file and the windows head.
+priv const MINI_TABLE_FILES: [str; 2] = ["windows-every-set.head.json.gz", "windows-every-set.tsv.gz.head"]
 priv const AFTER_LEFTOVER: str = "Senior-Regular.layout-base.json"
 /// The chain's own files.
 priv const AFTER_CHAIN_FILES: [str; 4] = ["Senior-Bold.otf", "Senior-Regular.otf", "behavior_classes.json", "kern.tsv"]
+
+/// Writes the fixture's table into `directory` as a build leaves it: the head file holding the line of the table the kernel builds over the fixture's spec, the windows head stamped `kern-inventory-cli` over it, and the join table.
+priv fn write_mini_table(directory: str) needs { std.sys.Host, ams_sweep.Posix } fails { std.sys.IoError } {
+    write_chain_table(directory, whole_text("fixtures/kern-inventory/mini-kernable/head-every-set.txt"), whole_text("$MINI_BUILD/joins-every-set.tsv"), "kern-inventory-cli")?
+}
 
 /// What a run under test did, and where it is told to end.
 priv struct NotedRun {
@@ -102,10 +109,10 @@ priv fn asked_run(root: str, inventory: bool, ends_at: str, doctor: Doctor, day_
     let out = "$root/out"
     ams_sweep.make_directories("$input/site")?
     ams_sweep.make_directories(out)?
-    for entry in std.sys.Fs.list(package_file(MINI_BUILD))? {
-        let to = if entry.name.ends_with(".gz.head") { "${entry.name}.aside" } else { entry.name.clone() }
-        if entry.name != "site" { std.sys.Fs.write_atomic("$input/$to", std.sys.Fs.read("${package_file(MINI_BUILD)}/${entry.name}")?)? }
-    }
+    for entry in std.sys.Fs.list(package_file(MINI_BUILD))? { if entry.name != "site" { std.sys.Fs.write_atomic("$input/${entry.name}", std.sys.Fs.read("${package_file(MINI_BUILD)}/${entry.name}")?)? } }
+    write_mini_table(input)?
+    let head = "$input/windows-every-set.tsv.gz.head"
+    ams_sweep.rename_file(head, "$head.aside")?
     std.sys.Fs.write_atomic("$input/site/the-manual.html", std.sys.Fs.read("${package_file(MINI_BUILD)}/site/the-manual.html")?)?
     put_text("$out/$AFTER_LEFTOVER", "{}\n")?
     let request = parse_after_request(edited_once(std.sys.Fs.read_text("${package_file(MINI_BUILD)}/request.json")?, NO_DAY_KERN, day_kern).replace("@IN@", input).replace("@OUT@", out))?
@@ -427,6 +434,7 @@ test "the command removes an earlier run's shipped order first, and writes no fi
         defer std.r#test.TempDir.close_quiet(move dir)
         let root = dir.path()
         for entry in std.sys.Fs.list(package_file(MINI_BUILD))? { if entry.name != "site" { std.sys.Fs.write_atomic("$root/${entry.name}", std.sys.Fs.read("${package_file(MINI_BUILD)}/${entry.name}")?)? } }
+        write_mini_table(root)?
         let request = whole_text("$MINI_BUILD/request.json").replace("@IN@", root).replace("@OUT@", root)
         put_text("$root/names.yaml", "[]\n")?
         put_text("$root/request.json", request)?

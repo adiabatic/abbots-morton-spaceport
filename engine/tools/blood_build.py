@@ -74,9 +74,11 @@ class Program:
 
 
 PROGRAMS = {
-    "ams-spec": Program("ams_spec.main", ("spec-blood", "kernel-blood")),
-    "ams-kernel": Program("ams_kernel.main", ("kernel-blood",)),
-    "ams-sweep": Program("ams_sweep.main", ("sweep-blood", "kernel-blood"), harfbuzz=True),
+    "ams-spec": Program("ams_spec_main.main", ("spec-main-blood", "spec-blood", "kernel-blood")),
+    "ams-kernel": Program("ams_kernel_main.main", ("kernel-main-blood", "kernel-blood")),
+    "ams-sweep": Program(
+        "ams_sweep_main.main", ("sweep-main-blood", "sweep-blood", "kernel-blood"), harfbuzz=True
+    ),
     "ams-build": Program(
         "ams_build.main", ("build-blood", "kernel-blood", "spec-blood", "sweep-blood"), harfbuzz=True
     ),

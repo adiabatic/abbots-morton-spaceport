@@ -1,0 +1,5 @@
+{
+ "a/": "sweep-commands:combinations/a/",
+ "b/": "sweep-commands:combinations/b/",
+ "unread/": "sweep-commands:combinations/unread/"
+}

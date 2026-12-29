@@ -513,8 +513,13 @@ test "a configuration whose units shape fewer or more texts than it has fails th
         let pair = config_text("ss03+ss04", "combined", "\"ss03\", \"ss04\"", "\"ss03\", \"ss04\"")
         let grouped = triggered.replace("\"ss03\": [[98]]", "\"ss03+ss04\": [[97], [98]]").replace(configs_text(""), configs_text(", $pair"))
         assert ending_of(grouped, .None)? == "deep sweep[ss03+ss04]: its units shaped 2 texts, not the 0 of every length it sweeps that contain a letter of each of its trigger groups"
-        // A targeted unit is given its texts, and a stand-in answers one fewer than it is given.
-        lay_case("sweep-runs", at)?
+        // A targeted unit is given its texts, and a stand-in answers one fewer than it is given. The texts are those of the table the kernel builds for the mini spec, its head alone, spelled in the mini spec's alphabet.
+        std.sys.Fs.write_atomic("$at/spec.json", std.sys.Fs.read(sweep_package_file("../build-blood/fixtures/mini-build/spec.json"))?)?
+        let head = std.sys.Fs.read_text(sweep_package_file("../build-blood/fixtures/kern-inventory/mini-kernable/head-every-set.txt"))?
+        std.sys.Fs.make_dir_all("$at/heads")?
+        // The head this writes stamps its sources `fp`.
+        write_config_windows("$at/heads", "every-set", head[WINDOWS_MARKER.len()..head.len()].clone().replace("\"inputs\":\"kern-inventory-cli\"", "\"inputs\":\"fp\""), "", "")?
+        write_script("$at/facts.json", "{\"format\": \"ams-sweep-facts/2\", \"alphabet\": [32, 183, 8204, 58960, 58962, 58963, 58970, 58981, 58983, 58992, 59001, 59002]}")?
         write_script("$at/listed", "#!/bin/sh\nconfig=default\nfor a; do case \"$$a\" in --config=*) config=\"$${a#--config=}\";; esac; done\nn=$$(wc -l | tr -d ' ')\n[ \"$$config\" != ss03 ] || n=$$((n - 1))\nprintf '{\"config\":\"%s\",\"sequences\":%s,\"shaping_runs\":%s,\"divergences_by_kind\":{},\"first_seen\":{},\"exemplars\":[],\"modes\":[]}' \"$$config\" \"$$n\" \"$$n\"\n")?
         // The targeted mode sweeps every combination of the sets that the table's letters have.
         let ss07 = config_text("ss07", "settlement", "\"ss07\"", "\"ss07\"")

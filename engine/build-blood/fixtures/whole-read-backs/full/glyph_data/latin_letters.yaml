@@ -1,0 +1,901 @@
+glyphs:
+  # ── Letters ──────────────────────────────────────────────────────────
+
+  A.prop:  # A U+0041
+    top_mark_y: 9
+    bottom_mark_y: 0
+    bitmap:
+      - "  #  "
+      - " # # "
+      - "#   #" #
+      - "#   #"
+      - "#####"
+      - "#   #"
+      - "#   #"
+      - "#   #" #
+
+  B.prop:  # B U+0042
+    top_mark_y: 9
+    bottom_mark_y: 0
+    bitmap:
+      - "#### "
+      - "#   #"
+      - "#   #" #
+      - "#### "
+      - "#   #"
+      - "#   #"
+      - "#   #"
+      - "#### " #
+
+  C.prop:  # C U+0043
+    top_mark_y: 9
+    bottom_mark_y: 0
+    bitmap:
+      - "  ###"
+      - " #   "
+      - "#    " #
+      - "#    "
+      - "#    "
+      - "#    "
+      - " #   "
+      - "  ###" #
+
+  D.prop:  # D U+0044
+    top_mark_y: 9
+    bottom_mark_y: -1
+    bottom_mark_x: -1
+    bitmap:
+      - "###  "
+      - "#  # "
+      - "#   #" #
+      - "#   #"
+      - "#   #"
+      - "#   #"
+      - "#  # "
+      - "###  " #
+
+  E.prop:  # E U+0045
+    top_mark_y: 9
+    bottom_mark_y: 0
+    bitmap:
+      - "#####"
+      - "#    "
+      - "#    " #
+      - "#### "
+      - "#    "
+      - "#    "
+      - "#    "
+      - "#####" #
+
+  F.prop:  # F U+0046
+    top_mark_y: 9
+    bottom_mark_y: 0
+    bitmap:
+      - "#####"
+      - "#    "
+      - "#    " #
+      - "#### "
+      - "#    "
+      - "#    "
+      - "#    "
+      - "#    " #
+
+  G.prop:  # G U+0047
+    top_mark_y: 9
+    bottom_mark_y: -1
+    bitmap:
+      - " #### "
+      - "#    #"
+      - "#     " #
+      - "#     "
+      - "#  ###"
+      - "#    #"
+      - "#    #"
+      - " #### " #
+
+  H.prop:  # H U+0048
+    top_mark_y: 9
+    bottom_mark_y: 0
+    bitmap:
+      - "#    #"
+      - "#    #"
+      - "#    #" #
+      - "######"
+      - "#    #"
+      - "#    #"
+      - "#    #"
+      - "#    #" #
+
+  I.prop:  # I U+0049
+    top_mark_y: 9
+    bottom_mark_y: 0
+    bitmap:
+      - "#####"
+      - "  #  "
+      - "  #  " #
+      - "  #  "
+      - "  #  "
+      - "  #  "
+      - "  #  "
+      - "#####" #
+
+  J.prop:  # J U+004A
+    top_mark_y: 9
+    bottom_mark_y: 0
+    bitmap:
+      - "#####"
+      - "    #"
+      - "    #" #
+      - "    #"
+      - "    #"
+      - "    #"
+      - "   # "
+      - "###  " #
+
+  K.prop:  # K U+004B
+    top_mark_y: 9
+    bottom_mark_y: -1
+    bottom_mark_x: -1
+    bitmap:
+      - "#   #"
+      - "#  # "
+      - "# #  " #
+      - "##   "
+      - "##   "
+      - "# #  "
+      - "#  # "
+      - "#   #" #
+
+  L.prop:  # L U+004C
+    top_mark_y: 9
+    top_mark_x: -2
+    bottom_mark_y: -1
+    bitmap:
+      - "#     "
+      - "#     "
+      - "#     " #
+      - "#     "
+      - "#     "
+      - "#     "
+      - "#     "
+      - "######" #
+
+  M.prop:  # M U+004D
+    top_mark_y: 9
+    bottom_mark_y: 0
+    bitmap:
+      - "#     #"
+      - "##   ##"
+      - "# # # #" #
+      - "#  #  #"
+      - "#     #"
+      - "#     #"
+      - "#     #"
+      - "#     #" #
+
+  N.prop:  # N U+004E
+    top_mark_y: 8
+    bottom_mark_y: -1
+    bottom_mark_x: -1
+    bitmap:
+      - "#     #"
+      - "##    #"
+      - "# #   #" #
+      - "#  #  #"
+      - "#   # #"
+      - "#    ##"
+      - "#     #"
+      - "#     #" #
+
+  O.prop:  # O U+004F
+    top_mark_y: 9
+    bottom_mark_y: 0
+    bitmap:
+      - "  ###  "
+      - " #   # "
+      - "#     #" #
+      - "#     #"
+      - "#     #"
+      - "#     #"
+      - " #   # "
+      - "  ###  " #
+
+  P.prop:  # P U+0050
+    top_mark_y: 9
+    bottom_mark_y: 0
+    bitmap:
+      - "#### "
+      - "#   #"
+      - "#   #" #
+      - "#   #"
+      - "#### "
+      - "#    "
+      - "#    "
+      - "#    " #
+
+  Q.prop:  # Q U+0051
+    top_mark_y: 9
+    bottom_mark_y: 0
+    bitmap:
+      - "  ###  "
+      - " #   # "
+      - "#     #" #
+      - "#     #"
+      - "#     #"
+      - "#   # #"
+      - " #   # "
+      - "  ### #" #
+
+  R.prop:  # R U+0052
+    top_mark_y: 9
+    bottom_mark_y: -1
+    bottom_mark_x: -1
+    bitmap:
+      - "#### "
+      - "#   #"
+      - "#   #" #
+      - "#   #"
+      - "#### "
+      - "#  # "
+      - "#   #"
+      - "#   #" #
+
+  S.prop:  # S U+0053
+    top_mark_y: 9
+    bottom_mark_y: 0
+    bitmap:
+      - " ####"
+      - "#    "
+      - "#    " #
+      - " ##  "
+      - "   # "
+      - "    #"
+      - "    #"
+      - "#### " #
+
+  T.prop:  # T U+0054
+    top_mark_y: 9
+    bottom_mark_y: 0
+    bitmap:
+      - "#####"
+      - "  #  "
+      - "  #  " #
+      - "  #  "
+      - "  #  "
+      - "  #  "
+      - "  #  "
+      - "  #  " #
+
+  U.prop:  # U U+0055
+    top_mark_y: 9
+    bottom_mark_y: 0
+    bitmap:
+      - "#    #"
+      - "#    #"
+      - "#    #" #
+      - "#    #"
+      - "#    #"
+      - "#    #"
+      - "#    #"
+      - " #### " #
+
+  U.prop.narrow:  # Narrow U for 3px-wide accents
+    kerns_as: U
+    top_mark_y: 9
+    bottom_mark_y: 0
+    bitmap:
+      - "#   #"
+      - "#   #"
+      - "#   #" #
+      - "#   #"
+      - "#   #"
+      - "#   #"
+      - "#   #"
+      - " ### " #
+
+  V.prop:  # V U+0056
+    top_mark_y: 9
+    bottom_mark_y: 0
+    bitmap:
+      - "#     #"
+      - "#     #"
+      - "#     #" #
+      - "#     #"
+      - "#     #"
+      - " #   # "
+      - "  # #  "
+      - "   #   " #
+
+  W.prop:  # W U+0057
+    top_mark_y: 8
+    bottom_mark_y: 0
+    bitmap:
+      - "#     #"
+      - "#     #"
+      - "#     #" #
+      - "#     #"
+      - "#  #  #"
+      - "# # # #"
+      - "##   ##"
+      - "#     #" #
+
+  X.prop:  # X U+0058
+    top_mark_y: 9
+    bottom_mark_y: 0
+    bitmap:
+      - "#   #"
+      - "#   #"
+      - " # # " #
+      - "  #  "
+      - "  #  "
+      - " # # "
+      - "#   #"
+      - "#   #" #
+
+  Y.prop:  # Y U+0059
+    top_mark_y: 8
+    bottom_mark_y: 0
+    bitmap:
+      - "#     #"
+      - " #   # "
+      - "  # #  " #
+      - "   #   "
+      - "   #   "
+      - "   #   "
+      - "   #   "
+      - "   #   " #
+
+  Z.prop:  # Z U+005A
+    top_mark_y: 9
+    bottom_mark_y: 0
+    bitmap:
+      - "######"
+      - "     #"
+      - "    # " #
+      - "   #  "
+      - "  #   "
+      - " #    "
+      - "#     "
+      - "######" #
+
+  a.prop:  # a U+0061
+    top_mark_y: 7
+    bottom_mark_y: 0
+    bitmap:
+      - " #### " #
+      - "#   # "
+      - "#   # "
+      - "#   # "
+      - "#   # "
+      - " ### #" #
+
+  a.prop.doublestory:  # double-story a, unencoded
+    bitmap:
+      - " ###  " #
+      - "    # "
+      - " #### "
+      - "#   # "
+      - "#   # "
+      - " ### #" #
+
+  b.prop:  # b U+0062
+    top_mark_y: 9
+    bottom_mark_y: 0
+    bitmap:
+      - "#    "
+      - "#    "
+      - "#### " #
+      - "#   #"
+      - "#   #"
+      - "#   #"
+      - "#   #"
+      - "#### " #
+
+  c.prop:  # c U+0063
+    top_mark_y: 7
+    bottom_mark_y: 0
+    bitmap:
+      - " ####" #
+      - "#    "
+      - "#    "
+      - "#    "
+      - "#    "
+      - " ####" #
+
+  d.prop:  # d U+0064
+    top_mark_y: 9
+    bottom_mark_y: -1
+    bottom_mark_x: -1
+    bitmap:
+      - "    #"
+      - "    #"
+      - " ####" #
+      - "#   #"
+      - "#   #"
+      - "#   #"
+      - "#   #"
+      - " ####" #
+
+  e.prop:  # e U+0065
+    top_mark_y: 7
+    bottom_mark_y: 0
+    bitmap:
+      - " ### " #
+      - "#   #"
+      - "#####"
+      - "#    "
+      - "#    "
+      - " ####" #
+
+  f.prop:  # f U+0066
+    top_mark_y: 9
+    bottom_mark_y: 0
+    bitmap:
+      - "  ###"
+      - " #   "
+      - "#### " #
+      - " #   "
+      - " #   "
+      - " #   "
+      - " #   "
+      - " #   " #
+
+  g.prop:  # g U+0067
+    top_mark_y: 7
+    bottom_mark_y: -3
+    kerning: [leave-space-for-j]
+    y_offset: -3
+    bitmap:
+      - " ### " #
+      - "#   #"
+      - "#   #"
+      - "#   #"
+      - "#   #"
+      - " ####" #
+      - "    #"
+      - "    #"
+      - " ### "
+
+  h.prop:  # h U+0068
+    top_mark_y: 9
+    bottom_mark_y: 0
+    bitmap:
+      - "#    "
+      - "#    "
+      - "#### " #
+      - "#   #"
+      - "#   #"
+      - "#   #"
+      - "#   #"
+      - "#   #" #
+
+  i.prop:  # i U+0069
+    bottom_mark_y: 0
+    bitmap:
+      - "#"
+      - " "
+      - "#" #
+      - "#"
+      - "#"
+      - "#"
+      - "#"
+      - "#" #
+
+  j.prop:  # j U+006A
+    bottom_mark_y: -2
+    y_offset: -3
+    bitmap:
+      - "  #"
+      - "   "
+      - "  #" #
+      - "  #"
+      - "  #"
+      - "  #"
+      - "  #"
+      - "  #" #
+      - " # "
+      - "#  "
+      - "   "
+
+  k.prop:  # k U+006B
+    top_mark_y: 9
+    bottom_mark_y: -1
+    bottom_mark_x: -1
+    bitmap:
+      - "#    "
+      - "#    "
+      - "#   #" #
+      - "#  # "
+      - "# #  "
+      - "###  "
+      - "#  # "
+      - "#   #" #
+
+  l.prop:  # l U+006C
+    top_mark_y: 9
+    bottom_mark_y: 0
+    bitmap:
+      - "#"
+      - "#"
+      - "#" #
+      - "#"
+      - "#"
+      - "#"
+      - "#"
+      - "#" #
+
+  m.prop:  # m U+006D
+    top_mark_y: 7
+    bottom_mark_y: 0
+    bitmap:
+      - " ## ## " #
+      - "#  #  #"
+      - "#  #  #"
+      - "#  #  #"
+      - "#  #  #"
+      - "#  #  #" #
+
+  n.prop:  # n U+006E
+    top_mark_y: 7
+    bottom_mark_y: -1
+    bottom_mark_x: -1
+    bitmap:
+      - "#### " #
+      - "#   #"
+      - "#   #"
+      - "#   #"
+      - "#   #"
+      - "#   #" #
+
+  o.prop:  # o U+006F
+    top_mark_y: 7
+    bottom_mark_y: 0
+    bitmap:
+      - " ### " #
+      - "#   #"
+      - "#   #"
+      - "#   #"
+      - "#   #"
+      - " ### " #
+
+  p.prop:  # p U+0070
+    top_mark_y: 7
+    bottom_mark_y: -3
+    y_offset: -3
+    bitmap:
+      - "#### " #
+      - "#   #"
+      - "#   #"
+      - "#   #"
+      - "#   #"
+      - "#### " #
+      - "#    "
+      - "#    "
+      - "#    "
+
+  q.prop:  # q U+0071
+    top_mark_y: 7
+    bottom_mark_y: -3
+    kerning: [leave-space-for-j]
+    y_offset: -3
+    bitmap:
+      - " ####" #
+      - "#   #"
+      - "#   #"
+      - "#   #"
+      - "#   #"
+      - " ####" #
+      - "    #"
+      - "    #"
+      - "    #"
+
+  r.prop:  # r U+0072
+    top_mark_y: 7
+    bottom_mark_y: -1
+    bottom_mark_x: -1
+    bitmap:
+      - " ###" #
+      - "#   " 
+      - "#   " 
+      - "#   " 
+      - "#   " 
+      - "#   " # 
+
+  s.prop:  # s U+0073
+    top_mark_y: 7
+    bottom_mark_y: 0
+    bitmap:
+      - " ####" #
+      - "#    "
+      - " ##  "
+      - "   # "
+      - "    #"
+      - "#### " #
+
+  t.prop:  # t U+0074
+    top_mark_y: 9
+    bottom_mark_y: 0
+    bitmap:
+      - " # "
+      - " # "
+      - "###" #
+      - " # "
+      - " # "
+      - " # "
+      - " # "
+      - " ##" #
+
+  u.prop:  # u U+0075
+    top_mark_y: 7
+    bottom_mark_y: 0
+    bitmap:
+      - "#   #" #
+      - "#   #"
+      - "#   #"
+      - "#   #"
+      - "#   #"
+      - " ### " #
+
+  v.prop:  # v U+0076
+    top_mark_y: 7
+    bottom_mark_y: 0
+    bitmap:
+      - "#   #" #
+      - "#   #"
+      - "#   #"
+      - "#   #"
+      - " # # "
+      - "  #  " #
+
+  w.prop:  # w U+0077
+    top_mark_y: 7
+    bottom_mark_y: 0
+    bitmap:
+      - "#     #" #
+      - "#     #"
+      - "#  #  #"
+      - "#  #  #"
+      - "# # # #"
+      - " #   # " #
+
+  x.prop:  # x U+0078
+    top_mark_y: 7
+    bottom_mark_y: 0
+    bitmap:
+      - "#   #" #
+      - " # # "
+      - "  #  "
+      - "  #  "
+      - " # # "
+      - "#   #" #
+
+  y.prop:  # y U+0079
+    top_mark_y: 7
+    bottom_mark_y: -3
+    y_offset: -3
+    bitmap:
+      - "#   #" #
+      - "#   #"
+      - "#   #"
+      - " # # "
+      - " # # "
+      - "  #  " #
+      - "  #  "
+      - " #   "
+      - " #   "
+
+  z.prop:  # z U+007A
+    top_mark_y: 7
+    bottom_mark_y: 0
+    bitmap:
+      - "#####" #
+      - "   # "
+      - "  #  "
+      - "  #  "
+      - " #   "
+      - "#####" #
+
+  mu.prop:  # µ U+00B5
+    top_mark_y: 7
+    bottom_mark_y: -3
+    y_offset: -3
+    bitmap:
+      - "#   # " #
+      - "#   # "
+      - "#   # "
+      - "#   # "
+      - "#   # "
+      - "#### #" #
+      - "#     "
+      - "#     "
+      - "#     "
+
+  AE.prop:  # Æ U+00C6
+    top_mark_y: 9
+    top_mark_x: 1
+    bottom_mark_y: 0
+    bitmap:
+      - "  #######"
+      - " #  #    "
+      - "#   #    " #
+      - "#   #    "
+      - "#########"
+      - "#   #    "
+      - "#   #    "
+      - "#   #####" #
+
+  Eth.prop:  # Ð U+00D0
+    top_mark_y: 9
+    bottom_mark_y: 0
+    bitmap:
+      - " ###  "
+      - " #  # "
+      - " #   #" #
+      - "###  #"
+      - " #   #"
+      - " #   #"
+      - " #  # "
+      - " ###  " #
+
+  Oslash.prop:  # Ø U+00D8
+    top_mark_y: 9
+    bottom_mark_y: 0
+    bitmap:
+      - "  ### #"
+      - " #   # "
+      - "#   # #" #
+      - "#  #  #"
+      - "#  #  #"
+      - "# #   #"
+      - " #   # "
+      - "# ###  " #
+
+  Thorn.prop:  # Þ U+00DE
+    top_mark_y: 9
+    bottom_mark_y: 0
+    bitmap:
+      - "#     "
+      - "##### "
+      - "#    #" #
+      - "#    #"
+      - "#    #"
+      - "##### "
+      - "#     "
+      - "#     " #
+
+  germandbls.prop:  # ß U+00DF
+    top_mark_y: 9
+    bottom_mark_y: 0
+    bitmap: # yes, I know it is ugly, but gosh darnit, it is mine
+      - " ###  "
+      - "#   # "
+      - "#   # " #
+      - "# ##  "
+      - "#   # "
+      - "#    #"
+      - "#    #"
+      - "# ### " #
+
+  ae.prop:  # æ U+00E6
+    top_mark_y: 7
+    bottom_mark_y: 0
+    bitmap:
+      - " ### ### " #
+      - "    #   #"
+      - " ########"
+      - "#   #    "
+      - "#   #    "
+      - " ### ####" #
+
+  eth.prop:  # ð U+00F0
+    top_mark_y: 10
+    bottom_mark_y: 0
+    bitmap:
+      - "  # #"
+      - "   # "
+      - "  # #"
+      - "    #" #
+      - " ####"
+      - "#   #"
+      - "#   #"
+      - "#   #"
+      - " ### " #
+
+  oslash.prop:  # ø U+00F8
+    top_mark_y: 7
+    bottom_mark_y: 0
+    bitmap:
+      - "  ###  " #
+      - " #   ##"
+      - " # ### "
+      - " ### # "
+      - "##   # "
+      - "  ###  " #
+
+  thorn.prop:  # þ U+00FE
+    top_mark_y: 9
+    bottom_mark_y: -2
+    y_offset: -3
+    bitmap:
+      - "#    "
+      - "#    "
+      - "#### " #
+      - "#   #"
+      - "#   #"
+      - "#   #"
+      - "#   #"
+      - "#### " #
+      - "#    "
+      - "#    "
+      - "     "
+
+  dotlessi.prop:  # ı U+0131 (dotless i, base for accented i)
+    kerns_as: i
+    top_mark_y: 7
+    bottom_mark_y: 0
+    bitmap:
+      - "#" #
+      - "#"
+      - "#"
+      - "#"
+      - "#"
+      - "#" #
+
+  Lslash.prop:  # Ł U+0141
+    top_mark_y: 9
+    top_mark_x: -2
+    bottom_mark_y: 0
+    bitmap:
+      - " #     "
+      - " #     "
+      - " # #   " #
+      - " ##    "
+      - " #     "
+      - "##     "
+      - " #     "
+      - " ######" #
+
+  lslash.prop:  # ł U+0142
+    top_mark_y: 9
+    bottom_mark_y: 0
+    bitmap:
+      - " # "
+      - " # "
+      - " ##" #
+      - " # "
+      - "## "
+      - " # "
+      - " # "
+      - " # " #
+
+  dotlessj.prop:  # ȷ U+0237 (dotless j, base for accented j)
+    kerns_as: j  # it stands for a j before an accent above
+    top_mark_y: 7
+    top_mark_x: 1
+    bottom_mark_y: -2
+    y_offset: -3
+    bitmap:
+      - "   "
+      - "   "
+      - "  #" #
+      - "  #"
+      - "  #"
+      - "  #"
+      - "  #"
+      - "  #" #
+      - " # "
+      - "#  "
+      - "   "
+
+  Germandbls.prop:  # ẞ U+1E9E
+    top_mark_y: 9
+    bottom_mark_y: 0
+    bitmap:
+      - "  ####"
+      - " #  # "
+      - " #  # " #
+      - " #  # "
+      - " #   #"
+      - " #   #"
+      - " #   #"
+      - "## ## " #

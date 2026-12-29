@@ -1,4 +1,4 @@
-"""Tests for the snapshot of the accepted build (`engine/review/snapshot.py`) at its boundary with the sweep binary, which takes, checks and installs it (`ams-sweep snapshot-take`, `snapshot-load` and `snapshot-install`, run through `engine/review/snapshot_exec.py`): what a take writes from a build directory, its windows rows, placed as links and read back as the build's, its certificates against the witness stage's spelling of the same token streams, the digest and the directory it names, the `current` file and how many snapshots are kept, what a take and a load refuse, a head `table.read_windows_head` refuses, `install`, `find` and `make_current`, a caller that dies under each signal, a binary stopped after its commit, waited for while it finishes, the failures of the binary itself, the tables' stamp, and the tracked pointer: its record, the commit it stands for in a git tree, and the checked-in pointer's format, which must be the reader's, so a format bump takes the snapshot again in the same commit. The sweep package's own tests (`engine/sweep-blood/snapshot_tests.blood` and the `snapshot` answers of `engine/sweep-blood/kept_answers_tests.blood`) cover the format and what a take, a load and an install refuse.
+"""Tests for the snapshot of the accepted build (`engine/review/snapshot.py`) at its boundary with the sweep binary, which takes, checks and installs it (`ams-sweep snapshot-take`, `snapshot-load` and `snapshot-install`, run through `engine/review/snapshot_exec.py`): what a take writes from a build directory, its windows rows, placed as links and read back as the build's, its certificates against the witness stage's spelling of the same token streams, the digest and the directory it names, the `current` file and how many snapshots are kept, what a take and a load refuse, a head `table.read_windows_head` refuses, `install`, `find` and `make_current`, a caller that dies under each signal, a binary stopped after its commit, waited for while it finishes, the failures of the binary itself, the tables' stamp, and the tracked pointer: its record, the commit it stands for in a git tree, and the checked-in pointer's format, which must be the reader's, so a format bump takes the snapshot again in the same commit. The sweep package's own tests (`engine/sweep-blood/snapshot_tests.blood` and the runs of the case folder `engine/sweep-blood/fixtures/runs/snapshots/`, which `engine/test_program_runs_commands.py` runs) cover the format and what a take, a load and an install refuse.
 
 The build directory is a real table build of the pipeline's mini fixture spec (`table_build_exec.build_tables`, which writes the table `every-set` and its windows head and rows), with the frozen mini bundle's font and a small kern table copied beside it: a snapshot copies the font and the kern table and reads neither.
 """
@@ -17,7 +17,6 @@ from pathlib import Path
 
 import pytest
 
-from engine.fixtures import make_snapshot
 from engine.pipeline import fixtures, table_build_exec, witness
 from engine.pipeline import table as table_module
 from engine.review import snapshot, snapshot_exec
@@ -737,33 +736,6 @@ def test_a_caller_that_dies_leaves_no_writer_in_the_home(built, tmp_path, what, 
             caller.wait()
         if binary is not None and _running(binary):
             os.kill(binary, signal.SIGKILL)
-
-
-def test_the_snapshot_builds_are_what_their_writer_writes(tmp_path):
-    """Every file checked in under the two small builds of `engine/fixtures/snapshot/` is what `engine/fixtures/make_snapshot.py` writes, byte for byte."""
-    make_snapshot.main(tmp_path)
-    for build in ("before", "after"):
-        written = {
-            p.relative_to(tmp_path / build).as_posix(): p.read_bytes() for p in (tmp_path / build).rglob("*")
-        }
-        held = {
-            p.relative_to(make_snapshot.OUT / build).as_posix(): p.read_bytes()
-            for p in (make_snapshot.OUT / build).rglob("*")
-        }
-        assert written == held, build
-
-
-@pytest.mark.parametrize("build", make_snapshot.FONTS)
-def test_the_snapshot_builds_writer_stops_without_a_font_it_copies(build, tmp_path, monkeypatch):
-    """Without either of the review corpus fixtures' fonts, the writer names the command that writes them and leaves the builds that are there as they are."""
-    monkeypatch.setitem(make_snapshot.FONTS, build, tmp_path / "absent.otf")
-    kept = tmp_path / "out" / "before" / "kern.tsv"
-    kept.parent.mkdir(parents=True)
-    kept.write_text("kept\n")
-    with pytest.raises(SystemExit, match="absent.otf is missing: .*engine.fixtures.make_review_corpus"):
-        make_snapshot.main(tmp_path / "out")
-    assert [path for path in (tmp_path / "out").rglob("*") if path.is_file()] == [kept]
-    assert kept.read_text() == "kept\n"
 
 
 STOPPED_STUB = """

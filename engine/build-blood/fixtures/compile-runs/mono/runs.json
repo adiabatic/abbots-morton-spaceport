@@ -1,0 +1,214 @@
+[
+ {
+  "name": "over the whole of Departure Mono",
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "made": {
+   "departure.otf": "checkout:reference/DepartureMono-Regular.otf"
+  },
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "reading": "mono"
+  }
+ },
+ {
+  "name": "over Departure Mono whose lookups carry a mark attachment type, IgnoreMarks and IgnoreLigatures",
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "made": {
+   "departure.otf": "edit:departure-flags:checkout:reference/DepartureMono-Regular.otf"
+  },
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "lookup_flags": {
+      "GSUB": {
+       "1": 272,
+       "2": 8,
+       "4": 4,
+       "24": 16,
+       "28": 272,
+       "29": 16
+      },
+      "GPOS": {
+       "0": 256,
+       "3": 532,
+       "4": 16,
+       "5": 16
+      }
+     }
+    }
+   }
+  }
+ },
+ {
+  "name": "over Departure Mono whose language systems require a feature",
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "made": {
+   "departure.otf": "edit:departure-required:checkout:reference/DepartureMono-Regular.otf"
+  },
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "required": {
+      "GSUB": {
+       "DFLT/dflt": "ss01",
+       "latn/dflt": "ss01"
+      },
+      "GPOS": {
+       "DFLT/dflt": "mkmk",
+       "latn/CAT ": "mkmk",
+       "latn/MAH ": "mkmk",
+       "latn/MOL ": "mkmk",
+       "latn/NLD ": "mkmk",
+       "latn/ROM ": "mkmk"
+      }
+     },
+     "shapes": [
+      {
+       "text": "A ampersand",
+       "gives": [
+        "A",
+        "ampersand.ss01"
+       ]
+      }
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "over Departure Mono with base anchors of formats 2 and 3",
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "made": {
+   "departure.otf": "edit:departure-anchors:checkout:reference/DepartureMono-Regular.otf"
+  },
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "base_anchors": {
+      "Aacute": [
+       [
+        2,
+        175,
+        600,
+        3
+       ],
+       [
+        1,
+        175,
+        0
+       ]
+      ],
+      "Abreve": [
+       [
+        3,
+        200,
+        550,
+        [
+         12,
+         12,
+         [
+          1
+         ]
+        ],
+        [
+         12,
+         12,
+         [
+          -1
+         ]
+        ]
+       ],
+       [
+        1,
+        175,
+        0
+       ]
+      ]
+     },
+     "shapes": [
+      {
+       "text": "Aacute acutecomb",
+       "gives": [
+        "Aacute",
+        "acutecomb oy=300"
+       ]
+      },
+      {
+       "text": "Abreve acutecomb",
+       "gives": [
+        "Abreve",
+        "acutecomb ox=25 oy=250"
+       ]
+      }
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "over Departure Mono with a base anchor whose device does not read",
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "made": {
+   "departure.otf": "edit:departure-unread-device:checkout:reference/DepartureMono-Regular.otf"
+  },
+  "expect": {
+   "status": 1,
+   "refused": "Mono's GPOS does not hold what Departure Mono's does: lookup 2 subtable 0's glyphs and records differ"
+  }
+ },
+ {
+  "name": "a glyph file's letter at a code point Departure Mono draws",
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "made": {
+   "departure.otf": "checkout:reference/DepartureMono-Regular.otf"
+  },
+  "replace": [
+   {
+    "file": "letters.yaml",
+    "old": "  space.prop:\n",
+    "new": "  uni0042:\n    bitmap: ['#']\n  space.prop:\n"
+   }
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "the glyphs 'uni0042' and 'B' both stand for U+0042, and the cmap maps a code point to one glyph: 'B' is Departure Mono's"
+  }
+ }
+]

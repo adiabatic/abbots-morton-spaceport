@@ -1,10 +1,10 @@
-"""The gate of the four Blood packages (`engine/spec-blood`, `engine/kernel-blood`, `engine/sweep-blood`, `engine/build-blood`): `make blood-check`.
+"""The gate of the Blood packages (`blood_build.PACKAGES`), `make blood-check`.
 
-It runs, and stops at the first that fails: `blood pkg fetch`, `blood check`, `blood lint`, every test of the four packages once, and a release build of each program, which it deletes again. The compiler is the one that `engine/package.lock` pins (`blood_build.find_compiler`), its workers are capped as a build's are unless the environment states a number (`blood_build.build_environment`), and the HarfBuzz source that two of the programs compile is put in place first (`blood_harfbuzz.ensure_package_source`).
+It runs, and stops at the first that fails: `blood pkg fetch`, `blood check`, `blood lint`, every test of the packages once, a release build of each program, and the pytest modules that run those programs over readable cases and read what they write through fontTools and HarfBuzz (`PYTEST_MODULES`). The programs are built where `blood_build` keeps them, in `engine/blood-target`, by the modules that start them (`spec_exec`, `table_build_exec` and `sweep_binary`), so the pytest step runs the binaries the build step made and a local run relinks the binaries the cycle and the review server run; a program whose binary is the one its sources build is not built again. The pytest step runs from the repository root, without `goldens.VARIABLE`, in as many workers as a compile runs (`BLOOD_JOBS`, two unless the environment states a number); a glob of `PYTEST_MODULES` that matches no file is named in a line, and the step passes when none matches. The compiler is the one that `engine/package.lock` pins (`blood_build.find_compiler`), its workers are capped as a build's are unless the environment states a number (`blood_build.build_environment`), and the HarfBuzz source that two of the programs compile is put in place first (`blood_harfbuzz.ensure_package_source`).
 
 A lint warning does not fail the gate, since a new Blood release can bring new rules: the warnings are counted by rule, and only a finding of a higher severity fails it.
 
-Every command runs in `HOME`, because the tests name their fixtures relative to a package's directory. Blood takes the whole workspace from there, so one `blood test` runs the tests of all four packages.
+Every command runs in `HOME`, because the tests name their fixtures relative to a package's directory. Blood takes the whole workspace from there, so one `blood test` runs the tests of all the packages.
 
 Run as: uv run python -m engine.tools.blood_check
 """
@@ -14,16 +14,26 @@ from __future__ import annotations
 import json
 import os
 import subprocess
-import tempfile
+import sys
 from collections import Counter
 
-from engine.tools import blood_build, blood_harfbuzz, goldens, harfbuzz_source
+from engine.pipeline import build_exec, kernel_exec, spec_exec, table_build_exec
+from engine.tools import blood_build, blood_harfbuzz, goldens, harfbuzz_source, sweep_binary
 
 ROOT = blood_build.REPO_ROOT
 HOME = ROOT / blood_build.WORKSPACE / "build-blood"
 # The severities of a lint finding that do not fail the gate.
 WARNING = "warning"
 ADVICE = "advice"
+# The pytest modules of the last step, as globs under the repository root: the modules that run the release programs over the readable cases of the packages' `fixtures/`, and the readings of the compiled fonts.
+PYTEST_MODULES = ("engine/test_program_runs_*.py", "engine/test_compile_readings.py")
+# What building a program raises when it does not build.
+BUILD_ERRORS = (
+    build_exec.CompileError,
+    kernel_exec.KernelBuildError,
+    spec_exec.SpecBuildError,
+    sweep_binary.SweepBuildError,
+)
 
 
 class CheckError(RuntimeError):
@@ -76,6 +86,51 @@ def _lint(command: str) -> None:
         raise CheckError("blood lint found errors")
 
 
+def _build_programs() -> None:
+    """Build each program in `engine/blood-target` whose binary is not the one its sources build: the spec loader, the kernel before the build binary that starts it, and the sweep binary."""
+    print(f"building {', '.join(blood_build.PROGRAMS)} in {blood_build.TARGET}", flush=True)
+    try:
+        spec_exec.ensure_built()
+        table_build_exec.ensure_built()
+        sweep_binary.ensure_built()
+    except BUILD_ERRORS as error:
+        raise CheckError(f"a program did not build: {error}") from None
+
+
+def pytest_files() -> tuple[list[str], list[str]]:
+    """The files `PYTEST_MODULES` matches under `ROOT`, sorted, by their paths from it, and the globs of it that match none."""
+    matched = {
+        glob: sorted(path.relative_to(ROOT).as_posix() for path in ROOT.glob(glob)) for glob in PYTEST_MODULES
+    }
+    return sorted({file for files in matched.values() for file in files}), [
+        glob for glob, files in matched.items() if not files
+    ]
+
+
+def pytest_command(files: list[str], environ: dict[str, str]) -> list[str]:
+    """The pytest command of the last step over `files`, in the compile's workers: `BLOOD_JOBS` of `environ` when it states a number, `blood_build.BUILD_WORKERS` otherwise."""
+    workers = blood_build.build_environment(environ)["BLOOD_JOBS"]
+    if not workers.isdigit() or int(workers) < 1:
+        workers = str(blood_build.BUILD_WORKERS)
+    return [sys.executable, "-m", "pytest", "-q", "-n", workers, *files]
+
+
+def _pytest() -> None:
+    """Run the last step, or say that it has nothing to run. Raises `CheckError` when pytest fails."""
+    files, unmatched = pytest_files()
+    for glob in unmatched:
+        print(f"pytest: no file matches {glob}", flush=True)
+    if not files:
+        print("pytest: nothing to run", flush=True)
+        return
+    environment = {key: value for key, value in os.environ.items() if key != goldens.VARIABLE}
+    command = pytest_command(files, environment)
+    print(" ".join(["pytest", *command[3:]]), flush=True)
+    status = subprocess.run(command, cwd=ROOT, env=environment).returncode
+    if status != 0:
+        raise CheckError(f"pytest ended with status {status}")
+
+
 def check() -> None:
     """Run the whole gate. Raises `CheckError` at the first step that fails, `BloodError` when the pinned compiler is not here and `HarfBuzzSourceError` when the HarfBuzz source is not."""
     command = blood_build.find_compiler(ROOT)
@@ -86,9 +141,8 @@ def check() -> None:
     _lint(command)
     # The flag lifts Blood's limit on how many tests one command may run.
     _step(command, "test", "--all-reaching")
-    with tempfile.TemporaryDirectory(dir=ROOT / blood_build.TARGET, prefix=".check.") as scratch:
-        for name, program in blood_build.PROGRAMS.items():
-            _step(command, "build", program.entry, "-o", f"{scratch}/{name}")
+    _build_programs()
+    _pytest()
 
 
 def main() -> int:

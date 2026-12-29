@@ -15,7 +15,7 @@ The kinds of reference, and what each accepts:
 - **name**: a backticked `SCREAMING_CASE` or `_private` name occurs outside backticks in some file other than Markdown, unless `EXTERNAL_NAMES` lists it.
 - **make**: a backticked `make <target>` names a Makefile target.
 
-`HELD_REFERENCES` lists the few backticked references and paths a file keeps although they name nothing, by file and reference, each with the reason the file is not edited to drop it; this module's own entries, which spell them, are left alone too.
+`HELD_REFERENCES` lists the few references and paths a file keeps although they name nothing, by file and reference, each with the reason the file is not edited to drop it; this module's own entries, which spell them, are left alone too.
 """
 
 from __future__ import annotations
@@ -78,7 +78,7 @@ EXTERNAL_NAMES: dict[str, str] = {
     "XPC_SERVICE_NAME": "launchd's environment variable",
 }
 
-# Backticked references that stay in a file although they name nothing, by the file and the reference as written, each with the reason the file is not edited to drop it.
+# References, backticked or quoted, that stay in a file although they name nothing, by the file and the reference as written, each with the reason the file is not edited to drop it.
 HELD_REFERENCES: dict[tuple[str, str], str] = {}
 
 KINDS = ("path", "section", "symbol", "name", "make")

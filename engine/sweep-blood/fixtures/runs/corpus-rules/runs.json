@@ -1,0 +1,1068 @@
+[
+ {
+  "name": "the same build on both sides",
+  "made": {
+   "snapshot/": "sweep-corpora:same/snapshot/",
+   "new/": "sweep-corpora:same/new/",
+   "spec.json": "sweep-corpora:same/spec.json"
+  },
+  "arguments": [
+   "review-corpus",
+   "@AT@/r.json"
+  ],
+  "masks": [
+   "scan_ms"
+  ],
+  "expect": {
+   "status": 0,
+   "answer": {
+    "format": "ams-review-corpus-answer/1",
+    "state": "built",
+    "units": 0,
+    "batches": 0,
+    "snapshot": "@DIGEST:sweep-corpora:same/snapshot/snapshot.json@",
+    "pruned": [],
+    "unshown": [],
+    "threads": 1,
+    "sweep_texts": 0,
+    "rows": 0,
+    "texts": 0
+   },
+   "wrote": [
+    "out/manifest.json",
+    "out/index.html",
+    "out/app.js",
+    "out/sub/style.css",
+    "out/fonts/after.otf",
+    "out/fonts/before.otf"
+   ],
+   "same": {
+    "out/fonts/after.otf": "new/Senior-Regular.otf",
+    "out/fonts/before.otf": "snapshot/Senior-Regular.otf",
+    "out/app.js": "static/app.js",
+    "out/sub/style.css": "static/sub/style.css"
+   },
+   "units": {},
+   "files": {
+    "out/manifest.json": {
+     "totals/units": 0,
+     "table_rows": {},
+     "font_changes/unshown": []
+    }
+   }
+  }
+ },
+ {
+  "name": "names that are no stamp, the selection flags, their table's version and the underline's place and thickness differ, and the version string, a stamp, gets no line",
+  "made": {
+   "snapshot/": "sweep-corpora:same/snapshot/",
+   "new/": "sweep-corpora:same/new/",
+   "spec.json": "sweep-corpora:same/spec.json",
+   "new/Senior-Regular.otf": "edit:corpora-names:sweep-corpora:same/new/Senior-Regular.otf"
+  },
+  "arguments": [
+   "review-corpus",
+   "@AT@/r.json"
+  ],
+  "masks": [
+   "scan_ms"
+  ],
+  "expect": {
+   "status": 0,
+   "answer": {
+    "format": "ams-review-corpus-answer/1",
+    "state": "built",
+    "units": 0,
+    "batches": 0,
+    "snapshot": "@DIGEST:sweep-corpora:same/snapshot/snapshot.json@",
+    "pruned": [],
+    "unshown": [
+     "OS/2 version: 4 -> 3",
+     "OS/2 fsSelection: 448 -> 64",
+     "name 9, the designer: none -> “A Designer”",
+     "post underlinePosition: -100 -> 0",
+     "post underlineThickness: 50 -> 0"
+    ],
+    "threads": 1,
+    "sweep_texts": 0,
+    "rows": 0,
+    "texts": 0
+   },
+   "wrote": [
+    "out/manifest.json",
+    "out/index.html",
+    "out/app.js",
+    "out/sub/style.css",
+    "out/fonts/after.otf",
+    "out/fonts/before.otf"
+   ],
+   "same": {
+    "out/fonts/after.otf": "new/Senior-Regular.otf",
+    "out/fonts/before.otf": "snapshot/Senior-Regular.otf",
+    "out/app.js": "static/app.js",
+    "out/sub/style.css": "static/sub/style.css"
+   },
+   "units": {},
+   "files": {
+    "out/manifest.json": {
+     "totals/units": 0,
+     "table_rows": {},
+     "font_changes/unshown": [
+      "OS/2 version: 4 -> 3",
+      "OS/2 fsSelection: 448 -> 64",
+      "name 9, the designer: none -> “A Designer”",
+      "post underlinePosition: -100 -> 0",
+      "post underlineThickness: 50 -> 0"
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "the CFF's names differ",
+  "made": {
+   "snapshot/": "sweep-corpora:same/snapshot/",
+   "new/": "sweep-corpora:same/new/",
+   "spec.json": "sweep-corpora:same/spec.json",
+   "new/Senior-Regular.otf": "edit:corpora-cff-names:sweep-corpora:same/new/Senior-Regular.otf"
+  },
+  "arguments": [
+   "review-corpus",
+   "@AT@/r.json"
+  ],
+  "masks": [
+   "scan_ms"
+  ],
+  "expect": {
+   "status": 0,
+   "answer": {
+    "format": "ams-review-corpus-answer/1",
+    "state": "built",
+    "units": 0,
+    "batches": 0,
+    "snapshot": "@DIGEST:sweep-corpora:same/snapshot/snapshot.json@",
+    "pruned": [],
+    "unshown": [
+     "the CFF's font name: AbbotsMortonSpaceportSeniorSansSenior-Regular -> Renamed-Regular",
+     "the CFF's top dictionary operator 2: “AbbotsMortonSpaceportSenior Sans Senior Regular” -> “Renamed Regular”"
+    ],
+    "threads": 1,
+    "sweep_texts": 0,
+    "rows": 0,
+    "texts": 0
+   },
+   "wrote": [
+    "out/manifest.json",
+    "out/index.html",
+    "out/app.js",
+    "out/sub/style.css",
+    "out/fonts/after.otf",
+    "out/fonts/before.otf"
+   ],
+   "same": {
+    "out/fonts/after.otf": "new/Senior-Regular.otf",
+    "out/fonts/before.otf": "snapshot/Senior-Regular.otf",
+    "out/app.js": "static/app.js",
+    "out/sub/style.css": "static/sub/style.css"
+   },
+   "units": {},
+   "files": {
+    "out/manifest.json": {
+     "totals/units": 0,
+     "table_rows": {},
+     "font_changes/unshown": [
+      "the CFF's font name: AbbotsMortonSpaceportSeniorSansSenior-Regular -> Renamed-Regular",
+      "the CFF's top dictionary operator 2: “AbbotsMortonSpaceportSenior Sans Senior Regular” -> “Renamed Regular”"
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "ss10 leaves ·It as it is",
+  "made": {
+   "snapshot/": "sweep-corpora:same/snapshot/",
+   "new/": "sweep-corpora:same/new/",
+   "spec.json": "sweep-corpora:same/spec.json",
+   "new/Senior-Regular.otf": "edit:corpora-set-rule:sweep-corpora:same/new/Senior-Regular.otf"
+  },
+  "arguments": [
+   "review-corpus",
+   "@AT@/r.json"
+  ],
+  "masks": [
+   "scan_ms"
+  ],
+  "expect": {
+   "status": 0,
+   "answer": {
+    "format": "ams-review-corpus-answer/1",
+    "state": "built",
+    "units": 0,
+    "batches": 0,
+    "snapshot": "@DIGEST:sweep-corpora:same/snapshot/snapshot.json@",
+    "pruned": [],
+    "unshown": [
+     "GSUB ss10: 1 changed rule no unit shows: without “qsIt becomes qsIt.ss10”",
+     "written differently, with nothing the review reads in them different: CFF"
+    ],
+    "threads": 1,
+    "sweep_texts": 0,
+    "rows": 0,
+    "texts": 0
+   },
+   "wrote": [
+    "out/manifest.json",
+    "out/index.html",
+    "out/app.js",
+    "out/sub/style.css",
+    "out/fonts/after.otf",
+    "out/fonts/before.otf"
+   ],
+   "same": {
+    "out/fonts/after.otf": "new/Senior-Regular.otf",
+    "out/fonts/before.otf": "snapshot/Senior-Regular.otf",
+    "out/app.js": "static/app.js",
+    "out/sub/style.css": "static/sub/style.css"
+   },
+   "units": {},
+   "files": {
+    "out/manifest.json": {
+     "totals/units": 0,
+     "table_rows": {},
+     "font_changes/unshown": [
+      "GSUB ss10: 1 changed rule no unit shows: without “qsIt becomes qsIt.ss10”",
+      "written differently, with nothing the review reads in them different: CFF"
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "a GDEF table is new",
+  "made": {
+   "snapshot/": "sweep-corpora:same/snapshot/",
+   "new/": "sweep-corpora:same/new/",
+   "spec.json": "sweep-corpora:same/spec.json",
+   "new/Senior-Regular.otf": "edit:corpora-classed:sweep-corpora:same/new/Senior-Regular.otf"
+  },
+  "arguments": [
+   "review-corpus",
+   "@AT@/r.json"
+  ],
+  "masks": [
+   "scan_ms"
+  ],
+  "expect": {
+   "status": 0,
+   "answer": {
+    "format": "ams-review-corpus-answer/1",
+    "state": "built",
+    "units": 0,
+    "batches": 0,
+    "snapshot": "@DIGEST:sweep-corpora:same/snapshot/snapshot.json@",
+    "pruned": [],
+    "unshown": [
+     "the GDEF table is new",
+     "written differently, with nothing the review reads in them different: CFF"
+    ],
+    "threads": 1,
+    "sweep_texts": 0,
+    "rows": 0,
+    "texts": 0
+   },
+   "wrote": [
+    "out/manifest.json",
+    "out/index.html",
+    "out/app.js",
+    "out/sub/style.css",
+    "out/fonts/after.otf",
+    "out/fonts/before.otf"
+   ],
+   "same": {
+    "out/fonts/after.otf": "new/Senior-Regular.otf",
+    "out/fonts/before.otf": "snapshot/Senior-Regular.otf",
+    "out/app.js": "static/app.js",
+    "out/sub/style.css": "static/sub/style.css"
+   },
+   "units": {},
+   "files": {
+    "out/manifest.json": {
+     "totals/units": 0,
+     "table_rows": {},
+     "font_changes/unshown": [
+      "the GDEF table is new",
+      "written differently, with nothing the review reads in them different: CFF"
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "the GDEF class of the middle dot differs",
+  "made": {
+   "snapshot/": "sweep-corpora:marked/snapshot/",
+   "new/": "sweep-corpora:marked/new/",
+   "spec.json": "sweep-corpora:marked/spec.json",
+   "new/Senior-Regular.otf": "edit:corpora-mark:sweep-corpora:marked/new/Senior-Regular.otf"
+  },
+  "arguments": [
+   "review-corpus",
+   "@AT@/r.json"
+  ],
+  "masks": [
+   "scan_ms"
+  ],
+  "expect": {
+   "status": 0,
+   "answer": {
+    "format": "ams-review-corpus-answer/1",
+    "state": "built",
+    "units": 0,
+    "batches": 0,
+    "snapshot": "@DIGEST:sweep-corpora:marked/snapshot/snapshot.json@",
+    "pruned": [],
+    "unshown": [
+     "the GDEF class of 1 glyph: periodcentered base -> mark"
+    ],
+    "threads": 1,
+    "sweep_texts": 0,
+    "rows": 0,
+    "texts": 0
+   },
+   "wrote": [
+    "out/manifest.json",
+    "out/index.html",
+    "out/app.js",
+    "out/sub/style.css",
+    "out/fonts/after.otf",
+    "out/fonts/before.otf"
+   ],
+   "same": {
+    "out/fonts/after.otf": "new/Senior-Regular.otf",
+    "out/fonts/before.otf": "snapshot/Senior-Regular.otf",
+    "out/app.js": "static/app.js",
+    "out/sub/style.css": "static/sub/style.css"
+   },
+   "units": {},
+   "files": {
+    "out/manifest.json": {
+     "totals/units": 0,
+     "table_rows": {},
+     "font_changes/unshown": [
+      "the GDEF class of 1 glyph: periodcentered base -> mark"
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "a kern pair that no kern table holds is new",
+  "made": {
+   "snapshot/": "sweep-corpora:same/snapshot/",
+   "new/": "sweep-corpora:same/new/",
+   "spec.json": "sweep-corpora:same/spec.json",
+   "new/Senior-Regular.otf": "edit:corpora-kerned:sweep-corpora:same/new/Senior-Regular.otf"
+  },
+  "arguments": [
+   "review-corpus",
+   "@AT@/r.json"
+  ],
+  "masks": [
+   "scan_ms"
+  ],
+  "expect": {
+   "status": 0,
+   "answer": {
+    "format": "ams-review-corpus-answer/1",
+    "state": "built",
+    "units": 0,
+    "batches": 0,
+    "snapshot": "@DIGEST:sweep-corpora:same/snapshot/snapshot.json@",
+    "pruned": [],
+    "unshown": [
+     "GPOS kern: 1 pair of glyphs no unit shows: qsIt.sole before qsTea.full, no kerning -> nothing and the second advance -1 by lookups that skip marks (flag 8)",
+     "written differently, with nothing the review reads in them different: CFF"
+    ],
+    "threads": 1,
+    "sweep_texts": 0,
+    "rows": 0,
+    "texts": 0
+   },
+   "wrote": [
+    "out/manifest.json",
+    "out/index.html",
+    "out/app.js",
+    "out/sub/style.css",
+    "out/fonts/after.otf",
+    "out/fonts/before.otf"
+   ],
+   "same": {
+    "out/fonts/after.otf": "new/Senior-Regular.otf",
+    "out/fonts/before.otf": "snapshot/Senior-Regular.otf",
+    "out/app.js": "static/app.js",
+    "out/sub/style.css": "static/sub/style.css"
+   },
+   "units": {},
+   "files": {
+    "out/manifest.json": {
+     "totals/units": 0,
+     "table_rows": {},
+     "font_changes/unshown": [
+      "GPOS kern: 1 pair of glyphs no unit shows: qsIt.sole before qsTea.full, no kerning -> nothing and the second advance -1 by lookups that skip marks (flag 8)",
+      "written differently, with nothing the review reads in them different: CFF"
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "a variation sequence is new",
+  "made": {
+   "snapshot/": "sweep-corpora:same/snapshot/",
+   "new/": "sweep-corpora:same/new/",
+   "spec.json": "sweep-corpora:same/spec.json",
+   "new/Senior-Regular.otf": "edit:corpora-sequence:sweep-corpora:same/new/Senior-Regular.otf"
+  },
+  "arguments": [
+   "review-corpus",
+   "@AT@/r.json"
+  ],
+  "masks": [
+   "scan_ms"
+  ],
+  "expect": {
+   "status": 0,
+   "answer": {
+    "format": "ams-review-corpus-answer/1",
+    "state": "built",
+    "units": 1,
+    "batches": 1,
+    "snapshot": "@DIGEST:sweep-corpora:same/snapshot/snapshot.json@",
+    "pruned": [],
+    "unshown": [],
+    "threads": 1,
+    "sweep_texts": 0,
+    "rows": 1,
+    "texts": 0
+   },
+   "wrote": [
+    "out/manifest.json",
+    "out/index.html",
+    "out/app.js",
+    "out/sub/style.css",
+    "out/fonts/after.otf",
+    "out/fonts/before.otf",
+    "out/units/glyphs.json"
+   ],
+   "same": {
+    "out/fonts/after.otf": "new/Senior-Regular.otf",
+    "out/fonts/before.otf": "snapshot/Senior-Regular.otf",
+    "out/app.js": "static/app.js",
+    "out/sub/style.css": "static/sub/style.css"
+   },
+   "units": {
+    "out/units/glyphs.json": {
+     "glyph at U+E652 U+FE00: none -> qsTea.full": {
+      "kinds": [
+       "added"
+      ],
+      "configs": [
+       "default",
+       "ss03",
+       "ss04",
+       "ss05",
+       "ss03+ss05",
+       "ss07"
+      ],
+      "notation": "·Tea U+FE00",
+      "codepoints": "E652:FE00",
+      "class": "glyphs"
+     }
+    }
+   },
+   "files": {
+    "out/manifest.json": {
+     "totals/units": 1,
+     "table_rows": {},
+     "font_changes/unshown": [],
+     "font_changes/glyphs": {}
+    }
+   }
+  }
+ },
+ {
+  "name": "the selection flags and the underline differ while a glyph is gone, and both are told",
+  "made": {
+   "snapshot/": "sweep-corpora:same/snapshot/",
+   "new/": "sweep-corpora:same/new/",
+   "spec.json": "sweep-corpora:same/spec.json",
+   "new/Senior-Regular.otf": "edit:corpora-names:edit:corpora-gone:sweep-corpora:same/new/Senior-Regular.otf"
+  },
+  "arguments": [
+   "review-corpus",
+   "@AT@/r.json"
+  ],
+  "masks": [
+   "scan_ms"
+  ],
+  "expect": {
+   "status": 0,
+   "answer": {
+    "format": "ams-review-corpus-answer/1",
+    "state": "built",
+    "units": 1,
+    "batches": 1,
+    "snapshot": "@DIGEST:sweep-corpora:same/snapshot/snapshot.json@",
+    "pruned": [],
+    "unshown": [
+     "GSUB calt: its contextual rules differ, with no changed row in the settlement or join tables",
+     "OS/2 version: 4 -> 3",
+     "OS/2 fsSelection: 448 -> 64",
+     "OS/2 ulCodePageRange: 0x0000000000000000 -> 0x0000000100000000",
+     "name 9, the designer: none -> “A Designer”",
+     "post underlinePosition: -100 -> 0",
+     "post underlineThickness: 50 -> 0"
+    ],
+    "threads": 1,
+    "sweep_texts": 0,
+    "rows": 1,
+    "texts": 0
+   },
+   "wrote": [
+    "out/manifest.json",
+    "out/index.html",
+    "out/app.js",
+    "out/sub/style.css",
+    "out/fonts/after.otf",
+    "out/fonts/before.otf",
+    "out/units/glyphs.json"
+   ],
+   "same": {
+    "out/fonts/after.otf": "new/Senior-Regular.otf",
+    "out/fonts/before.otf": "snapshot/Senior-Regular.otf",
+    "out/app.js": "static/app.js",
+    "out/sub/style.css": "static/sub/style.css"
+   },
+   "units": {
+    "out/units/glyphs.json": {
+     "glyph qsIt.ss04.noentry: removed": {
+      "kinds": [
+       "removed"
+      ]
+     }
+    }
+   },
+   "files": {
+    "out/manifest.json": {
+     "totals/units": 1,
+     "table_rows": {},
+     "font_changes/glyphs": {
+      "removed": 1
+     }
+    }
+   }
+  }
+ },
+ {
+  "name": "a copy of ·It that no table row names is gone",
+  "made": {
+   "snapshot/": "sweep-corpora:same/snapshot/",
+   "new/": "sweep-corpora:same/new/",
+   "spec.json": "sweep-corpora:same/spec.json",
+   "new/Senior-Regular.otf": "edit:corpora-gone:sweep-corpora:same/new/Senior-Regular.otf"
+  },
+  "arguments": [
+   "review-corpus",
+   "@AT@/r.json"
+  ],
+  "masks": [
+   "scan_ms"
+  ],
+  "expect": {
+   "status": 0,
+   "answer": {
+    "format": "ams-review-corpus-answer/1",
+    "state": "built",
+    "units": 1,
+    "batches": 1,
+    "snapshot": "@DIGEST:sweep-corpora:same/snapshot/snapshot.json@",
+    "pruned": [],
+    "unshown": [
+     "GSUB calt: its contextual rules differ, with no changed row in the settlement or join tables",
+     "OS/2 ulCodePageRange: 0x0000000000000000 -> 0x0000000100000000"
+    ],
+    "threads": 1,
+    "sweep_texts": 0,
+    "rows": 1,
+    "texts": 0
+   },
+   "wrote": [
+    "out/manifest.json",
+    "out/index.html",
+    "out/app.js",
+    "out/sub/style.css",
+    "out/fonts/after.otf",
+    "out/fonts/before.otf",
+    "out/units/glyphs.json"
+   ],
+   "same": {
+    "out/fonts/after.otf": "new/Senior-Regular.otf",
+    "out/fonts/before.otf": "snapshot/Senior-Regular.otf",
+    "out/app.js": "static/app.js",
+    "out/sub/style.css": "static/sub/style.css"
+   },
+   "units": {
+    "out/units/glyphs.json": {
+     "glyph qsIt.ss04.noentry: removed": {
+      "kinds": [
+       "removed"
+      ],
+      "configs": [
+       "default",
+       "ss03",
+       "ss04",
+       "ss05",
+       "ss03+ss05",
+       "ss07"
+      ],
+      "notation": "glyph qsIt.ss04.noentry: removed",
+      "codepoints": null
+     }
+    }
+   },
+   "files": {
+    "out/manifest.json": {
+     "totals/units": 1,
+     "table_rows": {},
+     "font_changes/unshown": [
+      "GSUB calt: its contextual rules differ, with no changed row in the settlement or join tables",
+      "OS/2 ulCodePageRange: 0x0000000000000000 -> 0x0000000100000000"
+     ],
+     "font_changes/glyphs": {
+      "removed": 1
+     }
+    }
+   }
+  }
+ },
+ {
+  "name": "ss10 turns five glyphs that it alone never meets into copies, and the line names four of the rules",
+  "made": {
+   "snapshot/": "sweep-corpora:same/snapshot/",
+   "new/": "sweep-corpora:same/new/",
+   "spec.json": "sweep-corpora:same/spec.json",
+   "new/Senior-Regular.otf": "edit:corpora-set-rules:sweep-corpora:same/new/Senior-Regular.otf"
+  },
+  "arguments": [
+   "review-corpus",
+   "@AT@/r.json"
+  ],
+  "masks": [
+   "scan_ms"
+  ],
+  "expect": {
+   "status": 0,
+   "answer": {
+    "format": "ams-review-corpus-answer/1",
+    "state": "built",
+    "units": 0,
+    "batches": 0,
+    "snapshot": "@DIGEST:sweep-corpora:same/snapshot/snapshot.json@",
+    "pruned": [],
+    "unshown": [
+     "GSUB ss10: 5 changed rules no unit shows: with “qsIt.noentry becomes qsIt.ss10”; with “qsMay.noentry becomes qsMay.ss10”; with “qsTea.noentry becomes qsTea.ss10”; with “qsTea.ss02 becomes qsTea.ss10”; and 1 more",
+     "written differently, with nothing the review reads in them different: CFF"
+    ],
+    "threads": 1,
+    "sweep_texts": 0,
+    "rows": 0,
+    "texts": 0
+   },
+   "wrote": [
+    "out/manifest.json",
+    "out/index.html",
+    "out/app.js",
+    "out/sub/style.css",
+    "out/fonts/after.otf",
+    "out/fonts/before.otf"
+   ],
+   "same": {
+    "out/fonts/after.otf": "new/Senior-Regular.otf",
+    "out/fonts/before.otf": "snapshot/Senior-Regular.otf",
+    "out/app.js": "static/app.js",
+    "out/sub/style.css": "static/sub/style.css"
+   },
+   "units": {},
+   "files": {
+    "out/manifest.json": {
+     "totals/units": 0,
+     "table_rows": {},
+     "font_changes/unshown": [
+      "GSUB ss10: 5 changed rules no unit shows: with “qsIt.noentry becomes qsIt.ss10”; with “qsMay.noentry becomes qsMay.ss10”; with “qsTea.noentry becomes qsTea.ss10”; with “qsTea.ss02 becomes qsTea.ss10”; and 1 more",
+      "written differently, with nothing the review reads in them different: CFF"
+     ],
+     "font_changes/glyphs": {}
+    }
+   }
+  }
+ },
+ {
+  "name": "the middle dot keeps its glyph before a ZWNJ by no rule, and is lowered before a copy of ·Tea that no text puts after it",
+  "made": {
+   "snapshot/": "sweep-corpora:same/snapshot/",
+   "new/": "sweep-corpora:same/new/",
+   "spec.json": "sweep-corpora:same/spec.json",
+   "new/Senior-Regular.otf": "edit:corpora-calt-rules:sweep-corpora:same/new/Senior-Regular.otf"
+  },
+  "arguments": [
+   "review-corpus",
+   "@AT@/r.json"
+  ],
+  "masks": [
+   "scan_ms"
+  ],
+  "expect": {
+   "status": 0,
+   "answer": {
+    "format": "ams-review-corpus-answer/1",
+    "state": "built",
+    "units": 0,
+    "batches": 0,
+    "snapshot": "@DIGEST:sweep-corpora:same/snapshot/snapshot.json@",
+    "pruned": [],
+    "unshown": [
+     "GSUB calt: 2 changed rules no unit shows: without “periodcentered is kept as it is before uni200C”; “periodcentered becomes periodcentered.lowered before qsIt, qsIt.sole, qsIt.sole.en-y0, qsIt.sole.en-y5 and 8 more” with qsTea.noentry",
+     "written differently, with nothing the review reads in them different: CFF"
+    ],
+    "threads": 1,
+    "sweep_texts": 0,
+    "rows": 0,
+    "texts": 0
+   },
+   "wrote": [
+    "out/manifest.json",
+    "out/index.html",
+    "out/app.js",
+    "out/sub/style.css",
+    "out/fonts/after.otf",
+    "out/fonts/before.otf"
+   ],
+   "same": {
+    "out/fonts/after.otf": "new/Senior-Regular.otf",
+    "out/fonts/before.otf": "snapshot/Senior-Regular.otf",
+    "out/app.js": "static/app.js",
+    "out/sub/style.css": "static/sub/style.css"
+   },
+   "units": {},
+   "files": {
+    "out/manifest.json": {
+     "totals/units": 0,
+     "table_rows": {},
+     "font_changes/unshown": [
+      "GSUB calt: 2 changed rules no unit shows: without “periodcentered is kept as it is before uni200C”; “periodcentered becomes periodcentered.lowered before qsIt, qsIt.sole, qsIt.sole.en-y0, qsIt.sole.en-y5 and 8 more” with qsTea.noentry",
+      "written differently, with nothing the review reads in them different: CFF"
+     ],
+     "font_changes/glyphs": {}
+    }
+   }
+  }
+ },
+ {
+  "name": "the middle dot is not lowered before ·It, after any character",
+  "made": {
+   "snapshot/": "sweep-corpora:same/snapshot/",
+   "new/": "sweep-corpora:same/new/",
+   "spec.json": "sweep-corpora:same/spec.json",
+   "new/Senior-Regular.otf": "edit:corpora-unlowered:sweep-corpora:same/new/Senior-Regular.otf"
+  },
+  "arguments": [
+   "review-corpus",
+   "@AT@/r.json"
+  ],
+  "masks": [
+   "scan_ms"
+  ],
+  "expect": {
+   "status": 0,
+   "answer": {
+    "format": "ams-review-corpus-answer/1",
+    "state": "built",
+    "units": 6,
+    "batches": 1,
+    "snapshot": "@DIGEST:sweep-corpora:same/snapshot/snapshot.json@",
+    "pruned": [],
+    "unshown": [
+     "written differently, with nothing the review reads in them different: CFF"
+    ],
+    "threads": 1,
+    "sweep_texts": 0,
+    "rows": 6,
+    "texts": 0
+   },
+   "wrote": [
+    "out/manifest.json",
+    "out/index.html",
+    "out/app.js",
+    "out/sub/style.css",
+    "out/fonts/after.otf",
+    "out/fonts/before.otf",
+    "out/units/glyphs.json"
+   ],
+   "same": {
+    "out/fonts/after.otf": "new/Senior-Regular.otf",
+    "out/fonts/before.otf": "snapshot/Senior-Regular.otf",
+    "out/app.js": "static/app.js",
+    "out/sub/style.css": "static/sub/style.css"
+   },
+   "units": {
+    "out/units/glyphs.json": {
+     "glyph contexts U+*+00B7+E670: periodcentered.lowered -> periodcentered": {
+      "@count": 6,
+      "kinds": [
+       "changed"
+      ],
+      "configs": [
+       "default",
+       "ss03",
+       "ss04",
+       "ss05",
+       "ss03+ss05",
+       "ss07"
+      ],
+      "kerning": false,
+      "@phrases": {
+       "explain": [
+        "\n  before: periodcentered.lowered\n  after:  periodcentered\n  every text: U+0020+00B7+E670 U+00B7+00B7+E670 U+200C+00B7+E670 U+E652+00B7+E670 U+E665+00B7+E670 U+E670+00B7+E670"
+       ]
+      }
+     },
+     "glyph contexts U+0020+00B7+E670: periodcentered.lowered -> periodcentered": {
+      "group": "non-quikscript",
+      "codepoints": "0020:00B7:E670",
+      "summary": "6 texts of three characters are drawn differently in the middle: periodcentered, where the accepted build has periodcentered.lowered. This is unit 1 of the 6 that show them, and its verdict is for this one"
+     },
+     "glyph contexts U+00B7+00B7+E670: periodcentered.lowered -> periodcentered": {
+      "group": "non-quikscript",
+      "codepoints": "00B7:00B7:E670",
+      "summary": "6 texts of three characters are drawn differently in the middle: periodcentered, where the accepted build has periodcentered.lowered. This is unit 2 of the 6 that show them, and its verdict is for this one"
+     },
+     "glyph contexts U+200C+00B7+E670: periodcentered.lowered -> periodcentered": {
+      "group": "non-quikscript",
+      "codepoints": "200C:00B7:E670",
+      "summary": "6 texts of three characters are drawn differently in the middle: periodcentered, where the accepted build has periodcentered.lowered. This is unit 3 of the 6 that show them, and its verdict is for this one"
+     },
+     "glyph contexts U+E652+00B7+E670: periodcentered.lowered -> periodcentered": {
+      "group": "qsTea",
+      "codepoints": "E652:00B7:E670",
+      "summary": "6 texts of three characters are drawn differently in the middle: periodcentered, where the accepted build has periodcentered.lowered. This is unit 4 of the 6 that show them, and its verdict is for this one"
+     },
+     "glyph contexts U+E665+00B7+E670: periodcentered.lowered -> periodcentered": {
+      "group": "qsMay",
+      "codepoints": "E665:00B7:E670",
+      "summary": "6 texts of three characters are drawn differently in the middle: periodcentered, where the accepted build has periodcentered.lowered. This is unit 5 of the 6 that show them, and its verdict is for this one"
+     },
+     "glyph contexts U+E670+00B7+E670: periodcentered.lowered -> periodcentered": {
+      "group": "qsIt",
+      "codepoints": "E670:00B7:E670",
+      "summary": "6 texts of three characters are drawn differently in the middle: periodcentered, where the accepted build has periodcentered.lowered. This is unit 6 of the 6 that show them, and its verdict is for this one"
+     }
+    }
+   },
+   "files": {
+    "out/manifest.json": {
+     "totals/units": 6,
+     "table_rows": {},
+     "font_changes/unshown": [
+      "written differently, with nothing the review reads in them different: CFF"
+     ],
+     "font_changes/glyphs": {}
+    }
+   }
+  }
+ },
+ {
+  "name": "the variation sequence of ·Tea is another glyph",
+  "made": {
+   "snapshot/": "sweep-corpora:placed/snapshot/",
+   "new/": "sweep-corpora:placed/new/",
+   "spec.json": "sweep-corpora:placed/spec.json",
+   "new/Senior-Regular.otf": "edit:corpora-resequenced:sweep-corpora:placed/new/Senior-Regular.otf"
+  },
+  "arguments": [
+   "review-corpus",
+   "@AT@/r.json"
+  ],
+  "masks": [
+   "scan_ms"
+  ],
+  "expect": {
+   "status": 0,
+   "answer": {
+    "format": "ams-review-corpus-answer/1",
+    "state": "built",
+    "units": 1,
+    "batches": 1,
+    "snapshot": "@DIGEST:sweep-corpora:placed/snapshot/snapshot.json@",
+    "pruned": [],
+    "unshown": [],
+    "threads": 1,
+    "sweep_texts": 0,
+    "rows": 1,
+    "texts": 0
+   },
+   "wrote": [
+    "out/manifest.json",
+    "out/index.html",
+    "out/app.js",
+    "out/sub/style.css",
+    "out/fonts/after.otf",
+    "out/fonts/before.otf",
+    "out/units/glyphs.json"
+   ],
+   "same": {
+    "out/fonts/after.otf": "new/Senior-Regular.otf",
+    "out/fonts/before.otf": "snapshot/Senior-Regular.otf",
+    "out/app.js": "static/app.js",
+    "out/sub/style.css": "static/sub/style.css"
+   },
+   "units": {
+    "out/units/glyphs.json": {
+     "glyph at U+E652 U+FE00: qsTea.full -> qsIt.sole": {
+      "kinds": [
+       "changed"
+      ],
+      "configs": [
+       "default",
+       "ss03",
+       "ss04",
+       "ss05",
+       "ss03+ss05",
+       "ss07"
+      ],
+      "notation": "·Tea U+FE00",
+      "codepoints": "E652:FE00",
+      "summary": "U+E652 U+FE00 is qsIt.sole, where the accepted build has qsTea.full"
+     }
+    }
+   },
+   "files": {
+    "out/manifest.json": {
+     "totals/units": 1,
+     "table_rows": {},
+     "font_changes/unshown": [],
+     "font_changes/glyphs": {}
+    }
+   }
+  }
+ },
+ {
+  "name": "the middle dot before a space is unadjusted, and after one it is a pixel lower as well as half a pixel left",
+  "made": {
+   "snapshot/": "sweep-corpora:placed/snapshot/",
+   "new/": "sweep-corpora:placed/new/",
+   "spec.json": "sweep-corpora:placed/spec.json",
+   "new/Senior-Regular.otf": "edit:corpora-replaced:sweep-corpora:placed/new/Senior-Regular.otf"
+  },
+  "arguments": [
+   "review-corpus",
+   "@AT@/r.json"
+  ],
+  "masks": [
+   "scan_ms"
+  ],
+  "expect": {
+   "status": 0,
+   "answer": {
+    "format": "ams-review-corpus-answer/1",
+    "state": "built",
+    "units": 2,
+    "batches": 1,
+    "snapshot": "@DIGEST:sweep-corpora:placed/snapshot/snapshot.json@",
+    "pruned": [],
+    "unshown": [],
+    "threads": 1,
+    "sweep_texts": 0,
+    "rows": 2,
+    "texts": 0
+   },
+   "wrote": [
+    "out/manifest.json",
+    "out/index.html",
+    "out/app.js",
+    "out/sub/style.css",
+    "out/fonts/after.otf",
+    "out/fonts/before.otf",
+    "out/units/glyphs.json"
+   ],
+   "same": {
+    "out/fonts/after.otf": "new/Senior-Regular.otf",
+    "out/fonts/before.otf": "snapshot/Senior-Regular.otf",
+    "out/app.js": "static/app.js",
+    "out/sub/style.css": "static/sub/style.css"
+   },
+   "units": {
+    "out/units/glyphs.json": {
+     "glyph pairs U+00B7+0020: the first's advance -1 -> unadjusted": {
+      "kinds": [
+       "changed"
+      ],
+      "configs": [
+       "default",
+       "ss03",
+       "ss04",
+       "ss05",
+       "ss03+ss05",
+       "ss07"
+      ],
+      "group": "non-quikscript",
+      "kerning": true,
+      "notation": "· ␣",
+      "codepoints": "00B7:0020",
+      "summary": "1 pair outside Quikscript is placed differently: unadjusted, where the accepted build has the first's advance -1. This is unit 1 of the 1 that show them, and its verdict is for this one",
+      "@phrases": {
+       "explain": [
+        "\n  before: the first's advance -1\n  after:  unadjusted\n  every pair: U+00B7+0020"
+       ]
+      }
+     },
+     "glyph pairs U+0020+00B7: the second's x offset -0.50 -> the second's x offset -0.50, the second's y offset -1": {
+      "kinds": [
+       "changed"
+      ],
+      "configs": [
+       "default",
+       "ss03",
+       "ss04",
+       "ss05",
+       "ss03+ss05",
+       "ss07"
+      ],
+      "group": "non-quikscript",
+      "kerning": true,
+      "notation": "␣ ·",
+      "codepoints": "0020:00B7",
+      "ink_identical": false,
+      "picture_identical": false,
+      "summary": "1 pair outside Quikscript is placed differently: the second's x offset -0.50, the second's y offset -1, where the accepted build has the second's x offset -0.50. This is unit 1 of the 1 that show them, and its verdict is for this one",
+      "@phrases": {
+       "explain": [
+        "\n  every pair: U+0020+00B7"
+       ]
+      }
+     }
+    }
+   },
+   "files": {
+    "out/manifest.json": {
+     "totals/units": 2,
+     "table_rows": {},
+     "font_changes/unshown": [],
+     "font_changes/glyphs": {},
+     "machine_approved/units": 0,
+     "machine_approved/by_class": {}
+    }
+   }
+  }
+ }
+]

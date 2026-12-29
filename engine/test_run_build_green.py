@@ -1390,7 +1390,7 @@ def test_a_hand_conform_only_run_defaults_to_the_conform_sweeps_budget(monkeypat
 
 
 class TestTheConformanceSweep:
-    """The per-edit conformance sweep runs in the binaries (`sweep_run_exec.conform_sweep`: the facts in `ams-build sweep-facts`, the units, the merges and the summary in `ams-sweep sweep-run`), which the packages' tests hold to what they find (engine/sweep-blood/sweep_unit_tests.blood and sweep_run_tests.blood). Here the driver is stubbed, so what is held is what crosses the boundary: what the gate hands the driver, the summary it returns, its refusals before the driver runs, and how `main` records each way the run can end as a check line."""
+    """The per-edit conformance sweep runs in the binaries (`sweep_run_exec.conform_sweep`: the facts in `ams-build sweep-facts`, the units, the merges and the summary in `ams-sweep sweep-run`), which the packages' tests and engine/test_program_runs_units.py hold to what they find (engine/sweep-blood/sweep_run_tests.blood). Here the driver is stubbed, so what is held is what crosses the boundary: what the gate hands the driver, the summary it returns, its refusals before the driver runs, and how `main` records each way the run can end as a check line."""
 
     def _answer(self, summary: dict, width: int = 3) -> sweep_run_exec.Answer:
         return sweep_run_exec.Answer(

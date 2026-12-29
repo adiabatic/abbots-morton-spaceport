@@ -1,4 +1,4 @@
-"""Cosmetic stylistic sets: a rune's `cosmetic:` block, which redraws a stance's unjoined cells under a set the registry marks `overlay: cosmetic` after settlement and never steers a join. The loader's rules, the emitted lookup and read-back's checks of it, and the kern sides a copy takes. The conformance sweep's cosmetic cases, a cosmetic configuration swept whole and a font without its cosmetic lookup among them, are the sweep package's tests (engine/sweep-blood/sweep_unit_tests.blood)."""
+"""Cosmetic stylistic sets: a rune's `cosmetic:` block, which redraws a stance's unjoined cells under a set the registry marks `overlay: cosmetic` after settlement and never steers a join. The loader's rules, the emitted lookup and read-back's checks of it, and the kern sides a copy takes. The conformance sweep's cosmetic cases, a cosmetic configuration swept whole and a font without its cosmetic lookup among them, are engine/test_program_runs_units.py's."""
 
 import dataclasses
 import textwrap
@@ -191,7 +191,7 @@ class TestTheEmittedFont:
         assert all(record.entry is None and record.exit is None for record in glyphs["cosmetic"].values())
 
     def test_read_back_passes_and_checks_the_lookup(self, built):
-        """The compiled font reads back clean through the build binary against the plan it emitted, which counts the cosmetic lookup's substitutions and registrations. The read-back cases hold its refusals of a copy that moves the letters after it and of a plan whose lookup the font does not hold (`captured-read_back_refuses_*` in engine/build-blood/fixtures/whole-read-backs/cases.json)."""
+        """The compiled font reads back clean through the build binary against the plan it emitted, which counts the cosmetic lookup's substitutions and registrations. The read-back cases build the same font and hold its refusals of a copy that moves the letters after it and of a plan whose lookup the font does not hold (`cosmetic-copy-widened` and `cosmetic-plan-widened` in engine/build-blood/fixtures/whole-read-backs/cases.json)."""
         report = readback_exec.verify(built.font_path, built.emission.texts["plan"].encode()).report
         assert report["pass"], report["divergences"]
         assert report["checked"]["cosmetic_substitutions"] == len(

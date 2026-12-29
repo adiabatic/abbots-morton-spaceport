@@ -1,0 +1,20 @@
+{
+  "format": "ams-compile-request/1",
+  "variant": "junior",
+  "glyphs": [],
+  "variation_sequences": [],
+  "glyph_files": [
+    "@AT@/latin.yaml",
+    "@AT@/metadata.yaml"
+  ],
+  "glyph_names": "@AT@/names.yaml",
+  "layout": {
+    "compile": {
+      "features": null
+    }
+  },
+  "outputs": {
+    "regular": "@AT@/R.otf",
+    "bold": "@AT@/B.otf"
+  }
+}

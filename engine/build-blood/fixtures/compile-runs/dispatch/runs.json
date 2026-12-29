@@ -1,0 +1,150 @@
+[
+ {
+  "name": "the settlement lookup of every kind of context",
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "reading": "dispatch",
+   "tables": {
+    "R.otf": {
+     "rules_apply": {
+      "code": "dispatch.json",
+      "lookup": "qs_settle",
+      "alphabet": [
+       "space",
+       "periodcentered",
+       "qsPea",
+       "qsTea",
+       "qsOy"
+      ],
+      "longest": 4
+     }
+    }
+   }
+  }
+ },
+ {
+  "name": "a lookup of 63 subtables is written as it is",
+  "arguments": [
+   "compile",
+   "@AT@/subtables-request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "contexts": {
+      "GSUB": [
+       "6x63 f3"
+      ]
+     }
+    }
+   }
+  }
+ },
+ {
+  "name": "a lookup of 64 subtables is dispatched",
+  "arguments": [
+   "compile",
+   "@AT@/subtables-request.json"
+  ],
+  "replace": [
+   {
+    "file": "63-subtables.json",
+    "old": "\"subtable\"]},\n{\"feature\":\"calt\"",
+    "new": "\"subtable\",{\"chain\":\"sub\",\"before\":[[\"a\",\"qsOy.half.wide\"]],\"at\":[[\"c.ss03\",\"v28\"]],\"after\":[[\"qsPea.wide\",\"qsTea.half.wide\"]]},\"subtable\"]},\n{\"feature\":\"calt\""
+   }
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "contexts": {
+      "GSUB": [
+       "6x7 f2",
+       "6x7 f2"
+      ]
+     }
+    }
+   }
+  }
+ },
+ {
+  "name": "of two rules of one glyph in a dispatched lookup, the first that matches applies, though only the second fits the group of its family before it",
+  "arguments": [
+   "compile",
+   "@AT@/subtables-request.json"
+  ],
+  "replace": [
+   {
+    "file": "subtables-request.json",
+    "old": "\"@AT@/63-subtables.json\"",
+    "new": "\"@AT@/first-rule.json\""
+   },
+   {
+    "file": "subtables-names.yaml",
+    "old": "qsOy: 61954\n",
+    "new": "qsOy: 61954\nqsTea.half: 61959\n"
+   }
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "shapes": [
+      {
+       "text": "qsOy a qsTea.half",
+       "gives": [
+        "qsOy",
+        "a",
+        "qsTea.ss03"
+       ]
+      },
+      {
+       "text": "qsOy b qsTea.half",
+       "gives": [
+        "qsOy",
+        "b",
+        "qsTea.half.wide"
+       ]
+      },
+      {
+       "text": "a qsTea.half",
+       "gives": [
+        "a",
+        "qsTea.half"
+       ]
+      }
+     ],
+     "rules_apply": {
+      "code": "first-rule.json",
+      "lookup": "settle",
+      "alphabet": [
+       "qsOy",
+       "a",
+       "b",
+       "qsTea.half"
+      ],
+      "longest": 3
+     }
+    }
+   }
+  }
+ }
+]

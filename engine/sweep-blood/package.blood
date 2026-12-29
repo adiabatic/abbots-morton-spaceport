@@ -1,7 +1,6 @@
 Package {
     name: "ams_sweep"
     version: "0.1.0"
-    entry: "ams_sweep.main"
     deps: [
         Dep { name: "ams_kernel", source: .Path { path: "../kernel-blood" } }
     ]

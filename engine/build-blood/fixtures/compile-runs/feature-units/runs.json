@@ -1,0 +1,381 @@
+[
+ {
+  "name": "a context of glyphs and classes positions its first glyph",
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "files": {
+   "text.json": "[{\"lookup\": \"k\", \"statements\": [{\"pos\": [\"a\"], \"value\": [0, 0, -10, 0]}]}, {\"feature\": \"kern\", \"statements\": [{\"chain\": \"pos\", \"before\": [], \"at\": [[\"a\", \"k\"], [\"b\"], [\"c\"]], \"after\": [\"a\"]}]}]\n"
+  },
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "shapes": [
+      {
+       "text": "a b c a",
+       "gives": [
+        "a dx=-10",
+        "b",
+        "c",
+        "a"
+       ]
+      },
+      {
+       "text": "a b c b",
+       "gives": [
+        "a",
+        "b",
+        "c",
+        "b"
+       ]
+      }
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "contexts of a class and of glyphs substitute through a lookup",
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "files": {
+   "text.json": "[{\"lookup\": \"out\", \"statements\": [{\"sub\": [\"a\"], \"by\": \"b\"}]}, {\"feature\": \"calt\", \"statements\": [{\"chain\": \"sub\", \"before\": [], \"at\": [[\"a\", \"out\"]], \"after\": [[\"b\", \"c\"]]}, {\"chain\": \"sub\", \"before\": [], \"at\": [[\"a\", \"out\"]], \"after\": [\"c\", \"b\"]}]}]\n"
+  },
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "shapes": [
+      {
+       "text": "a b",
+       "gives": [
+        "b",
+        "b"
+       ]
+      },
+      {
+       "text": "a c b",
+       "gives": [
+        "b",
+        "c",
+        "b"
+       ]
+      },
+      {
+       "text": "a d",
+       "gives": [
+        "a",
+        "d"
+       ]
+      }
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "a class of no glyph",
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "files": {
+   "text.json": "[{\"class\": \"@none\", \"glyphs\": []}, {\"feature\": \"ss01\", \"statements\": [{\"sub\": [\"a\"], \"by\": \"b\"}]}]\n"
+  },
+  "expect": {
+   "status": 1,
+   "refused": "the feature code does not compile: statement 1: a glyph class holds no glyph"
+  }
+ },
+ {
+  "name": "a glyph substituted twice in one lookup, by two glyphs",
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "files": {
+   "text.json": "[{\"feature\": \"ss17\", \"statements\": [{\"sub\": [\"a\"], \"by\": \"b\"}, {\"sub\": [\"a\"], \"by\": \"c\"}]}]\n"
+  },
+  "expect": {
+   "status": 1,
+   "refused": "the feature code does not compile: statement 2 of the feature `ss17`: the glyph `a` is substituted a second time in one lookup, by another glyph"
+  }
+ },
+ {
+  "name": "a glyph positioned twice in one lookup, by two values",
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "files": {
+   "text.json": "[{\"feature\": \"ss01\", \"statements\": [{\"pos\": [\"a\"], \"value\": [0, 0, 10, 0]}, {\"pos\": [\"a\"], \"value\": [0, 0, 20, 0]}]}]\n"
+  },
+  "expect": {
+   "status": 1,
+   "refused": "the feature code does not compile: statement 2 of the feature `ss01`: the glyph `a` is positioned a second time in one lookup, by another value"
+  }
+ },
+ {
+  "name": "a glyph positioned in two subtables takes the first's value",
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "files": {
+   "text.json": "[{\"feature\": \"ss15\", \"statements\": [{\"pos\": [[\"a\", \"b\"]], \"value\": [0, 0, 10, 0]}, \"subtable\", {\"pos\": [\"a\"], \"value\": [0, 0, 30, 0]}]}]\n"
+  },
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "shapes": [
+      {
+       "text": "a b",
+       "features": {
+        "ss15": true
+       },
+       "gives": [
+        "a dx=10",
+        "b dx=10"
+       ]
+      }
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "a lookup no feature uses",
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "files": {
+   "text.json": "[{\"lookup\": \"M\", \"statements\": [{\"sub\": [\"a\"], \"by\": \"b\"}]}]\n"
+  },
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "features": {
+      "GSUB": []
+     },
+     "lookup_count": {
+      "GSUB": 1
+     },
+     "shapes": [
+      {
+       "text": "a",
+       "gives": [
+        "a"
+       ]
+      }
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "a feature HarfBuzz applies by itself",
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "files": {
+   "text.json": "[{\"feature\": \"locl\", \"statements\": [{\"sub\": [\"a\"], \"by\": \"b\"}, {\"sub\": [\"c\"], \"by\": \"d\"}]}]\n"
+  },
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "shapes": [
+      {
+       "text": "a c e",
+       "gives": [
+        "b",
+        "d",
+        "e"
+       ]
+      }
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "a substitution given twice, beside another",
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "files": {
+   "text.json": "[{\"feature\": \"ss18\", \"statements\": [{\"sub\": [\"a\"], \"by\": \"b\"}, {\"sub\": [\"a\"], \"by\": \"b\"}, {\"sub\": [\"b\"], \"by\": \"c\"}]}]\n"
+  },
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "lookups_of": {
+      "ss18": [
+       "a>b b>c"
+      ]
+     },
+     "shapes": [
+      {
+       "text": "a b",
+       "features": {
+        "ss18": true
+       },
+       "gives": [
+        "b",
+        "c"
+       ]
+      }
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "a single adjustment",
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "files": {
+   "text.json": "[{\"feature\": \"kern\", \"statements\": [{\"pos\": [\"a\"], \"value\": [0, 0, 10, 0]}]}]\n"
+  },
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "shapes": [
+      {
+       "text": "a b",
+       "gives": [
+        "a dx=10",
+        "b"
+       ]
+      }
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "an adjustment of the greatest and least values",
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "files": {
+   "text.json": "[{\"feature\": \"kern\", \"statements\": [{\"pos\": [\"a\"], \"value\": [0, 0, 32767, -32768]}]}]\n"
+  },
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "shapes": [
+      {
+       "text": "a",
+       "gives": [
+        "a dx=32767"
+       ]
+      }
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "a substitution given twice",
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "files": {
+   "text.json": "[{\"feature\": \"ss15\", \"statements\": [{\"sub\": [\"a\"], \"by\": \"b\"}, {\"sub\": [\"a\"], \"by\": \"b\"}]}]\n"
+  },
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "lookups_of": {
+      "ss15": [
+       "a>b"
+      ]
+     }
+    }
+   }
+  }
+ },
+ {
+  "name": "a lookup inside a feature's statements splits them",
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "files": {
+   "text.json": "[{\"feature\": \"ss15\", \"statements\": [{\"sub\": [\"a\"], \"by\": \"b\"}, {\"lookup\": \"L\", \"statements\": [{\"sub\": [\"a\"], \"by\": \"c\"}]}, {\"sub\": [\"a\"], \"by\": \"d\"}]}]\n"
+  },
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "lookups_of": {
+      "ss15": [
+       "a>b",
+       "a>c",
+       "a>d"
+      ]
+     },
+     "shapes": [
+      {
+       "text": "a",
+       "features": {
+        "ss15": true
+       },
+       "gives": [
+        "b"
+       ]
+      }
+     ]
+    }
+   }
+  }
+ }
+]

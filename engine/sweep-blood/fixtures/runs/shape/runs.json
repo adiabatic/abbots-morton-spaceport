@@ -1,0 +1,92 @@
+[
+ {
+  "name": "kerned",
+  "arguments": [
+   "shape",
+   "@AT@/f.otf",
+   "@AT@/t.txt"
+  ],
+  "expect": {
+   "status": 0
+  }
+ },
+ {
+  "name": "without the kerning",
+  "arguments": [
+   "shape",
+   "@AT@/f.otf",
+   "@AT@/t.txt",
+   "--no-kern"
+  ],
+  "expect": {
+   "status": 0
+  }
+ },
+ {
+  "name": "with sets",
+  "arguments": [
+   "shape",
+   "@AT@/f.otf",
+   "@AT@/t.txt",
+   "--features=ss03,ss05"
+  ],
+  "expect": {
+   "status": 0
+  }
+ },
+ {
+  "name": "with a cosmetic set and no kerning",
+  "arguments": [
+   "shape",
+   "@AT@/f.otf",
+   "@AT@/t.txt",
+   "--features=ss06,ss07",
+   "--no-kern"
+  ],
+  "expect": {
+   "status": 0
+  }
+ },
+ {
+  "name": "texts from standard input",
+  "arguments": [
+   "shape",
+   "@AT@/f.otf",
+   "-",
+   "--features=ss10"
+  ],
+  "input": "E650 E652\r\nE653\n\n0041 0020",
+  "expect": {
+   "status": 0,
+   "printed": [
+    "\n\n0:0:"
+   ]
+  }
+ },
+ {
+  "name": "a text that is not code points",
+  "arguments": [
+   "shape",
+   "@AT@/f.otf",
+   "-"
+  ],
+  "input": "E650\nzz\n",
+  "expect": {
+   "status": 1,
+   "refused": "ams-sweep: - line 2: \"zz\" is not a code point in hexadecimal"
+  }
+ },
+ {
+  "name": "a flag it does not know",
+  "arguments": [
+   "shape",
+   "@AT@/f.otf",
+   "@AT@/t.txt",
+   "--kern"
+  ],
+  "expect": {
+   "status": 2,
+   "refused": "usage: ams-sweep shape <font> <texts> [--features=a,b] [--no-kern]"
+  }
+ }
+]

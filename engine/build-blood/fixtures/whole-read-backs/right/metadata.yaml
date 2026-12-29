@@ -1,0 +1,22 @@
+metadata:
+  font_name: Small Fixture
+  version: 2.010
+  copyright: © The Fixture, with glyphs © 2022 Someone Else
+  copyright_year: 2026
+  license: A License
+  license_url: https://example.org/license
+  designer: A Designer
+  manufacturer: A Manufacturer
+  vendor_url: https://example.org/
+  description: "A fixture’s description."
+  units_per_em: 550
+  pixel_size: 50
+  ascender: 500
+  descender: -150
+  cap_height: 400
+  x_height: 300
+  strikeout_position: 200
+  strikeout_thickness: 50
+  underline_position: -100
+  underline_thickness: 50
+  sample_text: "\uE650\uE652 A"

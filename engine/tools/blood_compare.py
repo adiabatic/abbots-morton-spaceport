@@ -7,7 +7,7 @@ A file that differs is named, and so, apart from those, is one that differs only
 The argument is a Blood version or a commit. A build with that one is made first, and then a build with today's packages and the version `engine/package.lock` pins:
 
 - A version, such as `0.0.21`, compiles today's packages, with their lock made again for that version. It has to be installed beside the pinned one, and a line says how to install it when it is not.
-- A commit, for packages that only one of the two versions compiles, gives the first build that commit's packages and the version its lock pins. The Python, the glyph data and the HarfBuzz source are today's in both builds, so a difference can come from the packages' own changes as well as from the compiler, and the commit's programs have to take the command lines and requests that today's Python gives them. A commit whose packages and lock are today's is refused. One that differs in the packages alone is a check of that change, with one compiler on both sides, and the verdict says so.
+- A commit, for packages that only one of the two versions compiles, gives the first build that commit's packages and the version its lock pins. The Python, the glyph data and the HarfBuzz source are today's in both builds, so a difference can come from the packages' own changes as well as from the compiler, and the commit has to hold the packages that `blood_build.PROGRAMS` names, with programs that take the command lines and requests that today's Python gives them. A commit whose packages and lock are today's is refused. One that differs in the packages alone is a check of that change, with one compiler on both sides, and the verdict says so.
 
 The build with the other version is made in a checkout of its own, `HOME/checkout-<version>`, which each run makes anew: a copy of this checkout's files, with its own lock, compiler's store and `engine/blood-target`, and compiled without Blood's object cache. So nothing the other version compiles there stands where a build of this checkout looks for a program. That holds for the other version's checkout alone: the machine's `~/.cache/blood`, where the compiler keeps this checkout's store too, can hold work of both versions, from the compiles made here before and after a move, and the build with the pinned version uses them as any build here does. Each build's child says which version its programs were compiled with, and any but the one meant fails it.
 
@@ -59,12 +59,16 @@ PACKAGES = (
     *(path.as_posix() for path in blood_build.WORKSPACE_FILES),
     *((blood_build.WORKSPACE / package).as_posix() for package in blood_build.PACKAGES),
 )
-# The modules whose `program_runs(scratch: Path) -> list[ProgramRun]` gives the runs that `--runs` compares (`engine/fixtures/program_runs.py`). `program_runs` gives the kept compile and sweep runs of its `KEPT` and the case folders of its `CASES` that exist; `output_runs` gives the runs of glyph-chain, the emission, kern-inventory, explain, probe, check-pins and the spec loader over the fixtures of their Blood tests. `make_readback_fixtures` is to give the read-back cases' fonts and `sweep_cases` the sweep runs over the session builds: one that has no `program_runs`, or does not exist, gives no runs, and a line of the report names it. An output that no run of these makes has no byte check.
+# The modules whose `program_runs(scratch: Path) -> list[ProgramRun]` gives the runs that `--runs` compares (`engine/fixtures/program_runs.py`). `program_runs` gives the runs of the case folders of its `LAID_HERE`, which need no build; `large_layouts` gives the compiles of layout tables past 64 KB; `output_runs` gives the runs of glyph-chain, the emission, kern-inventory, explain, probe, check-pins and the spec loader over the fixtures of their Blood tests. `make_readback_fixtures` gives the read-back of each read-back case over fonts that this tree's programs build, the same fonts for both sides, `readback_sources` the read-back of each font compiled otherwise than its sources say or edited since, made the same way, `sweep_cases` gives the sweep driver's runs over its session build `sweep-mini`, `sweep_commands` the runs of the sweep program's other commands in the case folders of `engine/sweep-blood/fixtures/runs/` and the driver's plans, over `sweep-mini`, its own session build `sweep-commands` and the pairs of builds of `sweep_corpora`'s session build `sweep-corpora`, and `mini_build` the run of `after-tables` over the mini build of `engine/build-blood/fixtures/mini-build/`: one that has no `program_runs`, or does not exist, gives no runs, and a line of the report names it. An output that no run of these makes has no byte check.
 RUN_SOURCES = (
     "engine.fixtures.program_runs",
     "engine.fixtures.output_runs",
+    "engine.fixtures.large_layouts",
     "engine.fixtures.make_readback_fixtures",
+    "engine.fixtures.readback_sources",
     "engine.fixtures.sweep_cases",
+    "engine.fixtures.sweep_commands",
+    "engine.fixtures.mini_build",
 )
 # The folder under `HOME` where `--runs` lays the inputs both sides read, and the file there that lists the runs.
 INPUTS = "inputs"
@@ -486,8 +490,9 @@ def _sources_of_runs() -> tuple[list[tuple[str, Callable[[Path], list]]], list[s
 
 
 def _made_by(scratch: Path, earlier: Mapping[str, bytes] | None = None) -> Callable[[str, str], bytes]:
-    """What resolves a `made` string (`engine/fixtures/program_runs.py`): `<fixture>:<path>` as a file of a session build under `scratch`, `edit:<function>:<from>` through the edit registered under that name, and, given `earlier`, the files earlier runs wrote, by `<case>/<run>/<file>`, `compile:<run>/<file>` of the case `case`."""
-    from engine.fixtures import program_runs
+    """What resolves a `made` string (`engine/fixtures/program_runs.py`): `<fixture>:<path>` as a file of a session build under `scratch`, `edit:<function>:<from>` through the edit registered under that name, `checkout:<path>` as the checkout's file (`program_runs.checkout_file`), and, given `earlier`, the files earlier runs wrote, by `<case>/<run>/<file>`, `compile:<run>/<file>` of the case `case`."""
+    # `compile_edits` registers the edits that the compile case folders name. A side's child lays those runs without reading the folders, so it needs the module here.
+    from engine.fixtures import compile_edits, program_runs  # noqa: F401
 
     def resolve(made: str, case: str) -> bytes:
         kind, _, rest = made.partition(":")
@@ -496,6 +501,8 @@ def _made_by(scratch: Path, earlier: Mapping[str, bytes] | None = None) -> Calla
             if name not in program_runs.EDITS:
                 raise ValueError(f"no edit is registered as {name}")
             return program_runs.EDITS[name](resolve(source, case))
+        if kind == "checkout":
+            return program_runs.checkout_file(rest)
         if kind == "compile":
             if earlier is None or f"{case}/{rest}" not in earlier:
                 raise ValueError(f"no earlier run of {case} wrote {rest}")

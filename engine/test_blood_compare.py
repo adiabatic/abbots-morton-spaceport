@@ -499,6 +499,28 @@ def runs(two_versions, monkeypatch) -> Path:
     return two_versions
 
 
+def test_a_side_s_child_knows_every_edit_that_a_case_folder_names():
+    """A side's child resolves `edit:` inputs in a process of its own, which imports only what `blood_compare` does, so this asks a new process. This one has the edits from other test modules."""
+    program = """
+import json
+from pathlib import Path
+from engine.fixtures import program_runs
+from engine.tools import blood_compare
+blood_compare._sources_of_runs()
+blood_compare._made_by(Path("unread"))
+made = [made for home in program_runs.LAID_HERE for case in sorted(home.glob("*/runs.json"))
+        for run in program_runs.read_case(case.parent) for made in run.made.values()]
+named = {made.split(":")[1] for made in made if made.startswith("edit:")}
+print(json.dumps([sorted(named), sorted(named - program_runs.EDITS.keys())]))
+"""
+    ran = subprocess.run(
+        [sys.executable, "-c", program], cwd=REPO_ROOT, capture_output=True, text=True, check=True
+    )
+    named, unknown = json.loads(ran.stdout)
+    assert "foreign-layout" in named
+    assert unknown == []
+
+
 def test_the_runs_of_a_change_that_changes_no_output_agree(runs, capsys):
     """An edit of a source that the programs' output does not show is compared, and both sides record the same answers, with each run's folder as `@AT@`."""
     commit_all(runs)
