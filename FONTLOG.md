@@ -41,6 +41,7 @@ Much of what goes in a FONTLOG file — other than the changelog — is in the R
 - In Senior and Junior, Shavian letters are kerned by their shapes in the same way, beside Latin letters and digits too.
 - In Junior, Quikscript letters stand as Senior sets letters that don’t join: one pixel apart in Regular, not two, and half a pixel in Bold, not one and a half. Pairs whose shapes leave room are closer than that, and in some, such as ·Day·Ox and ·Et·Pea, one letter reaches over or under the other. Letters stand as close to punctuation marks as they do in Senior, too.
 - In Senior and Junior, a Quikscript letter is as close to a Latin or Shavian letter, a digit or a symbol before it as to one after it, a pixel in Regular and half a pixel in Bold.
+- All six fonts say in full what their license is and where to read about it, and give the designer’s website, for apps that show a font’s information. Each font’s unique ID has the version in it, as in “18.000;UKWN;AbbotsMortonSpaceportMono-Regular”.
 
 ### 18.000
 

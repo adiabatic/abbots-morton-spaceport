@@ -646,8 +646,8 @@
   "replace": [
    {
     "file": "g.yaml",
-    "old": "  designer: A Designer\n  manufacturer: A Manufacturer",
-    "new": "  manufacturer: A Manufacturer"
+    "old": "  designer: A Designer\n  designer_url: https://example.org/designer",
+    "new": "  designer_url: https://example.org/designer"
    }
   ],
   "arguments": [
@@ -747,6 +747,117 @@
     "R.otf": {
      "names": {
       "9": "words"
+     }
+    }
+   }
+  }
+ },
+ {
+  "name": "designer_url without",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  designer_url: https://example.org/designer\n  manufacturer: A Manufacturer",
+    "new": "  manufacturer: A Manufacturer"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "names": {
+      "9": "A Designer",
+      "12": null
+     }
+    }
+   }
+  }
+ },
+ {
+  "name": "designer_url null",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  designer_url: https://example.org/designer",
+    "new": "  designer_url: null"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "`metadata.designer_url` is null, not a string"
+  }
+ },
+ {
+  "name": "designer_url list",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  designer_url: https://example.org/designer",
+    "new": "  designer_url: [1]"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "`metadata.designer_url` is a list, not a string"
+  }
+ },
+ {
+  "name": "designer_url number",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  designer_url: https://example.org/designer",
+    "new": "  designer_url: 7"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "`metadata.designer_url` is an integer, not a string"
+  }
+ },
+ {
+  "name": "designer_url text",
+  "replace": [
+   {
+    "file": "g.yaml",
+    "old": "  designer_url: https://example.org/designer",
+    "new": "  designer_url: words"
+   }
+  ],
+  "arguments": [
+   "compile",
+   "@AT@/request.json"
+  ],
+  "expect": {
+   "status": 0,
+   "wrote": [
+    "B.otf",
+    "R.otf"
+   ],
+   "tables": {
+    "R.otf": {
+     "names": {
+      "12": "words"
      }
     }
    }

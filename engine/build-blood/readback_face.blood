@@ -173,6 +173,12 @@ priv fn dated_notice(notice: str, year: Option<i64>) -> str {
     notice.clone()
 }
 
+/// The vendor in a font's unique ID: the metadata's, or `UKWN` where it names none or only spaces.
+priv fn named_vendor(vendor: Option<str>) -> str {
+    let held = (vendor ?? "").trim()
+    if held.is_empty() { "UKWN" } else { held }
+}
+
 /// The names in the order of their IDs.
 priv fn ReadFace.names(face: ReadFace, bold: bool) -> Vec<FaceName> {
     let m = face.metadata
@@ -182,16 +188,18 @@ priv fn ReadFace.names(face: ReadFace, bold: bool) -> Vec<FaceName> {
     let family = "${m.font_name ?? ""}$FACE_SUFFIX"
     if m.font_name.is_some() { out.push(FaceName { id: 1, text: family.clone() }) }
     out.push(FaceName { id: 2, text: style.clone() })
+    let postscript = "${family.replace(" ", "")}-$style"
     if m.font_name.is_some() {
-        out.push(FaceName { id: 3, text: "FontBuilder:$family.$style" })
+        if m.version is .Some(version) { out.push(FaceName { id: 3, text: "${std.text.fmt_f64_fixed_ties_even(version, 3)};${named_vendor(m.vendor_id)};$postscript" }) }
         out.push(FaceName { id: 4, text: "$family $style" })
     }
     if m.version is .Some(version) { out.push(FaceName { id: 5, text: "Version ${std.text.fmt_f64_fixed_ties_even(version, 3)}" }) }
-    if m.font_name.is_some() { out.push(FaceName { id: 6, text: "${family.replace(" ", "")}-$style" }) }
+    if m.font_name.is_some() { out.push(FaceName { id: 6, text: postscript }) }
     push_name(mut out, 8, m.manufacturer)
     push_name(mut out, 9, m.designer)
     push_name(mut out, 10, m.description)
     push_name(mut out, 11, m.vendor_url)
+    push_name(mut out, 12, m.designer_url)
     push_name(mut out, 13, m.license)
     push_name(mut out, 14, m.license_url)
     push_name(mut out, 19, m.sample_text)

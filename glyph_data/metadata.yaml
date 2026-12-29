@@ -5,9 +5,12 @@ metadata:
 
   # The year the copyright notice names, after its first `© `. The compile writes it from here and not from the clock, so a build of the same inputs writes the same bytes in any year; `make bump-minor` and `make bump-major` set it to the year they run in (engine/tools/bump_version.py).
   copyright_year: 2026
-  license: SIL Open Font License, Version 1.1
-  license_url: https://openfontlicense.org/
+  license: "This Font Software is licensed under the SIL Open Font License, Version 1.1. This license is available with a FAQ at: https://openfontlicense.org"
+
+  # No trailing slash: Fontspector's `googlefonts/name/license_url` wants the URL as the license notice gives it.
+  license_url: https://openfontlicense.org
   designer: Nathan Galt
+  designer_url: https://www.frogorbits.com/
   manufacturer: Nathan Galt
 
   # The OS/2 table’s vendor ID, always four characters. Four spaces say that the fonts have no ID registered with Microsoft.

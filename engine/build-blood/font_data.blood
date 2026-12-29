@@ -129,6 +129,7 @@ pub struct Metadata {
     pub vendor_url: Option<str> = .None,
     pub description: Option<str> = .None,
     pub designer: Option<str> = .None,
+    pub designer_url: Option<str> = .None,
     pub manufacturer: Option<str> = .None,
 }
 
@@ -488,6 +489,7 @@ priv fn font_data_metadata(doc: ams_spec.Composed, id: u32) -> Metadata fails { 
             "vendor_url" => { found.vendor_url = .Some(font_data_string(doc, value, what)?) },
             "description" => { found.description = .Some(font_data_string(doc, value, what)?) },
             "designer" => { found.designer = .Some(font_data_string(doc, value, what)?) },
+            "designer_url" => { found.designer_url = .Some(font_data_string(doc, value, what)?) },
             "manufacturer" => { found.manufacturer = .Some(font_data_string(doc, value, what)?) },
             _ => fail font_data_at(doc, value, "`metadata` has no field ${ams_kernel.debug_str(key)}"),
         }

@@ -448,11 +448,14 @@ priv fn tables_name_strings(variant: Variant, bold: bool, metadata: Metadata, la
     }
     names.push(LayoutName { id: 1, text: named.family.clone() })
     names.push(LayoutName { id: 2, text: named.style.clone() })
-    names.push(LayoutName { id: 3, text: "FontBuilder:${named.family}.${named.style}" })
+    let version = std.text.fmt_f64_fixed_ties_even(metadata.version, 3)
+    // The vendor `UKWN` stands for none, as in Departure Mono's.
+    let vendor = metadata.vendor_id.trim()
+    names.push(LayoutName { id: 3, text: "$version;${if vendor.is_empty() { "UKWN" } else { vendor }};${named.postscript}" })
     names.push(LayoutName { id: 4, text: "${named.family} ${named.style}" })
-    names.push(LayoutName { id: 5, text: "Version ${std.text.fmt_f64_fixed_ties_even(metadata.version, 3)}" })
+    names.push(LayoutName { id: 5, text: "Version $version" })
     names.push(LayoutName { id: 6, text: named.postscript.clone() })
-    let given: [(u16, Option<str>); 7] = [(8, metadata.manufacturer.clone()), (9, metadata.designer.clone()), (10, metadata.description.clone()), (11, metadata.vendor_url.clone()), (13, metadata.license.clone()), (14, metadata.license_url.clone()), (19, metadata.sample_text.clone())]
+    let given: [(u16, Option<str>); 8] = [(8, metadata.manufacturer.clone()), (9, metadata.designer.clone()), (10, metadata.description.clone()), (11, metadata.vendor_url.clone()), (12, metadata.designer_url.clone()), (13, metadata.license.clone()), (14, metadata.license_url.clone()), (19, metadata.sample_text.clone())]
     for field in given {
         if field.1 is .Some(text) { names.push(LayoutName { id: field.0, text: text.clone() }) }
     }

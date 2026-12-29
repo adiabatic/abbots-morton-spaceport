@@ -4281,7 +4281,7 @@
   "names": [
    [3, 1, 1033, 1, "AbbotsMortonSpaceportSenior Sans Senior"],
    [3, 1, 1033, 2, "Regular"],
-   [3, 1, 1033, 3, "FontBuilder:AbbotsMortonSpaceportSenior Sans Senior.Regular"],
+   [3, 1, 1033, 3, "1.000;UKWN;AbbotsMortonSpaceportSeniorSansSenior-Regular"],
    [3, 1, 1033, 4, "AbbotsMortonSpaceportSenior Sans Senior Regular"],
    [3, 1, 1033, 5, "Version 1.000"],
    [3, 1, 1033, 6, "AbbotsMortonSpaceportSeniorSansSenior-Regular"]
@@ -4447,7 +4447,7 @@
   "names": [
    [3, 1, 1033, 1, "AbbotsMortonSpaceportSenior Sans Senior"],
    [3, 1, 1033, 2, "Bold"],
-   [3, 1, 1033, 3, "FontBuilder:AbbotsMortonSpaceportSenior Sans Senior.Bold"],
+   [3, 1, 1033, 3, "1.000;UKWN;AbbotsMortonSpaceportSeniorSansSenior-Bold"],
    [3, 1, 1033, 4, "AbbotsMortonSpaceportSenior Sans Senior Bold"],
    [3, 1, 1033, 5, "Version 1.000"],
    [3, 1, 1033, 6, "AbbotsMortonSpaceportSeniorSansSenior-Bold"]

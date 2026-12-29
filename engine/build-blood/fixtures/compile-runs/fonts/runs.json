@@ -317,6 +317,11 @@
    },
    {
     "file": "metadata.yaml",
+    "old": "  designer_url: https://example.org/designer\n",
+    "new": ""
+   },
+   {
+    "file": "metadata.yaml",
     "old": "  manufacturer: A Manufacturer\n",
     "new": ""
    },
@@ -350,6 +355,7 @@
       "9": null,
       "10": null,
       "11": null,
+      "12": null,
       "13": null,
       "14": null,
       "19": null

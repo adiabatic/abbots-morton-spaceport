@@ -53,6 +53,18 @@ test "the version string has three decimals" {
     }
 }
 
+test "the unique ID holds the version, the vendor and the PostScript name" {
+    for (vendor, id) in [("    ", "18.000;UKWN;AbCdSansSenior-Bold"), ("AMS ", "18.000;AMS;AbCdSansSenior-Bold"), ("AB c", "18.000;AB c;AbCdSansSenior-Bold")] {
+        let metadata = Metadata.senior_default()
+        metadata.font_name = "Ab Cd"
+        metadata.version = 18.0
+        metadata.vendor_id = vendor.clone()
+        let found = false
+        for name in tables_name_strings(.Senior, true, metadata, [])? { found = found || (name.id == 3 && name.text == id) }
+        assert found
+    }
+}
+
 /// The message a layout's names are refused with when one has this ID beside one of ID 256, or nothing.
 priv fn tables_label_refused(id: u16) -> str {
     let _ = tables_name_strings(.Mono, false, Metadata.senior_default(), [LayoutName { id: 256, text: "One" }, LayoutName { id, text: "Two" }]) catch { BuildError { message } => return message }

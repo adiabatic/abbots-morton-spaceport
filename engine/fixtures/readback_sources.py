@@ -322,7 +322,9 @@ METADATA_EDITS = tuple(
         ("license: A", "license: The"),
         ("license_url: https://example.org/license", "license_url: https://example.org/terms"),
         ("designer: A", "designer: The"),
+        ("designer_url: https", "designer_url: http"),
         ("manufacturer: A", "manufacturer: The"),
+        ("vendor_id: SMAL", "vendor_id: LARG"),
         ("vendor_url: https", "vendor_url: http"),
         ('description: "A fixture’s', "description: \"A fixture's"),
         ("strikeout_position: 200", "strikeout_position: 150"),
@@ -604,7 +606,7 @@ WRONG: dict[str, tuple[Sources | Features | Bytes, tuple[str, ...]]] = {
             "tables: Regular's post underlineThickness is 25, where the build intends 50",
             'tables: Regular\'s name 0 for platform 3 is "© 2025 The Fixture, with glyphs © 2022 Someone Else", where the build intends "© 2026 The',
             'tables: Regular\'s name 1 for platform 3 is "Large Fixture Sans Senior", where the build intends "Small Fixture Sans Senior"',
-            'tables: Regular\'s name 3 for platform 3 is "FontBuilder:Large Fixture Sans Senior.Regular"',
+            'tables: Regular\'s name 3 for platform 3 is "2.011;LARG;LargeFixtureSansSenior-Regular", where the build intends "2.010;SMAL;SmallFixtureSansSenior-Regular"',
             "tables: Regular's name 4 for platform 3 is",
             'tables: Regular\'s name 5 for platform 3 is "Version 2.011", where the build intends "Version 2.010"',
             'tables: Regular\'s name 6 for platform 3 is "LargeFixtureSansSenior-Regular"',
@@ -612,6 +614,7 @@ WRONG: dict[str, tuple[Sources | Features | Bytes, tuple[str, ...]]] = {
             "tables: Regular's name 9 for",
             "tables: Regular's name 10 for",
             "tables: Regular's name 11 for",
+            "tables: Regular's name 12 for",
             "tables: Regular's name 13 for",
             "tables: Regular's name 14 for",
             "tables: Regular's name 19 for platform 3 is",
@@ -633,10 +636,9 @@ WRONG: dict[str, tuple[Sources | Features | Bytes, tuple[str, ...]]] = {
             "tables: Bold's post underlineThickness is 25, where the build intends 50",
             'tables: Bold\'s name 0 for platform 3 is "© 2025 The Fixture, with glyphs © 2022 Someone Else", where the build intends "© 2026 The',
             'tables: Bold\'s name 1 for platform 3 is "Large Fixture Sans Senior", where the build intends "Small Fixture Sans Senior"',
-            'tables: Bold\'s name 3 for platform 3 is "FontBuilder:Large Fixture Sans Senior.Bold"',
+            'tables: Bold\'s name 3 for platform 3 is "2.011;LARG;LargeFixtureSansSenior-Bold", where the build intends "2.010;SMAL;SmallFixtureSansSenior-Bold"',
             "tables: Bold's name 4 for platform 3 is",
             'tables: Bold\'s name 5 for platform 3 is "Version 2.011", where the build intends "Version 2.010"',
-            'tables: Bold\'s name 6 for platform 3 is "LargeFixtureSansSenior-Bold"',
         ),
     ),
     "units-per-em": (
@@ -842,10 +844,10 @@ WRONG: dict[str, tuple[Sources | Features | Bytes, tuple[str, ...]]] = {
 }
 
 
-# Values of the report's `checked` that a wrong font of `WRONG` must give beside its lines: the metadata's 29 lines of each font, whose list the report cuts short; and the 62 table fields and name records that the right fonts compare (`engine/test_program_runs_readback_sources.py` counts them), less Regular's 11 fields of head, 14 name records and 5 fields of post.
+# Values of the report's `checked` that a wrong font of `WRONG` must give beside its lines: the metadata's 30 lines of each font, whose list the report cuts short; and the 63 table fields and name records that the right fonts compare (`engine/test_program_runs_readback_sources.py` counts them), less Regular's 11 fields of head, 15 name records and 5 fields of post.
 WRONG_CHECKED: dict[str, dict[str, Any]] = {
-    "metadata": {"intent_divergences": 58},
-    "tables-left-out": {"table_values": {"regular": 32, "bold": 62}},
+    "metadata": {"intent_divergences": 60},
+    "tables-left-out": {"table_values": {"regular": 32, "bold": 63}},
 }
 
 

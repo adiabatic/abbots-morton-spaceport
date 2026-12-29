@@ -68,7 +68,7 @@ def test_the_right_fonts_hold_what_their_sources_say(right_fonts, tmp_path):
     assert intent_lines(held) == []
     assert held["checked"]["ink"] == 18
     assert held["checked"]["latin"] == {"kern_pairs": 16, "ccmp_letters": 2, "mark_attachments": 11}
-    assert held["checked"]["table_values"] == {"regular": 62, "bold": 62}
+    assert held["checked"]["table_values"] == {"regular": 63, "bold": 63}
 
 
 @pytest.mark.parametrize("name", sources.SELECTORS)

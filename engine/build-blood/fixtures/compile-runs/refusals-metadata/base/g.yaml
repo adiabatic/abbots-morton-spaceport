@@ -6,6 +6,7 @@ metadata:
   license: A License
   license_url: https://example.org/license
   designer: A Designer
+  designer_url: https://example.org/designer
   manufacturer: A Manufacturer
   vendor_url: https://example.org/
   description: "A fixture\u2019s description."

@@ -127,7 +127,9 @@ pub struct SourceMetadata {
     pub copyright_year: Option<i64> = .None,
     pub manufacturer: Option<str> = .None,
     pub designer: Option<str> = .None,
+    pub designer_url: Option<str> = .None,
     pub description: Option<str> = .None,
+    pub vendor_id: Option<str> = .None,
     pub vendor_url: Option<str> = .None,
     pub license: Option<str> = .None,
     pub license_url: Option<str> = .None,
@@ -504,7 +506,9 @@ priv fn source_metadata(doc: ams_spec.Composed, id: u32) -> (i64, SourceMetadata
         } else if key == "copyright" { out.copyright = .Some(node_text(doc, pair.value, what)?)
         } else if key == "manufacturer" { out.manufacturer = .Some(node_text(doc, pair.value, what)?)
         } else if key == "designer" { out.designer = .Some(node_text(doc, pair.value, what)?)
+        } else if key == "designer_url" { out.designer_url = .Some(node_text(doc, pair.value, what)?)
         } else if key == "description" { out.description = .Some(node_text(doc, pair.value, what)?)
+        } else if key == "vendor_id" { out.vendor_id = .Some(node_text(doc, pair.value, what)?)
         } else if key == "vendor_url" { out.vendor_url = .Some(node_text(doc, pair.value, what)?)
         } else if key == "license" { out.license = .Some(node_text(doc, pair.value, what)?)
         } else if key == "license_url" { out.license_url = .Some(node_text(doc, pair.value, what)?)

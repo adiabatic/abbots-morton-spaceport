@@ -185,7 +185,7 @@
    [3, 1, 1033, 0, "© 2026 The Fixture, with glyphs © 2022 Someone Else"],
    [3, 1, 1033, 1, "Fixture Sans Senior"],
    [3, 1, 1033, 2, "Regular"],
-   [3, 1, 1033, 3, "FontBuilder:Fixture Sans Senior.Regular"],
+   [3, 1, 1033, 3, "2.010;UKWN;FixtureSansSenior-Regular"],
    [3, 1, 1033, 4, "Fixture Sans Senior Regular"],
    [3, 1, 1033, 5, "Version 2.010"],
    [3, 1, 1033, 6, "FixtureSansSenior-Regular"],
@@ -193,6 +193,7 @@
    [3, 1, 1033, 9, "A Designer"],
    [3, 1, 1033, 10, "A fixture’s description."],
    [3, 1, 1033, 11, "https://example.org/"],
+   [3, 1, 1033, 12, "https://example.org/designer"],
    [3, 1, 1033, 13, "A License"],
    [3, 1, 1033, 14, "https://example.org/license"],
    [3, 1, 1033, 19, " A"]
@@ -422,7 +423,7 @@
    [3, 1, 1033, 0, "© 2026 The Fixture, with glyphs © 2022 Someone Else"],
    [3, 1, 1033, 1, "Fixture Sans Senior"],
    [3, 1, 1033, 2, "Bold"],
-   [3, 1, 1033, 3, "FontBuilder:Fixture Sans Senior.Bold"],
+   [3, 1, 1033, 3, "2.010;UKWN;FixtureSansSenior-Bold"],
    [3, 1, 1033, 4, "Fixture Sans Senior Bold"],
    [3, 1, 1033, 5, "Version 2.010"],
    [3, 1, 1033, 6, "FixtureSansSenior-Bold"],
@@ -430,6 +431,7 @@
    [3, 1, 1033, 9, "A Designer"],
    [3, 1, 1033, 10, "A fixture’s description."],
    [3, 1, 1033, 11, "https://example.org/"],
+   [3, 1, 1033, 12, "https://example.org/designer"],
    [3, 1, 1033, 13, "A License"],
    [3, 1, 1033, 14, "https://example.org/license"],
    [3, 1, 1033, 19, " A"]

@@ -6,7 +6,9 @@ metadata:
   license: A License
   license_url: https://example.org/license
   designer: A Designer
+  designer_url: https://example.org/designer
   manufacturer: A Manufacturer
+  vendor_id: SMAL
   vendor_url: https://example.org/
   description: "A fixture’s description."
   units_per_em: 550
