@@ -25,10 +25,13 @@ PACKED_FONTS = (
     REPO_ROOT / "engine" / "build-blood" / "fixtures" / "whole-read-backs" / "store",
     REPO_ROOT / "engine" / "fixtures" / "sweep-mini" / "store",
 )
-# Every font there that the font compile did not write and the binary refuses, by its path under the repository, with the refusal the binary gives it after the font's path: Departure Mono, whose Top DICT holds operators the compile does not write (`version`, 0, first), and the review corpus's outline fixtures, each written with a local subroutine in its Private DICT.
+# Every font there that the font compile did not write and the binary refuses, by its path under the repository, with the refusal the binary gives it after the font's path: Departure Mono and Inter, whose Top DICTs hold operators the compile does not write (`version`, 0, first), and the review corpus's outline fixtures, each written with a local subroutine in its Private DICT.
 NOT_EMPTY = "its CFF Private DICT is not empty, where the font compile writes it empty"
 REFUSED_FONTS = {
-    "reference/DepartureMono-Regular.otf": "its CFF top DICT holds the operator 0, which the font compile does not write",
+    **{
+        f"reference/{name}-Regular.otf": "its CFF top DICT holds the operator 0, which the font compile does not write"
+        for name in ("DepartureMono", "Inter")
+    },
     **{
         f"engine/fixtures/review-corpus/outlines/{name}.otf": NOT_EMPTY
         for name in ("fixed-fraction", "fixed-whole", "flex", "seac", "shapes")

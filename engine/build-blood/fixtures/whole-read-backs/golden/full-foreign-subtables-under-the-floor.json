@@ -3,22 +3,22 @@
   "font": "target/test-scratch/readback/full-foreign-subtables-under-the-floor/font.otf",
   "checked": {
     "gsub_budget": {
-      "gsub_bytes": 197590,
-      "lookups": 142,
-      "subtables": 6122,
-      "lookuplist_offset_headroom": 52023,
-      "subtable_offset_headroom": 15919,
-      "tightest_lookup_index": 104,
+      "gsub_bytes": 198662,
+      "lookups": 143,
+      "subtables": 6068,
+      "lookuplist_offset_headroom": 52123,
+      "subtable_offset_headroom": 16295,
+      "tightest_lookup_index": 105,
       "floor": 16384,
       "largest_group_rule_bytes": 1520,
-      "largest_group_lookup_index": 133,
+      "largest_group_lookup_index": 134,
       "largest_group_subtable_index": 6,
       "group_rule_bytes_ceiling": 49151
     },
     "gsub_features": 7,
-    "gsub_lookups_flag_checked": 142,
+    "gsub_lookups_flag_checked": 143,
     "boundary_glyphs": {
-      "substituted_positions": 7966,
+      "substituted_positions": 7915,
       "uni200C": {
         "advance": 0,
         "inked": false
@@ -32,7 +32,7 @@
     "isolation": {
       "cmap_letters": 9,
       "copies": 9,
-      "positions_checked": 7967
+      "positions_checked": 7919
     },
     "marker_substitutions": 8,
     "guarded_rows": 8,
@@ -69,7 +69,7 @@
     },
     "anchorless_copies": 9,
     "foreign_lookups": {
-      "gsub_lookups": 105,
+      "gsub_lookups": 106,
       "ccmp": 102,
       "gpos_lookups": 13,
       "kern": 1,
@@ -82,7 +82,7 @@
     }
   },
   "divergences": [
-    "gsub budget: subtable offset headroom 15,919 bytes in lookup 104, under the 16,384-byte floor"
+    "gsub budget: subtable offset headroom 16,295 bytes in lookup 105, under the 16,384-byte floor"
   ],
   "divergence_count": 1
 }

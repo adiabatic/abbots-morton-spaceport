@@ -58,16 +58,19 @@ def store(data: bytes, kind: str) -> str:
 
 
 def _glyph_files(directory: Path) -> list[Path]:
-    """The glyph files a build compiles, one that holds Latin kern rules for one weight alone (`weights`), or that set the ink of each weight apart (`apart`), as a copy under `directory` without those. A case carries its intent as it is, and a request with an intent holds Bold's GPOS to Regular's bytes, so the two weights kern alike here."""
+    """The glyph files a build compiles, one that holds Latin kern rules for one weight alone (`weights`), or that set the ink of each weight apart (`apart`), as a copy under `directory` without those. A case carries its intent as it is, and a request with an intent holds Bold's GPOS to Regular's bytes, so the two weights kern alike here. The one with `letters_with_marks` is a copy too, with a few of its letters and marks, which keeps the store's fonts small: a letter that loses its dot, the letter it becomes, and one with a mark on each side."""
     directory.mkdir(parents=True, exist_ok=True)
     files = []
     for path in compile_exec.font_data()[0]:
         document = yaml.safe_load(path.read_text())
         kerning = document.get("kerning") or {}
         even = {name: rule for name, rule in kerning.items() if not {"weights", "apart"} & set(rule)}
-        if even != kerning:
+        cut = document | ({"kerning": even} if even != kerning else {})
+        if "letters_with_marks" in document:
+            cut["letters_with_marks"] = {"letters": ["i", "dotlessi", "x"], "marks": ["uni030A", "uni0327"]}
+        if cut != document:
             path = directory / path.name
-            path.write_text(yaml.safe_dump({**document, "kerning": even}, sort_keys=False))
+            path.write_text(yaml.safe_dump(cut, sort_keys=False))
         files.append(path)
     return files
 
@@ -743,7 +746,7 @@ BYTE_CORRUPTIONS: tuple[tuple[str, str, Callable[[bytes], bytes]], ...] = (
 # The rules of each padding lookup of `_offset_padding`, fewer than the dispatch's subtable minimum (`OT_MIN_SUBTABLES` in `engine/build-blood/pack_gsub.blood`), so the compile leaves the lookups as they are.
 PADDING_RULES = 60
 # The padding lookups at which `full`'s GSUB, written repacked, first leaves less subtable offset headroom than read-back's floor.
-SUBTABLE_FLOOR_PADDING = 100
+SUBTABLE_FLOOR_PADDING = 99
 # The Latin glyphs the padding's contexts are drawn from.
 PADDING_CONTEXT = [chr(code) for code in range(ord("a"), ord("z") + 1)] + [
     chr(code) for code in range(ord("A"), ord("Z") + 1)

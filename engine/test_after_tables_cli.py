@@ -496,7 +496,7 @@ def test_a_refusal_of_the_chain_s_inputs_writes_nothing(build):
     answer, stays = _refusing(build)
     assert _refused(answer) == (
         "GlyphChainError",
-        f"{letters}: a document is not a mapping of glyphs, kern_groups, kerning, metadata",
+        f"{letters}: a document is not a mapping of glyphs, kern_groups, kerning, letters_with_marks, metadata",
     )
     assert build.files() == set() and stays
 

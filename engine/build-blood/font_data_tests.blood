@@ -79,7 +79,7 @@ test "a rule with an `apart` holds in the weights that it names" {
 }
 
 test "a document that is a list or a scalar is refused, and one that holds nothing is not" {
-    for text in ["- a\n", "lost\n", "---\n3\n", "glyphs: {}\n---\ntrue\n"] { assert font_data_refused(text) == " a document is not a mapping of glyphs, kern_groups, kerning, metadata" }
+    for text in ["- a\n", "lost\n", "---\n3\n", "glyphs: {}\n---\ntrue\n"] { assert font_data_refused(text) == " a document is not a mapping of glyphs, kern_groups, kerning, letters_with_marks, metadata" }
     for text in ["", "---\n---\n~\n---\n{}\n", "glyphs:\n"] { assert font_data_refused(text) == "" }
 }
 
@@ -145,6 +145,32 @@ test "metadata lacks no field and holds none out of range" {
     assert font_data_refused("metadata:\n  weight: 0\n") == "2: `metadata` has no field \"weight\""
 }
 
+/// Two letters, an accent on one of them and three marks, before their lists.
+priv const LISTED: str = "glyphs:\n  x.prop: {bitmap: ['#'], top_mark_y: 7}\n  o.prop: {bitmap: ['#'], top_mark_y: 7, bottom_mark_y: 0}\n  acute.prop: {bitmap: &ACUTE ['#']}\n  uni0301.prop: {bitmap: *ACUTE, is_mark: true, y_offset: 7}\n  uni0304.prop: {bitmap: ['##'], is_mark: true, y_offset: 7}\n  uni0327.prop: {bitmap: ['##'], is_mark: true, y_offset: -3}\n  oacute.prop: {base: o, top: acute}\n  dotless.prop: {bitmap: ['#'], top_mark_y: 7, kerns_as: o}\n  dotted.prop: {base: dotless, top: acute}\n  uni0123.prop: {base: x, bottom: acute}\nletters_with_marks:\n"
+
+/// The records that lists add to those of [`LISTED`], or what refuses the lists.
+priv fn font_data_listed(lists: str) -> str {
+    let file = parse_glyph_file("$LISTED$lists", 0) catch { BuildError { message } => return message }
+    let .Some(listed) = file.with_marks else { return "no lists" }
+    let before = file.glyphs.len()
+    listed.add_records(mut file.glyphs) catch { BuildError { message } => return message }
+    let out: Vec<str> = []
+    let records = file.glyphs.values_view()
+    for at in before..records.len() { out.push("${file.glyphs.keys_view()[at]} of ${records[at].base ?? ""}, ${records[at].top ?? "none"} over it and ${records[at].bottom ?? "none"} under it") }
+    std.text.join(out, "\n")
+}
+
+test "a listed letter gets a record with each listed mark that it has an anchor for and no composite draws on that side" {
+    assert font_data_listed("  letters: [x, o]\n  marks: [uni0301, uni0304, uni0327]\n") == "x_uni0301.prop of x, uni0301 over it and none under it\nx_uni0304.prop of x, uni0304 over it and none under it\no_uni0304.prop of o, uni0304 over it and none under it\no_uni0327.prop of o, none over it and uni0327 under it"
+    assert font_data_listed("  letters: [o]\n  marks: [uni0304, uni0327]\n  except: [o_uni0304]\n") == "o_uni0327.prop of o, none over it and uni0327 under it"
+    // An accented letter with a dotless base is the dotted letter's.
+    assert font_data_listed("  letters: [dotless]\n  marks: [uni0301]\n") == "dotless_uni0301.prop of dotless, uni0301 over it and none under it"
+    assert font_data_listed("  letters: [x, y]\n  marks: [uni0301]\n") == "`letters_with_marks` lists the letter y, and no glyph file has a glyph of that name"
+    assert font_data_listed("  letters: [x]\n  marks: [uni0302]\n") == "`letters_with_marks` lists the mark uni0302, and no glyph file has a glyph of that name"
+    assert font_data_listed("  letters: [x]\n  marks: [acute]\n") == "`letters_with_marks` lists the mark acute, which is no combining mark"
+    assert font_data_listed("  letters: x\n") == "13: `letters_with_marks.letters` is a string, not a list" && font_data_listed("  accents: []\n") == "13: `letters_with_marks` has no field \"accents\""
+}
+
 test "a code point outside Unicode is refused" {
     for text in ["a: 0x110000\n", "a: -1\n"] {
         let told = ""
@@ -193,7 +219,7 @@ test "a pixel that is a tab, a later document's unread key and a number with a l
 }
 
 test "a file with a document that is a list is refused by its path" {
-    assert font_data_refused("glyphs:\n  a:\n    y_offset: 1\n---\n- glyphs:\n    b:\n      y_offset: 2\n") == " a document is not a mapping of glyphs, kern_groups, kerning, metadata"
+    assert font_data_refused("glyphs:\n  a:\n    y_offset: 1\n---\n- glyphs:\n    b:\n      y_offset: 2\n") == " a document is not a mapping of glyphs, kern_groups, kerning, letters_with_marks, metadata"
     provide { std.sys.Host } {
         let scratch = std.r#test.TempDir.with_prefix("ams-build-stray")?
         defer scratch.close()?
@@ -204,7 +230,7 @@ test "a file with a document that is a list is refused by its path" {
             told = message.clone()
             FontSources { metadata: Metadata.senior_default(), glyphs: Map.new(), kerning: Map.new() }
         } }
-        assert told == "$path: a document is not a mapping of glyphs, kern_groups, kerning, metadata"
+        assert told == "$path: a document is not a mapping of glyphs, kern_groups, kerning, letters_with_marks, metadata"
     }
 }
 

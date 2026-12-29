@@ -1,3 +1,22 @@
+# A letter with one combining mark typed after it is one glyph, so that kerning measures the letter with its mark. The build draws it from the letter and the mark, for each two of these lists that no composite below draws, and leaves out a mark of a side on which the letter has no anchor (`top_mark_y`, `bottom_mark_y`).
+letters_with_marks:
+  letters:
+    [
+      A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q, R, S, T, U, V, W, X, Y, Z,
+      a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t, u, v, w, x, y, z,
+      AE, Eth, Germandbls, Oslash, Thorn,
+      ae, eth, germandbls, oslash, thorn,
+      dotlessi, dotlessj, mu, Ohm, pi,
+    ]
+  marks: [uni0300, uni0301, uni0302, uni0303, uni0304, uni0307, uni0308, uni030A, uni030B, uni0327, uni0328]
+  # Each of these has a character of its own, which a composite below draws with another accent or from another U.
+  except:
+    [
+      D_uni0327, G_uni0327, K_uni0327, L_uni0327, N_uni0327, R_uni0327,
+      d_uni0327, g_uni0327, k_uni0327, l_uni0327, n_uni0327, r_uni0327,
+      i_uni0328,
+      U_uni0302, U_uni0304, U_uni0308, U_uni030A,
+    ]
 glyphs:
   # ── Composite accented glyphs ──────────────────────────────────────
 
@@ -61,6 +80,7 @@ glyphs:
   igrave.prop:  # ì U+00EC
     kerns_as: i
     top_mark_y: 10
+    bottom_mark_y: 0
     bitmap:  # its own, since the grave starts left of the stem that its foot stands over
       - "# "
       - " #"
@@ -291,6 +311,205 @@ glyphs:
   uni0146.prop:  # ņ U+0146
     base: n
     bottom: acute
+
+  ccircumflex.prop:  # ĉ U+0109
+    base: c
+    top: asciicircum
+
+  gcircumflex.prop:  # ĝ U+011D
+    base: g
+    top: asciicircum
+
+  hcircumflex.prop:  # ĥ U+0125
+    base: h
+    top: asciicircum
+
+  jcircumflex.prop:  # ĵ U+0135
+    base: dotlessj
+    top: asciicircum
+
+  omacron.prop:  # ō U+014D
+    base: o
+    top: macron
+
+  uni0157.prop:  # ŗ U+0157
+    kerns_as: r
+    top_mark_y: 7
+    y_offset: -3
+    bitmap:
+      - "  ###"
+      - " #   "
+      - " #   " #
+      - " #   "
+      - " #   "
+      - " #   " #
+      - "     "
+      - " #   "
+      - "#    "
+
+  scircumflex.prop:  # ŝ U+015D
+    base: s
+    top: asciicircum
+
+  uni0163.prop:  # ţ U+0163
+    base: t
+    bottom: cedilla
+
+  utilde.prop:  # ũ U+0169
+    base: u
+    top: tilde
+
+  uni01E3.prop:  # ǣ U+01E3
+    base: ae
+    top: macron
+
+  uni01EB.prop:  # ǫ U+01EB
+    base: o
+    bottom: ogonek
+
+  uni01F5.prop:  # ǵ U+01F5
+    base: g
+    top: acute
+
+  uni01F9.prop:  # ǹ U+01F9
+    base: n
+    top: grave
+
+  aeacute.prop:  # ǽ U+01FD
+    base: ae
+    top: acute
+
+  oslashacute.prop:  # ǿ U+01FF
+    base: oslash
+    top: acute
+
+  uni0227.prop:  # ȧ U+0227
+    base: a
+    top: dotaccent
+
+  uni0229.prop:  # ȩ U+0229
+    base: e
+    bottom: cedilla
+
+  uni022F.prop:  # ȯ U+022F
+    base: o
+    top: dotaccent
+
+  uni0233.prop:  # ȳ U+0233
+    base: y
+    top: macron
+
+  uni1E03.prop:  # ḃ U+1E03
+    base: b
+    top: dotaccent
+
+  uni1E0B.prop:  # ḋ U+1E0B
+    base: d
+    top: dotaccent
+
+  uni1E11.prop:  # ḑ U+1E11
+    base: d
+    bottom: acute
+
+  uni1E1F.prop:  # ḟ U+1E1F
+    base: f
+    top: dotaccent
+
+  uni1E21.prop:  # ḡ U+1E21
+    base: g
+    top: macron
+
+  uni1E23.prop:  # ḣ U+1E23
+    base: h
+    top: dotaccent
+
+  uni1E27.prop:  # ḧ U+1E27
+    base: h
+    top: dieresis
+
+  uni1E29.prop:  # ḩ U+1E29
+    base: h
+    bottom: cedilla
+
+  uni1E31.prop:  # ḱ U+1E31
+    base: k
+    top: acute
+
+  uni1E3F.prop:  # ḿ U+1E3F
+    base: m
+    top: acute
+
+  uni1E41.prop:  # ṁ U+1E41
+    base: m
+    top: dotaccent
+
+  uni1E45.prop:  # ṅ U+1E45
+    base: n
+    top: dotaccent
+
+  uni1E55.prop:  # ṕ U+1E55
+    base: p
+    top: acute
+
+  uni1E57.prop:  # ṗ U+1E57
+    base: p
+    top: dotaccent
+
+  uni1E59.prop:  # ṙ U+1E59
+    base: r
+    top: dotaccent
+
+  uni1E61.prop:  # ṡ U+1E61
+    base: s
+    top: dotaccent
+
+  uni1E6B.prop:  # ṫ U+1E6B
+    base: t
+    top: dotaccent
+
+  uni1E7D.prop:  # ṽ U+1E7D
+    base: v
+    top: tilde
+
+  uni1E87.prop:  # ẇ U+1E87
+    base: w
+    top: dotaccent
+
+  uni1E8B.prop:  # ẋ U+1E8B
+    base: x
+    top: dotaccent
+
+  uni1E8D.prop:  # ẍ U+1E8D
+    base: x
+    top: dieresis
+
+  uni1E8F.prop:  # ẏ U+1E8F
+    base: y
+    top: dotaccent
+
+  uni1E91.prop:  # ẑ U+1E91
+    base: z
+    top: asciicircum
+
+  uni1E97.prop:  # ẗ U+1E97
+    base: t
+    top: dieresis
+
+  uni1E98.prop:  # ẘ U+1E98
+    base: w
+    top: ring
+
+  uni1E99.prop:  # ẙ U+1E99
+    base: y
+    top: ring
+
+  uni1EBD.prop:  # ẽ U+1EBD
+    base: e
+    top: tilde
+
+  uni1EF9.prop:  # ỹ U+1EF9
+    base: y
+    top: tilde
 
   # Uppercase composites
   Aacute.prop:  # Á U+00C1
@@ -532,3 +751,183 @@ glyphs:
   uni0145.prop:  # Ņ U+0145
     base: N
     bottom: acute
+
+  Ccircumflex.prop:  # Ĉ U+0108
+    base: C
+    top: asciicircum
+
+  Gcircumflex.prop:  # Ĝ U+011C
+    base: G
+    top: asciicircum
+
+  Hcircumflex.prop:  # Ĥ U+0124
+    base: H
+    top: asciicircum
+
+  Itilde.prop:  # Ĩ U+0128
+    base: I
+    top: tilde
+
+  Jcircumflex.prop:  # Ĵ U+0134
+    base: J
+    top: asciicircum
+
+  Omacron.prop:  # Ō U+014C
+    base: O
+    top: macron
+
+  uni0156.prop:  # Ŗ U+0156
+    base: R
+    bottom: acute
+
+  Scircumflex.prop:  # Ŝ U+015C
+    base: S
+    top: asciicircum
+
+  uni0162.prop:  # Ţ U+0162
+    base: T
+    bottom: cedilla
+
+  Utilde.prop:  # Ũ U+0168
+    base: U
+    top: tilde
+
+  uni01E2.prop:  # Ǣ U+01E2
+    base: AE
+    top: macron
+
+  uni01EA.prop:  # Ǫ U+01EA
+    base: O
+    bottom: ogonek
+
+  uni01F4.prop:  # Ǵ U+01F4
+    base: G
+    top: acute
+
+  uni01F8.prop:  # Ǹ U+01F8
+    base: N
+    top: grave
+
+  AEacute.prop:  # Ǽ U+01FC
+    base: AE
+    top: acute
+
+  Oslashacute.prop:  # Ǿ U+01FE
+    base: Oslash
+    top: acute
+
+  uni0226.prop:  # Ȧ U+0226
+    base: A
+    top: dotaccent
+
+  uni0228.prop:  # Ȩ U+0228
+    base: E
+    bottom: cedilla
+
+  uni022E.prop:  # Ȯ U+022E
+    base: O
+    top: dotaccent
+
+  uni0232.prop:  # Ȳ U+0232
+    base: Y
+    top: macron
+
+  uni1E02.prop:  # Ḃ U+1E02
+    base: B
+    top: dotaccent
+
+  uni1E0A.prop:  # Ḋ U+1E0A
+    base: D
+    top: dotaccent
+
+  uni1E10.prop:  # Ḑ U+1E10
+    base: D
+    bottom: acute
+
+  uni1E1E.prop:  # Ḟ U+1E1E
+    base: F
+    top: dotaccent
+
+  uni1E20.prop:  # Ḡ U+1E20
+    base: G
+    top: macron
+
+  uni1E22.prop:  # Ḣ U+1E22
+    base: H
+    top: dotaccent
+
+  uni1E26.prop:  # Ḧ U+1E26
+    base: H
+    top: dieresis
+
+  uni1E28.prop:  # Ḩ U+1E28
+    base: H
+    bottom: cedilla
+
+  uni1E30.prop:  # Ḱ U+1E30
+    base: K
+    top: acute
+
+  uni1E3E.prop:  # Ḿ U+1E3E
+    base: M
+    top: acute
+
+  uni1E40.prop:  # Ṁ U+1E40
+    base: M
+    top: dotaccent
+
+  uni1E44.prop:  # Ṅ U+1E44
+    base: N
+    top: dotaccent
+
+  uni1E54.prop:  # Ṕ U+1E54
+    base: P
+    top: acute
+
+  uni1E56.prop:  # Ṗ U+1E56
+    base: P
+    top: dotaccent
+
+  uni1E58.prop:  # Ṙ U+1E58
+    base: R
+    top: dotaccent
+
+  uni1E60.prop:  # Ṡ U+1E60
+    base: S
+    top: dotaccent
+
+  uni1E6A.prop:  # Ṫ U+1E6A
+    base: T
+    top: dotaccent
+
+  uni1E7C.prop:  # Ṽ U+1E7C
+    base: V
+    top: tilde
+
+  uni1E86.prop:  # Ẇ U+1E86
+    base: W
+    top: dotaccent
+
+  uni1E8A.prop:  # Ẋ U+1E8A
+    base: X
+    top: dotaccent
+
+  uni1E8C.prop:  # Ẍ U+1E8C
+    base: X
+    top: dieresis
+
+  uni1E8E.prop:  # Ẏ U+1E8E
+    base: Y
+    top: dotaccent
+
+  uni1E90.prop:  # Ẑ U+1E90
+    base: Z
+    top: asciicircum
+
+  uni1EBC.prop:  # Ẽ U+1EBC
+    base: E
+    top: tilde
+
+  uni1EF8.prop:  # Ỹ U+1EF8
+    base: Y
+    top: tilde

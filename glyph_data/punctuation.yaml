@@ -899,11 +899,12 @@ glyphs:
     bitmap: *GRAVE
     base_x_adjust:
       uni0307: -1
+      germandbls: -1
+      mu: -1
     base_y_adjust:
       U: -1
     mark_base_x_adjust:  # overrides for combining mark only
-      germandbls: -1
-      mu: -1
+      uni0157: 1
 
   uni0301.prop:  # COMBINING ACUTE ACCENT
     advance_width: 0
@@ -936,14 +937,6 @@ glyphs:
       s: 1
       w: 1
       z: 1
-    base_y_adjust:
-      U: -1
-    mark_base_x_adjust:  # overrides for combining mark only
-      dotlessi: 1
-      dotlessj: 1
-      igrave: 1
-      uni013C: 1
-      iogonek.dotless: 1
       AE: 1
       ae: 1
       B: 1
@@ -971,6 +964,19 @@ glyphs:
       v: 1
       X: 1
       x: 1
+      K: 1
+      k: 1
+      J: 1
+    base_y_adjust:
+      U: -1
+    mark_base_x_adjust:  # overrides for combining mark only
+      uni0157: 1
+      dotlessi: 1
+      dotlessj: 1
+      igrave: 1
+      uni013C: 1
+      iogonek.dotless: 1
+      Udieresis: 1
 
   uni0302.prop:  # COMBINING CIRCUMFLEX ACCENT
     advance_width: 0
@@ -987,14 +993,15 @@ glyphs:
       dotlessi: -1
       dotlessj: -1
       Z: -1
-    mark_base_x_adjust:  # overrides for combining mark only
-      dotlessi: 0
-      dotlessj: 0
       germandbls: -1
       H: -1
       mu: -1
       pi: -1
       Thorn: -1
+    mark_base_x_adjust:  # overrides for combining mark only
+      uni0157: 1
+      dotlessi: 0
+      dotlessj: 0
 
   uni0303.prop:  # COMBINING TILDE
     advance_width: 0
@@ -1024,14 +1031,8 @@ glyphs:
       w: 1
       y: 1
       z: 1
-    mark_base_x_adjust:  # overrides for combining mark only
-      igrave: 1
-      uni013C: 1
       W: 1
       Y: 1
-      dotlessi: 1
-      dotlessj: 1
-      iogonek.dotless: 1
       AE: 1
       ae: 1
       B: 1
@@ -1058,6 +1059,14 @@ glyphs:
       v: 1
       X: 1
       x: 1
+    mark_base_x_adjust:  # overrides for combining mark only
+      uni0157: 1
+      igrave: 1
+      uni013C: 1
+      dotlessi: 1
+      dotlessj: 1
+      iogonek.dotless: 1
+      lacute: -1
 
   uni0304.prop:  # COMBINING MACRON
     advance_width: 0
@@ -1065,10 +1074,11 @@ glyphs:
     y_offset: 7
     top_mark_y: 9
     bitmap: *MACRON
-    mark_base_x_adjust:  # overrides for combining mark only
-      igrave: 1
+    base_x_adjust:
       Eth: 1
       Germandbls: 1
+    mark_base_x_adjust:  # overrides for combining mark only
+      igrave: 1
 
   uni0307.prop:  # COMBINING DOT ABOVE
     advance_width: 0
@@ -1076,10 +1086,11 @@ glyphs:
     y_offset: 7
     top_mark_y: 9
     bitmap: *DOTACCENT
-    mark_base_x_adjust:  # overrides for combining mark only
-      igrave: 1
+    base_x_adjust:
       Eth: 1
       Germandbls: 1
+    mark_base_x_adjust:  # overrides for combining mark only
+      igrave: 1
 
   uni0308.prop:  # COMBINING DIAERESIS
     advance_width: 0
@@ -1087,10 +1098,11 @@ glyphs:
     y_offset: 7
     top_mark_y: 9
     bitmap: *DIERESIS
-    mark_base_x_adjust:  # overrides for combining mark only
-      igrave: 1
+    base_x_adjust:
       Eth: 1
       Germandbls: 1
+    mark_base_x_adjust:  # overrides for combining mark only
+      igrave: 1
 
   uni030A.prop:  # COMBINING RING ABOVE
     advance_width: 0
@@ -1098,14 +1110,15 @@ glyphs:
     y_offset: 7
     top_mark_y: 11
     bitmap: *RING
+    base_x_adjust:
+      Eth: 1
+      Germandbls: 1
     base_y_adjust:
       U: -1
       U.narrow: -1
     mark_base_x_adjust:  # overrides for combining mark only
       igrave: 1
       uni013C: 1
-      Eth: 1
-      Germandbls: 1
 
   uni030B.prop:  # COMBINING DOUBLE ACUTE ACCENT
     advance_width: 0
@@ -1119,6 +1132,9 @@ glyphs:
       c: 1
       s: 1
       S: 1
+      Eth: 1
+      Germandbls: 1
+      L: 3
     base_y_adjust:  # past the tops of the strokes at their sides
       N: 1
       W: 1
@@ -1126,16 +1142,37 @@ glyphs:
     mark_base_x_adjust:  # overrides for combining mark only
       igrave: 1
       uni013C: 1
-      K: -1
-      k: -1
-      Eth: 1
-      Germandbls: 1
 
   uni0327.prop:  # COMBINING CEDILLA
     advance_width: 0
     is_mark: true
     y_offset: -3
     bitmap: *CEDILLA
+    base_x_adjust:
+      F: -2
+      P: -2
+      f: -1
+      j: -1
+      p: -2
+      q: 2
+      y: -1
+      ae: 1
+      dotlessj: -1
+      Germandbls: 1
+      mu: -2
+      pi: -1
+      Thorn: -2
+      thorn: -2
+      igrave: 1
+      H: -2
+      h: -2
+      M: 3
+      m: 3
+      X: 2
+      x: 2
+      W: 3
+      w: 2
+      Ohm: 2
 
   uni0328.prop:  # COMBINING OGONEK
     advance_width: 0
@@ -1146,16 +1183,59 @@ glyphs:
       A: 2
       C: 1
       E: 2
-      K: 1
-      N: 2
-      S: 1
       a: 2
       c: 1
       e: 2
+      u: 1
+      F: -2
+      P: -2
+      W: 3
+      X: 2
+      f: -1
+      j: -1
+      p: -2
+      q: 2
+      w: 2
+      x: 2
+      y: -1
+      AE: 4
+      dotlessj: -1
+      pi: 2
+      Thorn: -3
+      thorn: -2
+      H: 2
+      M: 3
+      N: 4
+      R: 3
+      h: 2
+      m: 3
+      n: 3
+      D: 1
+      d: 1
+      Z: 2
+      ae: 3
+      Ohm: 2
+      mu: 2
+      t: 1
+      z: 2
+      L: 2
+      Germandbls: 1
+      lacute: -1
+      K: 3
+      k: 3
+      r: -1
+    base_y_adjust:
+      D: 1
+      G: 1
+      K: 1
+      L: 1
+      N: 1
+      R: 1
+      d: 1
       k: 1
       n: 1
-      s: 1
-      u: 1
+      r: 1
+      mu: 3
 
   tonos.prop:  # ΄ U+0384
     y_offset: 7

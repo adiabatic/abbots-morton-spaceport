@@ -3,22 +3,22 @@
   "font": "target/test-scratch/readback/full-guarded-formation-longer/font.otf",
   "checked": {
     "gsub_budget": {
-      "gsub_bytes": 20368,
-      "lookups": 41,
-      "subtables": 121,
-      "lookuplist_offset_headroom": 64991,
-      "subtable_offset_headroom": 63589,
-      "tightest_lookup_index": 27,
+      "gsub_bytes": 20614,
+      "lookups": 43,
+      "subtables": 127,
+      "lookuplist_offset_headroom": 64963,
+      "subtable_offset_headroom": 63461,
+      "tightest_lookup_index": 29,
       "floor": 16384,
       "largest_group_rule_bytes": 1520,
-      "largest_group_lookup_index": 32,
+      "largest_group_lookup_index": 34,
       "largest_group_subtable_index": 6,
       "group_rule_bytes_ceiling": 49151
     },
     "gsub_features": 7,
-    "gsub_lookups_flag_checked": 41,
+    "gsub_lookups_flag_checked": 43,
     "boundary_glyphs": {
-      "substituted_positions": 1964,
+      "substituted_positions": 1973,
       "uni200C": {
         "advance": 0,
         "inked": false
@@ -32,7 +32,7 @@
     "isolation": {
       "cmap_letters": 9,
       "copies": 9,
-      "positions_checked": 1965
+      "positions_checked": 1977
     },
     "marker_substitutions": 8,
     "guarded_rows": 8,
@@ -69,8 +69,8 @@
     },
     "anchorless_copies": 9,
     "foreign_lookups": {
-      "gsub_lookups": 4,
-      "ccmp": 2,
+      "gsub_lookups": 6,
+      "ccmp": 3,
       "gpos_lookups": 13,
       "kern": 1,
       "mark": 11,
@@ -82,10 +82,10 @@
     }
   },
   "divergences": [
-    "formation guarded: row 0 (qsDay qsUtter) resolves through lookup 6, which also forms qsDay qsUtter qsTea, a ligature a shaper takes in the row's place",
-    "formation guarded: row 1 (qsDay qsUtter) resolves through lookup 6, which also forms qsDay qsUtter qsTea, a ligature a shaper takes in the row's place",
-    "formation guarded: row 3 (qsDay qsUtter) resolves through lookup 6, which also forms qsDay qsUtter qsTea, a ligature a shaper takes in the row's place",
-    "formation guarded: row 7 (qsDay qsUtter) resolves through lookup 6, which also forms qsDay qsUtter qsTea, a ligature a shaper takes in the row's place"
+    "formation guarded: row 0 (qsDay qsUtter) resolves through lookup 8, which also forms qsDay qsUtter qsTea, a ligature a shaper takes in the row's place",
+    "formation guarded: row 1 (qsDay qsUtter) resolves through lookup 8, which also forms qsDay qsUtter qsTea, a ligature a shaper takes in the row's place",
+    "formation guarded: row 3 (qsDay qsUtter) resolves through lookup 8, which also forms qsDay qsUtter qsTea, a ligature a shaper takes in the row's place",
+    "formation guarded: row 7 (qsDay qsUtter) resolves through lookup 8, which also forms qsDay qsUtter qsTea, a ligature a shaper takes in the row's place"
   ],
   "divergence_count": 4
 }

@@ -1,12 +1,12 @@
 // What the build's intent is computed from: a request's `intent_sources`, and the glyph files and the glyph-name map it names, read into records of read-back's own. The YAML reader is the spec loader's, and nothing else is shared with the font compile, so a fault in how the compile reads a file does not hide here.
 //
-// The glyph files merge in the order given, and a file's documents in theirs. Of the documents of one file that hold `metadata` the last decides, and one whose metadata is null or empty leaves the file with none; the last file with metadata gives the font's. Glyph records and Latin kern rules merge by key, a later one in the earlier one's place. Keys that no rule of the intent reads are passed over.
+// The glyph files merge in the order given, and a file's documents in theirs. Of the documents of one file that hold `metadata` the last decides, and one whose metadata is null or empty leaves the file with none; the last file with metadata gives the font's. Glyph records and Latin kern rules merge by key, a later one in the earlier one's place. The last `letters_with_marks` stands, and gives every letter and combining mark of its lists a record once the files are merged, a composite whose accent is the mark, but where the letter has no anchor on the mark's side, or where a composite draws it with that mark's bitmap as its one accent and the letter does not kern as another. Keys that no rule of the intent reads are passed over.
 //
 // A failure of a file is `<path>:<line>: <message>`. A glyph that is no mapping, and an `advance_width` that is a scalar but no integer, are kept as they are, for `readback_senior.blood` to refuse among the records the font is made of.
 namespace ams_build
 
 /// The top-level keys of a glyph file's document.
-priv const GLYPH_DOCUMENT_KEYS: [str; 4] = ["glyphs", "kern_groups", "kerning", "metadata"]
+priv const GLYPH_DOCUMENT_KEYS: [str; 5] = ["glyphs", "kern_groups", "kerning", "letters_with_marks", "metadata"]
 
 /// A record's `advance_width`: none, a whole number of pixels, or what `repr` writes of a scalar that is no integer.
 pub enum SourceAdvance {
@@ -148,6 +148,8 @@ pub struct FontFiles {
     pub kerning: Map<str, SourceKern>,
     pub pixel_size: i64,
     pub metadata: SourceMetadata,
+    /// The lists of `letters_with_marks`, letters, marks and the glyphs left out, and the file that gives them.
+    listed: (Vec<str>, Vec<str>, Vec<str>, u32),
 }
 
 /// The glyph file that holds a key last, relative to `root` where it lies under it.
@@ -555,6 +557,13 @@ priv fn merge_glyph_file(doc: ams_spec.Composed, file: u32, mut files: FontFiles
                     let read = source_kern(doc, rule.value, name)?
                     files.kerning.insert(name, read)
                 }
+            } else if key == "letters_with_marks" {
+                files.listed = ([], [], [], file)
+                for list in source_pairs(doc, pair.value, "`letters_with_marks`")? {
+                    let name = doc.text(doc.node(list.key)).to_owned()
+                    let read = node_texts(doc, list.value, "`letters_with_marks.$name`")?
+                    if name == "letters" { files.listed.0 = read } else if name == "marks" { files.listed.1 = read } else { files.listed.2 = read }
+                }
             }
         }
     }
@@ -578,7 +587,7 @@ pub struct FileMerge {
     kept: Option<KeptMetadata>,
 }
 
-pub fn FileMerge.new() -> FileMerge { FileMerge { files: FontFiles { paths: [], glyphs: Map.new(), records: [], kerning: Map.new(), pixel_size: 0, metadata: SourceMetadata {} }, kept: .None } }
+pub fn FileMerge.new() -> FileMerge { FileMerge { files: FontFiles { paths: [], glyphs: Map.new(), records: [], kerning: Map.new(), pixel_size: 0, metadata: SourceMetadata {}, listed: ([], [], [], 0) }, kept: .None } }
 
 /// Merges the next file, by its path and its text.
 pub fn FileMerge.add(mut m: FileMerge, path: str, text: str) fails { BuildError } {
@@ -589,8 +598,41 @@ pub fn FileMerge.add(mut m: FileMerge, path: str, text: str) fails { BuildError 
     if told is .Some(node) { m.kept = .Some(KeptMetadata { doc, node, path: path.clone() }) }
 }
 
+/// The record of a glyph by its name, the proportional one before the plain one.
+priv fn FontFiles.record_of(f: FontFiles, name: str) -> Option<u32> {
+    let held = f.glyphs.get_view("$name.prop")
+    if held.is_none() { held = f.glyphs.get_view(name) }
+    let .Some(entry) = held else { return .None }
+    if entry.record == NO_RECORD { .None } else { .Some(entry.record) }
+}
+
+/// Adds the records of the listed letters with the listed marks. What the compile refuses in the lists gives none.
+priv fn FontFiles.add_typed(mut f: FontFiles) {
+    // Each letter that a composite draws with one accent, with the accent's side and the place of its bitmap.
+    let drawn: Set<(str, bool, u64)> = Set.new()
+    for record in f.records {
+        let .Some(base) = record.base.clone() else { continue }
+        if record.top.is_some() == record.bottom.is_some() { continue }
+        let .Some(accent) = f.record_of(record.top.clone() ?? record.bottom.clone() ?? "") else { continue }
+        let _ = drawn.insert((base, record.top.is_some(), f.records[accent].place()))
+    }
+    let (letters, marks, except, file) = f.listed.clone()
+    for letter in letters {
+        let .Some(base) = f.record_of(letter) else { continue }
+        for mark in marks {
+            let .Some(own) = f.record_of(mark) else { continue }
+            let on_top = (f.records[own].y_offset ?? 0) >= 0
+            let anchor = if on_top { f.records[base].top_mark_y } else { f.records[base].bottom_mark_y }
+            if anchor.is_none() || except.contains("${letter}_$mark") || (f.records[base].kerns_as.is_none() && drawn.contains((letter.clone(), on_top, f.records[own].place()))) { continue }
+            f.glyphs.insert("${letter}_$mark.prop", SourceEntry { record: list_place(f.records.len()), other: .None, file })
+            f.records.push(SourceRecord { base: .Some(letter.clone()), top: if on_top { .Some(mark.clone()) } else { .None }, bottom: if on_top { .None } else { .Some(mark.clone()) } })
+        }
+    }
+}
+
 pub fn FileMerge.finish(move m: FileMerge) -> FontFiles fails { BuildError } {
     let FileMerge { files, kept } = m
+    files.add_typed()
     let .Some(found) = kept else { fail build_failure("no glyph file holds the font's `metadata`, whose `pixel_size` the intent reads") }
     let read = source_metadata(found.doc, found.node) catch { BuildError { message } => fail build_failure("${found.path}:$message") }
     files.pixel_size = read.0

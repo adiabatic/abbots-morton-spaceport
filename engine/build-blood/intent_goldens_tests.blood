@@ -107,7 +107,7 @@ priv fn right_refusal(name: str) -> str {
         "refused-proportional-twice" => "$store: glyph b.alt.prop and $store: glyph b.prop.alt both name b.alt in the proportional fonts, of which the compile keeps only the later; rename one",
         "refused-code-point-twice" => "$store: glyph e.prop and $store: glyph uni0065.prop both stand for U+0065, $twice",
         "refused-code-point-twice-with-a-rune" => "$store: glyph uni00B7 and the glyph chain: glyph periodcentered both stand for U+00B7, $twice",
-        "refused-document-list" | "refused-document-key" => "<root>/$store: a document is not a mapping of glyphs, kern_groups, kerning, metadata",
+        "refused-document-list" | "refused-document-key" => "<root>/$store: a document is not a mapping of glyphs, kern_groups, kerning, letters_with_marks, metadata",
         "refused-names-list" => "<root>/postscript_glyph_names.yaml: the glyph-name map is no mapping",
         _ => "no refusal is written here for $name",
     }
@@ -207,7 +207,7 @@ test "the compile and the intent refuse a document that is a list, and two glyph
         let ran: u64 = 0
         for (name, held) in intent_cases(doc, scratch.path())? {
             let parts: Vec<str> = match name {
-                "refused-document-list" => ["store.yaml: a document is not a mapping of glyphs, kern_groups, kerning, metadata"],
+                "refused-document-list" => ["store.yaml: a document is not a mapping of glyphs, kern_groups, kerning, letters_with_marks, metadata"],
                 "refused-code-point-twice" => ["both stand for U+0065", "e", "uni0065"],
                 "refused-code-point-twice-with-a-rune" => ["both stand for U+00B7", "uni00B7", "periodcentered"],
                 _ => [],
@@ -337,14 +337,17 @@ test "a read-back given the sources says what one given their intent says, and t
 }
 
 /// The divergence lines of a read-back's report about the Latin kerning.
-priv fn kern_lines(answer: str) -> Vec<str> fails { ams_kernel.JsonError } {
+priv fn kern_lines(answer: str) -> Vec<str> fails { ams_kernel.JsonError } { lines_about(answer, "Latin kern: ")? }
+
+/// The divergence lines of a read-back's report about one of its subjects.
+priv fn lines_about(answer: str, subject: str) -> Vec<str> fails { ams_kernel.JsonError } {
     let doc = ams_kernel.parse_json(answer)?
     let report = ams_kernel.parse_json(doc.text(ams_sweep.field_of(doc, doc.root, "summary")))?
     let listed = ams_sweep.field_of(report, report.root, "divergences")
     let out: Vec<str> = []
     for at in 0..report.len(listed) {
         let line = report.text(report.item(listed, at)).to_owned()
-        if line.contains("Latin kern: ") { out.push(line[line.find("Latin kern: ") ?? 0..].clone()) }
+        if line.contains(subject) { out.push(line[line.find(subject) ?? 0..].clone()) }
     }
     out
 }
@@ -419,5 +422,44 @@ test "a read-back finds the lookup that spaces a pair before a mark where it doe
             let lines = std.text.join(kern_lines(checkout_read_back(held)?)?, "\n")
             std.test.assert_msg(if kern == "" { lines == "" } else { lines.contains(kern) }, "$made: $lines")
         }
+    }
+}
+
+test "a read-back holds the font to one glyph for a listed letter and mark, and to two before another mark" {
+    provide { std.sys.Host, ams_sweep.Posix } {
+        let doc = ams_kernel.parse_json(std.sys.Fs.read_text("${package_file(INTENT_CASES)}/cases.json")?)?
+        let scratch = std.r#test.TempDir.with_prefix("ams-build-intent-typed")?
+        defer scratch.close()?
+        let .Some(held) = intent_case(doc, "rules-kerning", scratch.path())? else { assert false }
+        let store = "${held.root}/${doc.text(doc.item(ams_sweep.field_of(doc, doc.root, "glyph_files"), 1))}"
+        let letters = "glyphs:\n  x: {bitmap: ['#'], top_mark_y: 2}\n  uni0301: {bitmap: ['#'], is_mark: true, advance_width: 0}\n  uni0304: {bitmap: ['###'], is_mark: true, advance_width: 0}\n"
+        let listed = "${letters}letters_with_marks: {letters: [x], marks: [uni0301, uni0304]}\n"
+        // The font draws the glyphs whole, each at a code point of its own, so that only the code below makes them of the letter and the marks.
+        let names = "${held.root}/postscript_glyph_names.yaml"
+        std.sys.Fs.write_atomic(names, "${std.sys.Fs.read_text(names)?}\nx_uni0301: 0xF101\nx_uni0304: 0xF102\n")?
+        let drawn = "$letters  x_uni0301: {bitmap: ['#', ' ', '#']}\n  x_uni0304: {bitmap: ['###', '   ', ' # ']}\n"
+        let code = r#"[{"lookup":"joined","statements":[{"sub":["x","uni0301"],"by":"x_uni0301"},{"sub":["x","uni0304"],"by":"x_uni0304"}]},{"feature":"ccmp","statements":[{"lookup":"rules","statements":[{"chain":"sub","before":[],"at":[["x"],[["uni0301","uni0304"]]],"after":[["uni0301","uni0304"]]},{"chain":"sub","before":[],"at":[["x","joined"],[["uni0301","uni0304"]]],"after":[]}]}]}]"#
+        let guard = r#"{"chain":"sub","before":[],"at":[["x"],[["uni0301","uni0304"]]],"after":[["uni0301","uni0304"]]},"#
+        for (made, wanted) in [
+            (code.clone(), ""),
+            ("[]", "ccmp: the font does not substitute x and uni0301 to x_uni0301, which the glyph files give"),
+            (code.replace(r#""by":"x_uni0304""#, r#""by":"x_uni0301""#), "ccmp: the font substitutes x and uni0304 to x_uni0301, which the glyph files do not give"),
+            // The rule that keeps two marks apart is missing, or lacks one of the marks.
+            (code.replace(guard, ""), "ccmp: rule 0 of GSUB lookup 1 is not the substitution of one letter before one mark"),
+            (code.replace(guard, guard.replace(r#""after":[["uni0301","uni0304"]]"#, r#""after":["uni0301"]"#)), "ccmp: rule 0 of GSUB lookup 1 is not the substitution of one letter before one mark"),
+            // A longer ligature takes in the letter after the mark.
+            (code.replace(r#"{"sub":["x","uni0304"]"#, r#"{"sub":["x","uni0304","x"],"by":"x"},{"sub":["x","uni0304"]"#), "ccmp: rule 1 of GSUB lookup 1 is not the substitution of one letter before one mark"),
+        ] {
+            assert wanted == "" || made != code
+            std.sys.Fs.write_atomic(store, drawn)?
+            let refused = checkout_compiled_with(held, made)?
+            std.test.assert_msg(refused == "", refused)
+            std.sys.Fs.write_atomic(store, listed)?
+            let lines = std.text.join(lines_about(checkout_read_back(held)?, "ccmp: ")?, "\n")
+            std.test.assert_msg(if wanted == "" { lines == "" } else { lines.contains(wanted) }, "$made: $lines")
+        }
+        // What the compile itself makes of the lists has all that they give, the drawings and the advances with it.
+        assert checkout_compiled(held)? == ""
+        assert intent_differs(checkout_read_back(held)?)? == ""
     }
 }

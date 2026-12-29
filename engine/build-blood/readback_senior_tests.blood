@@ -130,13 +130,22 @@ test "a record with a base and a drawing draws its own" {
     for one in [" odrawn:150 ", " oempty:350 ", " oplain:350 "] { assert shown.contains(one) }
 }
 
+test "a listed letter and mark are a glyph as wide as the letter and the mark's ink, and no other mark sits on it" {
+    let glyphs = "  l.prop: {bitmap: ['#'], top_mark_y: 7}\n  o.prop: {bitmap: ['###'], top_mark_y: 7, bottom_mark_y: 0}\n  tilde: {bitmap: &TILDE [' # #']}\n  uni0303.prop: {bitmap: *TILDE, is_mark: true, advance_width: 0, y_offset: 7, mark_base_x_adjust: {l: 2}}\n  uni0327.prop: {bitmap: ['  #'], is_mark: true, advance_width: 0, y_offset: -3, base_x_adjust: {o: 1}}\n  otilde.prop: {base: o, top: tilde}\nletters_with_marks: {letters: [l, o, z], marks: [uni0303, uni0327]}\n"
+    let held = senior_of(glyphs, [], [])?
+    assert advances_shown(held).contains(" otilde:300 l_uni0303:300 o_uni0327:300 ") && !advances_shown(held).contains("o_uni0303")
+    let classes = classes_shown(glyphs)?
+    assert classes.contains("otilde:1 ") && !classes.contains("_uni")
+}
+
 test "a glyph whose name is still proportional is mapped nowhere" {
     assert cmap_shown(senior_of("  w.prop.prop: {bitmap: ['###']}\n  w.prop: {bitmap: ['#']}\n  d.prop.alt: {bitmap: ['#']}\n", [], [])?) == "U+0020:space U+0077:w U+200C:uni200C U+F020:d.alt "
 }
 
 test "GDEF classes the marks and the bases of a side that a mark sits on" {
-    let bases = "  a: {bitmap: ['#'], top_mark_y: 6}\n  c: {bitmap: ['#'], bottom_mark_y: 0}\n  e: {advance_width: 3, top_mark_y: 2, bottom_mark_y: 0}\n  f: {top_mark_y: 2}\n  g: {bitmap: [], bottom_mark_y: 0}\n  h: {bitmap: ['#']}\n  i: {base: a, top: acute, top_mark_y: 8}\n  j: {bitmap: ['#'], top_mark_y: 6, is_mark: false}\n"
-    let top = "  acute: {bitmap: ['#'], is_mark: true, y_offset: 7}\n"
+    let bases = "  a: {bitmap: ['#'], top_mark_y: 6}\n  c: {bitmap: ['#'], bottom_mark_y: 0}\n  e: {advance_width: 3, top_mark_y: 2, bottom_mark_y: 0}\n  f: {top_mark_y: 2}\n  g: {bitmap: [], bottom_mark_y: 0}\n  h: {bitmap: ['#']}\n  i: {base: a, top: bar, top_mark_y: 8}\n  bar: {bitmap: ['#']}\n  j: {bitmap: ['#'], top_mark_y: 6, is_mark: false}\n"
+    // No mark sits on a composite whose accent is a mark.
+    let top = "  acute: {bitmap: ['#'], is_mark: true, y_offset: 7}\n  k: {base: a, top: acute}\n"
     let below = "  cedilla: {bitmap: ['#'], is_mark: true, y_offset: -1}\n"
     assert classes_shown("$bases$top")? == "a:1 e:1 i:1 j:1 acute:3 "
     assert classes_shown("$bases  ring: {bitmap: ['#'], is_mark: true, y_offset: 0}\n")? == "a:1 e:1 i:1 j:1 ring:3 " && classes_shown("$bases  dot: {bitmap: ['#'], is_mark: true}\n")? == "a:1 e:1 i:1 j:1 dot:3 "

@@ -363,6 +363,7 @@ glyphs:
 
   pi.prop:  # π Greek small letter pi
     top_mark_y: 7
+    bottom_mark_y: 0
     bitmap:
       - "######" #
       - " #  # "
@@ -401,6 +402,8 @@ glyphs:
       - "#  #   " #
 
   Ohm.prop:  # Ω Ohm sign
+    top_mark_y: 9
+    bottom_mark_y: 0
     bitmap:
       - " ### "
       - "#   #"

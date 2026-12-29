@@ -1,6 +1,6 @@
 // The ink the build intends for each glyph, computed from the bitmaps of the records apart from the compile, and the font's outlines and left side bearings held to it.
 //
-// A pixel is a square of the pixel size. A bitmap stands with its bottom row at the record's `y_offset`. A composite draws its base's bitmap and an accent above and below it: the canvas is as wide as the widest part, each part is centered on it with an odd pixel to the right, a top accent's bottom and a bottom accent's top sit on the base's anchor, and the anchor's place across and the adjustments of the combining mark that shares the accent's bitmap move it. The ink is centered in the advance the glyph has before Quikscript glyphs are set closer, or on the origin in a glyph of no advance, with an odd pixel to its left. `space` draws nothing, and `.notdef` is a box of its own.
+// A pixel is a square of the pixel size. A bitmap stands with its bottom row at the record's `y_offset`. A composite draws its base's bitmap and an accent above and below it: the canvas is as wide as the widest part, each part is centered on it with an odd pixel to the right, a top accent's bottom and a bottom accent's top sit on the base's anchor, and the anchor's place across and the adjustments of the combining mark that shares the accent's bitmap move it. An accent that is a combining mark itself is centered on the base, with an odd pixel to the right, and moved as the font attaches it, and its canvas is the base's with room for the mark's ink. The ink is centered in the advance the glyph has before Quikscript glyphs are set closer, or on the origin in a glyph of no advance, with an odd pixel to its left. `space` draws nothing, and `.notdef` is a box of its own.
 //
 // Both sides are compared as the bands of `readback_bold.blood`, so an outline is held to its ink whatever contours draw it.
 namespace ams_build
@@ -62,6 +62,19 @@ priv fn own_drawing(record: SourceRecord) -> PixelDrawing {
     out
 }
 
+/// The canvas of a letter and the combining mark on it: the columns of the letter's left edge and of the mark's, and its width. `wide` is how wide the letter is drawn, and `moved` is what the mark's adjustments for the letter come to.
+pub fn typed_canvas(letter: SourceRecord, wide: i64, mark: SourceRecord, moved: i64) -> (i64, i64, i64) {
+    let aside = (if (mark.y_offset ?? 0) >= 0 { letter.top_mark_x } else { letter.bottom_mark_x }) ?? 0
+    let left = half_down(wide - mark.width()).saturating_add(aside).saturating_add(moved)
+    let from: i64 = 0
+    let to = wide
+    if mark.bitmap is .Some(bitmap) { for run in bitmap.ink {
+        from = std.num.min(from, left.saturating_add(run.first))
+        to = std.num.max(to, left.saturating_add(run.end))
+    } }
+    (-from, left.saturating_sub(from), to.saturating_sub(from))
+}
+
 /// A composite's drawing, or None for one the compile refuses.
 priv fn composite_drawing(held: SeniorGlyphs, record: u32, across: Map<u64, u32>, up: Map<u64, u32>) -> Option<PixelDrawing> {
     let .Some(stated) = held.records[record].base.clone() else { return .None }
@@ -83,12 +96,19 @@ priv fn composite_drawing(held: SeniorGlyphs, record: u32, across: Map<u64, u32>
         bottom = std.num.min(bottom, foot)
         let canvas = std.num.max(out.width, width)
         let shift = half_down(canvas - out.width)
+        let aside = (if on_top { held.records[below].top_mark_x } else { held.records[below].bottom_mark_x }) ?? 0
+        let moved = held.adjusted(across, accent, named, true)
+        let left = half_down(canvas - width).saturating_add(aside).saturating_add(moved)
+        if held.records[drawn].is_mark {
+            let placed = typed_canvas(held.records[below], out.width, held.records[drawn], moved)
+            shift = placed.0
+            left = placed.1
+            canvas = placed.2
+        }
         for at in 0..out.ink.len() {
             let run = out.ink[at]
             out.ink[at] = PlacedRun { row: run.row, first: run.first.saturating_add(shift), end: run.end.saturating_add(shift) }
         }
-        let aside = (if on_top { held.records[below].top_mark_x } else { held.records[below].bottom_mark_x }) ?? 0
-        let left = half_down(canvas - width).saturating_add(aside).saturating_add(held.adjusted(across, accent, named, true))
         out.place(held.records[drawn], foot, left)
         out.rows = top.saturating_sub(bottom)
         out.width = canvas

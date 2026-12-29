@@ -1,7 +1,7 @@
 // The intent of Senior Regular, computed from the records the glyph chain minted, the glyph files, the glyph-name map and the runes' code points: which glyphs the font holds under which names, each one's advance, the cmap, and the GDEF classes. These are the font compile's rules, stated apart from it: nothing here calls the compile or reads a record it made. A rule that changes in the compile on purpose changes here too.
 //
 // - The glyphs. A rune record stands under its name with `.prop` after it for a `qs` glyph, and under its name for any other. A key that ends in `.prop`, or holds `.prop.`, names its glyph without that part and stands in place of the plain record of that name. A rune record stands in place of a glyph file's record of the same glyph. `uni200C` is there with no ink and no width when no rune record has its name, `space` is there seven pixels wide when neither a rune record nor a glyph file's record has its name, and `.notdef` always is. A font of runes alone holds no glyph-file record.
-// - The advances. A record's `advance_width` in pixels, or its drawing's width with a blank pixel on each side, less the pixel by which Senior sets Quikscript glyphs closer; a glyph with neither is seven pixels wide. A composite, a record with a base and no row of its own, is as wide as the widest of its parts.
+// - The advances. A record's `advance_width` in pixels, or its drawing's width with a blank pixel on each side, less the pixel by which Senior sets Quikscript glyphs closer; a glyph with neither is seven pixels wide. A composite, a record with a base and no row of its own, is as wide as the widest of its parts, or, where its accent is a combining mark, as the letter's bitmap and the mark's ink together.
 // - The cmap. A rune's glyph at the code point its rune file gives, `space` at U+0020, and any other glyph at the code point its name stands for; a glyph whose name still holds a proportional part, at none.
 // - The GDEF classes. A combining mark is of class 3 and a glyph with an anchor of a side that a mark sits on is of class 1, and none is classed where no mark or no anchored glyph exists.
 //
@@ -67,9 +67,11 @@ pub fn SeniorGlyphs.adjusting_marks(s: SeniorGlyphs, across: bool) -> Map<u64, u
     out
 }
 
-/// How many pixels the mark that `accent` draws moves over a base, right where `across` and up otherwise.
+/// How many pixels the mark that `accent` draws moves over a base, right where `across` and up otherwise. An accent that is a mark itself moves as the font attaches it.
 pub fn SeniorGlyphs.adjusted(s: SeniorGlyphs, marks: Map<u64, u32>, accent: u64, base: str, across: bool) -> i64 {
-    let place = s.records[s.glyphs[accent].record].place()
+    let own = s.records[s.glyphs[accent].record]
+    if own.is_mark { return if across { mark_move(own.mark_base_x_adjust, own.base_x_adjust, base) } else { mark_move(own.mark_base_y_adjust, own.base_y_adjust, base) } }
+    let place = own.place()
     if place == NO_PLACE { return 0 }
     let mark = marks.get_cloned(place) ?? NO_RECORD
     if mark == NO_RECORD { return 0 }
@@ -132,7 +134,8 @@ pub fn SeniorGlyphs.composed(s: SeniorGlyphs, record: u32, marks: Map<u64, u32>)
         let top = std.num.max(bottom.saturating_add(height), foot.saturating_add(drawn))
         bottom = std.num.min(bottom, foot)
         height = top.saturating_sub(bottom)
-        width = std.num.max(width, s.records[s.glyphs[accent].record].width())
+        let mark = s.records[s.glyphs[accent].record]
+        width = if mark.is_mark { typed_canvas(s.records[below], width, mark, s.adjusted(marks, accent, named, true)).2 } else { std.num.max(width, mark.width()) }
         if height <= 0 {
             height = 0
             width = 0
@@ -141,9 +144,18 @@ pub fn SeniorGlyphs.composed(s: SeniorGlyphs, record: u32, marks: Map<u64, u32>)
     .Some((height, width))
 }
 
-/// The base's record where a record is a composite of one accent that holds a mark on a side by its base's anchor, or None.
+/// The letter and the combining mark typed after it that a composite of one accent stands for, or None for any other glyph.
+pub fn SeniorGlyphs.typed(s: SeniorGlyphs, record: u32) -> Option<(u64, u64)> {
+    let held = s.records[record]
+    if held.rows() > 0 || held.top.is_some() == held.bottom.is_some() { return .None }
+    let .Some(letter) = s.part(s.base_name(held.base.clone() ?? "")) else { return .None }
+    let .Some(accent) = s.part(held.top.clone() ?? held.bottom.clone() ?? "") else { return .None }
+    if s.records[s.glyphs[accent].record].is_mark { .Some((letter, accent)) } else { .None }
+}
+
+/// The base's record where a record is a composite of one accent that holds a mark on a side by its base's anchor, or None. One whose accent is a mark holds no other, since the font leaves a letter and two marks as they are.
 pub fn SeniorGlyphs.seat_base(s: SeniorGlyphs, record: u32, on_top: bool) -> Option<u32> {
-    if s.records[record].is_mark || s.records[record].rows() > 0 || (s.records[record].top.is_some() && s.records[record].bottom.is_some()) { return .None }
+    if s.records[record].is_mark || s.records[record].rows() > 0 || (s.records[record].top.is_some() && s.records[record].bottom.is_some()) || s.typed(record).is_some() { return .None }
     let .Some(stated) = s.records[record].base.clone() else { return .None }
     let .Some(base) = s.part(s.base_name(stated)) else { return .None }
     let below = s.glyphs[base].record

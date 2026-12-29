@@ -3,22 +3,22 @@
   "font": "target/test-scratch/readback/full-retargeted/font.otf",
   "checked": {
     "gsub_budget": {
-      "gsub_bytes": 20358,
-      "lookups": 41,
-      "subtables": 121,
-      "lookuplist_offset_headroom": 64991,
-      "subtable_offset_headroom": 63589,
-      "tightest_lookup_index": 27,
+      "gsub_bytes": 20604,
+      "lookups": 43,
+      "subtables": 127,
+      "lookuplist_offset_headroom": 64963,
+      "subtable_offset_headroom": 63461,
+      "tightest_lookup_index": 29,
       "floor": 16384,
       "largest_group_rule_bytes": 1520,
-      "largest_group_lookup_index": 32,
+      "largest_group_lookup_index": 34,
       "largest_group_subtable_index": 6,
       "group_rule_bytes_ceiling": 49151
     },
     "gsub_features": 7,
-    "gsub_lookups_flag_checked": 41,
+    "gsub_lookups_flag_checked": 43,
     "boundary_glyphs": {
-      "substituted_positions": 1963,
+      "substituted_positions": 1972,
       "uni200C": {
         "advance": 0,
         "inked": false
@@ -32,7 +32,7 @@
     "isolation": {
       "cmap_letters": 9,
       "copies": 9,
-      "positions_checked": 1964
+      "positions_checked": 1976
     },
     "marker_substitutions": 8,
     "guarded_rows": 8,
@@ -69,8 +69,8 @@
     },
     "anchorless_copies": 9,
     "foreign_lookups": {
-      "gsub_lookups": 4,
-      "ccmp": 2,
+      "gsub_lookups": 6,
+      "ccmp": 3,
       "gpos_lookups": 13,
       "kern": 1,
       "mark": 11,
@@ -82,7 +82,7 @@
     }
   },
   "divergences": [
-    "settle: qsDay bucket 0 (lookup 30) font rule 0 is [{qsDay.full.en-y5.ex-y0 qsDay.full.ex-y0 qsDay.full.ex-y0.locked qsDay.half.en-y0.ex-y0 qsDay.half.en-y0.ex-y0.en-ext-1 qsIt.sole.en-y5.ex-y0.en-ext-1.ex-ext-1 qsIt.sole.en-y5.ex-y0.ex-ext-1 qsIt.sole.ex-y0 qsIt.sole.ex-y0.locked qsOy.sole.en-y5.ex-y0 qsOy.sole.ex-y0 qsOy.sole.ex-y0.locked qsPea.full.en-y5.ex-y0 qsPea.full.en-y5.ex-y0.en-ext-1 qsPea.full.en-y6.ex-y0 qsPea.full.ex-y0 qsPea.full.ex-y0.locked qsTea_qsOy.sole.ex-y0 qsUtter.alternate.en-y5.ex-y0}] [{periodcentered space uni200C}] -> qsPea, expected a piece of plan rule 0, [{qsDay.full.en-y5.ex-y0 qsDay.full.ex-y0 qsDay.full.ex-y0.locked qsDay.half.en-y0.ex-y0 qsDay.half.en-y0.ex-y0.en-ext-1 qsIt.sole.en-y5.ex-y0.en-ext-1.ex-ext-1 qsIt.sole.en-y5.ex-y0.ex-ext-1 qsIt.sole.ex-y0 qsIt.sole.ex-y0.locked qsOy.sole.en-y5.ex-y0 qsOy.sole.ex-y0 qsOy.sole.ex-y0.locked qsPea.full.en-y5.ex-y0 qsPea.full.en-y5.ex-y0.en-ext-1 qsPea.full.en-y6.ex-y0 qsPea.full.ex-y0 qsPea.full.ex-y0.locked qsTea_qsOy.sole.ex-y0 qsUtter.alternate.en-y5.ex-y0}] [{periodcentered space uni200C}] -> qsDay.half.en-y0",
+    "settle: qsDay bucket 0 (lookup 32) font rule 0 is [{qsDay.full.en-y5.ex-y0 qsDay.full.ex-y0 qsDay.full.ex-y0.locked qsDay.half.en-y0.ex-y0 qsDay.half.en-y0.ex-y0.en-ext-1 qsIt.sole.en-y5.ex-y0.en-ext-1.ex-ext-1 qsIt.sole.en-y5.ex-y0.ex-ext-1 qsIt.sole.ex-y0 qsIt.sole.ex-y0.locked qsOy.sole.en-y5.ex-y0 qsOy.sole.ex-y0 qsOy.sole.ex-y0.locked qsPea.full.en-y5.ex-y0 qsPea.full.en-y5.ex-y0.en-ext-1 qsPea.full.en-y6.ex-y0 qsPea.full.ex-y0 qsPea.full.ex-y0.locked qsTea_qsOy.sole.ex-y0 qsUtter.alternate.en-y5.ex-y0}] [{periodcentered space uni200C}] -> qsPea, expected a piece of plan rule 0, [{qsDay.full.en-y5.ex-y0 qsDay.full.ex-y0 qsDay.full.ex-y0.locked qsDay.half.en-y0.ex-y0 qsDay.half.en-y0.ex-y0.en-ext-1 qsIt.sole.en-y5.ex-y0.en-ext-1.ex-ext-1 qsIt.sole.en-y5.ex-y0.ex-ext-1 qsIt.sole.ex-y0 qsIt.sole.ex-y0.locked qsOy.sole.en-y5.ex-y0 qsOy.sole.ex-y0 qsOy.sole.ex-y0.locked qsPea.full.en-y5.ex-y0 qsPea.full.en-y5.ex-y0.en-ext-1 qsPea.full.en-y6.ex-y0 qsPea.full.ex-y0 qsPea.full.ex-y0.locked qsTea_qsOy.sole.ex-y0 qsUtter.alternate.en-y5.ex-y0}] [{periodcentered space uni200C}] -> qsDay.half.en-y0",
     "settle: 730 plan rules confirmed in the font, expected the plan's 770"
   ],
   "divergence_count": 2

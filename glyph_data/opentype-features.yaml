@@ -2,7 +2,7 @@
 #
 # A rule applies in Regular and Bold, or in the one that its `weights` names. The values of the rules that take a pair add up.
 #
-# A rule with `apart` in place of `value` sets how many blank pixels there are between the two letters where their ink comes nearest, in each weight it names, whatever the values add up to. Ink is near on level rows and on rows next to each other, so that letters a pixel apart don't touch at a corner either. An accented letter is measured with its accent. Bold is measured before its strokes widen, by half a pixel. Where two such rules take a pair, the later one decides, so a pair that should stand farther apart goes in a rule of its own after them. `closer_by_at_most` keeps a letter out of its neighbor's space: it says how many pixels closer the rule may bring two letters than if the boxes around them were `apart`. At 1 no letter reaches into the box around another, and at 2 it reaches in by a column. Only single glyphs are measured, so where an accent typed separately is between the two letters, or after them, the pair has the values alone. Between two letters the rules with a `value` therefore decide nothing else, and between a letter and a space, a digit or a mark they decide everything.
+# A rule with `apart` in place of `value` sets how many blank pixels there are between the two letters where their ink comes nearest, in each weight it names, whatever the values add up to. Ink is near on level rows and on rows next to each other, so that letters a pixel apart don't touch at a corner either. An accented letter is measured with its accent, and so is a letter with one combining mark typed after it, which is one glyph (`letters_with_marks` in composites.yaml), named as the letter and the mark, `x_uni0303`. Bold is measured before its strokes widen, by half a pixel. Where two such rules take a pair, the later one decides, so a pair that should stand farther apart goes in a rule of its own after them. `closer_by_at_most` keeps a letter out of its neighbor's space: it says how many pixels closer the rule may bring two letters than if the boxes around them were `apart`. At 1 no letter reaches into the box around another, and at 2 it reaches in by a column. Only single glyphs are measured, so where a combining mark that is part of no glyph is between the two letters, or after them, as with a second accent, the pair has the values alone. Between two letters the rules with a `value` therefore decide nothing else, and between a letter and a space, a digit or a mark they decide everything.
 kerning:
   leave-space-for-j:
     right: [j]
@@ -25,17 +25,22 @@ kerning:
     right: *latin_letters
     apart: {regular: 1, bold: 2}
     closer_by_at_most: 2
-  # A letter a pixel or two wide would be all under or over its neighbor. An i with a wide accent is not that narrow.
+  # A letter a pixel or two wide would be all under or over its neighbor. An i or an l with an accent three pixels wide or wider is not that narrow.
   narrow-letters-before-others:
     left: &narrow_latin_letters [i, iogonek, l]
-    except_left: &wide_accented_i [icircumflex, idieresis, itilde, imacron]
+    except_left: &wide_accented_i_and_l
+      [
+        icircumflex, idieresis, itilde, imacron,
+        dotlessi_uni0302, dotlessi_uni0303, dotlessi_uni0304, dotlessi_uni0308, dotlessi_uni030A, dotlessi_uni030B,
+        l_uni0302, l_uni0303, l_uni0304, l_uni0308, l_uni030A, l_uni030B,
+      ]
     right: *latin_letters
     apart: {regular: 1, bold: 2}
     closer_by_at_most: 1
   narrow-letters-after-others:
     left: *latin_letters
     right: *narrow_latin_letters
-    except_right: *wide_accented_i
+    except_right: *wide_accented_i_and_l
     apart: {regular: 1, bold: 2}
     closer_by_at_most: 1
   # Regular's Shavian letters, in the same two steps.
@@ -71,7 +76,7 @@ kerning:
     left_family: [Aogonek, Eogonek, aogonek, eogonek, iogonek, uni013C]
     right: [j]
     value: 1
-  # A wide accent on a j, as on ĵ, would touch a letter whose left edge is as high as the accent is. Between two letters the rule decides only where an accent is typed separately, and a j without one is no ȷ.
+  # A wide accent on a j, as on ĵ, would touch a letter whose left edge is as high as the accent is. Between two letters the rule decides only where a second accent is typed, and a j without one is no ȷ.
   accented-j-clear-of-tall-letters:
     weights: [regular]
     left: [dotlessj]

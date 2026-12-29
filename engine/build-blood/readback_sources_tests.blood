@@ -100,7 +100,7 @@ test "an advance that is no integer is kept as Python writes it" {
 }
 
 test "what no glyph file writes is refused with its line" {
-    let shape = ": a document is not a mapping of glyphs, kern_groups, kerning, metadata"
+    let shape = ": a document is not a mapping of glyphs, kern_groups, kerning, letters_with_marks, metadata"
     let refused: [(str, str)] = [
         ("- a\n", shape.clone()),
         ("lost\n", shape.clone()),

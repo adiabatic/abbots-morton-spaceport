@@ -245,6 +245,27 @@ test "an accent lands where its mark attaches" {
     }
 }
 
+test "a composite of a letter and a combining mark draws the two where the mark attaches, and is wider than the letter by the ink that reaches past it" {
+    let body = "  l.prop: {bitmap: ['#'], top_mark_y: 2}\n  j.prop: {bitmap: ['  #'], top_mark_y: 2, top_mark_x: 1}\n  w.prop: {bitmap: ['#####'], top_mark_y: 2}\n  uni0303.prop: {bitmap: [' # #', '# # '], is_mark: true, advance_width: 0, base_x_adjust: {l: 1, j: 3}, mark_base_x_adjust: {j: 1}, mark_base_y_adjust: {w: 1}}\n  uni0307.prop: {bitmap: ['  #  '], is_mark: true, advance_width: 0}\n"
+    // The composite's advance, and how many pixels right of the letter's own place the letter is in it.
+    let cases: [(str, str, u16, i64); 5] = [("l", "uni0303", 300, 1), ("j", "uni0303", 350, 0), ("w", "uni0303", 350, 0), ("l", "uni0307", 150, 0), ("w", "uni0307", 350, 0)]
+    for (letter, mark, advance, shift) in cases {
+        let whole_body = "$body  both.prop: {base: $letter, top: $mark}\n"
+        let font = assembly_junior(whole_body)?
+        let .Some(held) = assembly_sources(body)? else { assert false }
+        let .Some(.Feature { statements, .. }) = latin_mark_fea(proportional_records(held.glyphs), 50) else { assert false }
+        let (own, base) = assembly_anchors(statements, mark, letter)
+        let whole: Vec<str> = []
+        assembly_moved(mut whole, assembly_glyph(font, letter).outline, shift * 50, 0)
+        assembly_moved(mut whole, assembly_glyph(font, mark).outline, base.0 - own.0 + shift * 50, base.1 - own.1)
+        whole.sort()
+        let composite: Vec<str> = []
+        assembly_moved(mut composite, assembly_glyph(font, "both").outline, 0, 0)
+        composite.sort()
+        assert composite == whole && assembly_glyph(font, "both").advance == advance
+    }
+}
+
 test "the advance a combining mark is refused with is that of its bitmap, its record or its blank" {
     for (fields, advance) in [("bitmap: ['##']", 200u64), ("bitmap: ['##'], advance_width: 1", 50), ("bitmap: []", 350)] {
         assert assembly_refused("  uni0301.prop: {$fields, is_mark: true}\n") == "the combining mark 'uni0301' has an advance of $advance units, where a mark takes none: give its record `advance_width: 0`"

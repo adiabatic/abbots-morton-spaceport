@@ -7,8 +7,8 @@
 //   A rule with an `apart` names a distance in place of a `value`: each of its pairs is kerned to where the nearest ink of the two glyphs is that many blank pixels apart in Regular's drawing, over the rows of pixels that are level and those next to each other, so that a pair one pixel apart touches at no side and no corner. With a `closer_by_at_most` it brings no pair more than that many pixels closer than the boxes around the two glyphs' ink would be that far apart, which leaves some with their ink farther apart. An accented letter is on a rule's side with its letter, and is measured as it is drawn itself. The last such rule that takes a pair decides, and the values of the other rules are no part of the distance. These rules write one lookup, `ink_kern`, after those of the others, which adds what the other rules' values leave to be added, and which, in a font with marks, passes over none, since an accent typed between or after the two letters is ink that it has not measured. `ink_kern_before_marks` takes that addition back from a pair with a mark after it, so that a pair with a mark in it or after it has the values alone.
 //
 //   Refused, for a rule of either weight, are a rule that names no right side, a value that does not fit 16 bits in font units, a glyph that kerns as one the font lacks or as itself by way of another, a glyph on a side of an `apart` rule that draws nothing or is a Quikscript letter's, and a name that reaches nothing, but a name of an exception that starts with `qs`: which Quikscript glyphs a font holds depends on the font and on the alphabet it is built from.
-// - `ccmp` is written when the font has a top combining mark (`is_mark` with a `y_offset` that is not negative) and a dotted letter with its dotless form (`LATIN_DOTTED`). It substitutes the dotless form before a top mark.
-// - `mark` is written when the font has a combining mark and a base glyph with an anchor. A mark's anchor is at x = 0, since its ink is centered on the origin (with an odd pixel to the left of it), and at the bottom of its bitmap for a top mark or the top of it for a bottom mark. A base's anchor centers the mark's ink in its advance (its `advance_width`, or its bitmap's width and two pixels), with an odd pixel to the right, so that every mark keeps to the pixel grid, moved by `top_mark_x` or `bottom_mark_x` pixels, at `top_mark_y` or `bottom_mark_y` pixels. A mark with adjustments (`base_x_adjust` and `base_y_adjust`, each overridden base by base by `mark_base_x_adjust` and `mark_base_y_adjust`) has a class and a lookup of its own, in which each base's anchor is moved by the mark's adjustment for it; the others share `@mark_top` and `@mark_bottom`, but a mark whose width is odd where the first one's is even, or the other way around, has a class of its own. A composite with one accent needs no anchor of its own: a mark sits over or under its base where a composite of the base and that mark alone would draw it (by `base_x_adjust` and `base_y_adjust`, so on whole pixels), or, on a side where the composite has an accent, a blank row past that accent. A mark for which that comes to another anchor than for the marks it would share a class with has a class of its own too.
+// - `ccmp` is written when the font has a top combining mark (`is_mark` with a `y_offset` that is not negative) and a dotted letter with its dotless form (`LATIN_DOTTED`). It substitutes the dotless form before a top mark, and before a mark below that a top mark comes after, where the letter has an anchor for the mark below. It is also written when a composite has a combining mark as its one accent, as `x_uni0303` has: after the dots are gone it makes that composite of the letter and the mark, and `kern` measures the two as one glyph. Before another mark it leaves both alone, so that each of two marks is placed by `mark` and `mkmk`.
+// - `mark` is written when the font has a combining mark and a base glyph with an anchor. A mark's anchor is at x = 0, since its ink is centered on the origin (with an odd pixel to the left of it), and at the bottom of its bitmap for a top mark or the top of it for a bottom mark. A base's anchor centers the mark's ink in its advance (its `advance_width`, or its bitmap's width and two pixels), with an odd pixel to the right, so that every mark keeps to the pixel grid, moved by `top_mark_x` or `bottom_mark_x` pixels, at `top_mark_y` or `bottom_mark_y` pixels. A mark with adjustments (`base_x_adjust` and `base_y_adjust`, each overridden base by base by `mark_base_x_adjust` and `mark_base_y_adjust`) has a class and a lookup of its own, in which each base's anchor is moved by the mark's adjustment for it; the others share `@mark_top` and `@mark_bottom`, but a mark whose width is odd where the first one's is even, or the other way around, has a class of its own. A composite with one accent needs no anchor of its own: a mark sits over or under its base where a composite of the base and that mark alone would draw it (by `base_x_adjust` and `base_y_adjust`, so on whole pixels), or, on a side where the composite has an accent, a blank row past that accent. A composite whose accent is a combining mark has no anchor, since no mark follows it. A mark for which that comes to another anchor than for the marks it would share a class with has a class of its own too.
 // - `mkmk` is written when a top mark has a `top_mark_y`, so that a second top mark sits on it and not on the letter under it. The second is placed over the first as a composite of the two would draw it, `base_x_adjust` naming the first, with its foot at that `top_mark_y`.
 namespace ams_build
 
@@ -353,28 +353,67 @@ pub fn latin_kern_fea(kerning: Map<str, KernRule>, glyphs: Map<str, GlyphDef>, p
 /// The dotted letters, each with its dotless form and the lookup that substitutes it.
 priv const LATIN_DOTTED: [(str, str, str); 3] = [("i", "dotlessi", "ccmp_i_before_top_marks"), ("iogonek", "iogonek.dotless", "ccmp_i_before_top_marks"), ("j", "dotlessj", "ccmp_j_before_top_marks")]
 
-/// The `ccmp` feature, none when the font has no top mark or no dotted letter with its dotless form.
-pub fn latin_ccmp_fea(glyphs: Map<str, GlyphDef>) -> Option<FeaStatement> {
+/// The letter and the combining mark that a composite is, as its base and its one accent: the glyph of the two typed one after the other. None for any other glyph.
+fn latin_typed(glyphs: Map<str, GlyphDef>, record: GlyphDef) -> Option<(str, str)> {
+    if !record.rows().is_empty() || record.top.is_some() == record.bottom.is_some() { return .None }
+    let .Some(letter) = assembly_part(glyphs, record.base.clone() ?? "", true) else { return .None }
+    let .Some(accent) = assembly_part(glyphs, record.top.clone() ?? record.bottom.clone() ?? "", true) else { return .None }
+    let names = glyphs.keys_view()
+    if glyphs.values_view()[accent].is_mark { .Some((names[letter].clone(), names[accent].clone())) } else { .None }
+}
+
+/// The lookup that makes one glyph of a letter and a mark, and the one of `ccmp` that names it, for a letter with one mark after it and no more. None when no composite has a mark as its accent.
+fn latin_joining(glyphs: Map<str, GlyphDef>) -> Option<(FeaStatement, FeaStatement)> {
+    let every: Vec<str> = []
+    let letters: Vec<str> = []
     let marks: Vec<str> = []
+    let joined: Vec<FeaStatement> = []
     let names = glyphs.keys_view()
     let records = glyphs.values_view()
     for i in 0..names.len() {
-        if records[i].is_mark && (records[i].y_offset ?? 0) >= 0 { marks.push(names[i].clone()) }
+        if records[i].is_mark { every.push(names[i].clone()) }
+        let .Some((base, mark)) = latin_typed(glyphs, records[i]) else { continue }
+        if !letters.contains(base) { letters.push(base.clone()) }
+        if !marks.contains(mark) { marks.push(mark.clone()) }
+        joined.push(.Substitute { glyphs: [.Glyph(base), .Glyph(mark)], by: .Glyph(names[i].clone()) })
     }
-    if marks.is_empty() { return .None }
+    if joined.is_empty() { return .None }
+    every.sort()
+    letters.sort()
     marks.sort()
+    let at: Vec<FeaInput> = [FeaInput { glyphs: .Glyphs(letters.clone()), lookups: ["letters_with_marks"] }, FeaInput { glyphs: .Glyphs(marks.clone()), lookups: [] }]
+    .Some((fea_lookup("letters_with_marks", joined), fea_lookup("ccmp_letters_with_marks", [fea_chain_sub([], [.Glyphs(letters), .Glyphs(marks)], [.Glyphs(every)], .None), .Chain(FeaChain { positions: false, before: [], at, after: [], by: .None })])))
+}
+
+/// The `ccmp` feature, after the lookup that a contextual rule of it names, and nothing when it would have no rule.
+pub fn latin_ccmp_fea(glyphs: Map<str, GlyphDef>) -> Vec<FeaStatement> {
+    let marks: Vec<str> = []
+    let below: Vec<str> = []
+    let names = glyphs.keys_view()
+    let records = glyphs.values_view()
+    for i in 0..names.len() { if records[i].is_mark { if records[i].is_top_mark() { marks.push(names[i].clone()) } else { below.push(names[i].clone()) } } }
+    marks.sort()
+    below.sort()
+    let out: Vec<FeaStatement> = []
     let lookups: Vec<FeaStatement> = []
     let rules: Vec<FeaStatement> = []
     for at in 0..LATIN_DOTTED.len() {
         let (base, dotless, lookup) = LATIN_DOTTED[at]
-        if glyphs.contains(base) && glyphs.contains(dotless) { rules.push(fea_chain_sub([], [.Glyph(base.clone())], [.Glyphs(marks.clone())], .Some(.Glyph(dotless.clone())))) }
+        if !marks.is_empty() && glyphs.contains(base) && glyphs.contains(dotless) {
+            rules.push(fea_chain_sub([], [.Glyph(base.clone())], [.Glyphs(marks.clone())], .Some(.Glyph(dotless.clone()))))
+            if !below.is_empty() && glyphs.get_view(base) is .Some(letter) && letter.bottom_mark_y.is_some() { rules.push(fea_chain_sub([], [.Glyph(base.clone())], [.Glyphs(below.clone()), .Glyphs(marks.clone())], .Some(.Glyph(dotless.clone())))) }
+        }
         // The next letter goes into another lookup, or there is none.
         if rules.is_empty() || (at + 1 < LATIN_DOTTED.len() && LATIN_DOTTED[at + 1].2 == lookup) { continue }
         lookups.push(fea_lookup(lookup, rules))
         rules = []
     }
-    if lookups.is_empty() { return .None }
-    .Some(.Feature { tag: "ccmp", statements: lookups })
+    if latin_joining(glyphs) is .Some((joined, contextual)) {
+        out.push(joined)
+        lookups.push(contextual)
+    }
+    if !lookups.is_empty() { out.push(.Feature { tag: "ccmp", statements: lookups }) }
+    out
 }
 
 /// A mark or a base glyph with its anchor. A mark's `record` is the place of its record in the font's.
@@ -434,6 +473,7 @@ fn latin_whole(list: Option<Vec<Adjustment>>, base: str) -> i64 {
 fn latin_seat(glyphs: Map<str, GlyphDef>, record: u64, mark: u64, pixel: i64) -> Option<LatinAnchor> {
     let records = glyphs.values_view()
     if records[record].is_mark || !records[record].rows().is_empty() || (records[record].top.is_some() && records[record].bottom.is_some()) { return .None }
+    if latin_typed(glyphs, records[record]).is_some() { return .None }
     let .Some(base_name) = records[record].base.clone() else { return .None }
     let .Some(base) = glyphs.index_of_str_opt(base_name) else { return .None }
     let on_top = (records[mark].y_offset ?? 0) >= 0
@@ -647,7 +687,7 @@ pub fn latin_fea(glyphs: Map<str, GlyphDef>, kerning: Map<str, KernRule>, pixel:
     }
     let out: Vec<FeaStatement> = []
     if kerning.len() > 0 { out = latin_kern_fea(kerning, glyphs, pixel, bold)? }
-    if latin_ccmp_fea(glyphs) is .Some(feature) { out.push(feature) }
+    for statement in move latin_ccmp_fea(glyphs) { out.push(statement) }
     if latin_mark_fea(glyphs, pixel) is .Some(feature) { out.push(feature) }
     if latin_mkmk_fea(glyphs, pixel) is .Some(feature) { out.push(feature) }
     out

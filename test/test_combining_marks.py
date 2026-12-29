@@ -46,19 +46,32 @@ def shape(font: hb.Font, text: str) -> list[ShapedGlyph]:
     ]
 
 
-@pytest.mark.parametrize(
-    ("text", "mark_name"),
-    [
-        ("j\u0301", "uni0301"),
-        ("j\u0308", "uni0308"),
-        ("\u0135", "uni0302"),
-    ],
-)
-def test_lowercase_j_uses_dotless_base_for_top_marks(font, text, mark_name):
-    glyphs = shape(font, text)
-
-    assert [glyph["name"] for glyph in glyphs] == ["dotlessj", mark_name]
-    assert (glyphs[1]["x_offset"], glyphs[1]["y_offset"]) != (0, 0)
+def test_a_letter_with_one_mark_is_one_glyph_and_with_two_is_not(font):
+    """Whatever letter and mark, so that kerning measures the letter with its mark. Two marks stand apart from the letter, each in its own place, unless the letter and the first have a character of their own. An i and a j lose their dot under a mark above."""
+    characters = [chr(code) for code in sorted(font.face.unicodes)]
+    marks = [one for one in characters if unicodedata.combining(one)]
+    letters = [
+        one
+        for one in characters
+        if len(unicodedata.normalize("NFD", one)) == 1
+        and unicodedata.category(one) in ("Lu", "Ll")
+        and ord(one) not in (0x2113, 0x2126)
+    ]
+    assert len(letters) > 60 and len(marks) > 10
+    for letter in letters:
+        for mark in marks:
+            (glyph,) = shape(font, letter + mark)
+            assert glyph["name"].partition("_")[0] not in ("i", "j") or unicodedata.combining(mark) != 230
+            for other in marks:
+                names = [glyph["name"] for glyph in shape(font, letter + mark + other)]
+                assert len(names) > 1 and not any("_" in name for name in names), (letter, mark, other)
+    assert [glyph["name"] for glyph in shape(font, "x\u0303 j\u0301 i\u030a")] == [
+        "x_uni0303",
+        "space",
+        "dotlessj_uni0301",
+        "space",
+        "dotlessi_uni030A",
+    ]
 
 
 @pytest.mark.parametrize(
@@ -84,8 +97,17 @@ def test_uppercase_j_top_marks_are_positioned(font, text):
     assert (glyphs[1]["x_offset"], glyphs[1]["y_offset"]) != (0, 0)
 
 
-@pytest.mark.parametrize(("text", "glyph_name"), [("ù", "ugrave"), ("ú", "uacute")])
-def test_precomposed_u_with_accent_is_encoded(font, text, glyph_name):
+@pytest.mark.parametrize(
+    ("text", "glyph_name"),
+    [
+        ("ù", "ugrave"),
+        ("ú", "uacute"),
+        ("\u0135", "jcircumflex"),
+        ("j\u0302", "jcircumflex"),
+        ("o\u0304", "omacron"),
+    ],
+)
+def test_a_letter_and_an_accent_with_a_character_of_their_own_are_one_glyph(font, text, glyph_name):
     assert [glyph["name"] for glyph in shape(font, text)] == [glyph_name]
 
 
@@ -113,7 +135,7 @@ class Spacing:
         self.accented = {one: unicodedata.normalize("NFD", one)[0] for one in latin if one not in self.plain}
 
     def shape(self, text: str, kerned: bool) -> tuple[int, list[int], bool]:
-        """The advance of a text, how far right of the origin of the letter before it each mark sits, and whether every mark is attached, to a letter or to a mark that is. The font attaches none to a Quikscript letter, nor a cedilla to a B: such a mark stands where the letter's advance ends."""
+        """The advance of a text, how far right of the origin of the letter before it each mark sits, and whether every mark is attached, to a letter or to a mark that is. The font attaches none to a Quikscript letter, nor to ª: such a mark stands where the letter's advance ends."""
         buf = hb.Buffer()
         buf.add_str(text)
         buf.guess_segment_properties()
@@ -137,8 +159,8 @@ class Spacing:
         return end - loose
 
     def typed(self, letter: str) -> str:
-        """The letter with an ogonek or a cedilla, whichever of the two the font has no single glyph for with it."""
-        return next(letter + mark for mark in "\u0327\u0328" if self.shape(letter + mark, True)[1])
+        """The letter with a cedilla and an ogonek, which no single glyph of the font has both of. An l has them the other way round, since the tail of a j stays clear of ļ."""
+        return letter + ("\u0328\u0327" if letter == "l" else "\u0327\u0328")
 
     def neighbors(self) -> tuple[list[str], list[str]]:
         """Characters that stand for all the others before a plain letter with an accent typed after it, and after one: one for each way there is to kern with every such letter."""
@@ -187,7 +209,7 @@ def test_a_letter_kerns_alike_whatever_accents_are_typed_after_it(spacing):
     for accented, letter in texts:
         looser = "j\u0237" if unicodedata.normalize("NFC", accented)[0] in UNDERHUNG else ""
         if (
-            accented[0] == "\u0237"
+            accented[0] in "\u0237\u0135"
             or accented[0] == "j"
             and any(unicodedata.combining(one) == 230 for one in accented)
         ):
@@ -208,13 +230,13 @@ def test_a_pair_kerns_with_an_accent_typed_on_either_letter(weight):
     spacing = Spacing(font.with_name(font.name.replace("Regular", weight)))
     regular = weight == "Regular"
     for texts, pixels in [
-        (["A\u0304\u0301j", "Aj\u0302", "x\u0308j"], 2 if regular else 1),
+        (["A\u0304\u0301j", "Aj\u0302\u0301", "x\u0308\u0301j"], 2 if regular else 1),
         (["\u013c\u0301j", "\u0105\u0301j", "\u0119\u0301j", "\u012f\u0301j"], 1),
-        (["f\u0301e", "fe\u030b", "f\u0113\u0301"], 1),
-        (["g\u0301j", "\u0121\u0301j", "\u0123\u0301j", "q\u0304j"], 1 if regular else 0),
-        (["f\u0301l", "f\u013c\u0301", "x\u0304\u0301n", "\u00e9\u0304n"], 1 if regular else 0),
-        (["\u0135o", "j\u0301n"], 1 if regular else 0),
-        (["\u0135i", "j\u0301b"], 0),
+        (["f\u0301\u0304e", "fe\u030b\u0301", "f\u0113\u0301"], 1),
+        (["g\u0301\u0304j", "\u0121\u0301j", "\u0123\u0301j", "q\u0304\u0301j"], 1 if regular else 0),
+        (["f\u0301\u0304l", "f\u013c\u0301", "x\u0304\u0301n", "\u00e9\u0304n"], 1 if regular else 0),
+        (["j\u0308\u0301o", "j\u0301\u0304n"], 1 if regular else 0),
+        (["j\u0308\u0301i", "j\u0301\u0304b"], 0),
         (["a ", "a\u03011", "\u00e9."], 0),
     ]:
         for text in texts:

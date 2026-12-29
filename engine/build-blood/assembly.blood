@@ -10,7 +10,7 @@
 //
 // # Outlines and metrics
 //
-// A glyph draws its bitmap's filled pixels. A composite, which has a `base` and no bitmap, draws its base's bitmap with its `top` and then its `bottom` accent laid over it at the base's anchors, each accent moved as the `mark` feature moves the combining mark whose bitmap is the accent's. An advance is the record's, or the bitmap's width and two pixels (seven pixels in Mono), less one in Senior for a Quikscript glyph, whose ink keeps its place. The ink is centered in the advance before that pixel is taken, and on the origin when the advance is 0, with an odd pixel to the left of it, so that it keeps to the pixel grid. A combining mark in Mono, which advances nothing either, has its ink where it would be in the cell before it. Bold widens every pixel to the right by half a pixel before the union, and changes no advance, bearing or anchor.
+// A glyph draws its bitmap's filled pixels. A composite, which has a `base` and no bitmap, draws its base's bitmap with its `top` and then its `bottom` accent laid over it at the base's anchors, each accent moved as the `mark` feature moves the combining mark whose bitmap is the accent's. An accent that is a combining mark itself is where the `mark` feature puts it, and the composite is as wide as the base and the ink of the mark together. An advance is the record's, or the bitmap's width and two pixels (seven pixels in Mono), less one in Senior for a Quikscript glyph, whose ink keeps its place. The ink is centered in the advance before that pixel is taken, and on the origin when the advance is 0, with an odd pixel to the left of it, so that it keeps to the pixel grid. A combining mark in Mono, which advances nothing either, has its ink where it would be in the cell before it. Bold widens every pixel to the right by half a pixel before the union, and changes no advance, bearing or anchor.
 //
 // # What it refuses
 //
@@ -267,10 +267,9 @@ priv fn assembly_half(value: i64) -> i64 { (value - (value & 1)) / 2 }
 /// A canvas a composite is laid out on: its rows top first, the pixels above the baseline its top edge is at, and its width.
 priv struct Canvas { ink: Vec<bool>, top: i64, width: i64 }
 
-/// Lays a grid's filled pixels on a canvas, its bottom row at `bottom` and centered, then moved right by `adjust`. The column of a pixel that falls outside the canvas stops it and is answered.
+/// Lays a grid's filled pixels on a canvas, its bottom row at `bottom` and its left edge `x_offset` pixels right of the canvas's. The column of a pixel that falls outside the canvas stops it and is answered.
 @overflow(wrap)
-priv fn assembly_blit(mut canvas: Canvas, grid: Grid, bottom: i64, adjust: i64) -> Option<i64> {
-    let x_offset = assembly_half(canvas.width - grid.width()) + adjust
+priv fn assembly_blit(mut canvas: Canvas, grid: Grid, bottom: i64, x_offset: i64) -> Option<i64> {
     let height = grid.height()
     for index in 0..height.to_u64() {
         let row = canvas.top - bottom - height + index.to_i64()
@@ -285,21 +284,38 @@ priv fn assembly_blit(mut canvas: Canvas, grid: Grid, bottom: i64, adjust: i64) 
     .None
 }
 
-/// Where an accent goes: the pixels above the baseline of the edge that meets the base, whether that is the accent's bottom edge, and how far right the accent moves.
+/// Where an accent goes: the pixels above the baseline of the edge that meets the base, whether that is the accent's bottom edge, how far right the accent moves, and whether it is a combining mark.
 @derive(Copy)
-priv struct AccentPlace { mark_y: i64, is_top: bool, x_adjust: i64 }
+priv struct AccentPlace { mark_y: i64, is_top: bool, x_adjust: i64, is_mark: bool }
 
-/// The accent laid over the base, both centered on the wider of the two. A pixel outside the canvas is refused.
+/// The accent laid over the base, both centered on the wider of the two. A pixel outside the canvas is refused. A combining mark is centered on the base instead, as the `mark` feature has it, on a canvas that is wider than the base by the ink that reaches past it.
 @overflow(wrap)
 priv fn assembly_overlay(base: Drawn, accent: Grid, place: AccentPlace, name: str) -> Drawn fails { BuildError } {
     let accent_bottom = if place.is_top { place.mark_y } else { place.mark_y - accent.height() }
     let bottom = std.num.min(base.y_offset, accent_bottom)
     let top = std.num.max(base.y_offset + base.grid.height(), accent_bottom + accent.height())
     let width = std.num.max(base.grid.width(), accent.width())
+    let base_left = assembly_half(width - base.grid.width())
+    let left = assembly_half(width - accent.width()) + place.x_adjust
+    if place.is_mark {
+        width = base.grid.width()
+        base_left = 0
+        left = assembly_half(width - accent.width()) + place.x_adjust
+        for row in 0..accent.height().to_u64() {
+            let pixels = accent.row(row)
+            for column in 0..pixels.len() {
+                if !pixels[column] { continue }
+                base_left = std.num.max(base_left, -left - column.to_i64())
+                width = std.num.max(width, left + column.to_i64() + 1)
+            }
+        }
+        left += base_left
+        width += base_left
+    }
     let height = std.num.max(top - bottom, 0)
     let canvas = Canvas { ink: Vec.filled((height * width).to_u64(), false), top, width }
-    let out = assembly_blit(mut canvas, base.grid, base.y_offset, 0)
-    if out.is_none() { out = assembly_blit(mut canvas, accent, accent_bottom, place.x_adjust) }
+    let out = assembly_blit(mut canvas, base.grid, base.y_offset, base_left)
+    if out.is_none() { out = assembly_blit(mut canvas, accent, accent_bottom, left) }
     if out is .Some(x) { fail build_failure("Composite glyph '$name' lays a pixel at column $x, outside its $width-pixel canvas") }
     let starts: Vec<u32> = Vec.with_capacity(height.to_u64() + 1)
     for row in 0..=height { starts.push(ot_index((row * width).to_u64())) }
@@ -379,14 +395,18 @@ priv fn assembly_accent(drawn: Drawn, glyphs: Map<str, GlyphDef>, marks: MarkAdj
         if marks.x.get_cloned(bitmap.id) is .Some(mark) { x_adjust = assembly_adjusted(held[mark.to_u64()].base_x_adjust, base_name) }
         if marks.y.get_cloned(bitmap.id) is .Some(mark) { y_adjust = assembly_adjusted(held[mark.to_u64()].base_y_adjust, base_name) }
     }
-    let place = assembly_place(mark_y, y_adjust, is_top, mark_x, x_adjust)
+    if held[accent].is_mark {
+        x_adjust = latin_adjustments(held[accent].base_x_adjust, held[accent].mark_base_x_adjust).get_cloned(base_name) ?? 0
+        y_adjust = latin_adjustments(held[accent].base_y_adjust, held[accent].mark_base_y_adjust).get_cloned(base_name) ?? 0
+    }
+    let place = assembly_place(mark_y, y_adjust, is_top, mark_x, x_adjust, held[accent].is_mark)
     assembly_overlay(drawn, parse_grid(held[accent].rows()), place, name) catch {
         BuildError { message } => fail assembly_overhang(message, name, position, keys[accent], [(mark_x, "the `${position}_mark_x` of its base '${keys[base]}'"), (x_adjust, "the `base_x_adjust` for '$base_name' of the combining mark it is drawn as")]),
     }
 }
 
 @overflow(wrap)
-priv fn assembly_place(mark_y: i64, y_adjust: i64, is_top: bool, mark_x: i64, x_adjust: i64) -> AccentPlace { AccentPlace { mark_y: mark_y + y_adjust, is_top, x_adjust: mark_x + x_adjust } }
+priv fn assembly_place(mark_y: i64, y_adjust: i64, is_top: bool, mark_x: i64, x_adjust: i64, is_mark: bool) -> AccentPlace { AccentPlace { mark_y: mark_y + y_adjust, is_top, x_adjust: mark_x + x_adjust, is_mark } }
 
 /// A composite's pixels.
 priv fn assembly_composite(name: str, glyph: GlyphDef, base_name: str, glyphs: Map<str, GlyphDef>, marks: MarkAdjustments, proportional: bool) -> Drawn fails { BuildError } {

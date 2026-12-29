@@ -389,14 +389,34 @@ def full(tmp_path_factory):
 
 
 def _glyph_file_records() -> dict[str, dict]:
-    """The records of every glyph file but the registry, read here and not from the compile's list of them, each under the name its glyph takes in a proportional font."""
+    """The records of every glyph file but the registry, read here and not from the compile's list of them, each under the name its glyph takes in a proportional font, and one for each letter and mark of `letters_with_marks` that no composite draws and that the letter has an anchor for."""
     directory = compile_exec.REPO_ROOT / "glyph_data"
-    return {
-        key.replace(".prop", ""): record or {}
+    documents = [
+        yaml.safe_load(path.read_text())
         for path in sorted(directory.glob("*.yaml"))
         if path.name != spec_load.DEFAULT_REGISTRY_PATH.name
-        for key, record in (yaml.safe_load(path.read_text()).get("glyphs") or {}).items()
+    ]
+    records = {
+        key.replace(".prop", ""): record or {}
+        for document in documents
+        for key, record in (document.get("glyphs") or {}).items()
     }
+    (lists,) = [document["letters_with_marks"] for document in documents if "letters_with_marks" in document]
+    # An accent is drawn as a mark where its bitmap is an alias of the mark's.
+    drawn = {
+        (record["base"], side, id(records[record[side]]["bitmap"]))
+        for record in records.values()
+        for side in ("top", "bottom")
+        if side in record and "kerns_as" not in records[record["base"].replace(".prop", "")]
+    }
+    for letter, mark in itertools.product(lists["letters"], lists["marks"]):
+        side = "bottom" if records[mark]["y_offset"] < 0 else "top"
+        name = f"{letter}_{mark}"
+        if f"{side}_mark_y" not in records[letter] or name in lists["except"]:
+            continue
+        if (letter, side, id(records[mark]["bitmap"])) not in drawn:
+            records[name] = {"base": letter, side: mark}
+    return records
 
 
 def _gpos(path):
@@ -424,12 +444,13 @@ class TestTheFullFont:
 
         order = TTFont(str(full.font)).getGlyphOrder()
         records = _glyph_file_records()
-        # An accented letter with no anchor of its own holds a mark by its base's.
+        # An accented letter with no anchor of its own holds a mark by its base's, but for a letter and its mark, which no other mark follows.
         classes = {
             name: 3 if record.get("is_mark") else 1
             for name, record in records.items()
             if {"is_mark", "top_mark_y", "bottom_mark_y"}
             & (record.keys() | records.get(record.get("base", "").replace(".prop", ""), {}).keys())
+            and not any("is_mark" in records.get(record.get(side, ""), {}) for side in ("top", "bottom"))
         }
         held = _held(full.font)
         assert held.glyphs == full.minted | records.keys() | BOUNDARIES

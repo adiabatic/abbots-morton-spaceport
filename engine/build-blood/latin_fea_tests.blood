@@ -178,8 +178,22 @@ test "a letter with a dotless form loses its dot before a top mark" {
     assert latin_part(text, "ccmp")? == (["ccmp", "mark"], r#"{"feature":"ccmp","statements":[{"lookup":"ccmp_i_before_top_marks","statements":[{"chain":"sub","before":[],"at":[["i"]],"after":[["uni0300","uni0301"]],"by":"dotlessi"}]}]}"#)
     let ogonek = "glyphs:\n  iogonek: {bitmap: ['#']}\n  iogonek.dotless: {bitmap: ['#']}\n  uni0301: {bitmap: ['#'], is_mark: true, advance_width: 0}\n"
     assert latin_part(ogonek, "ccmp")?.1.contains(r#""at":[["iogonek"]],"after":[["uni0301"]],"by":"iogonek.dotless""#)
+    // And before a mark below that one comes after, where the letter has a place for it.
+    let below = ogonek.replace("iogonek: {", "iogonek: {bottom_mark_y: 0, ").replace("  uni0301:", "  uni0327: {bitmap: ['#'], is_mark: true, y_offset: -1, advance_width: 0}\n  uni0301:")
+    assert latin_part(below, "ccmp")?.1.contains(r#""at":[["iogonek"]],"after":[["uni0327"],["uni0301"]],"by":"iogonek.dotless""#)
     assert latin_said("glyphs:\n  i:\n    bitmap: [\"#\"]\n  dotlessi:\n    bitmap: [\"#\"]\n") == NO_CODE
     assert latin_said("glyphs:\n  i:\n    bitmap: [\"#\"]\n  uni0300:\n    is_mark: true\n") == NO_CODE
+}
+
+test "a letter and the mark that a composite has as its accent are that composite, unless another mark comes after them" {
+    let font = "glyphs:\n  i: {bitmap: ['#'], bottom_mark_y: 0}\n  dotlessi: {bitmap: ['#'], top_mark_y: 6}\n  acute: {bitmap: ['#']}\n  uni0301: {is_mark: true, bitmap: ['#'], advance_width: 0}\n  uni0304: {is_mark: true, bitmap: ['###'], advance_width: 0}\n  uni0327: {is_mark: true, bitmap: ['#'], y_offset: -1, advance_width: 0}\n  iacute: {base: dotlessi, top: acute}\n  dotlessi_uni0304: {base: dotlessi, top: uni0304}\n  i_uni0327: {base: i, bottom: uni0327}\n  itwo: {base: i, top: acute, bottom: uni0327}\n"
+    let said = latin_said(font)
+    assert said.starts_with(r#"[
+{"lookup":"letters_with_marks","statements":[{"sub":["dotlessi","uni0304"],"by":"dotlessi_uni0304"},{"sub":["i","uni0327"],"by":"i_uni0327"}]},"#)
+    // The dot goes first, so that an i with a macron is the ı with one.
+    assert latin_part(font, "ccmp")?.1.ends_with(r#""by":"dotlessi"}]},{"lookup":"ccmp_letters_with_marks","statements":[{"chain":"sub","before":[],"at":[[["dotlessi","i"]],[["uni0304","uni0327"]]],"after":[["uni0301","uni0304","uni0327"]]},{"chain":"sub","before":[],"at":[[["dotlessi","i"],"letters_with_marks"],[["uni0304","uni0327"]]],"after":[]}]}]}"#)
+    // No mark comes after such a glyph, so it has no anchor, as an accented letter has.
+    assert said.contains(r#""base":"iacute""#) && !said.contains(r#""base":"dotlessi_uni0304""#) && !said.contains(r#""base":"i_uni0327""#)
 }
 
 test "marks attach at their bases' anchors" {

@@ -1,6 +1,8 @@
 // The font's non-Quikscript data as the compile reads it: the glyph files, which are every YAML file under `glyph_data/` but the registry, and the glyph-name map, `postscript_glyph_names.yaml`.
 //
-// A glyph file holds documents, each a mapping whose keys are among `metadata`, `glyphs`, `kerning` and `kern_groups`. A document that is empty, null or an empty mapping holds nothing. Any other document that is not a mapping is refused, since the glyphs written under a stray `- ` would be lost from the font without a word. The last document that holds a `metadata` key decides its file's metadata, and the last file with metadata decides the font's. The `glyphs` and the Latin `kerning` rules merge by name across documents and files: a later record replaces an earlier one in the earlier one's place. `kern_groups`, and a glyph record's `kern`, are the kern glyphs' records, which the spec loader reads and checks and no font assembly reads, so they are passed over here.
+// A glyph file holds documents, each a mapping whose keys are among `metadata`, `glyphs`, `letters_with_marks`, `kerning` and `kern_groups`. A document that is empty, null or an empty mapping holds nothing. Any other document that is not a mapping is refused, since the glyphs written under a stray `- ` would be lost from the font without a word. The last document that holds a `metadata` key decides its file's metadata, and the last file with metadata decides the font's. The `glyphs` and the Latin `kerning` rules merge by name across documents and files: a later record replaces an earlier one in the earlier one's place. `kern_groups`, and a glyph record's `kern`, are the kern glyphs' records, which the spec loader reads and checks and no font assembly reads, so they are passed over here.
+//
+// `letters_with_marks` lists letters and combining marks, and the last file that holds it decides. Once the files are merged, a letter and a mark that no composite draws together get a record of their own, a composite whose accent is the mark itself: `x_uni0303.prop`, for `x` and `uni0303`. A letter gets none for a mark of a side on which it has no anchor, nor for a glyph that `except` names. One that kerns as another, as ı does as i, gets one for each other mark, since a composite of it is an accented form of that other letter.
 //
 // A bitmap keeps the identity of the YAML node it was read from, so an alias is the same bitmap as its anchor: a composite finds a combining mark's adjustments through the spacing accent whose bitmap the mark aliases.
 //
@@ -8,7 +10,7 @@
 namespace ams_build
 
 /// The top-level keys a glyph file's document may hold, sorted.
-pub const GLYPH_FILE_KEYS: [str; 4] = ["glyphs", "kern_groups", "kerning", "metadata"]
+pub const GLYPH_FILE_KEYS: [str; 5] = ["glyphs", "kern_groups", "kerning", "letters_with_marks", "metadata"]
 
 /// The kinds of thing a bitmap is read from.
 @derive(Copy, Eq, Hash)
@@ -52,6 +54,9 @@ pub fn GlyphDef.rows(glyph: GlyphDef) -> [str] from { glyph } {
         .None => glyph.kerning.view_of()[0..0],
     }
 }
+
+/// Whether a record is a combining mark's that sits over a letter.
+pub fn GlyphDef.is_top_mark(glyph: GlyphDef) -> bool { glyph.is_mark && (glyph.y_offset ?? 0) >= 0 }
 
 /// One Latin kern rule: a selector the rule leaves out is None. `regular` and `bold` say which weights it applies in: those its `weights` lists, or both where it has none. A rule with an `apart` moves its pairs to where their ink is that many pixels apart, in the weights the `apart` names, and has no value: `apart_regular` and `apart_bold` are those pixels, both None for a rule with a value, and `closer_by_at_most` is how many pixels closer the rule may bring a pair than their boxes would be that far apart, None for no limit.
 pub struct KernRule {
@@ -129,6 +134,37 @@ pub fn Metadata.senior_default() -> Metadata { Metadata { font_name: "AbbotsMort
 /// The non-Quikscript part of the font: its metadata, its glyph records under the names the files key them by (`<name>.prop` for a proportional record), and the Latin kern rules, each in the files' order.
 pub struct FontSources { pub metadata: Metadata, pub glyphs: Map<str, GlyphDef>, pub kerning: Map<str, KernRule> }
 
+/// The letters and the combining marks, by the names of their glyphs, each two of which are one glyph, and the names of the glyphs of two that are not.
+pub struct LettersWithMarks { pub letters: Vec<str>, pub marks: Vec<str>, pub except: Vec<str> }
+
+/// Whether a record is a composite of a letter and nothing but an accent that is drawn as a mark is, on the mark's side.
+priv fn font_data_draws(glyphs: Map<str, GlyphDef>, record: GlyphDef, letter: str, mark: GlyphDef) -> bool {
+    let (beside, across) = if mark.is_top_mark() { (record.top.clone(), record.bottom.clone()) } else { (record.bottom.clone(), record.top.clone()) }
+    if across.is_some() || record.base != .Some(letter.clone()) { return false }
+    let .Some(accent) = assembly_part(glyphs, beside ?? "", true) else { return false }
+    glyphs.values_view()[accent].bitmap is .Some(drawn) && mark.bitmap is .Some(own) && drawn.id == own.id
+}
+
+/// Adds the records of the letters with marks that no composite draws.
+pub fn LettersWithMarks.add_records(listed: LettersWithMarks, mut glyphs: Map<str, GlyphDef>) fails { BuildError } {
+    let held = glyphs.values_view()
+    let added: Vec<(str, GlyphDef)> = []
+    for letter in listed.letters {
+        let .Some(base) = assembly_part(glyphs, letter, true) else { fail build_failure("`letters_with_marks` lists the letter $letter, and no glyph file has a glyph of that name") }
+        for name in listed.marks {
+            let .Some(mark) = assembly_part(glyphs, name, true) else { fail build_failure("`letters_with_marks` lists the mark $name, and no glyph file has a glyph of that name") }
+            if !held[mark].is_mark { fail build_failure("`letters_with_marks` lists the mark $name, which is no combining mark") }
+            let on_top = held[mark].is_top_mark()
+            if (if on_top { held[base].top_mark_y } else { held[base].bottom_mark_y }).is_none() { continue }
+            let drawn = held[base].kerns_as.is_none() && for record in held { if font_data_draws(glyphs, record, letter, held[mark]) { break true } } else { false }
+            if drawn || listed.except.contains("${letter}_$name") { continue }
+            let accent: Option<str> = .Some(name.clone())
+            added.push(("${letter}_$name.prop", if on_top { GlyphDef { base: .Some(letter.clone()), top: accent } } else { GlyphDef { base: .Some(letter.clone()), bottom: accent } }))
+        }
+    }
+    for (name, record) in move added { glyphs.insert(name, record) }
+}
+
 /// The texts with a text between each two.
 priv fn font_data_joined(names: [str], between: str) -> str {
     let out: str = ""
@@ -192,6 +228,7 @@ pub fn read_sources(paths: [str], names: Map<str, u32>) -> FontSources needs { s
     let metadata: Option<Metadata> = .None
     let glyphs: Map<str, GlyphDef> = Map.new()
     let kerning: Map<str, KernRule> = Map.new()
+    let with_marks: Option<LettersWithMarks> = .None
     for index in 0..paths.len() {
         let path = paths[index].clone()
         let text = font_data_text(path)?
@@ -202,12 +239,14 @@ pub fn read_sources(paths: [str], names: Map<str, u32>) -> FontSources needs { s
             if resolve_codepoint(font_data_stem(name), names).is_none() { unnamed.push(key.clone()) }
         }
         if !unnamed.is_empty() { fail build_failure("$path: the glyph names ${font_data_joined(unnamed, ", ")} reach no code point: each name, less `.prop` and any other suffix, is `uniXXXX`, `uXXXXX`, one character, or a name postscript_glyph_names.yaml maps to its code point, so add the name there or rename the glyph `uniXXXX`") }
-        let GlyphFile { metadata: told, glyphs: records, kerning: rules } = file
+        let GlyphFile { metadata: told, glyphs: records, kerning: rules, with_marks: listed } = file
         if told.is_some() { metadata = told }
+        if listed.is_some() { with_marks = listed }
         for (key, glyph) in move records.into_entries() { glyphs.insert(key, glyph) }
         for (key, rule) in move rules.into_entries() { kerning.insert(key, rule) }
     }
     let .Some(found) = metadata else { fail build_failure("no glyph file holds the font's metadata") }
+    if with_marks is .Some(listed) { listed.add_records(mut glyphs)? }
     let sources = FontSources { metadata: found, glyphs, kerning }
     let naming = sources.rules_naming_a_rune()
     if !naming.is_empty() { fail build_failure("the Latin kern rules ${font_data_joined(naming, ", ")} name a Quikscript glyph; the runes' `kern:` blocks own every kern between rune glyphs") }
@@ -220,6 +259,7 @@ pub struct GlyphFile {
     pub metadata: Option<Metadata> = .None,
     pub glyphs: Map<str, GlyphDef>,
     pub kerning: Map<str, KernRule>,
+    pub with_marks: Option<LettersWithMarks> = .None,
 }
 
 /// Decodes the text of the glyph file of an index. A failure is `<line>: <message>`, or a space and the message for one that names no line, so a caller writes either after the file's path and a colon.
@@ -228,6 +268,7 @@ pub fn parse_glyph_file(text: str, index: u32) -> GlyphFile fails { BuildError }
     let metadata: Option<Metadata> = .None
     let glyphs: Map<str, GlyphDef> = Map.new()
     let kerning: Map<str, KernRule> = Map.new()
+    let with_marks: Option<LettersWithMarks> = .None
     for held in doc.roots {
         let .Some(root) = held else { continue }
         if font_data_is_empty(doc, root) { continue }
@@ -257,10 +298,10 @@ pub fn parse_glyph_file(text: str, index: u32) -> GlyphFile fails { BuildError }
                     let name = doc.text(doc.node(record.key))
                     kerning.insert(name.to_owned(), font_data_kern_rule(doc, record.value, name)?)
                 }
-            }
+            } else if key == "letters_with_marks" { with_marks = .Some(font_data_letters_with_marks(doc, entry.value)?) }
         }
     }
-    GlyphFile { metadata, glyphs, kerning }
+    GlyphFile { metadata, glyphs, kerning, with_marks }
 }
 
 /// Whether a version's text is of the X.YYY form `engine/tools/bump_version.py` writes: digits, a point and three digits.
@@ -492,6 +533,16 @@ priv fn font_data_glyph(doc: ams_spec.Composed, id: u32, file: u32, name: str) -
         }
     }
     glyph
+}
+
+priv fn font_data_letters_with_marks(doc: ams_spec.Composed, id: u32) -> LettersWithMarks fails { BuildError } {
+    let listed = LettersWithMarks { letters: [], marks: [], except: [] }
+    for entry in font_data_pairs(doc, id, "`letters_with_marks`")? {
+        let key = doc.text(doc.node(entry.key))
+        let names = font_data_strings(doc, entry.value, "`letters_with_marks.$key`")?
+        if key == "letters" { listed.letters = names } else if key == "marks" { listed.marks = names } else if key == "except" { listed.except = names } else { fail font_data_at(doc, entry.value, "`letters_with_marks` has no field ${ams_kernel.debug_str(key)}") }
+    }
+    listed
 }
 
 /// Whether a kern rule's `weights` lists Regular, and whether it lists Bold.

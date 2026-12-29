@@ -1,6 +1,6 @@
 """How far apart Latin letters stand in Senior and Junior, and Shavian ones: where their ink comes nearest, a pixel in Regular and two in Bold, before its strokes widen.
 
-Ink is near on level rows of pixels and on rows next to each other, so letters a pixel apart touch at no side and no corner. No letter goes more than a column into the box around another, so some stand farther apart than that. A letter typed with an accent that the font has no single glyph for is spaced by the boxes around the plain letters.
+Ink is near on level rows of pixels and on rows next to each other, so letters a pixel apart touch at no side and no corner. No letter goes more than a column into the box around another, so some stand farther apart than that. A letter with one combining mark typed after it is one glyph, whose ink is the letter's and the mark's. One with more, or with one on a letter that has an accent of its own, is spaced by the boxes around the plain letters.
 
 The letters are the ones the fonts map that are neither Quikscript nor Shavian, µ, π, Ω, ℓ, ª and º among them, so a letter that is added to a font and to no kern rule of glyph_data/opentype-features.yaml fails here. Kerning is all that differs between the weights, whose advances are the same.
 """
@@ -25,22 +25,14 @@ CLEAR_OF_J = "gq"
 UNDERHUNG = "\u0104\u0105\u0118\u0119\u012f\u013c"
 # The letters whose left edge is as high as an accent on a dotless j, which some accent would touch if they came a pixel closer.
 TALL = "BDEFGHIJKLMNPRSTUVWXYZbhijklt\u00d0\u00de\u00df\u00fe\u00aa\u00ba"
-# The plain letters, each with an accent that is wider than it, that touch a neighbor in Regular where they would not as far apart as Bold's: the font has no glyph for the two together, and kerning passes over the accent. The accent of an i sits on an ı, which Turkish has as a letter.
-WIDE_ACCENTS = {"C\u030b", "S\u030b", "c\u030b", "s\u030b", "r\u030b"}
-WIDE_ACCENTS |= {"t\u0303", "t\u030b", "i\u030a", "i\u030b"}
-WIDE_ACCENTS |= {letter + mark for letter in "jl" for mark in "\u0302\u0303\u0304\u0308\u030a\u030b"} | {
-    "j\u0301"
-}
-WIDE_ACCENTS |= {"K\u030b", "k\u030b", "l\u0300"} | {"L" + mark for mark in "\u0303\u0304\u0308\u030a\u030b"}
-# The letters that are written without accents: ª, º and ℓ.
-UNACCENTED = "\u00aa\u00ba\u2113"
 # The letters that Bold's f leans over.
 SHORT = "acegimnopqrsuvwxyz\u00b5\u00e6\u00f8"
 
 
 def plain(letter: str) -> str:
     """The letter without its accents and with its dot."""
-    return DOTLESS.get(letter) or unicodedata.normalize("NFD", letter)[0]
+    base = unicodedata.normalize("NFD", letter)[0]
+    return DOTLESS.get(base, base)
 
 
 def bold_kern(first: str, second: str) -> int:
@@ -52,7 +44,7 @@ def bold_kern(first: str, second: str) -> int:
 
 def regular_kern(first: str, second: str) -> int:
     """How many pixels Regular kerns two Latin letters where an accent typed separately is between them or after them. An accented j is a ȷ with an accent on it."""
-    if first == "\u0237" and plain(second) in TALL:
+    if first in ("\u0237", "\u0135") and plain(second) in TALL:
         return -1 if plain(second) == "j" else 0
     return -2 if plain(second) == "j" and plain(first) not in CLEAR_OF_J and first not in UNDERHUNG else -1
 
@@ -97,11 +89,14 @@ class Font:
         return (ends[0] - ends[1]) / PIXEL
 
     def beside(self, letter: str, others: list[str]) -> dict[str, float]:
-        """How many pixels kerning moves each pair of a letter and another character, in both orders."""
-        text = letter + "".join(other + letter for other in others)
-        glyphs, loose = self.shape(text), self.shape(text, kern=False)
-        assert len(glyphs) == len(text) == len(loose) and glyphs[-1] == loose[-1]
-        return {text[at : at + 2]: (glyphs[at][1] - loose[at][1]) / PIXEL for at in range(len(text) - 1)}
+        """How many pixels kerning moves each pair of a letter and another character, in both orders. Either may be a letter and its mark, which are one glyph."""
+        texts = [letter] + [text for other in others for text in (other, letter)]
+        glyphs, loose = self.shape("".join(texts)), self.shape("".join(texts), kern=False)
+        assert len(glyphs) == len(texts) == len(loose) and glyphs[-1] == loose[-1]
+        return {
+            first + second: (kerned[1] - unkerned[1]) / PIXEL
+            for first, second, kerned, unkerned in zip(texts, texts[1:], glyphs, loose)
+        }
 
     @cached_property
     def kerns(self) -> dict[str, float]:
@@ -121,6 +116,14 @@ class Font:
     def rows(self) -> dict[str, dict[int, tuple[int, int]]]:
         """Each Latin letter's ink: for each row of pixels with some, the first inked column and the one past the last. Every outline is made of level and upright lines on whole pixels."""
         return {letter: self.inked(self.cmap[ord(letter)]) for letter in self.letters}
+
+    @cached_property
+    def typed(self) -> dict[str, dict[int, tuple[int, int]]]:
+        """The ink of each Latin letter with one combining mark after it that is one glyph and no character of its own, as `rows` has the letters'."""
+        marks = [chr(code) for code in self.cmap if unicodedata.combining(chr(code))]
+        shaped = {letter + mark: self.shape(letter + mark) for letter in self.letters for mark in marks}
+        names = {text: glyphs[0][0] for text, glyphs in shaped.items() if len(glyphs) == 1}
+        return {text: self.inked(name) for text, name in names.items() if name not in self.cmap.values()}
 
     def inked(self, name: str) -> dict[int, tuple[int, int]]:
         pen = RecordingPen()
@@ -212,11 +215,11 @@ def spaced_by_their_ink(
     astray = {}
     for letter in ink:
         advance = font.shape(letter, kern=False)[0][1] / PIXEL
-        for pair, kern in font.beside(letter, list(ink)).items():
-            if pair[0] != letter:
-                continue
-            first, second = ink[letter], ink[pair[1]]
-            shared = 0 if max(wide[letter], wide[pair[1]]) > -3 else 1
+        kerns = font.beside(letter, list(ink))
+        for other in ink:
+            pair, first, second = letter + other, ink[letter], ink[other]
+            kern = kerns[pair]
+            shared = 0 if max(wide[letter], wide[other]) > -3 else 1
             placed = max(apart - clearance(first, second, 0), apart - 1 - shared - gap(first, second, 0))
             if advance + kern != placed:
                 astray[pair] = advance + kern - placed
@@ -225,8 +228,10 @@ def spaced_by_their_ink(
 
 @pytest.mark.parametrize("weight, apart", [("Regular", 1), ("Bold", 2)])
 def test_any_two_letters_stand_where_their_ink_and_their_boxes_let_them(family, weight, apart):
-    font, ink = family[weight], family["Regular"].rows
-    assert len(font.kerns) > 30000 and not spaced_by_their_ink(font, ink, apart)
+    """Each with one combining mark or without."""
+    regular = family["Regular"]
+    assert len(regular.rows) > 150 and len(regular.typed) > 400
+    assert not spaced_by_their_ink(family[weight], regular.rows | regular.typed, apart)
 
 
 def test_a_letter_goes_under_or_over_its_neighbor_where_there_is_room(family):
@@ -239,6 +244,8 @@ def test_a_letter_goes_under_or_over_its_neighbor_where_there_is_room(family):
         "\u00ef\u00ef": -1,
         "To": -3,
         "T\u00f6": -2,
+        "T\u014d": -2,
+        "a\u0135": -2,
         "LY": -3,
         "rJ": -3,
         "L\u00aa": -3,
@@ -275,80 +282,70 @@ def test_a_letter_keeps_its_distance_from_all_that_is_no_letter(family):
     regular, bold = family["Regular"], family["Bold"]
     assert regular.others == bold.others and len(regular.others) > 150
     astray = []
-    for letter in regular.letters:
+    for letter in [*regular.letters, *regular.typed]:
         light, heavy = regular.beside(letter, regular.others), bold.beside(letter, bold.others)
         for pair, kern in heavy.items():
-            wanted = -1 if pair[1] == letter and plain(letter) == "j" else 0
+            wanted = -1 if pair.endswith(letter) and plain(letter) == "j" else 0
             if not kern == light[pair] == wanted:
                 astray.append(pair)
     assert not astray, f"{len(astray)} pairs: {astray[:40]}"
 
 
-def test_an_accent_typed_over_a_letter_touches_no_neighbor_that_bold_s_spacing_clears(family):
-    """Every plain letter that takes accents with one above, beside every letter, but for `WIDE_ACCENTS`. Regular's ink is compared at both weights' kerning. No accent of a j is on the list for a letter without an accent after it."""
-    font = family["Regular"]
-    letter_of = {name: chr(code) for code, name in font.cmap.items()}
-    accents = [chr(code) for code in font.cmap if 0x300 <= code < 0x323]
-    assert len(accents) > 8
-    touching: set[tuple[str, str]] = set()
-    for letter in font.letters:
-        for accent in accents if plain(letter) == letter and letter not in UNACCENTED else []:
-            typed = letter + accent
-            (ink,), held = font.text_rows(typed), letter_of[font.shape(typed)[0][0]]
-            for other in font.letters:
-                for first, second, pair, texts in (
-                    (ink, font.rows[other], held + other, (typed, other)),
-                    (font.rows[other], ink, other + held, (other, typed)),
-                ):
-                    room = clearance(first, second, font.advances[pair[0]])
-                    if room + regular_kern(*pair) <= 0 < room + bold_kern(*pair):
-                        touching.add(texts)
-    assert {text for texts in touching for text in texts if len(text) > 1} == WIDE_ACCENTS
-    assert not {texts for texts in touching if texts[0][0] == "j" and plain(texts[1]) == texts[1]}
+def test_a_mark_is_ink_of_the_letter_before_it(family):
+    """Two letters stand a pixel apart in Regular where the ink of either's mark comes nearest to the other. A mark above lets a letter move in under it, and one below lets one in over it."""
+    for text in (
+        "i\u030ab",
+        "ni\u030a",
+        "bl\u0303",
+        "l\u0303b",
+        "j\u0303b",
+        "x\u0303b",
+        "To\u030b",
+        "Tj\u030b",
+        "q\u0327j",
+        "x\u0328j",
+        "f\u0301i",
+    ):
+        first, second = family["Regular"].text_rows(text)
+        assert clearance(first, second, 0) == 1, text
+    assert family["Regular"].kern("i\u030an") == family["Regular"].kern("\u00efn") == -2
 
 
 def test_a_letter_typed_with_marks_is_spaced_as_its_plain_letter(family):
-    """By number, over the marks between the two letters, which are also what the letters substituted before a mark are."""
+    """By number, over the two marks between the two letters or after them, or the one on an accented letter, and beside what is no letter."""
     for text, light, heavy in [
-        ("x\u0303j", -2, -1),
-        ("aj\u0303", -2, -1),
+        ("x\u0303\u0301j", -2, -1),
+        ("aj\u0303\u0301", -2, -1),
         ("a\u0304\u0301n", -1, 0),
-        ("f\u0301i", -1, -1),
-        ("i\u0301n", -2, -1),
-        ("di\u0303", -1, 0),
-        ("i\u0303t", -2, -1),
+        ("f\u0301\u0304i", -1, -1),
+        ("di\u0303\u0301", -1, 0),
         ("\u012f\u0301n", -1, 0),
         ("\u012f\u0301j", -1, -1),
         ("\u0105\u0301j", -1, -1),
         ("\u0105\u0301\u0237", -1, -1),
-        ("\u0135i", 0, 0),
-        ("j\u0301b", 0, 0),
+        ("j\u0308\u0301i", 0, 0),
         ("j\u0302\u0301L", 0, 0),
-        ("\u0135o", -1, 0),
-        ("\u0135j", -1, -1),
-        ("a\u0135", -2, -1),
-        ("a\u03281", 0, 0),
-        ("a\u0301 ", 0, 0),
+        ("j\u0308\u0301o", -1, 0),
+        ("j\u0308\u0301j", -1, -1),
+        ("aj\u0308\u0301", -2, -1),
+        ("a\u0328\u03011", 0, 0),
+        ("x\u0301 ", 0, 0),
     ]:
         assert (family["Regular"].kern(text), family["Bold"].kern(text)) == (light, heavy), text
     for text in (
-        "a\u0301n",
-        "f\u0301i",
+        "x\u0304\u0301n",
         "\u012f\u0301j",
         "\u0105\u0301j",
-        "x\u0304j",
-        "x\u0304\u0301n",
-        "\u0135i",
-        "\u0135o",
-        "di\u0303",
-        "i\u0303t",
+        "j\u0308\u0301i",
+        "j\u0308\u0301o",
+        "di\u0303\u0301",
     ):
         first, second = family["Regular"].text_rows(text)
         assert clearance(first, second, 0) >= 1, text
 
 
 def test_two_letters_with_an_accent_typed_between_or_after_them_are_spaced_by_their_boxes(family):
-    """Whatever the accent, since the font measures single glyphs. Each pair has one here that the font has no single glyph for with either letter, so that a shaper leaves it on its own. A j loses its dot before the accent, and kerns as a ȷ there."""
+    """Whatever the accents, since the font measures single glyphs. Each letter has a cedilla and an ogonek here, which no single glyph of the font has both of, so that a mark is left on its own."""
     shavian = [chr(code) for code in range(0x10450, 0x10480)]
     for font, letters, kerned in (
         (family["Regular"], family["Regular"].letters, regular_kern),
@@ -356,26 +353,18 @@ def test_two_letters_with_an_accent_typed_between_or_after_them_are_spaced_by_th
         (family["Regular"], shavian, lambda first, second: -1),
         (family["Bold"], shavian, lambda first, second: 0),
     ):
-        accents = [chr(code) for code in font.cmap if 0x300 <= code < 0x370]
-        lone = {
-            letter: {
-                mark
-                for mark in accents
-                if len(whole := unicodedata.normalize("NFC", letter + mark)) > 1
-                or ord(whole) not in font.cmap
-            }
-            for letter in letters
-        }
+        marks = "\u0327\u0328"
         for letter in letters:
-            marks = [min(lone[letter] & lone[other]) for other in letters]
-            between = "".join(letter + mark + other + mark for mark, other in zip(marks, letters))
-            after = "".join(letter + other + mark for mark, other in zip(marks, letters))
-            for text, whole, first in ((between, 4, letter.replace("j", "\u0237")), (after, 3, letter)):
+            between = "".join(letter + marks + other + marks for other in letters)
+            after = "".join(letter + other + marks for other in letters)
+            # An l with a cedilla is one glyph, whose cedilla the tail of a j stays clear of.
+            for text, first in ((between, unicodedata.normalize("NFC", letter + marks)[0]), (after, letter)):
                 wanted = [kerned(first, other) for other in letters]
                 light, loose = font.shape(text), font.shape(text, kern=False)
-                assert len(light) == len(text) == len(loose), letter
-                moved = [(light[at][1] - loose[at][1]) / PIXEL for at in range(0, len(text), whole)]
-                assert moved == wanted, (letter, whole)
+                bases = [at for at, (name, *_) in enumerate(loose) if not name.startswith("uni03")]
+                assert len(bases) == 2 * len(letters) and len(light) == len(loose), letter
+                moved = [(light[at][1] - loose[at][1]) / PIXEL for at in bases[::2]]
+                assert moved == wanted, letter
 
 
 def test_shavian_letters_are_spaced_as_latin_ones(family):

@@ -1,7 +1,7 @@
 // The Latin features the build intends, computed from the glyph files apart from the compile and its feature code, and the font's lookups held to them by what they do to a pair or a glyph, whatever subtables they are written in: what the font lacks, what it does beside, and what it does by another value.
 //
 // - `kern`. A rule adds its value to the advance of each of its left glyphs before each of its right glyphs, and a pair that two rules name takes the sum. A rule with `weights` holds in the weights it lists alone, so that Bold's lookups are held to other rules than Regular's. A family or stance name reaches the glyph of that name and those named with a `.` after it. A rule without a left selector takes every glyph whose record does not list the rule. A glyph is on a side where one that it kerns as is, unless a name or a record keeps one of them off: a composite kerns as its base, and a glyph whose record names another in `kerns_as` as that one alone. Combining marks are on neither side, and a pair with one counts as moved only by a lookup that does not pass over marks. A rule with an `apart` sets how many blank pixels its weight has between the ink of each of its pairs, whatever the values of the others come to, and the last one that names a pair decides: the pair is moved to where the glyphs' ink, as `readback_ink.blood` draws it for Regular, is that far apart wherever it is level or meets at an edge or a corner, but, where the rule has a `closer_by_at_most`, no more than that many pixels past where the boxes around the ink are that far apart. That holds for two glyphs side by side. With a mark between them or after them the pair has the values alone, which is held as well.
-// - `ccmp`. `i` and `j` lose their dot before a top mark, where the font holds both glyphs and a top mark, which is a combining mark whose `y_offset` is not below 0.
+// - `ccmp`. `i` and `j` lose their dot before a top mark, where the font holds both glyphs and a top mark, which is a combining mark whose `y_offset` is not below 0. After that a letter and a combining mark that a composite has as its base and its accent are that composite, unless another mark comes after them.
 // - `mkmk`. A top mark attaches to a top mark before it that has a `top_mark_y`, at that height, in the column where a composite of the two would draw it.
 // - `mark`. A combining mark attaches to every base with an anchor of its side. The base's anchor stands in the middle of the advance the base has before Quikscript glyphs are set closer, moved by the base's own place across and by the mark's adjustments for that base. The mark's anchor is on the origin's vertical, at the bottom of a top mark's bitmap and at the top of any other's.
 namespace ams_build
@@ -49,8 +49,11 @@ pub struct ReadLatin {
     /// How much farther apart than its boxes each of those pairs has its ink.
     hollows: ams_kernel.WordMap<i64>,
     top_marks: Vec<str>,
+    low_marks: Vec<str>,
     /// Each letter that loses its dot, and the letter it becomes.
-    dotless: Vec<(str, str)>,
+    dotless: Vec<(str, str, bool)>,
+    /// Each letter and mark that are one glyph, as a line of the report.
+    typed: Vec<str>,
     marks: Vec<LatinMark>,
     /// Each top mark with the marks it attaches to.
     stacks: Vec<LatinMark>,
@@ -136,7 +139,7 @@ priv fn full_advance(record: SourceRecord) -> Option<i64> {
 }
 
 /// How far a mark moves a base's anchor on one axis, in pixels: the first list that names the base decides.
-priv fn mark_move(over: Option<Vec<(str, i64)>>, under: Option<Vec<(str, i64)>>, base: str) -> i64 {
+pub fn mark_move(over: Option<Vec<(str, i64)>>, under: Option<Vec<(str, i64)>>, base: str) -> i64 {
     if over is .Some(pairs) { for pair in pairs { if pair.0 == base { return pair.1 } } }
     if under is .Some(pairs) { for pair in pairs { if pair.0 == base { return pair.1 } } }
     0
@@ -252,7 +255,7 @@ priv fn ink_distance(one: ReadDrawing, advance: i64, two: ReadDrawing) -> Option
 
 /// What the Latin features of a font of these glyphs do, by the glyph files' kern rules and the glyphs' ink.
 pub fn intended_latin(held: SeniorGlyphs, rules: [SourceKern], drawings: [ReadDrawing]) -> ReadLatin {
-    let out = ReadLatin { kerns: [], fits: [], distances: ams_kernel.WordMap.new<i64>(0), hollows: ams_kernel.WordMap.new<i64>(0), top_marks: [], dotless: [], marks: [], stacks: [] }
+    let out = ReadLatin { kerns: [], fits: [], distances: ams_kernel.WordMap.new<i64>(0), hollows: ams_kernel.WordMap.new<i64>(0), top_marks: [], low_marks: [], dotless: [], typed: [], marks: [], stacks: [] }
     let drawn: Map<str, u64> = Map.new()
     for at in 0..drawings.len() { drawn.insert(drawings[at].name.clone(), at) }
     let kerned: Vec<Vec<u64>> = []
@@ -297,11 +300,12 @@ pub fn intended_latin(held: SeniorGlyphs, rules: [SourceKern], drawings: [ReadDr
     let up = held.adjusting_marks(false)
     for at in 0..held.glyphs.len() {
         let record = held.records[held.glyphs[at].record]
-        if is_top_mark(record) { out.top_marks.push(held.glyphs[at].name.clone()) }
+        if is_top_mark(record) { out.top_marks.push(held.glyphs[at].name.clone()) } else if record.is_mark { out.low_marks.push(held.glyphs[at].name.clone()) }
         if record.is_mark { out.marks.push(latin_mark(held, at, up)) }
         if is_top_mark(record) { out.stacks.push(stacked_mark(held, at)) }
+        if held.typed(held.glyphs[at].record) is .Some((letter, mark)) { out.typed.push("${held.glyphs[letter].name} and ${held.glyphs[mark].name} to ${held.glyphs[at].name}") }
     }
-    if !out.top_marks.is_empty() { for pair in [("i", "dotlessi"), ("j", "dotlessj"), ("iogonek", "iogonek.dotless")] { if held.find(pair.0).is_some() && held.find(pair.1).is_some() { out.dotless.push((pair.0.clone(), pair.1.clone())) } } }
+    if !out.top_marks.is_empty() { for pair in [("i", "dotlessi"), ("j", "dotlessj"), ("iogonek", "iogonek.dotless")] { if held.find(pair.0).is_some() && held.find(pair.1).is_some() { out.dotless.push((pair.0.clone(), pair.1.clone(), if held.find(pair.0) is .Some(at) { held.records[held.glyphs[at].record].bottom_mark_y.is_some() } else { false })) } } }
     out
 }
 
@@ -574,36 +578,69 @@ priv fn parted_pair(pair: u64, have: LatinMoves, want: LatinMoves) -> PartedPair
 
 /// The one lookup that a rule applies to a single glyph with nothing before it and one mark after it, or None for any other rule.
 priv fn dotless_target(gsub: OtfLayout, row: ReadRow) -> Option<Vec<(u32, u32)>> {
-    if row.records.len() != 1 || row.backtrack.len() != 0 || row.input.len() != 1 || row.lookahead.len() != 1 { return .None }
+    if row.records.len() != 1 || row.backtrack.len() != 0 || row.input.len() != 1 || row.lookahead.len() == 0 || row.lookahead.len() > 2 { return .None }
     let record = row.records.of(gsub.records)[0]
     if record.sequence != 0 || record.lookup.to_u64() >= gsub.lookups.len() { return .None }
     single_mapping(gsub, record.lookup.to_u64())
 }
 
-/// The lookups that `ccmp` registers take the dot from the letters that the glyph files give, before the marks they give, and do nothing else. Answers how many letters lose their dot.
+/// What a lookup makes one glyph of, as lines of the report, where its second rule makes one of a letter and the mark after it and its first one leaves both alone before any other mark. None for a lookup of any other rules.
+priv fn typed_pairs(mut ctx: ReadCtx, gsub: OtfLayout, read: ReadRows, marks: [bool]) -> Option<Vec<str>> {
+    if read.rows.len() != 2 { return .None }
+    let kept = read.rows[0]
+    let made = read.rows[1]
+    let every: Vec<u32> = []
+    for glyph in 0..marks.len() { if marks[glyph] { every.push(list_place(glyph)) } }
+    let slots = kept.input.of(read.slots)
+    if slots.len() != 2 || made.input.of(read.slots) != slots || kept.lookahead.of(read.slots) != [ctx.sets.set_of(every)] { return .None }
+    if kept.backtrack.len() + made.backtrack.len() + made.lookahead.len() + kept.records.len() != 0 || made.records.len() != 1 { return .None }
+    let record = made.records.of(gsub.records)[0]
+    if record.sequence != 0 || record.lookup.to_u64() >= gsub.lookups.len() { return .None }
+    let .Some(formed) = ligature_map(gsub, record.lookup.to_u64()) else { return .None }
+    let out: Vec<str> = []
+    for letter in ctx.sets.get(slots[0]) { for mark in ctx.sets.get(slots[1]) { if formed.of([letter, mark]) is .Some(glyph) { out.push("${ctx.name(letter)} and ${ctx.name(mark)} to ${ctx.name(glyph)}") } } }
+    // Another ligature of the lookup would be one that the rule does not reach, or one that takes in what follows the mark.
+    if out.len() == formed.count { .Some(out) } else { .None }
+}
+
+/// The lookups that `ccmp` registers take the dot from the letters that the glyph files give, before the marks they give, then make one glyph of each letter and mark that they give one, and do nothing else. Answers how many letters lose their dot and how many letters and marks are one glyph.
 priv fn check_ccmp(mut ctx: ReadCtx, font: ReadFont, latin: ReadLatin) -> u64 {
     let top = latin.top_marks.clone()
     top.sort()
     let marks = std.text.join(top, " ")
-    let want: Vec<str> = []
-    for pair in latin.dotless { want.push("${pair.0} to ${pair.1} before [$marks]") }
+    let want = latin.typed.clone()
+    let below = latin.low_marks.clone()
+    below.sort()
+    for pair in latin.dotless {
+        want.push("${pair.0} to ${pair.1} before [$marks]")
+        if pair.2 && !below.is_empty() { want.push("${pair.0} to ${pair.1} before [${std.text.join(below, " ")}] [$marks]") }
+    }
     let have: Vec<str> = []
+    let typed = false
     let indices: Vec<u16> = if font.has_gsub { ReadIndices.of(font.gsub).get("ccmp").to_vec() } else { [] }
     for index in indices {
         if index.to_u64() >= font.gsub.lookups.len() { continue }
         let read = chain_rows(mut ctx, font.gsub, index.to_u64())
         for problem in read.problems { ctx.diverge("ccmp: GSUB lookup $index $problem") }
+        if typed_pairs(mut ctx, font.gsub, read, font_marks(ctx, font)) is .Some(pairs) {
+            typed = true
+            for line in pairs { have.push(line.clone()) }
+            continue
+        }
+        if typed { ctx.diverge("ccmp: GSUB lookup $index comes after the one that makes one glyph of a letter and a mark, where the glyph files put that one last") }
         for at in 0..read.rows.len() {
             let row = read.rows[at]
             let .Some(mapping) = dotless_target(font.gsub, row) else {
-                ctx.diverge("ccmp: rule $at of GSUB lookup $index is not the substitution of one letter before one mark")
+                ctx.diverge("ccmp: rule $at of GSUB lookup $index is not the substitution of one letter before one mark or two")
                 continue
             }
-            let followers = ctx.joined(ctx.sorted(ctx.sets.get(row.lookahead.of(read.slots)[0])))
+            let sets: Vec<str> = []
+            for slot in row.lookahead.of(read.slots) { sets.push("[${ctx.joined(ctx.sorted(ctx.sets.get(slot)))}]") }
+            let followers = std.text.join(sets, " ")
             for letter in ctx.sets.get(row.input.of(read.slots)[0]) {
                 for pair in mapping {
                     if pair.0 != letter { continue }
-                    have.push("${ctx.name(letter)} to ${ctx.name(pair.1)} before [$followers]")
+                    have.push("${ctx.name(letter)} to ${ctx.name(pair.1)} before $followers")
                     break
                 }
             }
