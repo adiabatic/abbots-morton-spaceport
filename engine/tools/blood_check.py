@@ -4,7 +4,7 @@ It runs, and stops at the first that fails: `blood pkg fetch`, `blood check`, `b
 
 A lint warning does not fail the gate, since a new Blood release can bring new rules: the warnings are counted by rule, and only a finding of a higher severity fails it.
 
-Every command runs in `HOME`, because the tests name their fixtures relative to a package's directory. Blood takes the whole workspace from there, so one `blood test` runs the tests of all the packages.
+Every command runs in `HOME`, because the tests name their fixtures relative to a package's directory. Blood takes the whole workspace from there, so one `blood test` runs the tests of all the packages. On Darwin it runs every one of them each time; elsewhere Blood may answer a test of kernel-blood or spec-blood from a pass it remembers (`NO_VERDICT_CACHE`).
 
 The gate first deletes the scratch that killed Blood runs left in `$TMPDIR` more than a day ago (`blood_scratch.clear_stale`). On Darwin every step then runs with `TMPDIR` on a RAM disk of the gate's own, which it ejects when it ends, and a failed pytest step's directories are copied to `blood_scratch.KEPT_PYTEST` first; `engine/tools/blood_scratch.py`'s module docstring says how. A SIGTERM or a SIGINT there ends the gate once the disk is ejected, a SIGTERM by that signal (`main`).
 
@@ -42,6 +42,8 @@ ROOT = blood_build.REPO_ROOT
 HOME = ROOT / blood_build.WORKSPACE / "build-blood"
 # The name of the gate's check lines in the cycle-timings journal.
 CHECK = "blood-check"
+# Set to 1, it makes `blood test` run every test instead of answering some from the passes it remembers; the passes are still recorded. On Linux Blood remembers none for sweep-blood and build-blood, since it cannot tell whether the system libraries they link have changed (`engine/sweep-blood/package.blood`); on macOS it can, so the gate sets this there. Whether the gate may use remembered passes for those two packages is #715.
+NO_VERDICT_CACHE = "BLOOD_NO_VERDICT_CACHE"
 # The severities of a lint finding that do not fail the gate.
 WARNING = "warning"
 ADVICE = "advice"
@@ -61,9 +63,11 @@ class CheckError(RuntimeError):
 
 
 def _run(command: str, *arguments: str, capture: bool = False) -> subprocess.CompletedProcess[str]:
-    """Run `blood` with `arguments` in `HOME`, its output on the terminal, or its stdout in the result when `capture`. Under `goldens.VARIABLE` the tests would compare nothing with a golden, so it is taken out of the environment."""
+    """Run `blood` with `arguments` in `HOME`, its output on the terminal, or its stdout in the result when `capture`. Under `goldens.VARIABLE` the tests would compare nothing with a golden, so it is taken out of the environment. On Darwin `NO_VERDICT_CACHE` is set, whatever the environment says."""
     print(f"blood {' '.join(arguments)}", flush=True)
     environment = {key: value for key, value in os.environ.items() if key != goldens.VARIABLE}
+    if sys.platform == "darwin":
+        environment[NO_VERDICT_CACHE] = "1"
     return subprocess.run(
         [command, *arguments],
         cwd=HOME,

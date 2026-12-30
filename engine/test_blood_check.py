@@ -77,6 +77,25 @@ def test_no_step_runs_with_the_goldens_variable(monkeypatch):
     assert [goldens.VARIABLE in environment for environment in environments] == [False]
 
 
+@pytest.mark.parametrize(
+    ("platform", "preset", "given"),
+    [("darwin", None, "1"), ("darwin", "0", "1"), ("linux", None, None), ("linux", "1", "1")],
+)
+def test_on_darwin_blood_runs_every_test_whatever_the_environment_says(monkeypatch, platform, preset, given):
+    environments = []
+    monkeypatch.setattr(blood_check.sys, "platform", platform)
+    monkeypatch.delenv(blood_check.NO_VERDICT_CACHE, raising=False)
+    if preset is not None:
+        monkeypatch.setenv(blood_check.NO_VERDICT_CACHE, preset)
+    monkeypatch.setattr(
+        blood_check.subprocess,
+        "run",
+        lambda command, *, env, **_: environments.append(env) or subprocess.CompletedProcess(command, 0),
+    )
+    blood_check._step("blood", "test", "--all-reaching")
+    assert [environment.get("BLOOD_NO_VERDICT_CACHE") for environment in environments] == [given]
+
+
 def test_the_workflow_installs_the_compiler_the_lock_pins():
     """A move to another Blood release changes the lock, the workflow's version and the two archive hashes beside it together; the hashes are checked only where the workflow downloads the archives."""
     gate = yaml.safe_load(WORKFLOW.read_text())["jobs"]["gate"]
