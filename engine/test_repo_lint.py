@@ -1,6 +1,7 @@
-"""Tests for engine/tools/repo_lint.py, `make lint`: each rule runs against a synthetic tree under `tmp_path`, never the live checkout. A rule that shells out runs its tool for real where the tool is installed, and a stub stands in for the child where a test needs a given answer."""
+"""Tests for engine/tools/repo_lint.py, `make lint`: each rule runs against a synthetic tree under `tmp_path`, never the live checkout. A rule that shells out runs its tool for real where the tool is installed, and a stub stands in for the child where a test needs a given answer. The live checkout's `.claude/settings.json` is read for the hooks that run after an edit."""
 
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -714,6 +715,88 @@ def test_the_hook_leaves_ignored_files_and_files_outside_the_checkout_alone(tmp_
     assert rl.run_hook("not json", root) == 0
     assert (root / "tmp" / "a.py").read_text() == "x=1\n"
     assert (tmp_path / "outside.py").read_text() == "x=1\n"
+
+
+def test_the_hook_lints_a_file_in_another_worktree_against_that_worktree(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(rl.shutil, "which", lambda name: None)
+    root = tmp_path / "repo"
+    root.mkdir()
+    _repo(root, {"doc/a.md": "# A\n"})
+    worktree = root / ".claude" / "worktrees" / "w"
+    _git(root, "worktree", "add", "-q", "--detach", str(worktree))
+    (worktree / "doc" / "a.md").write_text("# A\n\nPara\ngraph.\n")
+    assert rl.run_hook(_hook(worktree, "doc/a.md"), root) == 2
+    err = capsys.readouterr().err
+    assert "doc/a.md:4: md-hard-wrap:" in err
+    assert ".claude/worktrees" not in err
+    assert (root / "doc" / "a.md").read_text() == "# A\n"
+
+
+def test_the_hook_leaves_a_file_in_another_repository_alone(tmp_path):
+    root = tmp_path / "repo"
+    root.mkdir()
+    _repo(root, {"engine/a.py": "x = 1\n"})
+    other = root / "other"
+    other.mkdir()
+    _repo(other, {"b.py": "x = 1\n"})
+    (other / "b.py").write_text("x=1\n")
+    assert rl.run_hook(_hook(other, "b.py"), root) == 0
+    assert (other / "b.py").read_text() == "x=1\n"
+
+
+SETTINGS = json.loads((rl.ROOT / ".claude" / "settings.json").read_text(encoding="utf-8"))
+HANDLERS = [
+    (event, group.get("matcher"), handler)
+    for event, groups in SETTINGS["hooks"].items()
+    for group in groups
+    for handler in group["hooks"]
+]
+
+
+def test_the_project_settings_run_the_lint_hook_after_every_edit_and_write():
+    """The hook decides from the path which files it checks, so no `if` narrows which edits start it."""
+    (found,) = [
+        (matcher, handler)
+        for event, matcher, handler in HANDLERS
+        if event == "PostToolUse" and "engine.tools.repo_lint --hook" in handler.get("command", "")
+    ]
+    matcher, handler = found
+    assert matcher == "Edit|Write"
+    assert "if" not in handler
+
+
+# One permission rule: a tool name, and an optional parenthesized specifier with no parenthesis in it.
+ONE_PERMISSION_RULE = re.compile(r"[A-Za-z_][\w-]*(\([^()]*\))?")
+
+
+@pytest.mark.parametrize(
+    "handler",
+    [
+        pytest.param(
+            handler,
+            id=handler["command"][:40],
+            marks=(
+                [pytest.mark.xfail(strict=True, reason="#728 decides the pyright hook")]
+                if "pyright" in handler["command"]
+                else []
+            ),
+        )
+        for _, _, handler in HANDLERS
+        if "if" in handler
+    ]
+    or [pytest.param(None, marks=pytest.mark.skip(reason="no hook has an `if`"))],
+)
+def test_each_hook_if_holds_one_permission_rule(handler):
+    """Claude Code's hook reference: the `if` field holds exactly one permission rule, with no `|`, `&&` or list syntax to combine rules."""
+    assert ONE_PERMISSION_RULE.fullmatch(handler["if"]), handler["if"]
+
+
+def test_one_permission_rule_is_told_from_several():
+    assert ONE_PERMISSION_RULE.fullmatch("Edit(*.py)")
+    assert ONE_PERMISSION_RULE.fullmatch("Bash(git log | head)")
+    assert ONE_PERMISSION_RULE.fullmatch("Write")
+    assert not ONE_PERMISSION_RULE.fullmatch("Edit(*.py)|Write(*.py)")
+    assert not ONE_PERMISSION_RULE.fullmatch("Edit|Write")
 
 
 def test_the_module_runs_as_a_script_entry_point():

@@ -2,7 +2,7 @@
 
 Each rule in `RULES` takes a `Tree` and yields `Violation`s, which print as `path:line: rule-id: message`, where the message says what to do instead. `make test` runs the lint before the suite, so its failures show even when the suite skips on its green record, and `.github/workflows/lint.yml` runs it on every push and pull request.
 
-`--hook` is the Claude Code PostToolUse hook in `.claude/settings.json`. It reads the hook's JSON on stdin, formats the edited file (black on Python, the reflow on a rune), runs every other rule on that file alone, and exits 2 with the violations on stderr, which the agent reads.
+`--hook` is the Claude Code PostToolUse hook in `.claude/settings.json`, which runs it after every Edit or Write and leaves it to decide from the path which files it checks. It reads the hook's JSON on stdin, formats the edited file (black on Python, the reflow on a rune), runs every other rule on that file alone, and exits 2 with the violations on stderr, which the agent reads.
 """
 
 from __future__ import annotations
@@ -669,8 +669,24 @@ def _git(root: Path, *args: str) -> subprocess.CompletedProcess[bytes]:
     return subprocess.run(["git", *args], cwd=root, capture_output=True)
 
 
+def _worktree_of(path: Path, root: Path) -> Path | None:
+    """The top of the git worktree that holds `path` when that worktree is `root` or another worktree of `root`'s repository, such as one an agent session has entered; None for a file in no repository or in another one."""
+
+    def located(directory: Path, *flags: str) -> list[Path] | None:
+        found = _git(directory, "rev-parse", "--path-format=absolute", *flags)
+        if found.returncode != 0:
+            return None
+        return [Path(line).resolve() for line in found.stdout.decode().splitlines()]
+
+    own = located(path.parent, "--show-toplevel", "--git-common-dir")
+    checkout = located(root, "--git-common-dir")
+    if own is None or checkout is None or len(own) != 2 or own[1:] != checkout:
+        return None
+    return own[0]
+
+
 def run_hook(payload: str, root: Path = ROOT) -> int:
-    """Format the file an Edit or Write named and lint it alone: black on a Python file, the reflow on a rune, then every rule but `black`. Returns 2 with the violations on stderr, which Claude Code shows the agent, and 0, silently, otherwise. A file outside the checkout or ignored by git is left alone."""
+    """Format the file an Edit or Write named and lint it alone: black on a Python file, the reflow on a rune, then every rule but `black`. Returns 2 with the violations on stderr, which Claude Code shows the agent, and 0, silently, otherwise. The file is linted in the worktree that holds it, so an edit in another worktree of this repository is checked against that worktree's files, by this checkout's rules. A file in no worktree of this repository, or ignored by git, is left alone."""
     try:
         file_path = json.loads(payload).get("tool_input", {}).get("file_path")
     except ValueError, AttributeError:
@@ -679,11 +695,17 @@ def run_hook(payload: str, root: Path = ROOT) -> int:
         return 0
     path = Path(file_path)
     path = (path if path.is_absolute() else root / path).resolve()
+    if not path.is_file():
+        return 0
+    worktree = _worktree_of(path, root)
+    if worktree is None:
+        return 0
     try:
-        rel = path.relative_to(root.resolve()).as_posix()
+        rel = path.relative_to(worktree).as_posix()
     except ValueError:
         return 0
-    if not path.is_file() or _git(root, "check-ignore", "--quiet", rel).returncode == 0:
+    root = worktree
+    if _git(root, "check-ignore", "--quiet", rel).returncode == 0:
         return 0
     problems: list[str] = []
     if rel.endswith((".py", ".pyi")):
