@@ -8,6 +8,7 @@ import {
   singletonChunks,
   queueResumeAction,
   queueEmptyNote,
+  kernChangesNote,
   queueTotals,
   queueCounts,
   nextQueueDecision,
@@ -524,6 +525,13 @@ test('buildClusters puts units that show the same pixels on one card, whatever t
   const decision = nextQueueDecision(rows, () => undefined, new Set());
   assert.equal(decision.key, 'c-11111111');
   assert.deepEqual(decision.unitIds, ['u-1', 'u-2'], 'every unit of a card is stacked');
+});
+
+test('the queue says how many pairs are kerned differently, which none of its clusters holds', () => {
+  assert.equal(kernChangesNote(null), null);
+  assert.equal(kernChangesNote({ classes: [{ id: 'kerning', unit_count: 0 }] }), null);
+  assert.match(kernChangesNote({ classes: [{ id: 'join-dropped', unit_count: 4 }, { id: 'kerning', unit_count: 1234 }] }), /^1,234 pairs are kerned differently from the accepted build/u);
+  assert.match(kernChangesNote({ classes: [{ id: 'kerning', unit_count: 1 }] }), /^1 pair is kerned/u);
 });
 
 test('queueEmptyNote says what an unclustered queue means', () => {

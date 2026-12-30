@@ -28,6 +28,7 @@ from engine.pipeline import table as table_module
 from engine.review import accept, accept_sweep, snapshot, status
 from engine.review.store_lock import hold_flock, lock_path_for, store_lock
 from engine.review.verdict_store import AUTOSAVE_NAME
+from engine.test_review_kern_changes import kern_table
 from engine.tools import artifact_cycle as ac
 from engine.tools import cycle_paths, green_record, harfbuzz_source, store_guards, sweep_binary
 
@@ -496,6 +497,28 @@ def test_the_dry_run_prints_what_the_apply_writes_and_writes_nothing(repo, built
     )
     assert "dropping its 2 verdicts" in out and "ERROR" not in out
     _untouched(repo, before)
+
+
+def test_the_accept_says_how_many_kerning_changes_are_not_approved_and_takes_them(repo, built, capsys):
+    """A kern change takes no verdict, so the dry run and the apply alike only say how many are not approved, and once the accept is written none is left."""
+    table = built / "kern.tsv"
+    found = table.read_text()
+    try:
+        table.write_text(kern_table({("a", "b"): 0}))
+        assert _run(repo, built, apply=True) == 0
+        table.write_text(kern_table({("a", "b"): -1, ("a", "c"): 0}))
+        _store(repo, [(unit, "approve") for unit in HUMAN])
+        capsys.readouterr()
+        for flags in ({}, {"apply": True}):
+            assert _run(repo, built, **flags) == 0
+            assert capsys.readouterr().out.startswith(
+                "NOTE: 1 kerning change, 1 not approved; the accept takes"
+            )
+        _store(repo, [(unit, "approve") for unit in HUMAN])
+        assert _run(repo, built) == 0
+        assert "kerning" not in capsys.readouterr().out
+    finally:
+        table.write_text(found)
 
 
 RETAKE = {"retake": True, "stamped": lambda _tables: True}

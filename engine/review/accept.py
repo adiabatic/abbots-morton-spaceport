@@ -10,6 +10,8 @@ The accept, `uv run python -m engine.review.accept [--apply] [--retake]` (`make 
 - the accept sweep's record for the current inputs holds changes the corpus was not built with (`accept_sweep.refusal`), which the next `make artifact-cycle` adds to the corpus;
 - a human unit of the corpus is blank, skipped, rejected or neither.
 
+A kern change takes no verdict, so none refuses the accept, but a first line says how many of them the author has not approved in the kerning view (`engine/review/kern_changes.py`).
+
 Once the refusals before it are clear, the accept, dry run and `--apply` alike, holds the pass lock and runs the accept's sweep (`engine/review/accept_sweep.py`) when no record answers for the current inputs, in one process of the sweep binary: the window diff, which compares the snapshot's windows rows with the build's and makes witness texts for every cell change, whatever context it needs (`engine/sweep-blood/window_diff.blood`), then the shaping of those witnesses beside the corpus build's candidates, which writes what it finds that no candidate of the corpus build shows to var/review/accept-sweep.json (`engine/review/sweep_record.py`), and prints each cell change no text shows. A record that already answers is read instead, so a second accept over the same inputs sweeps nothing. While a refusal before it stands, the dry run only reads the record. The sweep takes minutes, so once it is done both read the corpus again and match it with the build again (`match_refusal`). `--retake` skips the sweep with the verdict checks.
 
 `--apply`, holding the pass lock, runs the section that holds the store's lock in the sweep binary (`ams-sweep accept-apply`, which the head of `engine/sweep-blood/accept_apply.blood` describes, through `accept_apply`), with a lifeline. It takes the store's lock, waiting for it, the path every writer of the store but the review server's saves takes, so it runs while the review server listens, which answers a save made meanwhile with a retryable 503; it checks the verdicts again, and before it installs the snapshot it compares the staged copy's font and tables' stamp with the corpus's, and for `--retake` with the build it checked, so a build that changes after every check above is refused with the snapshot, the pointer and the store as they were; then it:
@@ -52,7 +54,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from engine.pipeline import fingerprint  # noqa: E402
-from engine.review import snapshot, snapshot_exec  # noqa: E402
+from engine.review import kern_changes, snapshot, snapshot_exec  # noqa: E402
 from engine.review.store_lock import LockBusy, holder  # noqa: E402
 from engine.review.verdict_store import AUTOSAVE_NAME, latest_by_unit, parse_autosave_payload  # noqa: E402
 from engine.tools import harfbuzz_source, store_guards, sweep_binary  # noqa: E402
@@ -547,6 +549,12 @@ def run(
         return 1
     stamp = manifest.get("generated_at")
     checked = None
+    # Counted now, since once the accept is written no value differs from the accepted build's. A count that cannot be made is not worth a line here: the checklist gives why.
+    kerned = kern_changes.standing(store.parent, tables, home)
+    if kerned.waiting:
+        print(
+            f"NOTE: {kern_changes.standing_text(kerned)}; the accept takes them as they are, and does not wait for them. They are at {kern_changes.CHANGES_URL}"
+        )
     if retake:
         # The checks wait for a run that is writing the build, whose half-written files they would refuse. The lock is let go before the pass lock is taken, so the take compares the build with these marks again.
         with snapshot.reading(tables):

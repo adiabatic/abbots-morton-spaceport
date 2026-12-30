@@ -3025,6 +3025,197 @@ body.kern-view {
     }
   }
 
+  /* The kerning changes (kern-changes-view.js): the page of them, and one's card in the feed's own layout. */
+  .kern-changes {
+    max-width: none;
+
+    .kern-feed-card {
+      max-width: 80rem;
+      margin: 0 auto;
+    }
+
+    .kern-feed-answers {
+      grid-template-columns: repeat(7, minmax(0, auto));
+
+      @media (width < 65em) {
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+      }
+
+      @media (width < 40em) {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+    }
+  }
+
+  .kern-changes-head {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem 1rem;
+    align-items: center;
+    min-height: 2rem;
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+    color: var(--muted);
+
+    button {
+      padding: 0.1rem 0.5rem;
+      font-size: 13px;
+    }
+  }
+
+  .kern-changes-hide {
+    margin-left: auto;
+
+    &[aria-pressed="true"] {
+      border-color: var(--accent);
+      box-shadow: inset 0 -2px 0 var(--accent);
+      font-weight: 600;
+    }
+  }
+
+  .kern-changes-group {
+    margin-top: 1rem;
+
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.25rem 0.75rem;
+      align-items: baseline;
+      margin-bottom: 0.4rem;
+    }
+
+    h3 {
+      font-size: 1.1rem;
+      font-weight: 600;
+    }
+
+    header button {
+      padding: 0.1rem 0.5rem;
+      font-size: 12px;
+    }
+
+    ol {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(min(19rem, 100%), 1fr));
+      gap: 0.5rem;
+      list-style: none;
+    }
+
+    li {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      align-items: start;
+      border: 1px solid var(--hairline);
+      border-radius: 6px;
+      /* The page's header stays over its top, and the group's heading shows between them. */
+      scroll-margin-block: 9rem 1rem;
+
+      @media (width < 40em) {
+        scroll-margin-top: 20rem;
+      }
+
+      &[aria-current="true"] {
+        border-color: var(--accent);
+        box-shadow: 0 0 0 1px var(--accent);
+      }
+
+      &.approved .kern-changes-drawings {
+        opacity: 0.55;
+      }
+    }
+  }
+
+  .kern-changes-count {
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    color: var(--muted);
+  }
+
+  /* The whole tile opens its card: the button's face covers it, under the approve button. */
+  .kern-changes-open {
+    grid-area: 1 / 1 / 2 / 3;
+    display: grid;
+    align-content: start;
+    gap: 0.3rem;
+    justify-items: start;
+    width: 100%;
+    height: 100%;
+    padding: 0.35rem 0.5rem;
+    border: 0;
+    background: none;
+    text-align: left;
+
+    &:focus-visible {
+      outline: none;
+    }
+  }
+
+  .kern-changes-name {
+    max-width: calc(100% - 6rem);
+    font-size: 13px;
+
+    > span {
+      font-size: 12px;
+      color: var(--muted);
+    }
+  }
+
+  .kern-changes-drawings {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.2rem 0.5rem;
+    align-items: end;
+  }
+
+  .kern-changes-figure {
+    display: grid;
+    justify-items: center;
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    color: var(--muted);
+
+    &.now {
+      font-weight: 600;
+      color: light-dark(#222, #e0e0e0);
+    }
+
+    &.like {
+      margin-left: 0.6rem;
+      font-size: 11px;
+    }
+  }
+
+  .kern-changes-arrow {
+    align-self: center;
+    color: var(--muted);
+  }
+
+  .kern-changes-check {
+    grid-area: 1 / 2;
+    margin: 0.3rem 0.4rem 0 0;
+    padding: 0.1rem 0.5rem;
+    font-size: 12px;
+
+    &[aria-pressed="true"] {
+      border-color: var(--approve);
+      color: var(--approve);
+    }
+  }
+
+  .kern-changes-note {
+    grid-column: 1 / -1;
+    margin: 0 0.5rem 0.4rem;
+    padding-left: 0.5rem;
+    border-left: 3px solid var(--reject);
+    font-size: 12px;
+  }
+
+  .kern-changes-done {
+    padding-block: 3rem;
+    text-align: center;
+    color: var(--muted);
+  }
+
   .kern-pending {
     color: var(--accent);
 

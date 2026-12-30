@@ -32,7 +32,7 @@ from engine.pipeline import geometry, surface
 from engine.pipeline import table as table_module
 from engine.pipeline.settle import cell_label
 from engine.pipeline.table import DecisionTable, JoinRow, JoinTable
-from engine.review import kern_routes, store_lock
+from engine.review import kern_changes, kern_routes, store_lock
 from engine.test_glyph_chain_exec import kernable_spec
 from engine.test_kern import (
     LIGATURE_BARE,
@@ -48,6 +48,7 @@ from engine.test_kern import (
     roomy_alphabet,
 )
 from engine.test_review_autosave import REPO, free_port, start_server
+from engine.test_review_kern_changes import write_accepted
 
 FIXTURES = Path(__file__).resolve().parent / "review" / "fixtures"
 FLIPPED_HALF = [{"stance": "flipped", "right": {"family": "qsTea", "stance": "half"}, "by": -1}]
@@ -302,6 +303,19 @@ class TestTheShape:
             {"feed": {"kept": [{"lead": "qsNo", "follow": "qsTea", "by": 0}], "stale": [], "error": None}},
             {"feed": {"kept": [], "stale": [1], "error": None}},
             {"feed": {"kept": [], "stale": [], "error": 1}},
+            {"accepted": None},
+            {"accepted": {"present": 1, "taken_at": None, "values": [], "error": None}},
+            {"accepted": {"present": True, "taken_at": None, "values": [["qsNo", "qsTea"]], "error": None}},
+            {"accepted": {"present": True, "taken_at": None, "values": [["a", "b", True]], "error": None}},
+            {"approved": None},
+            {
+                "approved": {
+                    "pairs": [{"lead": "qsNo", "follow": "qsTea", "by": 0}],
+                    "stale": [],
+                    "error": None,
+                }
+            },
+            {"approved": {"pairs": [], "stale": [], "error": 1}},
         ],
     )
     def test_a_broken_answer_is_named(self, broken):
@@ -1437,6 +1451,126 @@ class TestKeptAnswers:
             "stale": ["qsNo|qsTea"],
             "error": None,
         }
+
+
+def change(pair: tuple[str, str], was: int, by: int) -> dict:
+    return {"lead": pair[0], "follow": pair[1], "was": was, "by": by}
+
+
+@pytest.mark.usefixtures("no_kernel", "minted")
+class TestApprovedChanges:
+    @staticmethod
+    def _tree(tmp_path: Path) -> Tree:
+        """Return a tree whose accepted build has full ·Tea after loop ·No at -2 and nothing else kerned."""
+        tree = Tree(tmp_path)
+        write_accepted(tree.routes.snapshot_home, {LOOP_FULL: -2, FLIPPED_HALF_PAIR: 0})
+        return tree
+
+    def test_the_answer_gives_the_accepted_build_s_values_that_are_not_0(self, tmp_path):
+        tree = Tree(tmp_path)
+        assert tree.routes.values_payload()["accepted"] == {
+            "present": False,
+            "taken_at": None,
+            "values": [],
+            "error": None,
+        }
+        write_accepted(tree.routes.snapshot_home, {LOOP_FULL: -2, FLIPPED_HALF_PAIR: 0})
+        payload = tree.routes.values_payload()
+        assert payload["accepted"]["present"] and payload["accepted"]["values"] == [[*LOOP_FULL, -2]]
+        assert kern_routes.check_values_payload(payload) == []
+
+    def test_another_accepted_build_is_read_at_once_and_the_same_one_only_once(self, tmp_path, monkeypatch):
+        tree = self._tree(tmp_path)
+        read = []
+        found = kern_changes.accepted
+        monkeypatch.setattr(kern_changes, "accepted", lambda home: (read.append(home), found(home))[1])
+        for _ in range(2):
+            assert tree.routes.values_payload()["accepted"]["values"] == [[*LOOP_FULL, -2]]
+        assert len(read) == 1
+        write_accepted(tree.routes.snapshot_home, {LOOP_FULL: -1}, name="ba9876543210")
+        assert tree.routes.values_payload()["accepted"]["values"] == [[*LOOP_FULL, -1]]
+
+    def test_an_approval_is_recorded_replaced_and_taken_off(self, tmp_path, monkeypatch):
+        tree = self._tree(tmp_path)
+        times = iter(["first", "second"])
+        monkeypatch.setattr(kern_routes.kern_writer, "now_stamp", lambda: next(times))
+        before = block(tree)
+        both = [change(LOOP_FULL, -2, 0), {**change(FLIPPED_HALF_PAIR, 0, -1), "time": "the client's"}]
+        status, reply = tree.routes.post_approve({"pairs": both, "approved": True})
+        assert (status, reply["status"]) == (200, "approved")
+        flipped = {**change(FLIPPED_HALF_PAIR, 0, -1), "time": "first"}
+        assert reply["values"]["approved"] == {
+            "pairs": [flipped, {**change(LOOP_FULL, -2, 0), "time": "first"}],
+            "stale": [],
+            "error": None,
+        }
+        assert kern_routes.check_values_payload(reply["values"]) == []
+        reply = tree.routes.post_approve({"pairs": [change(LOOP_FULL, -2, -1)], "approved": True})[1]
+        again = {**change(LOOP_FULL, -2, -1), "time": "second"}
+        assert reply["values"]["approved"]["pairs"] == [flipped, again]
+        assert kern_changes.approved_pairs(tree.routes.approved_path)["|".join(LOOP_FULL)] == again
+        sides = {"lead": FLIPPED_HALF_PAIR[0], "follow": FLIPPED_HALF_PAIR[1]}
+        status, reply = tree.routes.post_approve({"pairs": [sides], "approved": False})
+        assert (status, reply["status"], reply["values"]["approved"]["pairs"]) == (200, "removed", [again])
+        assert block(tree) == before and not tree.routes.journal.path.exists()
+
+    def test_a_change_from_another_value_than_the_accepted_one_approves_nothing(self, tmp_path):
+        tree = self._tree(tmp_path)
+        pairs = [change(FLIPPED_HALF_PAIR, 0, -1), change(LOOP_FULL, 0, -1)]
+        status, reply = tree.routes.post_approve({"pairs": pairs, "approved": True})
+        assert (status, reply["status"]) == (409, "conflict") and "at -2, not 0" in reply["message"]
+        assert not tree.routes.approved_path.exists()
+
+    def test_with_no_accepted_build_there_is_nothing_to_approve(self, tmp_path):
+        tree = Tree(tmp_path)
+        status, reply = tree.routes.post_approve({"pairs": [change(LOOP_FULL, 0, -1)], "approved": True})
+        assert (status, reply["status"]) == (409, "refused") and "no snapshot" in reply["message"]
+
+    def test_the_next_approval_drops_those_over_another_accepted_value(self, tmp_path):
+        tree = self._tree(tmp_path)
+        tree.routes.post_approve({"pairs": [change(LOOP_FULL, -2, 0)], "approved": True})
+        write_accepted(tree.routes.snapshot_home, {LOOP_FULL: 0}, name="ba9876543210")
+        assert len(tree.routes.values_payload()["approved"]["pairs"]) == 1
+        reply = tree.routes.post_approve({"pairs": [change(FLIPPED_HALF_PAIR, 0, -1)], "approved": True})[1]
+        assert [one["lead"] for one in reply["values"]["approved"]["pairs"]] == [FLIPPED_HALF_PAIR[0]]
+
+    @pytest.mark.parametrize(
+        "body",
+        [
+            None,
+            {"pairs": [change(LOOP_FULL, -2, 0)]},
+            {"pairs": [], "approved": True},
+            {"pairs": [change(LOOP_FULL, -2, 0)] * (kern_routes.PAIRS_LIMIT + 1), "approved": True},
+            {"pairs": [{"lead": "qsNo[loop]", "was": -2, "by": 0}], "approved": False},
+            {"pairs": [{"lead": "qsNo[loop]", "follow": "qsTea[full]", "by": 0}], "approved": True},
+            {"pairs": [{**change(LOOP_FULL, -2, 0), "by": True}], "approved": True},
+            {"pairs": [change(LOOP_FULL, -2, kern_routes.BY_LIMIT + 1)], "approved": True},
+        ],
+    )
+    def test_a_body_that_is_not_an_approval_is_answered_400(self, tmp_path, body):
+        tree = self._tree(tmp_path)
+        status, reply = tree.routes.post_approve(body)
+        assert (status, reply["status"]) == (400, "invalid") and "values" in reply
+        assert not tree.routes.approved_path.exists()
+
+    def test_a_pair_the_build_does_not_have_refuses_the_whole_request(self, tmp_path):
+        tree = self._tree(tmp_path)
+        pairs = [change(LOOP_FULL, -2, 0), change(("qsNo", "qsTea"), 0, -1)]
+        status, reply = tree.routes.post_approve({"pairs": pairs, "approved": True})
+        assert (status, reply["status"]) == (422, "refused")
+        assert not tree.routes.approved_path.exists()
+
+    def test_approvals_that_cannot_be_read_are_reported_and_never_replaced(self, tmp_path):
+        tree = self._tree(tmp_path)
+        written = b'{"format": "ams-kern-approved/1", "approved": [{"lead": "qsNo"}]}'
+        tree.routes.approved_path.parent.mkdir(parents=True, exist_ok=True)
+        tree.routes.approved_path.write_bytes(written)
+        payload = tree.routes.values_payload()
+        assert "is not a list of approved changes" in payload["approved"]["error"]
+        assert payload["live"]["error"] is None and kern_routes.check_values_payload(payload) == []
+        status, reply = tree.routes.post_approve({"pairs": [change(LOOP_FULL, -2, 0)], "approved": True})
+        assert (status, reply["status"]) == (409, "refused")
+        assert tree.routes.approved_path.read_bytes() == written
 
 
 def applied(seq: int, *sets: tuple[str, str, str, int | None]) -> dict:

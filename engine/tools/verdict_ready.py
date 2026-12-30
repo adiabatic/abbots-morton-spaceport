@@ -1,6 +1,6 @@
 """Print whether the review corpus is ready to adjudicate now.
 
-It runs `engine.review.status.compute_status` over the production paths, which computes every row but the server's in the sweep binary and builds nothing, so while the binary is missing, stale, being rebuilt or answering what the Python does not read, each of those rows fails as not checked and names the remedy (`status.not_checked`), adds a check that a review server for this checkout is listening on port 7294 (one that names another checkout as its root fails it), and prints a checklist in `CHECK_ORDER`, or the status dict as JSON under `--json`. It exits 0 only when every blocking check passes and this checkout's server is up, so it can serve as a Makefile guard. With no unaccepted change its ready line says so. The artifact cycle calls `readiness` and `checklist` to print the same checklist at the end of every green pass that is not a staging pass, where a server that is not listening is a warning that keeps its remedy and leaves the ready line alone, so this CLI is for asking the question between passes, and `diff_summary_line` is the one-line count of the unaccepted changes for the cycle's summary.
+It runs `engine.review.status.compute_status` over the production paths, which computes every row but the server's in the sweep binary and builds nothing, so while the binary is missing, stale, being rebuilt or answering what the Python does not read, each of those rows fails as not checked and names the remedy (`status.not_checked`), adds a row that says how many kerning changes are not approved in the kerning view, which only ever warns (`kerning_check`), and a check that a review server for this checkout is listening on port 7294 (one that names another checkout as its root fails it), and prints a checklist in `CHECK_ORDER`, or the status dict as JSON under `--json`. It exits 0 only when every blocking check passes and this checkout's server is up, so it can serve as a Makefile guard. With no unaccepted change its ready line says so. The artifact cycle calls `readiness` and `checklist` to print the same checklist at the end of every green pass that is not a staging pass, where a server that is not listening is a warning that keeps its remedy and leaves the ready line alone, so this CLI is for asking the question between passes, and `diff_summary_line` is the one-line count of the unaccepted changes for the cycle's summary.
 """
 
 import argparse
@@ -9,7 +9,7 @@ import sys
 from collections.abc import Callable
 from pathlib import Path
 
-from engine.review import status
+from engine.review import kern_changes, status
 from engine.tools.review_server import other_checkout_root, server_listening
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -27,6 +27,7 @@ CHECK_ORDER = (
     "verdict_store",
     "blanks",
     "diff",
+    "kerning",
     "server",
 )
 
@@ -53,6 +54,7 @@ def readiness(
         cycle_summary_path,
         recompute_table_diff=recompute_table_diff,
     )
+    result["checks"]["kerning"] = kerning_check(kern_changes.standing(repo_root, build_out))
     if not with_server:
         return result, bool(result["ready"])
     up = listening()
@@ -73,6 +75,18 @@ def readiness(
         }
     result["checks"]["server"] = server_check
     return result, bool(result["ready"]) and (up or not absent_server_blocks) and other is None
+
+
+def kerning_check(found: kern_changes.Standing) -> dict:
+    """Return the checklist's kerning row: how many kern values differ from the accepted build's and how many of those are not approved in the kerning view. It warns while any is not, or while that is not known, and never fails, since a kern change takes no verdict and stops no accept."""
+    clear = found.error is None and found.waiting == 0
+    return {
+        "level": "ok" if clear else "warn",
+        "detail": f"{kern_changes.standing_text(found)}.",
+        "remedy": None if clear or found.error is not None else f"look at them at {kern_changes.CHANGES_URL}",
+        "changed": found.changed,
+        "waiting": found.waiting,
+    }
 
 
 def checklist(result: dict, overall_ready: bool) -> list[str]:

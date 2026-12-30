@@ -4,6 +4,8 @@
 //
 // An answer of the kerning feed is one `POST kern/answer`: the value each of its pairs showed, the value each is to have, the records that do it (`planWrites`) and the values to record as meant. The server writes all of it or none, so an answer has one entry and one undo. It is refused when a pair's value is no longer the one the card showed, and it is not sent again over the new value. A request whose reply is lost is sent again under its own `id`, which the server answers with what it did the first time. An undo names the change it undoes, so it can be sent again too: the server says when nothing is left of the change.
 //
+// An approval of a kern change (`POST kern/approve`) is written whether or not a pass runs, and it is no change of a value, so the server's journal has none and its undo is the opposite request. One that goes with an answer has no entry of its own (`along`): it is taken back with the answer, whether that is undone or not taken.
+//
 // What waits for a pass is not taken for written once nothing waits any more, since the journal reports only its newest drops: the view then asks what came of each answer, by its `id`, and of each undo, by sending it again.
 //
 // A poll's answer is taken only when nothing was sent or received since the poll was asked (`asked`, `receive`), so it never puts back a value, or a card, that a write has changed.
@@ -80,6 +82,19 @@ export const PAIR_REASONS = {
   contact: (named) => `The ink would touch or overlap in ${named}, so nothing was written.`,
 };
 
+// The letters of a refusal whose ink would touch across a letter between them, which a pair's own drawing cannot show, in the defect gate's words (`engine/pipeline/defects.py`): what they are and between which. Null when a pair's own ink is why, or the refusal gives no such words.
+function acrossWords(model, reply) {
+  const letter = (glyph) => model.doc.runes[model.runeIndex.get(glyph.split('.')[0])]?.label ?? glyph;
+  const found = new Set();
+  for (const [code, text] of reply?.issues ?? []) {
+    if (code !== 'E-CONTACT') continue;
+    const across = /: (\S+) \+ (\S+) \+ (\S+): a kern of \S+ makes the outer two /u.exec(text);
+    if (!across) return null;
+    found.add(`${letter(across[1])} would touch ${letter(across[3])} in ${across.slice(1).map(letter).join('')}`);
+  }
+  return found.size === 0 ? null : `${listed([...found])}, so nothing was written.`;
+}
+
 // A pair of a refusal as the page names it, or by its two letters when the page's inventory lacks the pair.
 function refusedLabel(model, { lead, follow }) {
   const id = model.pairByKey.get(`${lead}|${follow}`);
@@ -92,7 +107,7 @@ function refusedLabel(model, { lead, follow }) {
 export function refusalWords(model, reply, status = 0) {
   for (const [reason, sentence] of Object.entries(PAIR_REASONS)) {
     const labels = (reply?.pairs ?? []).filter((one) => one.reason === reason).map((one) => refusedLabel(model, one));
-    if (labels.length > 0) return sentence(listed([...new Set(labels)]));
+    if (labels.length > 0) return (reason === 'contact' && acrossWords(model, reply)) || sentence(listed([...new Set(labels)]));
   }
   return refusalText(reply, status);
 }
@@ -107,10 +122,12 @@ export function answerRefusal(model, values, answer, reply, status = 0) {
   return changedText(model, values, answer) ?? refusalWords(model, reply, status).split('\n')[0];
 }
 
-// `on`: `change()` after anything the drawings show moved; `toast(text)`; `say(text)` for the live region; `message(scope, message)`, what to show beside two letters, or null to clear it; `refused(answer, text, contact)`, an answer the server did not take or dropped when a pass ended, `contact` being whether ink that would touch is why; `undone(answer)`, an answer being undone; and `restored(answer)`, that undo having failed, so the answer stands.
+// `on`: `change()` after anything the drawings show moved; `toast(text)`; `say(text)` for the live region; `message(scope, message)`, what to show beside two letters, or null to clear it; `refused(answer, text, contact)`, an answer the server did not take or dropped when a pass ended, `contact` being whether ink that would touch is why; `undone(answer)`, an answer being undone; `restored(answer)`, that undo having failed, so the answer stands; and `unapproved(approval)`, an approval, or the taking off of one, being undone.
 export function createKernWrites({ model, post, on, coalesce = COALESCE_MS, retries = RETRY_MS, wait = (ms) => new Promise((done) => setTimeout(done, ms)) }) {
   const edits = new Map();
   const answered = new Map();
+  // The approvals on their way, by pair id: `approval`, as the server will hold it, `{was, by}` or null, and the `order` of the request that says so.
+  const approving = new Map();
   const timers = new Map();
   let values = null;
   let history = [];
@@ -138,6 +155,11 @@ export function createKernWrites({ model, post, on, coalesce = COALESCE_MS, retr
 
   function valueOf(id) {
     return answerOf(id)?.by ?? shownValue(model(), values, edits, id);
+  }
+
+  // A pair's approval with those on their way applied, given the server's.
+  function approvalOf(id, held) {
+    return approving.has(id) ? approving.get(id).approval : held;
   }
 
   // The value of the record that names only two letters, an answer's of the feed included.
@@ -203,6 +225,7 @@ export function createKernWrites({ model, post, on, coalesce = COALESCE_MS, retr
     const { answer: one } = entry;
     if (!one) return;
     release(one);
+    unwind(entry);
     if (!one.cancelled) refuse(one, answerRefusal(model(), values, one, { pairs, message: reason }), isContact({ pairs }));
   }
 
@@ -229,7 +252,7 @@ export function createKernWrites({ model, post, on, coalesce = COALESCE_MS, retr
   }
 
   function newEntry(key, edit, one) {
-    return { key, edit, answer: one, seq: null, waiting: false, asking: false, undoing: false, undoSeq: null, unsure: false };
+    return { key, edit, answer: one, approval: null, along: null, seq: null, waiting: false, asking: false, undoing: false, undoSeq: null, unsure: false };
   }
 
   // Send the changes of the grid's that still wait for another press, so that a newer change does not reach the server before them.
@@ -270,7 +293,7 @@ export function createKernWrites({ model, post, on, coalesce = COALESCE_MS, retr
     if (!quiet) on.change();
   }
 
-  // Take one of the feed's answers: `{name, ids, from, by, keep}` as `answerBody` has them, and whatever else its owner wants back with it. `keeping` of a pair is then whether the answer records its value as meant.
+  // Take one of a panel's answers and return it: `{name, ids, from, by, keep}` as `answerBody` has them, and whatever else its owner wants back with it. `keeping` of a pair is then whether the answer records its value as meant.
   function answer(asked) {
     flush();
     count += 1;
@@ -279,6 +302,58 @@ export function createKernWrites({ model, post, on, coalesce = COALESCE_MS, retr
     history = [...history, entry];
     for (const id of one.ids) answered.set(id, one);
     enqueue({ kind: 'answer', answer: one, entry });
+    return one;
+  }
+
+  // Approve changes, or take approvals off: `{name, pairs, approved, before}`, `pairs` being `{id, was, by}` each and `before` each one's approval until now by its id, for the undo. With `along`, the answer it goes with, it has no undo of its own, and there is none to make once that answer is refused.
+  function approve(asked, { along = null } = {}) {
+    flush();
+    const one = { ...asked };
+    if (along) {
+      const entry = history.find((candidate) => candidate.answer === along);
+      if (!entry) return;
+      entry.along = one;
+    } else {
+      const entry = newEntry(null, null, null);
+      entry.approval = one;
+      history = [...history, entry];
+    }
+    sendOff(one);
+  }
+
+  // Put an approval in the queue, and show it as made.
+  function sendOff(one) {
+    count += 1;
+    one.order = count;
+    for (const { id, was, by } of one.pairs) approving.set(id, { order: count, approval: one.approved ? { was, by } : null });
+    enqueue({ kind: 'approve', approval: one });
+    on.change();
+  }
+
+  // Put each pair's approval back as it was before `one`: by dropping that while it has not been sent, and otherwise by sending what does it for `pairs`. An approval over another accepted value than this one's can never hold again and the server takes none, so a pair that had one goes without.
+  function takeBack(one, pairs = one.pairs) {
+    if (queue.some((item) => item.approval === one)) {
+      queue = queue.filter((item) => item.approval !== one);
+      for (const { id } of one.pairs) {
+        if (approving.get(id)?.order !== one.order) continue;
+        const older = [current, ...queue].map((item) => item?.approval).findLast((other) => other?.pairs.some((pair) => pair.id === id));
+        if (older) approving.set(id, { order: older.order, approval: older.approved ? older.pairs.find((pair) => pair.id === id) : null });
+        else approving.delete(id);
+      }
+      on.change();
+      return;
+    }
+    const had = pairs.filter(({ id, was }) => one.before.get(id)?.was === was);
+    const lacked = pairs.filter((pair) => !had.includes(pair));
+    if (had.length > 0) sendOff({ name: one.name, pairs: had.map(({ id }) => ({ id, was: one.before.get(id).was, by: one.before.get(id).by })), approved: true, before: new Map() });
+    if (lacked.length > 0) sendOff({ name: one.name, pairs: lacked, approved: false, before: new Map() });
+  }
+
+  // Take back the approval that went with an answer that does not stand.
+  function unwind(entry) {
+    const { along } = entry;
+    entry.along = null;
+    if (along) takeBack(along);
   }
 
   function enqueue(item) {
@@ -296,6 +371,7 @@ export function createKernWrites({ model, post, on, coalesce = COALESCE_MS, retr
       else if (current.kind === 'answer') await sendAnswer(current);
       else if (current.kind === 'ask') await sendAsk(current.entry);
       else if (current.kind === 'apart') await sendApart(current.body);
+      else if (current.kind === 'approve') await sendApprove(current);
       else await sendSet(current.key);
     } finally {
       current = null;
@@ -366,7 +442,9 @@ export function createKernWrites({ model, post, on, coalesce = COALESCE_MS, retr
     record(entry, status, reply);
     one.state = status === 202 ? 'waiting' : 'done';
     if (status !== 202) release(one);
-    if (status === 200 || status === 202 || one.cancelled) return;
+    if (status === 200 || status === 202) return;
+    unwind(entry);
+    if (one.cancelled) return;
     if (body && status === 0) refuse(one, 'The server has not answered, so whether this was written is not known. The card shows the last values it gave.');
     else refuse(one, answerRefusal(model(), values, one, reply, status), isContact(reply));
   }
@@ -388,6 +466,7 @@ export function createKernWrites({ model, post, on, coalesce = COALESCE_MS, retr
       release(one);
       if (reply?.status === 'applied' && !reply.undone) entry.seq = reply.seq;
       else if (!entry.undoing) forget(entry);
+      if (reply?.undone || reply?.status === 'cancelled') unwind(entry);
     } else if (status === 409 && reply?.status === 'dropped') {
       drop(entry, { reason: reply.message, pairs: reply.pairs });
     }
@@ -408,6 +487,7 @@ export function createKernWrites({ model, post, on, coalesce = COALESCE_MS, retr
     }
     take(reply?.values);
     if (status === 200) {
+      unwind(entry);
       if (one) on.toast(`Undid the answer to ${one.name}`);
       else if (reply?.status === 'cancelled') on.toast('The change that was waiting for the pass is cancelled');
       else if (reply?.status === 'undone') on.toast(`Undid the last kern change (${reply.file})`);
@@ -437,6 +517,33 @@ export function createKernWrites({ model, post, on, coalesce = COALESCE_MS, retr
     }
   }
 
+  // Send an approval, which the server takes the same however often it comes. One it does not take leaves the pairs as the server has them.
+  async function sendApprove({ approval: one }) {
+    const { doc } = model();
+    const known = one.pairs.filter(({ id }) => doc.pairs[id] !== undefined);
+    const pairs = known.map(({ id, was, by }) => ({ lead: doc.sides[doc.pairs[id].lead].name, follow: doc.sides[doc.pairs[id].follow].name, ...(one.approved && { was, by }) }));
+    const { status, reply } = pairs.length > 0 ? await persist('kern/approve', { pairs, approved: one.approved }) : { status: 200, reply: null };
+    take(reply?.values);
+    for (const [id, held] of approving) if (held.order === one.order) approving.delete(id);
+    if (status === 200) return;
+    history = history.filter((entry) => entry.approval !== one);
+    on.toast(`${one.name}: ${status === 0 ? 'the server has not answered, so whether this approval, or its undo, was written is not known' : refusalText(reply, status).split('\n')[0]}`);
+  }
+
+  // Undo an approval, or the taking off of one.
+  function undoApproval(entry) {
+    const { approval: one } = entry;
+    forget(entry);
+    on.unapproved(one);
+    // A newer value whose undo is on its way puts back, once it lands, the approval it took the place of. That is this one, so what it puts back is what was there before this one.
+    const left = one.pairs.filter(({ id }) => {
+      const newer = history.find((candidate) => candidate.undoing && candidate.along?.before.has(id));
+      newer?.along.before.set(id, one.before.get(id) ?? null);
+      return !newer;
+    });
+    takeBack(one, left);
+  }
+
   // Undo the newest change of this tab's that is left and not being undone.
   function undo() {
     const entry = history.findLast((one) => !one.undoing);
@@ -445,6 +552,10 @@ export function createKernWrites({ model, post, on, coalesce = COALESCE_MS, retr
       return;
     }
     const { edit, answer: one } = entry;
+    if (entry.approval) {
+      undoApproval(entry);
+      return;
+    }
     if (edit?.state === 'local') {
       forget(entry);
       clearTimeout(timers.get(entry.key));
@@ -462,6 +573,7 @@ export function createKernWrites({ model, post, on, coalesce = COALESCE_MS, retr
         queue = queue.filter((item) => item.answer !== one);
         forget(entry);
         release(one);
+        unwind(entry);
         on.change();
         return;
       }
@@ -500,6 +612,14 @@ export function createKernWrites({ model, post, on, coalesce = COALESCE_MS, retr
       one.ids = one.ids.filter(kept).map(moved);
       for (const id of one.ids) answered.set(id, one);
     }
+    const overlaid = [...approving].filter(([id]) => kept(id)).map(([id, held]) => [moved(id), held]);
+    approving.clear();
+    for (const [id, held] of overlaid) approving.set(id, held);
+    const approvals = new Set([...history.flatMap((entry) => [entry.approval, entry.along]), ...queue.map((item) => item.approval), current?.approval].filter(Boolean));
+    for (const one of approvals) {
+      one.pairs = one.pairs.filter(({ id }) => kept(id)).map((pair) => ({ ...pair, id: moved(pair.id) }));
+      one.before = new Map([...one.before].filter(([id]) => kept(id)).map(([id, held]) => [moved(id), held]));
+    }
   }
 
   // How many changes and undos have no reply from the server yet, a set as the edit it sends. Asking what came of an answer changes nothing, so it is not one.
@@ -528,6 +648,8 @@ export function createKernWrites({ model, post, on, coalesce = COALESCE_MS, retr
     change,
     answer,
     apart: (body) => enqueue({ kind: 'apart', body }),
+    approve,
+    approvalOf,
     undo,
     asked,
     receive,

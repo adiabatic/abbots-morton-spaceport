@@ -55,7 +55,7 @@ async function until(test, what) {
 
 // A tab of the view: its writes over the real server, with what it told the reader.
 async function openTab({ post = send } = {}) {
-  const told = { refused: [], undone: [], restored: [], toasts: [], messages: [] };
+  const told = { refused: [], undone: [], restored: [], unapproved: [], toasts: [], messages: [] };
   const on = {
     change() {},
     say() {},
@@ -64,6 +64,7 @@ async function openTab({ post = send } = {}) {
     refused: (answer, text) => told.refused.push([answer.name, text]),
     undone: (answer) => told.undone.push(answer.name),
     restored: (answer) => told.restored.push(answer.name),
+    unapproved: (approval) => told.unapproved.push(approval.name),
   };
   const writes = createKernWrites({ model: () => model, post, on, coalesce: 30, retries: [10, 10] });
   const tab = {
@@ -79,11 +80,23 @@ async function openTab({ post = send } = {}) {
     // Answer a card about `ids` as the feed does.
     answer: (name, ids, by, { from = ids.map(writes.valueOf), suggested = by } = {}) =>
       writes.answer({ name, ids, by, from: new Map(ids.map((id, at) => [id, from[at]])), keep: by === suggested ? [] : ids.map((id) => ({ id, by, suggested })) }),
+    approvals: () => [LOOP, FLIPPED].map((id) => approvalIn(tab, id)),
+    // Approve changes, or take approvals off, as the changes page does: `[id, was, by]` each. With `along` it goes with that answer.
+    approve: (name, changes, { approved = true, along = null } = {}) =>
+      writes.approve({ name, approved, pairs: changes.map(([id, was, by]) => ({ id, was, by })), before: new Map(changes.map(([id]) => [id, held(tab, id)])) }, { along }),
     step: (id, delta) => writes.change(facingScope(model, id), writes.valueOf(id) + delta),
   };
   await tab.poll();
   return tab;
 }
+
+// The tab's approval of a pair with those on their way applied, and its two values as text.
+const held = ({ writes }, id) => writes.approvalOf(id, writes.values.payload.approved.pairs.find((one) => `${one.lead}|${one.follow}` === model.pairKeys[id]) ?? null);
+const approvalIn = (tab, id) => {
+  const one = held(tab, id);
+  return one && `${one.was} to ${one.by}`;
+};
+const onServer = async () => (await served()).approved.pairs.map((one) => [`${one.lead}|${one.follow}`, one.was, one.by]);
 
 let holder = null;
 
@@ -120,7 +133,8 @@ function test(name, run) {
     try {
       assert.deepEqual((await served()).live.values, []);
       await run(t);
-      const { feed } = await served();
+      const { feed, approved } = await served();
+      if (approved.pairs.length > 0) await send('kern/approve', { pairs: approved.pairs, approved: false });
       if (feed.kept.length > 0) await send('kern/feed', { pairs: feed.kept.map(({ lead, follow }) => ({ lead, follow })), kept: false });
       assert.ok(readFileSync(RUNE).equals(original), 'the test left the rune file changed');
       assert.equal(holder, null, 'the test left the pass lock held');
@@ -139,6 +153,15 @@ test('every reason the server gives for a pair has a sentence', () => {
     assert.match(text, /·No\[loop\] \| ·Tea\[full\].*nothing was written\.$/u);
   }
   assert.match(refusalWords(model, { pairs: [{ lead: 'qsNo[gone]', follow: 'qsTea', reason: 'unknown' }] }), /no ·No \| ·Tea,/u);
+});
+
+test('ink that would touch across a letter names the letters that meet', () => {
+  const told = (text) => refusalWords(model, { message: 'raw', issues: [['E-CONTACT', text]], pairs: [{ lead: 'qsNo[loop]', follow: 'qsTea[full]', reason: 'contact' }] }, 422);
+  assert.equal(
+    told('[contact:x]: qsTea.half.ex-y0 + qsNo.loop.en-y0 + qsTea.full: a kern of -2 makes the outer two touch at rows [7], pixel edges shared: 1'),
+    '·Tea would touch ·Tea in ·Tea·No·Tea, so nothing was written.',
+  );
+  assert.match(told('[contact:x]: qsNo.loop + qsTea.full: a kern of -2 makes them touch'), /^The ink would touch or overlap in ·No\[loop\]/u);
 });
 
 test('an answer about two shapes is one request, one step of the journal and one undo', async () => {
@@ -502,4 +525,122 @@ test('an undo takes the newest change, whichever of the grid and the feed made i
   tab.writes.undo();
   await tab.idle();
   assert.deepEqual([tab.live(), tab.told.undone], [[0, 0], ['answered']]);
+});
+
+// The accepted build of these tests has loop ·No before full ·Tea at 1 and the other pair at 0, so loop ·No's value of 0 is a change from the start.
+test('an approval shows before the server has it, changes no value, and is undone by the opposite request', async () => {
+  const urls = [];
+  const tab = await openTab({ post: (url, body) => (urls.push([url, body.approved]), send(url, body)) });
+  tab.approve('one', [[LOOP, 1, 0]]);
+  assert.deepEqual(tab.approvals(), ['1 to 0', null]);
+  await tab.idle();
+  assert.deepEqual([await onServer(), tab.approvals()], [[[model.pairKeys[LOOP], 1, 0]], ['1 to 0', null]]);
+  tab.writes.undo();
+  assert.deepEqual([tab.approvals(), tab.told.unapproved], [[null, null], ['one']]);
+  await tab.idle();
+  assert.deepEqual([await onServer(), urls, tab.live()], [[], [['kern/approve', true], ['kern/approve', false]], [0, 0]]);
+});
+
+test('undoing an approval, or the taking off of one, puts back what each pair had', async () => {
+  const tab = await openTab();
+  tab.approve('first', [[LOOP, 1, 0]]);
+  tab.approve('both', [[LOOP, 1, -1], [FLIPPED, 0, -1]]);
+  await tab.idle();
+  assert.deepEqual(tab.approvals(), ['1 to -1', '0 to -1']);
+  tab.writes.undo();
+  await tab.idle();
+  assert.deepEqual([tab.approvals(), await onServer()], [['1 to 0', null], [[model.pairKeys[LOOP], 1, 0]]]);
+  tab.approve('off', [[LOOP, 1, 0]], { approved: false });
+  await tab.idle();
+  assert.deepEqual([tab.approvals(), await onServer()], [[null, null], []]);
+  tab.writes.undo();
+  await tab.idle();
+  assert.deepEqual([tab.approvals(), await onServer()], [['1 to 0', null], [[model.pairKeys[LOOP], 1, 0]]]);
+});
+
+test('an approval undone before it is sent is never sent', async () => {
+  const urls = [];
+  const tab = await openTab({ post: (url, body) => (urls.push(url), send(url, body)) });
+  tab.answer('answered', [FLIPPED], -1);
+  tab.approve('one', [[LOOP, 1, 0]]);
+  tab.writes.undo();
+  assert.deepEqual(tab.approvals(), [null, null]);
+  await tab.idle();
+  assert.deepEqual([urls, tab.live()], [['kern/answer'], [0, -1]]);
+  tab.writes.undo();
+  await tab.idle();
+});
+
+test('the approval that goes with a value is undone with it, back to the one before', async () => {
+  const tab = await openTab();
+  tab.approve('as it is', [[LOOP, 1, 0]]);
+  const answer = tab.answer('tighter', [LOOP], -1);
+  tab.approve('tighter', [[LOOP, 1, -1]], { along: answer });
+  await tab.idle();
+  assert.deepEqual([tab.live(), tab.approvals()], [[-1, 0], ['1 to -1', null]]);
+  tab.writes.undo();
+  await tab.idle();
+  assert.deepEqual([tab.live(), tab.approvals(), await onServer()], [[0, 0], ['1 to 0', null], [[model.pairKeys[LOOP], 1, 0]]]);
+  assert.deepEqual([tab.told.undone, tab.told.unapproved], [['tighter'], []], 'it is one step of the history');
+  tab.writes.undo();
+  await tab.idle();
+  assert.deepEqual([await onServer(), tab.told.unapproved], [[], ['as it is']]);
+});
+
+test('the approval of a value the server refuses goes with it', async () => {
+  const tab = await openTab();
+  const other = await openTab();
+  other.answer('other', [LOOP], 2);
+  await other.idle();
+  const answer = tab.answer('late', [LOOP], -1);
+  tab.approve('late', [[LOOP, 1, -1]], { along: answer });
+  await tab.idle();
+  assert.deepEqual([tab.told.refused.map(([name]) => name), tab.approvals(), await onServer()], [['late'], [null, null], []]);
+  other.writes.undo();
+  await other.idle();
+});
+
+test('an approval over another accepted value is refused, shows as the server has it, and leaves no step to undo', async () => {
+  const tab = await openTab();
+  tab.approve('stale', [[LOOP, 0, -1]]);
+  await tab.idle();
+  assert.deepEqual([tab.approvals(), await onServer()], [[null, null], []]);
+  assert.match(tab.told.toasts[0], /^stale: .*the accepted build has qsNo\[loop\] \| qsTea\[full\] at 1, not 0/u);
+  tab.writes.undo();
+  assert.equal(tab.told.toasts.at(-1), 'Nothing this tab changed is left to undo');
+});
+
+test('a value and the approval before it, undone one right after the other, leave neither', async () => {
+  const tab = await openTab();
+  tab.approve('as it is', [[LOOP, 1, 0]]);
+  tab.approve('tighter', [[LOOP, 1, -1]], { along: tab.answer('tighter', [LOOP], -1) });
+  await tab.idle();
+  tab.writes.undo();
+  tab.writes.undo();
+  await tab.idle();
+  assert.deepEqual([tab.live(), tab.approvals(), await onServer()], [[0, 0], [null, null], []]);
+});
+
+test('the approval that goes with a value waiting for a pass is taken back with it', async () => {
+  const tab = await openTab();
+  tab.approve('as it is', [[LOOP, 1, 0]]);
+  await tab.idle();
+  const release = await holdPass();
+  tab.approve('tighter', [[LOOP, 1, -1]], { along: tab.answer('tighter', [LOOP], -1) });
+  await tab.idle();
+  assert.deepEqual([tab.values(), tab.approvals()], [[-1, 0], ['1 to -1', null]]);
+  tab.writes.undo();
+  await tab.idle();
+  await release();
+  await until(async () => (await tab.poll(), tab.writes.values.payload.journal.pending === 0 && !tab.writes.busy()), 'the pass to end');
+  assert.deepEqual([tab.live(), tab.approvals(), await onServer()], [[0, 0], ['1 to 0', null], [[model.pairKeys[LOOP], 1, 0]]]);
+});
+
+test('undoing an approval that took the place of one over another accepted value leaves the pair without any', async () => {
+  const tab = await openTab();
+  tab.writes.approve({ name: 'again', approved: true, pairs: [{ id: LOOP, was: 1, by: 0 }], before: new Map([[LOOP, { was: 5, by: 0 }]]) });
+  await tab.idle();
+  tab.writes.undo();
+  await tab.idle();
+  assert.deepEqual([tab.approvals(), await onServer(), tab.told.toasts], [[null, null], [], []]);
 });

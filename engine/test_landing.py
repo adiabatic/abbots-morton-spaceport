@@ -614,6 +614,7 @@ def test_the_code_digest_moves_with_a_protocol_served_or_status_module_only(tmp_
 # The modules outside the digest's trees (`landing.served_paths`) that the kerning routes' trees import, each with why an edit to it cannot change a route's answer. `test_the_code_digest_covers_every_module_the_kerning_routes_run` walks the imports and keeps this list exact.
 ROUTE_IMPORTS_OUTSIDE_THE_DIGEST = {
     "engine/review/__init__.py": "an empty package file",
+    "engine/review/snapshot.py": "the snapshot's reader, which the digest covers by `STATUS_MODULES`",
     "engine/review/store_lock.py": "a land-protocol module, which the digest covers by `PROTOCOL_MODULES`",
     "engine/tools/artifact_cycle.py": "imported inside run_build's and run_build_gates' build and gate functions, which the routes never call",
     "engine/tools/blood_build.py": "the build of the Blood programs, which the digest covers by `STATUS_TOOL_MODULES`",

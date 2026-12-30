@@ -12,12 +12,15 @@
   - `tried`: the other values set by hand on each scope, keyed as `decided` is: for each, the distinct values other than the one `decided` gives, by when each was first set. A value whose set was undone is among them, since the author looked at it and turned it down; a null is not.
   - `holds`: the `lead|follow` keys of the facing pairs that a record keeps at their value only because an answer moved others (a set with `hold`), or that an edit left behind because it would have made their joined letter bump (`_holds`, an event's `held`). A hold is no value the author chose, so it is in neither `decided` nor `tried`, and a pair that was set to the held value by hand is not listed.
   - `feed` (`feed`): the answers of the kerning feed that keep a facing pair at a value other than the one its similar pairs suggest, from `var/kern/feed.json`: `kept`, each with its `lead` and `follow` sides, the value kept (`by`), the value suggested when it was (`suggested`), and the server's `time`; the `lead|follow` keys that name no facing pair of the current build (`stale`); and why the answers cannot be read, when they cannot (`error`).
+  - `accepted` (`accepted`): the accepted build's values, from its snapshot (`engine/review/kern_changes.py`), against which the view's kerning changes are the facing pairs whose `live` value is another: whether this machine has one (`present`), when it was taken (`taken_at`), each facing pair whose value there is not 0 as `[leading side, following side, by]`, and why they cannot be read, when they cannot (`error`). A facing pair it does not list was at 0, or was not a pair of that build.
+  - `approved` (`approved`): the changes the author has approved, from `var/kern/approved.json`: `pairs`, each with its `lead` and `follow` sides, the value approved (`by`), the accepted build's (`was`) and the server's `time`; the keys that name no facing pair of the current build (`stale`); and why they cannot be read, when they cannot (`error`). An approval holds only while the two values are the pair's, which the view checks.
   - `journal` (`kern_writer.Journal.summary`): the journal file's `id`, which changes when the file is deleted or replaced and its `seq`s start over, its last `seq`, how many requests wait for a running pass to end (`pending`), and the newest requests dropped when one ended, with why.
   - The staleness the view reports: `tables` (the tables' stamp and whether it is the one the sources on disk give, `run_build.tables_inputs`, recomputed at most every `TABLES_TTL_S` seconds), `inventory` (whether the file is there, its stamp, and whether that stamp names these tables, `tables_current`, and the Manual pages and the glyph-name map on disk, `manual_current`, after the stamp's `manual` key, which holds the digest of both, `kern_inventory.sources_digest`), and `pass` (the pid holding the cycle's pass lock, while a pass runs; the server's own short holds are not one).
 - `live_font` gives the corpus's After font with its rune kern lookups recompiled from the `live` values in the build binary (`with_live_kern`), which `serve.py` serves to the app's preview box, so a kern edit shows there before a cycle pass builds it. While the live values do not resolve or cannot go into the font, it gives the After font as it is, with why.
 - `POST /kern` takes a delta, `{"sets": [...]}`, every set naming one record of one rune file by its scope (`parse_delta`): `{"scope": "letters", "lead": <leading rune>, "follow": <following rune>}`, the record that names only the two families, or `{"scope": "facing", "lead": <leading side>, "follow": <following side>}`, the record whose own-side and `right` keys are exactly the two sides' keys (`kern_writer.facing_scope`), or `{"scope": "group", "lead": <kern group>, "follow": <following side>}`, the record of the group's list whose `right` keys are exactly the following side's (`kern_writer.group_scope`), a whole rune's or a mark's name among them, with `by`, the value, from -`BY_LIMIT` to `BY_LIMIT` pixels as the schema bounds it, or null to drop the record, `base`, the sha256 of the block the client last saw, and an optional `why`, the author's typed note, stored verbatim (an empty one removes the record's note; none leaves it). An edit whose only fault is that a shape kerned by itself (`kern_writer.kerned_by_itself`) would carry its joined letter into the one across the break is written with a second record that keeps that shape at the nearest value with room (`_holds`); the reply lists it among `changes` with `hold`. The record lives in the leading rune's file, a ligature's own included, or, when a kern glyph or a kern group leads, in its entry of the glyph file; a set names a kern glyph, on either side, as it names a rune, and a pair of two kern glyphs is refused. Every rune a set names, leading or following, must be one the loaded spec holds under exactly that name, and the leading rune's file must be named exactly after it (`_check_runes`, `_block`), whatever the set's value, since a case-insensitive file system would otherwise open another rune's file under a misspelled name.
 - `POST /kern/apart` (`post_apart`) takes `{"pairs": [{"lead": <leading side>, "follow": <following side>}, ...], "apart": bool}` and marks each facing pair as kerned apart from its relatives on purpose, or takes the marks off, in `var/kern/apart.json`, refusing a pair the current build does not have, and marks it cannot read. A mark changes no rune file and is not journaled.
 - `POST /kern/feed` (`post_feed`) takes `{"pairs": [{"lead": <leading side>, "follow": <following side>, "by": <value>, "suggested": <value>}, ...], "kept": bool}` and records that the author means each facing pair's value `by` where the feed suggests `suggested`, with the server's time, in place of any answer the pair has, or takes the answers off, for which a pair needs only its sides, in `var/kern/feed.json`. It refuses what `POST /kern/apart` refuses, and an answer changes no rune file and is not journaled.
+- `POST /kern/approve` (`post_approve`) takes `{"pairs": [{"lead": <leading side>, "follow": <following side>, "by": <value>, "was": <value>}, ...], "approved": bool}` and records that the author approves each facing pair's change from the accepted build's value `was` to `by`, in place of any approval the pair has, or takes the approvals off, for which a pair needs only its sides, in `var/kern/approved.json`. It refuses what `POST /kern/apart` refuses, and a pair whose accepted value is not its `was` (409). Each write drops the approvals over another accepted value, which can never hold again. An approval changes no rune file and is not journaled.
 - `POST /kern/answer` (`post_answer`) takes one answer of the kerning feed whole: `{"id": <a name the client makes>, "pairs": [{"lead": <leading side>, "follow": <following side>, "from": <the value the card showed>, "to": <value>}, ...], "sets": [...], "keep": [...]}`. The sets are those of `POST /kern` with no `base`, of any number of owners, and one with `"hold": true` and a value only keeps a pair where it is; `keep` holds answers as `POST /kern/feed` takes them. See **An answer** below.
 - `POST /kern/undo` takes `{"undoes": seq}`, the journal `seq` a write's reply gave for the change to undo (`post_undo`). A pending request's `seq` cancels it while it waits, journaled as `cancelled`, and reverts nothing written. Otherwise the change, or the `applied` event a pending request became, must be the newest applied change no undo has reverted (`kern_writer.JournalState.undo_target`), and its block must still be what it wrote; an older change, one never written, or one already undone is refused and changes nothing.
 
@@ -72,7 +75,7 @@ from engine.pipeline import (
 from engine.pipeline import table as table_module
 from engine.pipeline.table import DecisionTable, JoinTable
 from engine.pipeline.model import CellId, GlyphRecord, KernRecord, Provenance, ResolvedSpec
-from engine.review import kern_writer, store_lock
+from engine.review import kern_changes, kern_writer, snapshot, store_lock
 
 VALUES_FORMAT = "ams-kern-values/1"
 APART_FORMAT = "ams-kern-apart/1"
@@ -81,7 +84,9 @@ FEED_FORMAT = "ams-kern-feed/1"
 FEED_NAME = "feed.json"
 UNFINISHED_FORMAT = "ams-kern-unfinished/1"
 UNFINISHED_NAME = "unfinished.json"
-PAIRS_LIMIT = 4096  # the most facing pairs one `POST /kern/apart` or `POST /kern/feed` names
+PAIRS_LIMIT = (
+    4096  # the most facing pairs one `POST /kern/apart`, `POST /kern/feed` or `POST /kern/approve` names
+)
 TABLES_TTL_S = 10.0
 DRAIN_INTERVAL_MS = 1000
 JOURNAL_BUSY_TRIES = (
@@ -309,6 +314,8 @@ def failure_payload(message: str) -> dict:
         "tried": {"facing": {}, "letters": {}},
         "holds": [],
         "feed": {"kept": [], "stale": [], "error": None},
+        "accepted": {"present": False, "taken_at": None, "values": [], "error": None},
+        "approved": {"pairs": [], "stale": [], "error": None},
     }
 
 
@@ -454,6 +461,37 @@ def check_values_payload(payload: object) -> list[str]:
         errors.append(
             "feed must list the kept answers, each with its two sides, its value, the suggested one and its time, the stale ones, and why the answers cannot be read or null"
         )
+    accepted = payload.get("accepted")
+    if (
+        not isinstance(accepted, dict)
+        or not isinstance(accepted.get("present"), bool)
+        or not (accepted.get("taken_at") is None or isinstance(accepted.get("taken_at"), str))
+        or not isinstance(accepted.get("values"), list)
+        or not all(
+            isinstance(row, list)
+            and len(row) == 3
+            and isinstance(row[0], str)
+            and isinstance(row[1], str)
+            and is_pixels(row[2])
+            for row in accepted["values"]
+        )
+        or not (accepted.get("error") is None or isinstance(accepted.get("error"), str))
+    ):
+        errors.append(
+            "accepted must say whether the accepted build is there, when it was taken, its values as two sides and a value each, and why they cannot be read or null"
+        )
+    approved = payload.get("approved")
+    if (
+        not isinstance(approved, dict)
+        or not isinstance(approved.get("pairs"), list)
+        or not all(kern_changes.is_approval(entry) for entry in approved["pairs"])
+        or not isinstance(approved.get("stale"), list)
+        or not all(isinstance(key, str) for key in approved["stale"])
+        or not (approved.get("error") is None or isinstance(approved.get("error"), str))
+    ):
+        errors.append(
+            "approved must list the approved changes, each with its two sides, its value, the accepted one and its time, the stale ones, and why they cannot be read or null"
+        )
     return errors
 
 
@@ -471,6 +509,16 @@ def is_answer(pair: object) -> bool:
         and names_pair(pair)
         and is_pixels(pair.get("by"))
         and is_pixels(pair.get("suggested"))
+    )
+
+
+def is_change(pair: object) -> bool:
+    """Return whether `pair` names two sides, a value and the accepted build's, as `POST /kern/approve` takes a change to approve."""
+    return (
+        isinstance(pair, dict)
+        and names_pair(pair)
+        and is_pixels(pair.get("by"))
+        and is_pixels(pair.get("was"))
     )
 
 
@@ -498,7 +546,7 @@ def pair_key(pair: Mapping[str, str]) -> str:
 
 
 class MarksUnreadable(Exception):
-    """A marks file under `var/kern` (`apart.json` or `feed.json`) is there but cannot be read; nothing replaces it until it is fixed or removed."""
+    """A marks file under `var/kern` (`apart.json`, `feed.json` or `approved.json`) is there but cannot be read; nothing replaces it until it is fixed or removed."""
 
 
 class DeltaInvalid(ValueError):
@@ -1026,6 +1074,9 @@ class KernRoutes:
         self.journal = kern_writer.Journal(self.repo_root / "var" / "kern")
         self.apart_path = self.repo_root / "var" / "kern" / APART_NAME
         self.feed_path = self.repo_root / "var" / "kern" / FEED_NAME
+        self.approved_path = self.repo_root / kern_changes.APPROVED_RELATIVE
+        self.snapshot_home = self.repo_root / kern_changes.SNAPSHOT_HOME
+        self._accepted: tuple[tuple, kern_changes.Accepted] | None = None
         self.unfinished_path = self.repo_root / "var" / "kern" / UNFINISHED_NAME
         self._unsettled: Signature = None
         self._decisions = Decisions(self.journal.path)
@@ -1276,6 +1327,8 @@ class KernRoutes:
             "tried": self._decisions.tried(),
             "holds": self._decisions.holds(),
             "feed": self.feed(),
+            "accepted": self.accepted(),
+            "approved": self.approved(),
         }
 
     def values_bytes(self) -> bytes:
@@ -1295,7 +1348,7 @@ class KernRoutes:
             self._future = future
         return self._future
 
-    # The apart marks and the feed's kept answers.
+    # The apart marks, the feed's kept answers and the approved changes.
 
     def _marks(
         self, path: Path, document_format: str, field: str, what: str, is_mark: Callable[[object], bool]
@@ -1374,6 +1427,49 @@ class KernRoutes:
         except MarksUnreadable as unreadable:
             kept, error = {}, str(unreadable)
         return {"kept": [kept[key] for key in sorted(kept)], "stale": self._stale(set(kept)), "error": error}
+
+    def _accepted_values(self) -> kern_changes.Accepted:
+        """Return the accepted build's values, reading its snapshot again only when `current` or the home it is in moves, since a snapshot's files are never written in place."""
+        key = (
+            file_signature(self.snapshot_home / snapshot.CURRENT_NAME),
+            file_signature(self.snapshot_home),
+        )
+        if self._accepted is None or self._accepted[0] != key or self._accepted[1].error is not None:
+            self._accepted = (key, kern_changes.accepted(self.snapshot_home))
+        return self._accepted[1]
+
+    def accepted(self) -> dict:
+        """Return `GET /kern`'s `accepted` part, as the module docstring says."""
+        found = self._accepted_values()
+        return {
+            "present": found.present,
+            "taken_at": found.taken_at,
+            "values": [[*key.split("|"), by] for key, by in found.values.items() if by],
+            "error": found.error,
+        }
+
+    def _approvals(self) -> dict[str, dict]:
+        """Return the approved changes by their `lead|follow` keys (`_marks` over `approved.json`)."""
+        entries = self._marks(
+            self.approved_path,
+            kern_changes.APPROVED_FORMAT,
+            "approved",
+            "approved changes",
+            kern_changes.is_approval,
+        )
+        return {
+            pair_key(entry): {name: entry[name] for name in ("lead", "follow", "by", "was", "time")}
+            for entry in entries
+        }
+
+    def approved(self) -> dict:
+        """Return `GET /kern`'s `approved` part, for a caller that holds the routes' lock: the approved changes, by the order of their `lead|follow` keys, with `stale` and `error` as in `feed`."""
+        error = None
+        try:
+            held = self._approvals()
+        except MarksUnreadable as unreadable:
+            held, error = {}, str(unreadable)
+        return {"pairs": [held[key] for key in sorted(held)], "stale": self._stale(set(held)), "error": error}
 
     def _unknown_pairs(self, keys: set[str]) -> tuple[int, dict] | None:
         """Return the reply that refuses a request whose `keys` are not all facing pairs of the current build, or None when they are."""
@@ -1480,6 +1576,83 @@ class KernRoutes:
         except OSError as error:
             return self._reply(500, {"status": "error", "message": f"the answers were not written ({error})"})
         return self._reply(200, {"status": "kept" if body["kept"] else "removed", "pairs": sorted(keys)})
+
+    @_settled
+    def post_approve(self, body: object) -> tuple[int, dict]:
+        """Answer `POST /kern/approve`: record that the author approves the change of each facing pair of `{"pairs": [{"lead": <side>, "follow": <side>, "by": <value>, "was": <value>}, ...], "approved": bool}`, in place of any approval the pair has, or take the approvals off, for which a pair needs only its sides. Every pair must be a facing pair of the current build, as `post_apart` asks, and one to approve must have `was` as its value in the accepted build, so a page that shows an older one approves nothing."""
+        pairs = body.get("pairs") if isinstance(body, dict) else None
+        if (
+            not isinstance(body, dict)
+            or not isinstance(body.get("approved"), bool)
+            or not isinstance(pairs, list)
+            or not 0 < len(pairs) <= PAIRS_LIMIT
+            or not all(is_change(pair) if body["approved"] else names_pair(pair) for pair in pairs)
+        ):
+            return self._reply(
+                400,
+                {
+                    "status": "invalid",
+                    "message": f'an approval is {{"pairs": [{{"lead", "follow", "by", "was"}}, ...], "approved": true or false}}, naming 1 to {PAIRS_LIMIT} facing pairs, with by and was whole numbers of pixels from -{BY_LIMIT} to {BY_LIMIT}',
+                },
+            )
+        keys = {pair_key(pair) for pair in pairs}
+        refusal = self._unknown_pairs(keys)
+        if refusal is not None:
+            return refusal
+        with self._lock:
+            found = self._accepted_values()
+        if not found.present:
+            return self._reply(
+                409,
+                {
+                    "status": "refused",
+                    "message": found.error
+                    or "this machine has no snapshot of the accepted build, so there is no change to approve",
+                },
+            )
+        if body["approved"]:
+            moved = next((pair for pair in pairs if found.values.get(pair_key(pair), 0) != pair["was"]), None)
+            if moved is not None:
+                return self._reply(
+                    409,
+                    {
+                        "status": "conflict",
+                        "message": f"the accepted build has {moved['lead']} | {moved['follow']} at {found.values.get(pair_key(moved), 0)}, not {moved['was']}, so nothing was approved",
+                    },
+                )
+        try:
+            held = self._approvals()
+            changed = {
+                key: entry
+                for key, entry in held.items()
+                if key not in keys and found.values.get(key, 0) == entry["was"]
+            }
+            if body["approved"]:
+                now = kern_writer.now_stamp()
+                for pair in pairs:
+                    changed[pair_key(pair)] = {
+                        **{name: pair[name] for name in ("lead", "follow", "by", "was")},
+                        "time": now,
+                    }
+            if changed != held:
+                self._write_marks(
+                    self.approved_path,
+                    {
+                        "format": kern_changes.APPROVED_FORMAT,
+                        "approved": [changed[key] for key in sorted(changed)],
+                    },
+                )
+        except MarksUnreadable as unreadable:
+            return self._reply(
+                409, {"status": "refused", "message": f"the approvals were not changed: {unreadable}"}
+            )
+        except OSError as error:
+            return self._reply(
+                500, {"status": "error", "message": f"the approvals were not written ({error})"}
+            )
+        return self._reply(
+            200, {"status": "approved" if body["approved"] else "removed", "pairs": sorted(keys)}
+        )
 
     # The write side.
 
@@ -2913,6 +3086,14 @@ class KernRoutes:
                 status, reply = await written(routes.post_feed, body_of(self))
                 answer(self, status, reply)
 
+        class ApproveHandler(RequestHandler):
+            def set_default_headers(self) -> None:
+                self.set_header("Cache-Control", "no-store")
+
+            async def post(self) -> None:
+                status, reply = await written(routes.post_approve, body_of(self))
+                answer(self, status, reply)
+
         class InventoryHandler(RequestHandler):
             def set_default_headers(self) -> None:
                 self.set_header("Cache-Control", "no-store")
@@ -2939,5 +3120,6 @@ class KernRoutes:
             (r"/kern/undo", UndoHandler),
             (r"/kern/apart", ApartHandler),
             (r"/kern/feed", FeedHandler),
+            (r"/kern/approve", ApproveHandler),
             (r"/kern/inventory", InventoryHandler),
         ]

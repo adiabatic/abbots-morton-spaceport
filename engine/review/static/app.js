@@ -104,6 +104,7 @@ import {
   partitionClusters,
   pruneShownDecisions,
   queueCounts,
+  kernChangesNote,
   queueEmptyNote,
   queueResumeAction,
   queueTotals,
@@ -164,7 +165,7 @@ const queueShown = loadQueueShown();
 // The kerning view (`#view=kern`, static/kern-view.js), created the first time the view opens.
 let kernView = null;
 // The feed's keys that act again while held.
-const FEED_REPEATS = new Set(['kern-feed-tighter', 'kern-feed-looser', 'kern-feed-item-next', 'kern-feed-item-prev']);
+const FEED_REPEATS = new Set(['kern-feed-tighter', 'kern-feed-looser', 'kern-feed-item-next', 'kern-feed-item-prev', 'kern-changes-tighter', 'kern-changes-looser', 'kern-changes-up', 'kern-changes-down', 'kern-changes-left', 'kern-changes-right']);
 let lastQueueShownKey = null;
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 
@@ -1201,6 +1202,17 @@ function buildSingletonSection(singletons) {
   return section;
 }
 
+// The Queue's line on the kerning changes, with a link to the kerning view's page of them, or nothing when there are none.
+function kernChangesLine() {
+  const text = kernChangesNote(manifest);
+  if (text === null) return [];
+  const line = el('p', 'queue-note', `${text} `);
+  const link = el('a', null, 'look at the kerning changes');
+  link.href = `#${writeHash({ view: 'kern', changes: 'all' })}`;
+  line.append(link, '.');
+  return [line];
+}
+
 function renderQueue({ anchor = null } = {}) {
   const container = document.getElementById('queue');
   const scrollY = window.scrollY;
@@ -1213,7 +1225,7 @@ function renderQueue({ anchor = null } = {}) {
     }
   }
   if (!clustered) {
-    container.append(el('p', 'queue-note', corpusError ?? queueEmptyNote(manifest)));
+    container.append(el('p', 'queue-note', corpusError ?? queueEmptyNote(manifest)), ...kernChangesLine());
     return;
   }
   const recordOf = (id) => store.records.get(id);
@@ -1239,6 +1251,7 @@ function renderQueue({ anchor = null } = {}) {
       'Every button stacks a decision as a worklist — judge there with the keyboard flow, and this queue recomputes as verdicts land.',
     ),
   );
+  header.append(...kernChangesLine());
   container.append(header);
   renderQueueReadiness();
 
@@ -1322,7 +1335,7 @@ async function applyHashState(resume = false) {
     renderedKey = null;
     updateTitle();
     updateProgress();
-    await kernViewOf().show({ pair: state.pair, facing: state.facing, pairs: state.pairs, feed: state.feed });
+    await kernViewOf().show({ pair: state.pair, facing: state.facing, pairs: state.pairs, feed: state.feed, changes: state.changes });
     return;
   }
   document.body.classList.toggle('queue-view', queueView);
@@ -1417,9 +1430,9 @@ function kernViewOf() {
   return kernView;
 }
 
-// Put the kerning view's selection, its list of pairs and its feed's card in the URL hash without a hashchange, so a reload or a shared link reopens it. With `push` it is a new history entry, so the browser's Back returns to the one before, as from leaving list mode for the whole grid or from going to a relative.
-function writeKernSelection({ pair, facing, pairs, feed = null }, { push = false } = {}) {
-  state = { ...state, pair, facing, pairs, feed };
+// Put the kerning view's selection, its list of pairs and its feed's or its changes' card in the URL hash without a hashchange, so a reload or a shared link reopens it. With `push` it is a new history entry, so the browser's Back returns to the one before, as from leaving list mode for the whole grid or from going to a relative.
+function writeKernSelection({ pair, facing, pairs, feed = null, changes = null }, { push = false } = {}) {
+  state = { ...state, pair, facing, pairs, feed, changes };
   if (push) history.pushState(null, '', `#${writeHash(state)}`);
   else history.replaceState(null, '', `#${writeHash(state)}`);
 }
@@ -2865,18 +2878,20 @@ function wireEvents() {
       neitherMenuOpen: neitherMenuUnitId !== null,
       noteInput: Boolean(event.target.closest?.('.note')),
       shift: event.shiftKey,
-      view: kernOn ? (state.feed ? 'kern-feed' : 'kern') : null,
+      view: kernOn ? (state.feed ? 'kern-feed' : state.changes ? 'kern-changes' : 'kern') : null,
     });
     if (!action) return;
     if (action === 'escape') {
-      if (isEditableTarget(event.target)) event.target.blur();
-      else if (kernOn && !overlayOpen) kernViewOf().cancel();
+      if (isEditableTarget(event.target)) {
+        event.target.blur();
+        if (kernOn && !overlayOpen) kernViewOf().takeFocus();
+      } else if (kernOn && !overlayOpen) kernViewOf().cancel();
       return;
     }
     if (action.startsWith('kern-')) {
       event.preventDefault();
       // A held key answers one card of the kerning feed, and undoes one change, not one after another.
-      if (event.repeat && (action === 'kern-feed' || action === 'kern-undo' || (state.feed && !FEED_REPEATS.has(action)))) return;
+      if (event.repeat && (action === 'kern-feed' || action === 'kern-changes' || action === 'kern-undo' || ((state.feed || state.changes) && !FEED_REPEATS.has(action)))) return;
       kernViewOf().handle(action);
       return;
     }
@@ -3152,7 +3167,7 @@ function wireEvents() {
   });
   document.getElementById('open-kern').addEventListener('click', () => {
     if (state.view === 'kern') return;
-    location.hash = writeHash({ view: 'kern', pair: state.pair, facing: state.facing, pairs: state.pairs, feed: state.feed });
+    location.hash = writeHash({ view: 'kern', pair: state.pair, facing: state.facing, pairs: state.pairs, feed: state.feed, changes: state.changes });
   });
   document.getElementById('jump-unverdicted').addEventListener('click', jumpToFirstUnverdicted);
   document.getElementById('prev-batch').addEventListener('click', () => shiftBatch(-1));

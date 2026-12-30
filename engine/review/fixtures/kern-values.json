@@ -108,5 +108,30 @@
   ],
   "stale": [],
   "error": null
+ },
+ "accepted": {
+  "present": true,
+  "taken_at": "2026-12-24T00:00:00Z",
+  "values": [
+   [
+    "qsNo[loop]",
+    "qsTea[full]",
+    -1
+   ]
+  ],
+  "error": null
+ },
+ "approved": {
+  "pairs": [
+   {
+    "lead": "qsNo[flipped]",
+    "follow": "qsTea[half exit=x-height]",
+    "by": -1,
+    "was": 0,
+    "time": "2026-12-26T00:00:00.000Z"
+   }
+  ],
+  "stale": [],
+  "error": null
  }
 }

@@ -12,6 +12,8 @@
 //
 // Comparables: the section's three buttons, and `o`, choose what it lists (`view.compare`): the relatives, or the facing pairs with the same second shape whose first shape is like the selected pair's (`comparablesOf` with `COMPARE_LEAD`: every letter shaped like ·Ye before half ·Way), or those with the same first shape and a like second shape. Each row gives how alike the two shapes are, how far apart the pair's ink is where it is closest (`clearanceOf`) against the selected pair's, and buttons that tighten or loosen that pair in place or set it to the selected pair's clearance.
 //
+// Changes: with the URL hash's `changes`, the pairs kerned differently from the accepted build (kern-changes-view.js) stand in the grid's place, as the feed does, opened by the Changes button and `b`. The feed and the changes are the two panels (`view.panel`), of which one at most is open, and what holds for the one below holds for the other.
+//
 // Feed: with the URL hash's `feed`, a card of the kerning feed (kern-feed-view.js) stands in the grid's place, opened by the Feed button and `q`, which returns to the grid at the card's pair as a new history entry. An answer is one request and one step of the undo history, however many pairs it covers. While the feed is open the grid is not redrawn, and it is drawn again as the feed closes.
 
 import { formatCount } from './render.js';
@@ -104,6 +106,8 @@ import {
   textDrawList,
 } from './kern-draw.js';
 import { FEED_NEXT, clickGate, createKernFeed } from './kern-feed-view.js';
+import { CHANGES_ALL } from './kern-changes.js';
+import { CHANGES_OWNER, createKernChanges } from './kern-changes-view.js';
 import { createKernWrites } from './kern-writes.js';
 
 const GRID_SCALE = 2;
@@ -113,7 +117,10 @@ const CELL_TOP = 12;
 const CELL_BOTTOM = 10;
 const CELL_SLACK = 4;
 const STAGE_MARGIN = 1;
-// How long after the last change the Feed button's count is worked out again while the feed is closed.
+// The panels that can stand in the grid's place.
+const FEED = 'feed';
+const CHANGES = 'changes';
+// How long after the last change the counts on the two panels' buttons are worked out again while neither is open.
 const FEED_COUNT_MS = 600;
 const COLOR_ROLES = [...ROLES, 'guide', 'text', 'muted', 'mark', 'differs'];
 // How many relatives a group of the detail panel lists before its "show all" button, and how many near relatives the panel lists.
@@ -123,7 +130,7 @@ const GRID_CHIPS = { 'only across a ZWNJ': 'ZWNJ', 'only under ss10': 'ss10', 'o
 // What to call the marks whose character no font of the page has, which the inventory labels with their glyph's name.
 const MARK_LABELS = { 'periodcentered.lowered': 'lowered namer dot', qsAngleParenLeft: 'left angle parenthesis', qsAngleParenRight: 'right angle parenthesis' };
 // The buttons a held Enter presses again: each moves a value by a pixel.
-const STEP_ACTIONS = new Set(['kern-tighten', 'kern-loosen', 'kern-row-tighten', 'kern-row-loosen', 'kern-feed-tighter', 'kern-feed-looser']);
+const STEP_ACTIONS = new Set(['kern-tighten', 'kern-loosen', 'kern-row-tighten', 'kern-row-loosen', 'kern-feed-tighter', 'kern-feed-looser', 'kern-changes-tighter', 'kern-changes-looser']);
 const EDIT_STATES = { local: 'not sent yet', sending: 'being written', waiting: 'waiting for the cycle pass to end' };
 
 function el(tag, className, text) {
@@ -203,7 +210,7 @@ function saveExpandAll(on) {
   } catch {}
 }
 
-// Create the view in `root`, the app's `#kern` section, with its controls in `bar`, an element of the header strip. `toast` shows a short message; `writeSelection` puts the selection's `pair` and `facing`, list mode's `pairs`, and the feed's card as `feed`, in the URL hash without moving the page, as a new history entry when its second argument has `push`.
+// Create the view in `root`, the app's `#kern` section, with its controls in `bar`, an element of the header strip. `toast` shows a short message; `writeSelection` puts the selection's `pair` and `facing`, list mode's `pairs`, and the open panel's card as `feed` or `changes`, in the URL hash without moving the page, as a new history entry when its second argument has `push`.
 export function createKernView({ root, bar, toast, writeSelection }) {
   const view = {
     model: null,
@@ -235,9 +242,10 @@ export function createKernView({ root, bar, toast, writeSelection }) {
     compare: COMPARE_JUNCTION,
     // Whether every second shape's facing pairs are listed in full, not only the selected pair's (`EXPAND_STORAGE_KEY`).
     expandAll: loadExpandAll(),
-    // The feed: whether it is open, its URL key, and what the hidden grid needs as it closes (`paint` for its cells, `build` for its rows too).
-    feeding: false,
+    // The panel in the grid's place (`FEED`, `CHANGES`, or null for the grid), each one's URL key, and what the hidden grid needs as it closes (`paint` for its cells, `build` for its rows too).
+    panel: null,
     feedKey: null,
+    changesKey: null,
     behind: null,
     countTimer: null,
   };
@@ -253,13 +261,25 @@ export function createKernView({ root, bar, toast, writeSelection }) {
         view.dom.live.textContent = text;
       },
       message: setMessage,
-      refused: (answer, text, contact) => view.feed.refused(answer, text, contact),
-      undone: (answer) => view.feed.undone(answer),
-      restored: (answer) => view.feed.restored(answer),
+      refused: (answer, text, contact) => ownerOf(answer).refused(answer, text, contact),
+      undone: (answer) => ownerOf(answer).undone(answer),
+      restored: (answer) => ownerOf(answer).restored(answer),
+      unapproved: (approval) => view.changes.unapproved(approval),
     },
   });
   const { valueOf } = writes;
   const separateClick = clickGate();
+
+  // The panel an answer came from.
+  function ownerOf(answer) {
+    return answer.owner === CHANGES_OWNER ? view.changes : view.feed;
+  }
+
+  // The open panel, or null while the grid shows.
+  function panelNow() {
+    if (view.panel === null) return null;
+    return view.panel === CHANGES ? view.changes : view.feed;
+  }
 
   // A double click on Undo, in the grid or the feed, undoes one change.
   function clickUndo(event) {
@@ -274,7 +294,7 @@ export function createKernView({ root, bar, toast, writeSelection }) {
 
   // What a change of the values redraws when it differs from the last one drawn.
   function drawnOf(body) {
-    return JSON.stringify([body?.live ?? null, body?.built ?? null, body?.journal ?? null, body?.apart ?? null, body?.feed ?? null]);
+    return JSON.stringify([body?.live ?? null, body?.built ?? null, body?.journal ?? null, body?.apart ?? null, body?.feed ?? null, body?.accepted?.taken_at ?? null, body?.accepted?.error ?? null, body?.approved ?? null]);
   }
 
   function readColors() {
@@ -381,7 +401,7 @@ export function createKernView({ root, bar, toast, writeSelection }) {
     sections.addEventListener('click', (event) => {
       const section = event.target.closest?.('button[data-section]')?.dataset.section;
       if (!section || !view.model) return;
-      leaveFeed();
+      leavePanel();
       setSection(section);
       view.dom.grid.focus();
     });
@@ -390,9 +410,16 @@ export function createKernView({ root, bar, toast, writeSelection }) {
     const feedLabel = el('span', null, 'Feed');
     feedButton.prepend(feedLabel);
     feedButton.addEventListener('click', () => {
-      if (view.model && !view.feeding) openFeed(FEED_NEXT, { push: true });
+      if (view.model && view.panel !== FEED) openPanel(FEED, FEED_NEXT, { push: true });
     });
-    bar.replaceChildren(counts, countsDetail, sections, feedButton, jump);
+    const changesButton = button('', 'kern-changes', 'Every pair kerned differently from the accepted build, before and after, with the ones you have approved; the number is how many you have not', ['b']);
+    changesButton.classList.add('kern-feed-button');
+    const changesLabel = el('span', null, 'Changes');
+    changesButton.prepend(changesLabel);
+    changesButton.addEventListener('click', () => {
+      if (view.model) openPanel(CHANGES, CHANGES_ALL, { push: view.panel !== CHANGES });
+    });
+    bar.replaceChildren(counts, countsDetail, sections, changesButton, feedButton, jump);
     const status = el('div', 'kern-status');
     status.setAttribute('role', 'status');
     const listLineNode = el('p', 'kern-list-line');
@@ -449,8 +476,11 @@ export function createKernView({ root, bar, toast, writeSelection }) {
     const feedRoot = el('section', 'kern-feed');
     feedRoot.setAttribute('aria-label', 'Kerning feed');
     feedRoot.hidden = true;
-    root.replaceChildren(status, listLineNode, panes, feedRoot, live, swatches);
-    view.dom = { counts, countsBody, input, status, sections, listLine: listLineNode, panes, grid, detail, live, swatches, relatives, expand, rows: new Map(), cursor: null, head: null, listRows: [], listCanvases: [], scope: buildScopeBox(), feedButton, feedLabel };
+    const changesRoot = el('section', 'kern-feed kern-changes');
+    changesRoot.setAttribute('aria-label', 'Kerning changes');
+    changesRoot.hidden = true;
+    root.replaceChildren(status, listLineNode, panes, feedRoot, changesRoot, live, swatches);
+    view.dom = { counts, countsBody, input, status, sections, listLine: listLineNode, panes, grid, detail, live, swatches, relatives, expand, rows: new Map(), cursor: null, head: null, listRows: [], listCanvases: [], scope: buildScopeBox(), feedButton, feedLabel, changesButton, changesLabel };
     // A button held under Enter is pressed again and again by the browser, which would answer card after card or undo change after change. Only a step by a pixel repeats.
     const holding = (event) => {
       if (!event.repeat || (event.key !== 'Enter' && event.key !== ' ')) return;
@@ -459,7 +489,8 @@ export function createKernView({ root, bar, toast, writeSelection }) {
     };
     root.addEventListener('keydown', holding);
     bar.addEventListener('keydown', holding);
-    view.feed = createKernFeed({ root: feedRoot, host: feedHost() });
+    view.feed = createKernFeed({ root: feedRoot, host: panelHost(FEED) });
+    view.changes = createKernChanges({ root: changesRoot, host: panelHost(CHANGES) });
 
     input.addEventListener('keydown', (event) => {
       if (event.key !== 'Enter') return;
@@ -492,9 +523,9 @@ export function createKernView({ root, bar, toast, writeSelection }) {
     window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
       if (!view.model) return;
       view.colors = readColors();
-      if (view.feeding) {
+      if (view.panel) {
         view.behind ??= 'paint';
-        view.feed.render();
+        panelNow().render();
         return;
       }
       paintRows();
@@ -510,6 +541,7 @@ export function createKernView({ root, bar, toast, writeSelection }) {
           ...journalLines(writes.values, writes.seenSeq),
           ...(writes.values?.payload?.apart?.error ? [{ level: 'error', text: `The apart marks cannot be read: ${writes.values.payload.apart.error}` }] : []),
           ...(writes.values?.payload?.feed?.error ? [{ level: 'error', text: `The feed’s kept answers cannot be read: ${writes.values.payload.feed.error}` }] : []),
+          ...(writes.values?.payload?.approved?.error ? [{ level: 'error', text: `The approved changes cannot be read: ${writes.values.payload.approved.error}` }] : []),
         ];
     const nodes = [];
     for (const line of lines) {
@@ -564,9 +596,9 @@ export function createKernView({ root, bar, toast, writeSelection }) {
         ? 'The listed pairs of letters, in the link’s order; e, s, d and f move the cursor, - and = tighten and loosen the two letters'
         : 'Kerning grid: the leading letter down the side, the following letter across the top; e, s, d and f move the cursor, - and = tighten and loosen the two letters',
     );
-    view.dom.listLine.hidden = !listing || view.feeding;
+    view.dom.listLine.hidden = !listing || Boolean(view.panel);
     view.dom.sections.hidden = listing || !hasMarks(view.model);
-    for (const node of view.dom.sections.querySelectorAll('button[data-section]')) node.setAttribute('aria-pressed', String(!view.feeding && node.dataset.section === view.section));
+    for (const node of view.dom.sections.querySelectorAll('button[data-section]')) node.setAttribute('aria-pressed', String(!view.panel && node.dataset.section === view.section));
     if (listing) {
       const leave = button('Show the whole grid', 'kern-list-leave', 'Leave the list for the grid of every pair of letters, keeping the focused pair; the browser’s Back returns to the list');
       view.dom.listLine.replaceChildren(el('span', null, listLine(view.list)), ' ', leave);
@@ -1037,16 +1069,16 @@ export function createKernView({ root, bar, toast, writeSelection }) {
   }
 
   function writeState({ push = false } = {}) {
-    if (view.feeding) {
-      writeSelection({ pair: null, facing: null, pairs: null, feed: view.feedKey ?? FEED_NEXT }, { push });
+    if (view.panel) {
+      writeSelection({ pair: null, facing: null, pairs: null, feed: view.panel === FEED ? (view.feedKey ?? FEED_NEXT) : null, changes: view.panel === CHANGES ? (view.changesKey ?? CHANGES_ALL) : null }, { push });
       return;
     }
     const selection = unlisted() ? { pair: null, facing: null } : stateFromSelection(view.model, view.cursor, view.facing);
-    writeSelection({ ...selection, pairs: view.list ? pairListText(view.listed) : null, feed: null }, { push });
+    writeSelection({ ...selection, pairs: view.list ? pairListText(view.listed) : null, feed: null, changes: null }, { push });
   }
 
-  // What the feed draws from and writes through.
-  function feedHost() {
+  // What a panel draws from and writes through.
+  function panelHost(panel) {
     return {
       el,
       button,
@@ -1064,37 +1096,44 @@ export function createKernView({ root, bar, toast, writeSelection }) {
       keeping: writes.keeping,
       refusal: writes.refusal,
       answer: writes.answer,
-      write: (key) => {
-        view.feedKey = key;
-        if (!root.hidden) writeState();
+      approve: writes.approve,
+      approvalOf: writes.approvalOf,
+      write: (key, { push = false } = {}) => {
+        if (panel === FEED) view.feedKey = key;
+        else view.changesKey = key;
+        if (root.hidden || view.panel !== panel) return;
+        writeState({ push });
+        countPanels();
       },
       openPair: (id) => {
-        leaveFeed();
+        leavePanel();
         if (id !== null) goTo(selectionOfPair(view.model, id));
         view.dom.grid.focus();
       },
     };
   }
 
-  // Put the feed in the grid's place, on the card `key` names. With `push` it is a new history entry, so the browser's Back returns to the grid.
-  function openFeed(key, { push = false } = {}) {
-    if (!view.feeding) {
-      view.feeding = true;
+  // Put a panel in the place of the grid or of the other panel, on the card `key` names. With `push` it is a new history entry, so the browser's Back returns to what was there.
+  function openPanel(panel, key, { push = false } = {}) {
+    if (view.panel !== panel) {
+      panelNow()?.close();
+      view.panel = panel;
       view.note = null;
-      showFeeding();
+      showPanel();
     }
-    view.feedKey = key;
+    if (panel === FEED) view.feedKey = key;
+    else view.changesKey = key;
     if (push) writeState({ push });
-    view.feed.open(key);
-    countFeed();
+    panelNow().open(key);
+    countPanels();
   }
 
   // Show the grid again, drawn from the values as they stand.
-  function closeFeed() {
-    if (!view.feeding) return;
-    view.feeding = false;
-    view.feed.close();
-    showFeeding();
+  function closePanel() {
+    if (!view.panel) return;
+    panelNow().close();
+    view.panel = null;
+    showPanel();
     const { behind } = view;
     view.behind = null;
     if (behind === 'build') renderPane();
@@ -1103,30 +1142,39 @@ export function createKernView({ root, bar, toast, writeSelection }) {
     placeCursor();
   }
 
-  // Close the feed for a move into the grid, as a new history entry, so the browser's Back returns to the card.
-  function leaveFeed() {
-    if (!view.feeding) return;
-    closeFeed();
+  // Close the panel for a move into the grid, as a new history entry, so the browser's Back returns to the card.
+  function leavePanel() {
+    if (!view.panel) return;
+    closePanel();
     writeState({ push: true });
   }
 
-  function showFeeding() {
-    view.dom.panes.hidden = view.feeding;
-    view.dom.listLine.hidden = view.feeding || !view.list;
-    view.dom.feedButton.setAttribute('aria-pressed', String(view.feeding));
-    for (const node of view.dom.sections.querySelectorAll('button[data-section]')) node.setAttribute('aria-pressed', String(!view.feeding && node.dataset.section === view.section));
+  function showPanel() {
+    view.dom.panes.hidden = Boolean(view.panel);
+    view.dom.listLine.hidden = Boolean(view.panel) || !view.list;
+    view.dom.feedButton.setAttribute('aria-pressed', String(view.panel === FEED));
+    view.dom.changesButton.setAttribute('aria-pressed', String(view.panel === CHANGES));
+    for (const node of view.dom.sections.querySelectorAll('button[data-section]')) node.setAttribute('aria-pressed', String(!view.panel && node.dataset.section === view.section));
   }
 
-  // Put how many cards are open on the Feed button: at once while the feed is open, since it has them, and otherwise once no change has come for a while.
-  function countFeed() {
+  // Put how many cards the feed has open, and how many changes are not approved, on their buttons: an open panel's at once, since it has them, and the rest once no change has come for a while.
+  function countPanels() {
     clearTimeout(view.countTimer);
-    const write = () => {
-      if (!view.model) return;
-      const count = view.feed.openCount();
-      view.dom.feedLabel.textContent = count === null ? 'Feed' : `Feed ${formatCount(count)}`;
+    const counts = {
+      [FEED]: () => {
+        const count = view.feed.openCount();
+        view.dom.feedLabel.textContent = count === null ? 'Feed' : `Feed ${formatCount(count)}`;
+      },
+      [CHANGES]: () => {
+        const standing = view.changes.standing();
+        view.dom.changesLabel.textContent = standing === null || standing.total === 0 ? 'Changes' : `Changes ${formatCount(standing.waiting)}`;
+      },
     };
-    if (view.feeding) write();
-    else view.countTimer = setTimeout(write, FEED_COUNT_MS);
+    if (!view.model) return;
+    if (view.panel) counts[view.panel]();
+    view.countTimer = setTimeout(() => {
+      if (view.model) for (const panel of [FEED, CHANGES]) if (panel !== view.panel) counts[panel]();
+    }, FEED_COUNT_MS);
   }
 
   // Move the cursor to the listed pair at `at`, and when it is a facing pair, select it.
@@ -1143,7 +1191,7 @@ export function createKernView({ root, bar, toast, writeSelection }) {
   // Move the cursor to a pair of letters, leaving list mode first when the pair is not a listed one; `at` is the listed pair it is, when a move in the list chose it. With `push` the move is a new history entry; leaving list mode makes one either way.
   function setCursor(cursor, { push = false, at = null } = {}) {
     if (!view.model) return;
-    leaveFeed();
+    leavePanel();
     const leaving = Boolean(view.list) && listedAt(view.list, cursor) < 0;
     if (leaving) leaveList();
     const previous = selectedPair();
@@ -1228,16 +1276,16 @@ export function createKernView({ root, bar, toast, writeSelection }) {
     renderStatus();
   }
 
-  // The feed's card, or the grid's cells and the detail panel, with the Feed button's count.
+  // The open panel, or the grid's cells and the detail panel, with the counts on the panels' buttons.
   function redrawPanes() {
-    if (view.feeding) {
+    if (view.panel) {
       view.behind ??= 'paint';
-      view.feed.refresh();
+      panelNow().refresh();
     } else {
       paintRows();
       renderDetail();
     }
-    countFeed();
+    countPanels();
   }
 
   function setMessage(scope, message) {
@@ -1341,6 +1389,7 @@ export function createKernView({ root, bar, toast, writeSelection }) {
     if (before) {
       writes.rebase(before);
       view.feed.forget();
+      view.changes.forget();
     }
     view.near = { id: null, found: [] };
     const { error, stale } = writes.receive(values, asked);
@@ -1348,9 +1397,9 @@ export function createKernView({ root, bar, toast, writeSelection }) {
     if (!error && !stale) view.drawn = drawnOf(values.body);
     view.colors = readColors();
     resolveList();
-    if (view.feeding) view.behind = 'build';
+    if (view.panel) view.behind = 'build';
     else renderPane();
-    countFeed();
+    countPanels();
   }
 
   async function load() {
@@ -1377,18 +1426,26 @@ export function createKernView({ root, bar, toast, writeSelection }) {
     showListed();
   }
 
-  // Show the view with the selection and the list of pairs, or the feed's card, the URL hash names, loading the inventory the first time.
-  async function show({ pair = null, facing = null, pairs = null, feed = null } = {}) {
-    view.requested = { pair, facing, pairs, feed };
-    const listMoved = feed ? false : takeList(pairs);
+  // The panel a hash asks for and its card's key, or null for the grid.
+  function panelAsked({ feed, changes }) {
+    if (feed) return [FEED, feed];
+    return changes ? [CHANGES, changes] : null;
+  }
+
+  // Show the view with the selection and the list of pairs, or the panel and its card, the URL hash names, loading the inventory the first time.
+  async function show({ pair = null, facing = null, pairs = null, feed = null, changes = null } = {}) {
+    const requested = { pair, facing, pairs, feed, changes };
+    view.requested = requested;
+    const panel = panelAsked(requested);
+    const listMoved = panel ? false : takeList(pairs);
     if (!view.loading) view.loading = load();
     await view.loading;
-    if (!view.model || view.requested.feed !== feed) return;
-    if (feed) {
-      openFeed(feed);
+    if (!view.model || view.requested.feed !== feed || view.requested.changes !== changes) return;
+    if (panel) {
+      openPanel(...panel);
       return;
     }
-    closeFeed();
+    closePanel();
     const before = stateFromSelection(view.model, view.cursor, view.facing);
     if (listMoved || !view.dom.detail.firstChild || before.pair !== pair || before.facing !== facing) applySelection(pair, facing);
   }
@@ -1398,7 +1455,8 @@ export function createKernView({ root, bar, toast, writeSelection }) {
     view.loading = load();
     await view.loading;
     if (!view.model) return;
-    if (view.requested.feed) openFeed(view.requested.feed);
+    const panel = panelAsked(view.requested);
+    if (panel) openPanel(...panel);
     else applySelection(view.requested.pair, view.requested.facing);
   }
 
@@ -1429,7 +1487,7 @@ export function createKernView({ root, bar, toast, writeSelection }) {
       if (inventoryMoved(view.model, writes.values)) {
         const selection = stateFromSelection(view.model, view.cursor, view.facing);
         await loadInventory();
-        if (view.model && view.feeding) view.feed.open(view.feedKey);
+        if (view.model && view.panel) panelNow().open(view.panel === FEED ? view.feedKey : view.changesKey);
         else if (view.model) applySelection(selection.pair, selection.facing);
       } else if (changed && !view.note) {
         redrawPanes();
@@ -1447,9 +1505,13 @@ export function createKernView({ root, bar, toast, writeSelection }) {
     if (!view.model) return;
     const entry = currentEntry();
     if (action === 'kern-feed') {
-      if (!view.feeding) openFeed(view.feedKey ?? FEED_NEXT, { push: true });
+      if (view.panel !== FEED) openPanel(FEED, view.feedKey ?? FEED_NEXT, { push: true });
+    } else if (action === 'kern-changes') {
+      if (view.panel !== CHANGES) openPanel(CHANGES, view.changesKey ?? CHANGES_ALL, { push: true });
     } else if (action.startsWith('kern-feed-')) {
-      if (view.feeding) view.feed.handle(action);
+      if (view.panel === FEED) view.feed.handle(action);
+    } else if (action.startsWith('kern-changes-')) {
+      if (view.panel === CHANGES) view.changes.handle(action);
     } else if (action === 'kern-up' || action === 'kern-down' || action === 'kern-left' || action === 'kern-right') {
       if (!view.list) setCursor(moveGridCursor(view.cursor, action, view.model.size, view.axes));
       else if (!unlisted()) goListed(moveListCursor(view.list, view.listAt, action));
@@ -1682,7 +1744,7 @@ export function createKernView({ root, bar, toast, writeSelection }) {
       node.setAttribute('aria-pressed', String(view.compare === compare));
       toggle.append(node);
     }
-    toggle.append(el('kbd', null, 'c'));
+    toggle.append(el('kbd', null, 'o'));
     return toggle;
   }
 
@@ -1829,8 +1891,13 @@ export function createKernView({ root, bar, toast, writeSelection }) {
 
   // Take back what a key asked about before writing it.
   function cancel() {
-    if (view.feeding) view.feed.cancel();
+    panelNow()?.cancel();
   }
 
-  return { show, refresh, handle, cancel, unsent: writes.busy };
+  // Take the focus back from a field that Escape left, so the keys an element in focus answers to, such as Enter on a change, go on working.
+  function takeFocus() {
+    panelNow()?.takeFocus?.();
+  }
+
+  return { show, refresh, handle, cancel, takeFocus, unsent: writes.busy };
 }

@@ -206,6 +206,13 @@ export function queueEmptyNote(manifest) {
   return `No unaccepted change since ${since} needs a verdict: the ${units === 1 ? 'one change is' : `${count} changes are`} machine-approved or take no verdict.`;
 }
 
+// What the Queue says of the kern values that differ from the accepted build's, which take no verdict and so are in none of its clusters, or null when the corpus has none. The app shows it beside a link to the kerning view's page of them.
+export function kernChangesNote(manifest) {
+  const count = (manifest?.classes ?? []).find((cls) => cls.id === 'kerning')?.unit_count ?? 0;
+  if (count === 0) return null;
+  return `${count.toLocaleString('en-US')} pair${count === 1 ? ' is' : 's are'} kerned differently from the accepted build. Kerning takes no verdict here:`;
+}
+
 export function queueTotals(clusters) {
   let blankUnits = 0;
   let multiClusters = 0;

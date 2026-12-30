@@ -289,7 +289,7 @@ function sideText(model, card, side) {
     return (doc.runes[model.runeIndex.get(letter)] ?? rune).label;
   }
   const stances = new Set(doc.sides.filter((one) => one.rune === own.rune && one.facing === own.facing).map((one) => one.stance));
-  return stances.size > 1 && sides.every((one) => one.stance === own.stance) ? `${rune.label}.${own.stance}` : rune.label;
+  return own.stance !== null && stances.size > 1 && sides.every((one) => one.stance === own.stance) ? `${rune.label}.${own.stance}` : rune.label;
 }
 
 // The marks a card asks about, for the reader to turn off the ones an answer leaves alone: each with its `side` (`lead` or `follow`), its glyph `name`, its `text`, the mark itself or a word for one that does not show well, and the card's `pairs` that hold it. None for two letters; a card of two marks lists each side's.

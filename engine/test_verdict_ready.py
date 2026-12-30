@@ -18,8 +18,9 @@ from typing import TextIO
 
 import pytest
 
-from engine.review import snapshot_exec, status
+from engine.review import kern_changes, snapshot_exec, status
 from engine.review.status import compute_status
+from engine.test_review_kern_changes import kern_table
 from engine.tools import build_record, sweep_binary, verdict_ready
 
 REPO = Path(__file__).resolve().parent.parent
@@ -428,7 +429,7 @@ def test_a_binary_that_cannot_answer_fails_every_row_it_computes_as_not_checked(
             lock.close()
     assert time.monotonic() - started < 5
     assert ready is False and result["ready"] is False
-    assert list(result["checks"]) == [*status.ROWS, "server"]
+    assert list(result["checks"]) == [*status.ROWS, "kerning", "server"]
     details = {result["checks"][name]["detail"] for name in status.ROWS}
     assert len(details) == 1
     (detail,) = details
@@ -956,6 +957,29 @@ def test_readiness_without_the_server_row_answers_for_the_corpus_alone(tmp_path)
     lines = verdict_ready.checklist(result, ready)
     assert not any("server" in line for line in lines)
     assert lines[-1] == f"READY - adjudicate at {verdict_ready.QUEUE_URL}"
+
+
+def test_the_kerning_row_warns_of_the_changes_not_approved_and_never_fails(tmp_path, monkeypatch):
+    """The kern values that differ from the snapshot's are counted on a row that only warns, with the page of them as its remedy, and READY stands whatever it says."""
+    setup(tmp_path)
+    table = tmp_path / "engine" / "out" / "build" / "kern.tsv"
+    held = kern_changes.Accepted(present=True, values={"a|b": 0})
+    monkeypatch.setattr(kern_changes, "accepted", lambda _home: held)
+    for by, level, detail in (
+        (0, "ok", "No kern value differs from the accepted build's."),
+        (-1, "warn", "1 kerning change, 1 not approved."),
+    ):
+        table.write_text(kern_table({("a", "b"): by}))
+        result, ready = _readiness(tmp_path, listening=lambda: True)
+        assert ready is True
+        row = result["checks"]["kerning"]
+        assert (row["level"], row["detail"]) == (level, detail)
+    assert row["remedy"] == f"look at them at {kern_changes.CHANGES_URL}"
+    table.unlink()
+    result, ready = _readiness(tmp_path, listening=lambda: True)
+    row = result["checks"]["kerning"]
+    assert ready is True and row["level"] == "warn" and row["remedy"] is None
+    assert row["detail"].startswith("The kerning changes were not counted: ")
 
 
 def test_make_verdict_ready_prints_the_checklist_or_the_json_and_exits_0_only_when_ready(

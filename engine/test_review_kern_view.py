@@ -13,9 +13,10 @@ from contextlib import suppress
 
 import pytest
 
-from engine.review import kern_routes
+from engine.review import kern_changes, kern_routes
 from engine.test_kern import load, roomy_alphabet
 from engine.test_review_autosave import REPO, free_port
+from engine.test_review_kern_changes import write_accepted
 from engine.test_review_kern_routes import (
     FLIPPED_HALF_PAIR,
     LOOP_FULL,
@@ -49,6 +50,8 @@ def test_the_view_s_writes_and_undos_against_a_real_server(tmp_path):
     (tmp_path / "var" / "cycle").mkdir(parents=True)
     (tmp_path / "alphabet").mkdir()
     load(tmp_path / "alphabet", alphabet=roomy_alphabet())
+    # The accepted build's one value, which the approvals of the changes from it name.
+    write_accepted(tmp_path / kern_changes.SNAPSHOT_HOME, {LOOP_FULL: 1, FLIPPED_HALF_PAIR: 0})
     port = free_port()
     environment = {**os.environ, "PYTHONPATH": str(REPO)}
     server = subprocess.Popen(

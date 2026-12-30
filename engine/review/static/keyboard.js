@@ -65,6 +65,7 @@ export const KERN_MAP = new Map([
   ['[', 'kern-prev-listed'],
   ['/', 'kern-jump'],
   ['q', 'kern-feed'],
+  ['b', 'kern-changes'],
   ['?', 'help'],
 ]);
 
@@ -78,12 +79,31 @@ export const FEED_MAP = new Map([
   ['a', 'kern-feed-skip'],
   ['u', 'kern-undo'],
   ['q', 'kern-feed-grid'],
+  ['b', 'kern-changes'],
   ...Array.from({ length: 9 }, (_none, index) => [String(index + 1), `kern-feed-pair-${index + 1}`]),
   ['ArrowRight', 'kern-feed-item-next'],
   ['ArrowLeft', 'kern-feed-item-prev'],
   ['(', 'kern-feed-part-1'],
   [')', 'kern-feed-part-2'],
   ['x', 'kern-feed-all'],
+  ['/', 'kern-jump'],
+  ['?', 'help'],
+]);
+
+// The keys of the kerning changes (`#view=kern&changes=`), on the page of all of them and on one's card alike (`CHANGES_MAP`). The two drawings are the accepted build's at the left and the value now at the right, and `d` and `f` choose between them as they do on a card of the feed: `f` approves the value at the right, setting it first when `j` or `l` has moved it, and `d` puts the accepted value back. `a` moves to the next change not approved, the arrow keys move among the changes, `q` goes from a card to the page and from the page to the grid, and `g` shows the change's pair in the grid. Enter opens the change in focus, being its button.
+export const CHANGES_MAP = new Map([
+  ['f', 'kern-changes-approve'],
+  ['d', 'kern-changes-back'],
+  ['j', 'kern-changes-tighter'],
+  ['l', 'kern-changes-looser'],
+  ['a', 'kern-changes-next'],
+  ['u', 'kern-undo'],
+  ['q', 'kern-changes-leave'],
+  ['g', 'kern-changes-grid'],
+  ['ArrowUp', 'kern-changes-up'],
+  ['ArrowDown', 'kern-changes-down'],
+  ['ArrowLeft', 'kern-changes-left'],
+  ['ArrowRight', 'kern-changes-right'],
   ['/', 'kern-jump'],
   ['?', 'help'],
 ]);
@@ -109,6 +129,7 @@ export function actionForKey(
   } = {},
 ) {
   if (view === 'kern') return kernActionForKey(KERN_MAP, key, { inInput, overlayOpen, modified });
+  if (view === 'kern-changes') return kernActionForKey(CHANGES_MAP, key, { inInput, overlayOpen, modified });
   if (view === 'kern-feed') return kernActionForKey(FEED_MAP, key, { inInput, overlayOpen, modified });
   if (rejectMenuOpen) {
     if (key === 'Escape') return 'reject-cancel';
