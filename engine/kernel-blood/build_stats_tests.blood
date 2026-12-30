@@ -125,6 +125,11 @@ test "a limit on a memo is that memo's alone, and the others keep theirs" {
     }
 }
 
+test "the limits a table's memos have by default are the ones their flags give for 2^22, 2^23 and 2^26 buckets" {
+    let .Some(flags) = plan_tables(["spec", "out", "--inputs=stamp", "--prospect-memo-buckets=4194304", "--candidates-memo-buckets=8388608", "--trace-memo-buckets=67108864"]) else { assert false }
+    assert memo_limits(table_modes(flags)) == memo_limits(TABLE_MODES)
+}
+
 test "a phase is timed to a tenth of a second and a stage of a fold to the millisecond" {
     assert timing_line("spec_parse", 1_234_000_000) == "[t] spec_parse 1.2s"
     assert timing_line("enumerate[ss03+ss05]", 90_100_000_000) == "[t] enumerate[ss03+ss05] 90.1s"

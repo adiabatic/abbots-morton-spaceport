@@ -276,9 +276,9 @@ pub struct TableModes {
     pub skip_concrete_deep: bool,
 }
 
-/// The limits a table's memos have unless the command line gives others: 2^20 buckets of prospects, 2^22 of candidates and 2^25 of traces, each seven eighths full before it is cleared.
+/// The limits a table's memos have unless the command line gives others: 2^22 buckets of prospects, 2^23 of candidates and 2^26 of traces, each seven eighths full before it is cleared. The memos are freed before the fold, whose structures set the build's peak memory, and they grow as they fill, so a small spec holds no more than it needs.
 pub const TABLE_MODES: TableModes = TableModes {
-    prospect_entries: 917_504, candidate_entries: 3_670_016, trace_buckets: 33_554_432, skip_concrete_deep: true,
+    prospect_entries: 3_670_016, candidate_entries: 7_340_032, trace_buckets: 67_108_864, skip_concrete_deep: true,
 }
 
 /// A finished enumeration, with the options it ran over, whose guard the fold goes on asking.
