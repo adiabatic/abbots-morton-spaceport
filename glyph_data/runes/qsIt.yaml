@@ -240,8 +240,11 @@ policy:
       left:
         family:
         - qsThey
+        - qsHe
   resolve: []
   groups: {}
 kern:
+- {right: {family: qsThaw}, by: -1}
+- {stance: sole, entry: x-height, bitmap: under-last, right: {family: qsThaw}, by: 0}
 - {right: {family: qsWay, stance: half}, by: -1}
 - {stance: sole, entry: x-height, bitmap: under-last, right: {family: qsWay, stance: half}, by: 0}

@@ -74,6 +74,7 @@ policy:
   resolve: []
   groups: {}
 kern:
+- {right: {family: qsThaw}, by: -1}
 - {stance: full, right: {family: qsThey_qsZoo}, by: -1}
 - {stance: full, right: {family: qsThey_qsUtter}, by: -1}
 - {stance: full, right: {family: qsJai}, by: -1}

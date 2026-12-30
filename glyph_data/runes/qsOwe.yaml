@@ -157,5 +157,7 @@ kern:
 - {right: {family: qsPea, stance: half, exit: y6}, by: -1}
 - {right: {family: qsBay}, by: -1}
 - {right: {family: qsThaw}, by: -2}
+- {right: {family: qsJai}, by: -1}
+- {right: {family: qsJai_qsUtter}, by: -1}
 - {right: {family: qsYe}, by: -1}
 - {right: {family: qsWay, stance: half}, by: -1}

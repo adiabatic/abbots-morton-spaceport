@@ -220,6 +220,7 @@ policy:
 kern:
 - {right: {family: qsBay}, by: -3}
 - {right: {family: qsKey}, by: -1}
+- {right: {family: qsThaw}, by: -1}
 - {right: {family: qsThey}, by: -1}
 - {right: {family: qsThey_qsZoo}, by: -1}
 - {right: {family: qsThey_qsUtter}, by: -1}

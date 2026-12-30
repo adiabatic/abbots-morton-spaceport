@@ -140,13 +140,15 @@ policy:
 kern:
 - {right: {family: qsBay}, by: -2}
 - {right: {family: qsKey}, by: -1}
-- {right: {family: qsThaw}, by: -2}
+- {right: {family: qsThaw}, by: -1}
 - {right: {family: qsThey}, by: -1}
 - {right: {family: qsThey_qsZoo}, by: -1}
 - {right: {family: qsThey_qsUtter}, by: -1}
 - {right: {family: qsVie}, by: -1}
 - {right: {family: qsSee, stance: curled-over}, by: -1}
 - {right: {family: qsSee, stance: normal}, by: -1}
+- {right: {family: qsJai}, by: -1}
+- {right: {family: qsJai_qsUtter}, by: -1}
 - {right: {family: qsWay}, by: -1}
 - {right: {family: qsWay, stance: half}, by: -2}
 - {right: {family: qsWay_qsUtter}, by: -1}

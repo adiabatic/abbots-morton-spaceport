@@ -210,7 +210,7 @@ kern:
 - {stance: flipped, right: {family: qsTea, stance: half, exit: x-height, bitmap: over-next}, by: 0}
 - {stance: flipped, right: {family: qsTea_qsOy}, by: -1}
 - {stance: loop, right: {family: qsKey}, by: -1}
-- {stance: flipped, right: {family: qsThaw}, by: -1}
+- {right: {family: qsThaw}, by: -1}
 - {right: {family: qsThey}, by: -1}
 - {stance: flipped, right: {family: qsThey}, by: 0}
 - {stance: loop, right: {family: qsThey_qsZoo}, by: -1}
@@ -222,6 +222,8 @@ kern:
 - {stance: loop, right: {family: qsSee, stance: curled-over}, by: -1}
 - {stance: loop, right: {family: qsSee, stance: normal}, by: -1}
 - {stance: loop, right: {family: qsShe}, by: -1}
+- {stance: loop, right: {family: qsJai}, by: -1}
+- {stance: loop, right: {family: qsJai_qsUtter}, by: -1}
 - {stance: flipped, right: {family: qsJay}, by: -1}
 - {stance: flipped, right: {family: qsJay_qsUtter}, by: -1}
 - {stance: flipped, right: {family: qsYe}, by: -1}

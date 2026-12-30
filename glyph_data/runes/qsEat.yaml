@@ -109,4 +109,5 @@ policy:
   resolve: []
   groups: {}
 kern:
+- {right: {family: qsThaw}, by: -1}
 - {right: {family: qsWay, stance: half}, by: -1}

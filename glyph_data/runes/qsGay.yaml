@@ -260,10 +260,12 @@ kern:
 - {stance: sole, entry: x-height, right: {family: qsTea, stance: half, exit: x-height, bitmap: padded-left-1}, by: 0}
 - {stance: sole, entry: baseline, right: {family: qsTea_qsOy}, by: -1}
 - {stance: sole, entry: none, right: {family: qsTea_qsOy}, by: -1}
+- {right: {family: qsThaw}, by: -1}
 - {stance: sole, entry: baseline, right: {family: qsSee, stance: straightest}, by: -1}
 - {stance: sole, entry: none, right: {family: qsSee, stance: straightest}, by: -1}
 - {stance: sole, entry: x-height, right: {family: qsSee, stance: straighter}, by: -1}
 - {stance: sole, entry: x-height, right: {family: qsSee, stance: straightest}, by: -2}
+- {right: {family: qsYe}, by: -1}
 - {stance: sole, entry: x-height, right: {family: qsHe, stance: half}, by: -2}
 - {stance: sole, entry: x-height, right: {family: qsHe, stance: half, exit: x-height, bitmap: over-next}, by: 0}
 - {stance: sole, entry: baseline, right: {family: qsNo, stance: loop}, by: -1}

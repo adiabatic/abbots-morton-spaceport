@@ -229,8 +229,11 @@ kern:
 - {stance: climbing-loop, right: {family: qsTea_qsOy}, by: -2}
 - {stance: loop, right: {family: qsTea_qsOy}, by: -2}
 - {stance: climbing-loop, right: {family: qsDay}, by: -1}
+- {stance: loop, right: {family: qsDay}, by: -1}
 - {stance: climbing-loop, right: {family: qsDay_qsEat}, by: -1}
+- {stance: loop, right: {family: qsDay_qsEat}, by: -1}
 - {stance: climbing-loop, right: {family: qsDay_qsUtter}, by: -1}
+- {stance: loop, right: {family: qsDay_qsUtter}, by: -1}
 - {right: {family: qsGay}, by: -3}
 - {stance: climbing-loop, right: {family: qsGay}, by: -2}
 - {stance: loop, right: {family: qsGay}, by: -2}
@@ -249,6 +252,7 @@ kern:
 - {stance: climbing-loop, right: {family: qsSee, stance: normal}, by: -1}
 - {stance: loop, right: {family: qsSee, stance: curled-over}, by: -1}
 - {stance: loop, right: {family: qsSee, stance: normal}, by: -1}
+- {right: {family: qsZoo}, by: -1}
 - {right: {family: qsShe}, by: -1}
 - {stance: climbing-loop, right: {family: qsShe}, by: -2}
 - {stance: loop, right: {family: qsShe}, by: -2}
@@ -257,6 +261,9 @@ kern:
 - {stance: loop, right: {family: qsJai}, by: -2}
 - {stance: climbing-loop, right: {family: qsJai_qsUtter}, by: -2}
 - {stance: loop, right: {family: qsJai_qsUtter}, by: -2}
+- {right: {family: qsCheer}, by: -1}
+- {right: {family: qsJay}, by: -1}
+- {right: {family: qsJay_qsUtter}, by: -1}
 - {right: {family: qsWay}, by: -2}
 - {stance: climbing-loop, right: {family: qsWay, stance: full}, by: -3}
 - {stance: climbing-loop, right: {family: qsWay, stance: half}, by: -3}
@@ -280,6 +287,7 @@ kern:
 - {stance: loop, right: {family: qsNo, stance: loop}, by: -1}
 - {stance: climbing-loop, right: {family: qsLow}, by: -3}
 - {stance: loop, right: {family: qsLow}, by: -2}
+- {right: {family: qsRoe}, by: -1}
 - {stance: climbing-loop, right: {family: qsRoe, stance: sole, exit: x-height}, by: -3}
 - {stance: loop, right: {family: qsRoe, stance: sole, exit: x-height}, by: -2}
 - {right: {family: qsLoch}, by: -1}

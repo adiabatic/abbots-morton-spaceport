@@ -150,6 +150,8 @@ policy:
   groups: {}
 kern:
 - {right: {family: qsBay}, by: -1}
+- {right: {family: qsJai}, by: -1}
+- {right: {family: qsJai_qsUtter}, by: -1}
 - {right: {family: qsWay}, by: -1}
 - {right: {family: qsWay, stance: full}, by: 0}
 - {right: {family: qsWhy}, by: -1}

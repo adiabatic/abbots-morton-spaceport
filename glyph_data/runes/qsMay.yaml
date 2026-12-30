@@ -255,6 +255,8 @@ kern:
 - {stance: loop, entry: baseline, right: {family: qsKey}, by: -1}
 - {stance: loop, entry: none, right: {family: qsKey}, by: -1}
 - {stance: loop, entry: x-height, right: {family: qsKey}, by: -1}
+- {stance: loop, entry: baseline, right: {family: qsThaw}, by: -1}
+- {stance: loop, entry: none, right: {family: qsThaw}, by: -1}
 - {stance: loop, entry: x-height, right: {family: qsThaw}, by: -2}
 - {stance: loop, entry: baseline, right: {family: qsFee}, by: -1}
 - {stance: loop, entry: none, right: {family: qsFee}, by: -1}

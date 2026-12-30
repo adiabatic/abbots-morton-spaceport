@@ -221,6 +221,8 @@ kern:
 - {right: {family: qsJai}, by: -2}
 - {right: {family: qsJai_qsUtter}, by: -2}
 - {right: {family: qsCheer}, by: -1}
+- {right: {family: qsJay}, by: -1}
+- {right: {family: qsJay_qsUtter}, by: -1}
 - {right: {family: qsYe}, by: -1}
 - {right: {family: qsWay}, by: -2}
 - {right: {family: qsWay, stance: half}, by: -3}
@@ -234,7 +236,7 @@ kern:
 - {right: {family: qsNo}, by: -2}
 - {right: {family: qsNo, stance: flipped}, by: -1}
 - {right: {family: qsLow}, by: -1}
-- {right: {family: qsRoe, stance: sole, exit: x-height}, by: -1}
+- {right: {family: qsRoe}, by: -1}
 - {right: {family: qsLoch}, by: -1}
 - {right: {family: qsLlan}, by: -2}
 - {right: {family: qsExam}, by: -1}
