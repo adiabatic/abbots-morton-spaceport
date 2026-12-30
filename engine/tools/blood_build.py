@@ -4,6 +4,8 @@ The four modules that build and spawn a program (`engine/pipeline/spec_exec.py`,
 
 `build` leaves the record beside the binary that `build_record` specifies, and while that matches compiles nothing and starts no compiler. A compile needs the Blood version that `engine/package.lock` pins (`pinned_version`), installed for the `blood` on the PATH or in `~/.blood/bin`; it never downloads a compiler. It does download the packages that lock pins where this machine lacks them (`_ensure_packages`), and the lock's hash decides what it takes. The two programs that shape text compile HarfBuzz too, whose source it puts in place first (`blood_harfbuzz.ensure_package_source`).
 
+`key_lines` gives the lines that keys over the programs' code carry, and `reach_lines` the same over the part of it that some definitions reach, by the compiler's answer (`reached_sources`).
+
 The module imports only the standard library and leaves of `engine/tools`, so the root conftest can import the modules that use it.
 """
 
@@ -12,6 +14,7 @@ from __future__ import annotations
 import contextlib
 import fcntl
 import hashlib
+import json
 import os
 import re
 import shutil
@@ -261,6 +264,211 @@ def key_lines(root: Path, *names: str) -> list[str]:
         *_code_lines(root, _sources_of(root, packages)),
         _harfbuzz_line(root),
     ]
+
+
+def reach_lines(
+    root: Path, name: str, entries: Iterable[str], homes: Iterable[str] = (), whole: Iterable[str] = ()
+) -> list[str]:
+    """The lines of `key_lines` over part of the programs' code: the compiler version, the workspace's own files, the manifests of the packages the programs `name` and `whole` are built from, every source of `whole`'s packages, the sources `reached_sources` gives for the definitions `entries` and `homes`, and the HarfBuzz pin. Where the compiler cannot say what `entries` reach, they are `key_lines(root)`, over every program, so a key built from them moves rather than miss a source."""
+    root = Path(root)
+    entries = tuple(entries)
+    reached = reached_sources(root, entries, homes)
+    if reached is None:
+        if root.resolve() == REPO_ROOT.resolve() and entries not in _FELL_BACK:
+            _FELL_BACK.add(entries)
+            print(
+                f"the compiler could not say what {', '.join(entries)} reach, so the key over them covers every program's code",
+                file=sys.stderr,
+                flush=True,
+            )
+        return key_lines(root)
+    packages = sorted({package for program in (name, *whole) for package in PROGRAMS[program].packages})
+    manifests = [root / WORKSPACE / package / "package.blood" for package in packages]
+    every = [path for program in whole for path in _sources_of(root, PROGRAMS[program].packages)]
+    paths = sorted({*manifests, *every, *reached} - {root / path for path in WORKSPACE_FILES})
+    return [
+        f"{VERSION_LABEL}\t{compiler_version(root)}",
+        *_code_lines(root, [root / path for path in WORKSPACE_FILES]),
+        *_code_lines(root, paths),
+        _harfbuzz_line(root),
+    ]
+
+
+# Where `reached_sources` keeps the compiler's answers, by what they were asked over, so that a build over sources it has asked about starts no compiler.
+REACH_FILE = TARGET / "reach.json"
+# The format of `REACH_FILE`. A kept answer is taken by its key, which hashes this module's source, so that an edit to how `_ask_reach` reads the compiler sets every kept answer aside, and by the check that it names only files the keys hash. A change to the file's layout comes with a new format here.
+REACH_FORMAT = "ams-blood-reach/1"
+# How many answers the file keeps, the newest first.
+REACH_KEPT = 8
+# How long, in seconds, each question to the compiler may take.
+REACH_TIMEOUT = 300
+# This process's answers, by key, which a tree with the same sources shares.
+_REACHES: dict[str, tuple[str, ...]] = {}
+# The trees and keys for which the compiler could not say in this process, so that it asks once over the same sources there.
+_UNANSWERED: set[tuple[Path, str]] = set()
+# The entries `reach_lines` has said, in this process, it took every program's code for.
+_FELL_BACK: set[tuple[str, ...]] = set()
+
+
+def reached_sources(root: Path, entries: Iterable[str], homes: Iterable[str] = ()) -> list[Path] | None:
+    """The non-test sources under `root` that the definitions `entries` reach, as `blood map` and `blood lint --dead` with those entries answer (`engine/test_blood_code_closure.py` reads them the same way), sorted: every source that defines a definition they reach, every source that holds a trait impl whose type or trait they reach (by its name, as the impl's namespace defines it, or else as any package does), since the compiler counts every impl as reached, and the source that defines each of `homes`, without what that reaches. None when the compiler cannot say: `root` is another tree than this checkout and no answer is kept for its sources, there is no compiler of the pinned version, a package holds a source below its top level, an answer does not read, names no entry or names a file the keys do not hash, or a source moved while it answered. A process asks the compiler once over the same sources of one tree, whatever it answers.
+
+    An answer is kept in `REACH_FILE` under the digest of every program's `key_lines`, the definitions asked about and this module's source, and the compiler is asked again once a source, a manifest, the workspace's files, the compiler version, the HarfBuzz pin or this module moves, or the file does not hold the answer. A kept answer that names a file the keys do not hash is not taken.
+    """
+    root = Path(root)
+    entries, homes = tuple(entries), tuple(homes)
+    key = _reach_key(root, entries, homes)
+    files = _REACHES.get(key)
+    if files is None:
+        if (root.resolve(), key) in _UNANSWERED:
+            return None
+        files = _kept_reach(root, key)
+        if files is None:
+            files = _ask_reach(root, entries, homes)
+            if files is None or _reach_key(root, entries, homes) != key:
+                _UNANSWERED.add((root.resolve(), key))
+                return None
+            _keep_reach(root, key, files)
+        _REACHES[key] = files
+    return [root / WORKSPACE / name for name in files]
+
+
+def _reach_key(root: Path, entries: tuple[str, ...], homes: tuple[str, ...]) -> str:
+    lines = [
+        *key_lines(root),
+        f"entries\t{' '.join(entries)}",
+        f"homes\t{' '.join(homes)}",
+        f"reader\t{_reader_digest()}",
+    ]
+    return hashlib.sha256("\n".join(lines).encode()).hexdigest()
+
+
+def _reader_digest() -> str:
+    """The SHA-256 of this module's source, streamed as `fingerprint.file_sha256` does, which this module cannot import."""
+    with open(__file__, "rb") as handle:
+        return hashlib.file_digest(handle, "sha256").hexdigest()
+
+
+def _read_reaches(root: Path) -> dict[str, list[str]]:
+    """The answers `REACH_FILE` keeps, none where it does not read as a record of them."""
+    try:
+        record = json.loads((root / REACH_FILE).read_text(encoding="utf-8"))
+    except OSError, ValueError:
+        return {}
+    if not isinstance(record, dict) or record.get("format") != REACH_FORMAT:
+        return {}
+    answers = record.get("answers")
+    if not isinstance(answers, dict):
+        return {}
+    return {
+        key: files
+        for key, files in answers.items()
+        if isinstance(files, list) and files and all(isinstance(name, str) for name in files)
+    }
+
+
+def _hashed_names(root: Path) -> set[str]:
+    """The sources the keys hash, as paths under the workspace."""
+    return {path.relative_to(root / WORKSPACE).as_posix() for path in _sources_of(root, PACKAGES)}
+
+
+def _kept_reach(root: Path, key: str) -> tuple[str, ...] | None:
+    """The answer `REACH_FILE` keeps under `key`, None where it keeps none or one that names a file the keys do not hash."""
+    files = _read_reaches(root).get(key)
+    return None if files is None or not set(files) <= _hashed_names(root) else tuple(files)
+
+
+def _keep_reach(root: Path, key: str, files: tuple[str, ...]) -> None:
+    """Put the answer under `key` first in `REACH_FILE`, beside the newest of the others, replacing the file whole. A file that cannot be written leaves the answer to be asked again."""
+    kept = {key: list(files)}
+    for other, named in _read_reaches(root).items():
+        if len(kept) < REACH_KEPT:
+            kept.setdefault(other, named)
+    path = root / REACH_FILE
+    staged = path.with_name(f".{path.name}.{os.getpid()}.new")
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        staged.write_text(json.dumps({"format": REACH_FORMAT, "answers": kept}) + "\n", encoding="utf-8")
+        staged.replace(path)
+    except OSError:
+        staged.unlink(missing_ok=True)
+
+
+def _compiler_answer(command: str, root: Path, *arguments: str) -> object:
+    """What the compiler answers in JSON, whatever its exit status, which a lint's findings make nonzero. Raises `ValueError` for an answer that is not JSON."""
+    finished = subprocess.run(
+        [command, "--json", *arguments],
+        cwd=root / WORKSPACE,
+        env=build_environment(os.environ, pinned_version(root)),
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        errors="replace",
+        timeout=REACH_TIMEOUT,
+        check=False,
+    )
+    return json.loads(finished.stdout)
+
+
+def _named_items(value: object, *fields: str) -> list[tuple[str, ...]] | None:
+    """The text of `fields` in each item of the list `value`, or None where it is not a list of maps holding them as texts."""
+    if not isinstance(value, list):
+        return None
+    out: list[tuple[str, ...]] = []
+    for item in value:
+        texts = tuple(item.get(field) for field in fields) if isinstance(item, dict) else ()
+        if len(texts) != len(fields) or not all(isinstance(text, str) for text in texts):
+            return None
+        out.append(tuple(str(text) for text in texts))
+    return out
+
+
+def _ask_reach(root: Path, entries: tuple[str, ...], homes: tuple[str, ...]) -> tuple[str, ...] | None:
+    """The answer `reached_sources` keeps, as paths under the workspace, from the compiler, which reads and writes the store, so the store's lock is held. None where it cannot say, over any tree but this checkout, whose store and packages its builds use (`build`), and where a package holds a source below its top level, which the compiler is asked about only at the top level of each package."""
+    if root.resolve() != REPO_ROOT.resolve():
+        return None
+    if any(name.count("/") > 1 for name in _hashed_names(root)):
+        return None
+    try:
+        command = find_compiler(root)
+        with store_lock(root):
+            _ensure_packages(command, root)
+            listed = _compiler_answer(
+                command, root, "map", *(f"{package}/*.blood" for package in PACKAGES), "--names", "--all"
+            )
+            linted = _compiler_answer(
+                command, root, "lint", "--dead", *(f"--entry={entry}" for entry in entries)
+            )
+    except BloodError, OSError, ValueError, subprocess.TimeoutExpired:
+        return None
+    found = _named_items(listed, "name", "kind", "file")
+    dead = linted.get("dead") if isinstance(linted, dict) else None
+    lists = [dead.get(kind) for kind in ("dead", "test_only")] if isinstance(dead, dict) else []
+    unread = [_named_items(items, "name") for items in lists]
+    if found is None or len(unread) != 2 or None in unread:
+        return None
+    unreached = {item[0] for items in unread if items is not None for item in items}
+    sources = [(name, kind, file) for name, kind, file in found if not file.endswith(TEST_SUFFIX)]
+    definitions = {name: file for name, kind, file in sources if kind not in ("test", "impl")}
+    if not entries or not set(entries) | set(homes) <= set(definitions) or not unreached:
+        return None
+    if not unreached.isdisjoint(entries):
+        return None
+    reached = set(definitions) - unreached
+    bare = {name.rsplit(".", 1)[-1] for name in reached}
+
+    def is_reached(space: str, named: str) -> bool:
+        """Whether the definition an impl's name names is reached: the one of the impl's namespace where there is one, else any of that name."""
+        return f"{space}.{named}" in reached if f"{space}.{named}" in definitions else named in bare
+
+    files = {definitions[name] for name in (*reached, *homes)}
+    for name, kind, file in sources:
+        if kind == "impl":
+            space, _, impl = name.rpartition(".")
+            trait, of, held = impl.partition("_for_")
+            if not of or is_reached(space, trait) or is_reached(space, held):
+                files.add(file)
+    return tuple(sorted(files)) if files <= _hashed_names(root) else None
 
 
 def labels(files: Iterable[str], name: str) -> frozenset[str]:

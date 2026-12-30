@@ -23,6 +23,7 @@ import pytest
 
 from engine.pipeline import (
     conform,
+    fingerprint,
     fixtures,
     kernel_exec,
     kernel_io,
@@ -51,6 +52,7 @@ from engine.pipeline.settle import (
     RightToken,
     SettleError,
 )
+from engine.test_blood_build import table_driver_answer
 from engine.tools import blood_build, build_record
 from engine.tools import cycle_timings as ct
 
@@ -1262,28 +1264,68 @@ class TestTheTableReuseKey:
         return root
 
     def _moved(self, root: Path, relative: str) -> set[str]:
-        """The names of the lines a line of code added to `relative` moves."""
+        """The names of the lines a definition added to `relative` moves. Each file gets a name of its own, since the files of a package share one namespace and a name defined twice would not compile."""
         before = self._key(root=root)
+        name = "added_" + relative.replace("/", "_").replace("-", "_").replace(".", "_")
         with (root / relative).open("a", encoding="utf-8") as source:
-            source.write("\nfn added() {}\n")
+            source.write(f"\nfn {name}() {{}}\n")
         after = self._key(root=root)
         assert list(before) == list(after)
-        return {name for name in before if before[name] != after[name]}
+        return {line for line in before if before[line] != after[line]}
 
-    def test_an_edit_to_what_makes_the_tables_moves_its_line_and_an_edit_elsewhere_none(self, tmp_path):
-        """An edit to a program's source moves `driver`, which covers every package, and one to the kernel's package or the workspace's lock moves `structure` as well. A package's tests and Python move neither."""
+    def test_an_edit_to_what_makes_the_tables_moves_its_line_and_an_edit_elsewhere_none(
+        self, tmp_path, monkeypatch
+    ):
+        """An edit to a source of `ams-build` that the table driver reaches (`run_build.TABLE_DRIVER_ENTRIES`), to the file of one of its homes (`run_build.TABLE_DRIVER_HOMES`), or to the manifest of a package `ams-build` is built from moves `driver`, and one to the kernel's packages or the workspace's lock moves `structure` as well. An edit to the code that makes the font, reads it back, names it, builds Mono or Junior, takes the review snapshot or loads the spec moves neither: the font is made over the tables, and the spec loader reaches them through the dump alone. A package's tests and Python move neither. The compiler is asked about this checkout alone, so the copy is answered with what it says the table driver reaches here, which a definition nothing calls leaves as it is."""
+        answer = table_driver_answer()
+        monkeypatch.setattr(blood_build, "_ask_reach", lambda _root, _entries, _homes: answer)
         root = self._tree(tmp_path)
         for relative in (
             "build-blood/table_build.blood",
+            "build-blood/table_files.blood",
+            "build-blood/run_request.blood",
+            "build-blood/run_build.blood",
+            "sweep-blood/hb.blood",
             "build-blood/package.blood",
-            "spec-blood/main.blood",
+            "sweep-blood/package.blood",
         ):
             assert self._moved(root, f"engine/{relative}") == {"driver"}, relative
-        for relative in ("kernel-blood/fold.blood", "kernel-blood/package.blood", "package.lock"):
+        for relative in (
+            "kernel-blood/fold.blood",
+            "kernel-main-blood/main.blood",
+            "kernel-blood/package.blood",
+            "package.lock",
+        ):
             assert self._moved(root, f"engine/{relative}") == {"structure", "driver"}, relative
-        for relative in ("kernel-blood/fold_tests.blood", "pipeline/run_build.py"):
+        for relative in (
+            "sweep-blood/snapshot.blood",
+            "sweep-blood/review_corpus.blood",
+            "build-blood/font_names.blood",
+            "build-blood/font_tables.blood",
+            "build-blood/departure.blood",
+            "build-blood/junior.blood",
+            "build-blood/compile.blood",
+            "build-blood/emit_gsub.blood",
+            "build-blood/readback_face.blood",
+            "build-blood/after_tables.blood",
+            "spec-blood/load.blood",
+            "spec-main-blood/main.blood",
+            "kernel-blood/fold_tests.blood",
+            "pipeline/run_build.py",
+        ):
             (root / "engine" / relative).parent.mkdir(parents=True, exist_ok=True)
             assert self._moved(root, f"engine/{relative}") == set(), relative
+
+    def test_the_driver_line_covers_every_program_where_the_compiler_cannot_say(self, tmp_path, monkeypatch):
+        """Without an answer from the compiler, `driver` is taken over every program's sources, so an edit the driver does not reach moves it too."""
+        root = self._tree(tmp_path)
+        monkeypatch.setattr(blood_build, "_REACHES", {})
+        monkeypatch.setattr(blood_build, "_UNANSWERED", set())
+        monkeypatch.setattr(blood_build, "_ask_reach", lambda *_args: None)
+        assert self._moved(root, "engine/sweep-blood/snapshot.blood") == {"driver"}
+        assert run_build.table_build_code_digest(root) == fingerprint.digest_lines(
+            blood_build.key_lines(root)
+        )
 
     def test_the_spec_and_the_binary_each_move_the_key(self, monkeypatch):
         base = self._key()

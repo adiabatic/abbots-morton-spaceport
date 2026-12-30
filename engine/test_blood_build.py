@@ -135,6 +135,15 @@ def test_the_sources_are_the_packages_files_without_their_tests(program, package
     assert [path.relative_to(home).as_posix() for path in read if home in path.parents] == list(counted)
 
 
+def table_driver_answer() -> tuple[str, ...]:
+    """What the compiler says the table driver reaches in this checkout (`run_build.TABLE_DRIVER_ENTRIES` and `TABLE_DRIVER_HOMES`), as `blood_build._ask_reach` gives it, from the answer `blood_build.REACH_FILE` keeps where it keeps one."""
+    reached = blood_build.reached_sources(
+        REPO_ROOT, run_build.TABLE_DRIVER_ENTRIES, run_build.TABLE_DRIVER_HOMES
+    )
+    assert reached is not None
+    return tuple(path.relative_to(REPO_ROOT / blood_build.WORKSPACE).as_posix() for path in reached)
+
+
 def keys(root: Path = REPO_ROOT) -> dict[str, Any]:
     """Every key, stamp and record's lines that cover the programs' sources."""
     spec = fixtures.mini_spec()
@@ -191,6 +200,11 @@ def test_every_key_covers_the_programs(monkeypatch, tmp_path):
     before = keys()
     version = blood_build.pinned_version(REPO_ROOT)
     assert f"blood\t{version}" in before["run_build"]
+    # No compiler of that version answers, so the answer of this one stands in for it, and none is kept under its key.
+    answer = table_driver_answer()
+    monkeypatch.setattr(blood_build, "_ask_reach", lambda _root, _entries, _homes: answer)
+    monkeypatch.setattr(blood_build, "_keep_reach", lambda _root, _key, _files: None)
+    monkeypatch.setattr(blood_build, "_REACHES", dict(blood_build._REACHES))
     monkeypatch.setattr(blood_build, "compiler_version", lambda _root: "another")
     after = keys()
     assert [name for name in before if before[name] == after[name]] == []

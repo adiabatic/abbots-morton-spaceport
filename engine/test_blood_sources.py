@@ -15,12 +15,12 @@ from typing import Any
 import pytest
 
 from engine.pipeline import kernel_exec
-from engine.test_blood_build import classes, dependencies
+from engine.test_blood_build import classes, dependencies, table_driver_answer
 from engine.test_blood_build import keys as every_key
 from engine.tools import artifact_cycle, blood_build, blood_harfbuzz
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-# The keys over the kernel's code alone: the structure stamp a build reuses tables by, whose key has the other packages in its driver line, and the deep replay's.
+# The keys over the kernel's code alone: the structure stamp a build reuses tables by, whose key has the code of the table driver in its driver line, and the deep replay's.
 KERNEL_ALONE = {"memo", "deep replay"}
 # The workspace's own files: its manifest, and its lock, which pins the compiler and the packages from elsewhere.
 WORKSPACE_FILES = ("engine/workspace.blood", "engine/package.lock")
@@ -91,6 +91,21 @@ def test_an_edit_to_any_source_moves_its_line_of_the_keys(name, tmp_path):
     assert {label for label in before if before[label] != after[label]} == labels
 
 
+# The key over the code that makes the tables (`run_build.table_build_code_digest`), which covers what the table driver reaches and the kernel's packages.
+TABLE_DRIVER = "table build"
+# The packages whose `main.blood` that key covers: the build package's, which defines the program's entry, one of the driver's homes, and the kernel's.
+DRIVEN_MAINS = {"build-blood", *blood_build.PROGRAMS["ams-kernel"].packages}
+
+
+@pytest.fixture(scope="module", autouse=True)
+def answered() -> Iterator[None]:
+    """The compiler is asked about this checkout alone, so a copy is answered with what it says the table driver reaches here, which a definition nothing calls leaves as it is."""
+    answer = table_driver_answer()
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(blood_build, "_ask_reach", lambda _root, _entries, _homes: answer)
+        yield
+
+
 @pytest.fixture(scope="module")
 def tree(tmp_path_factory) -> Path:
     """A copy of the checkout that holds what the keys read, with a sidecar of behavior classes, without which the sweeps have no key."""
@@ -150,10 +165,12 @@ def moved(tree, standing) -> Iterator[Callable[..., set[str]]]:
 
 @pytest.mark.parametrize("package", blood_build.PACKAGES)
 def test_an_edit_to_a_package_moves_every_key_over_the_programs_code(package, standing, moved):
-    """The font, the tables, the review data, the gates' greens and the review server that the old code made or ran under are all taken for old after an edit to a package. An edit outside the packages of `ams-kernel` leaves the stamps over the kernel alone."""
+    """The font, the review data, the gates' greens and the review server that the old code made or ran under are all taken for old after an edit to a package, and the tables after an edit to code the table driver reaches. An edit outside the packages of `ams-kernel` leaves the stamps over the kernel alone."""
     kernel = package in blood_build.PROGRAMS["ams-kernel"].packages
-    assert KERNEL_ALONE < set(standing)
+    assert KERNEL_ALONE | {TABLE_DRIVER} < set(standing)
     expected = set(standing) if kernel else set(standing) - KERNEL_ALONE
+    if package not in DRIVEN_MAINS:
+        expected -= {TABLE_DRIVER}
     assert moved(_add_code, f"engine/{package}/main.blood") == expected
 
 

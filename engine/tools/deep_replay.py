@@ -54,7 +54,7 @@ DEEP_REPLAY_MEMO_WINDOWS = 3_670_016
 # The check name each walk records itself under in the cycle-timings journal (`engine.tools.cycle_timings.record_check`), where `make cycle-timings ARGS='--by-step'` reports it. No cycle runs this tool, so it records its own line.
 CHECK = "replay-deep"
 
-STALE_TABLES = "the table is stale relative to the runes on disk — run `make artifact-cycle` (or a bare build) first, so the walk never holds a table the sources have outgrown"
+STALE_TABLES = "the table is stale relative to the runes, data and code on disk — run `make artifact-cycle` (or a bare build) first, so the walk never holds a table the sources have outgrown"
 
 
 def replay_threads() -> int:

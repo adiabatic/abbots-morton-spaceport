@@ -1,4 +1,4 @@
-"""Holds each part of the Blood programs that the fault kit's manifest names (`blood_parts` in `engine/perf/faults.yaml`) to what the compiler says its entries reach, the files the build keys hash to the files the compiler reads, and some code apart from what it must not run: read-back from the compile it checks, the ligature outgoing check from the font's code, and the build program from the other packages' ways to start a process.
+"""Holds each part of the Blood programs that the fault kit's manifest names (`blood_parts` in `engine/perf/faults.yaml`) to what the compiler says its entries reach, the files the build keys hash to the files the compiler reads, the table-reuse key's `driver` line to what the table build reaches, and some code apart from what it must not run: read-back from the compile it checks, the ligature outgoing check from the font's code, and the build program from the other packages' ways to start a process.
 
 The files of a Blood package share one namespace and import nothing from each other, so no text names what a file depends on. `blood lint --dead` with entries of its own lists every definition those entries do not reach, and the rest of what `blood map` lists is what they do reach; a file belongs to a part when it defines any of it. Trait impls are left out on both sides, because the compiler counts every impl as reached. The roster is held in both directions: a file the part reaches and the roster lacks would let a change to the gate's code pass without its faults run again, and one it holds and the part does not reach would run them for nothing.
 
@@ -18,6 +18,7 @@ from typing import Any
 import pytest
 import yaml
 
+from engine.pipeline import kernel_exec, run_build
 from engine.tools import blood_build, fault_kit
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -135,6 +136,65 @@ def test_the_build_program_starts_no_process_by_another_packages_code(definition
     program = reached("ams_build.main")
     assert starts <= set(definitions) and "ams_build.start_child" in program
     assert program.isdisjoint(starts)
+
+
+def test_the_table_driver_line_covers_what_the_table_build_reaches_and_not_the_font(
+    listed, definitions, reached
+):
+    """The table-reuse key's `driver` line hashes what `blood_build.reached_sources` answers for the table driver (`run_build.table_build_code_digest`). That answer is this module's reading of the compiler: every file that defines a definition the entries reach, the `table-build` part's among them, the files of the homes, and files of trait impls alone. The code that makes the font, names it, builds Mono and Junior, reads it back or takes the review snapshot is outside it."""
+    entries, homes = run_build.TABLE_DRIVER_ENTRIES, run_build.TABLE_DRIVER_HOMES
+    answer = blood_build.reached_sources(REPO_ROOT, entries, homes)
+    assert answer is not None
+    files = {path.relative_to(REPO_ROOT / blood_build.WORKSPACE).as_posix() for path in answer}
+    defined = {definitions[name] for name in reached(*entries)} | {definitions[name] for name in homes}
+    impls = {found["file"] for found in listed if found["kind"] == "impl"}
+    assert defined <= files and files - defined <= impls
+    assert {name.removeprefix("engine/") for name in PARTS["table-build"]["files"]} <= files
+    font = {
+        "build-blood/after_tables.blood",
+        "build-blood/cff_write.blood",
+        "build-blood/compile.blood",
+        "build-blood/departure.blood",
+        "build-blood/emit_gsub.blood",
+        "build-blood/font_names.blood",
+        "build-blood/font_tables.blood",
+        "build-blood/junior.blood",
+        "build-blood/readback_face.blood",
+        "sweep-blood/review_corpus.blood",
+        "sweep-blood/snapshot.blood",
+    }
+    assert font <= set(definitions.values()) and files.isdisjoint(font)
+
+
+# What the homes of the table driver (`run_build.TABLE_DRIVER_HOMES`) name directly outside the files its line hashes: the commands `dispatch` hands a command line to besides `run`, and the write of the run's summary (`replace_output`, `FileOutcome`), which comes once the tables are made. None of them writes a table file.
+HOME_NAMES_OUTSIDE = {
+    "ams_build.FileOutcome",
+    "ams_build.after_tables_command",
+    "ams_build.check_sets_command",
+    "ams_build.explain_command",
+    "ams_build.probe_command",
+    "ams_build.readback_command",
+    "ams_build.replace_output",
+    "ams_build.run_compile",
+    "ams_build.sweep_facts_command",
+}
+
+
+def test_the_table_drivers_homes_name_nothing_outside_its_line_but_code_that_writes_no_table(definitions):
+    """The `driver` line hashes a home's own file and not what the home reaches (`run_build.table_build_code_digest`), so a definition a home names in a file outside the line could change what the table build writes with no line moving. What the homes name directly there, by `blood show --callers`, is `HOME_NAMES_OUTSIDE` and nothing else, so a home that names another such definition fails here until it is judged. Two things are not held: what those definitions reach in turn, and what the definitions of the hashed files that neither are homes nor are reached by the entries name."""
+    homes = set(run_build.TABLE_DRIVER_HOMES)
+    answer = blood_build.reached_sources(
+        REPO_ROOT, run_build.TABLE_DRIVER_ENTRIES, run_build.TABLE_DRIVER_HOMES
+    )
+    assert answer is not None
+    workspace = REPO_ROOT / blood_build.WORKSPACE
+    kernel = blood_build._sources_of(REPO_ROOT, blood_build.PROGRAMS[kernel_exec.PACKAGE].packages)
+    hashed = {path.relative_to(workspace).as_posix() for path in (*answer, *kernel)}
+    outside = sorted(name for name, file in definitions.items() if file not in hashed)
+    items = _answer("show", "--callers", *outside)["items"]
+    assert {item["target"] for item in items} == set(outside)
+    named = {item["target"] for item in items if homes & {caller["name"] for caller in item["callers"]}}
+    assert named == HOME_NAMES_OUTSIDE
 
 
 def test_every_part_is_named_by_a_gate():

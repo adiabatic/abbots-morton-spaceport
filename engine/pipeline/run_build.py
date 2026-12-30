@@ -99,9 +99,30 @@ def _classless_structure_digest(spec: ResolvedSpec) -> str:
     return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
 
 
+# The definitions of `ams-build` whose reach decides what a table build leaves in its directory (`table_build_code_digest`): `build_telling`, which builds the table or re-stamps the one on disk (the `table-build` part in engine/perf/faults.yaml); `build_tables_command`, which reads a table build's request and the spec dump, runs one, and writes the table-reuse record (`--settle`); and `parse_run_request`, which reads `ams-build run`'s request, its `tables` section among it.
+TABLE_DRIVER_ENTRIES = (
+    "ams_build.build_telling",
+    "ams_build.build_tables_command",
+    "ams_build.parse_run_request",
+)
+# The definitions of `ams-build` whose own file the digest covers without what they reach, which is the whole build: the program's entry, which provides the services the table build runs under, `run`, which hands the command line on and reports a failure, and `dispatch`, which picks the command, and the path of `ams-build run` from its request to `build_telling`, which reads the spec dump, makes the `TableRun` and runs it.
+TABLE_DRIVER_HOMES = (
+    "ams_build.main",
+    "ams_build.run",
+    "ams_build.dispatch",
+    "ams_build.run_command",
+    "ams_build.run_whole_build",
+    "ams_build.run_stages",
+    "ams_build.run_branches",
+)
+
+
 def table_build_code_digest(root: Path = REPO_ROOT) -> str:
-    """Return the digest of the code that makes the tables: every program's sources, the compiler version and the HarfBuzz pin (`blood_build.key_lines`), since the kernel and `ams-build`'s driver of it are compiled from packages that the other programs share. No Python is in it. What Python decides of a table build is in its request, and `table_reuse_lines` says how each part of that is keyed."""
-    return fingerprint.hash_code(root, [])
+    """Return the digest of the code that makes the tables (`blood_build.reach_lines`): the sources of `ams-build` that `TABLE_DRIVER_ENTRIES` reach and that define `TABLE_DRIVER_HOMES`, every source of the packages `ams-kernel` is built from, the manifests of the packages `ams-build` and `ams-kernel` are built from, the workspace's files, the compiler version and the HarfBuzz pin. Where the compiler cannot say what the entries reach, it covers every program's sources, as `blood_build.key_lines` gives them. Code the entries do not reach is left out, and none of it writes a table's files. Senior's compile (`engine/build-blood/compile.blood`), its naming tables (`font_names.blood`), read-back and the review code run once the tables are made, over them or the font made from them. `explain`, `probe`, `check-sets` and the builds of Mono and Junior run with no table or only read one. The spec loader, which `ams-spec` alone runs, decides what goes into a table only through the spec dump, which the `spec` line of `table_reuse_lines` hashes. The table-reuse record also holds each table file's SHA-256, which `ams-build build-tables` checks before it reuses them. A home's own file counts and not what it reaches, so an edit to a file the entries do not reach moves no line even where a home's code leads to it. engine/test_blood_code_closure.py holds what the homes name directly outside the files the line hashes to a list of code that writes no table file; what that code reaches in turn is not held. No Python is in it. What Python decides of a table build is in its request, and `table_reuse_lines` says how each part of that is keyed."""
+    lines = blood_build.reach_lines(
+        root, build_exec.PACKAGE, TABLE_DRIVER_ENTRIES, TABLE_DRIVER_HOMES, whole=(kernel_exec.PACKAGE,)
+    )
+    return fingerprint.digest_lines(lines)
 
 
 @dataclass(frozen=True)
@@ -166,7 +187,7 @@ def table_reuse_lines(
     - `spec`, the SHA-256 of the spec dump (`kernel_io.spec_bytes`), which is all the kernel reads beside its command line. An edit to the dump's writer or the spec loader counts by what it changes there.
     - `binary`, the kernel's built binary (`kernel_exec.binary_sha256`), since the C compiler that Blood links with is not pinned.
     - `structure`, the structure stamp (`memo_structure_stamp`), which hashes the kernel package's sources and manifest and the workspace's lock.
-    - `driver`, the code of `ams-build`'s table driver, by the programs' sources (`table_build_code_digest`). `driver` gives the line as a build took it before it compiled that binary (`BuildSources`); without it the line is taken here.
+    - `driver`, the code of `ams-build`'s table driver and of the kernel, by the sources the compiler says the driver reaches (`table_build_code_digest`), so an edit to code the driver does not reach, such as the font's compile or read-back, moves no line. `driver` gives the line as a build took it before it compiled that binary (`BuildSources`); without it the line is taken here.
 
     It leaves out the widths, the schedule and the stamp, which change no table (`memo_structure_stamp` names the tests that show it), and the prior parts the kernel merges against, which change only how the rows that differ are written, never the materialized table. `ams-build build-tables` compares the lines with the record's, and `--settle` takes them again once the run is green (engine/build-blood/table_build.blood).
     """
