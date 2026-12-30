@@ -6,6 +6,8 @@ A lint warning does not fail the gate, since a new Blood release can bring new r
 
 Every command runs in `HOME`, because the tests name their fixtures relative to a package's directory. Blood takes the whole workspace from there, so one `blood test` runs the tests of all the packages.
 
+Each run records a kind:"check" line under `CHECK` in the cycle-timings journal (`cycle_timings.record_check`): green when every step passed and red, with the failure as its one failure, when one failed or the compiler or the HarfBuzz source is missing, with its seconds, the larger of this process's peak RSS and the largest peak among the children it reaped (`peak_rss.process_peak_rss_bytes`), and what this process and the children it reaped wrote over the run (`write_meter.Tally`). A run stopped by a signal or by any other exception records nothing.
+
 Run as: uv run python -m engine.tools.blood_check
 """
 
@@ -15,13 +17,25 @@ import json
 import os
 import subprocess
 import sys
+import time
 from collections import Counter
 
 from engine.pipeline import build_exec, kernel_exec, spec_exec, table_build_exec
-from engine.tools import blood_build, blood_harfbuzz, goldens, harfbuzz_source, sweep_binary
+from engine.tools import (
+    blood_build,
+    blood_harfbuzz,
+    goldens,
+    harfbuzz_source,
+    peak_rss,
+    sweep_binary,
+    write_meter,
+)
+from engine.tools.cycle_timings import CheckResult, record_check
 
 ROOT = blood_build.REPO_ROOT
 HOME = ROOT / blood_build.WORKSPACE / "build-blood"
+# The name of the gate's check lines in the cycle-timings journal.
+CHECK = "blood-check"
 # The severities of a lint finding that do not fail the gate.
 WARNING = "warning"
 ADVICE = "advice"
@@ -145,11 +159,31 @@ def check() -> None:
     _pytest()
 
 
+def _record(failure: str | None, started: float, tally: write_meter.Tally) -> None:
+    """Record the run's check line: green when `failure` is None, red with it otherwise."""
+    record_check(
+        CheckResult(
+            check=CHECK,
+            outcome="green" if failure is None else "red",
+            status="green" if failure is None else "FAILED",
+            failures=[] if failure is None else [failure],
+            failed_ids=[],
+        ),
+        elapsed_s=time.perf_counter() - started,
+        peak_rss_bytes=peak_rss.process_peak_rss_bytes(),
+        written=tally.figure(),
+    )
+
+
 def main() -> int:
+    started = time.perf_counter()
+    tally = write_meter.Tally()
     try:
         check()
     except (CheckError, blood_build.BloodError, harfbuzz_source.HarfBuzzSourceError) as error:
+        _record(f"blood-check: {error}", started, tally)
         raise SystemExit(f"blood-check: {error}") from None
+    _record(None, started, tally)
     print("blood-check: passed")
     return 0
 

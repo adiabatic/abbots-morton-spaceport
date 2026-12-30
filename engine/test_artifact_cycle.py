@@ -1691,6 +1691,22 @@ def test_run_step_measures_the_child_peak_rss(capsys):
     assert "gate:js" in closing[0]
 
 
+def test_run_step_reads_the_childs_own_writes_from_its_reap():
+    """On a Linux kernel with task I/O accounting the reap that gives the step's peak also gives what the child wrote (`write_meter.reaped_bytes`), so the step's result carries a figure; `engine/test_write_meter.py` checks such a figure's bytes. Elsewhere the step has no figure of its own."""
+    result = ac._run_step(
+        "gate:js",
+        [sys.executable, "-c", "pass"],
+        emit=ac._Emitter(),
+        registry=ac._ChildRegistry(),
+        stream=False,
+    )
+    assert result.returncode == 0
+    if not sys.platform.startswith("linux") or not write_meter._task_io_accounted():
+        assert result.own_written_bytes is None
+        return
+    assert result.own_written_bytes is not None
+
+
 def test_a_step_environment_is_an_overlay_and_not_a_replacement():
     """A step's `env` is added to this process's environment for that child only: the child sees the stated variable and everything else it would inherit, and this process's environment does not change."""
     probe = "import os; print(os.environ.get('AMS_PROBE_WIDTH'), 'PATH' in os.environ)"

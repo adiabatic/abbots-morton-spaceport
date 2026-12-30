@@ -4,7 +4,7 @@ The closure and its fingerprint come from artifact_cycle. The closure is every t
 
 The run holds the machine's gate lock (`artifact_cycle.gate_lock`), so it waits for a gate any checkout on the machine is running, and it decides the skip again once it has waited, since the gate it waited for may have recorded the green it needs; a skip takes no lock. The cycle's gate:make-test runs under the cycle's own lock.
 
-Each run is also recorded as a kind:"check" line in the same journal, under the name the cycle's step uses: green or red from `make_test_result`, or skipped when the green record matched. When AMS_CYCLE_RUN (CYCLE_RUN_ENV) is set, a cycle spawned this process as gate:make-test and records the check line itself, so this process records nothing on any path, the skip included. Otherwise each suite run would be counted twice in `--by-outcome`.
+Each run is also recorded as a kind:"check" line in the same journal, under the name the cycle's step uses: green or red from `make_test_result`, or skipped when the green record matched. A run's line carries its seconds and what the suite wrote, by a write-meter tally from just before the spawn to just after the reap (`write_meter.Tally`), which a run under a cycle does not take. When AMS_CYCLE_RUN (CYCLE_RUN_ENV) is set, a cycle spawned this process as gate:make-test and records the check line itself, so this process records nothing on any path, the skip included. Otherwise each suite run would be counted twice in `--by-outcome`.
 """
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from engine.tools import cycle_paths
+from engine.tools import cycle_paths, write_meter
 from engine.tools.artifact_cycle import (
     WHOLE_SUITE_ENV,
     gate_lock,
@@ -97,8 +97,14 @@ def _skipped(before: str | None, recorded: dict | None, force: bool) -> bool:
 def _run(before: str | None, recorded: dict | None) -> int:
     """Run the suite under the gate lock, and record its green when the closure held still while it ran."""
     started = time.perf_counter()
+    tally = None if CYCLE_RUN_ENV in os.environ else write_meter.Tally()
     returncode = subprocess.run(PYTEST_ARGV, cwd=ROOT, env={**os.environ, **WHOLE_SUITE_ENV}).returncode
-    _record(make_test_result(returncode), argv=PYTEST_ARGV, elapsed_s=time.perf_counter() - started)
+    _record(
+        make_test_result(returncode),
+        argv=PYTEST_ARGV,
+        elapsed_s=time.perf_counter() - started,
+        written=None if tally is None else tally.figure(),
+    )
     if returncode != 0:
         if recorded is not None and before is not None and before == recorded["fingerprint"]:
             cycle_paths.MAKE_TEST_GREEN.unlink(missing_ok=True)

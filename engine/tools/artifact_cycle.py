@@ -93,7 +93,7 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 from engine.review import landing, shards, store_lock  # noqa: E402
-from engine.tools import blood_build, console, cycle_paths  # noqa: E402
+from engine.tools import blood_build, console, cycle_paths, write_meter  # noqa: E402
 from engine.tools import contracts_closure as contracts  # noqa: E402
 from engine.tools.green_record import (  # noqa: E402
     _digest_lines,
@@ -114,7 +114,7 @@ from engine.tools.cycle_timings import (  # noqa: E402
     UNCLASSIFIED,
     CheckResult,
 )
-from engine.tools.peak_rss import reap_peak_rss_bytes  # noqa: E402
+from engine.tools.peak_rss import maxrss_to_bytes, reap_usage  # noqa: E402
 from engine.tools.review_server import (  # noqa: E402
     REVIEW_PORT,
     capabilities,
@@ -2396,6 +2396,7 @@ class _StepResult:
     peak_rss_bytes: int | None = None
     written_bytes: int | None = None
     written_overlap: tuple[str, ...] = ()
+    own_written_bytes: int | None = None
 
 
 def _terminate_child(proc: subprocess.Popen, *, uninterruptible: bool = False) -> None:
@@ -2426,7 +2427,7 @@ def _run_step(
     uninterruptible: bool = False,
     spawn_lock: Callable[[], contextlib.AbstractContextManager] | None = None,
 ) -> _StepResult:
-    """Run one child to completion, passing every line of both pipes to the console, which logs each line and shows the ones that matter. This opens the step's banner but does not close it: the caller closes it with `_close_step` once it has read the step's detail from the files the child wrote. `env`, when given, is overlaid on this process's environment for this child only.
+    """Run one child to completion, passing every line of both pipes to the console, which logs each line and shows the ones that matter. This opens the step's banner but does not close it: the caller closes it with `_close_step` once it has read the step's detail from the files the child wrote. `env`, when given, is overlaid on this process's environment for this child only. The one `os.wait4` that reaps the child gives the result's `peak_rss_bytes` and, on Linux, its `own_written_bytes`, what the child and the descendants it reaped wrote (`write_meter.reaped_bytes`).
 
     `stream` also sends the child's unparsed lines to the terminal, which no step of the cycle asks for: child output reaches the terminal only as console events, and every line reaches the log, so a failed step's full output is replayed under its banner.
 
@@ -2474,11 +2475,19 @@ def _run_step(
         thread.start()
     for thread in threads:
         thread.join()
-    peak_rss = reap_peak_rss_bytes(proc)
+    usage = reap_usage(proc)
     returncode = proc.wait()
     registry.remove(proc)
     elapsed = time.perf_counter() - start
-    result = _StepResult(name, returncode, "\n".join(out_buf), "\n".join(err_buf), elapsed, peak_rss)
+    result = _StepResult(
+        name,
+        returncode,
+        "\n".join(out_buf),
+        "\n".join(err_buf),
+        elapsed,
+        None if usage is None else maxrss_to_bytes(usage.ru_maxrss),
+        own_written_bytes=write_meter.reaped_bytes(usage),
+    )
     if returncode != 0:
         emit.failure_dump(name)
     return result
@@ -4393,7 +4402,6 @@ def _run_pass(args: argparse.Namespace, *, recover: bool = True) -> int:
             )
 
         report = CycleReport()
-        from engine.tools import write_meter
         from engine.pipeline.alphabet import ALPHABET
         from engine.tools.cycle_timings import CycleTimings
 

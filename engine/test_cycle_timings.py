@@ -259,6 +259,24 @@ def test_record_step_carries_the_step_peak_rss_when_measured(tmp_path):
     assert "peak_rss_bytes" not in _lines(path)[1]
 
 
+def test_record_step_carries_the_steps_own_writes_when_the_reap_gave_them(tmp_path):
+    """On Linux the driver's reap gives the step's own writes beside its window; a step line without them, as on Darwin, carries the window alone."""
+    path = tmp_path / "j.ndjson"
+    timings = ct.CycleTimings(path)
+    result = _result()
+    result.written_bytes, result.written_overlap = 278_700_000, ("corpus-build",)
+    result.own_written_bytes = 4_096
+    timings.record_step(result, [])
+    timings.record_step(_result(), [])
+    first, second = _lines(path)
+    assert (first["written_bytes"], first["written_overlap"], first["own_written_bytes"]) == (
+        278_700_000,
+        ["corpus-build"],
+        4_096,
+    )
+    assert "own_written_bytes" not in second
+
+
 def test_wrap_spawn_passes_through_and_records(tmp_path):
     path = tmp_path / "j.ndjson"
     timings = ct.CycleTimings(path)
@@ -795,6 +813,45 @@ def test_record_check_carries_the_parent_and_the_cost_when_given_them(tmp_path):
     assert entry["peak_rss_bytes"] == 5_560_000_000
 
 
+@pytest.mark.parametrize(
+    ("figure", "fields"),
+    [
+        (
+            write_meter.WriteFigure("reaped", 15 << 20),
+            {"written_bytes": 15 << 20, "written_basis": "reaped"},
+        ),
+        (
+            write_meter.WriteFigure("shared", 9_000, 400, 2),
+            {
+                "written_bytes": 9_000,
+                "written_basis": "shared",
+                "written_outsiders_bytes": 400,
+                "written_outsiders_unread": 2,
+            },
+        ),
+        (write_meter.WriteFigure("own", 0), {"written_bytes": 0, "written_basis": "own"}),
+    ],
+)
+def test_record_check_carries_the_written_figure_it_is_given(tmp_path, figure, fields):
+    """A figure's bytes and basis go on the check line, and the outsiders only in the shared basis."""
+    path = tmp_path / "j.ndjson"
+    ct.record_check(_check_result(), written=figure, path=path)
+    (entry,) = _lines(path)
+    assert {key: value for key, value in entry.items() if key.startswith("written")} == fields
+
+
+def test_a_check_line_whose_tally_failed_has_no_written_fields_and_warns(tmp_path, capsys):
+    path = tmp_path / "j.ndjson"
+    ct.record_check(
+        _check_result(),
+        written=write_meter.WriteFigure(None, None, warning="write meter: it broke"),
+        path=path,
+    )
+    ct.record_check(_check_result(), path=path)
+    assert all(not key.startswith("written") for entry in _lines(path) for key in entry)
+    assert capsys.readouterr().out.count("write meter: it broke") == 1
+
+
 def test_record_check_carries_phase_lines_only_when_given_them(tmp_path):
     """run_build's CLI passes its table build's phase lines, in the form `parse_inner_timings` returns, so a standalone build's check line can be paired with another build as a cycle's build step line can. A check given none carries no `inner`."""
     path = tmp_path / "j.ndjson"
@@ -1278,6 +1335,61 @@ def test_main_by_step_reports_each_steps_median_and_largest_written_window(tmp_p
     )
 
 
+def test_main_by_step_prefers_a_steps_own_writes_to_its_window(tmp_path, capsys):
+    """A step line that carries `own_written_bytes` counts those, and one without counts its window."""
+    path = tmp_path / "j.ndjson"
+    _write_journal(
+        path,
+        [
+            {"kind": "step", "run": "r1", "host": "h1", "name": "gate:js", "rc": 0, "elapsed_s": 1.0}
+            | {
+                "written_bytes": 278_700_000,
+                "written_overlap": ["corpus-build"],
+                "own_written_bytes": 2_000_000,
+            },
+            {"kind": "step", "run": "r2", "host": "h1", "name": "gate:js", "rc": 0, "elapsed_s": 1.0}
+            | {"written_bytes": 6_000_000, "written_overlap": []},
+        ],
+    )
+    assert ct.main(["--journal", str(path), "--by-step"]) == 0
+    out = capsys.readouterr().out
+    assert re.search(
+        r"^gate:js\s+h1\s+unrecorded\s+2\s+1\.0s\s+1\.0s\s+1\.0s\s+4\.0MB\s+6\.0MB$", out, re.MULTILINE
+    )
+
+
+def test_main_writes_lists_the_check_lines_figures_by_host_and_check(tmp_path, capsys):
+    """Each host and check gets a row with its lines, median, largest and latest bytes and the bases they rest on; a check line without a figure is left out."""
+
+    def check(name, written, *, host="h1", basis="reaped"):
+        return {"kind": "check", "check": name, "host": host, "outcome": "green"} | (
+            {} if written is None else {"written_bytes": written, "written_basis": basis}
+        )
+
+    path = tmp_path / "j.ndjson"
+    _write_journal(
+        path,
+        [
+            check("make-test", 3_000_000),
+            check("make-test", 1_000_000),
+            check("make-test", None),
+            check("engine-contracts", 90_000_000, basis="shared"),
+            check("engine-contracts", 10_000_000, basis="own"),
+            check("blood-check", 7_000_000, host="h0"),
+        ],
+    )
+    assert ct.main(["--journal", str(path), "--writes"]) == 0
+    rows = [line.split() for line in capsys.readouterr().out.splitlines()]
+    assert ["No", "run", "line"] == rows[
+        rows.index(["host", "check", "lines", "median", "largest", "latest", "basis"]) - 2
+    ][:3]
+    assert [row for row in rows if row and row[0] in ("h0", "h1")] == [
+        ["h0", "blood-check", "1", "7.0MB", "7.0MB", "7.0MB", "reaped"],
+        ["h1", "engine-contracts", "2", "50.0MB", "90.0MB", "10.0MB", "own,shared"],
+        ["h1", "make-test", "2", "2.0MB", "3.0MB", "1.0MB", "reaped"],
+    ]
+
+
 def test_main_writes_groups_metered_runs_by_host_and_class_against_each_ceiling(tmp_path, capsys):
     """`--writes` reads only run lines whose `written` block holds the pass's own figure: one from before the meter is left out, and one in the device basis is counted in a closing line instead. Each host and class gets a row with its runs, median, largest and latest bytes, its ceiling, and how many runs went over it."""
 
@@ -1313,7 +1425,20 @@ def test_main_writes_groups_metered_runs_by_host_and_class_against_each_ceiling(
         ["h1", "narrowed", "4", "300.0MB", "900.0MB", "900.0MB", "500.0MB", "1"],
         ["h1", "nothing", "1", "7.0MB", "7.0MB", "7.0MB", "-", "-"],
     ]
-    assert ["1", "run", "line(s)", "read", "only", "the", "device's"] == rows[-1][:7]
+    assert ["1", "run", "line(s)", "read", "only", "the", "device's"] == rows[-3][:7]
+    assert rows[-1] == [
+        "No",
+        "check",
+        "line",
+        "in",
+        "this",
+        "journal",
+        "carries",
+        "a",
+        "written",
+        "figure",
+        "yet.",
+    ]
 
 
 def _check_timing_journal(tmp_path):

@@ -10,7 +10,7 @@ The sweep also covers the combinations of stylistic sets no settlement configura
 
 The sweep runs in the sweep binary's driver (`ams-sweep sweep-run`, `engine/sweep-blood/sweep_run.blood`, whose head describes the run), which this tool asks for its plan and its run through `engine/tools/sweep_run_exec.py`. Before the driver starts, the build binary writes the facts file every unit reads into a scratch directory removed when the run ends (`ams-build sweep-facts`, through `sweep_run_exec.facts_written`, over the table and the kern assignment the build left). The driver cuts the units: the ss10 overlay whole, each cosmetic configuration whole at `conform.COSMETIC_MAX_LENGTH`, each settlement configuration once per alphabet symbol, over the texts that end in that symbol and, in a configuration that skips texts, contain one of its trigger letters, and each combination whole, over the texts that contain a letter of each of its trigger groups, the settlement units and the combinations' together largest first. Every unit is one `ams-sweep sweep-font` process the driver starts and reaps, `jobs` at once whatever their kind. A settlement unit's process settles each text through the kernel's settled-window walk and shapes it with the HarfBuzz it links; a cosmetic configuration's does the same under its settlement features and expects the cosmetic copies' names, and the overlay's settles nothing (`engine/sweep-blood/sweep.blood` has the three kinds). When a unit fails, the units still queued never start and every unit's process is killed before the driver exits naming it, which this tool reports as an error. A stop signal (SIGINT, SIGTERM or SIGHUP, `artifact_cycle.stop_signals`) is forwarded to the driver, which kills every unit the same way and waits for their pipes to close, and the run then exits with 128 plus the signal's number, recording nothing. A settlement unit's walk shares no memo file and keeps every distinct window it settles except the pinned ones (the walk's horizon, `engine/kernel-blood/walk.blood`) until its last text, or until its next text could take its memos past the window ceiling below. Every window whose right slots reach its text's end names the unit's symbol, so a unit keeps all of that reuse while it holds the window; a window whose right slots stop at a boundary before the text's end does not, so each unit whose texts reach it settles it again. The driver merges the results per configuration and then across configurations, and each configuration's summed sequences must equal every text of length 1 to its maximum length, or in a configuration that skips texts every such text that contains one of its trigger letters, before the summary is written, so the summary and its exemplars are the ones a single walk per configuration gives, whatever the width and the order in which units finish. Only the summary's `pass` says whether the font passed: the driver finishes a run whose units diverged as it finishes a clean one. This tool holds the driver to what it asked for as well: the plan must count, for every configuration the sweeps cover in order (`conform.swept_configs`), every text of its lengths, or of them every one that holds a letter of each of its trigger groups, as this tool counts them apart from the driver (`sweep_run_exec.expected_texts`), and the answer must count what the plan did (`sweep_run_exec.Answer.held_to`). A plan or an answer that does not, like a unit that failed, stops the sweep with the driver's or the mismatch's message and records nothing, so no green stands on a run other than the one asked for.
 
-A settlement unit holds its walk memo beside a small amount that does not grow with the texts: the spec, the facts, the font HarfBuzz shapes with, the settled records, the split-buffer check's segment memo, which `SEGMENT_MEMO_LENGTH` bounds whatever the maximum length, and the engine's memos, which the walk releases every `ENGINE_WINDOWS` settles (`engine/sweep-blood/sweep.blood` holds both). The walk memo grows through the walk until it would pass the window ceiling (`sweep_memo_windows`: DEEP_SWEEP_MEMO_WINDOWS unless `AMS_DEEP_SWEEP_MEMO_WINDOWS` states another). Before a text that could take it past the ceiling, the walk releases its memos and its engine's and continues, settling again any window it meets after that. The width is the unit count or the usable cores, whichever is smaller, unless `--jobs` or `AMS_DEEP_SWEEP_JOBS` states one, which only the unit count narrows. The driver reads each unit's peak footprint between its process's exit and its reap, or its resident peak where the footprint cannot be read, and the run prints each configuration's highest.
+A settlement unit holds its walk memo beside a small amount that does not grow with the texts: the spec, the facts, the font HarfBuzz shapes with, the settled records, the split-buffer check's segment memo, which `SEGMENT_MEMO_LENGTH` bounds whatever the maximum length, and the engine's memos, which the walk releases every `ENGINE_WINDOWS` settles (`engine/sweep-blood/sweep.blood` holds both). The walk memo grows through the walk until it would pass the window ceiling (`sweep_memo_windows`: DEEP_SWEEP_MEMO_WINDOWS unless `AMS_DEEP_SWEEP_MEMO_WINDOWS` states another). Before a text that could take it past the ceiling, the walk releases its memos and its engine's and continues, settling again any window it meets after that. The width is the unit count or the usable cores, whichever is smaller, unless `--jobs` or `AMS_DEEP_SWEEP_JOBS` states one, which only the unit count narrows. The driver reads each unit's peak footprint between its process's exit and its reap, or its resident peak where the footprint cannot be read, and the run prints each configuration's highest. The run's check line, in either mode, carries its seconds, the largest peak among the children this process reaped, and what it wrote from before the facts are written to the check line, this process and the children it reaped (`write_meter.Tally`).
 
 While the units run, the driver prints a progress report every 20 minutes (`REPORT_SECONDS_DEFAULT`; `AMS_DEEP_SWEEP_REPORT_SECONDS` sets another interval for a debugging run), which this process passes on as it arrives. Each report states, in total and then per configuration over the configuration's units, the texts shaped out of the texts to shape, the time elapsed, the rate since the last report, the estimated finish, and the footprint of every running unit's process with the machine's swap in use; `engine/sweep-blood/sweep_report.blood` says how the estimate is made.
 
@@ -56,6 +56,7 @@ from engine.tools import (
     sweep_binary,
     sweep_facts_exec,
     sweep_run_exec,
+    write_meter,
 )
 from engine.tools.artifact_cycle import (
     CONFORM_MAX_LENGTH_DEFAULT,
@@ -546,6 +547,7 @@ def run_targeted_mode(args: argparse.Namespace, argv: list[str] | None) -> int:
     stated = args.jobs if args.jobs is not None else stated_jobs()
     report_every = report_seconds()
     memo_windows = sweep_memo_windows()
+    tally = write_meter.Tally()
     with sweep_inputs("ams-deep-sweep-") as inputs:
         plan = _driven(lambda: plan_targeted(inputs, memo_windows, rules), "the plan")
         jobs = max(1, min(usable_cores() if stated is None else stated, plan.units))
@@ -593,6 +595,7 @@ def run_targeted_mode(args: argparse.Namespace, argv: list[str] | None) -> int:
         argv=list(argv) if argv is not None else sys.argv[1:],
         elapsed_s=elapsed,
         peak_rss_bytes=peak_rss.peak_rss_children_bytes(),
+        written=tally.figure(),
     )
     if not green:
         clear_contradicted_green(cycle_paths.TARGETED_SWEEP_GREEN, key)
@@ -685,6 +688,7 @@ def run_mode(args: argparse.Namespace, argv: list[str] | None) -> int:
     stated = args.jobs if args.jobs is not None else stated_jobs()
     report_every = report_seconds()
     memo_windows = sweep_memo_windows()
+    tally = write_meter.Tally()
     with sweep_inputs("ams-deep-sweep-") as inputs:
         plan = _driven(lambda: plan_sweep(inputs, args.max_length, memo_windows), "the plan")
         jobs = max(1, min(usable_cores() if stated is None else stated, plan.units))
@@ -730,6 +734,7 @@ def run_mode(args: argparse.Namespace, argv: list[str] | None) -> int:
         argv=list(argv) if argv is not None else sys.argv[1:],
         elapsed_s=elapsed,
         peak_rss_bytes=peak_rss.peak_rss_children_bytes(),
+        written=tally.figure(),
     )
 
     if not green:

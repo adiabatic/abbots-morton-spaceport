@@ -10,7 +10,7 @@ from engine.pipeline import conform, spec_load
 from engine.pipeline.model import ResolvedSpec
 from engine.tools import artifact_cycle as ac
 from engine.tools import cycle_paths
-from engine.tools import deep_replay, deep_sweep
+from engine.tools import deep_replay, deep_sweep, write_meter
 
 RUNES = {"qsPea": "p1", "qsTea": "t1", "qsIt": "i1"}
 JOURNAL: list = []
@@ -293,6 +293,7 @@ def test_the_walk_hands_the_binary_its_memo_ceiling(bench, monkeypatch, capsys):
     assert f"at most {deep_replay.DEEP_REPLAY_MEMO_WINDOWS} windows memoized per walk" in out
     assert f"deep replay[default]: {every_text(5)} texts, {len(ALPHABET)} window settles, 0 skipped" in out
     assert [(outcome, kw["peak_rss_bytes"]) for outcome, kw in checks] == [("green", 123)]
+    assert isinstance(checks[0][1]["written"], write_meter.WriteFigure)
     monkeypatch.setenv("AMS_DEEP_REPLAY_MEMO_WINDOWS", "2000000")
     assert deep_replay.main(["--families", "qsTea", "--threads", "1"]) == 0
     assert ceilings == [deep_replay.DEEP_REPLAY_MEMO_WINDOWS, 2_000_000]
@@ -305,6 +306,7 @@ def test_the_walk_hands_the_binary_its_memo_ceiling(bench, monkeypatch, capsys):
     _stub_walk(monkeypatch, disagree="replay disagreement at position 1 of qsTea qsIt")
     assert deep_replay.main(["--families", "qsTea", "--threads", "1"]) == 1
     assert [(outcome, kw["peak_rss_bytes"]) for outcome, kw in checks[2:]] == [("red", 123)]
+    assert isinstance(checks[2][1]["written"], write_meter.WriteFigure)
 
 
 def _heads(monkeypatch, *answers):

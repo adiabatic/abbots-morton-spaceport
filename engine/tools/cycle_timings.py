@@ -2,15 +2,15 @@
 
 The journal is engine/out/cycle-timings.ndjson. It is gitignored with the rest of engine/out and the retention pass does not prune it, so each machine keeps its own history. It holds the three kinds of line below. An older journal also holds lines of the kind "pool", and fields these kinds do not carry, and the readers pass over both.
 
-A "check" line records one evaluated check invocation: the check's name, the outcome (green, red, or skipped), the status string the evaluator printed, the failure messages the cycle adds to its summary, and the ids of the tests that failed. The artifact cycle tags each check it evaluates with its run id. The interactive entry points (engine.tools.engine_gate, engine.tools.make_test_gate, engine.tools.deep_replay, engine.tools.deep_sweep, and run_build's CLI) record their checks with no run. Each invocation is recorded by one process: run_build's CLI and make_test_gate, which a cycle spawns, record nothing when AMS_CYCLE_RUN (`CYCLE_RUN_ENV`) is set, and the cycle records their line instead, taking run_build's red from the `[check]` line the child prints (`console.CHECK`) when the summaries it left do not say why it stopped. A check line carries its own host, cpu count, and power mode (`power_mode`, as a run line records it), because most check lines have no run line to take them from. The outcome is what the evaluator decided, never the process's return code, so a run that died before its evaluator and a run the evaluator failed can be told apart. run_build's CLI also records an invocation that refused before any gate ran, such as a `--gates-only` refusal over the build on disk, as red with the status `REFUSED_STATUS`, so a refusal stays apart from both, and a `--kern-only` pass that found an input or the build changed before it published, as red with `OVERTAKEN_STATUS`. run_build's own check line, from an invocation that built tables, also carries those phase lines as `inner`, in a step line's form: the kernel's lines, the `kernel_build_tables` line with its record, and the `readback` line with the settlement lookup's figures, both described below.
+A "check" line records one evaluated check invocation: the check's name, the outcome (green, red, or skipped), the status string the evaluator printed, the failure messages the cycle adds to its summary, and the ids of the tests that failed. The artifact cycle tags each check it evaluates with its run id. The interactive entry points (engine.tools.engine_gate, engine.tools.make_test_gate, engine.tools.deep_replay, engine.tools.deep_sweep, engine.tools.blood_check, and run_build's CLI) record their checks with no run. Each invocation is recorded by one process: run_build's CLI and make_test_gate, which a cycle spawns, record nothing when AMS_CYCLE_RUN (`CYCLE_RUN_ENV`) is set, and the cycle records their line instead, taking run_build's red from the `[check]` line the child prints (`console.CHECK`) when the summaries it left do not say why it stopped. A check line carries its own host, cpu count, and power mode (`power_mode`, as a run line records it), because most check lines have no run line to take them from. The outcome is what the evaluator decided, never the process's return code, so a run that died before its evaluator and a run the evaluator failed can be told apart. run_build's CLI also records an invocation that refused before any gate ran, such as a `--gates-only` refusal over the build on disk, as red with the status `REFUSED_STATUS`, so a refusal stays apart from both, and a `--kern-only` pass that found an input or the build changed before it published, as red with `OVERTAKEN_STATUS`. run_build's own check line, from an invocation that built tables, also carries those phase lines as `inner`, in a step line's form: the kernel's lines, the `kernel_build_tables` line with its record, and the `readback` line with the settlement lookup's figures, both described below. The check lines of `make test` (engine.tools.make_test_gate), `make test-engine` (engine.tools.engine_gate), `make conform-deep` (engine.tools.deep_sweep), `make replay-deep` (engine.tools.deep_replay) and `make blood-check` (engine.tools.blood_check, whose line is `blood-check`'s) that ran their check also carry what the invocation wrote (`write_meter.Tally`): `written_bytes`, `written_basis` (`reaped` on Linux, `own` or `shared` on Darwin; the meter's docstring says what each counts), and in the shared basis `written_outsiders_bytes` and `written_outsiders_unread`. The `make-test` line a cycle records for make_test_gate carries none of them. A tally whose reading failed leaves the fields out and prints a `[warn]` line, and never fails the check. Each wrapper's docstring says what its tally spans.
 
-A "step" line records one subprocess the cycle spawned: the driver's step name (run_build, gate:conform, land, ...), the argv, the return code, the wall seconds, and the step's peak RSS in bytes. The driver measures the peak as it reaps the child (`peak_rss.reap_peak_rss_bytes`), and it is the largest of the child and its descendants. A step line from a metered pass also carries `written_bytes`, what the pass wrote from the step's spawn to its reap by the write meter (`write_meter`, read without the device at both ends), and `written_overlap`, the names of the steps whose windows overlapped it, empty for a window of its own. The build lane's steps run one after another, so a build step with no overlap reads its own writes, while a gate step, and a build step beside one, the corpus build among them, read the whole window's. A window that lost a reading, or whose figure fell to the device basis, carries neither field. The line also carries every `[t] <label> <secs>s` phase line parsed from the child's captured output, so the per-configuration conform sweeps and run_build's phases are kept even for steps whose output is not shown on the console. A phase line may end with a peak-RSS token `rss_gb=<n>` (`peak_rss.rss_token`) and a peak-footprint token `footprint_gb=<n>`, both in decimal GB, which are stored as `rss_gb` and `footprint_gb`. An older record's phase can hold a current-RSS figure too, `rss_now_gb`, which `--inner` prints. run_build's `[t] kernel_build_tables` line ends with the table build's record (`run_build.TableBuildRecord`) as `key=value` tokens, each stored under its key with the reader `TABLE_BUILD_TOKENS` names: the structure stamp (`structure`, `run_build.memo_structure_stamp`, which hashes the code `code` covers beside what else the kernel reads apart from the runes' content and the classes' membership, so two builds with one `code` and different `structure`s differ in their spec or the stamp's own code in run_build.py or `spec_load.capability_features`), the digest of the code the table build runs (`code`, `run_build.table_build_code_digest`, which an `ALPHABET` edit does not touch), the build's width (`width`), and the alphabet's rune count (`runes`), then with the `build-tables` process's own resident peak and peak footprint as `rss_gb` and `footprint_gb`. A run_build that reused the tables on disk instead of running the kernel ends the line with `reused=true` alone, stored as a boolean under `reused`, and carries no record and no peaks. The journal is per machine, so two builds in one machine's journal with the same code digest and width, one on each side of an alphabet change, measure that change's growth in the table build. run_build's `[t] readback` line ends with the settlement lookup's size figures, each stored under its key with the reader `READBACK_TOKENS` names: HEAD's short commit id when the build ran (`commit`), the format-2 and format-3 subtable counts of the settlement lookup, its nested lookups included, whose sum is N (`settle_format2`, `settle_format3`), the GSUB's subtable-offset headroom as read-back reports it, read from the offsets as written in a repacked table and forecast in any other (`subtable_offset_headroom`, `gsub_offset_budget` in engine/build-blood/readback_budget.blood), the GSUB lookup count (`gsub_lookups`), the merged rule count (`settle_rules`), and the largest packed group's rule bytes (`largest_group_rule_bytes`). The figures are the ones `readback_summary.json` holds, and they do not depend on the machine. The `rss_gb` after them, like the ones on `[t] glyph_chain` and `[t] kern_inventory`, is the resident peak so far of the one `ams-build after-tables` process that runs all three phases (`engine/build-blood/after_tables.blood`), so it only rises from one line to the next and is no phase's own; a line from a build that ran each phase in a process of its own holds that phase's peak alone. run_build's `[t] replay_strings` line names the string replay's scope, `scope=full` when it walked every text and `scope=narrowed` when it walked only the texts of the changed runes, or none (`REPLAY_TOKENS`); older lines carry no such token, and their phase entries lack the key. A step line has a return code and no outcome, and no reader here derives an outcome from it. A skipped stage spawns nothing and so writes no step line; the run line's plan and gates blocks say which stages were skipped.
+A "step" line records one subprocess the cycle spawned: the driver's step name (run_build, gate:conform, land, ...), the argv, the return code, the wall seconds, and the step's peak RSS in bytes. The driver measures the peak as it reaps the child (`peak_rss.reap_usage`, whose `ru_maxrss` `peak_rss.maxrss_to_bytes` converts), and it is the largest of the child and its descendants. A step line from a metered pass also carries `written_bytes`, what the pass wrote from the step's spawn to its reap by the write meter (`write_meter`, read without the device at both ends), and `written_overlap`, the names of the steps whose windows overlapped it, empty for a window of its own. The build lane's steps run one after another, so a build step with no overlap reads its own writes, while a gate step, and a build step beside one, the corpus build among them, read the whole window's. A window that lost a reading, or whose figure fell to the device basis, carries neither field. On Linux a step line whose reap gave a rusage also carries `own_written_bytes`, what the step's child and the descendants it reaped wrote, from the rusage of the reap that gives the peak (`write_meter.reaped_bytes`), so a step beside another reads its own writes there and the window's in `written_bytes`; on Darwin no counter gives it, and the line carries the window alone. The line also carries every `[t] <label> <secs>s` phase line parsed from the child's captured output, so the per-configuration conform sweeps and run_build's phases are kept even for steps whose output is not shown on the console. A phase line may end with a peak-RSS token `rss_gb=<n>` (`peak_rss.rss_token`) and a peak-footprint token `footprint_gb=<n>`, both in decimal GB, which are stored as `rss_gb` and `footprint_gb`. An older record's phase can hold a current-RSS figure too, `rss_now_gb`, which `--inner` prints. run_build's `[t] kernel_build_tables` line ends with the table build's record (`run_build.TableBuildRecord`) as `key=value` tokens, each stored under its key with the reader `TABLE_BUILD_TOKENS` names: the structure stamp (`structure`, `run_build.memo_structure_stamp`, which hashes the code `code` covers beside what else the kernel reads apart from the runes' content and the classes' membership, so two builds with one `code` and different `structure`s differ in their spec or the stamp's own code in run_build.py or `spec_load.capability_features`), the digest of the code the table build runs (`code`, `run_build.table_build_code_digest`, which an `ALPHABET` edit does not touch), the build's width (`width`), and the alphabet's rune count (`runes`), then with the `build-tables` process's own resident peak and peak footprint as `rss_gb` and `footprint_gb`. A run_build that reused the tables on disk instead of running the kernel ends the line with `reused=true` alone, stored as a boolean under `reused`, and carries no record and no peaks. The journal is per machine, so two builds in one machine's journal with the same code digest and width, one on each side of an alphabet change, measure that change's growth in the table build. run_build's `[t] readback` line ends with the settlement lookup's size figures, each stored under its key with the reader `READBACK_TOKENS` names: HEAD's short commit id when the build ran (`commit`), the format-2 and format-3 subtable counts of the settlement lookup, its nested lookups included, whose sum is N (`settle_format2`, `settle_format3`), the GSUB's subtable-offset headroom as read-back reports it, read from the offsets as written in a repacked table and forecast in any other (`subtable_offset_headroom`, `gsub_offset_budget` in engine/build-blood/readback_budget.blood), the GSUB lookup count (`gsub_lookups`), the merged rule count (`settle_rules`), and the largest packed group's rule bytes (`largest_group_rule_bytes`). The figures are the ones `readback_summary.json` holds, and they do not depend on the machine. The `rss_gb` after them, like the ones on `[t] glyph_chain` and `[t] kern_inventory`, is the resident peak so far of the one `ams-build after-tables` process that runs all three phases (`engine/build-blood/after_tables.blood`), so it only rises from one line to the next and is no phase's own; a line from a build that ran each phase in a process of its own holds that phase's peak alone. run_build's `[t] replay_strings` line names the string replay's scope, `scope=full` when it walked every text and `scope=narrowed` when it walked only the texts of the changed runes, or none (`REPLAY_TOKENS`); older lines carry no such token, and their phase entries lack the key. A step line has a return code and no outcome, and no reader here derives an outcome from it. A skipped stage spawns nothing and so writes no step line; the run line's plan and gates blocks say which stages were skipped.
 
 A "run" line is written when a cycle finishes, including an interrupted one. It carries the host, cpu count, power mode, start and finish stamps, total wall seconds, the cycle summary's exit, failures, gates, plan, and argv. The plan block names the width of each pooled step (`make_test_workers`, `contracts_workers` and `conform_jobs`), null for a step the pass skipped; its `kernel_threads` and `replay_threads` are null only on a gates-only rerun. The field `power_mode` holds the Mac's power mode as `pmset -g` states it: 0 for the normal mode, 1 for Low Power Mode, 2 for High Power Mode on a machine that has it, and null when it cannot be read, as on a machine without `pmset` or in a sandbox that blocks it. The function of the same name reads it once per process, when the process writes its first run or check line, so a pass's run line and its check lines record one reading. It is recorded because Low Power Mode slows every step, so timings taken in two modes do not compare; a step line takes its run line's. Older run and check lines lack the field.
 
 A metered pass's run line also carries a `written` block, from the write meter's readings as the pass started and after every step had joined (`write_meter.delta`): `basis` (`own`, `shared` or `device`; the meter's docstring says what each means), `bytes` (the pass's writes, an upper bound in the shared basis and the device's in the device one), `diskio_bytes` (the coalition's `byteswritten`, which misses what the kernel flushes on its own), `outsiders_bytes` and `outsiders_unread` in the shared basis only, `review_server_bytes` (the review server's own writes over the pass, which `bytes` leaves out), `device_bytes` and `swap_bytes`, which `machine_wide` names as the whole machine's and neither of which is netted, `outputs`, what the writes that went through `output_sink`'s helper did over the pass, `class`, the pass's write class (`write_class`), and in the device basis the `warning` that says why. The `outputs` block sums the lines every process of the pass appended to the pass's counts file (`OUTPUT_COUNTS_ENV`, `sum_output_counts`): `files` and `bytes` written, `changed_bytes`, those written to outputs whose content changed, `kept_bytes`, those not written because an output came out the same, and `rewritten`, present only when there is one, the sorted names of the outputs held as a base and segments that a writer rewrote whole outside a fold or an alphabet change; every other write shows only in the step lines' `written_bytes`. A pass with no helper call has no `outputs` block. The counts file is removed when the run line is written, by the cycle when a pass ends without one, and by the next pass when the driver was killed outright (`artifact_cycle.sweep_run_dirs`). The block is null on a pass whose first or last reading failed, and older run lines lack it. Beside the block, the cycle's run line carries `alphabet`, the build's alphabet (`alphabet.ALPHABET`): `sha256`, a digest of its code points, and `codepoints`, how many it holds (`alphabet_record`). Older run lines lack it, and some carry a null one. It sits beside the block so that a pass whose first or last reading failed still records it, since `write_class` compares it with the one the latest pass on this host that finished ok records (`previous_pass_alphabet`) to find a letter batch. Each write class has a ceiling on each host (`PASS_WRITE_CEILING_BYTES`, `write_ceiling`), and a pass over its class's ceiling prints a `[warn]` line and a summary line and never fails.
 
-The reporter is `make cycle-timings` (`uv run python -m engine.tools.cycle_timings`). It reads the lines that name the tree's programs (`of_these_programs`), and says how many runs and checks it leaves out because their lines name none. By default it shows recent runs with steps slowest first, a run's header with its power mode when it is not normal (`low power`, `high power`, or `power mode unread` for a null; `power_label`) and its `written=` bytes (and `basis=` when it is not `own`), and a step's row with its window's `written=`, marked `+` when another step overlapped it. `--inner` expands the phase lines. `--by-step` reports count, median, max, and latest seconds per step, host and power mode, beside the largest peak RSS and the median and largest window; its `power` column names the mode, `unread` for a null and `unrecorded` for lines that lack the field, and it and `--critical-path` name above their tables the mode the machine is in now (`current_power_line`). `--writes` groups the metered run lines by host and write class, with each class's ceiling and how many runs went over it (`render_writes`). `--by-outcome` reports, per check, how many times it ran, how it came out, and which test ids it failed on. `--by-commit` lists the settlement lookup's figures from every build that recorded them, by commit (`readback_readings`, `render_by_commit`). `--critical-path` reports, per host, power mode, pool policy and pass shape, which step ended each finished pass and how long its lane ran past the other lane, computed from the step lines (`critical_path`). `--journal` reads another journal, such as journals from two machines concatenated.
+The reporter is `make cycle-timings` (`uv run python -m engine.tools.cycle_timings`). It reads the lines that name the tree's programs (`of_these_programs`), and says how many runs and checks it leaves out because their lines name none. By default it shows recent runs with steps slowest first, a run's header with its power mode when it is not normal (`low power`, `high power`, or `power mode unread` for a null; `power_label`) and its `written=` bytes (and `basis=` when it is not `own`), and a step's row with its window's `written=`, marked `+` when another step overlapped it. `--inner` expands the phase lines. `--by-step` reports count, median, max, and latest seconds per step, host and power mode, beside the largest peak RSS and the median and largest bytes written, a step line's own (`own_written_bytes`) where it has them and its window otherwise; its `power` column names the mode, `unread` for a null and `unrecorded` for lines that lack the field, and it and `--critical-path` name above their tables the mode the machine is in now (`current_power_line`). `--writes` groups the metered run lines by host and write class, with each class's ceiling and how many runs went over it, and then the check lines that carry a written figure by host and check (`render_writes`, `render_check_writes`). `--by-outcome` reports, per check, how many times it ran, how it came out, and which test ids it failed on. `--by-commit` lists the settlement lookup's figures from every build that recorded them, by commit (`readback_readings`, `render_by_commit`). `--critical-path` reports, per host, power mode, pool policy and pass shape, which step ended each finished pass and how long its lane ran past the other lane, computed from the step lines (`critical_path`). `--journal` reads another journal, such as journals from two machines concatenated.
 
 The file, the module, and the `make cycle-timings` target keep the "cycle-timings" name although the cycle is not the only writer. The journal is per-machine and gitignored, so renaming the file would leave each machine's existing history behind.
 """
@@ -261,9 +261,10 @@ def record_check(
     elapsed_s: float | None = None,
     peak_rss_bytes: int | None = None,
     inner: list[dict] | None = None,
+    written: write_meter.WriteFigure | None = None,
     path: Path | None = None,
 ) -> None:
-    """Append one kind:"check" line for an evaluated check invocation. `run` is the optional parent run id: the artifact cycle passes it through `CycleTimings.record_check`, and an interactive entry point passes nothing. `inner` is phase lines as `parse_inner_timings` returns them, which run_build's CLI passes for its table build.
+    """Append one kind:"check" line for an evaluated check invocation. `run` is the optional parent run id: the artifact cycle passes it through `CycleTimings.record_check`, and an interactive entry point passes nothing. `inner` is phase lines as `parse_inner_timings` returns them, which run_build's CLI passes for its table build. `written` is what the invocation wrote by the write meter (`write_meter.Tally.figure`), which the wrappers of `make test`, `make test-engine`, `make blood-check` and the deep checks pass: a figure with bytes puts them on the line as `written_bytes` with its basis as `written_basis`, and in the shared basis `written_outsiders_bytes` and `written_outsiders_unread` beside them; one without prints its warning as a `[warn]` line and puts nothing on the line.
 
     The host, cpu count, and power mode (`power_mode`) are read here because most check lines have no run line to take them from, and so parented and unparented lines can be compared directly. `recordable` is not written. `elapsed_s` is rounded to a tenth, as step lines are. Nothing here raises, because the callers are gate wrappers and the cycle's reporting path, where an unwritable journal should warn once and never fail a check that already has a result. `path` is resolved at call time, not bound as a default, so a test that patches `JOURNAL` redirects this write too.
     """
@@ -291,10 +292,25 @@ def record_check(
         entry["peak_rss_bytes"] = int(peak_rss_bytes)
     if inner is not None:
         entry["inner"] = [dict(item) for item in inner]
+    if written is not None:
+        entry |= _written_fields(written)
     failure = _append_entry(journal, entry)
     if failure is not None and not _check_warn_state[0]:
         _check_warn_state[0] = True
         print(f"warning: failed to append to {journal}: {failure}", file=sys.stderr)
+
+
+def _written_fields(figure: write_meter.WriteFigure) -> dict:
+    """Return a check line's write fields from a tally's figure (`record_check`), or none for a figure without bytes, whose warning this prints."""
+    if figure.bytes is None:
+        if figure.warning is not None:
+            warn(figure.warning)
+        return {}
+    fields: dict = {"written_bytes": int(figure.bytes), "written_basis": figure.basis}
+    if figure.basis == "shared":
+        fields["written_outsiders_bytes"] = figure.outsiders_bytes
+        fields["written_outsiders_unread"] = figure.outsiders_unread
+    return fields
 
 
 def parse_inner_timings(text: str) -> list[dict]:
@@ -555,6 +571,9 @@ class CycleTimings:
         if written is not None:
             entry["written_bytes"] = int(written)
             entry["written_overlap"] = list(getattr(result, "written_overlap", ()))
+        own = getattr(result, "own_written_bytes", None)
+        if own is not None:
+            entry["own_written_bytes"] = int(own)
         inner = parse_inner_timings(result.stdout + "\n" + result.stderr)
         if inner:
             entry["inner"] = inner
@@ -860,7 +879,7 @@ def render_runs(
 def render_by_step(
     runs: dict[str, dict], steps: dict[str, list[dict]], order: list[str], checks: list[dict]
 ) -> list[str]:
-    """Return the count, median, max, and latest seconds per step, host, and power mode, over the cycle's step lines plus every check line recorded outside a cycle, with the largest peak RSS and the median and largest write-meter window (`written`, `maxwritten`) of the step lines that recorded them. A window is the pass's writes from the step's spawn to its reap, so one that another step overlapped holds that step's writes too. A check line with a run is left out, because the same run's step line already counts its seconds. A skipped check has no seconds and is left out too, so it does not pull a median toward zero, and so is a refused one (`REFUSED_STATUS`) or an overtaken one (`OVERTAKEN_STATUS`), whose seconds measure no check.
+    """Return the count, median, max, and latest seconds per step, host, and power mode, over the cycle's step lines plus every check line recorded outside a cycle, with the largest peak RSS and the median and largest bytes written (`written`, `maxwritten`) of the step lines that recorded them. A step line's figure is its own writes where it has them (`own_written_bytes`, on Linux) and its write-meter window otherwise, so a step's row can mix the two: on Linux the own figure keeps writes a truncation cancelled, which a window's ledger takes off. A window is the pass's writes from the step's spawn to its reap, so one that another step overlapped holds that step's writes too, which the step's own figure leaves out. A check line with a run is left out, because the same run's step line already counts its seconds. A skipped check has no seconds and is left out too, so it does not pull a median toward zero, and so is a refused one (`REFUSED_STATUS`) or an overtaken one (`OVERTAKEN_STATUS`), whose seconds measure no check.
 
     A check line gets its own row, named `check:<name>`, because a check run alone on the machine and the same work run beside a whole cycle pass are different measurements. The prefix also keeps the check `run_build` apart from the step `run_build`. That check is recorded both for an interactive full build and for a seconds-long `run_build --gates-only`, and in the step's row it would make `latest` report the gates-only rerun as the most recent cost of a full build.
 
@@ -877,7 +896,8 @@ def render_by_step(
             peak = step.get("peak_rss_bytes")
             if isinstance(peak, int | float):
                 rss_peaks.setdefault(key, []).append(float(peak))
-            written = step.get("written_bytes")
+            own = step.get("own_written_bytes")
+            written = own if isinstance(own, int) else step.get("written_bytes")
             if isinstance(written, int):
                 windows.setdefault(key, []).append(written)
     for check in checks:
@@ -1050,8 +1070,51 @@ def render_critical_path(runs: dict[str, dict], steps: dict[str, list[dict]]) ->
     return lines
 
 
-def render_writes(runs: dict[str, dict]) -> list[str]:
-    """Return one row per host and write class over the run lines whose `written` block holds the pass's own figure (`_metered`): how many runs, the median, largest and latest bytes, the class's ceiling on that host (`write_ceiling`) and how many of the runs went over it. Rows go by host, then by class in `PASS_WRITE_CEILING_BYTES`'s order, with `unclassified` last, for the runs `write_class` gave no class. A run line without a `written` block predates the meter or lost a reading and is left out, and so is one whose figure fell to the device basis, since it is the whole machine's; a closing line counts the device-basis lines left out."""
+def _table(header: tuple[str, ...], rows: list[tuple[str, ...]], left: int) -> list[str]:
+    """Return a header and rows as aligned lines, the first `left` columns flush left and the rest flush right, with a blank line above the header."""
+    widths = [max(len(row[column]) for row in [header, *rows]) for column in range(len(header))]
+    lines: list[str] = []
+    for index, row in enumerate([header, *rows]):
+        cells = [
+            cell.ljust(width) if column < left else cell.rjust(width)
+            for column, (cell, width) in enumerate(zip(row, widths))
+        ]
+        lines.append(("\n" if index == 0 else "") + "  ".join(cells))
+    return lines
+
+
+def render_writes(runs: dict[str, dict], checks: Sequence[Mapping] = ()) -> list[str]:
+    """Return one row per host and write class over the run lines whose `written` block holds the pass's own figure (`_metered`): how many runs, the median, largest and latest bytes, the class's ceiling on that host (`write_ceiling`) and how many of the runs went over it. Rows go by host, then by class in `PASS_WRITE_CEILING_BYTES`'s order, with `unclassified` last, for the runs `write_class` gave no class. A run line without a `written` block predates the meter or lost a reading and is left out, and so is one whose figure fell to the device basis, since it is the whole machine's; a closing line counts the device-basis lines left out. The check lines' figures follow (`render_check_writes`)."""
+    return _render_run_writes(runs) + render_check_writes(checks)
+
+
+def render_check_writes(checks: Sequence[Mapping]) -> list[str]:
+    """Return one row per host and check over the check lines that carry a written figure (`written_bytes`, which the check wrappers record through `record_check`): how many lines, the median, largest and latest bytes, and the bases the figures rest on (`written_basis`; `write_meter`'s docstring says what each means, and a `shared` figure is an upper bound). Rows go by host, then by check. A check line without a figure, such as one the cycle recorded, whose step line carries the writes, or an older line, which lacks the fields, is left out."""
+    groups: dict[tuple[str, str], list[Mapping]] = {}
+    for check in checks:
+        if isinstance(check.get("written_bytes"), int):
+            groups.setdefault((str(check.get("host", "?")), str(check.get("check", "?"))), []).append(check)
+    if not groups:
+        return ["\nNo check line in this journal carries a written figure yet."]
+    rows: list[tuple[str, ...]] = []
+    for (host, name), lines in sorted(groups.items()):
+        values = [line["written_bytes"] for line in lines]
+        rows.append(
+            (
+                host,
+                name,
+                str(len(values)),
+                _bytes_token(int(statistics.median(values))),
+                _bytes_token(max(values)),
+                _bytes_token(values[-1]),
+                ",".join(sorted({str(line.get("written_basis", "?")) for line in lines})),
+            )
+        )
+    return _table(("host", "check", "lines", "median", "largest", "latest", "basis"), rows, 2)
+
+
+def _render_run_writes(runs: dict[str, dict]) -> list[str]:
+    """Return `render_writes`'s rows for the run lines, with the closing line that counts the device-basis lines left out; `render_writes`'s docstring says what the rows hold."""
     groups: dict[tuple[str, str], list[int]] = {}
     device = 0
     ordered = list(runs.values())
@@ -1085,15 +1148,7 @@ def render_writes(runs: dict[str, dict]) -> list[str]:
                 "-" if ceiling is None else str(sum(1 for value in values if value > ceiling)),
             )
         )
-    header = ("host", "class", "runs", "median", "largest", "latest", "ceiling", "over")
-    widths = [max(len(row[column]) for row in [header, *rows]) for column in range(len(header))]
-    lines: list[str] = []
-    for index, row in enumerate([header, *rows]):
-        cells = [
-            cell.ljust(width) if column < 2 else cell.rjust(width)
-            for column, (cell, width) in enumerate(zip(row, widths))
-        ]
-        lines.append(("\n" if index == 0 else "") + "  ".join(cells))
+    lines = _table(("host", "class", "runs", "median", "largest", "latest", "ceiling", "over"), rows, 2)
     if device:
         lines.append(
             f"\n{device} run line(s) read only the device's machine-wide counter, since the coalition read failed, and are left out."
@@ -1230,7 +1285,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--by-step",
         action="store_true",
-        help="aggregate across all recorded runs: count, median, max, and latest seconds per step, host and power mode (normal, low power, high power, unread when the mode could not be read, unrecorded for lines that predate it), the largest peak RSS, and the median and largest bytes written over the step's window, with an interactive check's own timings in rows of their own named check:<name>",
+        help="aggregate across all recorded runs: count, median, max, and latest seconds per step, host and power mode (normal, low power, high power, unread when the mode could not be read, unrecorded for lines that predate it), the largest peak RSS, and the median and largest bytes written, the step's own where its line has them and over its window otherwise, with an interactive check's own timings in rows of their own named check:<name>",
     )
     parser.add_argument(
         "--critical-path",
@@ -1250,7 +1305,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--writes",
         action="store_true",
-        help="aggregate the metered run lines by host and write class (letter-batch, full-replay, narrowed, gates-only, corpus-only, tests-only, nothing): runs, median, largest and latest bytes written, the class's write ceiling and how many runs went over it; run lines from before the write meter, and those whose figure is the device's machine-wide one, are left out",
+        help="aggregate the metered run lines by host and write class (letter-batch, full-replay, narrowed, gates-only, corpus-only, tests-only, nothing): runs, median, largest and latest bytes written, the class's write ceiling and how many runs went over it; run lines from before the write meter, and those whose figure is the device's machine-wide one, are left out. Then the check lines that carry a written figure, by host and check: lines, median, largest and latest bytes, and the bases the figures rest on",
     )
     args = parser.parse_args(argv)
     runs, steps, order = load_journal(args.journal)
@@ -1277,7 +1332,7 @@ def main(argv: list[str] | None = None) -> int:
     elif args.critical_path:
         body = render_critical_path(runs, steps)
     elif args.writes:
-        body = render_writes(runs)
+        body = render_writes(runs, checks)
     else:
         body = render_runs(runs, steps, order, args.runs, args.inner)
     print("\n".join(body))

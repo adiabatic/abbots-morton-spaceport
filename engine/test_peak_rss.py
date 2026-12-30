@@ -50,24 +50,24 @@ def test_another_live_processs_resident_set_reads_until_it_is_reaped():
 
 def test_reap_returns_the_child_peak_and_sets_returncode():
     proc = subprocess.Popen([sys.executable, "-c", "x = bytearray(64 * 1024 * 1024)"])
-    peak = peak_rss.reap_peak_rss_bytes(proc)
-    assert peak is not None and peak > 64 * 1024 * 1024
+    usage = peak_rss.reap_usage(proc)
+    assert usage is not None and peak_rss.maxrss_to_bytes(usage.ru_maxrss) > 64 * 1024 * 1024
     assert proc.returncode == 0
     assert proc.wait() == 0
-    assert peak_rss.reap_peak_rss_bytes(proc) is None
+    assert peak_rss.reap_usage(proc) is None
 
 
 def test_reap_reports_a_signal_the_way_popen_would():
     proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
     proc.terminate()
-    peak = peak_rss.reap_peak_rss_bytes(proc)
-    assert peak is not None and peak > 0
+    usage = peak_rss.reap_usage(proc)
+    assert usage is not None and peak_rss.maxrss_to_bytes(usage.ru_maxrss) > 0
     assert proc.returncode == -15
     assert proc.wait() == -15
 
 
 def test_the_reap_reads_a_childs_footprint_before_reaping_it(monkeypatch):
-    """`reap_peaks_bytes` reads the child's peak footprint after it exits and before it is reaped, while the child is still waitable, then reaps it, so the footprint is the child's own lifetime peak. On Darwin it covers the pages the child touched; on Linux a zombie has no `VmHWM` and the footprint reads None. The resident peak and the return code come back as `reap_peak_rss_bytes` gives them, the child's CPU seconds from the same rusage beside them, and a child already reaped reads none of the three."""
+    """`reap_peaks_bytes` reads the child's peak footprint after it exits and before it is reaped, while the child is still waitable, then reaps it, so the footprint is the child's own lifetime peak. On Darwin it covers the pages the child touched; on Linux a zombie has no `VmHWM` and the footprint reads None. The resident peak and the return code come back as `reap_usage` gives them, the child's CPU seconds from the same rusage beside them, and a child already reaped reads none of the three."""
     waitable = []
     read = peak_rss.peak_footprint_bytes
 

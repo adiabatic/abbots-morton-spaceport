@@ -11,7 +11,8 @@ from pathlib import Path
 import pytest
 import yaml
 
-from engine.tools import blood_build, blood_check, goldens
+from engine.tools import blood_build, blood_check, goldens, write_meter
+from engine.tools import cycle_timings as ct
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = REPO_ROOT / ".github" / "workflows" / "blood.yml"
@@ -115,6 +116,38 @@ def test_the_gate_builds_the_programs_in_place_and_then_runs_the_pytest_modules(
         "build ams-sweep",
         "pytest",
     ]
+
+
+class _Tally:
+    def figure(self) -> write_meter.WriteFigure:
+        return write_meter.WriteFigure("reaped", 7 << 20)
+
+
+@pytest.mark.parametrize("failure", [None, "blood check ended with status 1"])
+def test_a_run_records_a_check_line_of_its_own(monkeypatch, failure):
+    """A green run and a failed one each record one `blood-check` line with its seconds, its peak RSS and what it wrote; a failed one names its failure. `ct.JOURNAL` is read at call time because engine/conftest.py's autouse fixture redirects it under tmp_path."""
+
+    def check():
+        if failure is not None:
+            raise blood_check.CheckError(failure)
+
+    monkeypatch.setattr(blood_check, "check", check)
+    monkeypatch.setattr(blood_check.write_meter, "Tally", _Tally)
+    if failure is None:
+        assert blood_check.main() == 0
+    else:
+        with pytest.raises(SystemExit, match=failure):
+            blood_check.main()
+    (line,) = ct.load_checks(ct.JOURNAL)
+    assert (line["check"], line["outcome"], line["status"], line["failed_ids"]) == (
+        "blood-check",
+        "green" if failure is None else "red",
+        "green" if failure is None else "FAILED",
+        [],
+    )
+    assert line["failures"] == ([] if failure is None else [f"blood-check: {failure}"])
+    assert isinstance(line["elapsed_s"], int | float) and line["peak_rss_bytes"] > 0
+    assert (line["written_bytes"], line["written_basis"]) == (7 << 20, "reaped")
 
 
 def test_a_program_that_does_not_build_stops_the_gate_before_pytest(monkeypatch):

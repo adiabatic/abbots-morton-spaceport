@@ -9,6 +9,7 @@ from engine.tools import artifact_cycle as ac
 from engine.tools import cycle_paths
 from engine.tools import cycle_timings as ct
 from engine.tools import make_test_gate as mtg
+from engine.tools import write_meter
 
 
 @pytest.fixture
@@ -139,6 +140,31 @@ def test_a_green_run_files_a_green_check(green_store, monkeypatch):
     assert "run" not in checks[0]
 
 
+def test_a_run_files_what_the_suite_wrote_by_a_tally_around_the_spawn(green_store, monkeypatch):
+    """The tally begins before the spawn and is read after the reap, so the line's figure is the suite's process tree's writes."""
+    events = []
+
+    class Tally:
+        def __init__(self):
+            events.append("tally")
+
+        def figure(self):
+            events.append("figure")
+            return write_meter.WriteFigure("reaped", 15 << 20)
+
+    monkeypatch.setattr(mtg.write_meter, "Tally", Tally)
+    _fingerprints(monkeypatch, ["fp-2", "fp-2"])
+    monkeypatch.setattr(
+        mtg.subprocess,
+        "run",
+        lambda argv, cwd, env=None: events.append("suite") or SimpleNamespace(returncode=0),
+    )
+    assert mtg.main([]) == 0
+    assert events == ["tally", "suite", "figure"]
+    (check,) = _checks()
+    assert (check["written_bytes"], check["written_basis"]) == (15 << 20, "reaped")
+
+
 def test_a_red_run_files_the_exit_code_as_its_status(green_store, monkeypatch):
     """The exit code alone decides this suite's outcome, and the status is the cycle's label for a nonzero exit. `failed_ids` stays empty because the child's output goes straight to the terminal and is never captured."""
     _fingerprints(monkeypatch, ["fp-2"])
@@ -165,8 +191,9 @@ def test_the_skip_path_files_a_skipped_check_with_no_timing(green_store, monkeyp
 
 
 def test_a_cycle_spawned_run_files_nothing(green_store, monkeypatch):
-    """The cycle runs this wrapper as gate:make-test and records the check itself, so the wrapper writes nothing when it inherits a run id. With one writer per invocation, `--by-outcome` counts each check once."""
+    """The cycle runs this wrapper as gate:make-test and records the check itself, so the wrapper writes nothing when it inherits a run id, and takes no tally for a line it does not record. With one writer per invocation, `--by-outcome` counts each check once."""
     monkeypatch.setenv(ct.CYCLE_RUN_ENV, "cafef00d1234")
+    monkeypatch.setattr(mtg.write_meter, "Tally", lambda: pytest.fail("a cycle-spawned run takes no tally"))
     _fingerprints(monkeypatch, ["fp-2", "fp-2"])
     spawned, _ = _pytest_stub(monkeypatch, returncode=0)
     assert mtg.main([]) == 0

@@ -1,6 +1,6 @@
 """Tests for the write meter in `engine/tools/write_meter.py`.
 
-Most tests build readings by hand: a coalition's counters, its members with their parents, start times and own writes, and the machine's counters, so the bases, the outsider arithmetic, the named process and the fallback to the device run on any platform. The self-check, the `ioreg` tree, the Linux ledger, the procfs lines and the sysfs disk walk are tested through their pure functions. One test, on Darwin only, writes a mebibyte in a child and reads it back from this process's coalition, which checks the private struct's layout on the machine that runs it, and its Linux twin reads the mebibyte back from this process's cgroup.
+Most tests build readings by hand: a coalition's counters, its members with their parents, start times and own writes, and the machine's counters, so the bases, the outsider arithmetic, the named process and the fallback to the device run on any platform. The self-check, the `ioreg` tree, the Linux ledger, the procfs lines and the sysfs disk walk are tested through their pure functions. One test, on Darwin only, writes a mebibyte in a child and reads it back from this process's coalition, which checks the private struct's layout on the machine that runs it, and its Linux twin reads the mebibyte back from this process's cgroup. On Linux two more read a process tree's writes back from the rusage of its reap (`reaped_bytes`) and from a tally (`Tally`), and a Darwin test reads a tree's writes back from a tally there; the Linux live tests skip when the test's directory is on tmpfs, where the kernel counts no writes.
 """
 
 import os
@@ -581,3 +581,147 @@ def test_a_filesystem_with_no_block_device_entry_gives_no_device_and_says_why(mo
     assert device is None and note is not None and "0:999999" in note and "has no" in note
     blank = WriteReading(READER, 0.0, EARLIER_WALL, None, None, (), "x", None, None, None, note)
     assert write_meter.delta(blank, blank).device_note == note
+
+
+# A child writes 10 MiB to a file and then starts its own child, which writes 5 MiB to another, each file removed once written. The kernel counts a page's `write_bytes` as it turns dirty, so a file removed before writeback still counts, and the test writes almost nothing to the disk.
+_TREE_BYTES = 15 << 20
+_INNER = "import os, sys\nfd = os.open(sys.argv[1], os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)\nos.write(fd, os.urandom(5 << 20))\nos.close(fd)\nos.unlink(sys.argv[1])"
+_OUTER = f"import os, subprocess, sys\nfd = os.open(sys.argv[1], os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)\nos.write(fd, os.urandom(10 << 20))\nos.close(fd)\nos.unlink(sys.argv[1])\nsubprocess.run([sys.executable, '-c', {_INNER!r}, sys.argv[1] + '.inner'], check=True)"
+
+
+def _skip_on_tmpfs(path: Path) -> None:
+    if _filesystem_type(path) == "tmpfs":
+        pytest.skip("tmp_path is on tmpfs, whose pages the kernel never counts as written")
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="ru_oublock counts bytes on Linux only")
+def test_a_reaped_childs_writes_and_its_own_childs_read_back_from_the_reap(tmp_path):
+    """The rusage `os.wait4` gives for a child holds its writes and those of the child it reaped, so `reaped_bytes` reads the 15 MiB the two wrote, with no scan, within `slack` for what the interpreters wrote besides."""
+    _skip_on_tmpfs(tmp_path)
+    slack = 4 << 20
+    proc = subprocess.Popen([sys.executable, "-c", _OUTER, str(tmp_path / "tree.bin")])
+    _, status, usage = os.wait4(proc.pid, 0)
+    proc.returncode = os.waitstatus_to_exitcode(status)
+    assert proc.returncode == 0
+    written = write_meter.reaped_bytes(usage)
+    assert written is not None and _TREE_BYTES <= written < _TREE_BYTES + slack
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="the tally's reaped basis is Linux's")
+def test_a_linux_tally_reads_what_the_children_this_process_reaped_wrote(tmp_path):
+    _skip_on_tmpfs(tmp_path)
+    slack = 4 << 20
+    tally = write_meter.Tally()
+    subprocess.run([sys.executable, "-c", _OUTER, str(tmp_path / "tree.bin")], check=True)
+    figure = tally.figure()
+    assert (figure.basis, figure.warning, figure.outsiders_bytes, figure.outsiders_unread) == (
+        "reaped",
+        None,
+        None,
+        None,
+    )
+    assert figure.bytes is not None and _TREE_BYTES <= figure.bytes < _TREE_BYTES + slack
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="the tally reads the resource coalition on Darwin")
+def test_a_darwin_tally_reads_the_childrens_writes_from_the_coalition(tmp_path):
+    """The Darwin twin of the Linux tally's test, with a smaller tree, a mebibyte and its own child's half, and with files left in place, since the coalition's logical writes take off what a delete invalidates. Each attempt writes new files, so no attempt truncates the dirty pages of the one before. The figure lies between what the two children wrote less what outsiders wrote over the window and that plus `slack`, as in the coalition's mebibyte test, and the window is measured again up to `attempts` times until no outsider wrote in it. It runs only on a Mac, and no Mac has run it."""
+    slack = 64_000_000
+    attempts = 20
+    tree_bytes = (1 << 20) + (512 << 10)
+    keep = "import os, sys\nfd = os.open(sys.argv[1], os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)\nos.write(fd, os.urandom(512 << 10))\nos.close(fd)"
+    outer = f"import os, subprocess, sys\nfd = os.open(sys.argv[1], os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)\nos.write(fd, os.urandom(1 << 20))\nos.close(fd)\nsubprocess.run([sys.executable, '-c', {keep!r}, sys.argv[1] + '.inner'], check=True)"
+
+    def measure() -> write_meter.WriteFigure:
+        tally = write_meter.Tally()
+        path = tmp_path / f"tree-{len(figures)}.bin"
+        subprocess.run([sys.executable, "-c", outer, str(path)], check=True)
+        return tally.figure()
+
+    figures: list[write_meter.WriteFigure] = []
+    figures.append(measure())
+    while len(figures) < attempts and (figures[-1].bytes is None or figures[-1].outsiders_bytes):
+        figures.append(measure())
+    measured = [figure for figure in figures if figure.bytes is not None]
+    assert measured, [figure.warning for figure in figures]
+    figure = measured[-1]
+    assert figure.basis in ("own", "shared")
+    floor = tree_bytes - (figure.outsiders_bytes or 0)
+    assert figure.bytes is not None and floor <= figure.bytes < tree_bytes + slack
+
+
+def test_reaped_bytes_counts_sectors_on_linux_and_nothing_elsewhere(monkeypatch):
+    """Darwin's `ru_oublock` counts block operations, not bytes, so no platform but Linux gives a figure, a reap that gave no rusage gives none, and neither does a Linux kernel without task I/O accounting, whose `ru_oublock` is always 0."""
+    usage = SimpleNamespace(ru_oublock=3)
+    monkeypatch.setattr(write_meter.sys, "platform", "linux")
+    monkeypatch.setattr(
+        write_meter, "_proc_text", lambda pid, name: "write_bytes: 0\ncancelled_write_bytes: 0\n"
+    )
+    assert write_meter.reaped_bytes(usage) == 1_536  # pyright: ignore[reportArgumentType]
+    assert write_meter.reaped_bytes(None) is None
+    monkeypatch.setattr(write_meter, "_proc_text", lambda pid, name: "rchar: 9\n")
+    assert write_meter.reaped_bytes(usage) is None  # pyright: ignore[reportArgumentType]
+    monkeypatch.setattr(write_meter.sys, "platform", "darwin")
+    assert write_meter.reaped_bytes(usage) is None  # pyright: ignore[reportArgumentType]
+
+
+class TestTheTally:
+    """`Tally` over stand-in counters and readings, so the Darwin path runs on any platform as the meter's other tests do."""
+
+    def test_on_linux_the_figure_is_the_rise_of_the_trees_blocks(self, monkeypatch):
+        blocks = iter([1_000, 1_000 + 30_720])
+        monkeypatch.setattr(write_meter.sys, "platform", "linux")
+        monkeypatch.setattr(
+            write_meter, "_proc_text", lambda pid, name: "write_bytes: 0\ncancelled_write_bytes: 0\n"
+        )
+        monkeypatch.setattr(write_meter, "_tree_blocks", lambda: next(blocks))
+        assert write_meter.Tally().figure() == write_meter.WriteFigure("reaped", 30_720 * 512)
+
+    def test_a_linux_kernel_without_task_io_accounting_gives_no_figure(self, monkeypatch):
+        monkeypatch.setattr(write_meter.sys, "platform", "linux")
+        monkeypatch.setattr(write_meter, "_proc_text", lambda pid, name: "rchar: 9\n")
+        figure = write_meter.Tally().figure()
+        assert (figure.basis, figure.bytes) == (None, None)
+        assert figure.warning is not None and "task I/O accounting" in figure.warning
+
+    def test_on_darwin_the_figure_is_the_coalitions_delta_with_its_outsiders(self, monkeypatch):
+        """A shared window keeps the delta's outsiders beside its bytes, and an own one has none."""
+        tab = Member(200, 1, BEFORE, 1_000)
+        readings = iter(
+            [
+                reading([SHELL, DRIVER, tab], 10_000),
+                reading([SHELL, DRIVER, Member(200, 1, BEFORE, 1_400)], 12_000, later=True),
+                reading([SHELL, DRIVER], 10_000),
+                reading([SHELL, DRIVER], 10_500, later=True),
+            ]
+        )
+        monkeypatch.setattr(write_meter.sys, "platform", "darwin")
+        monkeypatch.setattr(write_meter, "read", lambda device=True, named=None: next(readings))
+        assert write_meter.Tally().figure() == write_meter.WriteFigure("shared", 1_600, 400, 0)
+        assert write_meter.Tally().figure() == write_meter.WriteFigure("own", 500)
+
+    def test_a_darwin_window_that_falls_to_the_device_gives_no_figure_and_says_why(self, monkeypatch):
+        readings = iter(
+            [reading([SHELL, DRIVER], 10_000), reading([SHELL, DRIVER], 12_000, later=True, coalition=8)]
+        )
+        monkeypatch.setattr(write_meter.sys, "platform", "darwin")
+        monkeypatch.setattr(write_meter, "read", lambda device=True, named=None: next(readings))
+        figure = write_meter.Tally().figure()
+        assert (figure.basis, figure.bytes) == (None, None)
+        assert figure.warning is not None and "two coalitions" in figure.warning
+        assert figure.warning.endswith(", so the check has no written figure")
+        assert "machine-wide" not in figure.warning
+
+    def test_a_reading_that_raises_gives_no_figure_and_never_raises(self, monkeypatch):
+        def broken(device=True, named=None):
+            raise OSError("no coalition")
+
+        monkeypatch.setattr(write_meter.sys, "platform", "darwin")
+        monkeypatch.setattr(write_meter, "read", broken)
+        figure = write_meter.Tally().figure()
+        assert figure.bytes is None and figure.warning is not None and "no coalition" in figure.warning
+
+    def test_a_platform_with_neither_source_gives_no_figure(self, monkeypatch):
+        monkeypatch.setattr(write_meter.sys, "platform", "freebsd14")
+        figure = write_meter.Tally().figure()
+        assert figure.bytes is None and figure.warning is not None and "freebsd14" in figure.warning

@@ -2,7 +2,7 @@
 
 The contracts suite contains every engine test. `contracts_closure.prepare_run`, `start_run`, and `finish_run` decide the skip, the selection, and the green record (engine/out/engine-contracts-green.json), which this wrapper shares with the artifact cycle's gate:engine-contracts; `artifact_cycle.contracts_closure` says what the lane's key covers, and the module docstring of `engine.tools.contracts_closure` says what a test's closure holds and which tests a run selects. This wrapper prints the skip or the selection, spawns the suite (`artifact_cycle.contracts_argv`), and reports whether a green was recorded. `make test-engine FORCE=1` (`--force`) runs the whole suite regardless.
 
-A run that spawns the suite gets its result from the cycle's failure classifier, `classify_engine_suite_output`, which parses the FAILED and ERROR summary lines so each failure is named. The result is also written as a kind:"check" line in the timings journal under the lane's name, engine-contracts (`CHECK`), with the failing test ids, so `make cycle-timings ARGS='--by-outcome'` can count which tests have caught failures across every run, not only the runs a cycle started. This wrapper always writes that line, because no cycle spawns it: `make test-engine` is only run from a terminal, so there is never a parent that writes the line instead, as the cycle does for the `make test` gate. A skip also writes a check line, with outcome skipped and no duration. An unchanged closure is still a result worth counting, but a suite that did not run has no duration, and a zero would pull the timing figures down.
+A run that spawns the suite gets its result from the cycle's failure classifier, `classify_engine_suite_output`, which parses the FAILED and ERROR summary lines so each failure is named. The result is also written as a kind:"check" line in the timings journal under the lane's name, engine-contracts (`CHECK`), with the failing test ids, so `make cycle-timings ARGS='--by-outcome'` can count which tests have caught failures across every run, not only the runs a cycle started. A run's line carries its seconds and what the suite wrote, by a write-meter tally from just before the spawn to just after the reap (`write_meter.Tally`). This wrapper always writes that line, because no cycle spawns it: `make test-engine` is only run from a terminal, so there is never a parent that writes the line instead, as the cycle does for the `make test` gate. A skip also writes a check line, with outcome skipped and no duration. An unchanged closure is still a result worth counting, but a suite that did not run has no duration, and a zero would pull the timing figures down.
 
 A run that spawns the suite holds the machine's gate lock (`artifact_cycle.gate_lock`), so it waits for a gate any checkout on the machine is running, and it prepares the run again once it has waited, since the gate it waited for may have recorded the green it needs; a skip takes no lock.
 
@@ -24,7 +24,7 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from engine.tools import contracts_closure
+from engine.tools import contracts_closure, write_meter
 from engine.tools.artifact_cycle import (
     WHOLE_SUITE_ENV,
     classify_engine_suite_output,
@@ -81,14 +81,16 @@ def _run_selection(run: contracts_closure.ContractsRun) -> int:
     print(f"make test-engine: contracts lane — {run.selection.describe()}")
     suite_env = {**os.environ, **WHOLE_SUITE_ENV}
     started = time.perf_counter()
+    tally = write_meter.Tally()
     try:
         returncode, stdout = _run_suite(argv, suite_env)
     except Exception:
         contracts_closure.finish_run(ROOT, run, False)
         raise
     elapsed = time.perf_counter() - started
+    written = tally.figure()
     result = classify_engine_suite_output(stdout, returncode, CHECK)
-    record_check(result, argv=argv, elapsed_s=elapsed)
+    record_check(result, argv=argv, elapsed_s=elapsed, written=written)
     finished = contracts_closure.finish_run(ROOT, run, result.ok)
     for test_id in result.failed_ids:
         print(f"  hard engine-suite failure (contracts): {test_id}")

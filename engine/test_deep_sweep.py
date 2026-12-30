@@ -13,7 +13,7 @@ from engine.pipeline import conform, fixtures, model, row_delta, spec_load, tabl
 from engine.pipeline.model import ResolvedSpec
 from engine.test_sweep_boundary import build_mini_spec, driver_answer
 from engine.tools import artifact_cycle as ac
-from engine.tools import cycle_paths, deep_sweep, sweep_run_exec
+from engine.tools import cycle_paths, deep_sweep, sweep_run_exec, write_meter
 
 # The deep replay's refresh as it stands, which the bench stubs and a test that reads the refreshed record restores.
 REFRESH_DEEP_REPLAY = deep_sweep.refresh_deep_replay
@@ -666,6 +666,7 @@ def test_a_rune_edit_makes_the_targeted_mode_due_only_when_it_changes_a_bk1_la4_
     assert deep_sweep.main(["--targeted"]) == 0
     assert "targeted green — recorded in targeted-sweep-green.json" in capsys.readouterr().out
     assert [outcome for outcome, _ in CHECKS] == ["green"]
+    assert isinstance(CHECKS[0][1]["written"], write_meter.WriteFigure)
     assert ac.read_green_record(bench / "deep-sweep-green.json") is None
     assert ac.read_green_record(bench / "conform-green.json") is None
     assert deep_sweep.main(["--targeted", "--status"]) == 0
@@ -876,6 +877,7 @@ def test_a_sweep_held_to_its_plan_records_its_green(bench, monkeypatch):
     )
     assert deep_sweep.main([]) == 0
     assert [outcome for outcome, _ in CHECKS] == ["green"]
+    assert isinstance(CHECKS[0][1]["written"], write_meter.WriteFigure)
     assert ac.read_green_record(bench / "deep-sweep-green.json") is not None
 
 

@@ -8,6 +8,7 @@ from engine.tools import artifact_cycle as ac
 from engine.tools import cycle_paths
 from engine.tools import cycle_timings as ct
 from engine.tools import engine_gate as rg
+from engine.tools import write_meter
 
 HARD_STDOUT = "FAILED engine/test_settle.py::test_x"
 
@@ -172,6 +173,32 @@ def test_a_green_run_files_its_result_under_the_lanes_check_name(green_store, mo
     assert "run" not in check
 
 
+def test_a_run_files_what_the_suite_wrote_by_a_tally_around_the_spawn(green_store, monkeypatch):
+    """The tally begins before the spawn and is read after the reap; a skip spawns nothing and carries no figure."""
+    events = []
+
+    class Tally:
+        def __init__(self):
+            events.append("tally")
+
+        def figure(self):
+            events.append("figure")
+            return write_meter.WriteFigure("shared", 9_000, 400, 1)
+
+    monkeypatch.setattr(rg.write_meter, "Tally", Tally)
+    _fingerprints(monkeypatch, ["c-1"] * 2)
+    monkeypatch.setattr(rg, "_run_suite", lambda argv, env: events.append("suite") or (0, ""))
+    assert rg.main([]) == 0
+    assert events == ["tally", "suite", "figure"]
+    (check,) = _checks()
+    assert {key: value for key, value in check.items() if key.startswith("written")} == {
+        "written_bytes": 9_000,
+        "written_basis": "shared",
+        "written_outsiders_bytes": 400,
+        "written_outsiders_unread": 1,
+    }
+
+
 def test_a_skipped_lane_files_a_skipped_check_with_no_timing(green_store, monkeypatch):
     """A skip is written to the journal so it is counted, but with no argv and no seconds. Nothing ran, and a zero would appear in the timing rows as a suite that finished instantly."""
     ac.record_green(green_store, "fp-contracts")
@@ -183,6 +210,7 @@ def test_a_skipped_lane_files_a_skipped_check_with_no_timing(green_store, monkey
     assert check["outcome"] == "skipped"
     assert "argv" not in check
     assert "elapsed_s" not in check
+    assert "written_bytes" not in check
 
 
 def test_a_hard_failure_files_the_ids_it_failed_on(green_store, monkeypatch):

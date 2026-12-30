@@ -1,4 +1,4 @@
-"""SSD-write readings for a cycle pass or a fault-kit run, in bytes, from the kernel's counters for a whole process tree, so a child's writes still count after it exits. `read()` returns a `WriteReading`, and `delta(earlier, later)` returns the bytes written between two readings as a `WriteDelta` that names the basis its figure rests on. Each platform has its own source of counters and its own reading (Darwin's resource coalition, Linux's cgroup and ledger, below); what a reading holds, the bases and `delta` are the same on both.
+"""SSD-write readings for a cycle pass, a fault-kit run or a check invocation, in bytes, from the kernel's counters for a whole process tree, so a child's writes still count after it exits. `read()` returns a `WriteReading`, and `delta(earlier, later)` returns the bytes written between two readings as a `WriteDelta` that names the basis its figure rests on. Each platform has its own source of counters and its own reading (Darwin's resource coalition, Linux's cgroup and ledger, below); what a reading holds, the bases and `delta` are the same on both.
 
 On Darwin the source is the reading process's resource coalition, which the kernel keeps for a process tree: a child inherits its parent's coalition, a new session does not leave it, and the coalition keeps an exited member's counters, so one read covers every process a pass has run, those that uv, pytest-xdist and make reaped included. `proc_pidinfo`'s coalition flavor gives a pid's coalition and `coalition_info_resource_usage` reads its counters, without root. That call is a private libsystem export, and `_COALITION_FIELDS` is the leading part of XNU's `struct coalition_resource_usage`, which no public header declares, so every reading checks the layout it reads (below).
 
@@ -22,7 +22,9 @@ A reading checks itself and records what failed in `check`. On Darwin it reads t
 
 `read(device=True)` also reads the machine's counters. On Darwin one `ioreg` run gives the internal SSD's `Bytes (Write)` from the block-storage driver above BSD `disk0` (`device`), and the `Bytes written to block device` of the APFS volume with the `VM` role under it (`swap`), which is swap in bytes. On Linux `device` is the sectors written, in 512-byte units, of each whole disk under the filesystem that holds this module, through its partition and device-mapper layers (`base_disks`), from `/sys/block/<disk>/stat`, and `swap` is `/proc/vmstat`'s `pswpout` pages in bytes. A filesystem whose device number has no `/sys/dev/block` entry, as on btrfs, ZFS, overlayfs or tmpfs, gives no device, and the reading's `device_note` says so. Both are machine-wide, and `delta` reports their deltas without netting either. `device=False` skips them, for a poll at a step's spawn and reap, where a reading is a few syscalls a process.
 
-The callers print `warning` as a `[warn]` line. The cycle's step lines take `delta(at_spawn, at_reap).bytes` as `written_bytes`, and its run line's `written` block takes `basis`, `bytes`, `diskio_bytes`, `outsiders_bytes` and `outsiders_unread` (in the shared basis), `named_bytes` as `review_server_bytes`, `device_bytes` and `swap_bytes` from `delta(at_start, at_end)`. The meter writes no file.
+The callers print `warning` as a `[warn]` line. The cycle's step lines take `delta(at_spawn, at_reap).bytes` as `written_bytes`, and its run line's `written` block takes `basis`, `bytes`, `diskio_bytes`, `outsiders_bytes` and `outsiders_unread` (in the shared basis), `named_bytes` as `review_server_bytes`, `device_bytes` and `swap_bytes` from `delta(at_start, at_end)`. The cycle's step lines also take `reaped_bytes` of the rusage the driver's reap of the step gives as `own_written_bytes`, on Linux only. The meter writes no file.
+
+Two figures serve one process tree or one check, and on Linux neither reads a group. `reaped_bytes` reads the rusage `os.wait4` gives for one reaped child: on Linux `ru_oublock` is the child's `write_bytes` over 512, with that of each thread and of every descendant the child reaped, so the figure is that tree's own, with no scan and no outsiders, at the cost of the reap and one read of this process's `/proc/<pid>/io`, which says whether the kernel keeps task I/O accounting (`_task_io_accounted`). It does not subtract `cancelled_write_bytes`, so a file deleted before writeback still counts; an orphan the kernel reparents outside the tree takes its writes with it, and so does a descendant reaped by a parent that ignores SIGCHLD; and it shares the ledger's other weak points (writes to a page already dirty count once, metadata and journal writes count nothing). On Darwin `ru_oublock` counts block operations, not bytes, and no per-process counter includes reaped children (`rusage_info_v4` has no child write field), so a step's own figure there would need a coalition of its own, which only a launchd job gives, and `reaped_bytes` is None. `Tally` is the check wrappers' figure, from its creation to its `figure`, as a `WriteFigure`: on Linux the rise of this process's `ru_oublock` and its reaped children's (`getrusage`'s `RUSAGE_SELF` plus `RUSAGE_CHILDREN`) in bytes, in the basis `reaped`, which is `reaped_bytes`'s count over this process and every child it reaped meanwhile; on Darwin `delta` of a reading without the device at each end, with its basis, `outsiders_bytes` and `outsiders_unread`, and no figure when it falls to the device basis. Under a terminal or an agent harness a Darwin tally is usually in the shared basis, an upper bound over a window of minutes, since any outsider that exits inside the window leaves its writes in the figure. The Darwin tally is untested on a Mac: `engine/test_write_meter.py` holds a test of it that runs only on Darwin, like the coalition's mebibyte test, and the platform's figure is otherwise the `delta` the cycle's windows already take.
 
 On a platform with neither source, `read()` records why in `check` and reads no device, and `delta` returns the `device` basis with `bytes` None. The module imports only the standard library and `peak_rss`, which imports only the standard library, so a driver can import it without widening its import closure.
 """
@@ -34,6 +36,7 @@ import errno
 import functools
 import os
 import plistlib
+import resource
 import signal
 import subprocess
 import sys
@@ -818,3 +821,88 @@ def delta(earlier: WriteReading, later: WriteReading) -> WriteDelta:
         None,
         device_note,
     )
+
+
+def reaped_bytes(usage: resource.struct_rusage | None) -> int | None:
+    """The bytes a reaped child and every descendant it reaped wrote, from the rusage `os.wait4` gave for it: `ru_oublock` in 512-byte units on Linux, where the kernel keeps it as each process's `write_bytes` (the counter the ledger reads) over 512, summed over its threads and the children it reaped. None for no rusage, on a Linux kernel without task I/O accounting (`_task_io_accounted`), where `ru_oublock` is always 0, and on every other platform: Darwin's `ru_oublock` counts block operations, not bytes."""
+    if usage is None or not sys.platform.startswith("linux") or not _task_io_accounted():
+        return None
+    return int(usage.ru_oublock) * _SECTOR_BYTES
+
+
+def _task_io_accounted() -> bool:
+    """Whether this kernel keeps per-task I/O counters, which `ru_oublock` comes from on Linux: this process's `/proc/<pid>/io` has `write_bytes` and `cancelled_write_bytes`."""
+    return parse_io(_proc_text(os.getpid(), "io") or "") is not None
+
+
+FigureBasis = Literal["reaped", "own", "shared"]
+
+
+@dataclass(frozen=True)
+class WriteFigure:
+    """What one check invocation wrote over its tally (`Tally.figure`). `basis` is `reaped` on Linux and the coalition delta's `own` or `shared` on Darwin (the module docstring says what each means), None when there is no figure. `bytes` is the figure, None when the tally could not read one. `outsiders_bytes` and `outsiders_unread` are the delta's in the shared basis and None in every other. `warning` says why there is no figure, None otherwise."""
+
+    basis: FigureBasis | None
+    bytes: int | None
+    outsiders_bytes: int | None = None
+    outsiders_unread: int | None = None
+    warning: str | None = None
+
+
+def _tree_blocks() -> int:
+    """`ru_oublock` of this process's threads plus that of every child it has reaped, with their reaped descendants."""
+    return (
+        resource.getrusage(resource.RUSAGE_SELF).ru_oublock
+        + resource.getrusage(resource.RUSAGE_CHILDREN).ru_oublock
+    )
+
+
+class Tally:
+    """The writes of this process and of the children it reaps from the tally's creation to its `figure`, for a check line. The module docstring says what each platform's figure counts. Creating one and reading it never raises: a failure gives a figure with no bytes and a warning, so a reading that fails never fails the check it measures."""
+
+    def __init__(self) -> None:
+        self._blocks: int | None = None
+        self._reading: WriteReading | None = None
+        self._warning: str | None = None
+        try:
+            if sys.platform.startswith("linux"):
+                if not _task_io_accounted():
+                    self._warning = "write meter: this process's /proc/<pid>/io has no write_bytes and cancelled_write_bytes, as on a kernel without task I/O accounting, so the check has no written figure"
+                else:
+                    self._blocks = _tree_blocks()
+            elif sys.platform == "darwin":
+                self._reading = read(device=False)
+            else:
+                self._warning = f"write meter: {sys.platform} has neither a resource coalition nor a cgroup v2 group, so the check has no written figure"
+        except Exception as exc:
+            self._warning = (
+                f"write meter: the tally's first reading raised {exc!r}, so the check has no written figure"
+            )
+
+    def figure(self) -> WriteFigure:
+        """What was written since the tally began: on Linux the rise of `_tree_blocks` in bytes, in the `reaped` basis; on Darwin the coalition's delta (`delta`) between the tally's reading and one taken now, both without the device, in its `own` or `shared` basis, with no bytes when it falls to the device basis."""
+        if self._warning is not None:
+            return WriteFigure(None, None, warning=self._warning)
+        try:
+            if self._blocks is not None:
+                return WriteFigure("reaped", (_tree_blocks() - self._blocks) * _SECTOR_BYTES)
+            assert self._reading is not None
+            change = delta(self._reading, read(device=False))
+        except Exception as exc:
+            return WriteFigure(
+                None,
+                None,
+                warning=f"write meter: the tally's last reading raised {exc!r}, so the check has no written figure",
+            )
+        if change.basis == "device":
+            failure = (change.warning or "write meter: the window fell to the device basis").partition(
+                ", so the figure is the device's"
+            )[0]
+            return WriteFigure(None, None, warning=f"{failure}, so the check has no written figure")
+        shared = change.basis == "shared"
+        return WriteFigure(
+            "shared" if shared else "own",
+            change.bytes,
+            change.outsiders_bytes if shared else None,
+            change.outsiders_unread if shared else None,
+        )

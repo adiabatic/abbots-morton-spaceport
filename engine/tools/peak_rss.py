@@ -2,9 +2,9 @@
 
 `getrusage`'s `ru_maxrss`, and the rusage `os.wait4` returns, is in bytes on Darwin and KiB on Linux, so every raw reading passes through `maxrss_to_bytes`.
 
-`peak_rss_self_bytes` is this process's own peak. `peak_rss_children_bytes` is the largest peak among the children this process has reaped. `process_peak_rss_bytes` is the larger of the two, which is the figure a `[t]` line for a stage that fans out should carry. A peak only rises, so the difference between two peak readings says nothing about what happened between them; `reap_peak_rss_bytes` gives a per-child figure.
+`peak_rss_self_bytes` is this process's own peak. `peak_rss_children_bytes` is the largest peak among the children this process has reaped. `process_peak_rss_bytes` is the larger of the two, which is the figure a `[t]` line for a stage that fans out should carry. A peak only rises, so the difference between two peak readings says nothing about what happened between them; `reap_usage` gives a per-child figure.
 
-Resident set under-reads a process under memory pressure: on Darwin the pages the compressor holds and the pages swapped out count in neither the resident set nor `ru_maxrss`. `peak_footprint_bytes` reads the most a process has cost the machine instead, for any live pid this user owns. On Darwin that is `proc_pid_rusage`'s `rusage_info_v4` through `ctypes`: `ri_lifetime_max_phys_footprint`, the peak of the figure Activity Monitor and `top` report as memory. On Linux it is `/proc/<pid>/status`'s `VmHWM`, a resident peak that leaves out what was swapped out. Elsewhere it is `ru_maxrss` for this process and None for another. Another process's peak footprint is readable until it is reaped, so `reap_peaks_bytes` reads a child's between its exit and its reap and returns it beside the resident peak `reap_peak_rss_bytes` reads.
+Resident set under-reads a process under memory pressure: on Darwin the pages the compressor holds and the pages swapped out count in neither the resident set nor `ru_maxrss`. `peak_footprint_bytes` reads the most a process has cost the machine instead, for any live pid this user owns. On Darwin that is `proc_pid_rusage`'s `rusage_info_v4` through `ctypes`: `ri_lifetime_max_phys_footprint`, the peak of the figure Activity Monitor and `top` report as memory. On Linux it is `/proc/<pid>/status`'s `VmHWM`, a resident peak that leaves out what was swapped out. Elsewhere it is `ru_maxrss` for this process and None for another. Another process's peak footprint is readable until it is reaped, so `reap_peaks_bytes` reads a child's between its exit and its reap and returns it beside the resident peak the reap's rusage gives.
 
 The module imports only the standard library, so the pipeline and the cycle's tools can import it without adding any other module to their import closures.
 """
@@ -136,14 +136,8 @@ def rss_token(byte_count: float) -> str:
     return f"rss_gb={format_gb(byte_count)}"
 
 
-def reap_peak_rss_bytes(proc: subprocess.Popen) -> int | None:
-    """Reap `proc` with `os.wait4`, set `proc.returncode` as Popen would (a negative signal number on a kill), and return the child's peak RSS in bytes. The figure is the largest peak among the child and every descendant the child reaped, so for a step that runs a pool it is the largest single process in that tree. `RUSAGE_CHILDREN` cannot give this per-step figure, because it covers every child reaped so far, across steps. Returns None when the child is already reaped or another waiter reaps it first (the interrupt path's `terminate_all` also waits); the caller's own `proc.wait()` then works as usual."""
-    usage = _reap_usage(proc)
-    return None if usage is None else maxrss_to_bytes(usage.ru_maxrss)
-
-
-def _reap_usage(proc: subprocess.Popen) -> resource.struct_rusage | None:
-    """Reap `proc` with `os.wait4`, set `proc.returncode` as Popen would, and return the rusage the reap gives, or None when it cannot reap it (`reap_peak_rss_bytes`)."""
+def reap_usage(proc: subprocess.Popen) -> resource.struct_rusage | None:
+    """Reap `proc` with `os.wait4`, set `proc.returncode` as Popen would (a negative signal number on a kill), and return the rusage the reap gives. Its `ru_maxrss` (`maxrss_to_bytes`) is the largest peak among the child and every descendant the child reaped, so for a step that runs a pool it is the largest single process in that tree. `RUSAGE_CHILDREN` cannot give this per-step figure, because it covers every child reaped so far, across steps. Returns None when the child is already reaped or another waiter reaps it first (the interrupt path's `terminate_all` also waits); the caller's own `proc.wait()` then works as usual. The cycle's driver reads both the step's peak and its own writes (`write_meter.reaped_bytes`) from the one rusage."""
     if proc.returncode is not None or not hasattr(os, "wait4"):
         return None
     try:
@@ -155,7 +149,7 @@ def _reap_usage(proc: subprocess.Popen) -> resource.struct_rusage | None:
 
 
 class ReapedPeaks(NamedTuple):
-    """A reaped child's two peak lines in bytes and its CPU time, each None where it cannot be read: `resident`, as `reap_peak_rss_bytes` reads it, `footprint`, its own lifetime peak footprint (`peak_footprint_bytes`), and `cpu`, the user and system seconds of the rusage the reap gives."""
+    """A reaped child's two peak lines in bytes and its CPU time, each None where it cannot be read: `resident`, the `ru_maxrss` of the rusage `reap_usage` gives, `footprint`, its own lifetime peak footprint (`peak_footprint_bytes`), and `cpu`, the user and system seconds of the rusage the reap gives."""
 
     resident: int | None
     footprint: int | None
@@ -163,7 +157,7 @@ class ReapedPeaks(NamedTuple):
 
 
 def reap_peaks_bytes(proc: subprocess.Popen) -> ReapedPeaks:
-    """Reap `proc` as `reap_peak_rss_bytes` does, reading its peak footprint first. A child's peak footprint is readable only until it is reaped, so this waits for it to exit without reaping it (`os.waitid` with `WNOWAIT`), reads `peak_footprint_bytes(proc.pid)` while it is a zombie, and only then reaps it with `os.wait4`, whose rusage gives its resident peak and its CPU seconds. The footprint is the child's own, not its descendants'. It is None where `os.waitid` is missing, when the child is already reaped or another waiter reaps it first, and on Linux, where a zombie's `/proc/<pid>/status` carries no `VmHWM`."""
+    """Reap `proc` as `reap_usage` does, reading its peak footprint first. A child's peak footprint is readable only until it is reaped, so this waits for it to exit without reaping it (`os.waitid` with `WNOWAIT`), reads `peak_footprint_bytes(proc.pid)` while it is a zombie, and only then reaps it with `os.wait4`, whose rusage gives its resident peak and its CPU seconds. The footprint is the child's own, not its descendants'. It is None where `os.waitid` is missing, when the child is already reaped or another waiter reaps it first, and on Linux, where a zombie's `/proc/<pid>/status` carries no `VmHWM`."""
     footprint = None
     if proc.returncode is None and hasattr(os, "waitid"):
         try:
@@ -172,7 +166,7 @@ def reap_peaks_bytes(proc: subprocess.Popen) -> ReapedPeaks:
             pass
         else:
             footprint = peak_footprint_bytes(proc.pid)
-    usage = _reap_usage(proc)
+    usage = reap_usage(proc)
     if usage is None:
         return ReapedPeaks(None, footprint)
     return ReapedPeaks(maxrss_to_bytes(usage.ru_maxrss), footprint, usage.ru_utime + usage.ru_stime)
