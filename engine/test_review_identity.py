@@ -15,7 +15,7 @@ from engine.pipeline.model import Bitmap
 from engine.pipeline import table as table_module
 from engine.review import build, landing, snapshot, verdict_store
 from engine.test_glyph_chain_exec import kernable_spec
-from engine.test_review_diff_units import _append_join, _copy, _kern_table, _mini_build
+from engine.test_review_diff_units import _append_join, _copy, _current, _kern_table, _mini_build
 
 SEE = "E65A"
 LONGER = Bitmap(("#", "#", "#", "#", "#", " ", " ", " ", " "))
@@ -57,19 +57,29 @@ class Corpus:
 
 
 @pytest.fixture(scope="module")
-def world(tmp_path_factory):
-    """The directory the builds and corpora go in, the accepted snapshot, and the build and corpus of the edit as the owner first judges it."""
-    root = tmp_path_factory.mktemp("identity")
-    accepted = _mini_build(kernable_spec(), root / "accepted", "fp-accepted")
-    taken = snapshot.take(accepted, root / "home", spec=kernable_spec())
+def world(build_once):
+    """The accepted build, its snapshot, and the spec, build and corpus of the edit as the owner first judges it, made once a run (`build_once`). A test writes its own builds and corpora under `tmp_path`."""
     spec = _renamed_half("demi", LONGER)
-    judged = _mini_build(spec, root / "judged", "fp-judged")
-    return root, taken, spec, judged, _corpus(root, taken, judged, spec)
+
+    def make(root: Path) -> None:
+        accepted = _mini_build(kernable_spec(), root / "accepted", "fp-accepted")
+        taken = snapshot.take(accepted, root / "home", spec=kernable_spec())
+        _corpus(root, taken, _mini_build(spec, root / "judged", "fp-judged"), spec)
+
+    root = build_once("review-identity", make)
+    judged = root / "judged"
+    return root / "accepted", _current(root / "home"), spec, judged, _read(root / f"out-{judged.name}")
 
 
 def _corpus(root: Path, taken, new: Path, spec) -> Corpus:
+    """Build the corpus of `new` against `taken` into `out-<name of new>` under `root`, and read it."""
     out = root / f"out-{new.name}"
-    manifest = build.build_table_diff(out, taken.directory, new, spec=spec)
+    build.build_table_diff(out, taken.directory, new, spec=spec)
+    return _read(out)
+
+
+def _read(out: Path) -> Corpus:
+    manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
     units = {
         unit["id"]: unit
         for meta in manifest["classes"]
@@ -81,9 +91,9 @@ def _corpus(root: Path, taken, new: Path, spec) -> Corpus:
 
 def test_a_stance_drawn_again_is_judged_again(world, tmp_path):
     """The new stance is drawn a pixel longer after its units were judged: every unit that shows the stance is another unit, although its cells, text and configurations are the same."""
-    root, taken, _spec, _judged, first = world
+    _accepted, taken, _spec, _judged, first = world
     spec = _renamed_half("demi", LONGEST)
-    second = _corpus(root, taken, _mini_build(spec, root / "redrawn", "fp-redrawn"), spec)
+    second = _corpus(tmp_path, taken, _mini_build(spec, tmp_path / "redrawn", "fp-redrawn"), spec)
     assert len(first.human) == len(second.human) > 50
     shown = {(unit["row_key"], unit["codepoints"], tuple(unit["configs"])) for unit in first.units.values()}
     again = {(unit["row_key"], unit["codepoints"], tuple(unit["configs"])) for unit in second.units.values()}
@@ -127,54 +137,54 @@ def _land_and_ask_again(first: Corpus, second: Corpus, tmp_path: Path) -> None:
     assert (noted[rejected]["verdict"], noted[rejected]["note"]) == ("reject", "a pixel too short")
 
 
-def test_a_renamed_stance_that_draws_the_same_keeps_every_verdict(world):
-    root, taken, _spec, _judged, first = world
+def test_a_renamed_stance_that_draws_the_same_keeps_every_verdict(world, tmp_path):
+    _accepted, taken, _spec, _judged, first = world
     spec = _renamed_half("shorter", LONGER)
-    second = _corpus(root, taken, _mini_build(spec, root / "renamed", "fp-renamed"), spec)
+    second = _corpus(tmp_path, taken, _mini_build(spec, tmp_path / "renamed", "fp-renamed"), spec)
     # A unit with no text shows its glyphs' names and nothing else, so a rename is another unit there.
     assert _with_text(second) == _with_text(first) and len(_with_text(first)) > 90
     assert any("qsTea.shorter" in unit["row_key"] for unit in second.units.values())
 
 
-def test_inputs_written_again_keep_every_verdict(world):
-    root, taken, spec, judged, first = world
-    new = _copy(judged, root / "later")
+def test_inputs_written_again_keep_every_verdict(world, tmp_path):
+    _accepted, taken, spec, judged, first = world
+    new = _copy(judged, tmp_path / "later")
     for path in new.iterdir():
         os.utime(path, (4_000_000_000, 4_000_000_000))
-    second = _corpus(root, taken, new, spec)
+    second = _corpus(tmp_path, taken, new, spec)
     assert second.manifest["generated_at"] != first.manifest["generated_at"]
     assert set(second.units) == set(first.units)
 
 
-def test_a_stamp_moves_when_an_older_file_replaces_an_input(world):
+def test_a_stamp_moves_when_an_older_file_replaces_an_input(world, tmp_path):
     """The land carries the store only onto a corpus with another stamp, so an input replaced by a file no newer than the rest still moves it."""
-    root, taken, spec, judged, first = world
-    new = _copy(judged, root / "older")
+    _accepted, taken, spec, judged, first = world
+    new = _copy(judged, tmp_path / "older")
     _append_join(new, "qsTea.full\tqsMay.loop.en-y9\tx-height\t0", ["ss03"])
     os.utime(table_module.joins_path(new), (1_000_000_000, 1_000_000_000))
-    second = _corpus(root, taken, new, spec)
+    second = _corpus(tmp_path, taken, new, spec)
     assert set(second.units) != set(first.units)
     assert second.manifest["generated_at"] != first.manifest["generated_at"]
 
 
-def test_a_change_under_one_more_configuration_keeps_every_verdict(world):
+def test_a_change_under_one_more_configuration_keeps_every_verdict(world, tmp_path):
     """A join row added under ss04 alone is one more unit, and no unit judged before it moves."""
-    root, taken, spec, judged, first = world
-    new = _copy(judged, root / "one-more")
+    _accepted, taken, spec, judged, first = world
+    new = _copy(judged, tmp_path / "one-more")
     _append_join(new, "qsTea.full\tqsMay.loop.en-y9\tx-height\t0", ["ss04"])
-    second = _corpus(root, taken, new, spec)
+    second = _corpus(tmp_path, taken, new, spec)
     assert first.human < second.human and len(second.human - first.human) == 1
 
 
-def test_another_letter_drawn_again_moves_only_the_units_that_show_it(world):
+def test_another_letter_drawn_again_moves_only_the_units_that_show_it(world, tmp_path):
     """·See drawn a pixel lower is a glyph unit for each of its glyphs, and moves the units whose text holds ·See, since their picture is another; every other verdict stays."""
-    root, taken, spec, judged, first = world
-    new = _copy(judged, root / "see")
+    _accepted, taken, spec, judged, first = world
+    new = _copy(judged, tmp_path / "see")
     font_path = new / "Senior-Regular.otf"
     font = TTFont(font_path)
     _shift_drawings(font, [name for name in font.getGlyphOrder() if name.startswith("qsSee")])
     font.save(font_path)
-    second = _corpus(root, taken, new, spec)
+    second = _corpus(tmp_path, taken, new, spec)
 
     def holds_see(corpus: Corpus, unit: str) -> bool:
         return SEE in (corpus.units[unit]["codepoints"] or "").split(":")
@@ -185,20 +195,19 @@ def test_another_letter_drawn_again_moves_only_the_units_that_show_it(world):
     assert any(second.units[unit]["row_key"].startswith("glyph qsSee") for unit in second.human - first.human)
 
 
-def test_a_unit_drawn_again_under_a_later_configuration_alone_is_another_unit(world):
+def test_a_unit_drawn_again_under_a_later_configuration_alone_is_another_unit(world, tmp_path):
     """·Low·Tea joins at the x-height under ss03 alone, so its kern unit draws other glyphs there than under the default. ·Low's extended glyph, which only ss03 reaches, is drawn a pixel lower: the pictures under the default are the same, and the unit is another."""
-    root, taken, _spec, _judged, _first = world
-    accepted = root / "accepted"
+    accepted, taken, _spec, _judged, _first = world
     row = ("qsLow", "qsLow", "qsTea", "qsTea", -1, "glyph_data/runes/qsLow.yaml:kern[0]", "default,ss03", "")
     ids = []
     for name in ("kerned", "kerned-redrawn"):
-        new = _copy(accepted, root / name)
+        new = _copy(accepted, tmp_path / name)
         (new / "kern.tsv").write_text(_kern_table([row]), encoding="utf-8")
         if ids:
             font = TTFont(new / "Senior-Regular.otf")
             _shift_drawings(font, ["qsLow.sole.ex-y5.ex-ext-1"])
             font.save(new / "Senior-Regular.otf")
-        units = _corpus(root, taken, new, kernable_spec()).units.values()
+        units = _corpus(tmp_path, taken, new, kernable_spec()).units.values()
         (unit,) = [unit for unit in units if unit["row_key"].startswith("kern qsLow + qsTea")]
         assert unit["render_groups"] == [{"configs": ["default"]}, {"configs": ["ss03"]}]
         ids.append(unit["id"])

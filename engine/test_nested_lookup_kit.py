@@ -36,9 +36,12 @@ RENAMED_TABLES = ("name", "CFF ", "head")
 
 
 @pytest.fixture(scope="module")
-def written(tmp_path_factory) -> Path:
-    """A kit of the frozen mini font, with a short list of texts."""
-    return kit.write_kit(MINI_FONT, tmp_path_factory.mktemp("kit") / KIT_NAME, texts=TEXTS, seed=SEED)
+def written(build_once) -> Path:
+    """A kit of the frozen mini font, with a short list of texts, written once a run (`build_once`)."""
+    root = build_once(
+        "nested-lookup-kit", lambda root: kit.write_kit(MINI_FONT, root / KIT_NAME, texts=TEXTS, seed=SEED)
+    )
+    return root / KIT_NAME
 
 
 def _shape(font_path: Path, codepoints: list[int]) -> tuple[str, ...]:

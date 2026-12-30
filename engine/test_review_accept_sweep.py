@@ -24,7 +24,7 @@ from engine.pipeline import table as table_module
 from engine.review import accept, accept_sweep, build, snapshot, snapshot_exec, status, sweep_record
 from engine.review.verdict_store import AUTOSAVE_NAME
 from engine.test_glyph_chain_exec import kernable_spec
-from engine.test_review_diff_units import _mini_build, _without_tea_extension
+from engine.test_review_diff_units import _current, _mini_build, _without_tea_extension
 from engine.tools import sweep_binary
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -68,24 +68,30 @@ def _patient_with_other_workers(monkeypatch):
 
 
 @pytest.fixture(scope="module")
-def builds(tmp_path_factory):
-    root = tmp_path_factory.mktemp("accept-sweep")
-    accepted = _mini_build(SPEC, root / "accepted", "fp-accepted")
-    edited = _mini_build(EDITED_SPEC, root / "edited", "fp-edited")
-    home = root / "home"
-    taken = snapshot.take(accepted, home, spec=SPEC)
-    return accepted, edited, taken, home
+def builds(build_once):
+    """The accepted and edited builds and the accepted build's snapshot, current in its home, made once a run (`build_once`)."""
+
+    def make(root: Path) -> None:
+        accepted = _mini_build(SPEC, root / "accepted", "fp-accepted")
+        _mini_build(EDITED_SPEC, root / "edited", "fp-edited")
+        snapshot.take(accepted, root / "home", spec=SPEC)
+
+    root = build_once("review-accept-sweep", make)
+    return root / "accepted", root / "edited", _current(root / "home"), root / "home"
 
 
 @pytest.fixture(scope="module")
-def bare(builds, tmp_path_factory):
-    """The bare builds and the accepted one's snapshot, current in a home of its own."""
+def bare(builds, build_once):
+    """The bare builds and the accepted one's snapshot, current in a home of its own, made once a run (`build_once`)."""
     accepted, edited, _taken, _home = builds
-    root = tmp_path_factory.mktemp("accept-sweep-bare")
-    bare_accepted = _without_certificates(Path(shutil.copytree(accepted, root / "accepted")))
-    bare_edited = _without_certificates(Path(shutil.copytree(edited, root / "edited")))
-    taken = snapshot.take(bare_accepted, root / "home", spec=SPEC)
-    return bare_accepted, bare_edited, taken, root / "home"
+
+    def make(root: Path) -> None:
+        bare_accepted = _without_certificates(Path(shutil.copytree(accepted, root / "accepted")))
+        _without_certificates(Path(shutil.copytree(edited, root / "edited")))
+        snapshot.take(bare_accepted, root / "home", spec=SPEC)
+
+    root = build_once("review-accept-sweep-bare", make)
+    return root / "accepted", root / "edited", _current(root / "home"), root / "home"
 
 
 def write_record(

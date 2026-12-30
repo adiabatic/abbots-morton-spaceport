@@ -67,22 +67,37 @@ def _append_join(build_dir: Path, row: str, configs) -> None:
         handle.write(f"{row}\t{mask:x}\n")
 
 
-@pytest.fixture(scope="module")
-def builds(tmp_path_factory):
-    root = tmp_path_factory.mktemp("diff-units")
-    accepted = _mini_build(kernable_spec(), root / "accepted", "fp-accepted")
-    edited = _mini_build(_without_tea_extension(kernable_spec()), root / "edited", "fp-edited")
-    taken = snapshot.take(accepted, root / "home", spec=kernable_spec())
-    return accepted, edited, taken
+def _current(home: Path) -> snapshot.Snapshot:
+    """The snapshot current under `home`, checked by the binary (`snapshot.load`). A fixture made once a run (`build_once`) takes its snapshot in the build and reads it here in every worker."""
+    directory = snapshot.current(home)
+    assert directory is not None, f"no snapshot is current under {home}"
+    return snapshot.load(directory)
 
 
 @pytest.fixture(scope="module")
-def corpus(builds, tmp_path_factory):
+def builds(build_once):
+    """The accepted and edited builds and the accepted build's snapshot, made once a run (`build_once`)."""
+
+    def make(root: Path) -> None:
+        accepted = _mini_build(kernable_spec(), root / "accepted", "fp-accepted")
+        _mini_build(_without_tea_extension(kernable_spec()), root / "edited", "fp-edited")
+        snapshot.take(accepted, root / "home", spec=kernable_spec())
+
+    root = build_once("review-diff-units", make)
+    return root / "accepted", root / "edited", _current(root / "home")
+
+
+@pytest.fixture(scope="module")
+def corpus(builds, build_once):
+    """The corpus of the edited build against the accepted snapshot, made once a run (`build_once`)."""
     _accepted, edited, taken = builds
-    out = tmp_path_factory.mktemp("diff-corpus")
-    manifest = build.build_table_diff(
-        out, taken.directory, edited, spec=_without_tea_extension(kernable_spec())
+    out = build_once(
+        "review-diff-units-corpus",
+        lambda out: build.build_table_diff(
+            out, taken.directory, edited, spec=_without_tea_extension(kernable_spec())
+        ),
     )
+    manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
     shards = {
         meta["id"]: json.loads((out / meta["shards"][0]).read_text(encoding="utf-8"))
         for meta in manifest["classes"]

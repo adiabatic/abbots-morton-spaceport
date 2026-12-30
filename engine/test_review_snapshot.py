@@ -59,12 +59,15 @@ def certificates(directory: Path) -> list[dict]:
 
 
 @pytest.fixture(scope="module")
-def built(tmp_path_factory):
-    out = tmp_path_factory.mktemp("snapshot-build")
-    table_build_exec.build_tables(SPEC, out, inputs="fp-snapshot")
-    shutil.copyfile(MINI_FONT, out / "Senior-Regular.otf")
-    (out / "kern.tsv").write_text("# kern table\nleading\tleading_side\n", encoding="utf-8")
-    return out
+def built(build_once):
+    """The build directory, made once a run (`build_once`)."""
+
+    def make(out: Path) -> None:
+        table_build_exec.build_tables(SPEC, out, inputs="fp-snapshot")
+        shutil.copyfile(MINI_FONT, out / "Senior-Regular.otf")
+        (out / "kern.tsv").write_text("# kern table\nleading\tleading_side\n", encoding="utf-8")
+
+    return build_once("review-snapshot-build", make)
 
 
 @pytest.fixture

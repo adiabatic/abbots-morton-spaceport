@@ -19,7 +19,7 @@ from fontTools.ttLib.tables._c_m_a_p import CmapSubtable
 from engine.pipeline.model import Bitmap, Condition, GlyphRecord, PolicyRecord, When
 from engine.review import build, snapshot
 from engine.test_glyph_chain_exec import kernable_spec
-from engine.test_review_diff_units import _copy, _kern_table, _mini_build, _without_tea_extension
+from engine.test_review_diff_units import _copy, _current, _kern_table, _mini_build, _without_tea_extension
 from engine.test_review_identity import _renamed_half
 
 DOT = "periodcentered"
@@ -209,11 +209,20 @@ def _finished(font: TTFont, holds: Font) -> None:
     _table(font, "cmap").tables.append(variations)
 
 
+def _accepted_world(build_once, name: str, font: Font = Font()) -> tuple[Path, Path, snapshot.Snapshot]:
+    """The directory `build_once` makes under `name` once a run, the accepted build of `font` in it, and that build's snapshot, current under its `home`."""
+
+    def make(root: Path) -> None:
+        accepted = _built(root / "accepted", "fp-accepted", font=font)
+        snapshot.take(accepted, root / "home", spec=kernable_spec())
+
+    root = build_once(name, make)
+    return root, root / "accepted", _current(root / "home")
+
+
 @pytest.fixture(scope="module")
-def world(tmp_path_factory):
-    root = tmp_path_factory.mktemp("rest")
-    accepted = _built(root / "accepted", "fp-accepted")
-    return root, accepted, snapshot.take(accepted, root / "home", spec=kernable_spec())
+def world(build_once):
+    return _accepted_world(build_once, "review-rest")
 
 
 class Corpus:
@@ -1109,12 +1118,10 @@ def test_a_flag_changed_beside_changed_rules_is_said(world, tmp_path):
 
 
 @pytest.fixture(scope="module")
-def stopped_by_marks(tmp_path_factory):
+def stopped_by_marks(build_once):
     """An accepted build whose `kern` lookups skip nothing, with the marks in the class that kerns before a `j`."""
-    root = tmp_path_factory.mktemp("stopped")
     font = _font(skips_marks=False, leaves_space_for_j=lambda name: True)
-    accepted = _built(root / "accepted", "fp-accepted", font=font)
-    return root, accepted, snapshot.take(accepted, root / "home", spec=kernable_spec())
+    return _accepted_world(build_once, "review-rest-stopped-by-marks", font)
 
 
 PAST_MARKS = "GPOS kern: lookups that skip nothing (flag 0) in the accepted build skip marks (flag 8), so they take two glyphs with a mark between them as if they were side by side: they adjust "
