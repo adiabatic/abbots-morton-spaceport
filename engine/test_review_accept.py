@@ -1350,36 +1350,155 @@ def test_a_remake_builds_over_links_to_the_live_windows_parts_and_changes_no_fil
     assert os.path.samefile(remade_base, _windows_base(live)) == (route != "fold")
 
 
-def test_a_remake_over_a_linked_windows_part_that_is_not_the_one_its_head_records_installs_nothing(
-    pointed, built, tmp_path, capsys
-):
-    """A remade snapshot whose windows parts are linked from the live build, one of them flipped at the same size, which the take checks by its size alone, gives the pointer's digest, and the remake refuses it once it reads the rows from the parts, leaving the home as it was, the work directory for inspection and the live build's files as they were."""
-    root, taken = pointed
+def _flipped(path: Path) -> None:
+    """Replace the file at `path` with a new file of the same size, one byte of it flipped."""
+    part = bytearray(path.read_bytes())
+    part[len(part) // 2] ^= 0xFF
+    path.unlink()
+    path.write_bytes(bytes(part))
+
+
+def _live_with_a_flipped_base(root: Path, built: Path) -> Path:
+    """A copy of the mini build as `root`'s engine/out/build whose windows base is flipped at the same size, which the take checks by its size alone."""
     live = root / "engine" / "out" / "build"
     tree_copy.copytree(built, live)
-    base = _windows_base(live)
-    part = bytearray(base.read_bytes())
-    part[len(part) // 2] ^= 0xFF
-    base.unlink()
-    base.write_bytes(bytes(part))
-    before = _inodes_and_bytes(live)
+    _flipped(_windows_base(live))
+    return live
+
+
+def _build_over(
+    built: Path, starts: list[set[str]], *, flip: bool = False
+) -> Callable[[Path, Path, Path], None]:
+    """A remake's build that records the names `out` starts with in `starts`, copies into `out` each file of the mini build `out` lacks, flipping the windows base it copies when `flip` says so, and takes the snapshot of `out`."""
 
     def build(_tree: Path, out: Path, scratch_home: Path) -> None:
+        starts.append({path.name for path in out.iterdir()} if out.exists() else set())
+        out.mkdir(parents=True, exist_ok=True)
         for path in built.iterdir():
             if path.is_file() and not (out / path.name).exists():
                 shutil.copyfile(path, out / path.name)
+                if flip and path.name == _windows_base(built).name:
+                    _flipped(out / path.name)
         snapshot.take(out, scratch_home, spec=SPEC)
 
+    return build
+
+
+def test_a_remake_over_a_linked_windows_part_that_is_not_the_one_its_head_records_builds_once_more_into_an_empty_directory(
+    pointed, built, tmp_path, capsys
+):
+    """A remade snapshot whose windows parts are linked from a live build whose base is flipped gives the pointer's digest, and the remake refuses it once it reads the rows from the parts, says that the live build's windows parts do not match their own head, and builds once more into an empty directory, whose snapshot it installs once the same checks pass, with one green journal line; the live build's files are as they were."""
+    root, taken = pointed
+    live = _live_with_a_flipped_base(root, built)
+    before = _inodes_and_bytes(live)
+    starts: list[set[str]] = []
     home = tmp_path / "home"
-    assert _remake(root, home, built, build=build) == 1
+    assert _remake(root, home, built, build=_build_over(built, starts)) == 0
     out = capsys.readouterr().out
+    assert starts == [_windows_names(live), set()]
     assert (
         f"over the windows parts of {live} gives the snapshot {taken.digest[:12]}, but the windows rows of"
         in out
     )
-    assert "do not read" in out
+    assert (
+        f"the windows parts of {live} do not match their own head: {_windows_base(live).name} does not hash to the sha256 its head records"
+        in out
+    )
+    assert f"so it builds once more into an empty directory, {root / 'work' / 'unlinked' / 'out'}" in out
+    current = snapshot.current(home)
+    assert current is not None and snapshot.load(current).digest == taken.digest
+    assert not (root / "work").exists()
+    assert _inodes_and_bytes(live) == before
+    lines = ct.load_checks(ct.JOURNAL)
+    assert [(line["check"], line["status"], line["failures"]) for line in lines] == [
+        ("snapshot-remake", "green", [])
+    ]
+
+
+def test_a_remake_whose_build_into_an_empty_directory_is_refused_too_installs_nothing_and_says_it_built_twice(
+    pointed, built, tmp_path, capsys
+):
+    """When the build into an empty directory that follows a refused build over the live windows parts gives windows rows that are not its record's too, the remake installs nothing, leaves the work directory for inspection and the live build's files as they were, builds no third time, and its refusal, on the terminal and on its one red journal line, says it was the build into an empty directory."""
+    root, taken = pointed
+    live = _live_with_a_flipped_base(root, built)
+    before = _inodes_and_bytes(live)
+    starts: list[set[str]] = []
+    home = tmp_path / "home"
+    assert _remake(root, home, built, build=_build_over(built, starts, flip=True)) == 1
+    out = capsys.readouterr().out
+    assert len(starts) == 2
+    refusal = (
+        f"the build of {str(snapshot.last_pointer_commit(root))[:12]} into an empty directory, after the build over the windows parts of "
+        f"{live} was refused, gives the snapshot {taken.digest[:12]}, but the windows rows of"
+    )
+    assert f"ERROR: {refusal}" in out
     assert snapshot.current(home) is None and (root / "work").is_dir()
     assert _inodes_and_bytes(live) == before
+    (line,) = ct.load_checks(ct.JOURNAL)
+    assert line["status"] == "FAILED" and line["failures"][0].startswith(f"snapshot-remake: {refusal}")
+
+
+def test_a_remake_over_the_live_windows_parts_that_misses_the_pointer_s_digest_builds_once_more_into_an_empty_directory(
+    pointed, built, tmp_path, capsys
+):
+    """A build over the links to a sound live build whose snapshot is not the pointer's is built once more into an empty directory, with no word of the live build's parts, and that build's snapshot, the pointer's, is installed."""
+    root, taken = pointed
+    live = root / "engine" / "out" / "build"
+    tree_copy.copytree(built, live)
+    other = tmp_path / "other-build"
+    tree_copy.copytree(built, other)
+    (other / "kern.tsv").write_text("# another kern table\n", encoding="utf-8")
+    starts: list[bool] = []
+
+    def build(_tree: Path, out: Path, scratch_home: Path) -> None:
+        starts.append(out.exists())
+        snapshot.take(other if out.exists() else built, scratch_home, spec=SPEC)
+
+    home = tmp_path / "home"
+    assert _remake(root, home, built, build=build) == 0
+    out = capsys.readouterr().out
+    assert starts == [True, False]
+    assert (
+        f", not {taken.digest[:12]}, the one its pointer names, so it builds once more into an empty directory"
+        in out
+    )
+    assert "do not match their own head" not in out
+    current = snapshot.current(home)
+    assert current is not None and snapshot.load(current).digest == taken.digest
+
+
+def test_a_remake_whose_build_into_an_empty_directory_misses_the_pointer_s_digest_too_installs_nothing(
+    pointed, built, tmp_path, capsys
+):
+    """When the build into an empty directory that follows a build over the links to a sound live build misses the pointer's digest too, the remake installs nothing, leaves the work directory for inspection and the live build's files as they were, and its refusal, on the terminal and on its one red journal line, names the retake and says it was the build into an empty directory."""
+    root, taken = pointed
+    live = root / "engine" / "out" / "build"
+    tree_copy.copytree(built, live)
+    before = _inodes_and_bytes(live)
+    other = tmp_path / "other-build"
+    tree_copy.copytree(built, other)
+    (other / "kern.tsv").write_text("# another kern table\n", encoding="utf-8")
+    other_digest = snapshot.take(other, tmp_path / "other-home", spec=SPEC).digest
+    assert other_digest != taken.digest
+    starts: list[bool] = []
+
+    def build(_tree: Path, out: Path, scratch_home: Path) -> None:
+        starts.append(out.exists())
+        snapshot.take(other, scratch_home, spec=SPEC)
+
+    home = tmp_path / "home"
+    assert _remake(root, home, built, build=build) == 1
+    out = capsys.readouterr().out
+    assert starts == [True, False]
+    refusal = (
+        f"the build of {str(snapshot.last_pointer_commit(root))[:12]} into an empty directory, after the build over the windows parts of "
+        f"{live} was refused, gives the snapshot {other_digest[:12]}, not {taken.digest[:12]}, the one its pointer names"
+    )
+    assert f"ERROR: {refusal}" in out and accept.RETAKE_REMEDY in out
+    assert snapshot.current(home) is None and (root / "work").is_dir()
+    assert _inodes_and_bytes(live) == before
+    (line,) = ct.load_checks(ct.JOURNAL)
+    assert line["status"] == "FAILED" and line["failures"][0].startswith(f"snapshot-remake: {refusal}")
 
 
 def test_a_remake_builds_into_an_empty_directory_when_the_live_windows_head_does_not_read(
@@ -1505,7 +1624,7 @@ def test_a_remake_whose_build_gives_another_digest_names_the_retake_and_installs
     assert _remake(root, home, built, source=other) == 1
     out = capsys.readouterr().out
     assert "not" in out and "make review-accept ARGS='--apply --retake'" in out
-    assert "took the accepted snapshot" not in out
+    assert "took the accepted snapshot" not in out and "builds once more" not in out
     assert snapshot.current(home) is None and (root / "work").exists()
 
 
