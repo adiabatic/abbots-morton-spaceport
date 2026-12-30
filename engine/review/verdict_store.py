@@ -1,6 +1,6 @@
 """The verdict store: verdicts-autosave.json at the repo root, the review server's copy of it in memory, its delta POST protocol, and its full-store and delta GET formats.
 
-The file is one ams-review-verdicts/1 document: its `format`, `manifest_generated_at` (the corpus stamp it is on), `exported_at`, `verdicts`, one `{unit, verdict, note, at}` record per unit in unit order, and `cleared`, a tombstone `{unit, at}` per unit cleared and not set since. It holds the verdicts made since the last accept (`engine.review.accept`), which empties it, so it stays small, and every writer writes it whole, through a temporary file renamed over it, under the store's lock (`engine.review.store_lock`): the review server for each save that changes it (`write_store`), and the land that carries it onto a new corpus and the accept that empties it, which run in the sweep binary (`ams-sweep land`, `accept-apply`), whose `engine/sweep-blood/verdict_store.blood` describes the file every writer writes.
+The file is one ams-review-verdicts/1 document: its `format`, `manifest_generated_at` (the corpus stamp it is on), `exported_at`, `verdicts`, one `{unit, verdict, note, at}` record per unit in unit order, and `cleared`, a tombstone `{unit, at}` per unit cleared and not set since. It holds the verdicts made since the last accept (`engine.review.accept`), which empties it, so it stays small, and every writer writes it whole, through a temporary file forced to disk and renamed over it, under the store's lock (`engine.review.store_lock`): the review server for each save that changes it (`write_store`), and the land that carries it onto a new corpus and the accept that empties it, which run in the sweep binary (`ams-sweep land`, `accept-apply`), whose `engine/sweep-blood/verdict_store.blood` describes the file every writer writes.
 
 A POST must be a delta (`sets` of whole records and `clears`, under ams-review-verdicts-delta/1), applied in memory and written to the file before the reply. A body `parse_delta_payload` refuses gets a 400 and writes nothing: a delta holding a set whose record `well_formed` refuses names the first such set (`MalformedSet`), one whose sets all pass but which holds a malformed clear names the first such clear (`MalformedClear`), and anything else, a whole-store document among them, is told it is not a delta. A GET with `since=<token>` returns the units changed after that token, a clear among them with its tombstone; a GET without one, or with one `changes_since` cannot serve, returns the whole store and the current token. A token is a boot id and a change sequence, and it gets the whole store when it predates a server restart or a reload of the file onto another stamp, or is older than the retained changes (`CHANGE_LOG_CAP`).
 
@@ -13,16 +13,18 @@ Which stamp a delta carries decides how it is applied. The served corpus (`Serve
 3. A delta stamped for the served corpus while the store is on another stamp first carries the store onto the served corpus by unit id, as the land does (`carry`): its records on the served corpus's human units stay, a skip among them becomes a tombstone at its `at`, the rest go to the orphan document of the stamp they were made on, and its tombstones on those units stay. It invalidates every token, and the delta is then applied under rule 1, its conflicts going to the served corpus's orphan document. A store is left on another corpus than the served one by a land killed between its corpus swap and its store write, or by a first pass, which builds the missing corpus in place and lands no store.
 4. Any other delta on another stamp, one made on neither the store's corpus nor the served one, or one arriving while the served corpus is unknown, gets a 503 with `retry: true`, and nothing is written; the tab keeps the verdicts and saves them again. An unstamped or missing store takes the served corpus's stamp first, or the delta's when the served corpus is unknown.
 
-The orphan documents live in `var/verdict-orphans/` beside the store (`orphans_dir_for`), one per stamp the verdicts were made on (`orphan_path`). Each is an ams-review-verdicts/1 document stamped for that corpus, whose records carry `reason` and `recorded_at` (a clear is a record with a null verdict), so nothing a tab sends or a land carries off is dropped unseen; a dropped skip that has a note is one too, with `reason: skip`. A record the land wrote also carries `shown`, the notation, row key, code points, configurations and summary its unit had in the corpus it was made on, which is deleted after the land, and a later record of the same unit takes it (`append_orphans`). Every applied delta's reply carries `corpus_stamp` (the store's stamp), `carried` (the units a delta on another stamp changed), `orphaned` (the unit ids sent to the orphan document as orphans), `dropped` (the units whose skip was dropped under rule 2), and `conflicts` (each unit with its verdict, or null when it has none).
+The orphan documents live in `var/verdict-orphans/` beside the store (`orphans_dir_for`), one per stamp the verdicts were made on (`orphan_path`). Each is an ams-review-verdicts/1 document stamped for that corpus, whose records carry `reason` and `recorded_at` (a clear is a record with a null verdict), so nothing a tab sends or a land carries off is dropped unseen; a dropped skip that has a note is one too, with `reason: skip`. A record the land wrote also carries `shown`, the notation, row key, code points, configurations and summary its unit had in the corpus it was made on, which is deleted after the land, and a later record of the same unit takes it (`append_orphans`). An orphan document is written as the store is (`replace_durably`). Every applied delta's reply carries `corpus_stamp` (the store's stamp), `carried` (the units a delta on another stamp changed), `orphaned` (the unit ids sent to the orphan document as orphans), `dropped` (the units whose skip was dropped under rule 2), and `conflicts` (each unit with its verdict, or null when it has none).
 
 Another writer can replace the file while the server runs, so every request first compares the file's mtime, size and inode with what the store last read or wrote, and reloads on a mismatch (`refresh_if_changed`). A reload onto the same stamp records the units whose record or tombstone moved, so outstanding tokens stay valid and a tab's next sync fetches only those; a reload onto another stamp, or onto a file that is missing or unreadable, invalidates every token. A file holding a verdict record `well_formed` refuses is read as an unreadable one is, so the store serves no verdict from it, but it is never written over: while it stays, every delta `parse_delta_payload` accepts gets a 422 and a GET a 404, both with `reason: store-malformed` and an error naming the file and the first such record, which the app shows the reader, until another writer replaces the file. A delta that changes nothing writes nothing, so the file's bytes and mtime stay as they were. A delta whose write fails is put back, the store reloaded from the file, before the error propagates, so memory never holds a record the file lacks. The orphan document is written before the store, so a delta whose orphan write fails changes nothing.
 """
 
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import secrets
+import sys
 from collections import deque
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
@@ -224,7 +226,7 @@ def _orphan_key(record: Mapping) -> tuple:
 
 
 def append_orphans(orphans_dir: Path, stamp: str, entries: list[dict]) -> None:
-    """Add `entries` (records with a `reason`) to the orphan document for `stamp`, skipping any the document already holds, so a resent delta adds nothing. An entry takes `shown`, what its unit showed, from a record of the unit that has it, which the land wrote. The document is rewritten through a temporary file."""
+    """Add `entries` (records with a `reason`) to the orphan document for `stamp`, skipping any the document already holds, so a resent delta adds nothing. An entry takes `shown`, what its unit showed, from a record of the unit that has it, which the land wrote. The document is rewritten whole (`replace_durably`)."""
     path = orphan_path(orphans_dir, stamp)
     existing = None
     try:
@@ -256,9 +258,7 @@ def append_orphans(orphans_dir: Path, stamp: str, entries: list[dict]) -> None:
         "exported_at": recorded_at,
         "verdicts": verdicts,
     }
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(document, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
-    os.replace(tmp, path)
+    replace_durably(path, (json.dumps(document, ensure_ascii=False, indent=1) + "\n").encode("utf-8"))
 
 
 def _normalize(record: Mapping) -> dict:
@@ -331,20 +331,36 @@ def store_bytes(document: Mapping) -> bytes:
     return (text + "}\n").encode()
 
 
-def write_store(
-    path: Path, stamp: str | None, records: Mapping[str, dict], cleared: Mapping[str, str]
-) -> tuple[int, int, int] | None:
-    """Write the store at `path` whole (`store_document`, `store_bytes`) through a temporary file renamed over it, so a reader never meets half of one and a write that fails leaves the old file in place, and return the signature (`file_signature`) of the file it wrote, taken before the rename, which keeps the inode, mtime and size: a file another writer renames over `path` right after then reads as a change. The caller holds the store's lock."""
+def force_to_disk(fd: int) -> None:
+    """Force an open file's content to disk: `fsync` on Linux, and on macOS `F_FULLFSYNC`, which also flushes the drive's own cache, as the sweep binary's `force_to_disk` does (`engine/sweep-blood/atomic.blood`)."""
+    if sys.platform == "linux":
+        os.fsync(fd)
+    else:
+        fcntl.fcntl(fd, fcntl.F_FULLFSYNC)
+
+
+def replace_durably(path: Path, data: bytes) -> tuple[int, int, int] | None:
+    """Put `data` in place of the file at `path`: write it to `<name>.tmp` beside it, force that to disk (`force_to_disk`), close it and rename it over `path`, so a reader never meets half a file, the file the rename puts in place holds the whole of `data` after a power cut, and a step that fails removes the temporary file and leaves the old file as it was. The directory is not synced, as the sweep binary does not sync it, so a power cut soon after the rename can leave the old file in place, whole. Return the signature (`file_signature`) of the file it wrote, taken before the rename, which keeps the inode, mtime and size."""
     path = Path(path)
     tmp = path.with_name(path.name + ".tmp")
     try:
-        tmp.write_bytes(store_bytes(store_document(stamp, records, cleared)))
+        with open(tmp, "wb") as handle:
+            handle.write(data)
+            handle.flush()
+            force_to_disk(handle.fileno())
         written = file_signature(tmp)
         os.replace(tmp, path)
     except BaseException:
         tmp.unlink(missing_ok=True)
         raise
     return written
+
+
+def write_store(
+    path: Path, stamp: str | None, records: Mapping[str, dict], cleared: Mapping[str, str]
+) -> tuple[int, int, int] | None:
+    """Write the store at `path` whole (`store_document`, `store_bytes`) through `replace_durably`, so a reader never meets half of one, a power cut leaves the old file or the new one whole, and a write that fails leaves the old file in place, and return the signature (`file_signature`) of the file it wrote, taken before the rename: a file another writer renames over `path` right after then reads as a change. The caller holds the store's lock."""
+    return replace_durably(path, store_bytes(store_document(stamp, records, cleared)))
 
 
 def file_signature(path: Path) -> tuple[int, int, int] | None:

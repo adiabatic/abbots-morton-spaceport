@@ -1,6 +1,6 @@
 """Tests for the review server's logic.
 
-The /autosave receiver: delta validation, the 400 any other body gets without touching the file (a whole-store document among them), export parsing and the full-store GET payload, and the store written whole through a temporary file renamed over it before each reply. A delta on another stamp is carried onto a store on the served corpus by unit id, with the `base_at`, `at` and tombstone tests deciding each unit, and the orphans and conflicts it cannot apply are kept in the orphan document; a stale skip is dropped and clears the record it replaced; a delta stamped for the served corpus carries a store on another stamp onto it by unit id, and one made on neither corpus gets a retryable 503 and writes nothing.
+The /autosave receiver: delta validation, the 400 any other body gets without touching the file (a whole-store document among them), export parsing and the full-store GET payload, and the store written whole through a temporary file renamed over it before each reply. The store and the orphan documents are forced to disk before the rename (`replace_durably`), and one that fails to reach the disk leaves the old file and no temporary file. A delta on another stamp is carried onto a store on the served corpus by unit id, with the `base_at`, `at` and tombstone tests deciding each unit, and the orphans and conflicts it cannot apply are kept in the orphan document; a stale skip is dropped and clears the record it replaced; a delta stamped for the served corpus carries a store on another stamp onto it by unit id, and one made on neither corpus gets a retryable 503 and writes nothing.
 
 The POST path takes the verdict store's lock without waiting, and answers a retryable 503 while another writer holds it. The resident store behind it (`engine.review.verdict_store`): the delta POST the app sends, the no-op delta that writes nothing, the save whose write fails, which is put back, a real server that writes each save before it replies, the change token a sync GET returns, the reload after an external rewrite of the file, which keeps tokens valid when the stamp is unchanged, and the store file holding a record the store refuses, which serves no verdict and refuses every save until it is replaced.
 
@@ -11,6 +11,8 @@ The namer dot's stand-in in the fonts the app loads (`namer_dot_stand_in_font`),
 The reloads: the server's one livereload watch never fires, and `force_reload` sends an `ams:` path to /forcereload on the port it is given and returns False for anything but a server that took it.
 """
 
+import errno
+import fcntl
 import json
 import os
 import signal
@@ -46,10 +48,13 @@ from engine.review.verdict_store import (
     MalformedSet,
     ServedCorpus,
     VerdictStore,
+    append_orphans,
+    force_to_disk,
     orphan_path,
     orphans_dir_for,
     parse_delta_payload,
     well_formed,
+    write_store,
 )
 
 VERDICT_RECORD_SAMPLES = (
@@ -502,6 +507,125 @@ def test_a_save_whose_write_fails_is_put_back(tmp_path, monkeypatch):
     status, _ = store.receive(delta(stamp, [verdict("u-3")], [{"unit": "u-1"}]))
     assert status == 200 and set(store.records) == {"u-2", "u-3"}
     assert {record["unit"] for record in on_disk(path)["verdicts"]} == {"u-2", "u-3"}
+
+
+def patch_forcing(monkeypatch, effect):
+    """Have the call that forces a file to disk on this platform (`fsync` on Linux, `F_FULLFSYNC` on macOS) run `effect` with the file descriptor in its place."""
+    if sys.platform == "linux":
+        monkeypatch.setattr("engine.review.verdict_store.os.fsync", effect)
+        return
+    real_fcntl = fcntl.fcntl
+
+    def fcntl_forcing(fd, command, *rest):
+        return effect(fd) if command == fcntl.F_FULLFSYNC else real_fcntl(fd, command, *rest)
+
+    monkeypatch.setattr("engine.review.verdict_store.fcntl.fcntl", fcntl_forcing)
+
+
+def orphan(unit, kind="reject"):
+    return {**verdict(unit, kind), "reason": "orphan"}
+
+
+def save_store(path, units):
+    write_store(path, "2026-07-03T23:31:04Z", {unit: verdict(unit) for unit in units}, {})
+
+
+def save_orphans(path, units):
+    append_orphans(path.parent, "2026-07-03T23:31:04Z", [orphan(unit) for unit in units])
+
+
+@pytest.mark.parametrize(
+    "write, path_of",
+    [
+        (save_store, lambda tmp: tmp / "verdicts-autosave.json"),
+        (save_orphans, lambda tmp: tmp / "orphans" / "2026-07-03T23.31.04Z.json"),
+    ],
+    ids=["store", "orphans"],
+)
+def test_a_write_forces_the_whole_temporary_file_to_disk_and_closes_it_before_the_rename(
+    tmp_path, monkeypatch, write, path_of
+):
+    """The store and an orphan document are written to a temporary file, and the descriptor forced to disk is that file's, which then holds the whole new content while the file a reader opens still holds the whole old content. The file a reader opens still holds the old content when the rename runs, the temporary file is closed by then, and it is renamed over the file once."""
+    path = path_of(tmp_path)
+    tmp = path.with_name(path.name + ".tmp")
+    path.parent.mkdir(exist_ok=True)
+    write(path, ["u-1"])
+    old = path.read_bytes()
+    events = []
+
+    def force(fd):
+        events.append(
+            ("force", fd, os.path.samestat(os.fstat(fd), os.stat(tmp)), tmp.read_bytes(), path.read_bytes())
+        )
+
+    real_replace = os.replace
+
+    def replace(src, dst):
+        assert (
+            events and events[0][0] == "force"
+        ), "the rename ran before the temporary file was forced to disk"
+        assert path.read_bytes() == old, "the file a reader opens changed before the rename"
+        try:
+            still_open = os.path.samestat(os.fstat(events[0][1]), os.stat(src))
+        except OSError:
+            still_open = False
+        assert not still_open, "the temporary file is still open at the rename"
+        events.append(("replace", Path(src), Path(dst)))
+        real_replace(src, dst)
+
+    patch_forcing(monkeypatch, force)
+    monkeypatch.setattr("engine.review.verdict_store.os.replace", replace)
+    write(path, ["u-1", "u-2"])
+    new = path.read_bytes()
+    assert new != old and parse_autosave_payload(new) is not None
+    assert [event[0] for event in events] == ["force", "replace"]
+    assert events[0][2], "the descriptor forced to disk is not the temporary file's"
+    assert events[0][3] == new and events[0][4] == old
+    assert events[1][1:] == (tmp, path)
+    assert sorted(path.parent.iterdir()) == [path]
+
+
+def test_a_save_whose_store_cannot_be_forced_to_disk_is_put_back(tmp_path, monkeypatch):
+    """A save whose temporary file fails to reach the disk raises before the server replies, leaves the old store byte for byte and no temporary file, and the store in memory reloads from the file."""
+    path = tmp_path / "verdicts-autosave.json"
+    stamp = "2026-07-03T23:31:04Z"
+    store = VerdictStore(path)
+    store.receive(delta(stamp, [verdict("u-1")]))
+    before = path.read_bytes()
+
+    def failing(_fd):
+        raise OSError(errno.EIO, "Input/output error")
+
+    with monkeypatch.context() as patched:
+        patch_forcing(patched, failing)
+        with pytest.raises(OSError):
+            store.receive(delta(stamp, [verdict("u-2")]))
+    assert set(store.records) == {"u-1"}
+    assert path.read_bytes() == before and list(tmp_path.iterdir()) == [path]
+
+
+def test_an_orphan_document_that_cannot_be_forced_to_disk_is_left_as_it_was(tmp_path, monkeypatch):
+    """An orphan document whose temporary file fails to reach the disk raises, and leaves the old document byte for byte and no temporary file."""
+    path = tmp_path / "2026-07-03T23.31.04Z.json"
+    save_orphans(path, ["u-1"])
+    before = path.read_bytes()
+
+    def failing(_fd):
+        raise OSError(errno.EIO, "Input/output error")
+
+    patch_forcing(monkeypatch, failing)
+    with pytest.raises(OSError):
+        save_orphans(path, ["u-2"])
+    assert path.read_bytes() == before and list(tmp_path.iterdir()) == [path]
+
+
+def test_force_to_disk_uses_the_platforms_forcing_call(tmp_path, monkeypatch):
+    """`force_to_disk` calls `fsync` on Linux and `fcntl` with `F_FULLFSYNC` on macOS, on the descriptor it is given."""
+    given = []
+    patch_forcing(monkeypatch, given.append)
+    with open(tmp_path / "file", "wb") as handle:
+        force_to_disk(handle.fileno())
+        assert given == [handle.fileno()]
 
 
 def test_changes_since_hands_back_only_what_moved_after_the_token(tmp_path):
