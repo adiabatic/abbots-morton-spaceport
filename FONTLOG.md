@@ -4,7 +4,9 @@ Much of what goes in a FONTLOG file — other than the changelog — is in the R
 
 ## Changelog
 
-### Unreleased
+### 19.000
+
+I think I kerned all the things edition
 
 - Bold says it’s bold in the number that Linux and Mac apps go by: on Linux, asking for Regular gets Regular, and on a Mac, an app that asks the system for the bold of Regular gets Bold.
 - The stylistic sets of Quikscript Senior and Quikscript Junior have names in apps’ font menus, such as “Gapped ·Owe” (ss06) and “No joins or ligatures” (ss10).
@@ -39,9 +41,14 @@ Much of what goes in a FONTLOG file — other than the changelog — is in the R
 - In Senior and Junior, digits stand one pixel apart in Regular, not two, and so do the periods, commas and colons in numbers. Every digit is kerned alike, and the figure space, figure dash and punctuation space are kerned with them, so numbers still line up in a column. The symbols set against a number, as in “$47”, “50%”, “20°”, “5-6”, “1/2”, “3×4” and “2½”, are a pixel closer to it in Regular too, and so are brackets and quotation marks. The marks ? ! ¿ ¡ ; and … are kerned beside digits by their shapes in both weights, as in “2026?”, and so are Latin letters, as in “2nd”, “H2O” and “A4”.
 - In Senior and Junior, a letter with two or more accents that has no character of its own, such as x̃́, stands a little farther from its neighbors than its shape needs, but a wide accent can still touch one.
 - In Senior and Junior, Shavian letters are kerned by their shapes in the same way, beside Latin letters and digits too.
+- In Senior, many more Quikscript letters that don’t join stand closer together, most by a pixel and some by two or three. Most of these pairs begin with ·May, ·See, ·They{,+Zoo}, ·She, ·Ye or ·Zoo, or end with ·He, ·Way{,+Utter} or ·Ye.
+- In Senior, these pairs stand a pixel farther apart: `·Ah | ·Ah`, `·Awe | ·Awe`, `·Day | ·Et`, `·I | ·{Way.half,Why}`, `·Out | ·Thaw`, `·Ox | ·Eight`, `·She | ·Way.half`, `·They | ·{Fee,Ye}` and `·Ye.climbing-loop | ·Way.half`.
+- In Senior, some letters stand a pixel or two farther from the letter before them when the letter they join reaches under or over them, so that it doesn’t bump into that earlier letter: two pixels in `·They | ·Tea.half ~x~ ·Zoo`, one in `·Awe | ·Pea.half ~x~ ·Zoo`.
+- In Senior, many Quikscript letters stand a pixel closer to a punctuation mark beside them: hyphens and dashes, / . , : ; ? … and ·, parentheses, and quotation marks, « » ‹ › among them.
 - In Junior, Quikscript letters stand as Senior sets letters that don’t join: one pixel apart in Regular, not two, and half a pixel in Bold, not one and a half. Pairs whose shapes leave room are closer than that, and in some, such as ·Day·Ox and ·Et·Pea, one letter reaches over or under the other. Letters stand as close to punctuation marks as they do in Senior, too.
 - In Senior and Junior, a Quikscript letter is as close to a Latin or Shavian letter, a digit or a symbol before it as to one after it, a pixel in Regular and half a pixel in Bold.
-- All six fonts say in full what their license is and where to read about it, and give the designer’s website, for apps that show a font’s information. Each font’s unique ID has the version in it, as in “18.000;UKWN;AbbotsMortonSpaceportMono-Regular”.
+- All six fonts say in full what their license is and where to read about it, and give the designer’s website, for apps that show a font’s information. Each font’s unique ID has the version in it, as in “19.000;UKWN;AbbotsMortonSpaceportMono-Regular”.
+- Senior’s and Junior’s files are bigger, for the new letters and the kerning: in WOFF2, Senior’s are about a third bigger, and Junior’s are 57 and 74 KB, not 8.
 
 ### 18.000
 
