@@ -135,9 +135,8 @@ def test_a_lock_without_the_package_is_an_error(tmp_path):
         harfbuzz_source.locked_pin(tmp_path / "uv.lock")
 
 
-def test_the_command_prints_the_tree_and_makes_no_crates_folder(tmp_path, monkeypatch, capsys):
+def test_the_command_prints_the_tree(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(harfbuzz_source, "ROOT", tmp_path)
     monkeypatch.setattr(harfbuzz_source, "ensure_source", lambda: tmp_path / "tree")
     assert harfbuzz_source.main() == 0
     assert capsys.readouterr().out == f"{tmp_path / 'tree'}\n"
-    assert not (tmp_path / harfbuzz_source.CRATE).exists()

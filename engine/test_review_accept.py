@@ -1199,57 +1199,23 @@ def test_the_remake_refuses_with_no_pointer_commit_or_another_snapshot_format(tm
     assert "reads only" in capsys.readouterr().out
 
 
-def test_the_remake_environment_shares_this_checkouts_caches_and_python_without_its_virtual_environment(
+def test_the_remake_environment_shares_this_checkouts_uv_cache_and_python_without_its_virtual_environment(
     monkeypatch, tmp_path
 ):
     """The tree's environment is made with this process's Python, so a tree exported from a commit with no `.python-version`, or another one, stamps its tables as this checkout does."""
     monkeypatch.setenv("VIRTUAL_ENV", "/somewhere/.venv")
     monkeypatch.setenv("UV_PYTHON", "3.0")
-    monkeypatch.setenv(accept.OLD_PROGRAMS_ENV, "rust")
     monkeypatch.delenv("UV_CACHE_DIR", raising=False)
     environment = accept.remake_environment(tmp_path)
     assert "VIRTUAL_ENV" not in environment
-    assert accept.OLD_PROGRAMS_ENV not in environment
     assert environment["UV_PYTHON"] == platform.python_version()
     assert environment["UV_CACHE_DIR"] == str(tmp_path / ".uv-cache")
-    assert environment["CARGO_TARGET_DIR"] == str(tmp_path / "engine" / "out" / "snapshot-remake-cargo")
-
-
-def test_the_remake_links_the_target_of_every_crate_of_an_older_commit(monkeypatch, tmp_path):
-    """The remake's children build with `CARGO_TARGET_DIR` set, so in a tree exported from a commit that holds Rust crates cargo writes every crate's release binary under it, while the modules of that commit look for each binary under the crate's own `target`. Every crate of the tree gets its `target` linked to that directory before the tree's build runs (`accept.build_in_tree`), so each binary is found where it is looked for. A crate that has a `target` keeps it, and a directory without a `Cargo.toml` gets none."""
-    tree = tmp_path / "tree"
-    crates = [tree / "engine" / name for name in ("build-rs", "kernel-rs", "spec-rs", "sweep-rs")]
-    for crate in crates:
-        crate.mkdir(parents=True)
-        (crate / "Cargo.toml").write_text("[package]\n", encoding="utf-8")
-    *linked, kept = crates
-    (kept / "target").mkdir()
-    package = tree / "engine" / "kernel-blood"
-    package.mkdir()
-    cargo_target = tmp_path / "cargo-target"
-    at_the_build: list[bool] = []
-
-    def run(argv, **_options):
-        at_the_build.append(all((crate / "target").is_symlink() for crate in linked))
-        return subprocess.CompletedProcess(argv, 0)
-
-    monkeypatch.setattr(accept.harfbuzz_source, "seed_source", lambda *_roots: None)
-    monkeypatch.setattr(subprocess, "run", run)
-    accept.build_in_tree(tree, tmp_path / "out", tmp_path / "home", {"CARGO_TARGET_DIR": str(cargo_target)})
-    assert at_the_build == [True, True]
-    built = cargo_target / "release" / "ams-kernel"
-    built.parent.mkdir()
-    built.write_bytes(b"built")
-    for crate in linked:
-        assert (crate / "target" / "release" / "ams-kernel").read_bytes() == b"built"
-    assert not (kept / "target").is_symlink() and list((kept / "target").iterdir()) == []
-    assert list(package.iterdir()) == []
 
 
 def test_the_remake_seeds_the_trees_harfbuzz_source_from_this_checkouts_without_the_network(
     tmp_path, monkeypatch
 ):
-    """The exported tree builds its own sweep binary, which compiles the HarfBuzz source `uv.lock` pins. The tree build copies this checkout's stamped source to the store when the tree's lock pins the same sdist (`harfbuzz_source.seed_source`), so it fetches nothing, and, in a tree from a commit that holds the Rust sweep crate, to that crate's `target`, linked to the remake's shared cargo target, where that commit's code keeps it. A tree without the crate gets no folder of the crate's; a tree pinning another sdist leaves its own build to fetch it, and one with a stamped source keeps it."""
+    """The exported tree builds its own sweep binary, which compiles the HarfBuzz source `uv.lock` pins. The tree build copies this checkout's stamped source to the store when the tree's lock pins the same sdist (`harfbuzz_source.seed_source`), so it fetches nothing; a tree pinning another sdist leaves its own build to fetch it, and one with a stamped source keeps it."""
 
     def no_fetch(*_arguments):
         pytest.fail("the remake fetched the HarfBuzz sdist")
@@ -1265,25 +1231,14 @@ def test_the_remake_seeds_the_trees_harfbuzz_source_from_this_checkouts_without_
     (source / "sub" / "hb.hh").write_text("// a header\n", encoding="utf-8")
     (source.parent / harfbuzz_source.STAMP_NAME).write_text(pin.sha256 + "\n", encoding="utf-8")
     tree = tmp_path / "tree"
-    (tree / "engine" / "sweep-rs").mkdir(parents=True)
-    (tree / "engine" / "sweep-rs" / "Cargo.toml").write_text("[package]\n", encoding="utf-8")
+    tree.mkdir()
     shutil.copyfile(here / "uv.lock", tree / "uv.lock")
-    cargo_target = tmp_path / "cargo-target"
     with monkeypatch.context() as unbuilt:
         unbuilt.setattr(subprocess, "run", lambda argv, **_: subprocess.CompletedProcess(argv, 0))
-        accept.build_in_tree(
-            tree,
-            tmp_path / "out",
-            tmp_path / "home",
-            {"CARGO_TARGET_DIR": str(cargo_target)},
-            repo_root=here,
-        )
+        accept.build_in_tree(tree, tmp_path / "out", tmp_path / "home", {}, repo_root=here)
     seeded = harfbuzz_source.source_dir(tree, pin)
-    crates = tree / "engine" / "sweep-rs" / "target" / "harfbuzz" / seeded.parent.name
-    assert crates.resolve().is_relative_to(cargo_target.resolve())
-    assert (crates / harfbuzz_source.STAMP_NAME).read_text(encoding="utf-8").strip() == pin.sha256
-    for copied in (seeded, crates / "src"):
-        assert (copied / "sub" / "hb.hh").read_text(encoding="utf-8") == "// a header\n"
+    assert (seeded.parent / harfbuzz_source.STAMP_NAME).read_text(encoding="utf-8").strip() == pin.sha256
+    assert (seeded / "sub" / "hb.hh").read_text(encoding="utf-8") == "// a header\n"
     assert harfbuzz_source.ensure_source(tree) == seeded
     (seeded / "sub" / "hb.hh").write_text("// kept\n", encoding="utf-8")
     assert harfbuzz_source.seed_source(tree, here) == seeded
@@ -1327,13 +1282,7 @@ def test_a_seed_that_fails_part_way_ends_the_remake_on_one_line_and_leaves_no_st
     with monkeypatch.context() as unbuilt:
         unbuilt.setattr(subprocess, "run", lambda argv, **_: pytest.fail("the tree built"))
         with pytest.raises(accept.Refused) as refused:
-            accept.build_in_tree(
-                tree,
-                tmp_path / "out",
-                tmp_path / "home",
-                {"CARGO_TARGET_DIR": str(tmp_path / "cargo-target")},
-                repo_root=here,
-            )
+            accept.build_in_tree(tree, tmp_path / "out", tmp_path / "home", {}, repo_root=here)
     assert "\n" not in str(refused.value) and "No space left on device" in str(refused.value)
     seeded = harfbuzz_source.source_dir(tree, pin)
     assert not (seeded.parent / harfbuzz_source.STAMP_NAME).exists()

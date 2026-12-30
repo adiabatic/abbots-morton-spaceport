@@ -914,7 +914,7 @@ def test_a_snapshot_puts_the_programs_back(tmp_path):
 
 
 def test_the_tree_takes_the_programs_whose_sources_it_holds(tmp_path):
-    """The compiler's store and the HarfBuzz source come over with each program the tree's sources build. A binary another edit's sources built stays behind, and nothing of what comes over dirties the tree, by the repository's own ignore files."""
+    """The HarfBuzz source comes over with each program the tree's sources build. Neither a binary another edit's sources built nor a compiler store in the checkout's workspace comes over: the compiler ignores a store there, since it keeps each workspace's store in the user's cache. Nothing of what comes over dirties the tree, by the repository's own ignore files."""
     source = tmp_path / "main"
     source.mkdir()
     _git(source, "init", "-q")
@@ -933,7 +933,7 @@ def test_the_tree_takes_the_programs_whose_sources_it_holds(tmp_path):
     home = source / blood_harfbuzz.PACKAGE_HOME
     for path, text in (
         (home / harfbuzz_source.STAMP_NAME, "stamp\n"),
-        (source / fault_kit.BLOOD_STORE / "store-main" / "objects", "store"),
+        (source / blood_build.WORKSPACE / ".blood" / "store-main" / "objects", "store"),
     ):
         path.parent.mkdir(parents=True)
         path.write_text(text)
@@ -948,7 +948,7 @@ def test_the_tree_takes_the_programs_whose_sources_it_holds(tmp_path):
     fault_kit.prepare_tree(source, root, store)
     assert _git(root, "status", "--porcelain") == ""
     assert (root / blood_harfbuzz.PACKAGE_HOME / harfbuzz_source.STAMP_NAME).read_text() == "stamp\n"
-    assert (root / fault_kit.BLOOD_STORE / "store-main" / "objects").read_text() == "store"
+    assert not (root / blood_build.WORKSPACE / ".blood").exists()
     held = {name for name in blood_build.PROGRAMS if (root / fault_kit.BLOOD_TARGET / name).exists()}
     assert held == set(blood_build.PROGRAMS) - {"ams-spec"}
     for name in held:
@@ -959,11 +959,9 @@ def test_the_tree_takes_the_programs_whose_sources_it_holds(tmp_path):
 
     faulted = root / fault_kit.BLOOD_TARGET / "ams-kernel"
     faulted.write_text("left faulted")
-    (root / fault_kit.BLOOD_STORE / "store-main" / "of-a-fault").write_text("grown")
     (home / harfbuzz_source.STAMP_NAME).write_text("another\n")
     fault_kit.prepare_tree(source, root, store)
     assert faulted.read_text() == "ams-kernel built"
-    assert not (root / fault_kit.BLOOD_STORE / "store-main" / "of-a-fault").exists()
     assert (root / blood_harfbuzz.PACKAGE_HOME / harfbuzz_source.STAMP_NAME).read_text() == "another\n"
 
 
