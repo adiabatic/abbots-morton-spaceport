@@ -1426,19 +1426,10 @@ def test_main_writes_groups_metered_runs_by_host_and_class_against_each_ceiling(
         ["h1", "nothing", "1", "7.0MB", "7.0MB", "7.0MB", "-", "-"],
     ]
     assert ["1", "run", "line(s)", "read", "only", "the", "device's"] == rows[-3][:7]
-    assert rows[-1] == [
-        "No",
-        "check",
-        "line",
-        "in",
-        "this",
-        "journal",
-        "carries",
-        "a",
-        "written",
-        "figure",
-        "yet.",
-    ]
+    assert (
+        rows[-1]
+        == "No check line in this journal that is neither refused nor overtaken carries a written figure yet.".split()
+    )
 
 
 def _check_timing_journal(tmp_path):

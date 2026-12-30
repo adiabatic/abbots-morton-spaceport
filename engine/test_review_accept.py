@@ -30,7 +30,8 @@ from engine.review.store_lock import hold_flock, lock_path_for, store_lock
 from engine.review.verdict_store import AUTOSAVE_NAME
 from engine.test_review_kern_changes import kern_table
 from engine.tools import artifact_cycle as ac
-from engine.tools import cycle_paths, green_record, harfbuzz_source, store_guards, sweep_binary
+from engine.tools import cycle_paths, green_record, harfbuzz_source, store_guards, sweep_binary, write_meter
+from engine.tools import cycle_timings as ct
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 MINI_FONT = REPO_ROOT / "engine" / "review" / "fixtures" / "mini" / "Senior-Regular.otf"
@@ -952,6 +953,9 @@ def test_a_remake_and_a_pass_install_past_a_current_that_dangles_and_delete_noth
     assert ac.install_accepted_snapshot() is None
     assert snapshot.current(pass_home) == pass_home / taken.digest[:12]
     assert (pass_home / "0123456789ab").is_dir()
+    assert [(line["check"], line["outcome"]) for line in ct.load_checks(ct.JOURNAL)] == [
+        ("snapshot-remake", "green")
+    ] * 2
 
 
 def test_a_remake_and_a_pass_refuse_a_current_that_names_nothing_before_any_build(
@@ -1041,6 +1045,35 @@ def test_a_remake_whose_binary_fails_says_whether_the_snapshot_is_installed(
     out = capsys.readouterr().out
     assert f"the sweep binary failed after it installed {taken.digest[:12]}" in out
     assert snapshot.current(home) == home / taken.digest[:12] and not (root / "work").exists()
+    lines = ct.load_checks(ct.JOURNAL)
+    assert [(line["outcome"], line["status"]) for line in lines] == [("red", "FAILED"), ("green", "green")]
+    assert all(isinstance(line["elapsed_s"], int | float) and line["peak_rss_bytes"] > 0 for line in lines)
+
+
+def test_a_remake_whose_sweep_binary_does_not_build_records_a_failure_with_its_figures(
+    pointed, built, tmp_path, capsys, monkeypatch
+):
+    """A sweep binary that does not build is red `FAILED` on the remake's journal line, with its seconds and peak RSS, wherever the remake meets it: loading the snapshot the home already holds (`snapshot.find`), or at the remake's own build check on a home without it."""
+    root, _taken = pointed
+    home = tmp_path / "home"
+    assert _remake(root, home, built) == 0
+
+    def does_not_build() -> None:
+        raise sweep_binary.SweepBuildError("the sweep binary did not build: stand-in")
+
+    monkeypatch.setattr(sweep_binary, "ensure_built", does_not_build)
+    assert _remake(root, home, built) == 1
+    assert _remake(root, tmp_path / "empty", built) == 1
+    assert (
+        capsys.readouterr().out.count("ERROR: the sweep binary failed: the sweep binary did not build") == 2
+    )
+    lines = ct.load_checks(ct.JOURNAL)
+    assert [(line["outcome"], line["status"]) for line in lines] == [
+        ("green", "green"),
+        ("red", "FAILED"),
+        ("red", "FAILED"),
+    ]
+    assert all(isinstance(line["elapsed_s"], int | float) and line["peak_rss_bytes"] > 0 for line in lines)
 
 
 def test_the_remake_builds_the_pointers_commit_and_installs_the_snapshot_once_its_digest_matches(
@@ -1055,6 +1088,53 @@ def test_the_remake_builds_the_pointers_commit_and_installs_the_snapshot_once_it
     assert not (root / "work").exists()
     assert _remake(root, home, built) == 0
     assert "already holds" in capsys.readouterr().out
+
+
+class _Tally:
+    def figure(self) -> write_meter.WriteFigure:
+        return write_meter.WriteFigure("reaped", 7 << 20)
+
+
+def test_each_remake_records_a_snapshot_remake_check_line(pointed, built, tmp_path, monkeypatch, capsys):
+    """Each remake appends one `snapshot-remake` line to the timings journal, which `ct.JOURNAL` names at call time (engine/conftest.py's autouse fixture redirects it under tmp_path): green with its seconds, peak RSS and writes when it installs, skipped with none of the three when the home already holds the snapshot, red `FAILED` with all three when its build misses, and red `REFUSED_STATUS` when it finds the pass lock held, with all three, or refuses before the sweep-binary step, with its seconds alone. `make cycle-timings --writes` lists the figures of the green and `FAILED` remakes, and it and `--by-step` leave the refusals out."""
+    root, _taken = pointed
+    monkeypatch.setattr(accept.write_meter, "Tally", _Tally)
+    home = tmp_path / "home"
+    assert _remake(root, home, built) == 0
+    assert _remake(root, home, built) == 0
+    other = tmp_path / "other-build"
+    shutil.copytree(built, other)
+    (other / "kern.tsv").write_text("# another kern table\n", encoding="utf-8")
+    assert _remake(root, tmp_path / "missed", built, source=other) == 1
+    with hold_flock(store_guards.pass_lock_path_for(root / AUTOSAVE_NAME)):
+        assert _remake(root, tmp_path / "locked", built) == 1
+    bare = tmp_path / "bare"
+    bare.mkdir()
+    _git(bare, "init", "-q")
+    assert _remake(bare, tmp_path / "unpointed", built) == 1
+    capsys.readouterr()
+    lines = ct.load_checks(ct.JOURNAL)
+    assert [(line["check"], line["outcome"], line["status"]) for line in lines] == [
+        ("snapshot-remake", "green", "green"),
+        ("snapshot-remake", "skipped", "skipped"),
+        ("snapshot-remake", "red", "FAILED"),
+        ("snapshot-remake", "red", ct.REFUSED_STATUS),
+        ("snapshot-remake", "red", ct.REFUSED_STATUS),
+    ]
+    installed, held, missed, locked, unpointed = lines
+    for line in (installed, missed, locked):
+        assert isinstance(line["elapsed_s"], int | float) and line["peak_rss_bytes"] > 0
+        assert (line["written_bytes"], line["written_basis"]) == (7 << 20, "reaped")
+    assert not {"elapsed_s", "peak_rss_bytes", "written_bytes"} & held.keys()
+    assert isinstance(unpointed["elapsed_s"], int | float)
+    assert not {"peak_rss_bytes", "written_bytes"} & unpointed.keys()
+    assert installed["failures"] == [] and "run" not in installed
+    assert missed["failures"][0].startswith("snapshot-remake: the build of ")
+    assert "a pass holds" in locked["failures"][0] and "no commit has changed" in unpointed["failures"][0]
+    rows = [row.split() for row in ct.render_check_writes(lines)]
+    assert [row[1:4] for row in rows if "snapshot-remake" in row] == [["snapshot-remake", "2", "7.3MB"]]
+    by_step = [row.split() for row in ct.render_by_step({}, {}, [], lines)]
+    assert [row[3] for row in by_step if row[0] == "check:snapshot-remake"] == ["2"]
 
 
 def test_a_remake_whose_build_gives_another_digest_names_the_retake_and_installs_nothing(
