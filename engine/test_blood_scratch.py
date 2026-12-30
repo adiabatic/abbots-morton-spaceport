@@ -1,4 +1,4 @@
-"""Tests for `engine/tools/blood_scratch.py`: which of the scratch that Blood runs leave in a temporary directory `clear_stale` deletes, and the RAM disks of `make blood-check` and of the engine suite on Darwin, run against stand-ins for `hdiutil` and `diskutil` that keep their volumes in a folder of the test's own."""
+"""Tests for `engine/tools/blood_scratch.py`: which of the scratch that Blood runs leave in a temporary directory `clear_stale` deletes, and the RAM disks of `make blood-check`, of the engine suite and of direct pytest runs on Darwin, the last through the root conftest's hook, run against stand-ins for `hdiutil` and `diskutil` that keep their volumes in a folder of the test's own."""
 
 from __future__ import annotations
 
@@ -641,3 +641,146 @@ def test_a_failed_run_says_the_disk_was_full_and_where_its_folders_are(tmp_path,
     assert out[0].startswith(f"make test-engine: the RAM disk {mount} ran out of room (0 MiB")
     assert out[1:] == [f"make test-engine: pytest's directories are kept in {kept}"]
     assert (kept / "pytest-of-me" / "pytest-0" / "test_a0").is_dir()
+
+
+# --- a direct pytest run ---------------------------------------------------------------------
+
+
+@pytest.fixture
+def root_hook(pytestconfig) -> types.ModuleType:
+    """The root conftest as pytest loaded it (the `root_hook` fixture in engine/test_cores.py says why it is not imported)."""
+    plugin = pytestconfig.pluginmanager.get_plugin(str(blood_scratch.REPO_ROOT / "conftest.py"))
+    assert isinstance(plugin, types.ModuleType)
+    return plugin
+
+
+def _config(*targets: str, failed: int = 0, worker: bool = False, **options: object) -> types.SimpleNamespace:
+    """A session's config, with workers unless `options` says otherwise, whose session ends with `failed` failures."""
+    stated = {"numprocesses": "auto", "collectonly": False, "basetemp": None, **options}
+    config = types.SimpleNamespace(
+        args=list(targets or ("engine/",)),
+        invocation_params=types.SimpleNamespace(dir=blood_scratch.REPO_ROOT),
+        getoption=lambda name, default=None: stated.get(name, default),
+        pluginmanager=types.SimpleNamespace(
+            get_plugin=lambda name: types.SimpleNamespace(testsfailed=failed) if name == "session" else None
+        ),
+    )
+    if worker:
+        config.workerinput = {}
+    return config
+
+
+def _begin(root_hook: types.ModuleType, config: object) -> Generator[None, object, object]:
+    """Start a session that `pytest_cmdline_main` wraps, in the environment of a direct run: no test is running, which pytest's variable would say from before a test's body to after it, and nothing says where the scratch goes."""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.delenv("PYTEST_CURRENT_TEST", raising=False)
+        patch.delenv("PYTEST_DEBUG_TEMPROOT", raising=False)
+        session = root_hook.pytest_cmdline_main(config)
+        next(session)
+    return session
+
+
+def _end(session: Generator[None, object, object], result: object) -> object:
+    """End a session that `pytest_cmdline_main` wraps with `result`, and return what the hook returns."""
+    with pytest.raises(StopIteration) as done:
+        session.send(result)
+    return done.value.value
+
+
+@pytest.fixture
+def direct(mac, monkeypatch, tmp_path) -> _Mac:
+    """The stand-ins, with `TMPDIR` a folder on the home folder's volume and the kept folders in the test's own."""
+    (tmp_path / "T").mkdir()
+    monkeypatch.setenv("TMPDIR", f"{tmp_path / 'T'}/")
+    monkeypatch.setattr(tempfile, "tempdir", None)
+    monkeypatch.setattr(blood_scratch.Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(blood_scratch, "KEPT_DIRECT", tmp_path / "kept")
+    return mac
+
+
+def test_a_direct_run_with_workers_has_a_disk_around_its_whole_session(direct, root_hook, tmp_path):
+    mount = direct.volumes / f"{blood_scratch.DIRECT_PYTEST.prefix}{os.getpid()}"
+    session = _begin(root_hook, _config())
+    assert os.environ["TMPDIR"] == f"{mount}/" and mount.is_dir() and direct.sizes == [4 << 30]
+    (mount / "pytest-of-someone").mkdir()
+    assert _end(session, pytest.ExitCode.OK) is pytest.ExitCode.OK
+    assert os.environ["TMPDIR"] == f"{tmp_path / 'T'}/" and direct.attached == {}
+    assert not blood_scratch.KEPT_DIRECT.exists()
+
+
+@pytest.mark.parametrize("result", [pytest.ExitCode.TESTS_FAILED, pytest.ExitCode.INTERRUPTED])
+def test_a_direct_run_with_a_failure_keeps_its_folders(direct, root_hook, capsys, result):
+    """A session that `-x` stops ends as interrupted under xdist, so the failures decide, not the status."""
+    session = _begin(root_hook, _config(failed=1))
+    left = Path(os.environ["TMPDIR"]) / "pytest-of-someone" / "pytest-0" / "left.txt"
+    left.parent.mkdir(parents=True)
+    left.write_text("kept")
+    assert _end(session, result) is result
+    kept = blood_scratch.KEPT_DIRECT / str(os.getpid())
+    assert (kept / "pytest-of-someone" / "pytest-0" / "left.txt").read_text() == "kept"
+    assert f"pytest: pytest's directories are kept in {kept}" in capsys.readouterr().out
+    assert direct.attached == {}
+
+
+@pytest.mark.parametrize(
+    "failed, result", [(0, pytest.ExitCode.INTERRUPTED), (1, pytest.ExitCode.INTERNAL_ERROR)]
+)
+def test_a_direct_run_stopped_with_no_failure_or_by_a_sigterm_keeps_nothing(
+    direct, root_hook, failed, result
+):
+    session = _begin(root_hook, _config(failed=failed))
+    (Path(os.environ["TMPDIR"]) / "pytest-of-someone").mkdir()
+    _end(session, result)
+    assert direct.attached == {} and not blood_scratch.KEPT_DIRECT.exists()
+
+
+def test_a_direct_run_that_ends_in_a_usage_error_ejects_its_disk(direct, root_hook):
+    session = _begin(root_hook, _config())
+    with pytest.raises(pytest.UsageError):
+        session.throw(pytest.UsageError("no such file"))
+    assert direct.attached == {}
+
+
+def test_a_direct_run_whose_scratch_is_off_the_home_volume_attaches_nothing(direct, root_hook, monkeypatch):
+    """A gate's run and a side tree's have `TMPDIR` on a RAM disk already."""
+    monkeypatch.setattr(blood_scratch.Path, "home", lambda: Path("/dev"))
+    session = _begin(root_hook, _config())
+    assert _end(session, pytest.ExitCode.OK) is pytest.ExitCode.OK
+    assert direct.calls == []
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        _config(numprocesses=None),
+        _config(numprocesses=0),
+        _config(collectonly=True),
+        _config(basetemp="elsewhere"),
+        _config("test", "site"),
+        _config(worker=True),
+    ],
+    ids=["serial", "n-0", "collect-only", "basetemp", "font-suite", "worker"],
+)
+def test_other_sessions_have_no_disk(root_hook, config):
+    assert not root_hook._wants_ram_disk(config, {})
+
+
+@pytest.mark.parametrize("target", ["engine", "engine/test_cores.py::test_x", ".", "engine/build-blood"])
+def test_a_target_in_engine_or_around_it_has_a_disk(root_hook, target):
+    assert root_hook._wants_ram_disk(_config("test", target), {})
+
+
+@pytest.mark.parametrize("name", ["PYTEST_CURRENT_TEST", "PYTEST_DEBUG_TEMPROOT"])
+def test_a_session_a_test_starts_or_one_told_where_its_scratch_goes_has_no_disk(root_hook, name):
+    assert not root_hook._wants_ram_disk(_config(), {name: "set"})
+
+
+def test_only_the_newest_kept_direct_runs_stay(monkeypatch, tmp_path):
+    """Each failed run keeps its own folder, so two that fail at once do not replace each other's."""
+    monkeypatch.setattr(blood_scratch, "KEPT_DIRECT", tmp_path / "kept")
+    for age, name in enumerate(["1", "2", "3", "4"], start=1):
+        (tmp_path / "kept" / name / "held").mkdir(parents=True)
+        os.utime(tmp_path / "kept" / name, (OLD - age, OLD - age))
+    (tmp_path / "volume" / "pytest-of-someone").mkdir(parents=True)
+    blood_scratch.keep_direct_run(blood_scratch.RamDisk("/dev/disk20", tmp_path / "volume"), SAY)
+    assert {path.name for path in (tmp_path / "kept").iterdir()} == {str(os.getpid()), "1", "2"}

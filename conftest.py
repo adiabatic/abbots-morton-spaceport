@@ -2,7 +2,7 @@ import os
 import re
 import subprocess
 import sys
-from collections.abc import Generator, Iterator
+from collections.abc import Generator, Iterator, Mapping
 from pathlib import Path
 from typing import Any, TYPE_CHECKING
 
@@ -90,6 +90,44 @@ def _build_sweep() -> None:
             f"the sweep binary the suite checks the pins with did not build: {error}"
         ) from None
     _font_cache["_sweep_built"] = True
+
+
+def _reaches_engine(config: pytest.Config) -> bool:
+    """Return whether the session's targets reach engine/: one that is it, is inside it or holds it."""
+    engine = (ROOT / "engine").resolve()
+    invocation_dir = Path(config.invocation_params.dir)
+    targets = [(invocation_dir / arg.split("::", 1)[0]).resolve() for arg in config.args]
+    return any(target == engine or engine in target.parents or target in engine.parents for target in targets)
+
+
+def _wants_ram_disk(config: pytest.Config, environ: Mapping[str, str]) -> bool:
+    """Return whether this process is the controller of a direct run that writes the engine tests' scratch: one with workers, whose targets reach engine/. A session that a test starts, one that only collects, and one told where its scratch goes (`--basetemp`, `PYTEST_DEBUG_TEMPROOT`) are left alone. `numprocesses` is still `auto` here when the command line says so, and is absent without xdist."""
+    if hasattr(config, "workerinput") or not config.getoption("numprocesses", None):
+        return False
+    if config.getoption("collectonly") or config.getoption("basetemp"):
+        return False
+    if "PYTEST_CURRENT_TEST" in environ or "PYTEST_DEBUG_TEMPROOT" in environ:
+        return False
+    return _reaches_engine(config)
+
+
+# Wraps the whole session, configure and unconfigure included, so on a Mac the workers start with TMPDIR on the RAM disk and have ended before it is ejected (`blood_scratch.ram_disk`, which yields None off Darwin or when no disk attaches). A run in which a test failed keeps its directories first, unless pytest ended on an internal error, as it does on a SIGTERM.
+@pytest.hookimpl(wrapper=True)
+def pytest_cmdline_main(config: pytest.Config) -> Generator[None, object, object]:
+    if not _wants_ram_disk(config, os.environ):
+        return (yield)
+    from engine.tools import blood_scratch
+
+    if not blood_scratch.scratch_on_home_volume():
+        return (yield)
+    say = blood_scratch.printer("pytest")
+    with blood_scratch.ram_disk(blood_scratch.DIRECT_PYTEST, say) as disk:
+        result = yield
+        session = config.pluginmanager.get_plugin("session")
+        failed = session is not None and session.testsfailed > 0
+        if disk is not None and failed and result != pytest.ExitCode.INTERNAL_ERROR:
+            blood_scratch.keep_direct_run(disk, say)
+    return result
 
 
 # The earliest hook a conftest runs, before pytest parses the command line whole, so a session in another interpreter stops here even when that interpreter lacks pytest-xdist and would otherwise stop on `-n` as an unknown argument (`pytest_guards.foreign_environment`).

@@ -1,18 +1,20 @@
-"""The RAM disks that keep two gates' test scratch off a Mac's SSD (`ram_disk`, `child_ram_disk`), and the clearing of the scratch that killed Blood runs leave in a temporary directory (`clear_stale`).
+"""The RAM disks that keep the test scratch of two gates and of direct pytest runs off a Mac's SSD (`ram_disk`, `child_ram_disk`), and the clearing of the scratch that killed Blood runs leave in a temporary directory (`clear_stale`).
 
 Blood writes its scratch under `$TMPDIR`: `blood test` gives each test a directory and links each cohort of tests there, and a compile stages archives there. pytest puts every `tmp_path` there too and keeps each at least until its session ends. On macOS `$TMPDIR` is on the internal SSD, and a scratch file's bytes reach the device even when the file is deleted soon after, so on Darwin two gates run with `TMPDIR` on a RAM disk of their own, each of a `Kind`: `make blood-check` runs every step there, its pytest step included (`BLOOD_CHECK`), and `make test-engine` and the cycle's gate:engine-contracts run the engine suite there (`ENGINE_SUITE`). A disk is `hdiutil attach -nomount ram://` of its kind's size, formatted by `diskutil erasevolume APFS` as the volume of its kind's prefix followed by the PID of the process that attached it, and ejected by `diskutil eject` when the gate ends. Gates of either kind attach their disks one at a time, each holding `ATTACH_LOCK` while it ejects the disks of killed gates and attaches its own, so that no gate ejects another's disk under a device number that macOS gave out again. A disk that attaches but does not format, or whose volume the gate cannot write to, is ejected at once. When the disk does not attach, the gate says why; then, and off Darwin, its scratch stays in `$TMPDIR`.
 
 `ram_disk` serves a gate whose main thread runs its steps, as `make blood-check` and `make test-engine` do. While the disk attaches and formats and while it ejects, the gate holds SIGTERM and SIGINT (`_Stops`), so neither stops `hdiutil` or `diskutil`: one held at the attach raises once the attach is done, inside the `try` whose `finally` ejects the disk, and one held at the eject raises once the disk is gone. While the steps run, a SIGTERM raises `Terminated` and a SIGINT `KeyboardInterrupt`, and that `finally` ejects the disk. A signal that the gate started with ignored stays ignored. A signal in the few bytecodes between the end of the steps and the `finally`'s hold, or in `contextlib`'s `__enter__` after `ram_disk` yields, can skip the eject and leave the disk attached, as a SIGKILL does.
 
+A direct pytest run is one that no gate started, such as `uv run pytest engine/ -n auto`. The root conftest (`pytest_cmdline_main`) holds a disk of its own (`DIRECT_PYTEST`) around the whole session with `ram_disk`, when the session runs xdist workers and its targets reach engine/, and its scratch would otherwise be on the SSD (`scratch_on_home_volume`), which it is not inside a gate or in a side tree of `scratch_tree`. A session without workers runs a few files at most (`pytest_guards.serial_session`), so it stays in `$TMPDIR` and does not wait the two seconds or so that a disk takes to attach and eject. A SIGTERM ends such a session through pytest, as an internal error that names `Terminated`, and the disk is ejected once the workers have ended, for which xdist waits up to ten seconds.
+
 `child_ram_disk` serves gate:engine-contracts, which the cycle runs in a worker thread and which gives the disk to the suite's child alone, in its environment. It installs no handler and leaves `TMPDIR` and `tempfile` as they are, since the cycle's other gates run beside it. A stop raises in the cycle's main thread (`artifact_cycle.stop_signals`), which does not interrupt the gate's thread: the main thread terminates the children and waits for the gate's thread, which ejects the disk once the suite's child is reaped. The contracts lane's recorder puts only reads inside the checkout in a test's closure (`repo_relative_read` in engine/conftest.py), so a test's closure is the same whether `TMPDIR` is on the disk or not.
 
 `hdiutil` and `diskutil` run in a process group of their own, so neither a Ctrl-C at the terminal nor a SIGTERM to the cycle's process group reaches them. A gate of either kind first ejects every disk of every kind whose PID no longer runs, once `diskutil info` and `hdiutil info` show that the volume is on an attached disk image. A SIGKILL between the attach and the format leaves a disk with no volume, which no gate finds; `hdiutil info` lists it and `diskutil eject` ejects it. When a gate is killed by SIGKILL, the processes it started go on running, and the next gate ejects its disk under them, unmounting it by force when they hold files on it.
 
-When pytest fails on a disk, the gate copies its directories to a folder of its own under the project's `tmp/` before the disk goes (`keep_pytest`), where they stay until the gate's next failed run replaces them. The engine suite's gates also say that the disk ran out of room when a red run's output names `ENOSPC` or its disk has less than `ROOM_LEFT` free (`keep_failed_run`, `out_of_room`). A disk does not grow with the workers, though the scratch does, so a run of many more workers than its kind's size allows for can fill it. On Darwin the write meter's figures (`write_meter`) still count the writes to the disk, since they count the coalition's logical writes wherever they go, so they do not show what the disk keeps off the SSD.
+When pytest fails on a disk, the gate copies its directories to a folder of its own under the project's `tmp/` before the disk goes (`keep_pytest`), where they stay until the gate's next failed run replaces them. Direct runs hold no gate lock, so several can fail at once, and each keeps its directories in a folder of its own, of which the newest `KEPT_DIRECT_RUNS` stay (`keep_direct_run`). The engine suite's gates and direct runs also say that the disk ran out of room when a red run's output names `ENOSPC`, which a direct run does not look for, or its disk has less than `ROOM_LEFT` free (`keep_failed_run`, `out_of_room`). A disk does not grow with the workers, though the scratch does, so a run of many more workers than its kind's size allows for can fill it. On Darwin the write meter's figures (`write_meter`) still count the writes to the disk, since they count the coalition's logical writes wherever they go, so they do not show what the disk keeps off the SSD.
 
 Blood also keeps its publish locks under `$TMPDIR`, in `blood-publish-<uid>`, so on Darwin a gate's Blood processes do not share them with Blood processes outside the gate. Each lock serializes the publication of one link's binary and sidecars and is keyed by the output's path, as Blood's compiler source says; a gate's Blood processes link their tests' binaries into the gate's scratch and each program to a path that holds the building process's PID (`blood_build.build`), so no process outside the gate links to a path the gate links to.
 
-The tests run both disks against stand-ins for `hdiutil` and `diskutil` on every platform, so only a gate on a Mac attaches a real disk. Both disks have run on a Mac.
+The tests run the disks against stand-ins for `hdiutil` and `diskutil` on every platform, so only a gate or a direct run on a Mac attaches a real disk. All three kinds have run on a Mac.
 
 `blood test` deletes its scratch when it ends, and when a test fails or times out, but a SIGINT, SIGTERM or SIGKILL of the driver leaves its `.k2-*` and `.b2-*` directories and its tests' `.bt-*` directory, and a compile it was running leaves its own, such as `.blood-std-archive.blood-tmp-*`; a test that was running when the driver went deletes its own directory inside `.bt-*` if it ends on its own. The driver's directories, a compile's and the tests' inside `.bt-*` are each named `.<label>.blood-tmp-<pid>-<suffix>` after the process that made it, with the PID in decimal at the top of the temporary directory and in base 36 inside `.bt-*`. `clear_stale` deletes those of this user that are older than `STALE_SECONDS` and whose PID no longer runs, and then each `.bt-*` directory that is empty and as old. The age keeps a running run's directories even when its PIDs are in another PID namespace, since no run lasts that long.
 """
@@ -42,6 +44,9 @@ VOLUMES = Path("/Volumes")
 ATTACH_LOCK = Path.home() / "Library" / "Caches" / "ams-blood-check-ram-disk.lock"
 # Where a failed pytest step of `make blood-check` has its directories copied from the RAM disk.
 KEPT_PYTEST = REPO_ROOT / "tmp" / "blood-check-pytest"
+# Where failed direct pytest runs have their directories copied, each in a folder named for its PID, and how many of those stay, as many as the runs pytest keeps in `$TMPDIR`.
+KEPT_DIRECT = REPO_ROOT / "tmp" / "direct-pytest"
+KEPT_DIRECT_RUNS = 3
 # The free room below which a disk that a failed run leaves counts as having run out of room (`out_of_room`).
 ROOM_LEFT = 64 << 20
 DARWIN = sys.platform == "darwin"
@@ -62,7 +67,9 @@ class Kind:
 BLOOD_CHECK = Kind("AMS-blood-check-", 1 << 30)
 # The engine suite's disk: about twice the 2.02 GB that the whole suite held at most on a RAM disk in issue #713's second comment, since pytest keeps every directory until the session ends.
 ENGINE_SUITE = Kind("AMS-engine-suite-", 4 << 30)
-KINDS = (BLOOD_CHECK, ENGINE_SUITE)
+# A direct pytest run's disk, as large as the engine suite's, since such a run can be the whole suite.
+DIRECT_PYTEST = Kind("AMS-pytest-", 4 << 30)
+KINDS = (BLOOD_CHECK, ENGINE_SUITE, DIRECT_PYTEST)
 
 # How a gate says a line, which it puts after its own name.
 Say = Callable[[str], None]
@@ -474,3 +481,22 @@ def keep_failed_run(disk: RamDisk, kept: Path, output: str, say: Say) -> None:
         say(full)
     if keep_pytest(disk, kept, say) is not None:
         say(f"pytest's directories are kept in {kept}")
+
+
+def keep_direct_run(disk: RamDisk, say: Say) -> None:
+    """Keep a failed direct pytest run's directories in a folder of `KEPT_DIRECT` named for this process (`keep_failed_run`), and delete all but the newest `KEPT_DIRECT_RUNS` entries there."""
+    keep_failed_run(disk, KEPT_DIRECT / str(os.getpid()), "", say)
+    dated = []
+    for entry in _entries(KEPT_DIRECT):
+        with contextlib.suppress(OSError):
+            dated.append((entry.stat(follow_symlinks=False).st_mtime, entry.path))
+    for _, path in sorted(dated, reverse=True)[KEPT_DIRECT_RUNS:]:
+        _remove(Path(path))
+
+
+def scratch_on_home_volume() -> bool:
+    """Whether the temporary directory is on the volume of the user's home folder, which on a Mac is the internal SSD's. It is not when a gate or a side tree has put `TMPDIR` on a RAM disk."""
+    try:
+        return os.stat(tempfile.gettempdir()).st_dev == os.stat(Path.home()).st_dev
+    except OSError:
+        return False

@@ -2496,8 +2496,9 @@ def test_make_test_exempt_classification():
         assert ac.make_test_exempt(path), path
 
 
-# The root conftest's leaf modules that cannot change what the font suite asserts, which `make_test_exempt`'s docstring argues: the pool width's, the type check's skip, and the session's refusals.
+# The root conftest's leaf modules that cannot change what the font suite asserts, which `make_test_exempt`'s docstring argues: the RAM disk's, the pool width's, the type check's skip, and the session's refusals.
 CONFTEST_LEAVES = (
+    "engine/tools/blood_scratch.py",
     "engine/tools/cores.py",
     "engine/tools/pyright_gate.py",
     "engine/tools/pytest_guards.py",

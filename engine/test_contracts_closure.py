@@ -1255,6 +1255,7 @@ def test_the_real_suite_credits_a_session_fixtures_setup_to_every_requester(tmp_
 # Every repo file each conftest imports directly. Both conftests are in every test's closure, so a new conftest import adds an input to every test. The sets are literals so that adding one shows up as a diff to review.
 CONFTEST_EDGES = {
     "conftest.py": {
+        "engine/tools/blood_scratch.py",
         "engine/tools/cores.py",
         "engine/tools/pins_exec.py",
         "engine/tools/pyright_gate.py",
