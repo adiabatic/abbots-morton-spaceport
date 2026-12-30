@@ -479,10 +479,14 @@ def _ask_reach(root: Path, entries: tuple[str, ...], homes: tuple[str, ...]) -> 
 
 
 def labels(files: Iterable[str], name: str) -> frozenset[str]:
-    """Which labels of a green record's `files` name what the program `name` is built from: the compiler-version label, the workspace's own files, and every file of the packages it is built from (`Program.packages`), a test or a fixture among them."""
+    """Which labels of a green record's `files` name what the program `name` is built from: the compiler-version label, the workspace's own files, and every file of the packages it is built from (`Program.packages`) but their `*_tests.blood` files, which a build does not compile (`_package_sources`) and no program reads. A fixture is among them, because a test may name one to the program without reading it."""
     homes = tuple(f"{(WORKSPACE / package).as_posix()}/" for package in PROGRAMS[name].packages)
     named = {VERSION_LABEL, *(path.as_posix() for path in WORKSPACE_FILES)}
-    return frozenset(label for label in files if label in named or label.startswith(homes))
+    return frozenset(
+        label
+        for label in files
+        if label in named or (label.startswith(homes) and not label.endswith(TEST_SUFFIX))
+    )
 
 
 def compiler_version(root: Path) -> str:

@@ -141,11 +141,11 @@ class TestHermeticChildren:
         assert {program.binary for program in cc.PROGRAMS} == set(blood_build.PROGRAMS)
 
     def test_a_programs_inputs_are_its_own_packages_and_what_it_reads(self):
-        """Every program's inputs hold the compiler version, the workspace's own files and every file of the packages `blood_build.PROGRAMS` builds it from, a test and a fixture among them, and no file of another package: the kernel's its own package, the sweep binary's and the spec loader's theirs and the kernel's, the build binary's all four. The sweep binary's hold `uv.lock` too, which pins the HarfBuzz source its library is compiled from, the glyph-name map it holds the text of, and the review app's files, which its corpus build copies from the directory its request names; the build binary's those two and the glyph files its font compile reads (glyph_data/latin_letters.yaml and glyph_data/punctuation.yaml among them, and no rune file or registry); the spec loader's the checkout's rune store, registry, kern glyph file, schemas and ledger, which `spec_load.load_arguments` names."""
+        """Every program's inputs hold the compiler version, the workspace's own files and every file of the packages `blood_build.PROGRAMS` builds it from, a fixture among them, and no `*_tests.blood` file and no file of another package: the kernel's its own package, the sweep binary's and the spec loader's theirs and the kernel's, the build binary's all four. The sweep binary's hold `uv.lock` too, which pins the HarfBuzz source its library is compiled from, the glyph-name map it holds the text of, and the review app's files, which its corpus build copies from the directory its request names; the build binary's those two and the glyph files its font compile reads (glyph_data/latin_letters.yaml and glyph_data/punctuation.yaml among them, and no rune file or registry); the spec loader's the checkout's rune store, registry, kern glyph file, schemas and ledger, which `spec_load.load_arguments` names."""
         workspace = {blood_build.VERSION_LABEL, "engine/workspace.blood", "engine/package.lock"}
         kernel = {"engine/kernel-blood/engine.blood", "engine/kernel-blood/fixtures/walk.json"}
         sweep = {"engine/sweep-blood/review_scan.blood", "engine/sweep-blood/fixtures/current-cases.json"}
-        build = {"engine/build-blood/explain_tests.blood", "engine/build-blood/fixtures/mini-spec.json"}
+        build = {"engine/build-blood/explain.blood", "engine/build-blood/fixtures/mini-spec.json"}
         spec = {"engine/spec-blood/load.blood", "engine/spec-blood/fixtures/cases/one/expected.json"}
         read = {
             "engine/review/static/app.js",
@@ -159,7 +159,13 @@ class TestHermeticChildren:
             "uv.lock",
             "a.yaml",
         }
-        files = workspace | kernel | sweep | build | spec | read
+        tests = {
+            "engine/kernel-blood/engine_tests.blood",
+            "engine/sweep-blood/review_scan_tests.blood",
+            "engine/build-blood/explain_tests.blood",
+            "engine/spec-blood/load_tests.blood",
+        }
+        files = workspace | kernel | sweep | build | spec | read | tests
         assert cc.program_inputs(dict.fromkeys(files, "1")) == {
             "ams-kernel": workspace | kernel,
             "ams-sweep": {
