@@ -171,7 +171,7 @@ test "the gates' summaries, lines and arguments are the ones they document" {
         assert words[4].starts_with("--order=/dev/fd/") && words[5] == "--order-rules=2" && words[6].starts_with("--context=/dev/fd/") && words[7] == "--base-rows=${trial.rows()}" && words[8].starts_with("--segments=/dev/fd/") && words[8].ends_with(":1") && words[9] == "--timings" && words.len() == 10
         for verb in ["replay-strings", "witness-rules"] { assert bench.read("seen.$verb.spec") == bench.read("spec.json") }
         assert bench.read("seen.replay-emitted.order") == TRIAL_ORDER && bench.read("seen.replay-emitted.context") == "rename\tevery-set\tevery-set.copy\n"
-        assert bench.read("seen.replay-emitted.stdin") == bench.read("every-set.base") && bench.read("seen.replay-emitted.segment.1") == "+\t${trial.row()}\n"
+        assert bench.read("seen.replay-emitted.stdin.sha256") == "${ams_kernel.sha256_hex(std.sys.Fs.read("${bench.root}/every-set.base")?)}\n" && bench.read("seen.replay-emitted.segment.1") == "+\t${trial.row()}\n"
         if !std.os.linux() { assert bench.read("environment.replay-strings") == "MallocLargeCache=0\n" && bench.read("environment.witness-rules") == "MallocLargeCache=\n" }
     }
 }

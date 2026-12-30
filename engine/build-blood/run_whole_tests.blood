@@ -1,4 +1,4 @@
-// Whole builds through `ams-build run`, each in a process of its own, over the fixture `mini-build` and the two stand-ins for the kernel (`fixtures/table-build/kernel.sh` and `fixtures/table-gates/kernel.sh`): what a build leaves that passes, goes red, is stopped, or dies. The stand-ins serve the spec that the kernel derives from the fixture's and the table that it builds over it, both made in the test's own process (`whole_derived`, `whole_windows`).
+// Whole builds through `ams-build run`, each in a process of its own, over the fixture `mini-build` and the two stand-ins for the kernel (`fixtures/table-build/kernel.sh` and `fixtures/table-gates/kernel.sh`): what a build leaves that passes, goes red, is stopped, or dies. The stand-ins serve the spec that the kernel derives from the fixture's and the table that it builds over it, both made in the process of the first test of the run that asks for them, in a folder whose files each bench links to (`whole_inputs`).
 //
 // Each test is the program of its own runs: the tests' binary runs one test for each process, so a test starts that binary again for itself, with the path of a request in its environment, and [`be_the_run`] at the test's beginning is then the command. A script beside a stand-in holds one stage until another has come to some point, so nothing here waits for a race to fall one way. Where a kernel must watch its lifeline, which a stand-in cannot, the stand-in becomes that binary too, and [`be_the_kernel`] is the kernel.
 namespace ams_build
@@ -156,6 +156,63 @@ priv fn whole_settlement_row(doc: ams_kernel.Json, rule: u32) -> str {
     "$row\t${doc.text(doc.item(rule, 6))}\t${if ams_sweep.json_value_text(doc, doc.item(rule, 8)) == "true" { "joint" } else { "-" }}\t${std.text.join(sources, "; ")}\n"
 }
 
+/// The files of a bench that every bench holds alike: the spec the kernel derives, the table it builds and the answers of the checks over that table. [`whole_inputs`] builds them once for the run.
+priv fn whole_input_names() -> Vec<str> {
+    let table = ams_kernel.EVERY_SET
+    ["derived", "$table.settlement", "$table.joins", "$table.base", "$table.segment", "answer.replay-strings", "answer.witness-rules", "answer.replay-emitted"]
+}
+
+/// The folder that holds the files [`whole_input_names`] names, built over the fixture by this program, under the run's temporary root, which `blood test` removes when the run ends. The first bench to ask builds it under a lock, as `<folder>.partial`, which it renames once the folder is whole; the benches that ask meanwhile wait at the lock. Its name holds the hash of the fixture's spec and join table and of the path, device, inode, size and modification time of this program.
+priv fn whole_inputs() -> str needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix } fails { std.sys.IoError, BuildError, ams_kernel.JsonError, ams_kernel.IngestError, std.Malformed } {
+    let program = ams_sweep.own_program() catch { ams_sweep.SweepError { message } => fail build_failure(message) }
+    let .Some(made) = stat_there(program) else { fail build_failure("$program: this program is not there") }
+    let key = ams_kernel.sha256_hex(std.bytes.of_str("$program\n${made.dev} ${made.inode} ${made.len} ${made.modified.ns}\n${whole_text("$MINI_BUILD/spec.json")}${whole_text("$MINI_BUILD/joins-${ams_kernel.EVERY_SET}.tsv")}"))
+    let folder = "${std.test.tmp_root()?}/.ams-whole-bench-${key[0..16]}"
+    if stat_there(folder).is_some() { return folder }
+    let lock = std.sys.Fs.open("$folder.lock", .ReadWriteCreate)?
+    defer std.sys.Fs.close_quiet(move lock)
+    std.sys.Fs.lock(lock, .Exclusive)?
+    if stat_there(folder).is_some() { return folder }
+    // A bench that died while it built them leaves the partial folder.
+    let partial = "$folder.partial"
+    std.sys.Fs.remove_tree(partial)?
+    std.sys.Fs.make_dir_all(partial)?
+    whole_build_inputs(partial)?
+    std.sys.Fs.rename(partial, folder)?
+    folder
+}
+
+/// Builds the files [`whole_input_names`] names into `folder`.
+priv fn whole_build_inputs(folder: str) needs { std.sys.Host, std.tasks.Tasks } fails { std.sys.IoError, BuildError, ams_kernel.JsonError, ams_kernel.IngestError, std.Malformed } {
+    let table = ams_kernel.EVERY_SET
+    // The spec the kernel derives from the fixture's for every combination of the sets.
+    put_text("$folder/derived", whole_derived()?)?
+    let windows = whole_windows("$folder/built")?
+    let ends = windows.find("\n") ?? 0
+    let line = windows[..ends + 1]
+    let doc = ams_kernel.parse_json(line[(line.find("\t") ?? 0) + 1..])?
+    let rules = at_key(doc, doc.root, "rules")
+    let rows = "# settlement table, config $table\ninput\tbacktrack\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome\tjoint\tprovenance\n"
+    for at in 0..doc.len(rules) { rows.push(whole_settlement_row(doc, doc.item(rules, at))) }
+    put_text("$folder/$table.settlement", rows)?
+    put_text("$folder/$table.joins", whole_text("$MINI_BUILD/joins-$table.tsv"))?
+    // The base the stand-in serves is the windows file itself.
+    std.sys.Fs.rename("$folder/built/windows.tsv", "$folder/$table.base")?
+    std.sys.Fs.remove_tree("$folder/built")?
+    put_text("$folder/$table.segment", "${line.trim()}\n")?
+    let index = ams_kernel.Index.new(ams_kernel.parse_spec(whole_text("$MINI_BUILD/spec.json"))?)
+    put_text("$folder/answer.replay-strings", whole_replay_answer(index, WHOLE_LONGEST)?)?
+    put_text("$folder/answer.witness-rules", "{\"rules\":${doc.len(rules)},\"witnessed\":${doc.len(rules)},\"failures\":[]}\n")?
+    put_text("$folder/answer.replay-emitted", "{\"rows\":${std.bytes.count_byte(windows, '\n') - 2},\"checked_per_member\":0,\"open_rows\":3,\"continued\":1}\n")?
+}
+
+/// Puts the file at `from` in a bench as `to`, a second name of it, or a copy where no link can be made. A bench writes over a file of its own by replacing it ([`put_text`]), which leaves the file at `from` as it is.
+priv fn whole_place(from: str, to: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if stat_there(to).is_some() { std.sys.Fs.remove(to)? }
+    if (try std.sys.Fs.link_os(std.path.OsPath.from_str(from), std.path.OsPath.from_str(to))).is_ok() { return }
+    let _ = std.sys.Fs.copy_file(from, to)?
+}
+
 /// A bench whose kernels all pass, in a folder that is there. Its request has no outgoing check.
 pub fn WholeBench.new(root: str) -> WholeBench needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix } fails { std.sys.IoError, BuildError, ams_kernel.JsonError, ams_kernel.IngestError, std.Malformed } {
     let stand = TableStand.new(root)?
@@ -164,8 +221,6 @@ pub fn WholeBench.new(root: str) -> WholeBench needs { std.sys.Host, std.tasks.T
     let shell = served[0..served.find("\n") ?? 0].clone()
     bench.write("tables.sh", served)?
     bench.write("gates.sh", whole_text("fixtures/table-gates/kernel.sh"))?
-    // The spec the kernel derives from the fixture's for every combination of the sets.
-    bench.write("derived", whole_derived()?)?
     // Each question goes to the stand-in that answers it, in the one process whose id the driver holds.
     bench.write("kernel.sh", "$shell\nhere=$${0%/*}\ncase $$1 in\nbuild-tables|derive-spec)\n    echo $$$$ >>\"$$here/pids\"\n    echo \"$$1\" >>\"$$here/started\"\n    . \"$$here/tables.sh\"\n    ;;\n*) . \"$$here/gates.sh\" ;;\nesac\n")?
     for entry in std.sys.Fs.list(package_file(MINI_BUILD))? { if entry.name != "site" && !entry.name.starts_with("windows-") { std.sys.Fs.write_atomic("$root/${entry.name}", std.sys.Fs.read("${package_file(MINI_BUILD)}/${entry.name}")?)? } }
@@ -174,25 +229,12 @@ pub fn WholeBench.new(root: str) -> WholeBench needs { std.sys.Host, std.tasks.T
     std.sys.Fs.make_dir_all("$root/runes")?
     bench.write("runes/qsTea_qsOy.yaml", "stances:\n  sole:\n    outgoing:\n      stance: sole\n")?
     bench.write("runes/qsDay_qsUtter.yaml", "stances:\n  full: {}\n  half:\n    outgoing:\n      exception: redrawn\n")?
-    let table = ams_kernel.EVERY_SET
-    let windows = whole_windows("$root/built")?
-    let ends = windows.find("\n") ?? 0
-    let line = windows[..ends + 1]
-    let doc = ams_kernel.parse_json(line[(line.find("\t") ?? 0) + 1..])?
-    let rules = at_key(doc, doc.root, "rules")
-    let rows = "# settlement table, config $table\ninput\tbacktrack\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome\tjoint\tprovenance\n"
-    for at in 0..doc.len(rules) { rows.push(whole_settlement_row(doc, doc.item(rules, at))) }
-    bench.write("$table.settlement", rows)?
-    bench.write("$table.joins", whole_text("$MINI_BUILD/joins-$table.tsv"))?
-    bench.write("$table.base", windows)?
-    bench.write("$table.segment", "${line.trim()}\n")?
-    let index = ams_kernel.Index.new(ams_kernel.parse_spec(bench.read("spec.json"))?)
-    bench.write("answer.replay-strings", whole_replay_answer(index, WHOLE_LONGEST)?)?
-    bench.write("answer.witness-rules", "{\"rules\":${doc.len(rules)},\"witnessed\":${doc.len(rules)},\"failures\":[]}\n")?
-    bench.write("answer.replay-emitted", "{\"rows\":${bench.rows()},\"checked_per_member\":0,\"open_rows\":3,\"continued\":1}\n")?
+    let inputs = whole_inputs()?
+    for name in whole_input_names() { whole_place("$inputs/$name", "$root/$name")? }
     bench.write("answer.ligature-outgoing", "{\"mappings\":2,\"windows\":$WHOLE_OUTGOING}\n")?
     // The kernels hold each settlement table to the hash they are told.
     bench.write("holds", "")?
+    let index = ams_kernel.Index.new(ams_kernel.parse_spec(bench.read("spec.json"))?)
     let digest = "5".repeat(64)
     let runes: Vec<str> = []
     for entry in rune_closure(index) { runes.push("\"${entry.rune}\":\"$digest\"") }
@@ -322,8 +364,8 @@ test "a run that passes writes every file, its branches beside each other, and i
         // What a build that was killed set aside.
         bench.write("tables/$WITNESS_SUMMARY$ASIDE_SUFFIX", EARLIER_TEXT)?
         std.sys.Fs.remove("${bench.tables}/$WITNESS_SUMMARY")?
-        // The replay ends only once the glyph chain has written its last file but one and an order is walked.
-        bench.hook("replay-strings", "${bench.after("tables/kern-inventory.json")}${bench.after("seen.replay-emitted.stdin")}ls \"$$here/tables\" >\"$$here/listed\"\n")?
+        // The replay ends only once the glyph chain has written its last file but one and the walk has read its table.
+        bench.hook("replay-strings", "${bench.after("tables/kern-inventory.json")}${bench.after("seen.replay-emitted.stdin.sha256")}ls \"$$here/tables\" >\"$$here/listed\"\n")?
         let end = bench.run(bench.request)?
         assert end.red() == "-"
         assert end.status == 0 && end.stages() == WHOLE_PASSED
@@ -343,6 +385,26 @@ test "a run that passes writes every file, its branches beside each other, and i
             let .Some(now) = stat_there("${bench.tables}/${EARLIER_FILES[at]}") else { assert false }
             assert was.inode == now.inode && was.modified.ns == now.modified.ns
         }
+    }
+}
+
+test "a bench that writes over a file it shares leaves the file the other benches link to" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix } {
+        let dir = std.r#test.TempDir.with_prefix("ams-whole-shared")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        std.sys.Fs.make_dir_all("${dir.path()}/one")?
+        std.sys.Fs.make_dir_all("${dir.path()}/two")?
+        let bench = WholeBench.new("${dir.path()}/one")?
+        let inputs = whole_inputs()?
+        for name in whole_input_names() {
+            let .Some(held) = stat_there("${bench.root}/$name") else { assert false }
+            let .Some(shared) = stat_there("$inputs/$name") else { assert false }
+            assert held.inode == shared.inode && held.dev == shared.dev
+        }
+        let table = bench.read("every-set.settlement")
+        bench.write("every-set.settlement", table.replace("\tqsPea\t-\t", "\tqsTea\t-\t"))?
+        assert bench.read("every-set.settlement") != table
+        assert std.sys.Fs.read_text("$inputs/every-set.settlement")? == table && WholeBench.new("${dir.path()}/two")?.read("every-set.settlement") == table
     }
 }
 
