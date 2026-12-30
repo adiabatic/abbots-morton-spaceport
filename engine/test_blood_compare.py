@@ -2,8 +2,11 @@
 
 import json
 import os
+import shutil
+import stat
 import subprocess
 import sys
+import time
 import types
 from pathlib import Path
 
@@ -12,7 +15,7 @@ import pytest
 from engine.test_blood_build import LOCK_TEXT, MODULES, PIN, REPO_ROOT
 from engine.test_blood_build import checkout as checkout
 from engine.fixtures import program_runs
-from engine.tools import blood_build, blood_compare, build_record
+from engine.tools import blood_build, blood_compare, blood_harfbuzz, build_record, harfbuzz_source
 
 # The Blood version that the tests compare `PIN` with.
 OLD = "0.0.6"
@@ -252,7 +255,7 @@ def test_two_blood_versions_share_no_program_and_no_store(two_versions, capsys):
     assert f"the two builds agree {named}: 1 files in both" in out
     assert "Both builds were compiled" not in out
     assert {path: path.read_bytes() for path in engine.rglob("*") if path.is_file()} == before
-    other = blood_compare.HOME / f"checkout-{OLD}"
+    other = blood_compare.HOME / f"checkout-{OLD}-today"
     assert blood_build.pinned_version(other) == OLD
     for root, version in ((two_versions, PIN), (other, OLD)):
         assert set((root / "engine" / ".blood" / "store").read_text().split()) == {version}
@@ -265,7 +268,7 @@ def test_a_program_of_the_other_version_is_current_for_no_build_here(name, two_v
     """Even in the place of this checkout's own program, record and all, the other version's is compiled again, since the digest of a program's sources covers the lock."""
     assert blood_compare.main([OLD]) == 0
     module = MODULES[name]
-    other = blood_compare.HOME / f"checkout-{OLD}" / blood_build.TARGET / name
+    other = blood_compare.HOME / f"checkout-{OLD}-today" / blood_build.TARGET / name
     for path in (other, build_record.record_path(other)):
         path.copy(module.BINARY.with_name(path.name))
     record = build_record.record_path(module.BINARY)
@@ -275,7 +278,7 @@ def test_a_program_of_the_other_version_is_current_for_no_build_here(name, two_v
 
 
 def test_a_run_deletes_what_the_run_before_made_and_nothing_else(two_versions):
-    """What stays is the last run's two builds, with its checkout, made anew, and whatever the tool did not make."""
+    """What stays is the last run's two builds, with its checkout and the one used before it, and whatever the tool did not make. A file or link left in a kept checkout that no source gives is gone after the next run, unless it is what the compiles there keep, and so is a folder it leaves empty. A symbolic link, a hard link or a folder that stands where a source goes, even a folder that holds a `.blood` folder, is replaced by a copy of the source."""
     home = blood_compare.HOME
     for name in ("notes", "0.0.3"):
         (home / name).mkdir(parents=True)
@@ -283,15 +286,216 @@ def test_a_run_deletes_what_the_run_before_made_and_nothing_else(two_versions):
     mine = {"notes", "notes.json", "0.0.3", "made.txt"}
     assert blood_compare.main(["0.0.5"]) == 0
     assert {path.name for path in home.iterdir()} == mine | {
-        *("0.0.5", "0.0.5.json", PIN, f"{PIN}.json", "checkout-0.0.5")
+        *("0.0.5", "0.0.5.json", PIN, f"{PIN}.json", "checkout-0.0.5-today")
     }
-    for _run in range(2):
+    other = home / f"checkout-{OLD}-today"
+    engine = other / "engine"
+    vendored = other / blood_harfbuzz.PACKAGE_HOME
+    planted = [
+        engine / "left",
+        engine / "empty",
+        engine / "kernel-blood" / "__pycache__",
+        engine / "kernel-blood" / "linked.blood",
+        vendored / "stray.blood",
+    ]
+    kept = [
+        other / blood_build.TARGET / "left",
+        vendored / "src" / "hb.cc",
+        vendored / harfbuzz_source.STAMP_NAME,
+        other / harfbuzz_source.STORE / "uharfbuzz-1.0" / "src" / "hb.cc",
+    ]
+    kernel = engine / "kernel-blood" / "main.blood"
+    spec = engine / "spec-blood" / "main.blood"
+    build = engine / "build-blood" / "main.blood"
+    outside = two_versions / "outside.blood"
+    for run in range(2):
         assert blood_compare.main([OLD]) == 0
         assert {path.name for path in home.iterdir()} == mine | {
-            *(OLD, f"{OLD}.json", PIN, f"{PIN}.json", f"checkout-{OLD}")
+            *(OLD, f"{OLD}.json", PIN, f"{PIN}.json", f"checkout-{OLD}-today", "checkout-0.0.5-today")
         }
-        assert not (home / f"checkout-{OLD}" / "engine" / "left").exists()
-        (home / f"checkout-{OLD}" / "engine" / "left").write_text("")
+        assert [path for path in planted if path.exists() or path.is_symlink()] == []
+        assert [path.exists() for path in kept] == [run == 1] * len(kept)
+        assert not kernel.is_symlink()
+        assert [kernel.stat().st_nlink, build.stat().st_nlink, spec.is_file()] == [1, 1, True]
+        assert [
+            kernel.read_text(),
+            build.read_text(),
+            spec.read_text(),
+        ] == [
+            "kernel-blood\n",
+            "build-blood\n",
+            "spec-blood\n",
+        ]
+        spec.unlink()
+        (spec / "below").mkdir(parents=True)
+        (spec / "below" / "file").write_text("")
+        (spec / ".blood").mkdir()
+        (spec / ".blood" / "store").write_text("")
+        outside.write_text("build-blood\n")
+        build.unlink()
+        build.hardlink_to(outside)
+        (engine / "left").write_text("")
+        (engine / "empty" / "below").mkdir(parents=True)
+        (engine / "kernel-blood" / "__pycache__").mkdir()
+        (engine / "kernel-blood" / "__pycache__" / "main.pyc").write_text("")
+        (engine / "kernel-blood" / "linked.blood").symlink_to("main.blood")
+        kernel.unlink()
+        kernel.symlink_to("../build-blood/main.blood")
+        for path in (vendored / "stray.blood", *kept):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("")
+
+
+@pytest.mark.parametrize(
+    "link, text",
+    [
+        ("symbolic, in the checkout", None),
+        ("symbolic, outside it", "mine\n"),
+        ("hard", "mine\n"),
+        ("hard, to the same bytes", "kernel-blood\n"),
+    ],
+)
+def test_a_link_in_a_kept_checkout_takes_no_package_file_of_the_commit(link, text, two_versions):
+    """A symbolic or hard link that stands where the commit's archive puts a file is deleted before the archive is extracted, even one to a file with the same bytes, so the file is written in a place of its own, and nothing is written where the link pointed."""
+    commit = head(two_versions)
+    checkout = blood_compare.HOME / blood_compare._checkout_name(OLD, commit)
+    assert blood_compare.main([commit]) == 0
+    outside = two_versions / "outside.blood"
+    kernel = checkout / "engine" / "kernel-blood" / "main.blood"
+    mode = stat.S_IMODE(kernel.stat().st_mode)
+    kernel.unlink()
+    if text is None:
+        kernel.symlink_to("../build-blood/main.blood")
+    else:
+        outside.write_text(text)
+        # The extracted file's permission bits, so that a hard link to the same bytes differs from it by its link count alone.
+        outside.chmod(mode)
+        kernel.symlink_to(outside) if link.startswith("symbolic") else kernel.hardlink_to(outside)
+    assert blood_compare.main([commit]) == 0
+    assert not kernel.is_symlink()
+    assert kernel.stat().st_nlink == 1
+    assert [kernel.read_text(), (checkout / "engine" / "build-blood" / "main.blood").read_text()] == [
+        "kernel-blood\n",
+        "build-blood\n",
+    ]
+    if text is not None:
+        assert outside.read_text() == text
+
+
+def test_a_repeat_compiles_nothing_on_the_other_side_until_a_source_changes(two_versions):
+    """The kept checkout's programs are current for its sources, so a second run with no edit between starts no compile there and leaves each file whose source is unchanged unwritten, apart from the lock, which a version's checkout takes from this one and makes again for its version, and an edit of a package in the work tree reaches it on the next, even one that keeps the file's size and modification time, and so does a change of a file's permission bits alone."""
+    checkout = blood_compare.HOME / f"checkout-{OLD}-today"
+    store = checkout / "engine" / ".blood" / "store"
+    copied = checkout / "engine" / "kernel-blood" / "main.blood"
+    assert blood_compare.main([OLD]) == 0
+    compiled = store.read_text().splitlines()
+    assert compiled
+    before = [((checkout / "engine").stat().st_ino,), (copied.stat().st_ino, copied.stat().st_ctime_ns)]
+    assert blood_compare.main([OLD]) == 0
+    assert store.read_text().splitlines() == compiled
+    assert [
+        ((checkout / "engine").stat().st_ino,),
+        (copied.stat().st_ino, copied.stat().st_ctime_ns),
+    ] == before
+    kernel = two_versions / "engine" / "kernel-blood" / "main.blood"
+    times = kernel.stat()
+    kernel.write_text("KERNEL-BLOOD\n")
+    os.utime(kernel, ns=(times.st_atime_ns, times.st_mtime_ns))
+    assert blood_compare.main([OLD]) == 0
+    assert len(store.read_text().splitlines()) > len(compiled)
+    assert (blood_compare.HOME / OLD / "a.otf").read_text().startswith("KERNEL-BLOOD\n")
+    builder = two_versions / "engine" / "build-blood" / "main.blood"
+    builder.chmod(0o755)
+    assert blood_compare.main([OLD]) == 0
+    assert stat.S_IMODE((checkout / "engine" / "build-blood" / "main.blood").stat().st_mode) == 0o755
+
+
+def test_each_commit_s_packages_have_a_checkout_of_their_own(two_versions):
+    """Two commits whose packages differ under one version are compared in two checkouts, each with its commit's packages and its own store, and a commit compared again reuses its checkout, writes none of its package files again and compiles nothing there."""
+    lock = two_versions / "engine" / "package.lock"
+    spec = two_versions / "engine" / "spec-blood" / "main.blood"
+    first = head(two_versions)
+    lock.write_text(LOCK_TEXT.replace(PIN, OLD))
+    spec.write_text("spec-blood, with a comment\n")
+    second = commit_all(two_versions)
+    lock.write_text(LOCK_TEXT)
+    checkouts = [blood_compare.HOME / blood_compare._checkout_name(OLD, commit) for commit in (first, second)]
+    assert checkouts[0] != checkouts[1]
+    for commit in (first, second):
+        assert blood_compare.main([commit]) == 0
+    packaged = [checkout / "engine" / "spec-blood" / "main.blood" for checkout in checkouts]
+    assert [path.read_text() for path in packaged] == ["spec-blood\n", "spec-blood, with a comment\n"]
+    store = checkouts[0] / "engine" / ".blood" / "store"
+    compiled = store.read_text()
+    assert compiled
+    written = packaged[0].stat().st_ctime_ns
+    assert blood_compare.main([first]) == 0
+    assert store.read_text() == compiled
+    assert packaged[0].stat().st_ctime_ns == written
+
+
+def test_a_run_keeps_its_checkout_and_the_one_used_last_if_used_lately(two_versions):
+    """With `KEPT_CHECKOUTS` at two, a run keeps its own checkout and the one a run used last before it, if a run used that within `KEPT_DAYS` days, and a run that uses a checkout marks it used. A checkout the run before did not list is made anew, and a line of `MADE` that is empty, names a path outside `HOME` or names a link there deletes nothing but the link."""
+    home = blood_compare.HOME
+    unlisted = home / "checkout-0.0.5-today" / blood_build.TARGET / "mine"
+    unlisted.parent.mkdir(parents=True)
+    unlisted.write_text("")
+    assert blood_compare.main(["0.0.5"]) == 0
+    assert not unlisted.exists()
+    assert blood_compare.main([OLD]) == 0
+    stale = time.time() - (blood_compare.KEPT_DAYS + 1) * 86400
+    os.utime(home / "checkout-0.0.5-today", (stale, stale))
+    assert blood_compare.main(["0.0.5"]) == 0
+    assert blood_compare.main([OLD]) == 0
+    assert blood_compare.main([OLD]) == 0
+    held = sorted(path.name for path in home.iterdir() if path.name.startswith("checkout-"))
+    assert held == ["checkout-0.0.5-today", f"checkout-{OLD}-today"]
+    assert blood_compare.main(["HEAD"]) == 0
+    held = sorted(path.name for path in home.iterdir() if path.name.startswith("checkout-"))
+    assert len(held) == 2
+    assert f"checkout-{OLD}-today" in held
+    commit = next(name for name in held if not name.endswith("-today"))
+    assert (home / "made.txt").read_text().splitlines()[-2:] == [commit, f"checkout-{OLD}-today"]
+    os.utime(home / commit, (stale, stale))
+    precious = two_versions / "precious"
+    precious.mkdir()
+    (precious / "file").write_text("")
+    (home / "checkout-linked").symlink_to(precious)
+    (home / "notes").write_text("")
+    with (home / "made.txt").open("a") as listed:
+        listed.write("\n../../precious\ncheckout-linked\n")
+    assert blood_compare.main([OLD]) == 0
+    assert sorted(path.name for path in home.iterdir() if path.name.startswith("checkout-")) == [
+        f"checkout-{OLD}-today"
+    ]
+    assert (precious / "file").exists()
+    assert (home / "notes").exists()
+
+
+def test_a_run_cut_off_while_it_deletes_a_checkout_leaves_none_a_later_run_keeps(two_versions, monkeypatch):
+    """A run that stops while it deletes a checkout it does not keep leaves what is left of it in `GONE`, which the next run deletes, and the next run that names that checkout makes it anew."""
+    home = blood_compare.HOME
+    assert blood_compare.main(["0.0.5"]) == 0
+    assert blood_compare.main([OLD]) == 0
+    evicted = home / "checkout-0.0.5-today"
+    left = evicted / blood_build.TARGET / "left"
+    left.write_text("")
+    stale = time.time() - (blood_compare.KEPT_DAYS + 1) * 86400
+    os.utime(evicted, (stale, stale))
+    rmtree = shutil.rmtree
+
+    def cut(_path, *_arguments, **_options):
+        monkeypatch.setattr(shutil, "rmtree", rmtree)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(shutil, "rmtree", cut)
+    with pytest.raises(KeyboardInterrupt):
+        blood_compare.main([OLD])
+    assert not evicted.exists()
+    assert (home / blood_compare.GONE / evicted.name / blood_build.TARGET / "left").exists()
+    assert blood_compare.main(["0.0.5"]) == 0
+    assert not left.exists()
+    assert not (home / blood_compare.GONE).exists()
 
 
 def test_a_commit_with_todays_packages_is_refused(two_versions, capsys):
@@ -339,11 +543,13 @@ def test_a_build_by_another_compiler_than_the_one_meant_fails(two_versions, monk
 def test_a_checkout_that_cannot_be_made_is_one_line(failure, two_versions, monkeypatch, capsys):
     if failure == "full":
 
-        def copy(_path, _target):
+        def copy(_path, _target, **_options):
             raise OSError(28, "No space left on device")
 
         monkeypatch.setattr(Path, "copy", copy)
-        said = f"the checkout tmp/blood-compare/checkout-{OLD} could not be made: [Errno 28] No space left"
+        said = (
+            f"the checkout tmp/blood-compare/checkout-{OLD}-today could not be made: [Errno 28] No space left"
+        )
     else:
         (two_versions / "slow").touch()
         monkeypatch.setattr(blood_build, "FETCH_TIMEOUT", 0.5)

@@ -2,14 +2,14 @@
 
 The builds go into folders of their own under `HOME`, one after the other, and nothing under engine/out/ is read or written. Each is made in a child of its own and runs what a build runs: the build package's own whole run over tables made from scratch, the four fonts of Mono and Junior, the Manual-pin gate and the kern inventory's position check, so all four programs take part. `AMS_RUNES` narrows both builds to a small alphabet, without Mono and Junior, which hold every rune. The stamps a build takes of its programs' sources differ between the two by design, so both builds carry `STAMP` in their place, and a difference that is left is one between what the programs write.
 
-A file that differs is named, and so, apart from those, is one that differs only where it records the folder it was built in. The command exits 1 when a file differs otherwise or only one build has it, 2 when a build failed or the sources moved between the two, and 0 when they agree. It ends with the largest process of each table build. The verdict names the two builds, and the alphabet where `AMS_RUNES` narrows it. Both folders stay for a look until the next run, which deletes what `MADE` lists and nothing else under `HOME`.
+A file that differs is named, and so, apart from those, is one that differs only where it records the folder it was built in. The command exits 1 when a file differs otherwise or only one build has it, 2 when a build failed or the sources moved between the two, and 0 when they agree. It ends with the largest process of each table build. The verdict names the two builds, and the alphabet where `AMS_RUNES` narrows it. Both folders stay for a look until the next run, which deletes what `MADE` lists, apart from the checkouts it keeps, what stands where its sides' builds or runs go, with `--runs` `INPUTS` and `WORK` too, its own checkout where `MADE` does not list it, and `GONE`, and nothing else under `HOME` outside a checkout it keeps, where `_make_checkout` says what it deletes.
 
 The argument is a Blood version or a commit. A build with that one is made first, and then a build with today's packages and the version `engine/package.lock` pins:
 
 - A version, such as `0.0.21`, compiles today's packages, with their lock made again for that version. It has to be installed beside the pinned one, and a line says how to install it when it is not.
 - A commit, for packages that only one of the two versions compiles, gives the first build that commit's packages and the version its lock pins. The Python, the glyph data and the HarfBuzz source are today's in both builds, so a difference can come from the packages' own changes as well as from the compiler, and the commit has to hold the packages that `blood_build.PROGRAMS` names, with programs that take the command lines and requests that today's Python gives them. A commit whose packages and lock are today's is refused. One that differs in the packages alone is a check of that change, with one compiler on both sides, and the verdict says so.
 
-The build with the other version is made in a checkout of its own, `HOME/checkout-<version>`, which each run makes anew: a copy of this checkout's files, with its own lock, compiler's store and `engine/blood-target`, and compiled without Blood's object cache. So nothing the other version compiles there stands where a build of this checkout looks for a program. That holds for the other version's checkout alone: the machine's `~/.cache/blood`, where the compiler keeps this checkout's store too, can hold work of both versions, from the compiles made here before and after a move, and the build with the pinned version uses them as any build here does. Each build's child says which version its programs were compiled with, and any but the one meant fails it.
+The build with the other version is made in a checkout of its own under `HOME`, named by the version and what it is made from (`_checkout_name`): a copy of this checkout's files, with its own lock, compiler's store and `engine/blood-target`, and compiled without Blood's object cache. So nothing the other version compiles there stands where a build of this checkout looks for a program. That holds for the other version's checkout alone: the machine's `~/.cache/blood`, where the compiler keeps this checkout's store too, can hold work of both versions, from the compiles made here before and after a move, and the build with the pinned version uses them as any build here does. Each build's child says which version its programs were compiled with, and any but the one meant fails it. A run keeps the checkout for the next one that compiles the same packages, a commit's or today's, with the same version, and brings its files to what a copy made anew would hold (`_make_checkout`), so a repeat with no edit between compiles nothing there, by the same currency check as every build here. `MADE` lists the kept checkouts, and a run keeps its own and the one used last before it, if a run used that within `KEPT_DAYS` days. Under Blood 0.0.25 and later, a checkout's store is in the Blood cache, and Blood deletes the store of a workspace whose folder is gone once it has been idle for an hour (`blood cache prune`, and the pruning Blood does on its own), so deleting a checkout here takes no step for its store.
 
 Nothing is downloaded for the other version but the HarfBuzz source, where this checkout has none yet either: a compiler or a package that this machine lacks stops the run with the command that gets it.
 
@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import dataclasses
+import functools
 import hashlib
 import importlib
 import io
@@ -29,6 +30,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tarfile
@@ -52,8 +54,22 @@ UNCOMPILED = 3
 FOLDER = b"<the build's folder>"
 # A Blood version, as the argument states it.
 VERSION = re.compile(r"v?(\d+\.\d+\.\d+)")
-# The file under `HOME` that lists what the last run made there, one name a line.
+# The file under `HOME` that lists what the last run made there and the checkouts it kept, one name a line.
 MADE = "made.txt"
+# The folder under `HOME` that `_start` moves each folder it deletes into before it deletes it, and that every run deletes.
+GONE = "deleting"
+# What the name of a side's checkout under `HOME` starts with.
+CHECKOUT = "checkout-"
+# How many checkouts a run keeps at most, its own among them, and for how many days it keeps another that no run has used.
+KEPT_CHECKOUTS = 2
+KEPT_DAYS = 7
+# What a checkout keeps of what its compiles leave, which no copy of the files gives. `.blood` is the folder where Blood keeps a workspace's store in a version such as 0.0.21; 0.0.25 and later keep it in the Blood cache instead, under the path and identity of the checkout's `engine` folder, which `_make_checkout` therefore never makes anew. `blood_build.TARGET` holds the programs, each with the record of its sources that a compile checks before it uses it. The HarfBuzz source's download (`harfbuzz_source.STORE`) is used where its stamp names the hash `uv.lock` pins, and the package's copy of it, its `src` and its stamp, where its stamp holds that hash and the digest of the path and size of each file of the copy, which it checks by nothing else (`blood_harfbuzz.ensure_package_source`).
+KEPT_FOLDERS = frozenset({".blood"})
+KEPT_PATHS = frozenset(
+    path.as_posix()
+    for path in (blood_build.TARGET, harfbuzz_source.STORE, blood_harfbuzz.PACKAGE_HOME / "src")
+)
+KEPT_FILES = frozenset({(blood_harfbuzz.PACKAGE_HOME / harfbuzz_source.STAMP_NAME).as_posix()})
 # What a checkout takes from the commit the argument names.
 PACKAGES = (
     *(path.as_posix() for path in blood_build.WORKSPACE_FILES),
@@ -288,11 +304,19 @@ def _versions(against: str, command: str, runs: bool = False) -> tuple[Side, Sid
         version = blood_build.locked_version(_git("show", lock).decode(), lock)
     environment = {blood_build.TOOLCHAIN_ENV: version, OBJECT_CACHE_ENV: "0"}
     _check_installed(command, version, environment)
-    checkout = HOME / f"checkout-{version}"
+    checkout = HOME / _checkout_name(version, commit)
     return (
         Side(name, f"{whose} packages under Blood {version}", version, checkout, environment, commit),
         Side(pinned, f"today's packages under Blood {pinned}", pinned, ROOT, {}),
     )
+
+
+def _checkout_name(version: str, commit: str | None) -> str:
+    """The name under `HOME` of the checkout where Blood `version` compiles the packages of `commit`, or today's when it names none. A commit's checkout is named by a digest of the packages' entries in it, so two commits whose packages differ never share a checkout or its store, and two whose packages agree do."""
+    if commit is None:
+        return f"{CHECKOUT}{version}-today"
+    entries = _git("ls-tree", "-z", commit, "--", *PACKAGES)
+    return f"{CHECKOUT}{version}-{hashlib.sha256(entries).hexdigest()[:12]}"
 
 
 def program_source(name: str) -> bool:
@@ -376,37 +400,149 @@ def _blood(
 
 
 def _start(sides: Sequence[Side], runs: bool = False) -> None:
-    """Delete what the run before left under `HOME`, which `MADE` lists, and what stands where `sides` go, and list the names this run makes before it makes any: with `runs`, the inputs and each side's folder of runs too."""
+    """Delete what the run before left under `HOME`, which `MADE` lists, apart from the checkouts `_kept` keeps, and what stands where `sides` go, with `runs` `INPUTS` and `WORK` too, and list the names this run makes before it makes any, with the kept checkouts: with `runs`, `INPUTS` and `WORK` among them. A side's checkout that `MADE` does not list is deleted, since no run here made it. A line of `MADE` that is not one name under `HOME`, an empty one among them, is passed over, and a link there is deleted, not what it points to. Each folder is moved into `GONE` before it is deleted, and `GONE` is deleted first, so a run cut off while it deletes leaves no part of a folder under the name a later run keeps."""
     listed = HOME / MADE
     names = [name for side in sides for name in (side.name, f"{side.name}.json")]
-    names += [side.checkout.name for side in sides if side.other]
+    mine = [side.checkout.name for side in sides if side.other]
     if runs:
         names += [INPUTS, WORK]
     earlier = listed.read_text(encoding="utf-8").splitlines() if listed.exists() else []
-    for name in {*earlier, *names}:
+    earlier = [name for name in earlier if name not in {"", ".", "..", GONE} and "/" not in name]
+    kept = _kept([name for name in earlier if name.startswith(CHECKOUT)], mine)
+    gone = HOME / GONE
+    _delete(gone)
+    for name in {*earlier, *names, *mine} - set(kept):
         path = HOME / name
-        if path.is_dir():
-            shutil.rmtree(path)
+        if _is_folder(path):
+            gone.mkdir(exist_ok=True)
+            path.rename(gone / name)
         else:
             path.unlink(missing_ok=True)
+    names += [*mine, *(name for name in kept if name not in mine)]
     listed.write_text("".join(f"{name}\n" for name in names), encoding="utf-8")
+    _delete(gone)
+
+
+def _delete(path: Path) -> None:
+    """Delete `path`: a folder with all it holds, and a link rather than what it points to."""
+    if _is_folder(path):
+        shutil.rmtree(path)
+    else:
+        path.unlink(missing_ok=True)
+
+
+def _kept(held: Sequence[str], mine: Sequence[str]) -> list[str]:
+    """Which of the checkouts `held`, which the run before listed, a run whose sides' checkouts are `mine` keeps: each of `mine` that `held` names, and the others that a run used last, newest first, within `KEPT_DAYS` days, up to `KEPT_CHECKOUTS` in all. A run marks the checkouts it uses by their folder's modification time (`_make_checkout`). A name that is a link is not a checkout, and none of these keeps it."""
+    since = time.time() - KEPT_DAYS * 86400
+    used: list[tuple[float, str]] = []
+    for name in set(held) - set(mine):
+        if _is_folder(HOME / name) and (when := (HOME / name).stat().st_mtime) >= since:
+            used.append((when, name))
+    own = [name for name in mine if name in held and _is_folder(HOME / name)]
+    return own + [name for _when, name in sorted(used, reverse=True)][: max(KEPT_CHECKOUTS - len(mine), 0)]
+
+
+def _is_folder(path: Path) -> bool:
+    """Whether `path` is a folder and not a link to one."""
+    return path.is_dir() and not path.is_symlink()
+
+
+def _kept_place(name: str) -> bool:
+    """Whether the folder `name`, from a checkout's root, holds what that checkout's compiles left, which `_make_checkout` keeps (`KEPT_FOLDERS`, `KEPT_PATHS`)."""
+    return name.rpartition("/")[2] in KEPT_FOLDERS or name in KEPT_PATHS
+
+
+def _clear(checkout: Path, wanted: set[str]) -> None:
+    """Delete from `checkout` every symbolic link, every folder, with all it holds, that stands where `wanted` or `KEPT_FILES` names a file by its path from the root, and every file that neither of them names, outside the folders that `_kept_place` keeps, and then every folder that this leaves empty, outside those too."""
+    folders: list[Path] = []
+    keep = wanted | KEPT_FILES
+    for directory, below, files in os.walk(checkout):
+        here = Path(directory)
+        stay = []
+        for name in below:
+            path = here / name
+            if path.is_symlink():
+                path.unlink()
+            elif (place := path.relative_to(checkout).as_posix()) in keep:
+                shutil.rmtree(path)
+            elif not _kept_place(place):
+                stay.append(name)
+                folders.append(path)
+        below[:] = stay
+        for name in files:
+            path = here / name
+            if path.is_symlink() or path.relative_to(checkout).as_posix() not in keep:
+                path.unlink()
+    for folder in sorted(folders, reverse=True):
+        if not any(folder.iterdir()):
+            folder.rmdir()
+
+
+def _same_file(target: Path, mode: int, data: Callable[[], bytes], size: int) -> bool:
+    """Whether `target` is a file, not a symbolic link, with no other hard link to it, the permission bits `mode`, the size `size` and the bytes `data` gives, which it reads only when the rest agree."""
+    try:
+        there = target.lstat()
+    except FileNotFoundError:
+        return False
+    shape = (stat.S_IFMT(there.st_mode), stat.S_IMODE(there.st_mode), there.st_size, there.st_nlink)
+    if shape != (stat.S_IFREG, mode, size, 1):
+        return False
+    return target.read_bytes() == data()
+
+
+def _unpacked(archive: tarfile.TarFile, checkout: Path) -> list[tarfile.TarInfo]:
+    """The members of `archive` that extracting it into `checkout` would change: each but a file that stands there already, with no other hard link to it, with the bytes and the permission bits its extraction gives (`tarfile.data_filter`)."""
+    changed = []
+    for member in archive.getmembers():
+        if member.isreg():
+            mode = tarfile.data_filter(member, str(checkout)).mode
+            data = functools.partial(_member_bytes, archive, member)
+            if mode is not None and _same_file(checkout / member.name, mode, data, member.size):
+                continue
+        changed.append(member)
+    return changed
+
+
+def _member_bytes(archive: tarfile.TarFile, member: tarfile.TarInfo) -> bytes:
+    """The bytes of the file `member` of `archive`."""
+    extracted = archive.extractfile(member)
+    return extracted.read() if extracted else b""
 
 
 def _make_checkout(side: Side) -> None:
-    """Make `side`'s checkout, which `_start` cleared: a copy of every file of this checkout that git does not ignore, with the Blood packages and their lock from the commit `side` names, if it names one. Raises `BloodError` when the copy fails, on a full disk among others."""
+    """Make `side`'s checkout, or bring the one a run before kept to what a copy made anew would hold: every file of this checkout that git does not ignore, with the Blood packages and their lock from the commit `side` names, if it names one. A file there with the permission bits and bytes of its source and no other hard link to it stays (`_same_file`), and every other is deleted and copied again, or for a commit's package file deleted and extracted again (`_unpacked`), so nothing is written through a link into another place. Every symbolic link, every folder where a source file goes and every file that neither this checkout nor the commit gives is deleted (`_clear`), apart from what the compiles there left (`_kept_place`, `KEPT_FILES`), which the next compile there reuses where its sources or stamp say it is current. The checkout's folder and its `engine` folder stay where they are, and the checkout's folder takes the time of the run as its modification time, which marks it used (`_kept`). Raises `BloodError` when the copy fails, on a full disk among others."""
     listed = _git("ls-files", "-z", "--cached", "--others", "--exclude-standard").decode()
     try:
-        for name in sorted(set(listed.split("\0")) - {""}):
-            if side.commit and name.startswith(PACKAGES):
-                continue
-            # A file deleted in the work tree is listed until the deletion is committed.
-            if (ROOT / name).is_file():
-                (side.checkout / name).parent.mkdir(parents=True, exist_ok=True)
-                (ROOT / name).copy(side.checkout / name)
+        packed = None
+        wanted: set[str] = set()
         if side.commit:
-            packed = io.BytesIO(_git("archive", "--format=tar", side.commit, *PACKAGES))
-            with tarfile.open(fileobj=packed) as archive:
-                archive.extractall(side.checkout, filter="data")
+            packed = _git("archive", "--format=tar", side.commit, *PACKAGES)
+            with tarfile.open(fileobj=io.BytesIO(packed)) as archive:
+                wanted = {member.name for member in archive.getmembers() if not member.isdir()}
+        copied = [
+            name
+            for name in sorted(set(listed.split("\0")) - {""})
+            # A file deleted in the work tree is listed until the deletion is committed.
+            if not (side.commit and name.startswith(PACKAGES)) and (ROOT / name).is_file()
+        ]
+        side.checkout.mkdir(parents=True, exist_ok=True)
+        _clear(side.checkout, wanted | set(copied))
+        for name in copied:
+            source, target = ROOT / name, side.checkout / name
+            here = source.stat()
+            if _same_file(target, stat.S_IMODE(here.st_mode), source.read_bytes, here.st_size):
+                continue
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.unlink(missing_ok=True)
+            source.copy(target, preserve_metadata=True)
+        if packed is not None:
+            with tarfile.open(fileobj=io.BytesIO(packed)) as archive:
+                changed = _unpacked(archive, side.checkout)
+                for member in changed:
+                    if not member.isdir():
+                        (side.checkout / member.name).unlink(missing_ok=True)
+                archive.extractall(side.checkout, members=changed, filter="data")
+        os.utime(side.checkout)
     except (OSError, tarfile.TarError) as error:
         raise blood_build.BloodError(
             f"the checkout {side.checkout.relative_to(ROOT)} could not be made: {error}"
