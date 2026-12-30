@@ -4,7 +4,7 @@
 //
 // Sets: what a stylistic set that settles nothing does to a character alone, or after a ZWNJ, where the two fonts draw it differently under the set and not only as they do without it.
 //
-// Pairs: where a rule that every run is shaped with differs, other than the letters' settling, the cursive attachment and the contextual lookups of `kern`, every ordered pair of the characters outside Quikscript is shaped with kerning on. A unit shows one pair. Of the pairs moved from one placement to another, some have one, which says how many there are and lists them all in its explain panel and its identity. A pair composed otherwise has one, which a machine check approves where it draws as it did, unless it is one glyph that has a unit.
+// Pairs: where a rule that every run is shaped with differs, other than the letters' settling, the cursive attachment and the contextual lookups of `kern`, every ordered pair of the characters outside Quikscript is shaped with kerning on. A unit shows one pair. Of the pairs moved from one placement to another, some have one, which says how many there are and lists them all in its identity. The first of those units lists them in its explain panel too, and each of the others names that unit there instead. A pair composed otherwise has one, which a machine check approves where it draws as it did, unless it is one glyph that has a unit.
 //
 // Contexts: where a rule of `calt` that changes a glyph of no letter differs, such as the namer dot's, every text of three characters around each character it changes is shaped, and the texts whose middle is drawn otherwise share units as the pairs do.
 //
@@ -1000,7 +1000,7 @@ priv fn ReviewBook.code_unit(mut b: ReviewBook, text: [u32], old: Option<str>, n
         "removed" => "$named, $was in the accepted build, is not in the font",
         _ => "$named is $is, where the accepted build has $was",
     }
-    b.shown_unit(ShownChange { what: "at $named", old: was, new: is, sentence, lead: text[0], texts: .None, own: [], kerned: false }, b.settled, text, kind, "its code point alone", judged_whatever_it_draws(kind, text))
+    b.shown_unit(ShownChange { what: "at $named", old: was, new: is, sentence, lead: text[0], texts: .None, own: [], listed_in: .None, kerned: false }, b.settled, text, kind, "its code point alone", judged_whatever_it_draws(kind, text))
 }
 
 /// The glyph that a font's sequences give a base with a selector, or None for a font without the sequence.
@@ -1089,7 +1089,7 @@ pub fn Rest.set_units(rest: Rest, mut book: ReviewBook, mut fonts: InkFonts, set
                 listed.push((was.clone(), is.clone()))
                 let point = "U+${std.text.fmt_hex_u64_upper(code.to_u64(), 4)}"
                 let sentence = "with $set on, $point${if locked { " after a ZWNJ" } else { "" }} is $is, where the accepted build has $was"
-                out.push(book.shown_unit(ShownChange { what: "set $set on ${spaced_points(text)}", old: was, new: is, sentence, lead: code, texts: .None, own: [], kerned: false }, book.name_list([set.clone()]), text, "changed", "its code point alone under the set", false))
+                out.push(book.shown_unit(ShownChange { what: "set $set on ${spaced_points(text)}", old: was, new: is, sentence, lead: code, texts: .None, own: [], listed_in: .None, kerned: false }, book.name_list([set.clone()]), text, "changed", "its code point alone under the set", false))
             }
         }
     }
@@ -1337,9 +1337,10 @@ priv fn spelled_texts(texts: [Vec<u32>]) -> str {
 priv fn ReviewBook.difference_units(mut b: ReviewBook, move d: TextDifference, texts: [Vec<u32>], mut out: Vec<ReviewUnit>) {
     let sample = sampled(texts)
     let shares = shared_out(texts, sample)
+    let first = "unit 1 of the ${sample.len()}, which shows ${plus_points(sample[0])}"
     for at in 0..sample.len() {
         let sentence = "${counted(texts.len(), d.noun)}${d.how} ${if texts.len() == 1 { "is" } else { "are" }} ${d.verb}: ${d.after}, where the accepted build has ${d.before}. ${of_the_units(at, sample.len(), shares[at].len())}"
-        out.push(b.shown_unit(ShownChange { what: "${d.what} ${plus_points(sample[at])}", old: d.before.clone(), new: d.after.clone(), sentence, lead: sample[at][0], texts: .Some(spelled_texts(texts)), own: shares[at].clone(), kerned: d.kerned }, b.settled, sample[at], "changed", d.by, true))
+        out.push(b.shown_unit(ShownChange { what: "${d.what} ${plus_points(sample[at])}", old: d.before.clone(), new: d.after.clone(), sentence, lead: sample[at][0], texts: .Some(spelled_texts(texts)), own: shares[at].clone(), listed_in: if at == 0 { .None } else { .Some(first.clone()) }, kerned: d.kerned }, b.settled, sample[at], "changed", d.by, true))
     }
 }
 
@@ -1354,6 +1355,6 @@ priv struct ComposedPair {
 priv fn ReviewBook.composed_units(mut b: ReviewBook, pairs: [ComposedPair], by: str, mut out: Vec<ReviewUnit>) {
     for pair in pairs {
         let sentence = "${plus_points(pair.text)} is ${pair.new}, where the accepted build has ${pair.old}"
-        out.push(b.shown_unit(ShownChange { what: "pairs ${plus_points(pair.text)}", old: pair.old.clone(), new: pair.new.clone(), sentence, lead: pair.text[0], texts: .Some("${plus_points(pair.text)} ${pair.old} -> ${pair.new}"), own: [[pair.text[0], pair.text[1]]], kerned: true }, b.settled, pair.text, "changed", by, false))
+        out.push(b.shown_unit(ShownChange { what: "pairs ${plus_points(pair.text)}", old: pair.old.clone(), new: pair.new.clone(), sentence, lead: pair.text[0], texts: .Some("${plus_points(pair.text)} ${pair.old} -> ${pair.new}"), own: [[pair.text[0], pair.text[1]]], listed_in: .None, kerned: true }, b.settled, pair.text, "changed", by, false))
     }
 }

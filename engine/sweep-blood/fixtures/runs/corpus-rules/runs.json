@@ -833,39 +833,69 @@
       "kerning": false,
       "@phrases": {
        "explain": [
-        "\n  before: periodcentered.lowered\n  after:  periodcentered\n  every text: U+0020+00B7+E670 U+00B7+00B7+E670 U+200C+00B7+E670 U+E652+00B7+E670 U+E665+00B7+E670 U+E670+00B7+E670"
+        "\n  before: periodcentered.lowered\n  after:  periodcentered\n  every text: "
        ]
       }
      },
      "glyph contexts U+0020+00B7+E670: periodcentered.lowered -> periodcentered": {
       "group": "non-quikscript",
       "codepoints": "0020:00B7:E670",
-      "summary": "6 texts of three characters are drawn differently in the middle: periodcentered, where the accepted build has periodcentered.lowered. This is unit 1 of the 6 that show them, and its verdict is for this one"
+      "summary": "6 texts of three characters are drawn differently in the middle: periodcentered, where the accepted build has periodcentered.lowered. This is unit 1 of the 6 that show them, and its verdict is for this one",
+      "@phrases": {
+       "explain": [
+        "\n  every text: U+0020+00B7+E670 U+00B7+00B7+E670 U+200C+00B7+E670 U+E652+00B7+E670 U+E665+00B7+E670 U+E670+00B7+E670"
+       ]
+      }
      },
      "glyph contexts U+00B7+00B7+E670: periodcentered.lowered -> periodcentered": {
       "group": "non-quikscript",
       "codepoints": "00B7:00B7:E670",
-      "summary": "6 texts of three characters are drawn differently in the middle: periodcentered, where the accepted build has periodcentered.lowered. This is unit 2 of the 6 that show them, and its verdict is for this one"
+      "summary": "6 texts of three characters are drawn differently in the middle: periodcentered, where the accepted build has periodcentered.lowered. This is unit 2 of the 6 that show them, and its verdict is for this one",
+      "@phrases": {
+       "explain": [
+        "\n  every text: listed in unit 1 of the 6, which shows U+0020+00B7+E670"
+       ]
+      }
      },
      "glyph contexts U+200C+00B7+E670: periodcentered.lowered -> periodcentered": {
       "group": "non-quikscript",
       "codepoints": "200C:00B7:E670",
-      "summary": "6 texts of three characters are drawn differently in the middle: periodcentered, where the accepted build has periodcentered.lowered. This is unit 3 of the 6 that show them, and its verdict is for this one"
+      "summary": "6 texts of three characters are drawn differently in the middle: periodcentered, where the accepted build has periodcentered.lowered. This is unit 3 of the 6 that show them, and its verdict is for this one",
+      "@phrases": {
+       "explain": [
+        "\n  every text: listed in unit 1 of the 6, which shows U+0020+00B7+E670"
+       ]
+      }
      },
      "glyph contexts U+E652+00B7+E670: periodcentered.lowered -> periodcentered": {
       "group": "qsTea",
       "codepoints": "E652:00B7:E670",
-      "summary": "6 texts of three characters are drawn differently in the middle: periodcentered, where the accepted build has periodcentered.lowered. This is unit 4 of the 6 that show them, and its verdict is for this one"
+      "summary": "6 texts of three characters are drawn differently in the middle: periodcentered, where the accepted build has periodcentered.lowered. This is unit 4 of the 6 that show them, and its verdict is for this one",
+      "@phrases": {
+       "explain": [
+        "\n  every text: listed in unit 1 of the 6, which shows U+0020+00B7+E670"
+       ]
+      }
      },
      "glyph contexts U+E665+00B7+E670: periodcentered.lowered -> periodcentered": {
       "group": "qsMay",
       "codepoints": "E665:00B7:E670",
-      "summary": "6 texts of three characters are drawn differently in the middle: periodcentered, where the accepted build has periodcentered.lowered. This is unit 5 of the 6 that show them, and its verdict is for this one"
+      "summary": "6 texts of three characters are drawn differently in the middle: periodcentered, where the accepted build has periodcentered.lowered. This is unit 5 of the 6 that show them, and its verdict is for this one",
+      "@phrases": {
+       "explain": [
+        "\n  every text: listed in unit 1 of the 6, which shows U+0020+00B7+E670"
+       ]
+      }
      },
      "glyph contexts U+E670+00B7+E670: periodcentered.lowered -> periodcentered": {
       "group": "qsIt",
       "codepoints": "E670:00B7:E670",
-      "summary": "6 texts of three characters are drawn differently in the middle: periodcentered, where the accepted build has periodcentered.lowered. This is unit 6 of the 6 that show them, and its verdict is for this one"
+      "summary": "6 texts of three characters are drawn differently in the middle: periodcentered, where the accepted build has periodcentered.lowered. This is unit 6 of the 6 that show them, and its verdict is for this one",
+      "@phrases": {
+       "explain": [
+        "\n  every text: listed in unit 1 of the 6, which shows U+0020+00B7+E670"
+       ]
+      }
      }
     }
    },

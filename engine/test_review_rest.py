@@ -1012,6 +1012,30 @@ def test_a_composition_says_the_glyphs_and_an_approval_is_of_them_alone(world, t
     assert units[0]["id"] != units[1]["id"]
 
 
+def test_the_first_unit_of_a_difference_lists_its_pairs_and_the_others_name_it(world, tmp_path):
+    """The new build kerns no pair outside Quikscript before `j`: one difference, whose units each show one pair."""
+    font = _font(leaves_space_for_j=lambda name: name.startswith("qs"))
+    corpus = _against(world, _built(tmp_path / "new", "fp-new", font=font))
+    units = [unit for unit in corpus.units if unit["row_key"].startswith("glyph pairs ")]
+    assert len(units) > 2
+    listing = [
+        line for unit in units for line in unit["explain"].split("\n") if line.startswith("  every pair: ")
+    ]
+    (full,) = [line for line in listing if " listed in " not in line]
+    (first,) = [unit for unit in units if f"This is unit 1 of the {len(units)} " in unit["explain"]]
+    assert full in first["explain"].split("\n")
+    shown = first["row_key"].removeprefix("glyph pairs ").split(":")[0]
+    pointer = f"  every pair: listed in unit 1 of the {len(units)}, which shows {shown}"
+    assert sorted(listing) == sorted([full] + [pointer] * (len(units) - 1))
+    owned = [
+        line.removeprefix("  the verdict is for: ").split()
+        for unit in units
+        for line in unit["explain"].split("\n")
+        if line.startswith("  the verdict is for: ")
+    ]
+    assert sorted(full.split()[2:]) == sorted(text for texts in owned for text in texts)
+
+
 @pytest.mark.parametrize("redrawn", [False, True])
 def test_a_rule_is_shown_by_a_unit_that_holds_a_glyph_of_each_of_its_places(world, tmp_path, redrawn):
     """The mark moves on a letter, which a unit shows, and on an alternate no code point has, which nothing does, though the unit holds the mark, and another unit the alternate when it is redrawn too."""

@@ -433,7 +433,7 @@ priv fn ReviewBook.push_part_facts(b: ReviewBook, mut out: str, part: ReviewUnit
         .Shown { at } => {
             let shown: view ShownChange = b.shown[at]
             out.push("\n  before: ${shown.old}\n  after:  ${shown.new}")
-            if shown.texts is .Some(texts) { out.push("\n  every ${if shown.kerned { "pair" } else { "text" }}: $texts") }
+            if shown.texts is .Some(texts) { out.push("\n  every ${if shown.kerned { "pair" } else { "text" }}: ${if shown.listed_in is .Some(first) { "listed in $first" } else { texts.clone() }}") }
             if !shown.own.is_empty() { out.push("\n  the verdict is for: ${spelled_texts(shown.own)}") }
         }
         .Kern { at } => {

@@ -114,6 +114,8 @@ pub struct ShownChange {
     pub texts: Option<str>,
     /// Of those, the texts its verdict is for: the ones it shows, and the ones that no unit shows and that share a character with one of its own. Empty for a unit of one text.
     pub own: Vec<Vec<u32>>,
+    /// The unit whose explain panel lists `texts`, as words, where this one's points to it instead: every unit of a difference but the first. None where its panel lists them.
+    pub listed_in: Option<str>,
     /// Whether it is shaped with kerning on, as a unit of pairs outside Quikscript is.
     pub kerned: bool,
 }
