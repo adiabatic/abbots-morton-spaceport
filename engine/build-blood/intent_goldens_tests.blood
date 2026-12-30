@@ -379,13 +379,19 @@ test "a read-back given the sources says what one given their intent says, and t
                 },
                 _ => {
                     let .Some(node) = held else { assert false }
-                    assert_same_text(key.to_owned(), ams_sweep.json_line(given, node), ams_sweep.json_line(report, report.value(checked, at)))
+                    let said = ams_sweep.json_line(report, report.value(checked, at))
+                    // How many pairs the glyph files kern in Bold is one of the details.
+                    if key == "bold" { said = "${said[..said.find(",\"kern_pairs\"")?]}}" }
+                    assert_same_text(key.to_owned(), ams_sweep.json_line(given, node), said)
                 },
             }
         }
         assert details == 3 && given.len(given_checked) == report.len(checked) - 3
         let (lines, given_lines) = (ams_sweep.field_of(report, report.root, "divergences"), ams_sweep.field_of(given, given.root, "divergences"))
-        for at in 0..given.len(given_lines) { assert report.text(report.item(lines, at)) == given.text(given.item(given_lines, at)) }
+        // Every line of the one given the intent, in its order. The other has the details' lines among them.
+        let next: u64 = 0
+        for at in 0..report.len(lines) { if next < given.len(given_lines) && report.text(report.item(lines, at)) == given.text(given.item(given_lines, next)) { next += 1 } }
+        assert next == given.len(given_lines) && next > 0
     }
 }
 

@@ -70,155 +70,6 @@
   },
   "gasp": {"version": 0, "gaspRange": {"65535": 1}},
   "GDEF": {"Version": 65536, "GlyphClassDef": {"1": "A Aacute", "3": "uni0301"}},
-  "GPOS": {
-   "Version": 65536,
-   "ScriptList": {
-    "ScriptRecord": [
-     {
-      "ScriptTag": "DFLT",
-      "Script": {"DefaultLangSys": {"ReqFeatureIndex": 65535, "FeatureIndex": [0, 1]}, "LangSysRecord": []}
-     }
-    ]
-   },
-   "FeatureList": {
-    "FeatureRecord": [
-     {"FeatureTag": "kern", "Feature": {"LookupListIndex": [0, 4]}},
-     {"FeatureTag": "mark", "Feature": {"LookupListIndex": [1]}}
-    ]
-   },
-   "LookupList": {
-    "Lookup": [
-     {
-      "LookupType": 2,
-      "LookupFlag": 8,
-      "SubTable": [
-       {
-        "Format": 2,
-        "Coverage": "A Aacute",
-        "ValueFormat1": 4,
-        "ValueFormat2": 0,
-        "ClassDef1": {},
-        "ClassDef2": {"1": "acute"},
-        "Class1Record": [{"Class2Record": [{"Value1": {"XAdvance": 0}}, {"Value1": {"XAdvance": -50}}]}]
-       }
-      ]
-     },
-     {
-      "LookupType": 4,
-      "LookupFlag": 0,
-      "SubTable": [
-       {
-        "Format": 1,
-        "MarkArray": {
-         "MarkRecord": {
-          "uni0301": {"Class": 0, "MarkAnchor": {"Format": 1, "XCoordinate": 0, "YCoordinate": 300}}
-         }
-        },
-        "BaseArray": {
-         "BaseRecord": {
-          "A": {"BaseAnchor": [{"Format": 1, "XCoordinate": 100, "YCoordinate": 300}]},
-          "Aacute": {"BaseAnchor": [{"Format": 1, "XCoordinate": 100, "YCoordinate": 450}]}
-         }
-        }
-       }
-      ]
-     },
-     {
-      "LookupType": 1,
-      "LookupFlag": 0,
-      "SubTable": [{"Format": 1, "Coverage": "qsPea", "ValueFormat": 4, "Value": {"XAdvance": -100}}]
-     },
-     {
-      "LookupType": 1,
-      "LookupFlag": 0,
-      "SubTable": [
-       {
-        "Format": 1,
-        "Coverage": "space periodcentered qsPea qsTea qsTea.ss06",
-        "ValueFormat": 4,
-        "Value": {"XAdvance": -50}
-       }
-      ]
-     },
-     {
-      "LookupType": 8,
-      "LookupFlag": 8,
-      "SubTable": [
-       {
-        "Format": 3,
-        "BacktrackCoverage": [],
-        "InputCoverage": ["periodcentered"],
-        "LookAheadCoverage": ["qsPea"],
-        "PosLookupRecord": ["0:3"]
-       },
-       {
-        "Format": 3,
-        "BacktrackCoverage": [],
-        "InputCoverage": ["periodcentered"],
-        "LookAheadCoverage": ["uni200C", "qsPea"],
-        "PosLookupRecord": ["0:3"]
-       },
-       {
-        "Format": 3,
-        "BacktrackCoverage": [],
-        "InputCoverage": ["qsPea"],
-        "LookAheadCoverage": ["qsTea qsTea.ss06"],
-        "PosLookupRecord": ["0:2"]
-       },
-       {
-        "Format": 3,
-        "BacktrackCoverage": [],
-        "InputCoverage": ["qsPea"],
-        "LookAheadCoverage": ["uni200C", "qsTea qsTea.ss06"],
-        "PosLookupRecord": ["0:2"]
-       },
-       {
-        "Format": 3,
-        "BacktrackCoverage": [],
-        "InputCoverage": ["qsPea"],
-        "LookAheadCoverage": ["space"],
-        "PosLookupRecord": ["0:3"]
-       },
-       {
-        "Format": 3,
-        "BacktrackCoverage": [],
-        "InputCoverage": ["qsPea"],
-        "LookAheadCoverage": ["uni200C", "space"],
-        "PosLookupRecord": ["0:3"]
-       },
-       {
-        "Format": 3,
-        "BacktrackCoverage": [],
-        "InputCoverage": ["qsTea qsTea.ss06"],
-        "LookAheadCoverage": ["space qsTea qsTea.ss06"],
-        "PosLookupRecord": ["0:3"]
-       },
-       {
-        "Format": 3,
-        "BacktrackCoverage": [],
-        "InputCoverage": ["qsTea qsTea.ss06"],
-        "LookAheadCoverage": ["uni200C", "space qsTea qsTea.ss06"],
-        "PosLookupRecord": ["0:3"]
-       },
-       {
-        "Format": 3,
-        "BacktrackCoverage": [],
-        "InputCoverage": ["space"],
-        "LookAheadCoverage": ["space"],
-        "PosLookupRecord": ["0:3"]
-       },
-       {
-        "Format": 3,
-        "BacktrackCoverage": [],
-        "InputCoverage": ["space"],
-        "LookAheadCoverage": ["uni200C", "space"],
-        "PosLookupRecord": ["0:3"]
-       }
-      ]
-     }
-    ]
-   }
-  },
   "GSUB": {
    "Version": 65536,
    "ScriptList": {
@@ -527,6 +378,155 @@
     "FontBBox": [-50, -150, 250, 400]
    },
    "private": {}
+  },
+  "GPOS": {
+   "Version": 65536,
+   "ScriptList": {
+    "ScriptRecord": [
+     {
+      "ScriptTag": "DFLT",
+      "Script": {"DefaultLangSys": {"ReqFeatureIndex": 65535, "FeatureIndex": [0, 1]}, "LangSysRecord": []}
+     }
+    ]
+   },
+   "FeatureList": {
+    "FeatureRecord": [
+     {"FeatureTag": "kern", "Feature": {"LookupListIndex": [0, 4]}},
+     {"FeatureTag": "mark", "Feature": {"LookupListIndex": [1]}}
+    ]
+   },
+   "LookupList": {
+    "Lookup": [
+     {
+      "LookupType": 2,
+      "LookupFlag": 8,
+      "SubTable": [
+       {
+        "Format": 2,
+        "Coverage": "A Aacute",
+        "ValueFormat1": 4,
+        "ValueFormat2": 0,
+        "ClassDef1": {},
+        "ClassDef2": {"1": "acute"},
+        "Class1Record": [{"Class2Record": [{"Value1": {"XAdvance": 0}}, {"Value1": {"XAdvance": -50}}]}]
+       }
+      ]
+     },
+     {
+      "LookupType": 4,
+      "LookupFlag": 0,
+      "SubTable": [
+       {
+        "Format": 1,
+        "MarkArray": {
+         "MarkRecord": {
+          "uni0301": {"Class": 0, "MarkAnchor": {"Format": 1, "XCoordinate": 0, "YCoordinate": 300}}
+         }
+        },
+        "BaseArray": {
+         "BaseRecord": {
+          "A": {"BaseAnchor": [{"Format": 1, "XCoordinate": 100, "YCoordinate": 300}]},
+          "Aacute": {"BaseAnchor": [{"Format": 1, "XCoordinate": 100, "YCoordinate": 450}]}
+         }
+        }
+       }
+      ]
+     },
+     {
+      "LookupType": 1,
+      "LookupFlag": 0,
+      "SubTable": [{"Format": 1, "Coverage": "qsPea", "ValueFormat": 4, "Value": {"XAdvance": -100}}]
+     },
+     {
+      "LookupType": 1,
+      "LookupFlag": 0,
+      "SubTable": [
+       {
+        "Format": 1,
+        "Coverage": "space periodcentered qsPea qsTea qsTea.ss06",
+        "ValueFormat": 4,
+        "Value": {"XAdvance": -50}
+       }
+      ]
+     },
+     {
+      "LookupType": 8,
+      "LookupFlag": 8,
+      "SubTable": [
+       {
+        "Format": 3,
+        "BacktrackCoverage": [],
+        "InputCoverage": ["periodcentered"],
+        "LookAheadCoverage": ["qsPea"],
+        "PosLookupRecord": ["0:3"]
+       },
+       {
+        "Format": 3,
+        "BacktrackCoverage": [],
+        "InputCoverage": ["periodcentered"],
+        "LookAheadCoverage": ["uni200C", "qsPea"],
+        "PosLookupRecord": ["0:3"]
+       },
+       {
+        "Format": 3,
+        "BacktrackCoverage": [],
+        "InputCoverage": ["qsPea"],
+        "LookAheadCoverage": ["qsTea qsTea.ss06"],
+        "PosLookupRecord": ["0:2"]
+       },
+       {
+        "Format": 3,
+        "BacktrackCoverage": [],
+        "InputCoverage": ["qsPea"],
+        "LookAheadCoverage": ["uni200C", "qsTea qsTea.ss06"],
+        "PosLookupRecord": ["0:2"]
+       },
+       {
+        "Format": 3,
+        "BacktrackCoverage": [],
+        "InputCoverage": ["qsPea"],
+        "LookAheadCoverage": ["space"],
+        "PosLookupRecord": ["0:3"]
+       },
+       {
+        "Format": 3,
+        "BacktrackCoverage": [],
+        "InputCoverage": ["qsPea"],
+        "LookAheadCoverage": ["uni200C", "space"],
+        "PosLookupRecord": ["0:3"]
+       },
+       {
+        "Format": 3,
+        "BacktrackCoverage": [],
+        "InputCoverage": ["qsTea qsTea.ss06"],
+        "LookAheadCoverage": ["space qsTea qsTea.ss06"],
+        "PosLookupRecord": ["0:3"]
+       },
+       {
+        "Format": 3,
+        "BacktrackCoverage": [],
+        "InputCoverage": ["qsTea qsTea.ss06"],
+        "LookAheadCoverage": ["uni200C", "space qsTea qsTea.ss06"],
+        "PosLookupRecord": ["0:3"]
+       },
+       {
+        "Format": 3,
+        "BacktrackCoverage": [],
+        "InputCoverage": ["space"],
+        "LookAheadCoverage": ["space"],
+        "PosLookupRecord": ["0:3"]
+       },
+       {
+        "Format": 3,
+        "BacktrackCoverage": [],
+        "InputCoverage": ["space"],
+        "LookAheadCoverage": ["uni200C", "space"],
+        "PosLookupRecord": ["0:3"]
+       }
+      ]
+     }
+    ]
+   }
   }
  },
  "Bold": {
@@ -567,15 +567,15 @@
     "contours": [[[0, 300], [75, 300], [75, 350], [125, 350], [125, 400], [50, 400], [50, 350], [0, 350]]]
    },
    "periodcentered": {
-    "advance": 100,
+    "advance": 125,
     "lsb": 0,
-    "width": 100,
+    "width": 125,
     "contours": [[[0, 150], [75, 150], [75, 200], [0, 200]]]
    },
    "periodcentered.lowered": {
-    "advance": 100,
+    "advance": 125,
     "lsb": 0,
-    "width": 100,
+    "width": 125,
     "contours": [[[0, 100], [75, 100], [75, 150], [0, 150]]]
    },
    "Aacute": {
@@ -609,33 +609,33 @@
    },
    "uni200C": {"advance": 0, "lsb": 0, "width": 0, "contours": []},
    "qsPea": {
-    "advance": 200,
+    "advance": 225,
     "lsb": 0,
-    "width": 200,
+    "width": 225,
     "contours": [[[100, 0], [175, 0], [175, 150], [75, 150], [75, 300], [0, 300], [0, 100], [100, 100]]]
    },
    "qsTea": {
-    "advance": 200,
+    "advance": 225,
     "lsb": 0,
-    "width": 200,
+    "width": 225,
     "contours": [[[50, 0], [125, 0], [125, 250], [175, 250], [175, 300], [0, 300], [0, 250], [50, 250]]]
    },
    "qsTea.half": {
-    "advance": 200,
+    "advance": 225,
     "lsb": 0,
-    "width": 200,
+    "width": 225,
     "contours": [[[50, 0], [125, 0], [125, 300], [0, 300], [0, 250], [50, 250]]]
    },
    "qsTea.ss06": {
-    "advance": 200,
+    "advance": 225,
     "lsb": 0,
-    "width": 200,
+    "width": 225,
     "contours": [[[50, 0], [125, 0], [125, 300], [0, 300], [0, 200], [50, 200]]]
    },
    "qsOy": {
-    "advance": 200,
+    "advance": 225,
     "lsb": 0,
-    "width": 200,
+    "width": 225,
     "contours": [
      [[100, -150], [175, -150], [175, 300], [0, 300], [0, 100], [100, 100]],
      [[75, 150], [75, 250], [100, 250], [100, 150]]
@@ -705,7 +705,7 @@
   },
   "OS/2": {
    "version": 4,
-   "xAvgCharWidth": 192,
+   "xAvgCharWidth": 206,
    "usWeightClass": 700,
    "usWidthClass": 5,
    "fsType": 0,
@@ -762,6 +762,185 @@
     "FontBBox": [-50, -150, 275, 400]
    },
    "private": {}
+  },
+  "GPOS": {
+   "Version": 65536,
+   "ScriptList": {
+    "ScriptRecord": [
+     {
+      "ScriptTag": "DFLT",
+      "Script": {"DefaultLangSys": {"ReqFeatureIndex": 65535, "FeatureIndex": [0, 1]}, "LangSysRecord": []}
+     }
+    ]
+   },
+   "FeatureList": {
+    "FeatureRecord": [
+     {"FeatureTag": "kern", "Feature": {"LookupListIndex": [0, 1, 2, 6]}},
+     {"FeatureTag": "mark", "Feature": {"LookupListIndex": [3]}}
+    ]
+   },
+   "LookupList": {
+    "Lookup": [
+     {
+      "LookupType": 2,
+      "LookupFlag": 8,
+      "SubTable": [
+       {
+        "Format": 2,
+        "Coverage": "A Aacute",
+        "ValueFormat1": 4,
+        "ValueFormat2": 0,
+        "ClassDef1": {},
+        "ClassDef2": {"1": "acute"},
+        "Class1Record": [{"Class2Record": [{"Value1": {"XAdvance": 0}}, {"Value1": {"XAdvance": -50}}]}]
+       }
+      ]
+     },
+     {
+      "LookupType": 2,
+      "LookupFlag": 8,
+      "SubTable": [
+       {
+        "Format": 2,
+        "Coverage": "A acute Aacute u10450",
+        "ValueFormat1": 4,
+        "ValueFormat2": 0,
+        "ClassDef1": {},
+        "ClassDef2": {"1": "qsPea qsTea qsTea.half qsTea.ss06 qsOy"},
+        "Class1Record": [{"Class2Record": [{"Value1": {"XAdvance": 0}}, {"Value1": {"XAdvance": 25}}]}]
+       }
+      ]
+     },
+     {
+      "LookupType": 2,
+      "LookupFlag": 8,
+      "SubTable": [
+       {
+        "Format": 2,
+        "Coverage": "periodcentered periodcentered.lowered",
+        "ValueFormat1": 4,
+        "ValueFormat2": 0,
+        "ClassDef1": {},
+        "ClassDef2": {"1": "space A acute periodcentered periodcentered.lowered Aacute u10450"},
+        "Class1Record": [{"Class2Record": [{"Value1": {"XAdvance": 0}}, {"Value1": {"XAdvance": -25}}]}]
+       }
+      ]
+     },
+     {
+      "LookupType": 4,
+      "LookupFlag": 0,
+      "SubTable": [
+       {
+        "Format": 1,
+        "MarkArray": {
+         "MarkRecord": {
+          "uni0301": {"Class": 0, "MarkAnchor": {"Format": 1, "XCoordinate": 0, "YCoordinate": 300}}
+         }
+        },
+        "BaseArray": {
+         "BaseRecord": {
+          "A": {"BaseAnchor": [{"Format": 1, "XCoordinate": 100, "YCoordinate": 300}]},
+          "Aacute": {"BaseAnchor": [{"Format": 1, "XCoordinate": 100, "YCoordinate": 450}]}
+         }
+        }
+       }
+      ]
+     },
+     {
+      "LookupType": 1,
+      "LookupFlag": 0,
+      "SubTable": [{"Format": 1, "Coverage": "qsPea", "ValueFormat": 4, "Value": {"XAdvance": -100}}]
+     },
+     {
+      "LookupType": 1,
+      "LookupFlag": 0,
+      "SubTable": [
+       {
+        "Format": 1,
+        "Coverage": "space periodcentered qsPea qsTea qsTea.ss06",
+        "ValueFormat": 4,
+        "Value": {"XAdvance": -50}
+       }
+      ]
+     },
+     {
+      "LookupType": 8,
+      "LookupFlag": 8,
+      "SubTable": [
+       {
+        "Format": 3,
+        "BacktrackCoverage": [],
+        "InputCoverage": ["periodcentered"],
+        "LookAheadCoverage": ["qsPea"],
+        "PosLookupRecord": ["0:5"]
+       },
+       {
+        "Format": 3,
+        "BacktrackCoverage": [],
+        "InputCoverage": ["periodcentered"],
+        "LookAheadCoverage": ["uni200C", "qsPea"],
+        "PosLookupRecord": ["0:5"]
+       },
+       {
+        "Format": 3,
+        "BacktrackCoverage": [],
+        "InputCoverage": ["qsPea"],
+        "LookAheadCoverage": ["qsTea qsTea.ss06"],
+        "PosLookupRecord": ["0:4"]
+       },
+       {
+        "Format": 3,
+        "BacktrackCoverage": [],
+        "InputCoverage": ["qsPea"],
+        "LookAheadCoverage": ["uni200C", "qsTea qsTea.ss06"],
+        "PosLookupRecord": ["0:4"]
+       },
+       {
+        "Format": 3,
+        "BacktrackCoverage": [],
+        "InputCoverage": ["qsPea"],
+        "LookAheadCoverage": ["space"],
+        "PosLookupRecord": ["0:5"]
+       },
+       {
+        "Format": 3,
+        "BacktrackCoverage": [],
+        "InputCoverage": ["qsPea"],
+        "LookAheadCoverage": ["uni200C", "space"],
+        "PosLookupRecord": ["0:5"]
+       },
+       {
+        "Format": 3,
+        "BacktrackCoverage": [],
+        "InputCoverage": ["qsTea qsTea.ss06"],
+        "LookAheadCoverage": ["space qsTea qsTea.ss06"],
+        "PosLookupRecord": ["0:5"]
+       },
+       {
+        "Format": 3,
+        "BacktrackCoverage": [],
+        "InputCoverage": ["qsTea qsTea.ss06"],
+        "LookAheadCoverage": ["uni200C", "space qsTea qsTea.ss06"],
+        "PosLookupRecord": ["0:5"]
+       },
+       {
+        "Format": 3,
+        "BacktrackCoverage": [],
+        "InputCoverage": ["space"],
+        "LookAheadCoverage": ["space"],
+        "PosLookupRecord": ["0:5"]
+       },
+       {
+        "Format": 3,
+        "BacktrackCoverage": [],
+        "InputCoverage": ["space"],
+        "LookAheadCoverage": ["uni200C", "space"],
+        "PosLookupRecord": ["0:5"]
+       }
+      ]
+     }
+    ]
+   }
   }
  }
 }

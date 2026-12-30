@@ -530,11 +530,12 @@ class TestTheFullFont:
         )
 
     def test_a_weight_with_the_other_ones_kerning_is_told(self, full, tmp_path):
-        """Each weight's GPOS is held to the glyph files' rules for that weight, so neither passes with the other's."""
+        """Each weight's GPOS is held to the glyph files' rules for that weight and to where its joins leave a letter, so neither passes with the other's."""
         swapped = tmp_path / "swapped.otf"
-        for given, taken, stage in (
-            (full.bold, full.font, "bold: Latin kern: "),
-            (full.font, full.bold, "Latin kern: "),
+        # Regular's own checks refuse the joins and the room of the namer dot that Bold's GPOS has.
+        for given, taken, stage, others in (
+            (full.bold, full.font, "bold: Latin kern: ", ("bold: cursive y",)),
+            (full.font, full.bold, "Latin kern: ", ("cursive y", "foreign lookups: ")),
         ):
             _with_gpos(given, swapped, lambda _own, other=taken: _gpos(other))
             fonts = (full.font, swapped) if given == full.bold else (swapped, full.bold)
@@ -546,8 +547,12 @@ class TestTheFullFont:
                 intent_sources=full.sources,
             ).report
             lines = report["divergences"]
-            assert lines and all(line.startswith(stage) for line in lines), lines
-            assert report["checked"]["intent_divergences"] == report["divergence_count"] == len(lines)
+            of_rules = [line for line in lines if line.startswith(stage)]
+            beside = [line for line in lines if line not in of_rules]
+            assert of_rules and len(lines) == report["divergence_count"], lines
+            assert all(any(line.startswith(start) for line in beside) for start in others), lines
+            assert all(line.startswith(others) for line in beside), lines
+            assert report["checked"]["intent_divergences"] == len(of_rules)
 
     @pytest.mark.parametrize(
         ("kind", "place", "stage", "intended"),

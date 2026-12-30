@@ -1,6 +1,6 @@
 // The Latin features the build intends, computed from the glyph files apart from the compile and its feature code, and the font's lookups held to them by what they do to a pair or a glyph, whatever subtables they are written in: what the font lacks, what it does beside, and what it does by another value.
 //
-// - `kern`. A rule adds its value to the advance of each of its left glyphs before each of its right glyphs, and a pair that two rules name takes the sum. A rule with `weights` holds in the weights it lists alone, so that Bold's lookups are held to other rules than Regular's. A family or stance name reaches the glyph of that name and those named with a `.` after it. A rule without a left selector takes every glyph whose record does not list the rule. A rule with a `left_quikscript` or a `right_quikscript` takes every Quikscript letter on that side where it is true, and every other glyph, the angle parentheses among them, where it is false. A glyph is on a side where one that it kerns as is, unless a name or a record keeps one of them off: a composite kerns as its base, and a glyph whose record names another in `kerns_as` as that one alone. Combining marks are on neither side, and a pair with one counts as moved only by a lookup that does not pass over marks. A rule with an `apart` sets how many blank pixels its weight has between the ink of each of its pairs, whatever the values of the others come to, and the last one that names a pair decides: the pair is moved to where the glyphs' ink, as `readback_ink.blood` draws it for Regular, is that far apart wherever it is level or meets at an edge or a corner, but, where the rule has a `closer_by_at_most`, no more than that many pixels past where the boxes around the ink are that far apart. That holds for two glyphs side by side. With a mark between them or after them the pair has the values alone, which is held as well.
+// - `kern`. A rule adds its value to the advance of each of its left glyphs before each of its right glyphs, and a pair that two rules name takes the sum. A rule with `weights` holds in the weights it lists alone, so that Bold's lookups are held to other rules than Regular's. A family or stance name reaches the glyph of that name and those named with a `.` after it. A rule without a left selector takes every glyph whose record does not list the rule. A rule with a `left_quikscript` or a `right_quikscript` takes every Quikscript letter on that side where it is true, and every other glyph, the angle parentheses among them, where it is false. A glyph is on a side where one that it kerns as is, unless a name or a record keeps one of them off: a composite kerns as its base, and a glyph whose record names another in `kerns_as` as that one alone. Combining marks are on neither side, and a pair with one counts as moved only by a lookup that does not pass over marks. A rule with an `apart` sets how many blank pixels its weight has between the ink of each of its pairs, whatever the values of the others come to, and the last one that names a pair decides: the pair is moved to where the glyphs' ink, as `readback_ink.blood` draws it for Regular, is that far apart wherever it is level or meets at an edge or a corner, but, where the rule has a `closer_by_at_most`, no more than that many pixels past where the boxes around the ink are that far apart. That holds for two glyphs side by side. With a mark between them or after them the pair has the values alone, which is held as well. In Bold, whose strokes reach half a pixel farther right than Regular's, each glyph that draws ink and is neither Quikscript, a namer dot nor a combining mark advances half a pixel more before each Quikscript one, whatever the rules say. The advance of a Quikscript glyph and of a namer dot has that half pixel in it, and a dot advances half a pixel less before each other glyph but a ZWNJ and a combining mark.
 // - `ccmp`. `i` and `j` lose their dot before a top mark, where the font holds both glyphs and a top mark, which is a combining mark whose `y_offset` is not below 0. After that a letter and a combining mark that a composite has as its base and its accent are that composite, unless another mark comes after them.
 // - `mkmk`. A top mark attaches to a top mark before it that has a `top_mark_y`, at that height, in the column where a composite of the two would draw it.
 // - `mark`. A combining mark attaches to every base with an anchor of its side. The base's anchor stands in the middle of the base's drawing, or of the advance its record gives, moved by the base's own place across and by the mark's adjustments for that base. The mark's anchor is on the origin's vertical, at the bottom of a top mark's bitmap and at the top of any other's.
@@ -43,6 +43,8 @@ priv struct LatinMark {
 /// What the Latin features do.
 pub struct ReadLatin {
     kerns: Vec<LatinKern>,
+    /// What Bold moves beside the rules, on top of what `kerns` and `fits` give a pair.
+    reaches: Vec<LatinKern>,
     fits: Vec<LatinFit>,
     /// How far each pair of glyphs that `fits` names has its ink apart without kerning, by [`glyph_pair`], in font units.
     distances: ams_kernel.WordMap<i64>,
@@ -59,13 +61,6 @@ pub struct ReadLatin {
     stacks: Vec<LatinMark>,
 }
 
-/// Whether a kern rule does not do the same in both weights, so that Bold's GPOS is not Regular's.
-pub fn ReadLatin.by_weight(latin: ReadLatin) -> bool {
-    for kern in latin.kerns { if kern.in_regular != kern.in_bold { return true } }
-    for fit in latin.fits { if fit.apart.0 != fit.apart.1 { return true } }
-    false
-}
-
 /// Whether one of some names reaches a glyph.
 priv fn reaches(names: [str], glyph: str) -> bool {
     for name in names { if glyph.starts_with(name) && (glyph.len() == name.len() || glyph.byte(name.len()) == '.') { return true } }
@@ -75,6 +70,15 @@ priv fn reaches(names: [str], glyph: str) -> bool {
 priv fn latin_holds(names: [str], name: str) -> bool {
     for held in names { if held == name { return true } }
     false
+}
+
+/// Whether a glyph is a Quikscript letter, a ligature of them or an angle parenthesis, by its name.
+pub fn is_quikscript(glyph: str) -> bool { glyph.starts_with("qs") || glyph.starts_with("uniE6") }
+
+/// Whether a glyph's advance in Bold has the room in it that Bold's strokes take past Regular's: a Quikscript glyph's and the namer dot's.
+pub fn has_bold_room(glyph: str) -> bool {
+    for dot in NAMER_DOT_GLYPHS { if glyph == dot { return true } }
+    is_quikscript(glyph)
 }
 
 /// Whether a glyph is a Quikscript letter, and no angle parenthesis, by its name.
@@ -258,9 +262,27 @@ priv fn ink_distance(one: ReadDrawing, advance: i64, two: ReadDrawing) -> Option
     if touching.is_some() { touching } else { any }
 }
 
+/// What Bold moves beside the rules: each glyph with no room in its advance before a Quikscript one, by as much as its strokes reach past Regular's, and each namer dot back by as much before the others.
+priv fn bold_reach_kerns(held: SeniorGlyphs, drawings: [ReadDrawing]) -> Vec<LatinKern> {
+    let reach = half_down(held.pixel)
+    let room = LatinKern { left: [], right: [], value: reach, in_regular: false, in_bold: true }
+    let back = LatinKern { left: [], right: [], value: 0 - reach, in_regular: false, in_bold: true }
+    for drawing in drawings {
+        if drawing.bounds().is_none() || is_quikscript(drawing.name) { continue }
+        let .Some(at) = held.find(drawing.name) else { continue }
+        if (held.glyphs[at].advance ?? 0) <= 0 || held.records[held.glyphs[at].record].is_mark { continue }
+        if has_bold_room(drawing.name) { back.left.push(list_place(at)) } else { room.left.push(list_place(at)) }
+    }
+    for at in 0..held.glyphs.len() {
+        let name = held.glyphs[at].name
+        if is_quikscript(name) { room.right.push(list_place(at)) } else if name != "uni200C" && !held.records[held.glyphs[at].record].is_mark { back.right.push(list_place(at)) }
+    }
+    [room, back]
+}
+
 /// What the Latin features of a font of these glyphs do, by the glyph files' kern rules and the glyphs' ink.
 pub fn intended_latin(held: SeniorGlyphs, rules: [SourceKern], drawings: [ReadDrawing]) -> ReadLatin {
-    let out = ReadLatin { kerns: [], fits: [], distances: ams_kernel.WordMap.new<i64>(0), hollows: ams_kernel.WordMap.new<i64>(0), top_marks: [], low_marks: [], dotless: [], typed: [], marks: [], stacks: [] }
+    let out = ReadLatin { kerns: [], reaches: bold_reach_kerns(held, drawings), fits: [], distances: ams_kernel.WordMap.new<i64>(0), hollows: ams_kernel.WordMap.new<i64>(0), top_marks: [], low_marks: [], dotless: [], typed: [], marks: [], stacks: [] }
     let drawn: Map<str, u64> = Map.new()
     for at in 0..drawings.len() { drawn.insert(drawings[at].name.clone(), at) }
     let kerned: Vec<Vec<u64>> = []
@@ -496,18 +518,24 @@ priv fn font_places(ctx: ReadCtx, held: SeniorGlyphs) -> Vec<u32> {
     out
 }
 
-/// The Latin lookups of `kern` move each pair as the rules of the font's weight do, side by side, with a mark between the two and with one after them. Answers how many pairs the rules move side by side.
-priv fn check_latin_kern(mut ctx: ReadCtx, font: ReadFont, plan: ReadPlan, latin: ReadLatin, places: [u32], bold: bool) -> u64 {
-    let want = MovedPairs.new()
-    for kern in latin.kerns {
+/// Adds what each kern of a weight moves to its pairs.
+priv fn add_kerns(mut pairs: MovedPairs, kerns: [LatinKern], places: [u32], bold: bool) {
+    for kern in kerns {
         if !(if bold { kern.in_bold } else { kern.in_regular }) { continue }
         let by = LatinMoves { one: (0, 0, kern.value, 0), two: (0, 0, 0, 0) }
         for left in kern.left {
             if places[left] == NO_GLYPH { continue }
-            for right in kern.right { if places[right] != NO_GLYPH { want.add(glyph_pair(places[left], places[right]), by) } }
+            for right in kern.right { if places[right] != NO_GLYPH { pairs.add(glyph_pair(places[left], places[right]), by) } }
         }
     }
+}
+
+/// The Latin lookups of `kern` move each pair as the rules of the font's weight do, side by side, with a mark between the two and with one after them. Answers how many pairs the rules move side by side.
+priv fn check_latin_kern(mut ctx: ReadCtx, font: ReadFont, plan: ReadPlan, latin: ReadLatin, places: [u32], bold: bool) -> u64 {
+    let want = MovedPairs.new()
+    add_kerns(mut want, latin.kerns, places, bold)
     let valued = want.clone()
+    add_kerns(mut valued, latin.reaches, places, bold)
     for fit in latin.fits {
         let .Some(apart) = if bold { fit.apart.1 } else { fit.apart.0 } else { continue }
         for left in fit.left {
@@ -522,6 +550,8 @@ priv fn check_latin_kern(mut ctx: ReadCtx, font: ReadFont, plan: ReadPlan, latin
             }
         }
     }
+    // A rule that sets ink apart gives a pair its whole value, and Bold's own moves come on top of it.
+    add_kerns(mut want, latin.reaches, places, bold)
     let have = MovedPairs.new()
     let across = MovedPairs.new()
     let undone = MovedPairs.new()

@@ -228,7 +228,7 @@ pub fn ReadIntent.write(r: ReadIntent, mut pen: ams_sweep.JsonPen) {
     pen.end_map()
 }
 
-/// Holds the fonts to what the sources say beyond the intent, and adds what was compared to the report. `labels` holds the names of [`check_labels`]. Bold's `usMaxContext` is held to its own GPOS where that is not Regular's, and to Regular's GSUB, which is Bold's as well.
+/// Holds the fonts to what the sources say beyond the intent, and adds what was compared to the report. `labels` holds the names of [`check_labels`]. Bold's `usMaxContext` is held to its own GPOS and to Regular's GSUB, which is Bold's as well.
 pub fn check_details(mut ctx: ReadCtx, font: ReadFont, bold: Option<ReadFont>, plan: ReadPlan, details: IntentDetails, labels: [FaceName], sequences: bool, mut checked: ReadChecked) fails { BuildError } {
     let tables = OtfTables.read(font.file, ctx.glyphs.order)?
     let bold_tables: Option<OtfTables> = if bold is .Some(other) { .Some(OtfTables.read(other.file, ctx.glyphs.order)?) } else { .None }
@@ -244,7 +244,7 @@ pub fn check_details(mut ctx: ReadCtx, font: ReadFont, bold: Option<ReadFont>, p
     if bold is .Some(other) { if bold_tables is .Some(held) {
         pen.key("bold")
         check_bearings(mut ctx, "Bold", held.bearings, details.drawings)
-        let bold_context = if details.latin.by_weight() { std.num.max(gsub, longest_context(other.gpos)) } else { max_context }
+        let bold_context = std.num.max(gsub, longest_context(other.gpos))
         pen.count(check_face(mut ctx, "Bold", other, held, details.face, labels, bold_context, sequences)?)
     } }
     pen.end_map()

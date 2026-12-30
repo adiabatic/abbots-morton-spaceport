@@ -5,7 +5,7 @@ namespace ams_build
 priv const FOREIGN_GPOS_FEATURES: [str; 3] = ["kern", "mark", "mkmk"]
 
 /// The namer dot pair of a plan that has no namer dot stage.
-priv const NAMER_DOT_GLYPHS: [str; 2] = ["periodcentered", "periodcentered.lowered"]
+pub const NAMER_DOT_GLYPHS: [str; 2] = ["periodcentered", "periodcentered.lowered"]
 
 priv fn repr_anchor(anchor: PlanAnchor) -> str { if anchor.held { "(${anchor.x}, ${anchor.y})" } else { "None" } }
 
@@ -32,16 +32,16 @@ priv fn check_gpos_features(mut ctx: ReadCtx, gpos: OtfLayout, kerned: bool) -> 
     fits
 }
 
-/// The lookup of each height the plan has an anchor at registers the plan's anchors and no other, the heights in ascending order.
-pub fn check_cursive(mut ctx: ReadCtx, gpos: OtfLayout, plan: ReadPlan, mut checked: ReadChecked) {
+/// The lookup of each height the plan has an anchor at registers the plan's anchors and no other, the heights in ascending order. Each exit stands `reach` font units right of where the plan has it, 0 for Regular.
+pub fn check_cursive(mut ctx: ReadCtx, gpos: OtfLayout, plan: ReadPlan, reach: i64, mut checked: ReadChecked) {
     let pen = report_pen(2)
     pen.begin_map()
-    if check_gpos_features(mut ctx, gpos, !plan.kern.is_empty()) { check_heights(mut ctx, gpos, plan, mut pen) }
+    if check_gpos_features(mut ctx, gpos, !plan.kern.is_empty()) { check_heights(mut ctx, gpos, plan, reach, mut pen) }
     pen.end_map()
     checked.written("cursive_anchors", mut pen)
 }
 
-priv fn check_heights(mut ctx: ReadCtx, gpos: OtfLayout, plan: ReadPlan, mut pen: ams_sweep.JsonPen) {
+priv fn check_heights(mut ctx: ReadCtx, gpos: OtfLayout, plan: ReadPlan, reach: i64, mut pen: ams_sweep.JsonPen) {
     let indices = ReadIndices.of(gpos)
     let curs = indices.get("curs")
     let heights: Vec<(i64, u64)> = []
@@ -65,7 +65,12 @@ priv fn check_heights(mut ctx: ReadCtx, gpos: OtfLayout, plan: ReadPlan, mut pen
             ctx.diverge("cursive y$y: lookup $index holds ${repr_texts(kinds)}, expected one CursivePos")
             continue
         }
-        let held = check_height(mut ctx, gpos, gpos.subtables_of(index)[0], y, plan.cursive[heights[place].1].registrations)
+        let expected: Vec<PlanRegistration> = []
+        for planned in plan.cursive[heights[place].1].registrations {
+            let exit = if planned.exit.held { PlanAnchor { held: true, x: planned.exit.x.saturating_add(reach), y: planned.exit.y } } else { planned.exit }
+            expected.push(PlanRegistration { glyph: planned.glyph, entry: planned.entry, exit })
+        }
+        let held = check_height(mut ctx, gpos, gpos.subtables_of(index)[0], y, expected)
         pen.key("y$y")
         pen.count(held)
     }
@@ -471,15 +476,22 @@ priv fn single_movers(table: OtfLayout, lookup: u64) -> Option<Vec<u32>> {
     .Some(ordered(moved))
 }
 
-/// The first pair of rune-owned glyphs that a pair adjustment moves, each the first of its side in name order.
-priv fn owned_pair(mut ctx: ReadCtx, table: OtfLayout, subtable: OtfSubtable, owned: [bool]) -> Option<(u32, u32)> {
+/// Whether a pair adjustment moves its two glyphs, but for one that takes `reach`, where it is not 0, from the first's advance and does nothing else: that is the room of the namer dot's advance, which Bold takes back before a glyph that is not Quikscript, a space or a second dot among them (`latin_fea.blood`).
+priv fn respaces(one: OtfValue, two: OtfValue, reach: i64) -> bool {
+    if two.moves() { return true }
+    let room = reach != 0 && one.x_advance.to_i64() == 0 - reach && one.x_placement == 0 && one.y_placement == 0 && one.y_advance == 0
+    one.moves() && !room
+}
+
+/// The first pair of rune-owned glyphs that a pair adjustment respaces, each the first of its side in name order.
+priv fn owned_pair(mut ctx: ReadCtx, table: OtfLayout, subtable: OtfSubtable, owned: [bool], reach: i64) -> Option<(u32, u32)> {
     let covered = table.glyphs_of(subtable.covered)
     if subtable.format == 1 {
         let sets = subtable.items.of(table.runs)
         for at in 0..covered.len() {
             if !owned[covered[at]] { continue }
             let seconds: Vec<u32> = []
-            for pair in sets[at].of(table.pairs) { if (pair.one.moves() || pair.two.moves()) && owned[pair.second] { seconds.push(pair.second) } }
+            for pair in sets[at].of(table.pairs) { if respaces(pair.one, pair.two, reach) && owned[pair.second] { seconds.push(pair.second) } }
             if !seconds.is_empty() { return .Some((covered[at], ctx.sorted(seconds)[0])) }
         }
         return .None
@@ -489,6 +501,7 @@ priv fn owned_pair(mut ctx: ReadCtx, table: OtfLayout, subtable: OtfSubtable, ow
     let firsts = class_sets(mut ctx, table.pool, subtable.input, .Some(whole))
     let seconds = class_sets(mut ctx, table.pool, subtable.lookahead, .Some(all))
     for pair in subtable.items.of(table.class_pairs) {
+        if !respaces(pair.one, pair.two, reach) { continue }
         let one = pair.first.to_u64()
         let two = pair.second.to_u64()
         if one >= firsts.len() || two >= seconds.len() || firsts[one] == NO_SET || seconds[two] == NO_SET { continue }
@@ -499,8 +512,8 @@ priv fn owned_pair(mut ctx: ReadCtx, table: OtfLayout, subtable: OtfSubtable, ow
     .None
 }
 
-/// No foreign GPOS lookup moves a pair of two rune-owned glyphs. `space` and the ZWNJ count, since they stand between runes as well as between Latin letters.
-priv fn check_foreign_gpos(mut ctx: ReadCtx, gpos: OtfLayout, move roots: Vec<u16>, owned: [bool]) fails { BuildError } {
+/// No foreign GPOS lookup moves a pair of two rune-owned glyphs, but for the room Bold takes back from the first of them ([`respaces`]). `space` and the ZWNJ count, since they stand between runes as well as between Latin letters.
+priv fn check_foreign_gpos(mut ctx: ReadCtx, gpos: OtfLayout, move roots: Vec<u16>, owned: [bool], reach: i64) fails { BuildError } {
     let stage = "foreign lookups"
     roots.sort()
     roots.dedup()
@@ -515,7 +528,7 @@ priv fn check_foreign_gpos(mut ctx: ReadCtx, gpos: OtfLayout, move roots: Vec<u1
                     break
                 },
                 .PairPos => {
-                    if owned_pair(mut ctx, gpos, subtable, owned) is .Some(pair) { ctx.diverge("$stage: GPOS lookup $index kerns rune-owned pairs such as ${ctx.name(pair.0)}|${ctx.name(pair.1)}, which only the plan's kern lookup may: Quikscript text holds both glyphs, so a Latin kern rule of glyph_data/ that takes in the two respaces it; leave one of them out of the rule (`except_left` and `except_right` do)") }
+                    if owned_pair(mut ctx, gpos, subtable, owned, reach) is .Some(pair) { ctx.diverge("$stage: GPOS lookup $index kerns rune-owned pairs such as ${ctx.name(pair.0)}|${ctx.name(pair.1)}, which only the plan's kern lookup may: Quikscript text holds both glyphs, so a Latin kern rule of glyph_data/ that takes in the two respaces it; leave one of them out of the rule (`except_left` and `except_right` do)") }
                 },
                 .MarkBasePos | .MarkLigPos | .MarkMarkPos => {
                     let marks = owned_of(owned, gpos.glyphs_of(subtable.covered))
@@ -577,8 +590,8 @@ priv fn kern_flags(gpos: OtfLayout, latin: [u16]) -> (Vec<u16>, Vec<u16>) {
     (past, either)
 }
 
-/// Holds a font's GPOS to the plan, in Regular or in a Bold that has its own.
-pub fn check_gpos(mut ctx: ReadCtx, font: ReadFont, plan: ReadPlan, mut checked: ReadChecked) {
+/// Holds a font's GPOS to the plan. `reach` is how far right of the plan's its cursive exits stand, in font units: 0 in Regular, and in Bold as far as its strokes reach past Regular's.
+pub fn check_gpos(mut ctx: ReadCtx, font: ReadFont, plan: ReadPlan, reach: i64, mut checked: ReadChecked) {
     if !font.has_gpos {
         ctx.diverge("feature list: the font carries no GPOS table")
         return
@@ -588,14 +601,14 @@ pub fn check_gpos(mut ctx: ReadCtx, font: ReadFont, plan: ReadPlan, mut checked:
     checked.count("gpos_features", gpos.features.len())
     let (past, either) = kern_flags(gpos, kern_lookups(mut ctx, gpos, plan, false).latin)
     checked.count("gpos_lookups_flag_checked", check_lookup_flags(mut ctx, gpos, "GPOS", past, either))
-    check_cursive(mut ctx, gpos, plan, mut checked)
+    check_cursive(mut ctx, gpos, plan, reach, mut checked)
     check_kern(mut ctx, gpos, plan, mut checked)
     if !plan.ss10_input.is_empty() { checked.count("anchorless_copies", check_anchorless_copies(mut ctx, gpos, plan.ss10_input)) }
     if !plan.cosmetic_lines.is_empty() { checked.count("cosmetic_registrations", check_cosmetic_registrations(mut ctx, gpos, plan)) }
 }
 
-/// The lookups that no rune plans leave the runes' glyphs alone. A table that was not read is passed over.
-pub fn check_foreign(mut ctx: ReadCtx, font: ReadFont, plan: ReadPlan, mut checked: ReadChecked) fails { BuildError } {
+/// The lookups that no rune plans leave the runes' glyphs alone, but for the `reach` that Bold's strokes have past Regular's, 0 in Regular. A table that was not read is passed over.
+pub fn check_foreign(mut ctx: ReadCtx, font: ReadFont, plan: ReadPlan, reach: i64, mut checked: ReadChecked) fails { BuildError } {
     let owned = rune_owned(ctx, plan)
     let pen = report_pen(2)
     pen.begin_map()
@@ -630,7 +643,7 @@ pub fn check_foreign(mut ctx: ReadCtx, font: ReadFont, plan: ReadPlan, mut check
         let foreign = kern.latin.clone()
         for tag in FOREIGN_GPOS_FEATURES { if tag != "kern" { push_items(mut foreign, indices.get(tag)) } }
         let apart = foreign_lookups(mut ctx, gpos, planned, foreign, "GPOS")
-        check_foreign_gpos(mut ctx, gpos, move foreign, owned)?
+        check_foreign_gpos(mut ctx, gpos, move foreign, owned, reach)?
         pen.key("gpos_lookups")
         pen.count(apart.len())
         pen.key("kern")

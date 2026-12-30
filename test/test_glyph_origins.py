@@ -1,4 +1,4 @@
-"""Check where each character's ink lies in Senior's and Junior's glyphs, Regular and Bold: from the glyph's origin on, with one blank pixel after it.
+"""Check where each character's ink lies in Senior's and Junior's glyphs, Regular and Bold: from the glyph's origin on, with one blank pixel after it. In Bold that is a blank pixel after the own ink of a Quikscript glyph and of the namer dot, and after any other's as Regular draws it.
 
 A browser draws an underline, a strikeout or a highlight from the origin of a run's first glyph to the end of its last one's advance, so a glyph whose ink starts to the right of its origin has a line that sticks out to its left.
 """
@@ -33,9 +33,7 @@ def test_ink_starts_at_the_origin_and_ends_a_pixel_before_the_advance(family, st
         if pen.bounds is None or unicodedata.category(chr(codepoint)) == "Mn":
             continue
         left, _, right, _ = pen.bounds
-        sides[chr(codepoint)] = (
-            left / PIXEL_SIZE,
-            (font["hmtx"][name][0] - right + reach) / PIXEL_SIZE,
-        )
+        drawn = right if name.startswith("qs") or name == "periodcentered" else right - reach
+        sides[chr(codepoint)] = (left / PIXEL_SIZE, (font["hmtx"][name][0] - drawn) / PIXEL_SIZE)
     assert len(sides) > 500
     assert {character: found for character, found in sides.items() if found != (0, 1)} == PADDED

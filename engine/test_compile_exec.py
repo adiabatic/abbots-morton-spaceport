@@ -403,9 +403,11 @@ class TestTheFullFont:
         assert not midword & {"qsPea", "periodcentered", "space", "uni200C", "hyphen", "u10450"}
 
     def test_bold_shares_regulars_layout_but_its_kerning_and_overstrikes_its_outlines(self, full):
-        """Bold's GPOS is its own, since Latin kern rules of the glyph files name a weight, and read-back tells that where it knows no glyph files (engine/test_mini_fonts.py holds it to them). Every other table of the layout is Regular's."""
+        """Bold's GPOS is its own, and read-back holds it to the plan as it does Regular's: over a plan that plans nothing, each lacks the joins that every plan has, and Bold differs from Regular in nothing else (engine/test_mini_fonts.py holds both to the glyph files). Every other table of the layout is Regular's, byte for byte."""
         divergences, checked = _bold_check(full.regular, full.bold)
-        assert divergences == ["bold: Bold's GPOS is not byte for byte Regular's"]
+        assert divergences == [
+            "bold: feature list: GPOS registers ['kern', 'mark', 'mkmk'], expected curs, beside any of ['kern', 'mark', 'mkmk'], sorted"
+        ]
         regular, bold = _open(full.regular), _open(full.bold)
         inked = [name for name in regular.getGlyphOrder() if _drawing(regular, name)[0]]
         assert checked["overstruck"] == len(inked) > 400

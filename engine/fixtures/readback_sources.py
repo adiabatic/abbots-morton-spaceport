@@ -773,7 +773,6 @@ WRONG: dict[str, tuple[Sources | Features | Bytes, tuple[str, ...]]] = {
             "OS/2 usDefaultChar is 1, where the build intends 0",
             "OS/2 usBreakChar is 1, where the build intends 32",
             "OS/2 usMaxContext is 0, where the build intends 2",
-            "bold: Bold's usMaxContext 2 is not Regular's 0",
         ),
     ),
     "post": (

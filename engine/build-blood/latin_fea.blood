@@ -1,10 +1,12 @@
 // The Latin features of a proportional font: the `kern`, `ccmp` and `mark` features the glyph files' records give. A font compiles them ahead of its Quikscript feature code (`compile.blood`).
 //
-// Everything reads the font's records as the proportional fonts hold them (`proportional_records`), in their order, and a pixel's size in font units. `kern` alone depends on the weight, by the rules that do not do the same in both (`weights` and `apart`).
+// Everything reads the font's records as the proportional fonts hold them (`proportional_records`), in their order, and a pixel's size in font units. `kern` alone depends on the weight, by the rules that do not do the same in both (`weights` and `apart`) and by Bold's own lookups, `kern_bold_reach` and `kern_bold_middle_dot`.
 //
-// - `kern` is written when the font has a Latin kern rule. Each rule that applies in the weight writes, in order, a lookup `kern_<rule>` that kerns its left glyphs before its right glyphs by `value` pixels, each side a class of glyph names in code point order. The left glyphs are the font's Quikscript letters where `left_quikscript` is true and every other glyph where it is false, else those `left_family` names (every glyph whose name is a listed name or starts with one and a `.`), else those `left_stance` names the same way, else the glyphs `left` lists, else every glyph whose record does not carry the rule's name in its `kerning` list; less those `except_left` names by prefix. The right glyphs are those whose name ends in `.` and `right_group`, else those `right_quikscript` gives as `left_quikscript` does the left ones, else those `right_family` names, else those `right_stance` names, else the glyphs `right` lists; less those `except_right` names, unless the rule has a `right_group`. An angle parenthesis is no Quikscript letter. A rule takes or leaves out a glyph with the glyph that it kerns as, whether by name or by a record's `kerning`: an accented letter that is a composite kerns as its `base`, and a glyph with a `kerns_as` as the one that names, which for its own name is itself alone. The lookups pass over combining marks, which are on no side, so a letter with a mark kerns as the letter without it. A rule with no glyph on a side writes no lookup.
+// - `kern` is written when the font has a Latin kern rule, and in Bold also when it has a pair for one of Bold's own lookups. Each rule that applies in the weight writes, in order, a lookup `kern_<rule>` that kerns its left glyphs before its right glyphs by `value` pixels, each side a class of glyph names in code point order. The left glyphs are the font's Quikscript letters where `left_quikscript` is true and every other glyph where it is false, else those `left_family` names (every glyph whose name is a listed name or starts with one and a `.`), else those `left_stance` names the same way, else the glyphs `left` lists, else every glyph whose record does not carry the rule's name in its `kerning` list; less those `except_left` names by prefix. The right glyphs are those whose name ends in `.` and `right_group`, else those `right_quikscript` gives as `left_quikscript` does the left ones, else those `right_family` names, else those `right_stance` names, else the glyphs `right` lists; less those `except_right` names, unless the rule has a `right_group`. An angle parenthesis is no Quikscript letter. A rule takes or leaves out a glyph with the glyph that it kerns as, whether by name or by a record's `kerning`: an accented letter that is a composite kerns as its `base`, and a glyph with a `kerns_as` as the one that names, which for its own name is itself alone. The lookups pass over combining marks, which are on no side, so a letter with a mark kerns as the letter without it. A rule with no glyph on a side writes no lookup.
 //
 //   A rule with an `apart` names a distance in place of a `value`: each of its pairs is kerned to where the nearest ink of the two glyphs is that many blank pixels apart in Regular's drawing, over the rows of pixels that are level and those next to each other, so that a pair one pixel apart touches at no side and no corner. With a `closer_by_at_most` it brings no pair more than that many pixels closer than the boxes around the two glyphs' ink would be that far apart, which leaves some with their ink farther apart. An accented letter is on a rule's side with its letter, and is measured as it is drawn itself. The last such rule that takes a pair decides, and the values of the other rules are no part of the distance. These rules write one lookup, `ink_kern`, after those of the others, which adds what the other rules' values leave to be added, and which, in a font with marks, passes over none, since an accent typed between or after the two letters is ink that it has not measured. `ink_kern_before_marks` takes that addition back from a pair with a mark after it, so that a pair with a mark in it or after it has the values alone.
+//
+//   Bold has two more lookups, last, which no rule asks for. In Bold the advance of a Quikscript glyph and of the namer dot has half a pixel more in it, as far as its strokes reach past Regular's. `kern_bold_reach` moves every Quikscript glyph as far away from any other glyph before it that draws ink, so that a Quikscript letter stands as far from its neighbors in Bold as in Regular, on both its sides, and `kern_bold_middle_dot` takes the half pixel back from a dot before a glyph that is not Quikscript, so that a middle dot stands there as the rules say.
 //
 //   Refused, for a rule of either weight, are a rule that names no right side, a value that does not fit 16 bits in font units, a glyph that kerns as one the font lacks or as itself by way of another, a glyph on a side of an `apart` rule that draws nothing or is a Quikscript letter's, and a name that reaches nothing, but a name of an exception that starts with `qs`: which Quikscript glyphs a font holds depends on the font and on the alphabet it is built from.
 // - `ccmp` is written when the font has a top combining mark (`is_mark` with a `y_offset` that is not negative) and a dotted letter with its dotless form (`LATIN_DOTTED`). It substitutes the dotless form before a top mark, and before a mark below that a top mark comes after, where the letter has an anchor for the mark below. It is also written when a composite has a combining mark as its one accent, as `x_uni0303` has: after the dots are gone it makes that composite of the letter and the mark, and `kern` measures the two as one glyph. Before another mark it leaves both alone, so that each of two marks is placed by `mark` and `mkmk`.
@@ -302,7 +304,37 @@ fn latin_gather(mut held: Vec<(i64, Vec<str>)>, units: i64, names: [str]) {
     held.push((units, names.to_vec()))
 }
 
-/// The `kern` feature of Regular or of Bold, after the lookups that its contextual rules name.
+/// Bold's own lookups, which make up for how far its strokes reach (`bold_reach`). `kern_bold_reach` moves each Quikscript glyph that far from a glyph before it that draws ink and has no such room in its advance (`takes_bold_reach`). `kern_bold_middle_dot` takes the room in the advance of the namer dot back before every glyph that is not Quikscript, a ZWNJ aside, after which a Quikscript letter may stand. Combining marks are on no side. A lookup with an empty side is left out.
+fn latin_bold_reach(kerned: [LatinKerned], glyphs: Map<str, GlyphDef>, pixel: i64) -> Vec<FeaStatement> fails { BuildError } {
+    let out: Vec<FeaStatement> = []
+    let reach = bold_reach(pixel)
+    if reach == 0 { return out }
+    let (quikscript, others, dots, inked): (Vec<str>, Vec<str>, Vec<str>, Vec<str>) = ([], [], [], [])
+    let records: Vec<u64> = []
+    for glyph in kerned { records.push(glyph.record) }
+    let drawn = proportional_ink(glyphs, records, pixel)?
+    for at in 0..kerned.len() {
+        let name = kerned[at].glyph
+        if assembly_is_quikscript(name) {
+            quikscript.push(name.clone())
+            continue
+        }
+        if name != "uni200C" { others.push(name.clone()) }
+        // The space draws nothing, whatever its record holds.
+        let draws = for row in drawn[at].rows { if row.is_some() { break name != "space" && drawn[at].advance != 0 } } else { false }
+        if draws { if takes_bold_reach(name) { dots.push(name.clone()) } else { inked.push(name.clone()) } }
+    }
+    for (name, left, right, value) in [("kern_bold_reach", inked, quikscript, reach), ("kern_bold_middle_dot", dots, others, -reach)] {
+        if left.is_empty() || right.is_empty() { continue }
+        let (firsts, seconds) = (left.clone(), right.clone())
+        firsts.sort()
+        seconds.sort()
+        out.push(fea_lookup_past_marks(name, [.Position { glyphs: [.Glyphs(firsts), .Glyphs(seconds)], value: [0, 0, value, 0] }]))
+    }
+    out
+}
+
+/// The `kern` feature of Regular or of Bold, after the lookups that its contextual rules name, or nothing for a font with no Latin kern rule and nothing else to kern.
 pub fn latin_kern_fea(kerning: Map<str, KernRule>, glyphs: Map<str, GlyphDef>, pixel: i64, bold: bool) -> Vec<FeaStatement> fails { BuildError } {
     let apart: Vec<FeaStatement> = []
     let lookups: Vec<FeaStatement> = []
@@ -348,6 +380,8 @@ pub fn latin_kern_fea(kerning: Map<str, KernRule>, glyphs: Map<str, GlyphDef>, p
         lookups.push(fea_lookup_past_marks("kern_$tag", [.Position { glyphs: [.Glyphs(left), .Glyphs(right)], value: [0, 0, value, 0] }]))
     }
     latin_ink_kern(kerned, taken, glyphs, pixel, mut apart, mut lookups)?
+    if bold { for lookup in move latin_bold_reach(kerned, glyphs, pixel)? { lookups.push(lookup) } }
+    if tags.is_empty() && lookups.is_empty() { return [] }
     apart.push(.Feature { tag: "kern", statements: lookups })
     apart
 }
@@ -677,7 +711,7 @@ pub fn latin_mkmk_fea(glyphs: Map<str, GlyphDef>, pixel: i64) -> Option<FeaState
     .Some(.Feature { tag: "mkmk", statements: out })
 }
 
-/// The Latin features of a font, Regular or Bold, `kern` when it has a Latin kern rule, then `ccmp`, then `mark`, and nothing when the records give none.
+/// The Latin features of a font, Regular or Bold, `kern` when it has a Latin kern rule or, in Bold, a pair for one of Bold's own lookups, then `ccmp`, then `mark`, and nothing when the records give none.
 pub fn latin_fea(glyphs: Map<str, GlyphDef>, kerning: Map<str, KernRule>, pixel: i64, bold: bool) -> Vec<FeaStatement> fails { BuildError } {
     let names = glyphs.keys_view()
     let records = glyphs.values_view()
@@ -687,7 +721,7 @@ pub fn latin_fea(glyphs: Map<str, GlyphDef>, kerning: Map<str, KernRule>, pixel:
         }
     }
     let out: Vec<FeaStatement> = []
-    if kerning.len() > 0 { out = latin_kern_fea(kerning, glyphs, pixel, bold)? }
+    if kerning.len() > 0 || bold { out = latin_kern_fea(kerning, glyphs, pixel, bold)? }
     for statement in move latin_ccmp_fea(glyphs) { out.push(statement) }
     if latin_mark_fea(glyphs, pixel) is .Some(feature) { out.push(feature) }
     if latin_mkmk_fea(glyphs, pixel) is .Some(feature) { out.push(feature) }

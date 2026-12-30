@@ -1,6 +1,5 @@
 {
  "both": {
-  "tables": ["CFF ", "GSUB", "OS/2", "cmap", "gasp", "head", "hhea", "hmtx", "maxp", "name", "post"],
   "glyph_order": [
    ".notdef",
    "space",
@@ -4219,6 +4218,7 @@
   }
  },
  "Regular": {
+  "tables": ["CFF ", "GSUB", "OS/2", "cmap", "gasp", "head", "hhea", "hmtx", "maxp", "name", "post"],
   "glyphs": {
    ".notdef": {
     "advance": 350,
@@ -4385,6 +4385,7 @@
   }
  },
  "Bold": {
+  "tables": ["CFF ", "GPOS", "GSUB", "OS/2", "cmap", "gasp", "head", "hhea", "hmtx", "maxp", "name", "post"],
   "glyphs": {
    ".notdef": {
     "advance": 350,
@@ -4394,50 +4395,50 @@
    },
    "space": {"advance": 350, "lsb": 0, "width": 350, "contours": []},
    "periodcentered": {
-    "advance": 100,
+    "advance": 125,
     "lsb": 0,
-    "width": 100,
+    "width": 125,
     "contours": [[[0, 150], [75, 150], [75, 200], [0, 200]]]
    },
    "periodcentered.lowered": {
-    "advance": 100,
+    "advance": 125,
     "lsb": 0,
-    "width": 100,
+    "width": 125,
     "contours": [[[0, 100], [75, 100], [75, 150], [0, 150]]]
    },
    "uni200C": {"advance": 0, "lsb": 0, "width": 0, "contours": []},
    "qsPea": {
-    "advance": 200,
+    "advance": 225,
     "lsb": 0,
-    "width": 200,
+    "width": 225,
     "contours": [[[100, 0], [175, 0], [175, 150], [75, 150], [75, 300], [0, 300], [0, 100], [100, 100]]]
    },
    "qsPea.wide": {"advance": 200, "lsb": 0, "width": 200, "contours": []},
    "qsTea": {
-    "advance": 200,
+    "advance": 225,
     "lsb": 0,
-    "width": 200,
+    "width": 225,
     "contours": [[[50, 0], [125, 0], [125, 250], [175, 250], [175, 300], [0, 300], [0, 250], [50, 250]]]
    },
    "qsTea.half": {
-    "advance": 200,
+    "advance": 225,
     "lsb": 0,
-    "width": 200,
+    "width": 225,
     "contours": [[[50, 0], [125, 0], [125, 300], [0, 300], [0, 250], [50, 250]]]
    },
    "qsTea_qsOy": {
-    "advance": 250,
+    "advance": 275,
     "lsb": 0,
-    "width": 250,
+    "width": 275,
     "contours": [
      [[50, 0], [125, 0], [125, 50], [225, 50], [225, 300], [0, 300], [0, 250], [50, 250]],
      [[125, 100], [125, 250], [150, 250], [150, 100]]
     ]
    },
    "qsOy": {
-    "advance": 200,
+    "advance": 225,
     "lsb": 0,
-    "width": 200,
+    "width": 225,
     "contours": [
      [[100, -150], [175, -150], [175, 300], [0, 300], [0, 100], [100, 100]],
      [[75, 150], [75, 250], [100, 250], [100, 150]]
@@ -4477,7 +4478,7 @@
    "lineGap": 0,
    "advanceWidthMax": 350,
    "minLeftSideBearing": 0,
-   "minRightSideBearing": 25,
+   "minRightSideBearing": 50,
    "xMaxExtent": 275,
    "caretSlopeRise": 1,
    "caretSlopeRun": 0,
@@ -4491,7 +4492,7 @@
   },
   "OS/2": {
    "version": 4,
-   "xAvgCharWidth": 215,
+   "xAvgCharWidth": 233,
    "usWeightClass": 700,
    "usWidthClass": 5,
    "fsType": 0,
@@ -4548,6 +4549,37 @@
     "FontBBox": [0, -150, 275, 300]
    },
    "private": {}
+  },
+  "GPOS": {
+   "Version": 65536,
+   "ScriptList": {
+    "ScriptRecord": [
+     {
+      "ScriptTag": "DFLT",
+      "Script": {"DefaultLangSys": {"ReqFeatureIndex": 65535, "FeatureIndex": [0]}, "LangSysRecord": []}
+     }
+    ]
+   },
+   "FeatureList": {"FeatureRecord": [{"FeatureTag": "kern", "Feature": {"LookupListIndex": [0]}}]},
+   "LookupList": {
+    "Lookup": [
+     {
+      "LookupType": 2,
+      "LookupFlag": 8,
+      "SubTable": [
+       {
+        "Format": 2,
+        "Coverage": "periodcentered periodcentered.lowered",
+        "ValueFormat1": 4,
+        "ValueFormat2": 0,
+        "ClassDef1": {},
+        "ClassDef2": {"1": "space periodcentered periodcentered.lowered"},
+        "Class1Record": [{"Class2Record": [{"Value1": {"XAdvance": 0}}, {"Value1": {"XAdvance": -25}}]}]
+       }
+      ]
+     }
+    ]
+   }
   }
  }
 }

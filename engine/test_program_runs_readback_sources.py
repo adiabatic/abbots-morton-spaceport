@@ -1,6 +1,6 @@
 """What read-back holds a compiled Senior to beyond the plan and the intent a request carries: each glyph's ink and left side bearing, what the Latin features do, and what the tables beside the glyphs and the layout hold, each computed from the build's sources (`engine/build-blood/readback_ink.blood`, `readback_latin.blood` and `readback_face.blood`, from what `readback_sources.blood` reads).
 
-The fonts are those of `engine/fixtures/readback_sources.py`, made when the tests run: the right fonts, compiled from the checkout `engine/build-blood/fixtures/whole-read-backs/right/` once a run (`right_fonts`), in which read-back finds nothing of the build's intent to report, fonts compiled from edits of it, and the wrong fonts of `readback_sources.WRONG`, each of which names the parts of the lines it must give, which are lines of the intent's checks (`INTENT_LINES`) or of the check that Bold is Regular overstruck (`bold:`), and some the values of the report's `checked` it must give (`readback_sources.WRONG_CHECKED`). The read-back plan plans nothing, so the checks of the plan report the font's own features in the two lines that begin as `NOTHING_PLANNED` says.
+The fonts are those of `engine/fixtures/readback_sources.py`, made when the tests run: the right fonts, compiled from the checkout `engine/build-blood/fixtures/whole-read-backs/right/` once a run (`right_fonts`), in which read-back finds nothing of the build's intent to report, fonts compiled from edits of it, and the wrong fonts of `readback_sources.WRONG`, each of which names the parts of the lines it must give, which are lines of the intent's checks (`INTENT_LINES`) or of the checks of Bold (`bold:`), and some the values of the report's `checked` it must give (`readback_sources.WRONG_CHECKED`). The read-back plan plans nothing, so the checks of the plan report the font's own features in the lines that begin as `NOTHING_PLANNED` says.
 """
 
 from __future__ import annotations
@@ -21,6 +21,7 @@ from engine.pipeline import build_exec, readback_exec
 NOTHING_PLANNED = (
     "feature list: GSUB registers ['ccmp'], ",
     "feature list: GPOS registers ['kern', 'mark'], ",
+    "bold: feature list: GPOS registers ['kern', 'mark'], ",
 )
 # The beginnings of the divergence lines the intent's checks write.
 INTENT_LINES = ("advance:", "glyphs:", "cmap:", "GDEF:", "ink:", "Latin kern:", "ccmp:", "mark:", "tables:")
@@ -58,7 +59,9 @@ def intent_lines(held: dict[str, Any]) -> list[str]:
 def _planned_nothing(held: dict[str, Any]) -> bool:
     """Whether a report says no more than that the plan plans nothing."""
     lines = held["divergences"]
-    return len(lines) == 2 and all(line.startswith(start) for line, start in zip(lines, NOTHING_PLANNED))
+    return len(lines) == len(NOTHING_PLANNED) and all(
+        line.startswith(start) for line, start in zip(lines, NOTHING_PLANNED)
+    )
 
 
 def test_the_right_fonts_hold_what_their_sources_say(right_fonts, tmp_path):
@@ -81,7 +84,7 @@ def test_every_selector_of_a_kern_rule_holds(name, right_fonts, tmp_path):
 
 @pytest.mark.parametrize("name", sources.RESPACINGS)
 def test_a_latin_kern_rule_that_respaces_quikscript_text_diverges(name, right_fonts, tmp_path):
-    """A Latin kern rule that kerns a rune, or `space`, before `space` respaces Quikscript text, and read-back says so in words that name the pair and the way out, though the font does what the rule says; one of a Latin letter before `space` passes."""
+    """A Latin kern rule that kerns a rune, or `space`, before `space` respaces Quikscript text, and read-back says so of Regular and of Bold, in words that name the pair and the way out, though the font does what the rule says; one of a Latin letter before `space` passes."""
     held = report(name, right_fonts, tmp_path)
     assert intent_lines(held) == []
     pair = sources.RESPACINGS[name][1]
@@ -89,9 +92,10 @@ def test_a_latin_kern_rule_that_respaces_quikscript_text_diverges(name, right_fo
         assert _planned_nothing(held), held["divergences"]
         return
     respaced = [line for line in held["divergences"] if "kerns rune-owned pairs" in line]
-    assert len(respaced) == 1, held["divergences"]
-    assert f"such as {pair}, " in respaced[0]
-    assert "leave one of them out of the rule (`except_left` and `except_right` do)" in respaced[0]
+    assert [line.startswith("bold: ") for line in respaced] == [False, True], held["divergences"]
+    for line in respaced:
+        assert f"such as {pair}, " in line
+        assert "leave one of them out of the rule (`except_left` and `except_right` do)" in line
 
 
 def test_metadata_that_leaves_a_field_out_diverges(right_fonts, tmp_path):

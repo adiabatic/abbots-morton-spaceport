@@ -45,7 +45,7 @@ def plan_bytes(plan: Plan) -> bytes:
 
 
 def _glyph_files(directory: Path) -> list[Path]:
-    """The glyph files of `GLYPH_ROOT`, one that holds Latin kern rules for one weight alone (`weights`), or that set the ink of each weight apart (`apart`), as a copy under `directory` without those. A case carries its intent as it is, or none, and read-back then holds Bold's GPOS to Regular's bytes, so the two weights kern alike here. The one with `letters_with_marks` is a copy too, with a few of its letters and marks, which keeps the fonts small: a letter that loses its dot, the letter it becomes, and one with a mark on each side."""
+    """The glyph files of `GLYPH_ROOT`, one that holds Latin kern rules for one weight alone (`weights`), or that set the ink of each weight apart (`apart`), as a copy under `directory` without those. A case carries its intent as it is, or none, and read-back then has no glyph files to hold Bold's Latin kerning to, so the rules are the same for both weights here. The one with `letters_with_marks` is a copy too, with a few of its letters and marks, which keeps the fonts small: a letter that loses its dot, the letter it becomes, and one with a mark on each side."""
     directory.mkdir(parents=True, exist_ok=True)
     files = []
     for path in compile_exec.font_data(GLYPH_ROOT)[0]:

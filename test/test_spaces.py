@@ -93,14 +93,16 @@ def test_mono_spaces(mono):
 @pytest.mark.parametrize("space", [" ", "\u00a0"])
 @pytest.mark.parametrize("family", SANS_FAMILIES)
 def test_words_stand_five_or_six_pixels_apart(family, style, space):
-    """From the right edge of the box around one word's ink, as Regular draws it, to the left edge of the next one's: five pixels after a Quikscript letter or an angle parenthesis, and six after anything else. Each further space adds four."""
+    """From the right edge of the box around one word's ink to the left edge of the next one's: five pixels after a Quikscript letter or an angle parenthesis, and six after anything else, whose ink is taken as Regular draws it. Each further space adds four."""
     path = SITE_DIR / f"{family}-{style}.otf"
     font = hb.Font(hb.Face(hb.Blob.from_file_path(str(path))))
     glyphs = TTFont(path).getGlyphSet()
-    reach = BOLD_REACH if style == "Bold" else 0
     found, wanted = {}, {}
     for first in "n4.\ue650\ue66f":
-        gap = 5 if first in "\ue650\ue66f" else 6
+        quikscript = first in "\ue650\ue66f"
+        gap = 5 if quikscript else 6
+        # A Quikscript glyph's advance has Bold's reach in it.
+        reach = BOLD_REACH if style == "Bold" and not quikscript else 0
         for second in "n.\ue652":
             gaps = []
             for count in (1, 2, 3):

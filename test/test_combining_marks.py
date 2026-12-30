@@ -473,7 +473,7 @@ def test_an_accent_sits_on_the_accent_before_it(path, letter, lower):
     ids=lambda path: path.stem,
 )
 def test_every_accent_keeps_to_the_pixel_grid(path):
-    """Over and under every character, one accent or two, the left and bottom edges of all ink stand on whole pixels."""
+    """Over and under every character, one accent or two, the left and bottom edges of all ink stand on whole pixels. Senior and Junior attach no accent to a Quikscript letter or a middle dot, so one stands where the advance before it ends, which in Bold is half a pixel past Regular's, as the ink there is; it is held to the pixels from there."""
     font = hb.Font(hb.Face(hb.Blob.from_file_path(str(path))))
     drawn = TTFont(path)
     glyphs, names, characters = drawn.getGlyphSet(), drawn.getGlyphOrder(), drawn.getBestCmap() or {}
@@ -483,6 +483,8 @@ def test_every_accent_keeps_to_the_pixel_grid(path):
         glyphs[name].draw(pen)
         corners[name] = (pen.bounds[0], pen.bounds[1]) if pen.bounds else None
     marks = [chr(code) for code in characters if unicodedata.combining(chr(code))]
+    # How much more a Quikscript glyph and the namer dot of this font advance than Regular's.
+    reach = PIXEL // 2 if path.stem.endswith("Bold") and "Sans" in path.stem else 0
     astray, read = [], 0
     assert marks
     for code in characters:
@@ -504,6 +506,8 @@ def test_every_accent_keeps_to_the_pixel_grid(path):
                         (along + place.x_offset + corner[0]) % PIXEL or (place.y_offset + corner[1]) % PIXEL
                     ):
                         astray.append(f"{text!r}: {names[info.codepoint]}")
-                    along += place.x_advance
+                    along += place.x_advance - (
+                        reach if names[info.codepoint].startswith(("qs", "periodcentered")) else 0
+                    )
     assert read > 5000
     assert not astray, f"{len(astray)} off the grid: {astray[:20]}"

@@ -1,12 +1,12 @@
-// What read-back holds Bold to, which is Regular: the same layout tables and cmap byte for byte, the same `usMaxContext`, glyph order and advances, and every glyph drawn as Regular's with each filled run widened by the overstrike to the right. Where a Latin kern rule of the glyph files does not do the same in both weights, Bold's GPOS is its own: it is held to the plan by the checks that hold Regular's, and to the glyph files' marks and their rules for Bold, and its `usMaxContext` to it (`readback_intent.blood`). Also the ink of a glyph, and the glyph-facts sidecar against the glyph order.
+// What read-back holds Bold to, which is Regular: the same GDEF, GSUB and cmap byte for byte, the same glyph order, and every glyph drawn as Regular's with each filled run widened by the overstrike to the right. A Quikscript glyph that draws ink and the namer dot advance the overstrike more than Regular's, and every other glyph as much as Regular's. Bold's GPOS is its own: it is held to the plan by the checks that hold Regular's, with each cursive exit the overstrike farther right, and, where the intent is computed from the build's sources, to the glyph files' marks and their rules for Bold, and its `usMaxContext` to it (`readback_intent.blood`). Otherwise its `usMaxContext` is held to Regular's. Also the ink of a glyph, and the glyph-facts sidecar against the glyph order.
 //
 // An outline is compared as horizontal bands: its own y coordinates cut it, and the nonzero winding of the vertical edges at a band's middle gives the band's filled runs. A run with no width is no ink. Adjacent bands with the same runs are joined, so that outlines cut at different places compare alike.
 namespace ams_build
 
 priv const OVERSTRIKE: i64 = READ_PIXEL / 2
 
-/// The tables Bold holds byte for byte as Regular does, GPOS where no Latin kern rule tells the weights apart.
-priv const SHARED_TABLES: [str; 4] = ["GDEF", "GSUB", "GPOS", "cmap"]
+/// The tables Bold holds byte for byte as Regular does.
+priv const SHARED_TABLES: [str; 3] = ["GDEF", "GSUB", "cmap"]
 
 /// A band of an outline: its bottom and top, and its filled runs, a run of [`InkBands.runs`].
 @derive(Copy)
@@ -169,33 +169,31 @@ pub fn ink_bounds(font: ReadFont, name: str, glyph: u64) -> Option<InkBounds> fa
     found
 }
 
-/// Holds a Bold with a GPOS of its own to the plan and to the glyph files, each divergence with Bold's stage before it. Answers how many pairs the glyph files' rules kern in Bold, and how many of the divergences are from the glyph files.
-priv fn check_bold_gpos(mut ctx: ReadCtx, bold: ReadFont, plan: ReadPlan, details: IntentDetails, stage: str) -> (u64, u64) fails { BuildError } {
+/// Holds Bold's GPOS to the plan and, where they are given, to the glyph files, each divergence with Bold's stage before it. Answers how many pairs are to be kerned in Bold by the glyph files, None without them, and how many of the divergences are from them.
+priv fn check_bold_gpos(mut ctx: ReadCtx, bold: ReadFont, plan: ReadPlan, details: Option<IntentDetails>, stage: str) -> (Option<u64>, u64) fails { BuildError } {
     let from = ctx.divergences.len()
     // The report's counts are Regular's.
     let uncounted = ReadChecked { names: [], values: [] }
-    check_gpos(mut ctx, bold, plan, mut uncounted)
-    check_foreign(mut ctx, bold, plan, mut uncounted)?
+    check_gpos(mut ctx, bold, plan, OVERSTRIKE, mut uncounted)
+    check_foreign(mut ctx, bold, plan, OVERSTRIKE, mut uncounted)?
     let planned = ctx.divergences.len()
-    let pairs = check_bold_latin(mut ctx, bold, plan, details.held, details.latin)
+    let pairs: Option<u64> = if details is .Some(held) { .Some(check_bold_latin(mut ctx, bold, plan, held.held, held.latin)) } else { .None }
     let parted = ctx.divergences.len() - planned
     for at in from..ctx.divergences.len() { ctx.divergences[at] = "$stage: ${ctx.divergences[at]}" }
     (pairs, parted)
 }
 
-/// Holds Bold to Regular, and adds what was compared to the report. Answers how many of the divergences are from the build's intent, which are those of a GPOS of Bold's own from the glyph files.
+/// Holds Bold to Regular, and adds what was compared to the report. Answers how many of the divergences are from the build's intent, which are those of Bold's GPOS from the glyph files.
 pub fn verify_bold(mut ctx: ReadCtx, regular: ReadFont, bold: ReadFont, plan: ReadPlan, details: Option<IntentDetails>, mut checked: ReadChecked) -> u64 fails { BuildError } {
     let stage = "bold"
-    let by_weight = if details is .Some(held) { held.latin.by_weight() } else { false }
     let parted: u64 = 0
     for tag in SHARED_TABLES {
         let one = regular.file.find_table(tag)
         let other = bold.file.find_table(tag)
         if one.is_some() != other.is_some() { ctx.diverge("$stage: $tag is in one font and not the other") }
-        if by_weight && tag == "GPOS" { continue }
         if one is .Some(a) { if other is .Some(b) { if regular.table_bytes(a) != bold.table_bytes(b) { ctx.diverge("$stage: Bold's $tag is not byte for byte Regular's") } } }
     }
-    if !by_weight && regular.max_context != bold.max_context { ctx.diverge("$stage: Bold's usMaxContext ${bold.max_context} is not Regular's ${regular.max_context}") }
+    if details.is_none() && regular.max_context != bold.max_context { ctx.diverge("$stage: Bold's usMaxContext ${bold.max_context} is not Regular's ${regular.max_context}") }
     let pen = report_pen(2)
     pen.begin_map()
     pen.key("glyphs")
@@ -207,7 +205,6 @@ pub fn verify_bold(mut ctx: ReadCtx, regular: ReadFont, bold: ReadFont, plan: Re
         let ops: Vec<CffOp> = []
         for glyph in 0..regular.names.len() {
             let name = regular.names[glyph]
-            if regular.advances[glyph] != bold.advances[glyph] { ctx.diverge("$stage: $name advances ${bold.advances[glyph]} in Bold and ${regular.advances[glyph]} in Regular") }
             regular.cff.draw(regular.file.data, name, glyph, mut ops)?
             let expected = widened_bands(name, ops) catch {
                 BuildError { message } => {
@@ -215,6 +212,9 @@ pub fn verify_bold(mut ctx: ReadCtx, regular: ReadFont, bold: ReadFont, plan: Re
                     continue
                 },
             }
+            let regular_advance = regular.advances[glyph].to_i64()
+            let advance = if has_bold_room(name) && regular_advance > 0 && !expected.bands.is_empty() { regular_advance + OVERSTRIKE } else { regular_advance }
+            if bold.advances[glyph].to_i64() != advance { ctx.diverge("$stage: $name advances ${bold.advances[glyph]} in Bold and $regular_advance in Regular, where Bold's is to be $advance") }
             let drawn = drawn_bands(bold, name, glyph, mut ops) catch {
                 BuildError { message } => {
                     ctx.diverge("$stage: $message")
@@ -232,12 +232,12 @@ pub fn verify_bold(mut ctx: ReadCtx, regular: ReadFont, bold: ReadFont, plan: Re
         pen.count(widened)
         pen.key("overstrike")
         pen.int(OVERSTRIKE)
-        if by_weight { if details is .Some(held) {
-            let (pairs, apart) = check_bold_gpos(mut ctx, bold, plan, held, stage)?
-            parted = apart
+        let (pairs, apart) = check_bold_gpos(mut ctx, bold, plan, details, stage)?
+        parted = apart
+        if pairs is .Some(count) {
             pen.key("kern_pairs")
-            pen.count(pairs)
-        } }
+            pen.count(count)
+        }
     }
     pen.end_map()
     checked.written("bold", mut pen)

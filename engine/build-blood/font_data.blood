@@ -81,12 +81,6 @@ pub struct KernRule {
     pub closer_by_at_most: Option<i64> = .None,
 }
 
-/// Whether a rule does not do the same in both weights, so that Regular's GPOS is not Bold's.
-pub fn kerns_by_weight(kerning: Map<str, KernRule>) -> bool {
-    for rule in kerning.values_view() { if rule.regular != rule.bold || rule.apart_regular != rule.apart_bold { return true } }
-    false
-}
-
 /// Whether a selector names a Quikscript letter or ligature, or a family of one. An angle parenthesis is neither.
 priv fn font_data_names_rune(selector: Option<Vec<str>>) -> bool {
     let .Some(names) = selector else { return false }

@@ -110,6 +110,24 @@ test "a rule with a `right_quikscript` takes the Quikscript letters on its right
     assert latin_said(text.replace("right_quikscript: true", "right_quikscript: 1")).contains("`right_quikscript`")
 }
 
+test "Bold sets a Quikscript glyph half a pixel farther from an inked glyph before it that is not Quikscript, with a kern rule or without" {
+    let text = "glyphs:\n  a: {bitmap: ['#']}\n  uni0300: {is_mark: true, y_offset: 7, advance_width: 0, bitmap: ['#']}\n  space: {advance_width: 4, bitmap: ['#']}\n  blank: {bitmap: [' ']}\n  uni200C: {bitmap: ['#'], advance_width: 0}\n  qsPea: {bitmap: ['#']}\n  qsAngleParenLeft: {bitmap: ['#']}\n"
+    let reach = r#"{"lookup":"kern_bold_reach","skips_marks":true,"statements":[{"pos":[["a"],["qsAngleParenLeft","qsPea"]],"value":[0,0,25,0]}]}"#
+    assert latin_said_in(text, true).contains("{\"feature\":\"kern\",\"statements\":[$reach]}") && !latin_said(text).contains("kern")
+    let ruled = "${text}kerning:\n  k: {left: [a], right_quikscript: true, value: -1}\n"
+    // It is the last lookup, so it adds to what the rules give the pair.
+    assert latin_said_in(ruled, true).contains(",$reach]}") && latin_said_in(ruled, true).contains("\"lookup\":\"kern_k\"") && !latin_said(ruled).contains("kern_bold_reach")
+    assert latin_said_in("glyphs:\n  a: {bitmap: ['#']}\n", true) == NO_CODE && latin_said_in("glyphs:\n  qsPea: {bitmap: ['#']}\n", true) == NO_CODE
+}
+
+test "Bold takes back the room in the namer dot's advance before a glyph that is not Quikscript, but not before a ZWNJ" {
+    let text = "glyphs:\n  a: {bitmap: ['#']}\n  uni0300: {is_mark: true, y_offset: 7, advance_width: 0, bitmap: ['#']}\n  space: {advance_width: 4}\n  uni200C: {advance_width: 0}\n  periodcentered: {bitmap: ['#']}\n  periodcentered.lowered: {bitmap: ['#']}\n  qsPea: {bitmap: ['#']}\n"
+    let said = latin_said_in(text, true)
+    assert said.contains(r#"{"lookup":"kern_bold_reach","skips_marks":true,"statements":[{"pos":[["a"],["qsPea"]],"value":[0,0,25,0]}]}"#)
+    assert said.contains(r#"{"lookup":"kern_bold_middle_dot","skips_marks":true,"statements":[{"pos":[["periodcentered","periodcentered.lowered"],["a","periodcentered","periodcentered.lowered","space"]],"value":[0,0,-25,0]}]}"#)
+    assert !latin_said(text).contains("kern")
+}
+
 test "a kern value past its field is refused" {
     for value in ["656", "-656", "9223372036854775807"] {
         assert latin_said("glyphs:\n  a:\n    bitmap: ['#']\nkerning:\n  wide:\n    left: [a]\n    right: [a]\n    value: $value\n") == "the Latin kern rule wide kerns by $value pixels of 50 units, past the 16-bit field a kern value goes in"

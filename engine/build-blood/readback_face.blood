@@ -1,6 +1,6 @@
 // What the build intends the tables beside the glyphs and the layout to say of Regular and of Bold, computed from the glyph data's metadata, the intent and the ink, and each font held to it: the metrics, the bounds, the style's numbers, the names, `gasp`, the cmap's encodings, and the CFF table's own frame. What only the compile states is left out, since a check of it would hold the compile to a copy of itself.
 //
-// Bold's ink reaches half a pixel further right than Regular's, and nothing else of its glyphs differs, which is why some of its bounds and bearings are Regular's moved by that much. The least right side bearing is the least of each inked glyph's advance less where its ink ends, and the average width is the mean of the advances that are not 0, a half rounded up. A name goes to Windows alone, in English.
+// Bold's ink reaches half a pixel further right than Regular's, and a Quikscript glyph that draws ink and the namer dot advance half a pixel more, and nothing else of its glyphs differs, which is why some of its bounds and bearings are Regular's moved by that much. The least right side bearing is the least of each inked glyph's advance less where its ink ends, and the average width is the mean of the advances that are not 0, a half rounded up. A name goes to Windows alone, in English.
 namespace ams_build
 
 /// The tables that every Senior holds, whatever its glyphs and its features.
@@ -14,12 +14,20 @@ priv const CFF_EM: i64 = 1000
 /// The last code point that the first and the last character index can hold.
 priv const LAST_INDEX: i64 = 0xFFFF
 
-/// The ink's bearings: the least left one, the least right one and the greatest extent.
+/// The ink's bearings: the least left one, the least right one in Regular and in Bold, and the greatest extent in Regular.
 @derive(Copy)
 priv struct FaceBearings {
     left: i64,
     right: i64,
+    bold_right: i64,
     extent: i64,
+}
+
+/// The greatest advance and the average one.
+@derive(Copy)
+priv struct FaceAdvances {
+    widest: i64,
+    average: i64,
 }
 
 /// What the tables say. The bounds and the bearings are None for a font of no ink.
@@ -28,8 +36,9 @@ pub struct ReadFace {
     pixel: i64,
     bounds: Option<InkBounds>,
     bearings: Option<FaceBearings>,
-    widest: i64,
-    average: i64,
+    /// Regular's advances and Bold's.
+    regular: FaceAdvances,
+    bold: FaceAdvances,
     first: i64,
     last: i64,
     past_the_bmp: bool,
@@ -42,29 +51,46 @@ pub fn runes_alone_metadata() -> SourceMetadata { SourceMetadata { font_name: .S
 pub fn intended_face(held: SeniorGlyphs, intent: ReadIntent, drawings: [ReadDrawing], move metadata: SourceMetadata) -> ReadFace {
     let bounds: Option<InkBounds> = .None
     let bearings: Option<FaceBearings> = .None
+    let grown = half_down(held.pixel)
+    let roomier: Set<str> = Set.new()
     for drawing in drawings {
         let .Some(box) = drawing.bounds() else { continue }
         let advance = if drawing.name == MISSING_GLYPH { intent.advances[0].1.to_i64() } else if held.find(drawing.name) is .Some(at) { held.glyphs[at].advance ?? 0 } else { 0 }
         bounds = if bounds is .Some(b) { .Some(InkBounds { left: std.num.min(b.left, box.left), bottom: std.num.min(b.bottom, box.bottom), right: std.num.max(b.right, box.right), top: std.num.max(b.top, box.top) }) } else { .Some(box) }
         let extent = drawing.bearing.wrapping_add(box.right.wrapping_sub(box.left))
         let right = advance.wrapping_sub(extent)
-        bearings = if bearings is .Some(b) { .Some(FaceBearings { left: std.num.min(b.left, drawing.bearing), right: std.num.min(b.right, right), extent: std.num.max(b.extent, extent) }) } else { .Some(FaceBearings { left: drawing.bearing, right, extent }) }
+        let bold_right = right.saturating_sub(grown)
+        if has_bold_room(drawing.name) && advance > 0 {
+            bold_right = right
+            roomier.insert(drawing.name.clone())
+        }
+        bearings = if bearings is .Some(b) { .Some(FaceBearings { left: std.num.min(b.left, drawing.bearing), right: std.num.min(b.right, right), bold_right: std.num.min(b.bold_right, bold_right), extent: std.num.max(b.extent, extent) }) } else { .Some(FaceBearings { left: drawing.bearing, right, bold_right, extent }) }
     }
+    let light: Vec<i64> = []
+    let heavy: Vec<i64> = []
+    for entry in intent.advances {
+        let advance = entry.1.to_i64()
+        light.push(advance)
+        heavy.push(if roomier.contains(entry.0) { advance + grown } else { advance })
+    }
+    // The cmap always maps U+0020.
+    let first = intent.cmap[0].0.to_i64()
+    let last = intent.cmap[intent.cmap.len() - 1].0.to_i64()
+    ReadFace { metadata, pixel: held.pixel, bounds, bearings, regular: face_advances(light), bold: face_advances(heavy), first: std.num.min(first, LAST_INDEX), last: std.num.min(last, LAST_INDEX), past_the_bmp: last > 0xFFFF }
+}
+
+priv fn face_advances(advances: [i64]) -> FaceAdvances {
     let widest: i64 = 0
     let sum: i64 = 0
     let count: i64 = 0
-    for entry in intent.advances {
-        let advance = entry.1.to_i64()
+    for advance in advances {
         widest = std.num.max(widest, advance)
         if advance > 0 {
             sum += advance
             count += 1
         }
     }
-    // The cmap always maps U+0020.
-    let first = intent.cmap[0].0.to_i64()
-    let last = intent.cmap[intent.cmap.len() - 1].0.to_i64()
-    ReadFace { metadata, pixel: held.pixel, bounds, bearings, widest, average: if count == 0 { 0 } else { (2 * sum + count) / (2 * count) }, first: std.num.min(first, LAST_INDEX), last: std.num.min(last, LAST_INDEX), past_the_bmp: last > 0xFFFF }
+    FaceAdvances { widest, average: if count == 0 { 0 } else { (2 * sum + count) / (2 * count) } }
 }
 
 /// The most glyphs that a lookup of a table reads to decide one substitution or position: a ligature's parts, a contextual rule's input and lookahead, the two glyphs of a pair, one for any other substitution or adjustment, and none for an attachment.
@@ -94,7 +120,8 @@ pub fn longest_context(table: OtfLayout) -> i64 {
 priv fn ReadFace.fields(face: ReadFace, bold: bool, max_context: i64) -> Vec<OtfField> {
     let grown = if bold { half_down(face.pixel) } else { 0 }
     let bounds = face.bounds ?? InkBounds { left: 0, bottom: 0, right: 0 - grown, top: 0 }
-    let bearings = face.bearings ?? FaceBearings { left: 0, right: grown, extent: 0 - grown }
+    let bearings = face.bearings ?? FaceBearings { left: 0, right: 0, bold_right: 0, extent: 0 - grown }
+    let advances = if bold { face.bold } else { face.regular }
     let known: [(str, str, i64); 34] = [
         ("head", "majorVersion", 1),
         ("head", "minorVersion", 0),
@@ -106,9 +133,9 @@ priv fn ReadFace.fields(face: ReadFace, bold: bool, max_context: i64) -> Vec<Otf
         ("head", "yMax", bounds.top),
         ("head", "macStyle", if bold { 1 } else { 0 }),
         ("hhea", "lineGap", 0),
-        ("hhea", "advanceWidthMax", face.widest),
+        ("hhea", "advanceWidthMax", advances.widest),
         ("hhea", "minLeftSideBearing", bearings.left),
-        ("hhea", "minRightSideBearing", bearings.right.saturating_sub(grown)),
+        ("hhea", "minRightSideBearing", if bold { bearings.bold_right } else { bearings.right }),
         ("hhea", "xMaxExtent", bearings.extent.saturating_add(grown)),
         ("hhea", "caretSlopeRise", 1),
         ("hhea", "caretSlopeRun", 0),
@@ -116,7 +143,7 @@ priv fn ReadFace.fields(face: ReadFace, bold: bool, max_context: i64) -> Vec<Otf
         ("hhea", "reserved", 0),
         ("hhea", "metricDataFormat", 0),
         ("OS/2", "version", 4),
-        ("OS/2", "xAvgCharWidth", face.average),
+        ("OS/2", "xAvgCharWidth", advances.average),
         ("OS/2", "usWeightClass", if bold { 700 } else { 400 }),
         ("OS/2", "usWidthClass", 5),
         ("OS/2", "fsType", 0),

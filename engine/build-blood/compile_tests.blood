@@ -162,6 +162,14 @@ test "the feature code of a request is its statements, and none is no code" {
     assert Quikscript.code(.Statements(code.clone()), []) == code && Quikscript.code(.None, ["a"]).is_empty()
 }
 
+test "Bold's code has every cursive exit farther right, and nothing else of it differs" {
+    let kern: FeaStatement = .Position { glyphs: [.Glyph("a"), .Glyph("b")], value: [0, 0, 50, 0] }
+    let curs: FeaStatement = .Cursive { glyphs: .Glyph("a"), entry: .Some((0, 250)), exit: .Some((100, 0)) }
+    let code: FeaStatement = .Feature { tag: "curs", statements: [fea_lookup("y0", [curs, .Cursive { glyphs: .Glyph("b"), entry: .Some((50, 0)), exit: .None }]), fea_lookup_past_marks("k", [kern.clone()])] }
+    let moved: FeaStatement = .Cursive { glyphs: .Glyph("a"), entry: .Some((0, 250)), exit: .Some((125, 0)) }
+    assert bold_statement(code, 25) == .Feature { tag: "curs", statements: [fea_lookup("y0", [moved, .Cursive { glyphs: .Glyph("b"), entry: .Some((50, 0)), exit: .None }]), fea_lookup_past_marks("k", [kern])] }
+}
+
 test "a write removes the temporaries a stopped run left, but not one a process holds locked nor a file of another name" {
     provide { std.sys.Host, ams_sweep.Posix } {
         let scratch = std.r#test.TempDir.with_prefix("ams-build-abandoned")?

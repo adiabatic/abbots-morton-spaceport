@@ -2,7 +2,7 @@
 //
 // **Why it compares structure and shapes nothing.** Between the emission's plan and the written font lie the feature compiler's choice of lookups and formats, the settlement lookup's dispatch and the serializer. The conformance sweep shapes texts through HarfBuzz, but only those it reaches, and it cannot see a rule that never fires, a feature under the wrong tag, or a lookup flag that skips a class no text probes. Rules are compared for each input glyph, or for each first glyph of a ligature, because first-match-wins orders only the rules that share one, and the feature compiler may regroup the others. The sweep relies on read-back in turn: it does not look at the ZWNJ's advance or outline in the texts it shapes.
 //
-// **The order of the checks:** GSUB (`readback_gsub.blood`, `readback_settle.blood`, `readback_budget.blood`); GPOS, the lookups the plan does not own and the variation sequences (`readback_gpos.blood`); the build's intent (`readback_intent.blood` and the files it names); Bold against Regular (`readback_bold.blood`), which carries each check above over to Bold, but where a Latin kern rule does not do the same in both weights and Bold's GPOS is its own, which is held to the plan and the glyph files as Regular's is; and the glyph-facts sidecar against the font's glyphs.
+// **The order of the checks:** GSUB (`readback_gsub.blood`, `readback_settle.blood`, `readback_budget.blood`); GPOS, the lookups the plan does not own and the variation sequences (`readback_gpos.blood`); the build's intent (`readback_intent.blood` and the files it names); Bold against Regular (`readback_bold.blood`), which carries each check above over to Bold, but for Bold's GPOS, which is its own and is held to the plan and the glyph files as Regular's is; and the glyph-facts sidecar against the font's glyphs.
 //
 // **What it does not check.** Senior Regular and Bold are read back, and Senior Mono and Junior are not: the tests in `test/` that shape the shipped fonts hold those. A glyph that is drawn wrongly where the intent is computed from reaches the intent and the font alike, and is for the kern stage, the defect gates and the sweep to catch. An outline may be cut into contours in any way that fills its pixels. The fields that only the compile states, `OS/2`'s Unicode ranges and the font's checksums are not held to anything.
 //
@@ -48,9 +48,7 @@ pub fn ReadFont.table_bytes(f: ReadFont, span: ams_sweep.TableSpan) -> [u8] from
 /// How much of a font is read.
 @derive(Copy, Eq)
 priv enum ReadExtent {
-    /// The outlines and the metrics, for a Bold whose layout tables have to be Regular's bytes.
-    Outlines,
-    /// Those with GPOS and GDEF, for a Bold with a GPOS of its own.
+    /// All but GSUB and the cmap, for a Bold, whose own have to be Regular's bytes.
     Positions,
     Whole,
 }
@@ -62,8 +60,7 @@ priv fn read_back_font(move data: Vec<u8>, extent: ReadExtent) -> ReadFont fails
     let none = ams_sweep.TableSpan { start: 0, end: 0 }
     let font = ReadFont { file, names: read.1, cff: read.0, advances: [], has_gsub: false, gsub_span: none, gsub: OtfLayout.new(), has_gpos: false, gpos: OtfLayout.new(), cmap: OtfCmap.new(), max_context: 0, has_gdef: false, gdef: OtfGdef.new() }
     let whole = extent == .Whole
-    let positions = extent != .Outlines
-    let glyphs = if positions { OtfGlyphs.new(font.names)? } else { OtfGlyphs.none() }
+    let glyphs = OtfGlyphs.new(font.names)?
     font.advances = otf_advances(font.file)?
     if font.advances.len() != font.names.len() { fail build_failure("its maxp counts ${font.advances.len()} glyphs where its CFF table holds ${font.names.len()}") }
     if whole {
@@ -73,19 +70,15 @@ priv fn read_back_font(move data: Vec<u8>, extent: ReadExtent) -> ReadFont fails
             font.gsub = otf_layout(.Gsub, font.file.data, span, glyphs)?
         }
     }
-    if positions {
-        if font.file.find_table("GPOS") is .Some(span) {
-            font.has_gpos = true
-            font.gpos = otf_layout(.Gpos, font.file.data, span, glyphs)?
-        }
+    if font.file.find_table("GPOS") is .Some(span) {
+        font.has_gpos = true
+        font.gpos = otf_layout(.Gpos, font.file.data, span, glyphs)?
     }
     if whole { font.cmap = otf_cmap(font.file, glyphs.order)? }
     font.max_context = otf_max_context(font.file)?
-    if positions {
-        if font.file.find_table("GDEF") is .Some(span) {
-            font.has_gdef = true
-            font.gdef = otf_gdef(font.file.data, span, glyphs.order)?
-        }
+    if font.file.find_table("GDEF") is .Some(span) {
+        font.has_gdef = true
+        font.gdef = otf_gdef(font.file.data, span, glyphs.order)?
     }
     font
 }
@@ -176,8 +169,7 @@ pub fn verify(subject: Subject, intent: Option<ReadIntent>, details: Option<Inte
         variations.push(ReadVariation { selector: held.selector, bases })
     }
     let meant: Option<PlacedIntent> = if intent is .Some(held) { .Some(held.placed(mut glyphs)?) } else { .None }
-    let by_weight = if details is .Some(held) { held.latin.by_weight() } else { false }
-    let bold: Option<ReadFont> = if subject.bold is .Some(path) { .Some(read_font_at(path, if by_weight { .Positions } else { .Outlines })?) } else { .None }
+    let bold: Option<ReadFont> = if subject.bold is .Some(path) { .Some(read_font_at(path, .Positions)?) } else { .None }
     let ctx = ReadCtx.new(move glyphs, move sets)
     verify_fonts(mut ctx, subject, font, plan, variations, meant, details, bold) catch { BuildError { message } => fail build_failure("${subject.font}: $message") }
 }
@@ -191,8 +183,8 @@ priv fn verify_fonts(mut ctx: ReadCtx, subject: Subject, font: ReadFont, plan: R
         figures = verify_gsub(mut ctx, font, plan, mut checked)?
         labels = check_labels(mut ctx, font.gsub, plan)
     } else { ctx.diverge("feature list: the font carries no GSUB table") }
-    check_gpos(mut ctx, font, plan, mut checked)
-    check_foreign(mut ctx, font, plan, mut checked)?
+    check_gpos(mut ctx, font, plan, 0, mut checked)
+    check_foreign(mut ctx, font, plan, 0, mut checked)?
     check_variation_glyphs(mut ctx, font, plan, variations, mut checked)
     let of_intent: u64 = 0
     if intent is .Some(meant) {

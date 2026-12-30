@@ -2,7 +2,7 @@
 
 Ink is near on level rows of pixels and on rows next to each other, so letters a pixel apart touch at no side and no corner. No letter goes more than a column into the box around another, so some stand farther apart than that. The marks that end a sentence or a part of one stand beside a letter in the same way, but never in its box, and so do those of them that stand outside numbers beside a digit. So do symbols, brackets and quotation marks beside a letter, and two marks side by side. A digit stands beside a Latin letter as another letter does. Digits stand a pixel apart in Regular and two in Bold, by the boxes around them, and a period, a comma, a colon, the symbols set against a number, and the brackets and quotation marks stand as far from every digit. A letter with one combining mark typed after it is one glyph, whose ink is the letter's and the mark's. One with more, or with one on a letter that has an accent of its own, is spaced by the boxes around the plain letters.
 
-The letters are the ones the fonts map that are neither Quikscript nor Shavian, µ, π, Ω, ℓ, ª and º among them, so a letter that is added to a font and to no kern rule of glyph_data/opentype-features.yaml fails here. Kerning is all that differs between the weights, whose advances are the same.
+The letters are the ones the fonts map that are neither Quikscript nor Shavian, µ, π, Ω, ℓ, ª and º among them, so a letter that is added to a font and to no kern rule of glyph_data/opentype-features.yaml fails here. Kerning is all that differs between the weights beside a Latin letter, whose advances are the same. Beside a Quikscript glyph Bold has half a pixel more, as much as its strokes reach past Regular's: in the glyph's own advance after it, and in the kerning before it (`BOLD_REACH`).
 """
 
 import unicodedata
@@ -58,6 +58,10 @@ SHAVIAN = [chr(code) for code in range(0x10450, 0x10480)]
 ANGLE_PARENTHESES = "\ue66e\ue66f"
 # The Quikscript letters. Of the code points among them, U+E66D is unassigned, and two are the angle parentheses.
 QUIKSCRIPT = [chr(code) for code in range(0xE650, 0xE67F) if code not in (0xE66D, 0xE66E, 0xE66F)]
+# How many pixels farther Bold kerns a glyph that is not Quikscript from a Quikscript one after it.
+BOLD_REACH = 0.5
+# The middle dot, which is the namer dot too, and its lowered form. Bold's advance has `BOLD_REACH` in it, and the kerning before a glyph that is not Quikscript takes it back.
+DOT_GLYPHS = ("periodcentered", "periodcentered.lowered")
 # The marks that glyph_data/punctuation.yaml kerns before Quikscript letters, most of them closer to some letters than to others.
 KERNED_BY_QUIKSCRIPT_LETTER = "!,.:;?\u2026()[]'\"\u2018\u2019\u201c\u201d\u00ab\u00bb\u2039\u203a-\u2010\u2011\u2012\u2013\u2014/\u2215\u00b7"
 
@@ -82,8 +86,14 @@ def regular_kern(first: str, second: str) -> int:
     return -1 if plain(second) == "j" and plain(first) not in CLEAR_OF_J and first not in UNDERHUNG else 0
 
 
+def bold_reach(pair: str) -> float:
+    """How many pixels farther than Regular Bold kerns a pair whose first character is not Quikscript. A space has no strokes."""
+    quikscript = pair[-1] in ANGLE_PARENTHESES or pair[-1] in QUIKSCRIPT
+    return BOLD_REACH if quikscript and unicodedata.category(pair[0])[0] != "Z" else 0
+
+
 def unclosed_kern(pair: str) -> int:
-    """How many pixels both weights kern a pair that is not closed up. The boxes around two glyphs' ink stand two pixels apart, of which one is the blank pixel on the first one's right. A space has its room in its own width, but for the figure space and the punctuation space, which are kerned as a digit and a period. What follows an angle parenthesis is a pixel from it."""
+    """How many pixels Regular kerns a pair that is not closed up, and Bold too but for `bold_reach`. The boxes around two glyphs' ink stand two pixels apart, of which one is the blank pixel on the first one's right. A space has its room in its own width, but for the figure space and the punctuation space, which are kerned as a digit and a period. What follows an angle parenthesis is a pixel from it."""
     room = unicodedata.category(pair[0])[0] == "Z" and pair[0] not in FIGURES + PUNCTUATION_SPACE
     return 0 if room or pair[0] in ANGLE_PARENTHESES or pair[-1] in " \u00a0" else 1
 
@@ -94,6 +104,7 @@ class Font:
     def __init__(self, family: str, weight: str):
         path = SITE / f"AbbotsMortonSpaceportSans{family}-{weight}.otf"
         file = TTFont(path)
+        self.weight = weight
         self.shaper = hb.Font(hb.Face(hb.Blob.from_file_path(str(path))))
         self.names = file.getGlyphOrder()
         self.drawn = file.getGlyphSet()
@@ -122,10 +133,20 @@ class Font:
             for info, place in zip(buffer.glyph_infos, buffer.glyph_positions)
         ]
 
+    def room(self, name: str) -> float:
+        """How many pixels of a glyph's advance are room for the reach of Bold's strokes, a Quikscript glyph aside. It counts as kerning here, so that a pair with a middle dot reads as any other."""
+        return BOLD_REACH if self.weight == "Bold" and name in DOT_GLYPHS else 0
+
+    def advance(self, text: str) -> float:
+        """How many pixels the first glyph of a text advances without kerning."""
+        name, advance = self.shape(text, kern=False)[0][:2]
+        return advance / PIXEL - self.room(name)
+
     def kern(self, text: str) -> float:
         """How many pixels kerning moves the end of a text."""
-        ends = [sum(glyph[1] for glyph in self.shape(text, kern)) for kern in (True, False)]
-        return (ends[0] - ends[1]) / PIXEL
+        kerned, loose = self.shape(text), self.shape(text, kern=False)
+        ends = [sum(glyph[1] for glyph in glyphs) for glyphs in (kerned, loose)]
+        return (ends[0] - ends[1]) / PIXEL + sum(self.room(glyph[0]) for glyph in kerned[:-1])
 
     def beside(self, letter: str, others: list[str]) -> dict[str, float]:
         """How many pixels kerning moves each pair of a letter and another character, in both orders. Either may be a letter and its mark, which are one glyph."""
@@ -133,7 +154,7 @@ class Font:
         glyphs, loose = self.shape("".join(texts)), self.shape("".join(texts), kern=False)
         assert len(glyphs) == len(texts) == len(loose) and glyphs[-1] == loose[-1]
         return {
-            first + second: (kerned[1] - unkerned[1]) / PIXEL
+            first + second: (kerned[1] - unkerned[1]) / PIXEL + self.room(kerned[0])
             for first, second, kerned, unkerned in zip(texts, texts[1:], glyphs, loose)
         }
 
@@ -157,7 +178,7 @@ class Font:
     @cached_property
     def advances(self) -> dict[str, float]:
         """Each Latin letter's advance without kerning, in pixels."""
-        return {letter: self.shape(letter, kern=False)[0][1] / PIXEL for letter in self.letters}
+        return {letter: self.advance(letter) for letter in self.letters}
 
     @cached_property
     def rows(self) -> dict[str, dict[int, tuple[int, int]]]:
@@ -345,10 +366,10 @@ def test_a_mark_stands_where_its_ink_and_its_box_let_it(family, weight, apart):
         for mark in SENTENCE_MARKS + SYMBOLS + BRACKETS_AND_QUOTES
     }
     others = {one: regular.inked(regular.cmap[ord(one)]) for one in [*SHAVIAN, *DIGITS]}
-    advances = {mark: font.shape(mark, kern=False)[0][1] / PIXEL for mark in marks}
+    advances = {mark: font.advance(mark) for mark in marks}
     astray = {}
     for letter, ink in (regular.rows | regular.typed | others).items():
-        advance = font.shape(letter, kern=False)[0][1] / PIXEL
+        advance = font.advance(letter)
         kerns = font.beside(letter, list(marks))
         for mark, drawn in marks.items():
             if letter in DIGITS and (mark in NUMBER_MARKS or mark not in SENTENCE_MARKS):
@@ -370,7 +391,7 @@ def test_two_marks_or_symbols_stand_where_their_ink_and_their_boxes_let_them(fam
     ink = {one: regular.inked(regular.cmap[ord(one)]) for one in marks + NUMBER_SYMBOLS}
     astray = {}
     for first, rows in ink.items():
-        advance = font.shape(first, kern=False)[0][1] / PIXEL
+        advance = font.advance(first)
         kerns = font.beside(first, list(ink))
         for second, others in ink.items():
             pair = first + second
@@ -405,7 +426,7 @@ def test_a_shavian_letter_stands_beside_a_latin_one_or_a_digit_where_their_ink_l
     """In either order, neither over nor under the other."""
     font, regular = family[weight], family["Regular"]
     ink = {one: regular.inked(regular.cmap[ord(one)]) for one in [*regular.letters, *DIGITS, *SHAVIAN]}
-    advances = {one: font.shape(one, kern=False)[0][1] / PIXEL for one in ink}
+    advances = {one: font.advance(one) for one in ink}
     astray = {}
     for letter in SHAVIAN:
         for pair, kern in font.beside(letter, [*regular.letters, *DIGITS]).items():
@@ -418,7 +439,7 @@ def test_a_shavian_letter_stands_beside_a_latin_one_or_a_digit_where_their_ink_l
 
 @pytest.mark.parametrize("variant", ["Senior", "Junior"])
 def test_a_quikscript_letter_is_a_pixel_from_what_is_before_it_and_what_is_after_it(variant):
-    """From a Latin or Shavian letter, a digit, and each of `SENTENCE_MARKS`, `SYMBOLS` and `BRACKETS_AND_QUOTES` that is none of `KERNED_BY_QUIKSCRIPT_LETTER`, by the boxes around their ink as Regular draws it, in both weights. A j before or after one is kerned for its tail. A \u221a is drawn with a blank column on its left, which stays. A \u00b0 is drawn with one on its right, which the kerning takes away."""
+    """From a Latin or Shavian letter, a digit, and each of `SENTENCE_MARKS`, `SYMBOLS` and `BRACKETS_AND_QUOTES` that is none of `KERNED_BY_QUIKSCRIPT_LETTER`, by the boxes around their ink. Bold's ink is measured as Regular draws it, which leaves it half a pixel more. A j before or after one is kerned for its tail. A \u221a is drawn with a blank column on its left, which stays. A \u00b0 is drawn with one on its right, which the kerning takes away."""
     regular = Font(variant, "Regular")
     marks = [
         one
@@ -427,7 +448,7 @@ def test_a_quikscript_letter_is_a_pixel_from_what_is_before_it_and_what_is_after
     ]
     others = [one for one in [*regular.letters, *SHAVIAN, *DIGITS, *marks] if plain(one) != "j"]
     ink: dict[str, dict[int, tuple[int, int]]] = {}
-    for font in (regular, Font(variant, "Bold")):
+    for font, reach in ((regular, 0), (Font(variant, "Bold"), BOLD_REACH)):
         astray = {}
         for letter in QUIKSCRIPT:
             for other in others:
@@ -437,7 +458,7 @@ def test_a_quikscript_letter_is_a_pixel_from_what_is_before_it_and_what_is_after
                         if name not in ink:
                             ink[name] = regular.inked(name)
                     apart = gap(ink[first], ink[second], (advance + across) / PIXEL)
-                    if apart != 1 + (text[1] == "\u221a"):
+                    if apart != 1 + reach + (text[1] == "\u221a"):
                         astray[text] = apart
         assert not astray, f"{len(astray)} pairs: {list(astray.items())[:20]}"
 
@@ -471,10 +492,12 @@ def test_a_digit_keeps_its_distance_from_all_else(family):
         one for one in family["Regular"].others if one not in kerned and one not in SHAVIAN + QUIKSCRIPT
     ]
     assert set(" |\u2192") <= set(others)
-    for font in family.values():
+    for weight, font in family.items():
         for digit in DIGITS:
             astray = {
-                pair: kern for pair, kern in font.beside(digit, others).items() if kern != unclosed_kern(pair)
+                pair: kern
+                for pair, kern in font.beside(digit, others).items()
+                if kern != unclosed_kern(pair) + (bold_reach(pair) if weight == "Bold" else 0)
             }
             assert not astray
 
@@ -561,7 +584,7 @@ def test_no_two_letters_touch_across_a_third(family):
     room = {first + second: clearance(ink[first], ink[second], 0) for first in ones for second in ones}
     origins = {}
     for one in ones:
-        advance = font.shape(one, kern=False)[0][1] / PIXEL
+        advance = font.advance(one)
         origins |= {pair: advance + kern for pair, kern in font.beside(one, ones).items() if pair[0] == one}
     assert not crossings(ones, room, origins)
 
@@ -595,7 +618,7 @@ def test_a_letter_keeps_its_distance_from_all_that_is_no_letter(family):
         light, heavy = regular.beside(letter, others), bold.beside(letter, others)
         for pair, kern in heavy.items():
             wanted = unclosed_kern(pair) - (pair.endswith(letter) and plain(letter) == "j")
-            if not kern == light[pair] == wanted:
+            if (light[pair], kern) != (wanted, wanted + bold_reach(pair)):
                 astray.append(pair)
     assert not astray, f"{len(astray)} pairs: {astray[:40]}"
 
@@ -684,7 +707,7 @@ def test_two_letters_with_an_accent_typed_between_or_after_them_are_spaced_by_th
 
 
 def test_shavian_letters_are_spaced_as_latin_ones(family):
-    """And no two touch across a third. Each is as far as Bold's from a Quikscript letter, a space, and a mark or a symbol that is none of `SENTENCE_MARKS`, `SYMBOLS` and `BRACKETS_AND_QUOTES`."""
+    """And no two touch across a third. Regular's are kerned as Bold's are, but for Bold's reach, beside a Quikscript letter, a space, and a mark or a symbol that is none of `SENTENCE_MARKS`, `SYMBOLS` and `BRACKETS_AND_QUOTES`."""
     shavian = SHAVIAN
     regular = family["Regular"]
     ink = {letter: regular.inked(regular.cmap[ord(letter)]) for letter in shavian}
@@ -692,7 +715,7 @@ def test_shavian_letters_are_spaced_as_latin_ones(family):
         assert not spaced_by_their_ink(family[weight], ink, apart), weight
     room, origins = {}, {}
     for letter in shavian:
-        advance = regular.shape(letter, kern=False)[0][1] / PIXEL
+        advance = regular.advance(letter)
         for pair, kern in regular.beside(letter, shavian).items():
             if pair[0] == letter:
                 room[pair], origins[pair] = clearance(ink[letter], ink[pair[1]], 0), advance + kern
@@ -701,4 +724,4 @@ def test_shavian_letters_are_spaced_as_latin_ones(family):
     others = [one for one in regular.letters + regular.others if one not in kerned]
     for letter in shavian:
         light, heavy = (family[weight].beside(letter, others) for weight in ("Regular", "Bold"))
-        assert light == heavy, letter
+        assert {pair: kern + bold_reach(pair) for pair, kern in light.items()} == heavy, letter

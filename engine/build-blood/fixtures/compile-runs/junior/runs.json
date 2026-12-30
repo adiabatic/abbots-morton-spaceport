@@ -95,6 +95,7 @@
     "B.otf",
     "R.otf"
    ],
+   "reading": "junior",
    "tables": {
     "R.otf": {
      "features": {
@@ -240,6 +241,14 @@
     "value": {
      "copy": "@AT@/copied.otf"
     }
+   },
+   {
+    "file": "features-request.json",
+    "path": [
+     "outputs",
+     "bold"
+    ],
+    "value": null
    }
   ],
   "made": {
@@ -248,10 +257,11 @@
   "expect": {
    "status": 0,
    "wrote": [
-    "B.otf",
     "R.otf"
    ],
-   "reading": "junior"
+   "same": {
+    "R.otf": "compile:no feature code, so only the Latin features/R.otf"
+   }
   }
  },
  {

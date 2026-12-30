@@ -74,6 +74,15 @@ test "a glyph of Senior and Junior has its ink at its origin and a blank pixel a
     }
 }
 
+test "in a Bold of Senior or Junior a Quikscript glyph with ink and the namer dot advance half a pixel more, and no other glyph does" {
+    let file = parse_glyph_file("glyphs:\n  space: {advance_width: 7}\n  a.prop: {bitmap: ['##']}\n  periodcentered.prop: {bitmap: ['#']}\n  qsPea.prop: {bitmap: ['##', '##', '##', '##', '##', '##']}\n  qsTea.prop: {bitmap: ['  ', '  ', '  ', '  ', '  ', '  ']}\n", 0)?
+    for variant in [Variant.Senior, Variant.Junior] {
+        let font = assemble(variant, [], .Some(FontSources { metadata: Metadata.senior_default(), glyphs: file.glyphs.clone(), kerning: file.kerning.clone() }), assembly_names(), true, .None)?
+        assert assembly_glyph(font, "qsPea").advance == 175 && assembly_glyph(font, "qsPea").lsb == 0 && assembly_glyph(font, "qsTea").advance == 150
+        assert assembly_glyph(font, "a").advance == 150 && assembly_glyph(font, "space").advance == 350 && assembly_glyph(font, "periodcentered").advance == 125
+    }
+}
+
 test "Senior and Junior take the space's width from a glyph file, the proportional record's before the plain one's" {
     for variant in [Variant.Senior, Variant.Junior] {
         assert assembly_glyph(assembly_of(variant, "  space: {advance_width: 7}\n  space.prop: {advance_width: 4}\n")?, "space").advance == 200
@@ -88,11 +97,11 @@ test "Senior's zero-width non-joiner has no width and no ink, whatever a glyph f
     assert zwnj.advance == 0 && outline_text(zwnj.outline) == ""
 }
 
-test "Bold widens the ink and keeps the metrics" {
+test "Bold widens the ink, and the advance of a Quikscript glyph alone" {
     let runes = [assembly_rune("qsPea", ASSEMBLY_LETTER, 0)]
     let regular = assemble(.Senior, runes, .None, assembly_names(), false, .None)?
     let bold = assemble(.Senior, runes, .None, assembly_names(), true, .None)?
-    for i in 0..regular.glyphs.len() { assert regular.glyphs[i].advance == bold.glyphs[i].advance && regular.glyphs[i].lsb == bold.glyphs[i].lsb }
+    for i in 0..regular.glyphs.len() { assert regular.glyphs[i].advance + (if i == 3 { 25 } else { 0 }) == bold.glyphs[i].advance && regular.glyphs[i].lsb == bold.glyphs[i].lsb }
     assert regular.glyphs[3].bounds() == assembly_box(0, 0, 150, 300)
     assert bold.glyphs[3].bounds() == assembly_box(0, 0, 175, 300)
 }

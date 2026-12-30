@@ -264,6 +264,12 @@ priv struct Drawn { grid: Grid, y_offset: i64 }
 @overflow(wrap)
 priv fn assembly_half(value: i64) -> i64 { (value - (value & 1)) / 2 }
 
+/// How far right of Regular's Bold's strokes reach, in font units: half a pixel. In a proportional Bold a Quikscript glyph gives the ink the same room after it, in its advance ([`takes_bold_reach`]) and at its exit (`bold_statement` in `compile.blood`), and so does any other glyph before one (`latin_bold_reach`), so that a Quikscript letter has as many blank pixels between it and what stands beside it as in Regular.
+pub fn bold_reach(pixel: i64) -> i64 { assembly_half(pixel) }
+
+/// Whether a glyph's advance in a proportional Bold has [`bold_reach`] in it: a Quikscript glyph's and the namer dot's. A browser shapes a middle dot apart from the Quikscript letter after it, since Unicode gives the dot scripts of its own, so no kerning between the two reaches the text there. Before what is not Quikscript, where the dot is a middle dot, the kerning takes the room back (`latin_bold_reach`).
+pub fn takes_bold_reach(name: str) -> bool { assembly_is_quikscript(name) || name == NAMER_DOT_GLYPH || name == LOWERED_DOT_GLYPH }
+
 /// A canvas a composite is laid out on: its rows top first, the pixels above the baseline its top edge is at, and its width.
 priv struct Canvas { ink: Vec<bool>, top: i64, width: i64 }
 
@@ -535,6 +541,7 @@ priv fn assembly_draw(name: str, glyph: GlyphDef, glyphs: Map<str, GlyphDef>, ma
         for pixel in pixels { lsb = std.num.min(lsb, pixel.x) }
         lsb += x_offset
     }
+    if !mono && advance > 0 && !pixels.is_empty() && takes_bold_reach(name) { advance += pen.overstrike }
     for i in 0..pixels.len() { pixels[i].width += pen.overstrike }
     let outline = union_contours(pixels)
     for i in 0..outline.points.len() { outline.points[i].x += x_offset }
@@ -596,7 +603,7 @@ pub fn assemble_records(variant: Variant, records: FontRecords, names: Map<str, 
     let inventory = assembly_inventory(records.glyphs, names, departure, mono)?
     assembly_check_adjustments(records.glyphs, mono)?
     let pixel = records.metadata.pixel_size
-    let pen = AssemblyPen { variant, pixel, overstrike: if bold { assembly_half(pixel) } else { 0 } }
+    let pen = AssemblyPen { variant, pixel, overstrike: if bold { bold_reach(pixel) } else { 0 } }
     let marks = assembly_mark_adjustments(records.glyphs)
     let keys = records.glyphs.keys_view()
     let held = records.glyphs.values_view()

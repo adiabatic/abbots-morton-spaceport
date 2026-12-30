@@ -1,6 +1,6 @@
 // The command `compile`: a request in, OpenType fonts out. It reads the runes' glyph records from the request and the font's other glyphs from the files the request names (`font_data.blood`), assembles the glyphs (`assembly.blood`), compiles or copies the layout tables, writes Regular and, when asked, Bold (`font_tables.blood`), and answers one line of JSON.
 //
-// Bold takes Regular's layout tables, but where a Latin kern rule does not do the same in both weights (`weights` and `apart` in the glyph files), Bold's GPOS is its own: its feature code, which differs from Regular's in the Latin `kern` alone, is compiled a second time for it. GDEF and GSUB are Regular's always.
+// Bold takes Regular's GDEF and GSUB, and where its layout is compiled its GPOS is its own: the feature code is compiled a second time for it. Bold's code differs from Regular's in the Latin `kern`, by the rules that do not do the same in both weights (`weights` and `apart` in the glyph files) and by the lookup that sets a Quikscript glyph as far from the glyph before it as in Regular (`latin_fea.blood`), and in the exits of the cursive joins, each of which stands as much farther right as Bold's strokes reach ([`bold_statement`]), so that the letters of a join are as far apart as in Regular too.
 //
 // Every font is made in memory before a file is written, so a run that fails writes nothing. Each file is then written beside its path and renamed over it once all are written, so a path holds its old bytes or its new ones whole. The temporary files of a run that is killed stay beside the paths, and the next run that writes there removes them, once they are older than a few seconds and no process holds them locked. The same request gives the same bytes on every run.
 //
@@ -19,7 +19,7 @@
 // - `layout`: where the layout tables come from. It is one of:
 //   - null, for no layout tables and a `usMaxContext` of 0;
 //   - `{"compile": {"features"}}`, for the tables compiled from the font's feature code, which is the Latin features its glyph data gives and then the Quikscript feature code. `features` is null for no Quikscript code; the path of a file that holds it as a JSON list of statements (`fea_code.blood`); or, for Junior alone, `{"junior": {"letters", "cosmetic", "cosmetic_sets", "isolated_sets", "kern", "labels", "shorts"}}`, the parts of [`JuniorCode`], with `letters` as `[[glyph, letter], …]`, `cosmetic` as `[[set, [[letter, copy], …]], …]`, `kern` null for no kerned pair or the resolution of the kern records as a kern request carries it (`kern_compile.blood`), and `labels` as `[[set, label], …]`. A font with no feature code has no layout tables;
-//   - `{"copy": <font>}`, for the GDEF, GSUB and GPOS of the font at that path, as their bytes stand, and its `usMaxContext`, in Regular and Bold alike, so a Bold is refused where a Latin kern rule does not do the same in both weights;
+//   - `{"copy": <font>}`, for the GDEF, GSUB and GPOS of the font at that path, as their bytes stand, and its `usMaxContext`, for a Regular alone, since Bold's GPOS is not Regular's;
 //   - `{"departure": <font>}`, which every Mono compile has and no other: the path of Departure Mono, whose glyphs Mono bundles and whose layout tables it takes in its own glyph order (`departure.blood`).
 // - `outputs`: `{"regular": <path>, "bold": <path> or null}`. The two are not one path.
 //
@@ -27,7 +27,7 @@
 //
 // One line of JSON on standard output, `{"format": "ams-compile/1", "fonts": […]}`, an entry for each font written, Regular first: `{"style", "path", "glyphs", "bytes", "tables"}`, how many glyphs and bytes it has and each table's `[tag, length]` in file order.
 //
-// After it, with `--timings`, comes on standard error a `[t] <stage> <secs>s` line for each stage: `compile_read` (the request and every file it names), `compile_assembly`; for a layout that is compiled `compile_feature_code`, `compile_features` (the feature compiler, over Bold's code as well where Bold has its own), `compile_pack` (the dispatch of the settlement lookup, with counts of what it wrote) and `compile_layout_write`; for Mono `compile_departure`; then `compile_write` (the fonts made in memory) and `compile_total`.
+// After it, with `--timings`, comes on standard error a `[t] <stage> <secs>s` line for each stage: `compile_read` (the request and every file it names), `compile_assembly`; for a layout that is compiled `compile_feature_code`, `compile_features` (the feature compiler, over Bold's code as well where there is a Bold), `compile_pack` (the dispatch of the settlement lookup, with counts of what it wrote) and `compile_layout_write`; for Mono `compile_departure`; then `compile_write` (the fonts made in memory) and `compile_total`.
 //
 // A request that is not as said here, a file that cannot be read or written, and data that no font can be made of end the run with exit status 1, a one-line message on standard error and no answer.
 namespace ams_build
@@ -409,13 +409,12 @@ pub struct Compiled { pub files: Vec<OutputFile>, pub fonts: Vec<FontEntry> }
 /// Compiles the fonts a request asks for from a glyph-name map, glyph files and Quikscript feature code that are read. `start` is when the run began reading.
 pub fn compile_from(request: CompileRequest, names: Map<str, u32>, sources: Option<FontSources>, move quikscript: Quikscript, mut timings: CompileTimings, start: u64) -> Compiled needs { std.sys.Fs, std.sys.Clock } fails { BuildError } {
     let layout = Layout.none()
-    // Bold's own layout, where it is not Regular's.
+    // Bold's own layout, where the layout is compiled. Mono's is one for both.
     let bold_layout: Option<Layout> = .None
-    let by_weight = false
-    if request.bold.is_some() && sources is .Some(found) { by_weight = kerns_by_weight(found.kerning) }
+    let with_bold = request.bold.is_some()
     if request.layout is .Copy(path) {
-        if by_weight { fail build_failure("a Latin kern rule does not do the same in both weights, and a copied layout gives Regular and Bold one GPOS") }
         layout = copy_layout(path)?
+        if with_bold { fail build_failure("a copied layout gives Regular and Bold one GPOS, and Bold's is not Regular's: leave out `outputs.bold`") }
     }
     let departure: Option<Departure> = .None
     let bundled: Option<DepartureFile> = .None
@@ -430,25 +429,25 @@ pub fn compile_from(request: CompileRequest, names: Map<str, u32>, sources: Opti
     let assembling = std.sys.Clock.now()
     let records = font_records(request.variant, request.glyphs, sources, departure)?
     let regular = assemble_records(request.variant, records, names, false, departure)?
-    let bold: Option<Assembled> = if request.bold.is_some() { .Some(assemble_records(request.variant, records, names, true, departure)?) } else { .None }
+    let bold: Option<Assembled> = if with_bold { .Some(assemble_records(request.variant, records, names, true, departure)?) } else { .None }
     timings.record("compile_assembly", assembling)
     if request.layout is .Compile(_) {
         let featuring = std.sys.Clock.now()
         let kerning: Map<str, KernRule> = if sources is .Some(found) { found.kerning.clone() } else { Map.new() }
         let FontRecords { metadata, glyphs } = records
         let code = latin_fea(glyphs, kerning, metadata.pixel_size, false)?
-        let bold_code: Vec<FeaStatement> = if by_weight { latin_fea(glyphs, kerning, metadata.pixel_size, true)? } else { [] }
+        let bold_code: Vec<FeaStatement> = if with_bold { latin_fea(glyphs, kerning, metadata.pixel_size, true)? } else { [] }
         let midword: Vec<str> = if quikscript is .Junior(_) && sources is .Some(found) { midword_glyphs(found, names) } else { [] }
         for statement in move Quikscript.code(move quikscript, midword) {
-            if by_weight { bold_code.push(statement.clone()) }
+            if with_bold { bold_code.push(bold_statement(statement, bold_reach(metadata.pixel_size))) }
             code.push(statement)
         }
         timings.record("compile_feature_code", featuring)
-        if !code.is_empty() {
+        if !code.is_empty() || !bold_code.is_empty() {
             let order: Vec<str> = Vec.with_capacity(regular.glyphs.len())
             for glyph in regular.glyphs { order.push(glyph.name.clone()) }
             let CompiledLayout { tables, max_context, gsub_context, names, dispatched, stages } = compile_layout(order, code)?
-            let positions: Option<CompiledPositions> = if by_weight { .Some(compile_positions(order, bold_code)?) } else { .None }
+            let positions: Option<CompiledPositions> = if with_bold { .Some(compile_positions(order, bold_code)?) } else { .None }
             if positions is .Some(own) {
                 stages.features += own.features
                 stages.serialize += own.serialize
@@ -483,6 +482,22 @@ pub fn compile_from(request: CompileRequest, names: Map<str, u32>, sources: Opti
     if bold is .Some(font) && request.bold is .Some(path) { made.add_font(request, "Bold", path, font, bold_layout ?? layout)? }
     timings.record("compile_write", writing)
     made
+}
+
+/// Bold's form of a statement of the Quikscript feature code: every cursive exit stands `reach` farther right, as Bold's strokes do, and nothing else differs.
+pub fn bold_statement(statement: FeaStatement, reach: i64) -> FeaStatement {
+    match statement {
+        .Cursive { glyphs, entry, exit } => .Cursive { glyphs: glyphs.clone(), entry, exit: if exit is .Some(at) { .Some((at.0.saturating_add(reach), at.1)) } else { .None } },
+        .Lookup { name, extension, skips_marks, statements } => .Lookup { name: name.clone(), extension, skips_marks, statements: bold_statements(statements, reach) },
+        .Feature { tag, statements } => .Feature { tag: tag.clone(), statements: bold_statements(statements, reach) },
+        _ => statement.clone(),
+    }
+}
+
+priv fn bold_statements(statements: [FeaStatement], reach: i64) -> Vec<FeaStatement> {
+    let out: Vec<FeaStatement> = Vec.with_capacity(statements.len())
+    for statement in statements { out.push(bold_statement(statement, reach)) }
+    out
 }
 
 /// What the dispatch wrote, for the line of its stage: the counts summed over the lookups dispatched, or nothing when none was.

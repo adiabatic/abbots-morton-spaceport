@@ -120,7 +120,7 @@ Every family ships as a pair of static OTFs — a Regular and a Bold — for six
 - `AbbotsMortonSpaceportSansJunior-Regular.otf` and `-Bold.otf`
 - `AbbotsMortonSpaceportSansSenior-Regular.otf` and `-Bold.otf`
 
-The Bold variant is a half-pixel rightward overstrike of the Regular — every “on” pixel becomes 1½ pixels wide. This is totally fine if your text is set at 22px (instead of the bare-minimum 11px) or if you can assume that one CSS pixel is actually four device pixels, as is true for Retina-class displays (displays at 200% text zoom).
+The Bold variant is a half-pixel rightward overstrike of the Regular — every “on” pixel becomes 1½ pixels wide. In Senior and Junior, Bold’s Quikscript letters are also half a pixel farther apart, so the gaps between them are as wide as in Regular. This is totally fine if your text is set at 22px (instead of the bare-minimum 11px) or if you can assume that one CSS pixel is actually four device pixels, as is true for Retina-class displays (displays at 200% text zoom).
 
 ## Variation selectors
 

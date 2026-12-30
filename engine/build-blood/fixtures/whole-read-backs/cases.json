@@ -94,11 +94,11 @@
     "description": "full, with full-retargeted given as its Bold, so Bold's layout and outlines are not Regular's, past the fifty divergences the report lists.",
     "expect": {
       "pass": false,
-      "count": 732,
+      "count": 920,
       "lines": [
         "bold: Bold's GSUB is not byte for byte Regular's",
         "bold: Bold's .notdef is not Regular's outline widened 25 units to the right",
-        "and 682 more"
+        "and 870 more"
       ],
       "checked": {
         "bold.overstruck": 0
@@ -2037,7 +2037,7 @@
       "pass": false,
       "count": 1,
       "lines": [
-        "bold: Bold's GPOS is not byte for byte Regular's"
+        "bold: lookupFlag: GPOS lookup 9 carries LookupFlag 8, expected 0"
       ]
     }
   },

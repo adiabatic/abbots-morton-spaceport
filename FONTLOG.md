@@ -4,6 +4,10 @@ Much of what goes in a FONTLOG file — other than the changelog — is in the R
 
 ## Changelog
 
+### Unreleased
+
+- In Senior and Junior Bold, Quikscript letters stand as far from their neighbors as in Regular: a pixel apart where they don’t join, not half a pixel. In Senior, letters that join are half a pixel farther apart too, so the space beside a join is as wide as in Regular. Bold Quikscript text is wider for it, by about 8% in Senior.
+
 ### 19.000
 
 I think I kerned all the things edition

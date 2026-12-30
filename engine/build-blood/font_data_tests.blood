@@ -74,8 +74,6 @@ test "a rule with an `apart` holds in the weights that it names" {
     let told: Vec<str> = []
     for rule in file.kerning.values_view() { told.push("${rule.apart_regular ?? 9} ${rule.apart_bold ?? 9} ${rule.regular} ${rule.bold} ${rule.value}") }
     assert told == ["1 2 true true 0", "-1 9 true false 0", "9 3 false true 0", "9 9 true true 4"]
-    // Bold has a GPOS of its own where a rule sets its ink otherwise than Regular's.
-    for (rule, wanted) in [("{apart: {regular: 1, bold: 2}}", true), ("{apart: {regular: 1, bold: 1}}", false), ("{apart: {bold: 1}}", true)] { assert kerns_by_weight(parse_glyph_file("kerning: {k: $rule}\n", 0)?.kerning) == wanted }
 }
 
 test "a document that is a list or a scalar is refused, and one that holds nothing is not" {
@@ -216,9 +214,8 @@ test "a composite reads its parts, a mark its advance and a kern rule its sides"
 
 test "a kern rule applies in the weights it lists, and in both where it lists none" {
     let told = ""
-    for (weights, apart) in [("", false), (", weights: [regular]", true), (", weights: [bold]", true), (", weights: [bold, regular]", false)] {
+    for weights in ["", ", weights: [regular]", ", weights: [bold]", ", weights: [bold, regular]"] {
         let kerning = parse_glyph_file("kerning:\n  j: {value: 1}\n  k: {value: 1$weights}\n", 0)?.kerning
-        assert kerns_by_weight(kerning) == apart
         let rule = kerning.values_view()
         told.push("${rule[0].regular && rule[0].bold} ${rule[1].regular} ${rule[1].bold}, ")
     }

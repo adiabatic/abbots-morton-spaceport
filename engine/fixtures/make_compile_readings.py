@@ -35,7 +35,7 @@ CASES = {
     "senior": ("fonts", "Senior"),
     "senior-kern": ("fonts", "Senior with other rune kerning"),
     "dispatch": ("dispatch", "the settlement lookup of every kind of context"),
-    "junior": ("junior", "the layout of a compiled Junior, copied"),
+    "junior": ("junior", "no feature code, so only the Latin features"),
     "junior-features": ("junior", "feature code of Junior's own"),
     "junior-parts": ("junior", "the parts of Junior's feature code"),
     "junior-kerned": ("junior", "Junior with its Quikscript letters kerned"),
