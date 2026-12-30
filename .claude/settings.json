@@ -48,16 +48,33 @@
         "hooks": [
           {
             "type": "command",
-            "if": "Edit(*.py)|Write(*.py)",
-            "command": "cd \"$CLAUDE_PROJECT_DIR\" && uv run pyright",
-            "timeout": 60,
-            "statusMessage": "Checking Python types with pyright..."
-          },
-          {
-            "type": "command",
             "command": "cd \"$CLAUDE_PROJECT_DIR\" && uv run python -m engine.tools.repo_lint --hook",
             "timeout": 60,
             "statusMessage": "Formatting and linting the edited file..."
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "cd \"$CLAUDE_PROJECT_DIR\" && uv run python -m engine.tools.pyright_hook || exit 1",
+            "timeout": 300,
+            "statusMessage": "Type-checking with pyright if the Python changed..."
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "cd \"$CLAUDE_PROJECT_DIR\" && uv run python -m engine.tools.pyright_hook || exit 1",
+            "timeout": 300,
+            "statusMessage": "Type-checking with pyright if the Python changed..."
           }
         ]
       }

@@ -771,19 +771,7 @@ ONE_PERMISSION_RULE = re.compile(r"[A-Za-z_][\w-]*(\([^()]*\))?")
 
 @pytest.mark.parametrize(
     "handler",
-    [
-        pytest.param(
-            handler,
-            id=handler["command"][:40],
-            marks=(
-                [pytest.mark.xfail(strict=True, reason="#728 decides the pyright hook")]
-                if "pyright" in handler["command"]
-                else []
-            ),
-        )
-        for _, _, handler in HANDLERS
-        if "if" in handler
-    ]
+    [pytest.param(handler, id=handler["command"][:40]) for _, _, handler in HANDLERS if "if" in handler]
     or [pytest.param(None, marks=pytest.mark.skip(reason="no hook has an `if`"))],
 )
 def test_each_hook_if_holds_one_permission_rule(handler):
