@@ -18,7 +18,7 @@ from pathlib import Path
 
 import pytest
 
-from engine.fixtures import make_mini_spec
+from engine.fixtures import make_mini_spec, tree_copy
 from engine.pipeline import conform, fingerprint
 from engine.pipeline import table as table_module
 from engine.review import accept, accept_sweep, build, snapshot, snapshot_exec, status, sweep_record
@@ -86,8 +86,8 @@ def bare(builds, build_once):
     accepted, edited, _taken, _home = builds
 
     def make(root: Path) -> None:
-        bare_accepted = _without_certificates(Path(shutil.copytree(accepted, root / "accepted")))
-        _without_certificates(Path(shutil.copytree(edited, root / "edited")))
+        bare_accepted = _without_certificates(tree_copy.copytree(accepted, root / "accepted"))
+        _without_certificates(tree_copy.copytree(edited, root / "edited"))
         snapshot.take(bare_accepted, root / "home", spec=SPEC)
 
     root = build_once("review-accept-sweep-bare", make)
@@ -271,7 +271,7 @@ def test_a_sweep_with_nothing_to_sweep_answers_none_or_a_record_that_found_nothi
         store=tmp_path / "a.json", tables=edited, home=empty, spec=EDITED_SPEC, say=said.append
     )
     assert (none.record, none.swept) == (None, False) and "no snapshot is current under" in said[0]
-    fontless = Path(shutil.copytree(accepted, tmp_path / "fontless"))
+    fontless = tree_copy.copytree(accepted, tmp_path / "fontless")
     (fontless / snapshot.FONT_NAME).unlink()
     missing = _quiet(store=tmp_path / "b.json", tables=fontless, home=home, spec=SPEC)
     assert (missing.record, missing.swept) == (None, False)
@@ -285,7 +285,7 @@ def test_a_refused_or_failed_sweep_is_the_sweeps_error_on_one_line(builds, tmp_p
     """A current snapshot that does not read ends the sweep with `SweepError` and the binary's message; a scan width that is no count, a spec that does not load once the binary asks for it, and a binary that does not build or crashes are `SweepError`s too, which the accept prints as one refusal."""
     accepted, edited, taken, good = builds
     home = tmp_path / "home"
-    shutil.copytree(taken.directory, home / taken.directory.name)
+    tree_copy.copytree(taken.directory, home / taken.directory.name)
     (home / snapshot.CURRENT_NAME).write_text(taken.directory.name + "\n")
     (home / taken.directory.name / snapshot.FONT_NAME).write_bytes(b"not a font")
     with pytest.raises(
@@ -359,7 +359,7 @@ def _running(pid: int) -> bool:
 def test_a_caller_that_dies_stops_the_sweep_before_its_record(builds, tmp_path, stop):
     """A caller stopped by SIGTERM, SIGHUP or SIGKILL, as a stopped accept or pass stops it, takes the binary down with it: the binary's lifeline closes with the caller (`snapshot_exec.run`), and it exits within seconds with no record written, so no sweep goes on for a caller that is gone."""
     _accepted, edited, _taken, home = builds
-    tables = Path(shutil.copytree(edited, tmp_path / "build"))
+    tables = tree_copy.copytree(edited, tmp_path / "build")
     held = tables / snapshot.FONT_NAME
     held.unlink()
     os.mkfifo(held)
@@ -572,9 +572,9 @@ def _repo_with(builds, root: Path) -> Path:
     """A checkout under `root` whose snapshot home holds the accepted mini snapshot and whose engine/out/build is the edited mini build."""
     _accepted, edited, taken, _home = builds
     home = root / status.SNAPSHOT_HOME
-    shutil.copytree(taken.directory, home / taken.directory.name)
+    tree_copy.copytree(taken.directory, home / taken.directory.name)
     (home / snapshot.CURRENT_NAME).write_text(taken.directory.name + "\n")
-    shutil.copytree(edited, root / "engine" / "out" / "build")
+    tree_copy.copytree(edited, root / "engine" / "out" / "build")
     return root / "engine" / "out" / "build"
 
 
@@ -638,7 +638,7 @@ def repo(tmp_path, bare):
     """A checkout the accept reads: the served corpus's manifest, written by hand for the bare edited build, a store approving its one human unit, and a snapshot home holding the bare accepted snapshot as current."""
     _accepted, edited, taken, _home = bare
     home = tmp_path / "home"
-    shutil.copytree(taken.directory, home / taken.directory.name)
+    tree_copy.copytree(taken.directory, home / taken.directory.name)
     (home / snapshot.CURRENT_NAME).write_text(taken.directory.name + "\n")
     manifest = {
         "mode": "table-diff",

@@ -22,7 +22,7 @@ from typing import Any, cast
 import pytest
 from fontTools.ttLib import TTFont
 
-from engine.fixtures import make_snapshot
+from engine.fixtures import make_snapshot, tree_copy
 from engine.pipeline import build_lock, fingerprint, fixtures, table_build_exec
 from engine.pipeline import table as table_module
 from engine.review import accept, accept_sweep, snapshot, status
@@ -248,7 +248,7 @@ def test_the_accept_refuses_a_build_that_changed_while_it_ran(
 ):
     """The pass lock keeps no bare build out, so the corpus is matched with the build again once the sweep, which takes minutes, is done, and the snapshot is compared with the corpus before it is installed. A build that changes in the sweep or after it is refused, with the accepted snapshot, the pointer and the store as they were, and the refusal says what to run; the same accept over a build that stays is taken."""
     tables = tmp_path / "moving-build"
-    shutil.copytree(built, tables)
+    tree_copy.copytree(built, tables)
     home = repo / "home"
     accepted = snapshot.take(built, home, spec=SPEC)
     before = (repo / AUTOSAVE_NAME).read_bytes()
@@ -300,7 +300,7 @@ def test_a_retake_refuses_a_build_that_changed_after_its_check(
     real = accept.accept_apply
     for moment in ("check", "section"):
         tables = tmp_path / f"moving-build-{moment}"
-        shutil.copytree(built, tables)
+        tree_copy.copytree(built, tables)
 
         def move(when, tables=tables, moment=moment):
             if when == moment:
@@ -327,7 +327,7 @@ def test_a_retake_refuses_a_build_that_changed_after_its_check(
 def green_build(monkeypatch, tmp_path, built):
     """The build's own directory, holding `built`, under a green record and a Stage A record of the sources; what it returns edits the sources or the records."""
     tables = tmp_path / "build"
-    shutil.copytree(built, tables)
+    tree_copy.copytree(built, tables)
     lines = {
         "glyph_data/runes/qsTea.yaml": "t1",
         f"glyph_data/runes/qsTea.yaml{fingerprint.KERN_LINE_SUFFIX}": "k1",
@@ -432,7 +432,7 @@ def test_the_corpus_and_the_build_are_matched_again_after_the_sweep(
 ):
     """The sweep takes minutes, in which a bare build can change the build or a pass land another corpus, so the dry run, whose answer is what `--apply` would do, and `--apply` both read the corpus and match it with the build once it is done."""
     tables = tmp_path / "moving-build"
-    shutil.copytree(built, tables)
+    tree_copy.copytree(built, tables)
     path = repo / "engine" / "out" / "review" / "manifest.json"
     unswept = accept_sweep.Outcome(repo / "var" / "review" / "accept-sweep.json", None, swept=False)
     snapshot.take(built, repo / "home", spec=SPEC)
@@ -471,7 +471,7 @@ def test_the_accept_refuses_while_a_human_unit_is_blank_skipped_rejected_or_neit
 def test_a_build_without_its_table_is_refused(repo, built, tmp_path, capsys, apply, retake):
     """The accept and the retake, dry run and apply alike, refuse a build that lacks its table: it has no stamp, so it is neither the corpus's nor this tree's, and the refusal names what mends it."""
     tables = tmp_path / "bare-build"
-    shutil.copytree(built, tables)
+    tree_copy.copytree(built, tables)
     for path in tables.glob(f"*{table_module.TABLE}*"):
         path.unlink()
     before = (repo / AUTOSAVE_NAME).read_bytes()
@@ -603,7 +603,7 @@ def test_an_accept_that_fails_after_it_installs_the_snapshot_says_what_is_instal
     _git(repo, "add", str(snapshot.POINTER_RELATIVE))
     _git(repo, "commit", "-q", "-m", "accept")
     edited = tmp_path / "edited-build"
-    shutil.copytree(built, edited)
+    tree_copy.copytree(built, edited)
     (edited / "kern.tsv").write_text("# an edited kern table\n", encoding="utf-8")
 
     def readiness():
@@ -622,7 +622,7 @@ def test_an_accept_that_fails_after_it_installs_the_snapshot_says_what_is_instal
     store = (repo / AUTOSAVE_NAME).read_bytes()
     pointed = pointer.read_bytes()
     broken = tmp_path / "broken-build"
-    shutil.copytree(edited, broken)
+    tree_copy.copytree(edited, broken)
     (broken / "kern.tsv").unlink()
     assert _run(repo, broken, apply=True, readiness=readiness) == 1
     out = capsys.readouterr().out
@@ -870,7 +870,7 @@ def test_a_pass_finds_the_accepted_snapshot_missing_only_where_a_remake_can_inst
     assert _remake(root, home, built) == 0
     assert ac.missing_accepted_snapshot(root, home) is None
     other = tmp_path / "other-build"
-    shutil.copytree(built, other)
+    tree_copy.copytree(built, other)
     (other / "kern.tsv").write_text("# another kern table\n", encoding="utf-8")
     another = snapshot.take(other, home, spec=SPEC)
     assert ac.missing_accepted_snapshot(root, home) == (taken.digest, commit)
@@ -997,7 +997,7 @@ def test_a_dry_run_pass_asks_about_the_accepted_snapshot_without_the_sweep_binar
     home = tmp_path / "home"
     assert _remake(root, home, built) == 0
     other = tmp_path / "other-build"
-    shutil.copytree(built, other)
+    tree_copy.copytree(built, other)
     (other / "kern.tsv").write_text("# another kern table\n", encoding="utf-8")
     another = snapshot.take(other, tmp_path / "another", spec=SPEC)
     capsys.readouterr()
@@ -1009,7 +1009,7 @@ def test_a_dry_run_pass_asks_about_the_accepted_snapshot_without_the_sweep_binar
     monkeypatch.setattr(snapshot, "load", lambda *_, **__: pytest.fail("the dry run ran the binary"))
     assert ac.install_accepted_snapshot(dry_run=True) is None
     assert capsys.readouterr().out == "" and ac.heavy_stages(None) == []
-    shutil.copytree(another.directory, home / another.directory.name)
+    tree_copy.copytree(another.directory, home / another.directory.name)
     (home / snapshot.CURRENT_NAME).write_text(another.directory.name + "\n", encoding="utf-8")
     assert ac.install_accepted_snapshot(dry_run=True) is None
     assert (
@@ -1103,7 +1103,7 @@ def test_each_remake_records_a_snapshot_remake_check_line(pointed, built, tmp_pa
     assert _remake(root, home, built) == 0
     assert _remake(root, home, built) == 0
     other = tmp_path / "other-build"
-    shutil.copytree(built, other)
+    tree_copy.copytree(built, other)
     (other / "kern.tsv").write_text("# another kern table\n", encoding="utf-8")
     assert _remake(root, tmp_path / "missed", built, source=other) == 1
     with hold_flock(store_guards.pass_lock_path_for(root / AUTOSAVE_NAME)):
@@ -1142,7 +1142,7 @@ def test_a_remake_whose_build_gives_another_digest_names_the_retake_and_installs
 ):
     root, _taken = pointed
     other = tmp_path / "other-build"
-    shutil.copytree(built, other)
+    tree_copy.copytree(built, other)
     (other / "kern.tsv").write_text("# another kern table\n", encoding="utf-8")
     home = tmp_path / "home"
     assert _remake(root, home, built, source=other) == 1
@@ -1160,7 +1160,7 @@ def test_a_remake_that_misses_names_the_python_that_took_the_accepted_snapshot_w
     pointer_path = root / snapshot.POINTER_RELATIVE
     pointer = json.loads(pointer_path.read_text(encoding="utf-8"))
     other = tmp_path / "other-build"
-    shutil.copytree(built, other)
+    tree_copy.copytree(built, other)
     (other / "kern.tsv").write_text("# another kern table\n", encoding="utf-8")
     _write_json(pointer_path, {**pointer, "python": "3.0.0"})
     _git(root, "commit", "-q", "-am", "taken under another Python")

@@ -5,11 +5,11 @@ The fonts are real builds of the pipeline's mini fixture spec. In the accepted s
 
 import dataclasses
 import json
-import shutil
 from pathlib import Path
 
 import pytest
 
+from engine.fixtures import tree_copy
 from engine.pipeline import conform
 from engine.pipeline import table as table_module
 from engine.pipeline.model import Condition, Pairing, PolicyRecord, Provenance, Unlock, When
@@ -96,7 +96,7 @@ def _corpus(out: Path, taken: snapshot.Snapshot, new: Path, spec, **keywords) ->
 
 def _bare(build_dir: Path, out: Path) -> Path:
     """A copy of a build whose rules carry no certificate, so its texts come from the corpus build's context or the sweep's witnesses alone."""
-    return _without_certificates(Path(shutil.copytree(build_dir, out)))
+    return _without_certificates(tree_copy.copytree(build_dir, out))
 
 
 def _swept(
@@ -245,8 +245,8 @@ def test_the_accepts_sweep_finds_a_change_a_settled_configuration_shows_in_anoth
     accepted, _edited, _taken, _home = builds
     spec = _edited_by_stance()
     new = _mini_build(spec, tmp_path / "new", "fp-new")
-    bare_accepted = _without_certificates(Path(shutil.copytree(accepted, tmp_path / "accepted")))
-    bare_new = _without_certificates(Path(shutil.copytree(new, tmp_path / "edited")))
+    bare_accepted = _without_certificates(tree_copy.copytree(accepted, tmp_path / "accepted"))
+    bare_new = _without_certificates(tree_copy.copytree(new, tmp_path / "edited"))
     home = tmp_path / "home"
     snapshot.take(bare_accepted, home, spec=SPEC)
     found = accept_sweep.ensure(
@@ -287,8 +287,8 @@ def test_the_accepts_sweep_finds_a_change_under_a_combination_the_corpus_does_no
     assert own.record is not None and own.record["changes"] == [] and own.record["unwitnessed"] == []
     assert own.record["cost"]["windows"] > 0
 
-    bare_accepted = _without_certificates(Path(shutil.copytree(accepted, tmp_path / "accepted")))
-    bare_edited = _without_certificates(Path(shutil.copytree(edited, tmp_path / "edited")))
+    bare_accepted = _without_certificates(tree_copy.copytree(accepted, tmp_path / "accepted"))
+    bare_edited = _without_certificates(tree_copy.copytree(edited, tmp_path / "edited"))
     bare_home = tmp_path / "home"
     bare = snapshot.take(bare_accepted, bare_home, spec=SPEC)
     store = tmp_path / "store" / "autosave.json"
@@ -409,7 +409,7 @@ def test_a_redrawn_glyph_that_only_a_combination_reaches_shows_a_text_of_its_own
     spec = _extended()
     accepted = _mini_build(spec, tmp_path / "a", "fp-a")
     taken = snapshot.take(accepted, tmp_path / "home", spec=spec)
-    edited = Path(shutil.copytree(accepted, tmp_path / "e"))
+    edited = tree_copy.copytree(accepted, tmp_path / "e")
     font = _opened(edited / "Senior-Regular.otf")
     drawn = font["CFF "].cff.topDictIndex[0].CharStrings
     drawn[LONG] = drawn["qsTea.full"]

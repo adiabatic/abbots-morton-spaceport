@@ -99,13 +99,29 @@ def _stand_in_steps(monkeypatch, steps: list[str]) -> None:
         monkeypatch.setattr(module, "ensure_built", lambda name=name: steps.append(f"build {name}"))
     monkeypatch.setattr(blood_check, "_pytest", lambda: steps.append("pytest"))
 
+    @contextlib.contextmanager
+    def ram_disk():
+        steps.append("ram disk")
+        try:
+            yield None
+        finally:
+            steps.append("ejected")
 
-def test_the_gate_builds_the_programs_in_place_and_then_runs_the_pytest_modules(monkeypatch):
-    """The steps run in this order, each after the one before it passes; the programs are built in `engine/blood-target` by the modules that start them, where the pytest step finds them."""
+    monkeypatch.setattr(blood_check.blood_scratch, "ram_disk", ram_disk)
+    monkeypatch.setattr(
+        blood_check.blood_scratch, "clear_stale", lambda directory: steps.append(f"clear {directory}") and 0
+    )
+
+
+def test_the_gate_builds_the_programs_in_place_and_then_runs_the_pytest_modules(monkeypatch, tmp_path):
+    """The clearing of what killed Blood runs left in `$TMPDIR` comes first, and then, inside the RAM disk's context, the steps run in this order, each after the one before it passes; the programs are built in `engine/blood-target` by the modules that start them, where the pytest step finds them."""
     steps: list[str] = []
     _stand_in_steps(monkeypatch, steps)
+    monkeypatch.setattr(blood_check.tempfile, "gettempdir", lambda: str(tmp_path))
     blood_check.check()
     assert steps == [
+        f"clear {tmp_path}",
+        "ram disk",
         "harfbuzz",
         "pkg fetch",
         "check",
@@ -115,6 +131,55 @@ def test_the_gate_builds_the_programs_in_place_and_then_runs_the_pytest_modules(
         "build ams-kernel and ams-build",
         "build ams-sweep",
         "pytest",
+        "ejected",
+    ]
+
+
+@pytest.mark.parametrize("on_a_disk", [False, True])
+def test_a_failed_pytest_step_keeps_its_folders_off_the_ram_disk(monkeypatch, capsys, tmp_path, on_a_disk):
+    """The RAM disk's folders are copied out before the disk goes, so a failed pytest step's can be looked at; without a disk they are where pytest left them."""
+    steps: list[str] = []
+    _stand_in_steps(monkeypatch, steps)
+    disk = blood_check.blood_scratch.RamDisk("/dev/disk20", tmp_path / "volume")
+
+    @contextlib.contextmanager
+    def ram_disk():
+        yield disk if on_a_disk else None
+        steps.append("ejected")
+
+    def fails():
+        raise blood_check.CheckError("pytest ended with status 1")
+
+    monkeypatch.setattr(blood_check.blood_scratch, "ram_disk", ram_disk)
+    monkeypatch.setattr(blood_check, "_pytest", fails)
+    monkeypatch.setattr(
+        blood_check.blood_scratch,
+        "keep_pytest",
+        lambda kept: steps.append(f"keep {kept.device}") or tmp_path / "kept",
+    )
+    with pytest.raises(blood_check.CheckError, match="pytest ended with status 1"):
+        blood_check.check()
+    assert steps[-1:] == (["keep /dev/disk20"] if on_a_disk else ["build ams-sweep"])
+    assert ("pytest's directories are kept in" in capsys.readouterr().out) == on_a_disk
+
+
+def test_a_sigterm_on_the_ram_disk_ends_the_gate_by_the_signal_and_records_nothing(monkeypatch):
+    def check():
+        raise blood_check.blood_scratch.Terminated
+
+    signaled: list[tuple[str, int, object]] = []
+    monkeypatch.setattr(blood_check, "check", check)
+    monkeypatch.setattr(
+        blood_check.signal, "signal", lambda number, handler: signaled.append(("handler", number, handler))
+    )
+    monkeypatch.setattr(blood_check.os, "kill", lambda pid, number: signaled.append(("kill", number, pid)))
+    monkeypatch.setattr(blood_check, "_record", lambda *_: pytest.fail("the run was recorded"))
+    with pytest.raises(SystemExit) as ended:
+        blood_check.main()
+    assert ended.value.code == 128 + blood_check.signal.SIGTERM
+    assert signaled == [
+        ("handler", blood_check.signal.SIGTERM, blood_check.signal.SIG_DFL),
+        ("kill", blood_check.signal.SIGTERM, blood_check.os.getpid()),
     ]
 
 
@@ -161,7 +226,7 @@ def test_a_program_that_does_not_build_stops_the_gate_before_pytest(monkeypatch)
         blood_check.CheckError, match="a program did not build: the kernel binary did not build"
     ):
         blood_check.check()
-    assert steps[-1] == "build ams-spec"
+    assert steps[-2:] == ["build ams-spec", "ejected"]
 
 
 def test_the_pytest_step_runs_the_modules_the_globs_match_in_the_compile_s_workers(monkeypatch, tmp_path):

@@ -19,6 +19,7 @@ from typing import Any
 
 import pytest
 
+from engine.fixtures import tree_copy
 from engine.pipeline import fingerprint, fixtures, table_build_exec
 from engine.pipeline import table as table_module
 from engine.review import accept, snapshot, snapshot_exec
@@ -271,7 +272,7 @@ def _take(build: Path, home: Path) -> Path:
 
 def _edited(build: Path, copy: Path) -> Path:
     """A copy of a build with another kern table, whose snapshot has another digest."""
-    shutil.copytree(build, copy)
+    tree_copy.copytree(build, copy)
     (copy / "kern.tsv").write_text("# another kern table\n", encoding="utf-8")
     return copy
 
@@ -317,7 +318,7 @@ def test_a_take_whose_caller_is_gone_before_its_request_is_whole_makes_no_home(s
 def test_a_take_stopped_midway_deletes_its_staging_and_says_so(started, built, tmp_path, stop):
     """The end of the caller and each stop signal end a take the same way: its staging directory and lock file are gone, it exits 3 with no answer, and it says what stopped it."""
     build, home = tmp_path / "build", tmp_path / "home"
-    shutil.copytree(built, build)
+    tree_copy.copytree(built, build)
     process, staging = _held_take(started, build, home)
     assert _lock_of(staging).is_file()
     if stop is None:
@@ -391,7 +392,7 @@ def test_an_install_whose_caller_is_gone_leaves_the_home_and_the_staged_snapshot
 def test_a_take_deletes_what_a_killed_take_left_and_nothing_a_running_one_holds(started, built, tmp_path):
     """A killed take leaves its staging directory and its lock file, and the next take into the home deletes both. A take that still runs holds its lock file, so a take beside it leaves its staging alone, and it deletes its own when it is stopped."""
     build, home = tmp_path / "build", tmp_path / "home"
-    shutil.copytree(built, build)
+    tree_copy.copytree(built, build)
     killed, left = _held_take(started, build, home)
     killed.kill()
     killed.wait(WAIT_SECONDS)

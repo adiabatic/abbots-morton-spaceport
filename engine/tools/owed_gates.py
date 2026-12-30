@@ -37,6 +37,7 @@ OWED_GATES: tuple[tuple[str, tuple[str, ...]], ...] = (
             "engine/tools/blood_build.py",
             "engine/tools/blood_check.py",
             "engine/tools/blood_harfbuzz.py",
+            "engine/tools/blood_scratch.py",
             "engine/tools/build_record.py",
             "engine/tools/harfbuzz_source.py",
             "engine/fixtures/**",

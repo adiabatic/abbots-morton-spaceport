@@ -65,20 +65,25 @@ def build_tables(spec, out_dir, *more) -> list[dict]:
 
 
 @pytest.fixture(scope="module")
-def built(spec, tmp_path_factory):
-    out_dir = tmp_path_factory.mktemp("every-set")
-    (answer,) = build_tables(spec, out_dir)
-    assert "config" not in answer
-    return out_dir
+def built(spec, build_once):
+    """The one table, built once a run (`build_once`)."""
+
+    def make(out_dir):
+        (answer,) = build_tables(spec, out_dir)
+        assert "config" not in answer
+
+    return build_once("every-set-built", make)
 
 
 @pytest.fixture(scope="module")
-def alone(spec, tmp_path_factory):
-    """Each combination's own table, built alone (`--alone=`)."""
-    out_dir = tmp_path_factory.mktemp("alone")
-    answers = build_tables(spec, out_dir, f"--alone={','.join(COMBINATIONS)}")
-    assert [answer["config"] for answer in answers] == COMBINATIONS
-    return out_dir
+def alone(spec, build_once):
+    """Each combination's own table, built alone (`--alone=`) once a run (`build_once`)."""
+
+    def make(out_dir):
+        answers = build_tables(spec, out_dir, f"--alone={','.join(COMBINATIONS)}")
+        assert [answer["config"] for answer in answers] == COMBINATIONS
+
+    return build_once("every-set-alone", make)
 
 
 def head_of(out_dir, config) -> dict:

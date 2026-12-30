@@ -35,6 +35,7 @@ from pathlib import Path
 from typing import Any
 
 from engine.fixtures import program_runs as runs_module
+from engine.fixtures import tree_copy
 
 NAME = "sweep-corpora"
 STAMP = "fp-corpora"
@@ -207,7 +208,7 @@ def _take(before: Path, spec, out: Path, scratch: Path) -> None:
     from engine.review import snapshot
 
     taken = snapshot.take(before, scratch / f"home-{out.parent.name}", spec=spec)
-    shutil.copytree(taken.directory, out)
+    tree_copy.copytree(taken.directory, out)
 
 
 def build_into(directory: Path) -> None:
@@ -230,7 +231,7 @@ def build_into(directory: Path) -> None:
                 font.write_bytes(DRESSED[name](font.read_bytes()))
             new = pair / "new"
             if change is _same:
-                shutil.copytree(before, new)
+                tree_copy.copytree(before, new)
             else:
                 _build(after, new)
             if name == "kern":
@@ -251,7 +252,7 @@ def build_into(directory: Path) -> None:
             (build / "kern.tsv").write_text(HEADER, encoding="utf-8")
             shutil.copyfile(font, build / "Senior-Regular.otf")
         _take(scratch / "tables" / "before", spec, directory / "tables" / "snapshot", scratch)
-        shutil.copytree(scratch / "tables" / "after", directory / "tables" / "new")
+        tree_copy.copytree(scratch / "tables" / "after", directory / "tables" / "new")
         (directory / "tables" / "new" / "kern-inventory.json").write_text(
             json.dumps(_empty_inventory(), indent=1) + "\n", encoding="utf-8"
         )

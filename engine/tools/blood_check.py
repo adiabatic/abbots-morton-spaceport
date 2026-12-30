@@ -6,7 +6,9 @@ A lint warning does not fail the gate, since a new Blood release can bring new r
 
 Every command runs in `HOME`, because the tests name their fixtures relative to a package's directory. Blood takes the whole workspace from there, so one `blood test` runs the tests of all the packages.
 
-Each run records a kind:"check" line under `CHECK` in the cycle-timings journal (`cycle_timings.record_check`): green when every step passed and red, with the failure as its one failure, when one failed or the compiler or the HarfBuzz source is missing, with its seconds, the larger of this process's peak RSS and the largest peak among the children it reaped (`peak_rss.process_peak_rss_bytes`), and what this process and the children it reaped wrote over the run (`write_meter.Tally`). A run stopped by a signal or by any other exception records nothing.
+The gate first deletes the scratch that killed Blood runs left in `$TMPDIR` more than a day ago (`blood_scratch.clear_stale`). On Darwin every step then runs with `TMPDIR` on a RAM disk of the gate's own, which it ejects when it ends, and a failed pytest step's directories are copied to `blood_scratch.KEPT_PYTEST` first; `engine/tools/blood_scratch.py`'s module docstring says how. A SIGTERM or a SIGINT there ends the gate once the disk is ejected, a SIGTERM by that signal (`main`).
+
+Each run records a kind:"check" line under `CHECK` in the cycle-timings journal (`cycle_timings.record_check`): green when every step passed and red, with the failure as its one failure, when one failed or the compiler or the HarfBuzz source is missing, with its seconds, the larger of this process's peak RSS and the largest peak among the children it reaped (`peak_rss.process_peak_rss_bytes`), and what this process and the children it reaped wrote over the run (`write_meter.Tally`), which on Darwin counts the writes to the RAM disk too. A run stopped by a signal or by any other exception records nothing.
 
 Run as: uv run python -m engine.tools.blood_check
 """
@@ -15,15 +17,19 @@ from __future__ import annotations
 
 import json
 import os
+import signal
 import subprocess
 import sys
+import tempfile
 import time
 from collections import Counter
+from pathlib import Path
 
 from engine.pipeline import build_exec, kernel_exec, spec_exec, table_build_exec
 from engine.tools import (
     blood_build,
     blood_harfbuzz,
+    blood_scratch,
     goldens,
     harfbuzz_source,
     peak_rss,
@@ -148,15 +154,28 @@ def _pytest() -> None:
 def check() -> None:
     """Run the whole gate. Raises `CheckError` at the first step that fails, `BloodError` when the pinned compiler is not here and `HarfBuzzSourceError` when the HarfBuzz source is not."""
     command = blood_build.find_compiler(ROOT)
-    with blood_build.store_lock(ROOT):
-        blood_harfbuzz.ensure_package_source(ROOT)
-    _step(command, "pkg", "fetch")
-    _step(command, "check")
-    _lint(command)
-    # The flag lifts Blood's limit on how many tests one command may run.
-    _step(command, "test", "--all-reaching")
-    _build_programs()
-    _pytest()
+    cleared = blood_scratch.clear_stale(Path(tempfile.gettempdir()))
+    if cleared:
+        print(
+            f"blood-check: deleted {cleared} directories that killed Blood runs left in {tempfile.gettempdir()}",
+            flush=True,
+        )
+    with blood_scratch.ram_disk() as disk:
+        with blood_build.store_lock(ROOT):
+            blood_harfbuzz.ensure_package_source(ROOT)
+        _step(command, "pkg", "fetch")
+        _step(command, "check")
+        _lint(command)
+        # The flag lifts Blood's limit on how many tests one command may run.
+        _step(command, "test", "--all-reaching")
+        _build_programs()
+        try:
+            _pytest()
+        except CheckError:
+            kept = None if disk is None else blood_scratch.keep_pytest(disk)
+            if kept is not None:
+                print(f"blood-check: pytest's directories are kept in {kept}", flush=True)
+            raise
 
 
 def _record(failure: str | None, started: float, tally: write_meter.Tally) -> None:
@@ -183,6 +202,10 @@ def main() -> int:
     except (CheckError, blood_build.BloodError, harfbuzz_source.HarfBuzzSourceError) as error:
         _record(f"blood-check: {error}", started, tally)
         raise SystemExit(f"blood-check: {error}") from None
+    except blood_scratch.Terminated:
+        signal.signal(signal.SIGTERM, signal.SIG_DFL)
+        os.kill(os.getpid(), signal.SIGTERM)
+        raise SystemExit(128 + signal.SIGTERM) from None
     _record(None, started, tally)
     print("blood-check: passed")
     return 0

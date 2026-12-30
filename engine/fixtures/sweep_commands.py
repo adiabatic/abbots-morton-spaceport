@@ -90,11 +90,11 @@ def write_letters_build(directory: Path, document: dict) -> None:
 def write_without_rules(source: Path, directory: Path, inputs: frozenset[str]) -> None:
     """Copy the build at `source` into `directory` with the table's rules whose input is one of `inputs` left out of its settlement table and of its head line, with their certificates and combination masks, and the windows head stamped over the head file that holds that line, its rows kept."""
     import gzip
-    import shutil
 
+    from engine.fixtures import tree_copy
     from engine.pipeline import row_delta, table
 
-    shutil.copytree(source, directory)
+    tree_copy.copytree(source, directory)
     settlement = table.settlement_path(directory)
     lines = settlement.read_text().splitlines(keepends=True)
     settlement.write_text("".join(line for line in lines if line.split("\t", 1)[0] not in inputs))

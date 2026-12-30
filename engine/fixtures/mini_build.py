@@ -7,10 +7,10 @@
 
 from __future__ import annotations
 
-import shutil
 import tempfile
 from pathlib import Path
 
+from engine.fixtures import tree_copy
 from engine.fixtures.program_runs import AT, ProgramRun
 
 FIXTURES = Path(__file__).resolve().parent.parent / "build-blood" / "fixtures"
@@ -26,7 +26,7 @@ def lay(directory: Path) -> Path:
     """Copy the build's files into `directory`, which must not exist, with the table beside them, and return `directory`."""
     from engine.test_kern_inventory import write_head
 
-    shutil.copytree(FOLDER, directory)
+    tree_copy.copytree(FOLDER, directory)
     write_head(directory, HEAD_LINE.read_text(encoding="utf-8"), STAMP)
     return directory
 

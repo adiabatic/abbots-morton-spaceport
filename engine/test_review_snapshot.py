@@ -17,6 +17,7 @@ from pathlib import Path
 
 import pytest
 
+from engine.fixtures import tree_copy
 from engine.pipeline import fixtures, table_build_exec, witness
 from engine.pipeline import table as table_module
 from engine.review import snapshot, snapshot_exec
@@ -115,7 +116,7 @@ def test_the_windows_rows_are_the_builds_placed_as_links(taken, built):
 def test_a_later_build_leaves_the_snapshots_windows_rows_as_they_were_taken(built, tmp_path):
     """A build replaces its windows parts and head by renaming new files into place, so a snapshot linked to the old ones keeps reading them."""
     moving = tmp_path / "moving"
-    shutil.copytree(built, moving)
+    tree_copy.copytree(built, moving)
     taken = snapshot.take(moving, tmp_path / "home", spec=SPEC)
     rows = list(table_module.materialized_windows(taken.windows))
     table_build_exec.build_tables(fixtures.mini_spec(), moving, inputs="fp-later")
@@ -177,7 +178,7 @@ def test_a_certificate_spells_boundaries_and_ligatures_as_the_witness_stage_does
     """A certificate of boundaries around ligatures and letters spells as `witness._token_text` spells it, and a certificate with no tokens has no text; a token that names no rune is refused, naming the rule, and the home stays as it was."""
     tokens = ["uni200C", "qsTea_qsOy", "space", "qsDay_qsUtter", "periodcentered", "qsMay"]
     build = tmp_path / "build"
-    shutil.copytree(built, build)
+    tree_copy.copytree(built, build)
 
     def crafted(held: list) -> None:
         held[0], held[1] = tokens, []
@@ -202,7 +203,7 @@ def test_a_build_taken_again_names_the_same_directory_and_a_new_one_keeps_the_pr
     names = []
     for number in range(3):
         moved = tmp_path / f"build-{number}"
-        shutil.copytree(built, moved)
+        tree_copy.copytree(built, moved)
         (moved / "kern.tsv").write_text(f"# kern table {number}\n", encoding="utf-8")
         names.append(snapshot.take(moved, home, spec=SPEC).directory.name)
     assert len(set(names) | {first.directory.name}) == 4
@@ -220,25 +221,25 @@ def test_take_refuses_a_build_missing_its_head_or_a_home_whose_current_names_not
     """Each refusal leaves the home as it was: a build missing its windows head file, one missing the table's files altogether, which the refusal names, one stamped as a scratch build is (`table.UNNAMED_INPUTS`), one with no font, and a home whose `current` names no snapshot directory's name, which a take that read it as none would answer by deleting every snapshot the home holds. A `current` that names a snapshot that is gone is no refusal: the take goes ahead, makes its snapshot current and deletes nothing, since nothing says what the lost name kept."""
     home = tmp_path / "home"
     missing = tmp_path / "missing"
-    shutil.copytree(built, missing)
+    tree_copy.copytree(built, missing)
     table_module.windows_head_file(missing).unlink()
     with pytest.raises(snapshot.SnapshotError, match="missing's windows head does not read"):
         snapshot.take(missing, home, spec=SPEC)
     assert _tree(home) == []
     bare = tmp_path / "bare"
-    shutil.copytree(built, bare)
+    tree_copy.copytree(built, bare)
     for path in bare.glob(f"*{TABLE}*"):
         path.unlink()
     with pytest.raises(snapshot.SnapshotError, match=TABLE):
         snapshot.take(bare, home, spec=SPEC)
     assert _tree(home) == []
     unnamed = tmp_path / "unnamed"
-    shutil.copytree(built, unnamed)
+    tree_copy.copytree(built, unnamed)
     table_build_exec.build_tables(SPEC, unnamed)
     with pytest.raises(snapshot.SnapshotError, match="sources no fingerprint names"):
         snapshot.take(unnamed, home, spec=SPEC)
     no_font = tmp_path / "no-font"
-    shutil.copytree(built, no_font)
+    tree_copy.copytree(built, no_font)
     (no_font / "Senior-Regular.otf").unlink()
     with pytest.raises(snapshot.SnapshotError, match="has no Senior-Regular.otf"):
         snapshot.take(no_font, home, spec=SPEC)
@@ -258,7 +259,7 @@ def test_take_refuses_a_build_missing_its_head_or_a_home_whose_current_names_not
     (home / snapshot.CURRENT_NAME).write_text("fedcba987654\n", encoding="utf-8")
     assert snapshot.read_current(home) == snapshot.Current("fedcba987654", None)
     other = tmp_path / "other"
-    shutil.copytree(built, other)
+    tree_copy.copytree(built, other)
     (other / "kern.tsv").write_text("# another kern table\n", encoding="utf-8")
     second = snapshot.take(other, home, spec=SPEC)
     assert snapshot.current(home) == second.directory
@@ -314,7 +315,7 @@ TAMPERS = {
 def test_a_head_read_windows_head_refuses_is_one_the_take_refuses(built, tmp_path, tamper):
     """The head file's bytes, its size or sha256 as the head records them, or the head's inputs stamp, each changed after the build committed them: `table.read_windows_head` refuses the head by the check the change fails, and the take, which reads the build's certificates from it, refuses the build by the same check, naming the rebuild."""
     build = tmp_path / "build"
-    shutil.copytree(built, build)
+    tree_copy.copytree(built, build)
     change, check = TAMPERS[tamper]
     change(build)
     with pytest.raises(ValueError) as python:
@@ -332,7 +333,7 @@ def test_a_head_read_windows_head_refuses_is_one_the_take_refuses(built, tmp_pat
 def test_load_refuses_another_format_a_changed_file_and_a_digest_that_is_not_its_own(taken, tmp_path):
     def broken(edit) -> Path:
         copy = tmp_path / f"copy-{len(list(tmp_path.iterdir()))}"
-        shutil.copytree(taken.directory, copy)
+        tree_copy.copytree(taken.directory, copy)
         edit(copy)
         return copy
 
@@ -375,7 +376,7 @@ def test_load_refuses_another_format_a_changed_file_and_a_digest_that_is_not_its
 def test_a_snapshot_another_zlib_packed_reads_and_has_the_same_digest(taken, tmp_path):
     """The record and the digest rest on each file's unpacked bytes, so a snapshot whose gzipped files another zlib packed, here the system's zlib, where the binary packs with `miniz_oxide`, is the same snapshot. A gzipped file that unpacks to other bytes is not the file the record names."""
     copy = tmp_path / "repacked"
-    shutil.copytree(taken.directory, copy)
+    tree_copy.copytree(taken.directory, copy)
     repacked = 0
     for path in copy.glob("*.gz"):
         packed = path.read_bytes()
@@ -449,7 +450,7 @@ def test_the_digest_leaves_out_where_and_when_a_build_was_taken_and_under_which_
     """A build taken in another directory, as the remake takes one in an exported tree, at another time, names the same digest, and so does a record naming another Python that took it."""
     first = snapshot.take(built, tmp_path / "one", spec=SPEC)
     moved = tmp_path / "elsewhere"
-    shutil.copytree(built, moved)
+    tree_copy.copytree(built, moved)
     second = snapshot.take(moved, tmp_path / "two", spec=SPEC)
     assert first.digest == second.digest and first.record["source"] != second.record["source"]
     assert "commit" not in first.record
@@ -460,7 +461,7 @@ def test_install_find_and_make_current_move_a_snapshot_taken_elsewhere_into_the_
     scratch = snapshot.take(built, tmp_path / "scratch", spec=SPEC)
     home = tmp_path / "home"
     other = tmp_path / "build-other"
-    shutil.copytree(built, other)
+    tree_copy.copytree(built, other)
     (other / "kern.tsv").write_text("# another kern table\n", encoding="utf-8")
     earlier = snapshot.take(other, home, spec=SPEC)
     installed = snapshot.install(scratch.directory, home)
@@ -486,7 +487,7 @@ def test_make_current_keeps_the_previous_snapshot_and_deletes_nothing_without_a_
     takes = []
     for number in range(3):
         moved = tmp_path / f"build-{number}"
-        shutil.copytree(built, moved)
+        tree_copy.copytree(built, moved)
         (moved / "kern.tsv").write_text(f"# kern table {number}\n", encoding="utf-8")
         takes.append(snapshot.take(moved, home, spec=SPEC))
     assert not takes[0].directory.exists()
@@ -529,7 +530,7 @@ def test_tables_stamp_is_the_stamp_the_head_records_or_none(built, tmp_path):
     assert table_module.windows_head(unnamed).stamps[table_module.INPUTS_STAMP] == table_module.UNNAMED_INPUTS
     assert snapshot.tables_stamp(unnamed) is None
     stopped = tmp_path / "stopped"
-    shutil.copytree(built, stopped)
+    tree_copy.copytree(built, stopped)
     table_module.windows_head_file(stopped).unlink()
     assert snapshot.tables_stamp(stopped) is None
 
@@ -687,7 +688,7 @@ def test_a_caller_that_dies_leaves_no_writer_in_the_home(built, tmp_path, what, 
     before = _tree(home)
     if what == "take":
         source = tmp_path / "build"
-        shutil.copytree(built, source)
+        tree_copy.copytree(built, source)
         held = table_module.windows_head_file(source)
         held.unlink()
         os.mkfifo(held)
