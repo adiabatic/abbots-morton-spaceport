@@ -3478,6 +3478,77 @@ def test_deep_sweep_fingerprint_moves_with_a_class_or_the_compile_code(tmp_path)
     assert conform["engine/build-blood/assembly.blood"] == files["engine/build-blood/assembly.blood"]
 
 
+def test_the_sweeps_keys_move_with_the_blood_code_that_makes_and_sweeps_the_font_and_no_other(
+    tmp_path, monkeypatch
+):
+    """Over a copy of the programs' sources, an edit to Blood code that builds the tables, makes the font, reads it back, writes the sweep's facts or runs its driver or unit, to the kernel's packages, to the spec's loader, to a program's entry, to a manifest or to the glyph-name map, which the font's `cmap` is compiled from, moves both sweeps' keys, and an edit to the review's code, the kern recompile of the review's kerning view, `explain`, `probe` or `check-sets` moves neither (`SWEEP_BLOOD_ENTRIES`). The compiler is asked about this checkout alone, so the copy is answered with what it says the sweeps reach here, which a definition nothing calls leaves as it is."""
+    from engine.test_blood_build import checkout_answers
+
+    monkeypatch.setattr(blood_build, "_ask_reach", checkout_answers())
+    for path in {
+        source for name in blood_build.PROGRAMS for source in blood_build.source_paths(REPO_ROOT, name)
+    } | {REPO_ROOT / "uv.lock"}:
+        target = tmp_path / path.relative_to(REPO_ROOT)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(path, target)
+    _write_behavior_classes(tmp_path, ["namer-dot"])
+
+    def keys() -> dict[str, str | None]:
+        return {
+            "conform": ac.conform_skip_fingerprint(tmp_path, 4),
+            "deep": ac.deep_sweep_skip_fingerprint(tmp_path),
+        }
+
+    def moved(relative: str) -> set[str]:
+        before = keys()
+        name = "added_" + re.sub(r"\W", "_", relative)
+        with (tmp_path / "engine" / relative).open("a", encoding="utf-8") as source:
+            source.write(f"\nfn {name}() {{}}\n")
+        after = keys()
+        assert None not in (*before.values(), *after.values())
+        return {key for key in before if before[key] != after[key]}
+
+    before = keys()
+    for path in (tmp_path / blood_build.GLYPH_NAMES, tmp_path / blood_build.GLYPH_NAMES_SOURCE):
+        text = path.read_text(encoding="utf-8")
+        assert text.count("periodcentered: 0x00B7") == 1, path
+        path.write_text(text.replace("periodcentered: 0x00B7", "periodcentered: 0x2027"), encoding="utf-8")
+    after = keys()
+    assert None not in before.values() and all(before[key] != after[key] for key in before)
+
+    for relative in (
+        "sweep-blood/sweep.blood",
+        "sweep-blood/sweep_run.blood",
+        "kernel-blood/walk.blood",
+        "build-blood/sweep_facts.blood",
+        "build-blood/emit_gsub.blood",
+        "build-blood/compile.blood",
+        "build-blood/font_names.blood",
+        "build-blood/after_tables.blood",
+        "build-blood/after_read_back.blood",
+        "build-blood/table_build.blood",
+        "kernel-blood/fold.blood",
+        "spec-blood/load.blood",
+        "spec-main-blood/main.blood",
+        "sweep-main-blood/main.blood",
+        "sweep-blood/package.blood",
+        "sweep-main-blood/package.blood",
+        "spec-main-blood/package.blood",
+    ):
+        assert moved(relative) == {"conform", "deep"}, relative
+    for relative in (
+        "sweep-blood/snapshot.blood",
+        "sweep-blood/review_corpus.blood",
+        "sweep-blood/land.blood",
+        "sweep-blood/verdict_store.blood",
+        "build-blood/kern_compile.blood",
+        "build-blood/explain.blood",
+        "build-blood/probe.blood",
+        "build-blood/check_sets.blood",
+    ):
+        assert moved(relative) == set(), relative
+
+
 def test_deep_sweep_status_walks_unknown_never_run_due_and_current(tmp_path, monkeypatch):
     store = tmp_path / "deep-sweep-green.json"
     monkeypatch.setattr(cycle_paths, "DEEP_SWEEP_GREEN", store)

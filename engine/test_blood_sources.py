@@ -1,6 +1,6 @@
-"""What the tools take for granted of the Blood packages' sources, read from their text without a compiler: that every key, stamp and green record moves with an edit to any source a program is compiled from (`blood_build.key_lines`), so no result of the old code passes for the new code's, and stays with an edit to a file no program is compiled from; that no manifest compiles in a file the keys leave out, and no program names a package its digest leaves out; and that the C library is called, and a kernel started, from the files meant for it.
+"""What the tools take for granted of the Blood packages' sources, read from their text without a compiler: that every key, stamp and green record moves with an edit to any source it hashes, which is every source a program is compiled from (`blood_build.key_lines`) except for the keys the next paragraph names, so no result of the old code passes for the new code's, and stays with an edit to a file no program is compiled from; that no manifest compiles in a file the keys leave out, and no program names a package its digest leaves out; and that the C library is called, and a kernel started, from the files meant for it.
 
-The keys hash whole packages, so none of them holds a list of files. Every key has the lines of every package, but for the stamps over the kernel alone (`KERNEL_ALONE`). `engine/test_blood_build.py` holds how one source is read and which packages a program is built from, and `engine/test_blood_code_closure.py` holds the keys' files to the compiler's own list.
+Every key has the lines of every package, but for the stamps over the kernel alone (`KERNEL_ALONE`), and for the table-reuse key's `driver` line (`TABLE_DRIVER`) and the sweeps' keys, which hash the sources the compiler says some definitions reach (`blood_build.reach_lines`) and every source of the kernel's packages. `engine/test_blood_build.py` holds how one source is read and which packages a program is built from, and `engine/test_blood_code_closure.py` holds the keys' files to the compiler's own list.
 """
 
 from __future__ import annotations
@@ -15,7 +15,7 @@ from typing import Any
 import pytest
 
 from engine.pipeline import kernel_exec
-from engine.test_blood_build import classes, dependencies, table_driver_answer
+from engine.test_blood_build import checkout_answers, classes, dependencies
 from engine.test_blood_build import keys as every_key
 from engine.tools import artifact_cycle, blood_build, blood_harfbuzz
 
@@ -99,10 +99,9 @@ DRIVEN_MAINS = {"build-blood", *blood_build.PROGRAMS["ams-kernel"].packages}
 
 @pytest.fixture(scope="module", autouse=True)
 def answered() -> Iterator[None]:
-    """The compiler is asked about this checkout alone, so a copy is answered with what it says the table driver reaches here, which a definition nothing calls leaves as it is."""
-    answer = table_driver_answer()
+    """The compiler is asked about this checkout alone, so a copy is answered with what it says the table driver and the sweeps reach here, which a definition nothing calls leaves as it is."""
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(blood_build, "_ask_reach", lambda _root, _entries, _homes: answer)
+        patch.setattr(blood_build, "_ask_reach", checkout_answers())
         yield
 
 
@@ -165,7 +164,7 @@ def moved(tree, standing) -> Iterator[Callable[..., set[str]]]:
 
 @pytest.mark.parametrize("package", blood_build.PACKAGES)
 def test_an_edit_to_a_package_moves_every_key_over_the_programs_code(package, standing, moved):
-    """The font, the review data, the gates' greens and the review server that the old code made or ran under are all taken for old after an edit to a package, and the tables after an edit to code the table driver reaches. An edit outside the packages of `ams-kernel` leaves the stamps over the kernel alone."""
+    """The font, the review data, the other gates' greens and the review server that the old code made or ran under are all taken for old after an edit to a package, the tables after an edit to code the table driver reaches, and the sweeps' greens after an edit to a source their keys hash, which every package's `main.blood` is (`artifact_cycle.deep_sweep_skip_lines`). An edit outside the packages of `ams-kernel` leaves the stamps over the kernel alone."""
     kernel = package in blood_build.PROGRAMS["ams-kernel"].packages
     assert KERNEL_ALONE | {TABLE_DRIVER} < set(standing)
     expected = set(standing) if kernel else set(standing) - KERNEL_ALONE

@@ -146,6 +146,25 @@ def table_driver_answer() -> tuple[str, ...]:
     return tuple(path.relative_to(REPO_ROOT / blood_build.WORKSPACE).as_posix() for path in reached)
 
 
+# The questions the keys ask the compiler about what definitions reach (`blood_build.reached_sources`): the table driver's (`run_build.table_build_code_digest`) and the sweeps' (`artifact_cycle.deep_sweep_skip_lines`).
+REACH_QUESTIONS = (
+    (run_build.TABLE_DRIVER_ENTRIES, run_build.TABLE_DRIVER_HOMES),
+    (artifact_cycle.SWEEP_BLOOD_ENTRIES, artifact_cycle.SWEEP_BLOOD_HOMES),
+)
+
+
+def checkout_answers() -> Callable[[Path, tuple[str, ...], tuple[str, ...]], tuple[str, ...]]:
+    """A stand-in for `blood_build._ask_reach` that answers each of `REACH_QUESTIONS`, over any tree, with what the compiler says of this checkout, from the answers `blood_build.REACH_FILE` keeps where it keeps them."""
+    answers = {}
+    for entries, homes in REACH_QUESTIONS:
+        reached = blood_build.reached_sources(REPO_ROOT, entries, homes)
+        assert reached is not None
+        answers[entries, homes] = tuple(
+            path.relative_to(REPO_ROOT / blood_build.WORKSPACE).as_posix() for path in reached
+        )
+    return lambda _root, entries, homes: answers[tuple(entries), tuple(homes)]
+
+
 def keys(root: Path = REPO_ROOT) -> dict[str, Any]:
     """Every key, stamp and record's lines that cover the programs' sources."""
     spec = fixtures.mini_spec()
@@ -192,7 +211,7 @@ def test_a_key_moves_with_the_sources_the_compiler_and_the_harfbuzz_pin(tmp_path
 
 
 def test_every_key_covers_the_programs(monkeypatch, tmp_path):
-    """Each carries the lines of `key_lines`, so none passes for current after a change of compiler, and `fingerprint.hash_code` reads them for every digest over code."""
+    """Each carries the compiler-version line that `key_lines` and `reach_lines` both give, so none passes for current after a change of compiler; `fingerprint.hash_code` adds `key_lines` to each digest it makes over code."""
     monkeypatch.setattr(artifact_cycle, "_sha256_path", lambda path: f"digest of {path.name}")
     monkeypatch.setattr("engine.tools.build_fonts.senior_staleness", lambda _root: None)
     monkeypatch.setattr("engine.tools.build_fonts.BUILD_OUT", Path("engine/no-build"))
@@ -202,9 +221,8 @@ def test_every_key_covers_the_programs(monkeypatch, tmp_path):
     before = keys()
     version = blood_build.pinned_version(REPO_ROOT)
     assert f"blood\t{version}" in before["run_build"]
-    # No compiler of that version answers, so the answer of this one stands in for it, and none is kept under its key.
-    answer = table_driver_answer()
-    monkeypatch.setattr(blood_build, "_ask_reach", lambda _root, _entries, _homes: answer)
+    # No compiler of that version answers, so the answers of this one stand in for it, and none is kept under its key.
+    monkeypatch.setattr(blood_build, "_ask_reach", checkout_answers())
     monkeypatch.setattr(blood_build, "_keep_reach", lambda _root, _key, _files: None)
     monkeypatch.setattr(blood_build, "_REACHES", dict(blood_build._REACHES))
     monkeypatch.setattr(blood_build, "compiler_version", lambda _root: "another")

@@ -256,7 +256,7 @@ def code_digest(root: Path, name: str) -> str:
 
 
 def key_lines(root: Path, *names: str) -> list[str]:
-    """The `label\\tdigest` lines that every key, stamp and green record over the programs' code carries: the compiler version the workspace's lock pins (`compiler_version`), the workspace's own files, each source of the packages the programs `names` are built from, without its whole-line comments (`_code_lines`), and the HarfBuzz line (`_harfbuzz_line`). Without `names` they cover every program, which most keys take: that costs a run after an edit to a program the key does not cover, and leaves no list to go stale."""
+    """The `label\\tdigest` lines that a key, stamp or green record over the whole of the programs' code carries: the compiler version the workspace's lock pins (`compiler_version`), the workspace's own files, each source of the packages the programs `names` are built from, without its whole-line comments (`_code_lines`), and the HarfBuzz line (`_harfbuzz_line`). Without `names` they cover every program, which most keys take: that costs a run after an edit to a program the key does not cover, and leaves no list to go stale. A key over part of the code carries `reach_lines` instead, as the table build's code digest (`run_build.table_build_code_digest`) and the sweeps' keys (`artifact_cycle.deep_sweep_skip_lines`) do."""
     root = Path(root)
     packages = sorted({package for name in names for package in PROGRAMS[name].packages}) or PACKAGES
     return [
@@ -267,9 +267,14 @@ def key_lines(root: Path, *names: str) -> list[str]:
 
 
 def reach_lines(
-    root: Path, name: str, entries: Iterable[str], homes: Iterable[str] = (), whole: Iterable[str] = ()
+    root: Path,
+    name: str,
+    entries: Iterable[str],
+    homes: Iterable[str] = (),
+    whole: Iterable[str] = (),
+    also: Iterable[str] = (),
 ) -> list[str]:
-    """The lines of `key_lines` over part of the programs' code: the compiler version, the workspace's own files, the manifests of the packages the programs `name` and `whole` are built from, every source of `whole`'s packages, the sources `reached_sources` gives for the definitions `entries` and `homes`, and the HarfBuzz line (`_harfbuzz_line`). Where the compiler cannot say what `entries` reach, they are `key_lines(root)`, over every program, so a key built from them moves rather than miss a source."""
+    """The lines of `key_lines` over part of the programs' code: the compiler version, the workspace's own files, the manifests of the packages the programs `name`, `also` and `whole` are built from, every source of `whole`'s packages, the sources `reached_sources` gives for the definitions `entries` and `homes`, and the HarfBuzz line (`_harfbuzz_line`). Where the compiler cannot say what `entries` reach, they are `key_lines(root)`, over every program, so a key built from them moves rather than miss a source."""
     root = Path(root)
     entries = tuple(entries)
     reached = reached_sources(root, entries, homes)
@@ -282,7 +287,9 @@ def reach_lines(
                 flush=True,
             )
         return key_lines(root)
-    packages = sorted({package for program in (name, *whole) for package in PROGRAMS[program].packages})
+    packages = sorted(
+        {package for program in (name, *also, *whole) for package in PROGRAMS[program].packages}
+    )
     manifests = [root / WORKSPACE / package / "package.blood" for package in packages]
     every = [path for program in whole for path in _sources_of(root, PROGRAMS[program].packages)]
     paths = sorted({*manifests, *every, *reached} - {root / path for path in WORKSPACE_FILES})

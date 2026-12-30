@@ -1,4 +1,4 @@
-"""Holds each part of the Blood programs that the fault kit's manifest names (`blood_parts` in `engine/perf/faults.yaml`) to what the compiler says its entries reach, the files the build keys hash to the files the compiler reads, the table-reuse key's `driver` line to what the table build reaches, and some code apart from what it must not run: read-back from the compile it checks, the ligature outgoing check from the font's code, and the build program from the other packages' ways to start a process.
+"""Holds each part of the Blood programs that the fault kit's manifest names (`blood_parts` in `engine/perf/faults.yaml`) to what the compiler says its entries reach, the files the build keys hash to the files the compiler reads, the table-reuse key's `driver` line to what the table build reaches, the sweeps' keys to what makes and sweeps the font, and some code apart from what it must not run: read-back from the compile it checks, the ligature outgoing check from the font's code, and the build program from the other packages' ways to start a process.
 
 The files of a Blood package share one namespace and import nothing from each other, so no text names what a file depends on. `blood lint --dead` with entries of its own lists every definition those entries do not reach, and the rest of what `blood map` lists is what they do reach; a file belongs to a part when it defines any of it. Trait impls are left out on both sides, because the compiler counts every impl as reached. The roster is held in both directions: a file the part reaches and the roster lacks would let a change to the gate's code pass without its faults run again, and one it holds and the part does not reach would run them for nothing.
 
@@ -19,7 +19,7 @@ import pytest
 import yaml
 
 from engine.pipeline import kernel_exec, run_build
-from engine.tools import blood_build, fault_kit
+from engine.tools import artifact_cycle, blood_build, fault_kit
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 PARTS: dict[str, dict[str, list[str]]] = yaml.safe_load(fault_kit.MANIFEST.read_text(encoding="utf-8"))[
@@ -195,6 +195,88 @@ def test_the_table_drivers_homes_name_nothing_outside_its_line_but_code_that_wri
     assert {item["target"] for item in items} == set(outside)
     named = {item["target"] for item in items if homes & {caller["name"] for caller in item["callers"]}}
     assert named == HOME_NAMES_OUTSIDE
+
+
+def _sweep_files() -> set[str]:
+    """What `blood_build.reached_sources` answers for the sweeps' keys (`artifact_cycle.SWEEP_BLOOD_ENTRIES` and `SWEEP_BLOOD_HOMES`), as paths under the workspace."""
+    answer = blood_build.reached_sources(
+        REPO_ROOT, artifact_cycle.SWEEP_BLOOD_ENTRIES, artifact_cycle.SWEEP_BLOOD_HOMES
+    )
+    assert answer is not None
+    return {path.relative_to(REPO_ROOT / blood_build.WORKSPACE).as_posix() for path in answer}
+
+
+def test_the_sweeps_keys_cover_the_parts_that_make_and_sweep_the_font_and_not_the_review(
+    listed, definitions, reached
+):
+    """The sweeps' keys hash what the compiler says `artifact_cycle.SWEEP_BLOOD_ENTRIES` reach, read as this module reads it, and the files of `SWEEP_BLOOD_HOMES`. That covers every file of the parts that make the tables and the font, read it back and sweep it, so an edit to one makes both sweeps due. The review's code, the kern recompile, `explain`, `probe` and `check-sets` are outside it."""
+    entries, homes = artifact_cycle.SWEEP_BLOOD_ENTRIES, artifact_cycle.SWEEP_BLOOD_HOMES
+    files = _sweep_files()
+    defined = {definitions[name] for name in reached(*entries)} | {definitions[name] for name in homes}
+    impls = {found["file"] for found in listed if found["kind"] == "impl"}
+    assert defined <= files and files - defined <= impls
+    for part in ("table-build", "glyph-chain", "read-back", "sweep"):
+        assert {name.removeprefix("engine/") for name in PARTS[part]["files"]} <= files, part
+    outside = {
+        "build-blood/check_sets.blood",
+        "build-blood/explain.blood",
+        "build-blood/kern_compile.blood",
+        "build-blood/probe.blood",
+        "sweep-blood/land.blood",
+        "sweep-blood/review_corpus.blood",
+        "sweep-blood/snapshot.blood",
+        "sweep-blood/verdict_store.blood",
+    }
+    assert outside <= set(definitions.values()) and files.isdisjoint(outside)
+
+
+# What the homes of the sweeps' keys (`artifact_cycle.SWEEP_BLOOD_HOMES`) name directly in files the keys do not hash: what runs commands of `ams-build` and `ams-sweep` that the sweeps do not run, the accept's sweep among them.
+SWEEP_HOME_NAMES_OUTSIDE = {
+    "ams_build.check_sets_command",
+    "ams_build.explain_command",
+    "ams_build.probe_command",
+    "ams_sweep.accept_apply",
+    "ams_sweep.accept_sweep",
+    "ams_sweep.land_command",
+    "ams_sweep.review_corpus",
+    "ams_sweep.review_status",
+    "ams_sweep.run_check_inventory",
+    "ams_sweep.run_check_texts",
+    "ams_sweep.snapshot_install",
+    "ams_sweep.snapshot_load",
+    "ams_sweep.snapshot_take",
+}
+# What the homes of the sweeps' keys name directly in files the keys hash that `artifact_cycle.SWEEP_BLOOD_ENTRIES` do not reach: what runs commands of `ams-build` and `ams-sweep` that the sweeps do not run, and the programs' usage texts.
+SWEEP_HOME_NAMES_HASHED = {
+    "ams_build.USAGE",
+    "ams_build.build_tables_command",
+    "ams_build.glyph_chain_command",
+    "ams_build.kern_inventory_command",
+    "ams_build.outgoing_command",
+    "ams_build.readback_command",
+    "ams_build.run_compile",
+    "ams_build.table_gates_command",
+    "ams_sweep.USAGE",
+    "ams_sweep.harfbuzz_version",
+    "ams_sweep.plan_shape",
+    "ams_sweep.run_check_pins",
+    "ams_sweep.run_parse_glyph_names",
+    "ams_sweep.shape_texts",
+}
+
+
+def test_the_sweeps_homes_name_nothing_their_keys_miss_but_other_commands(definitions, reached):
+    """The sweeps' keys hash a home's own file and not what the home reaches, so a definition a home names could change what a sweep does with no key moving, unless the entries reach it. What the homes name directly, by `blood show --callers --kind all`, is a home, a definition the entries reach, or one of `SWEEP_HOME_NAMES_OUTSIDE` and `SWEEP_HOME_NAMES_HASHED`, which sit where they say, so a home that names anything else fails here until it is judged. What the definitions of those two sets reach in turn is not held, and neither is what a hashed file's definitions that are neither homes nor reached by the entries name."""
+    entries, homes = artifact_cycle.SWEEP_BLOOD_ENTRIES, set(artifact_cycle.SWEEP_BLOOD_HOMES)
+    workspace = REPO_ROOT / blood_build.WORKSPACE
+    kernel = blood_build._sources_of(REPO_ROOT, blood_build.PROGRAMS[kernel_exec.PACKAGE].packages)
+    hashed = _sweep_files() | {path.relative_to(workspace).as_posix() for path in kernel}
+    items = _answer("show", "--callers", "--kind", "all", *sorted(definitions))["items"]
+    assert {item["target"] for item in items} == set(definitions)
+    named = {item["target"] for item in items if homes & {caller["name"] for caller in item["callers"]}}
+    assert named - homes - reached(*entries) == SWEEP_HOME_NAMES_OUTSIDE | SWEEP_HOME_NAMES_HASHED
+    assert all(definitions[name] not in hashed for name in SWEEP_HOME_NAMES_OUTSIDE)
+    assert all(definitions[name] in hashed for name in SWEEP_HOME_NAMES_HASHED)
 
 
 def test_every_part_is_named_by_a_gate():
