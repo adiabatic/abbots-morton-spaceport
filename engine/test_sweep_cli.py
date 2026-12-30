@@ -598,12 +598,20 @@ def test_an_accept_stopped_at_any_moment_writes_everything_or_nothing(started, b
 
 @pytest.mark.parametrize("stop", [None, signal.SIGTERM], ids=["lifeline", "SIGTERM"])
 def test_a_stop_as_the_staging_directory_appears_leaves_none(started, built, tmp_path, stop):
-    """The take makes its staging directory and names it to the watch in one step that no stop cuts short, so a stop that arrives as soon as the directory is there deletes it."""
-    for trial in range(6):
-        root = tmp_path / f"trial-{trial}"
-        _stopped_accept(
-            started, root, built, "empty", stop, lambda home: _until(lambda: _stagings(home), "the staging")
-        )
+    """The take makes its staging directory and names it to the watch in one step that no stop cuts short, so a stop that arrives as soon as the directory is there deletes it. The directory is there for a few hundredths of a second, so on a busy machine an accept can end before a look sees it; that accept is not counted, and another follows until six have been stopped with the directory there."""
+    stopped: list[Path] = []
+
+    def appearing(home: Path) -> None:
+        process = started[-1]
+        _until(lambda: _stagings(home) or process.poll() is not None, "the staging")
+        if process.poll() is None:
+            stopped.append(home)
+
+    for trial in range(30):
+        _stopped_accept(started, tmp_path / f"trial-{trial}", built, "empty", stop, appearing)
+        if len(stopped) == 6:
+            break
+    assert len(stopped) == 6
 
 
 @pytest.mark.parametrize("held", ["another", "taken"])
