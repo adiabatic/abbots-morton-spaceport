@@ -1,11 +1,16 @@
-"""Tests for the engine suite's self-skipping wrapper (`engine/tools/engine_gate.py`): it skips on a matching green record, only a green run whose closure did not change writes a record, a red run deletes the record it contradicts, and every run, a skip included, writes one check line to the timings journal under the lane's pool name."""
+"""Tests for the engine suite's self-skipping wrapper (`engine/tools/engine_gate.py`): it skips on a matching green record, only a green run whose closure did not change writes a record, a red run deletes the record it contradicts, every run, a skip included, writes one check line to the timings journal under the lane's pool name, and on Darwin the suite runs on a RAM disk, here a stand-in's (`engine/test_blood_scratch.py`), which a stop ejects only once the suite has ended."""
 
 import json
+import os
+import signal
+import sys
+import time
 
 import pytest
 
+from engine.test_blood_scratch import _Mac
 from engine.tools import artifact_cycle as ac
-from engine.tools import cycle_paths
+from engine.tools import blood_scratch, cycle_paths
 from engine.tools import cycle_timings as ct
 from engine.tools import engine_gate as rg
 from engine.tools import write_meter
@@ -223,3 +228,117 @@ def test_a_hard_failure_files_the_ids_it_failed_on(green_store, monkeypatch):
     assert check["outcome"] == "red"
     assert check["failed_ids"] == ["engine/test_settle.py::test_x"]
     assert check["argv"] == ac.contracts_argv()
+
+
+@pytest.fixture
+def mac(tmp_path, monkeypatch):
+    """The stand-ins for `hdiutil` and `diskutil` of `engine/test_blood_scratch.py`, as on Darwin, with the engine suite's RAM disk switched on and a red run's folders kept under `tmp_path`."""
+    volumes = tmp_path / "Volumes"
+    volumes.mkdir()
+    stand_in = _Mac(volumes)
+    monkeypatch.setattr(blood_scratch, "DARWIN", True)
+    monkeypatch.setattr(blood_scratch, "VOLUMES", volumes)
+    monkeypatch.setattr(blood_scratch, "ATTACH_LOCK", tmp_path / "Caches" / "attach.lock")
+    monkeypatch.setattr(blood_scratch, "_command", stand_in)
+    monkeypatch.setattr(cycle_paths, "ENGINE_RAM_DISK_ENABLED", True)
+    monkeypatch.setattr(rg, "KEPT_PYTEST", tmp_path / "tmp" / "test-engine-pytest")
+    return stand_in
+
+
+def _on_the_disk(monkeypatch, outcome):
+    """Stub `_run_suite` with a suite that leaves a pytest directory in the `TMPDIR` it is given, recording that `TMPDIR` and whether it was to settle."""
+    seen = []
+
+    def fake_run(argv, env, settle=False):
+        seen.append((env["TMPDIR"], settle))
+        os.makedirs(os.path.join(env["TMPDIR"], "pytest-of-me", "pytest-0", "test_a0"))
+        return outcome
+
+    monkeypatch.setattr(rg, "_run_suite", fake_run)
+    return seen
+
+
+def test_on_darwin_the_suite_runs_on_its_ram_disk_which_ejects_after(green_store, monkeypatch, mac, capsys):
+    monkeypatch.setenv("TMPDIR", "/var/folders/xy/T/")
+    _fingerprints(monkeypatch, ["c-1"] * 2)
+    seen = _on_the_disk(monkeypatch, (0, ""))
+    assert rg.main([]) == 0
+    mount = mac.volumes / f"{blood_scratch.ENGINE_SUITE.prefix}{os.getpid()}"
+    assert seen == [(f"{mount}/", True)] and mac.sizes == [4 << 30]
+    assert mac.attached == {} and os.environ["TMPDIR"] == "/var/folders/xy/T/"
+    assert not rg.KEPT_PYTEST.exists()
+    assert f"make test-engine: the scratch goes to the RAM disk {mount}" in capsys.readouterr().out
+
+
+def test_a_red_run_on_the_ram_disk_keeps_its_folders(green_store, monkeypatch, mac, capsys):
+    _fingerprints(monkeypatch, ["c-1"])
+    _on_the_disk(monkeypatch, (1, HARD_STDOUT))
+    assert rg.main([]) == 1
+    assert (rg.KEPT_PYTEST / "pytest-of-me" / "pytest-0" / "test_a0").is_dir() and mac.attached == {}
+    assert f"make test-engine: pytest's directories are kept in {rg.KEPT_PYTEST}" in capsys.readouterr().out
+
+
+def test_the_switch_leaves_the_suite_off_the_disk(green_store, monkeypatch, mac):
+    """The engine suite switches the disk off, so a test that drives the wrapper on a Mac attaches no real one."""
+    monkeypatch.setattr(cycle_paths, "ENGINE_RAM_DISK_ENABLED", False)
+    monkeypatch.setenv("TMPDIR", "/var/folders/xy/T/")
+    _fingerprints(monkeypatch, ["c-1"] * 2)
+    spawned = _suite_stub(monkeypatch, (0, ""))
+    assert rg.main([]) == 0
+    assert spawned[0][1]["TMPDIR"] == "/var/folders/xy/T/" and mac.calls == []
+
+
+def _suite_that(monkeypatch, body: str, stop: BaseException):
+    """Run `body` as the suite with `settle`, raising `stop` in the wrapper as the suite's first line arrives, and return the suite's process, its output and how long the run took."""
+    procs = []
+    popen = rg.subprocess.Popen
+
+    def recorded(*args, **kwargs):
+        procs.append(popen(*args, **kwargs))
+        return procs[-1]
+
+    echo = rg._echo
+
+    def stopping(lines, line):
+        echo(lines, line)
+        if len(lines) == 1:
+            raise stop
+
+    monkeypatch.setattr(rg.subprocess, "Popen", recorded)
+    monkeypatch.setattr(rg, "_echo", stopping)
+    monkeypatch.setattr(rg, "SETTLE_SECONDS", 0.5)
+    started = time.monotonic()
+    with pytest.raises(type(stop)):
+        rg._run_suite([sys.executable, "-c", body], dict(os.environ), True)
+    return procs[0], time.monotonic() - started
+
+
+def test_a_sigterm_on_the_disk_is_passed_on_and_waited_for(monkeypatch):
+    proc, took = _suite_that(
+        monkeypatch, "import time\nprint('ready', flush=True)\ntime.sleep(30)", blood_scratch.Terminated()
+    )
+    assert proc.returncode == -signal.SIGTERM and took < 0.5
+
+
+def test_a_ctrl_c_on_the_disk_waits_for_the_suite_then_stops_it_and_echoes_what_it_says(monkeypatch, capsys):
+    """A Ctrl-C reaches the suite from the terminal, so the wrapper sends it nothing at first; a suite that does not end is sent SIGTERM, and one that ignores that SIGKILL. What the suite prints meanwhile is echoed."""
+    body = "import signal, time\nsignal.signal(signal.SIGTERM, signal.SIG_IGN)\nprint('ready', flush=True)\ntime.sleep(0.1)\nprint('interrupted', flush=True)\ntime.sleep(30)"
+    proc, took = _suite_that(monkeypatch, body, KeyboardInterrupt())
+    assert proc.returncode == -signal.SIGKILL and 1.0 <= took < 5
+    assert capsys.readouterr().out.splitlines() == ["ready", "interrupted"]
+
+
+def test_a_sigterm_on_the_ram_disk_ends_the_wrapper_by_the_signal(monkeypatch):
+    def stopped(force):
+        raise blood_scratch.Terminated
+
+    signaled = []
+    monkeypatch.setattr(rg, "_run_contracts", stopped)
+    monkeypatch.setattr(
+        rg.signal, "signal", lambda number, handler: signaled.append(("handler", number, handler))
+    )
+    monkeypatch.setattr(rg.os, "kill", lambda pid, number: signaled.append(("kill", number, pid)))
+    with pytest.raises(SystemExit) as ended:
+        rg.main([])
+    assert ended.value.code == 128 + signal.SIGTERM
+    assert signaled == [("handler", signal.SIGTERM, signal.SIG_DFL), ("kill", signal.SIGTERM, os.getpid())]

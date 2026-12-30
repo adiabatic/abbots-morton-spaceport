@@ -6,7 +6,7 @@ A lint warning does not fail the gate, since a new Blood release can bring new r
 
 Every command runs in `HOME`, because the tests name their fixtures relative to a package's directory. Blood takes the whole workspace from there, so one `blood test` runs the tests of all the packages. On Darwin it runs every one of them each time; elsewhere Blood may answer a test of kernel-blood or spec-blood from a pass it remembers (`NO_VERDICT_CACHE`).
 
-The gate first deletes the scratch that killed Blood runs left in `$TMPDIR` more than a day ago (`blood_scratch.clear_stale`). On Darwin every step then runs with `TMPDIR` on a RAM disk of the gate's own, which it ejects when it ends, and a failed pytest step's directories are copied to `blood_scratch.KEPT_PYTEST` first; `engine/tools/blood_scratch.py`'s module docstring says how. A SIGTERM or a SIGINT there ends the gate once the disk is ejected, a SIGTERM by that signal (`main`).
+The gate first deletes the scratch that killed Blood runs left in `$TMPDIR` more than a day ago (`blood_scratch.clear_stale`). On Darwin every step then runs with `TMPDIR` on a RAM disk of the gate's own (`blood_scratch.BLOOD_CHECK`), which it ejects when it ends, and a failed pytest step's directories are copied to `blood_scratch.KEPT_PYTEST` first; `engine/tools/blood_scratch.py`'s module docstring says how. A SIGTERM or a SIGINT there ends the gate once the disk is ejected, a SIGTERM by that signal (`main`).
 
 Each run records a kind:"check" line under `CHECK` in the cycle-timings journal (`cycle_timings.record_check`): green when every step passed and red, with the failure as its one failure, when one failed or the compiler or the HarfBuzz library is missing, with its seconds, the larger of this process's peak RSS and the largest peak among the children it reaped (`peak_rss.process_peak_rss_bytes`), and what this process and the children it reaped wrote over the run (`write_meter.Tally`), which on Darwin counts the writes to the RAM disk too. A run stopped by a signal or by any other exception records nothing.
 
@@ -164,7 +164,8 @@ def check() -> None:
             f"blood-check: deleted {cleared} directories that killed Blood runs left in {tempfile.gettempdir()}",
             flush=True,
         )
-    with blood_scratch.ram_disk() as disk:
+    say = blood_scratch.printer(CHECK)
+    with blood_scratch.ram_disk(blood_scratch.BLOOD_CHECK, say) as disk:
         with blood_build.store_lock(ROOT):
             blood_harfbuzz.ensure_package_source(ROOT)
         _step(command, "pkg", "fetch")
@@ -176,9 +177,9 @@ def check() -> None:
         try:
             _pytest()
         except CheckError:
-            kept = None if disk is None else blood_scratch.keep_pytest(disk)
+            kept = None if disk is None else blood_scratch.keep_pytest(disk, blood_scratch.KEPT_PYTEST, say)
             if kept is not None:
-                print(f"blood-check: pytest's directories are kept in {kept}", flush=True)
+                say(f"pytest's directories are kept in {kept}")
             raise
 
 

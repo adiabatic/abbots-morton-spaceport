@@ -23,8 +23,9 @@ import pytest
 from engine.conftest import is_live_artifact_path
 from engine.pipeline import build_lock
 from engine.review import landing
+from engine.test_blood_scratch import _Mac
 from engine.tools import artifact_cycle as ac
-from engine.tools import blood_build, console
+from engine.tools import blood_build, blood_scratch, console
 from engine.tools import build_record, cycle_paths, green_record
 from engine.tools import cycle_timings as ct
 from engine.tools import make_test_gate as mtg
@@ -1258,6 +1259,71 @@ def test_contracts_stays_captured_and_parses_failures(capsys):
     out = capsys.readouterr().out
     assert not any(line.startswith("[gate:engine-contracts]") for line in out.splitlines())
     assert "hard engine-suite failure (contracts): engine/test_boom.py::test_y" in out
+
+
+@pytest.fixture
+def mac_disk(tmp_path, monkeypatch):
+    """The stand-ins for `hdiutil` and `diskutil` of `engine/test_blood_scratch.py`, as on Darwin, with the engine suite's RAM disk switched on and a red gate's folders kept under `tmp_path`."""
+    volumes = tmp_path / "Volumes"
+    volumes.mkdir()
+    stand_in = _Mac(volumes)
+    monkeypatch.setattr(blood_scratch, "DARWIN", True)
+    monkeypatch.setattr(blood_scratch, "VOLUMES", volumes)
+    monkeypatch.setattr(blood_scratch, "ATTACH_LOCK", tmp_path / "Caches" / "attach.lock")
+    monkeypatch.setattr(blood_scratch, "_command", stand_in)
+    monkeypatch.setattr(cycle_paths, "ENGINE_RAM_DISK_ENABLED", True)
+    monkeypatch.setattr(ac, "CONTRACTS_KEPT_PYTEST", tmp_path / "tmp" / "cycle-engine-pytest")
+    return stand_in
+
+
+@pytest.mark.parametrize("stopped", [False, True], ids=["red", "stopped"])
+def test_on_darwin_gate_engine_contracts_runs_the_suite_on_a_ram_disk_from_its_thread(
+    mac_disk, monkeypatch, stopped
+):
+    """The gate's thread attaches the disk, gives it to the suite's child alone as `TMPDIR`, and ejects it once the child is reaped, leaving this process's `TMPDIR` as it was; a red run keeps its pytest directories unless a stop ended it."""
+    monkeypatch.setenv("TMPDIR", "/var/folders/xy/T/")
+    registry = ac._ChildRegistry()
+    seen = {}
+
+    def fake_spawn(name, argv, *, emit, registry, stream, env=None):
+        seen["env"] = env
+        seen["attached"] = dict(mac_disk.attached)
+        seen["TMPDIR"] = os.environ["TMPDIR"]
+        assert env is not None
+        (Path(env["TMPDIR"]) / "pytest-of-me" / "pytest-0" / "test_a0").mkdir(parents=True)
+        if stopped:
+            registry.terminate_all()
+        return _step(name, 1, stdout="FAILED engine/test_a.py::test_b - boom")
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        result = pool.submit(
+            ac._gate_contracts_task,
+            False,
+            None,
+            None,
+            fake_spawn,
+            ac._Emitter(),
+            registry,
+            ac.contracts_argv(),
+        ).result()
+    mount = mac_disk.volumes / f"{blood_scratch.ENGINE_SUITE.prefix}{os.getpid()}"
+    assert seen == {
+        "env": {"TMPDIR": f"{mount}/"},
+        "attached": {"/dev/disk20": mount.name},
+        "TMPDIR": "/var/folders/xy/T/",
+    }
+    assert not result.ok and mac_disk.attached == {} and mac_disk.sizes == [4 << 30]
+    assert (ac.CONTRACTS_KEPT_PYTEST / "pytest-of-me" / "pytest-0" / "test_a0").is_dir() == (not stopped)
+
+
+def test_an_env_given_to_a_spawn_with_env_is_laid_over_its_own():
+    seen = []
+    spawn = ac._spawn_with_env(
+        lambda name, argv, *, emit, registry, stream, env: seen.append(env), {"A": "1", "B": "1"}
+    )
+    spawn("x", [], emit=None, registry=None, stream=False)
+    spawn("x", [], emit=None, registry=None, stream=False, env={"B": "2", "TMPDIR": "/Volumes/x/"})
+    assert seen == [{"A": "1", "B": "1"}, {"A": "1", "B": "2", "TMPDIR": "/Volumes/x/"}]
 
 
 def test_gate_make_test_says_so_when_the_font_suite_skipped_itself(capsys):

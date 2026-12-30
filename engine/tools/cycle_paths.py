@@ -1,4 +1,4 @@
-"""The paths the artifact cycle, the gate wrappers, and the interactive entry points write to or delete, the two green-finish switches, the review-reload switch, and the snapshot-install switch, in a module that imports nothing from the repo.
+"""The paths the artifact cycle, the gate wrappers, and the interactive entry points write to or delete, the two green-finish switches, the review-reload switch, the snapshot-install switch, and the switch of the engine suite's RAM disk, in a module that imports nothing from the repo.
 
 The paths are the green records each keyed stage skips on, the lock the type check holds while it decides and runs, the cycle summary, the run_build and conform summaries the driver unlinks before it spawns those steps, the build-log root each pass creates a run directory under, and the cycle's own directory, `CYCLE_VAR`, which holds the pass lock, each pass's scratch directory, and the pass's fold claim (`FOLD_CLAIM_NAME` in `engine/build-blood/windows_route.blood`), which says which output held as a base and segments folds this pass. The autouse fixture `_redirect_cycle_writes` in `engine/conftest.py` points them under `tmp_path` for every engine test, except `DEEP_SWEEP_GREEN`, `TARGETED_SWEEP_GREEN` and `DEEP_REPLAY_GREEN`, which the tests that use them redirect. Writers read them as `cycle_paths.BUILD_GREEN` at call time, never through a copy bound at import or in a default argument, so the redirect reaches every write. `ENGINE_GATE_EXEMPT_PREFIXES` is here because the same conftest derives its forbidden trees from it. `GATE_LOCK` is the one path outside the checkout: the machine's gate lock, one file per user that every clone and worktree shares (`artifact_cycle.gate_lock`), whose holder names itself to its children in `GATE_LOCK_HOLDER_ENV`; the redirect points it under `tmp_path` too and clears the variable.
 
@@ -9,6 +9,8 @@ The module imports nothing from the repo because `closure_of` in `engine.tools.c
 `REVIEW_RELOAD_ENABLED` switches off the reload the cycle sends to a listening review server after an assets refresh or a pass that moved the served corpus (`artifact_cycle._broadcast_review_reload`). The port is the live one, so the engine suite sets it to False, and a test mocking those steps cannot reload the reviewer's open tabs. A test that checks the reload sets it back to True and patches `artifact_cycle.force_reload`.
 
 `SNAPSHOT_INSTALL_ENABLED` switches off the install of the accepted snapshot a pass runs on a machine that lacks it (`artifact_cycle.install_accepted_snapshot`), which reads the live tree's pointer, git history and engine/out/build, and can run a whole table build. The engine suite sets it to False, and a test that checks the install calls that function with its parts patched.
+
+`ENGINE_RAM_DISK_ENABLED` switches the macOS RAM disk that `make test-engine` and gate:engine-contracts run the engine suite on (`engine_gate._suite_disk`, `artifact_cycle._contracts_disk`). The engine suite sets it to False, because a test that drives either gate on a Mac would otherwise attach a real disk with `hdiutil`, and a test that checks the disk sets it back to True with stand-ins for `hdiutil` and `diskutil`.
 """
 
 from __future__ import annotations
@@ -55,3 +57,4 @@ RETENTION_ENABLED = True
 READINESS_ENABLED = True
 REVIEW_RELOAD_ENABLED = True
 SNAPSHOT_INSTALL_ENABLED = True
+ENGINE_RAM_DISK_ENABLED = True

@@ -16,7 +16,7 @@ The pass reads the write meter (`engine.tools.write_meter`) as it starts, once `
 
 This process, not its children, records each check's result in the timings journal. Every evaluated check (run_build, conform, engine-contracts, make-test, js) appends one kind:"check" line tagged with this run, carrying the evaluator's outcome, not the process's exit code; `make cycle-timings ARGS='--by-outcome'` reads them. run_build's CLI and make_test_gate record their own line when run by hand, so this driver sets its run id in the environment as AMS_CYCLE_RUN (cycle_timings.CYCLE_RUN_ENV), and those children record nothing when they inherit it. run_build's CLI prints the result on a `[check]` line instead (`console.CHECK`), which this driver files when the summaries a run_build or gate:conform child left do not say why it stopped (`_reported_red`). Each check invocation gets one line.
 
-gate:js depends on no build artifact, so it starts at t=0 in a small thread pool while the build steps run in sequence in the main thread. gate:make-test checks the fonts its session publishes into site/, the Senior among them copied from the build run_build leaves (engine/tools/build_fonts.py), so it is submitted to that pool once the build gate passes, and not run when the gate fails. gate:conform (the exhaustive font-versus-settlement sweep at the per-edit maximum length, `run_build --conform-only`) starts after the build gate passes too, beside make-test under the default overlap policy, and behind it under the queue policy and on a pass with no build lane (`gates_queue`). Its deeper form, `make conform-deep`, never runs in the cycle; the summary has one line saying whether the emitted lookup has a shape the last deep run did not shape. gate:engine-contracts runs every test under engine/, and none of them reads a live build artifact (engine/conftest.py's audit hook enforces this). A hand run uses every core. Under a cycle the suite is submitted with the conform lane, right after the build gate passes, and runs at `contracts_pool_width`, set on that one child as PYTEST_XDIST_AUTO_NUM_WORKERS: the cores less the corpus build's one process, and, under the overlap policy on a pass that runs gate:make-test beside the build lane, less that gate's pool. It starts beside the corpus build. The conformance sweep's core cap (`_conform_core_cap`) makes the same subtraction, floored at the acceptance-configuration count, and neither width subtracts the other, so under the overlap policy the sweep and the suite share the cores those processes leave while both run. The suite reads nothing the build lane writes, so it waits for no build output. A suite that is not queued starts at t=0 on a pass where every upstream stage skips.
+gate:js depends on no build artifact, so it starts at t=0 in a small thread pool while the build steps run in sequence in the main thread. gate:make-test checks the fonts its session publishes into site/, the Senior among them copied from the build run_build leaves (engine/tools/build_fonts.py), so it is submitted to that pool once the build gate passes, and not run when the gate fails. gate:conform (the exhaustive font-versus-settlement sweep at the per-edit maximum length, `run_build --conform-only`) starts after the build gate passes too, beside make-test under the default overlap policy, and behind it under the queue policy and on a pass with no build lane (`gates_queue`). Its deeper form, `make conform-deep`, never runs in the cycle; the summary has one line saying whether the emitted lookup has a shape the last deep run did not shape. gate:engine-contracts runs every test under engine/, and none of them reads a live build artifact (engine/conftest.py's audit hook enforces this). A hand run uses every core. Under a cycle the suite is submitted with the conform lane, right after the build gate passes, and runs at `contracts_pool_width`, set on that one child as PYTEST_XDIST_AUTO_NUM_WORKERS: the cores less the corpus build's one process, and, under the overlap policy on a pass that runs gate:make-test beside the build lane, less that gate's pool. It starts beside the corpus build. The conformance sweep's core cap (`_conform_core_cap`) makes the same subtraction, floored at the acceptance-configuration count, and neither width subtracts the other, so under the overlap policy the sweep and the suite share the cores those processes leave while both run. The suite reads nothing the build lane writes, so it waits for no build output. A suite that is not queued starts at t=0 on a pass where every upstream stage skips. On macOS the suite runs with `TMPDIR` on a 4 GiB RAM disk that the pass attaches for it, so that its scratch does not reach the SSD (`_gate_contracts_task`, engine/tools/blood_scratch.py).
 
 While a gated pass's build lane runs (run_build, then the corpus build, then the land), the cycle splits the usable cores between that lane and the gate lane (`cores.split_cores`, which gives the build lane the odd core), and gate:make-test's pool takes the gate lane's share (`make_test_pool_width`). gate:make-test starts once the build gate has passed, so the build lane beside it holds the corpus build, one Python process and the one sweep binary process it runs, which diffs the tables, scans the candidates and writes the corpus, and then the land, and gate:conform's sweep and gate:engine-contracts' pool take the cores the build's one booked core and gate:make-test's pool leave (`_contracts_pool_terms`), beside which the build scans at one thread (`corpus_scan_threads`). A pass that runs neither run_build nor the corpus build gives gate:make-test's pool every core, and when it runs that gate it runs the heavy gates one at a time under either policy (`gates_queue`).
 
@@ -93,7 +93,7 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 from engine.review import landing, shards, store_lock  # noqa: E402
-from engine.tools import blood_build, console, cycle_paths, write_meter  # noqa: E402
+from engine.tools import blood_build, blood_scratch, console, cycle_paths, write_meter  # noqa: E402
 from engine.tools import contracts_closure as contracts  # noqa: E402
 from engine.tools.green_record import (  # noqa: E402
     _digest_lines,
@@ -3054,10 +3054,11 @@ def _gate_make_test_task(
 
 
 def _spawn_with_env(spawn, env: dict[str, str]):
-    """Return a spawn callable that overlays `env` on one child's environment. Setting the variables in os.environ would pass them to every child this process spawns (run_build, the corpus build, the engine suite), so one gate's pytest width would also apply to the others' `-n auto` pools. The wrapper changes only the environment, never the argv, so the plan stays the only source of each child's command, and it passes any other keyword through."""
+    """Return a spawn callable that overlays `env` on one child's environment. Setting the variables in os.environ would pass them to every child this process spawns (run_build, the corpus build, the engine suite), so one gate's pytest width would also apply to the others' `-n auto` pools. The wrapper changes only the environment, never the argv, so the plan stays the only source of each child's command, and it passes any other keyword through. An `env` given to the callable it returns is laid over `env`, as gate:engine-contracts gives its RAM disk's `TMPDIR` (`_contracts_disk`)."""
 
     def spawn_with_env(name, argv, *, emit, registry, stream, **passthrough):
-        return spawn(name, argv, emit=emit, registry=registry, stream=stream, env=env, **passthrough)
+        overlay = {**env, **(passthrough.pop("env", None) or {})}
+        return spawn(name, argv, emit=emit, registry=registry, stream=stream, env=overlay, **passthrough)
 
     return spawn_with_env
 
@@ -3110,6 +3111,19 @@ def _await_gate_futures(*futures: Future | None) -> None:
                 pass
 
 
+# Where a red gate:engine-contracts on the RAM disk has its pytest directories copied; `make test-engine` keeps its own in `engine_gate.KEPT_PYTEST`.
+CONTRACTS_KEPT_PYTEST = ROOT / "tmp" / "cycle-engine-pytest"
+
+
+def _contracts_disk(
+    say: blood_scratch.Say,
+) -> contextlib.AbstractContextManager[blood_scratch.RamDisk | None]:
+    """The RAM disk gate:engine-contracts runs the suite on, on Darwin (`blood_scratch.child_ram_disk` of `blood_scratch.ENGINE_SUITE`), or none when `cycle_paths.ENGINE_RAM_DISK_ENABLED` switches it off."""
+    if not cycle_paths.ENGINE_RAM_DISK_ENABLED:
+        return contextlib.nullcontext(None)
+    return blood_scratch.child_ram_disk(blood_scratch.ENGINE_SUITE, say)
+
+
 def _gate_contracts_task(
     queue: bool,
     conform_fut: Future | None,
@@ -3121,7 +3135,10 @@ def _gate_contracts_task(
     force: bool = False,
     record: bool = False,
 ) -> CheckResult:
-    """Run gate:engine-contracts, the engine suite (every test under engine/, none of which reads a live build artifact), and return its result. Because it reads no build output, it is submitted right after gate:conform, once the build gate has passed, and runs beside the corpus build at the width `contracts_pool_width` sets on its environment: the cores the build's process leaves free, less gate:make-test's pool on a pass that runs that gate while the heavy gates overlap. Under the overlap policy it shares those cores with gate:conform's sweep. When the heavy gates queue (`queue`: the queue policy, or a pass that runs gate:make-test with no build lane, `gates_queue`), it also waits for gate:make-test and gate:conform, so only one heavy gate pool runs at a time."""
+    """Run gate:engine-contracts, the engine suite (every test under engine/, none of which reads a live build artifact), and return its result. Because it reads no build output, it is submitted right after gate:conform, once the build gate has passed, and runs beside the corpus build at the width `contracts_pool_width` sets on its environment: the cores the build's process leaves free, less gate:make-test's pool on a pass that runs that gate while the heavy gates overlap. Under the overlap policy it shares those cores with gate:conform's sweep. When the heavy gates queue (`queue`: the queue policy, or a pass that runs gate:make-test with no build lane, `gates_queue`), it also waits for gate:make-test and gate:conform, so only one heavy gate pool runs at a time.
+
+    On Darwin the suite runs with `TMPDIR` on a RAM disk the gate attaches once it knows the suite runs, in this thread, and ejects once the suite's child is reaped (`_contracts_disk`); a red run that no stop ended has its pytest directories copied to `CONTRACTS_KEPT_PYTEST` first (`blood_scratch.keep_failed_run`).
+    """
     if queue:
         _await_gate_futures(conform_fut, make_fut)
     run = contracts.prepare_run(ROOT, force)
@@ -3136,13 +3153,22 @@ def _gate_contracts_task(
         )
     emit.note("gate:engine-contracts", run.selection.describe())
     contracts.start_run(run)
-    try:
-        result = spawn("gate:engine-contracts", argv, emit=emit, registry=registry, stream=False)
-    except Exception:
-        if record:
-            contracts.finish_run(ROOT, run, False)
-        raise
-    gate = classify_engine_suite_output(result.stdout, result.returncode, "engine-contracts")
+    say = functools.partial(emit.note, "gate:engine-contracts")
+    with _contracts_disk(say) as disk:
+        on_disk = {} if disk is None else {"env": {"TMPDIR": f"{disk.mount}/"}}
+        try:
+            result = spawn(
+                "gate:engine-contracts", argv, emit=emit, registry=registry, stream=False, **on_disk
+            )
+        except Exception:
+            if record:
+                contracts.finish_run(ROOT, run, False)
+            raise
+        gate = classify_engine_suite_output(result.stdout, result.returncode, "engine-contracts")
+        if disk is not None and not gate.ok and not registry.closed:
+            blood_scratch.keep_failed_run(
+                disk, CONTRACTS_KEPT_PYTEST, f"{result.stdout}\n{result.stderr}", say
+            )
     if record:
         finished = contracts.finish_run(ROOT, run, gate.ok)
         if finished.status == "drifted":

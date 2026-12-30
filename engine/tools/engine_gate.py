@@ -9,14 +9,19 @@ A run that spawns the suite holds the machine's gate lock (`artifact_cycle.gate_
 AMS_RUN_PYRIGHT is passed to the spawned suite in its environment, and the root conftest runs pyright beside the suite (`engine.tools.pyright_gate`); a pyright failure fails this run through `classify_engine_suite_output`.
 
 PYTEST_ADDOPTS is emptied in the suite's environment (`artifact_cycle.WHOLE_SUITE_ENV`), so the green covers every test the selection asked for.
+
+On Darwin the suite runs with `TMPDIR` on a RAM disk of the wrapper's own (`blood_scratch.ram_disk` of `blood_scratch.ENGINE_SUITE`), which it attaches once it holds the gate lock and ejects once the suite has ended, and a red run's pytest directories are copied to `KEPT_PYTEST` first; `engine/tools/blood_scratch.py`'s module docstring says how. A SIGTERM there is passed on to the suite, and a SIGINT is not, since a Ctrl-C at the terminal reaches the suite too; the wrapper then waits up to `SETTLE_SECONDS` for the suite to end, sends it SIGTERM, and after as long again SIGKILL, and the disk ejects once it has ended (`_settle`). A SIGTERM then ends the wrapper by that signal (`main`). The engine suite switches the disk off with `cycle_paths.ENGINE_RAM_DISK_ENABLED`.
 """
 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import os
+import signal
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -24,7 +29,7 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from engine.tools import contracts_closure, write_meter
+from engine.tools import blood_scratch, contracts_closure, cycle_paths, write_meter
 from engine.tools.artifact_cycle import (
     WHOLE_SUITE_ENV,
     classify_engine_suite_output,
@@ -35,17 +40,57 @@ from engine.tools.cycle_timings import CheckResult, record_check
 from engine.tools.pyright_gate import PYRIGHT_ENV
 
 CHECK = "engine-contracts"
+# Where a red run on the RAM disk has its pytest directories copied.
+KEPT_PYTEST = ROOT / "tmp" / "test-engine-pytest"
+SAY = blood_scratch.printer("make test-engine")
+# How long the wrapper waits, after a stop on the RAM disk, for the suite to end before it signals the suite again (`_settle`).
+SETTLE_SECONDS = 10.0
 
 
-def _run_suite(argv: list[str], env: dict[str, str]) -> tuple[int, str]:
+def _echo(lines: list[str], line: str) -> None:
+    print(line, end="", flush=True)
+    lines.append(line.rstrip("\r\n"))
+
+
+def _run_suite(argv: list[str], env: dict[str, str], settle: bool = False) -> tuple[int, str]:
+    """Run the suite, echoing its output, and return its status and output. With `settle`, an exception that stops the reading, as a signal's does, waits for the suite to end before it goes on (`_settle`)."""
     proc = subprocess.Popen(argv, cwd=ROOT, env=env, text=True, stdout=subprocess.PIPE, bufsize=1)
     assert proc.stdout is not None
     lines: list[str] = []
-    for line in proc.stdout:
-        print(line, end="", flush=True)
-        lines.append(line.rstrip("\r\n"))
+    try:
+        for line in proc.stdout:
+            _echo(lines, line)
+    except BaseException as stop:
+        if settle:
+            _settle(proc, stop, lines)
+        raise
     proc.stdout.close()
     return proc.wait(), "\n".join(lines)
+
+
+def _settle(proc: subprocess.Popen[str], stop: BaseException, lines: list[str]) -> None:
+    """Wait for the suite to end after `stop` reached this process, so that the RAM disk ejects after the suite has let go of it. A `Terminated` is passed on as a SIGTERM; a `KeyboardInterrupt` is not, since a Ctrl-C reaches the suite from the terminal, and `uv run` passes on no first SIGINT. A suite still running `SETTLE_SECONDS` later is sent SIGTERM, and one running as long after that SIGKILL. The rest of its output is echoed meanwhile, so that it does not stop on a full pipe. A second signal ends the wait at once, and the disk ejects, by force when the suite still holds files on it."""
+    if isinstance(stop, blood_scratch.Terminated) and proc.poll() is None:
+        proc.terminate()
+    assert proc.stdout is not None
+    stdout = proc.stdout
+    echo = threading.Thread(target=lambda: [_echo(lines, line) for line in stdout], daemon=True)
+    echo.start()
+    for then in (proc.terminate, proc.kill):
+        try:
+            proc.wait(timeout=SETTLE_SECONDS)
+            break
+        except subprocess.TimeoutExpired:
+            then()
+    proc.wait()
+    echo.join(timeout=SETTLE_SECONDS)
+
+
+def _suite_disk() -> contextlib.AbstractContextManager[blood_scratch.RamDisk | None]:
+    """The RAM disk the suite runs on, on Darwin, or none when `cycle_paths.ENGINE_RAM_DISK_ENABLED` switches it off."""
+    if not cycle_paths.ENGINE_RAM_DISK_ENABLED:
+        return contextlib.nullcontext(None)
+    return blood_scratch.ram_disk(blood_scratch.ENGINE_SUITE, SAY)
 
 
 def _run_contracts(force: bool) -> int:
@@ -79,17 +124,21 @@ def _run_selection(run: contracts_closure.ContractsRun) -> int:
     argv = contracts_argv()
     contracts_closure.start_run(run)
     print(f"make test-engine: contracts lane — {run.selection.describe()}")
-    suite_env = {**os.environ, **WHOLE_SUITE_ENV}
-    started = time.perf_counter()
-    tally = write_meter.Tally()
-    try:
-        returncode, stdout = _run_suite(argv, suite_env)
-    except Exception:
-        contracts_closure.finish_run(ROOT, run, False)
-        raise
-    elapsed = time.perf_counter() - started
-    written = tally.figure()
-    result = classify_engine_suite_output(stdout, returncode, CHECK)
+    with _suite_disk() as disk:
+        suite_env = {**os.environ, **WHOLE_SUITE_ENV}
+        started = time.perf_counter()
+        tally = write_meter.Tally()
+        try:
+            on_disk = {} if disk is None else {"settle": True}
+            returncode, stdout = _run_suite(argv, suite_env, **on_disk)
+        except Exception:
+            contracts_closure.finish_run(ROOT, run, False)
+            raise
+        elapsed = time.perf_counter() - started
+        written = tally.figure()
+        result = classify_engine_suite_output(stdout, returncode, CHECK)
+        if disk is not None and not result.ok:
+            blood_scratch.keep_failed_run(disk, KEPT_PYTEST, stdout, SAY)
     record_check(result, argv=argv, elapsed_s=elapsed, written=written)
     finished = contracts_closure.finish_run(ROOT, run, result.ok)
     for test_id in result.failed_ids:
@@ -127,7 +176,12 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
-    return _run_contracts(args.force)
+    try:
+        return _run_contracts(args.force)
+    except blood_scratch.Terminated:
+        signal.signal(signal.SIGTERM, signal.SIG_DFL)
+        os.kill(os.getpid(), signal.SIGTERM)
+        raise SystemExit(128 + signal.SIGTERM) from None
 
 
 if __name__ == "__main__":

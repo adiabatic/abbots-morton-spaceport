@@ -27,7 +27,7 @@ lint:
 test: lint
 	AMS_RUN_PYRIGHT=$(if $(FORCE),force,1) uv run python -m engine.tools.make_test_gate $(if $(FORCE),--force)
 
-# Runs the engine suite through engine/tools/engine_gate.py, with pyright beside it, which is what type-checks engine/; the wrapper's module docstring and engine/tools/pyright_gate.py say what each skips. FORCE=1 runs both regardless.
+# Runs the engine suite through engine/tools/engine_gate.py, with pyright beside it, which is what type-checks engine/; the wrapper's module docstring and engine/tools/pyright_gate.py say what each skips. FORCE=1 runs both regardless. On macOS the suite runs with TMPDIR on a 4 GiB RAM disk of its own, so its scratch does not reach the SSD, and a red run's pytest directories are kept in tmp/test-engine-pytest/ (engine/tools/blood_scratch.py); a cycle's gate:engine-contracts does the same and keeps them in tmp/cycle-engine-pytest/.
 test-engine:
 	AMS_RUN_PYRIGHT=$(if $(FORCE),force,1) uv run python -m engine.tools.engine_gate $(if $(FORCE),--force)
 

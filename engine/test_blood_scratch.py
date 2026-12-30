@@ -1,4 +1,4 @@
-"""Tests for `engine/tools/blood_scratch.py`: which of the scratch that Blood runs leave in a temporary directory `clear_stale` deletes, and the RAM disk of `make blood-check` on Darwin, run against stand-ins for `hdiutil` and `diskutil` that keep their volumes in a folder of the test's own."""
+"""Tests for `engine/tools/blood_scratch.py`: which of the scratch that Blood runs leave in a temporary directory `clear_stale` deletes, and the RAM disks of `make blood-check` and of the engine suite on Darwin, run against stand-ins for `hdiutil` and `diskutil` that keep their volumes in a folder of the test's own."""
 
 from __future__ import annotations
 
@@ -9,6 +9,8 @@ import shutil
 import signal
 import subprocess
 import tempfile
+import threading
+import types
 from collections.abc import Callable, Generator
 from pathlib import Path
 
@@ -19,6 +21,12 @@ from engine.tools import blood_scratch
 NOW = 1_000_000_000.0
 OLD = NOW - blood_scratch.STALE_SECONDS - 1
 RECENT = NOW - 60
+PREFIX = blood_scratch.BLOOD_CHECK.prefix
+SAY = blood_scratch.printer("blood-check")
+
+
+def _blood_check_disk():
+    return blood_scratch.ram_disk(blood_scratch.BLOOD_CHECK, SAY)
 
 
 def _base36(number: int) -> str:
@@ -105,7 +113,7 @@ def test_a_pid_that_reads_as_a_running_one_in_either_base_is_kept():
 
 
 class _Mac:
-    """Stand-ins for `hdiutil` and `diskutil` that attach `/dev/disk<n>` from 20 up, printing it after `attach_says`, make a volume a folder under `volumes`, fail an eject while `busy` holds the device, run `on_attach` as each attach ends, `on_format` before each format and `on_formatted` after it, and `on_eject` before each eject, report each volume of `foreign` as on the disk it names, which is no disk image, and answer `diskutil info` for a link by the volume it points to. `holding` records, for each command, whether the gate's handler held SIGTERM and SIGINT as it ran."""
+    """Stand-ins for `hdiutil` and `diskutil` that attach `/dev/disk<n>` from 20 up, printing it after `attach_says`, make a volume a folder under `volumes`, fail an eject while `busy` holds the device, run `on_attach` as each attach ends, `on_format` before each format and `on_formatted` after it, and `on_eject` before each eject, report each volume of `foreign` as on the disk it names, which is no disk image, and answer `diskutil info` for a link by the volume it points to. `holding` records, for each command, whether the gate's handler held SIGTERM and SIGINT as it ran, and `sizes` the size of each disk attached."""
 
     def __init__(self, volumes: Path) -> None:
         self.volumes = volumes
@@ -122,6 +130,7 @@ class _Mac:
         self.on_formatted: Callable[[], None] = lambda: None
         self.on_eject: Callable[[], None] = lambda: None
         self.foreign: dict[str, str] = {}
+        self.sizes: list[int] = []
 
     def __call__(self, *argv: str) -> subprocess.CompletedProcess[str]:
         self.calls.append(argv)
@@ -129,7 +138,7 @@ class _Mac:
         out, status = "", 0
         match argv:
             case ("hdiutil", "attach", "-nomount", size):
-                assert size == f"ram://{(1 << 30) // 512}"
+                self.sizes.append(int(size.removeprefix("ram://")) * 512)
                 device = self._disk()
                 self.attached[device] = None
                 out = f"{self.attach_says}{device}          \t\n"
@@ -236,8 +245,8 @@ def test_the_gate_s_scratch_is_on_its_ram_disk_until_the_disk_is_ejected(mac, mo
     (tmp_path / "T").mkdir()
     monkeypatch.setenv("TMPDIR", f"{tmp_path / 'T'}/")
     monkeypatch.setattr(tempfile, "tempdir", None)
-    name = f"{blood_scratch.VOLUME_PREFIX}{os.getpid()}"
-    with blood_scratch.ram_disk() as disk:
+    name = f"{PREFIX}{os.getpid()}"
+    with _blood_check_disk() as disk:
         assert disk == blood_scratch.RamDisk("/dev/disk20", mac.volumes / name)
         assert os.environ["TMPDIR"] == f"{mac.volumes / name}/"
         assert tempfile.gettempdir() == str(mac.volumes / name)
@@ -246,6 +255,7 @@ def test_the_gate_s_scratch_is_on_its_ram_disk_until_the_disk_is_ejected(mac, mo
     assert signal.getsignal(signal.SIGTERM) is _stopped
     assert signal.getsignal(signal.SIGINT) is signal.default_int_handler
     assert mac.attached == {} and not (mac.volumes / name).exists()
+    assert mac.sizes == [1 << 30]
     assert mac.holding == [
         (("hdiutil", "attach"), True),
         (("diskutil", "erasevolume"), True),
@@ -256,11 +266,11 @@ def test_the_gate_s_scratch_is_on_its_ram_disk_until_the_disk_is_ejected(mac, mo
 @pytest.mark.parametrize("signum", blood_scratch.SIGNALS, ids=["sigterm", "sigint"])
 def test_a_signal_or_a_failure_in_the_gate_still_ejects_the_disk(mac, signum):
     with pytest.raises(_RAISES[signum]):
-        with blood_scratch.ram_disk():
+        with _blood_check_disk():
             os.kill(os.getpid(), signum)
             pytest.fail("the signal did not end the body")
     with pytest.raises(RuntimeError, match="a step failed"):
-        with blood_scratch.ram_disk():
+        with _blood_check_disk():
             raise RuntimeError("a step failed")
     assert mac.attached == {}
 
@@ -278,7 +288,7 @@ def test_a_signal_during_the_eject_waits_for_it_and_then_ends_the_gate(mac, body
 
     mac.on_eject = signaled
     with pytest.raises(_RAISES[signum]):
-        with blood_scratch.ram_disk():
+        with _blood_check_disk():
             if body == "is_signaled":
                 os.kill(os.getpid(), signum)
     assert mac.attached == {}
@@ -296,7 +306,7 @@ def test_a_signal_while_the_disk_attaches_is_held_until_it_is_formatted_and_then
     setattr(mac, when, lambda: os.kill(os.getpid(), signum))
     ran: list[bool] = []
     with pytest.raises(_RAISES[signum]):
-        with blood_scratch.ram_disk():
+        with _blood_check_disk():
             ran.append(True)
     assert not ran and mac.attached == {}
     assert [call[:2] for call in mac.calls] == [
@@ -311,7 +321,7 @@ def test_a_signal_while_a_disk_fails_to_attach_raises_before_the_body(mac):
     mac.on_attach = lambda: os.kill(os.getpid(), signal.SIGTERM)
     ran: list[bool] = []
     with pytest.raises(blood_scratch.Terminated):
-        with blood_scratch.ram_disk():
+        with _blood_check_disk():
             ran.append(True)
     assert not ran and mac.attached == {}
 
@@ -320,7 +330,7 @@ def test_a_signal_the_gate_started_with_ignored_stays_ignored(mac):
     """A shell without job control starts a background job with SIGINT ignored, and a Ctrl-C meant for the foreground job does not stop the gate; a SIGTERM ignored at the start stays ignored too."""
     for signum in blood_scratch.SIGNALS:
         signal.signal(signum, signal.SIG_IGN)
-    with blood_scratch.ram_disk() as disk:
+    with _blood_check_disk() as disk:
         assert disk is not None
         assert all(signal.getsignal(signum) is signal.SIG_IGN for signum in blood_scratch.SIGNALS)
         for signum in blood_scratch.SIGNALS:
@@ -331,7 +341,7 @@ def test_a_signal_the_gate_started_with_ignored_stays_ignored(mac):
 
 def test_the_attach_lock_is_held_while_killed_gates_disks_go_and_this_one_attaches(mac, gone):
     """Two gates that start together would otherwise race: one could eject a killed gate's disk by its device after the other was given that device for its own."""
-    mac.leave(f"{blood_scratch.VOLUME_PREFIX}{gone}")
+    mac.leave(f"{PREFIX}{gone}")
     held: list[bool] = []
 
     def locked() -> None:
@@ -346,7 +356,7 @@ def test_the_attach_lock_is_held_while_killed_gates_disks_go_and_this_one_attach
 
     mac.on_eject = locked
     mac.on_formatted = locked
-    with blood_scratch.ram_disk() as disk:
+    with _blood_check_disk() as disk:
         assert disk is not None
         assert held == [True, True]
     assert held == [True, True, False] and mac.attached == {}
@@ -355,7 +365,7 @@ def test_the_attach_lock_is_held_while_killed_gates_disks_go_and_this_one_attach
 @pytest.mark.skipif(os.geteuid() == 0, reason="root writes to a read-only folder")
 def test_a_volume_the_gate_cannot_write_to_is_ejected_and_the_scratch_stays(mac, capsys):
     mac.on_formatted = lambda: [volume.chmod(0o555) for volume in mac.volumes.iterdir()]
-    with blood_scratch.ram_disk() as disk:
+    with _blood_check_disk() as disk:
         assert disk is None
     assert mac.attached == {}
     assert "the gate cannot write to" in capsys.readouterr().out
@@ -363,10 +373,10 @@ def test_a_volume_the_gate_cannot_write_to_is_ejected_and_the_scratch_stays(mac,
 
 def test_the_disk_is_found_in_what_hdiutil_prints_and_one_that_attaches_with_an_error_is_ejected(mac):
     mac.attach_says = "hdiutil: a warning\n"
-    with blood_scratch.ram_disk() as disk:
+    with _blood_check_disk() as disk:
         assert disk is not None and disk.device == "/dev/disk20"
     mac.attach_fails = True
-    with blood_scratch.ram_disk() as disk:
+    with _blood_check_disk() as disk:
         assert disk is None
     assert mac.attached == {} and ("diskutil", "eject", "/dev/disk21") in mac.calls
 
@@ -378,15 +388,15 @@ def test_the_disk_commands_run_out_of_the_terminal_s_process_group():
 
 
 def test_a_volume_of_the_gate_s_name_already_there_stops_the_disk_before_it_attaches(mac, capsys):
-    (mac.volumes / f"{blood_scratch.VOLUME_PREFIX}{os.getpid()}").mkdir()
-    with blood_scratch.ram_disk() as disk:
+    (mac.volumes / f"{PREFIX}{os.getpid()}").mkdir()
+    with _blood_check_disk() as disk:
         assert disk is None
     assert not any(call[:2] == ("hdiutil", "attach") for call in mac.calls)
     assert "is already there" in capsys.readouterr().out
 
 
 def test_a_disk_a_child_still_holds_is_unmounted_by_force(mac, capsys):
-    with blood_scratch.ram_disk() as disk:
+    with _blood_check_disk() as disk:
         assert disk is not None
         mac.busy.add(disk.device)
     assert mac.attached == {}
@@ -396,19 +406,19 @@ def test_a_disk_a_child_still_holds_is_unmounted_by_force(mac, capsys):
 
 def test_the_disks_of_killed_gates_go_first_and_a_running_gate_s_stays(mac, gone, monkeypatch):
     """The disks named for a PID that no longer runs, or for this process's, which has attached none yet, are ejected before the gate attaches its own; a running gate's stays, and so does a volume of the name that is on no disk, or on a disk that is no disk image, and a link of the name to another disk's volume."""
-    killed = mac.leave(f"{blood_scratch.VOLUME_PREFIX}{gone}")
-    reused = mac.leave(f"{blood_scratch.VOLUME_PREFIX}{os.getpid()}")
-    running = mac.leave(f"{blood_scratch.VOLUME_PREFIX}{os.getppid()}")
-    (mac.volumes / f"{blood_scratch.VOLUME_PREFIX}99999999").mkdir()
-    (mac.volumes / f"{blood_scratch.VOLUME_PREFIX}99999998").mkdir()
-    mac.foreign[f"{blood_scratch.VOLUME_PREFIX}99999998"] = "disk3"
+    killed = mac.leave(f"{PREFIX}{gone}")
+    reused = mac.leave(f"{PREFIX}{os.getpid()}")
+    running = mac.leave(f"{PREFIX}{os.getppid()}")
+    (mac.volumes / f"{PREFIX}99999999").mkdir()
+    (mac.volumes / f"{PREFIX}99999998").mkdir()
+    mac.foreign[f"{PREFIX}99999998"] = "disk3"
     mac.leave("Backups")
-    (mac.volumes / f"{blood_scratch.VOLUME_PREFIX}99999997").symlink_to(mac.volumes / "Backups")
-    with blood_scratch.ram_disk() as disk:
-        assert disk is not None and disk.mount.name == f"{blood_scratch.VOLUME_PREFIX}{os.getpid()}"
+    (mac.volumes / f"{PREFIX}99999997").symlink_to(mac.volumes / "Backups")
+    with _blood_check_disk() as disk:
+        assert disk is not None and disk.mount.name == f"{PREFIX}{os.getpid()}"
         assert killed not in mac.attached and reused not in mac.attached and running in mac.attached
-    assert set(mac.attached.values()) == {"Backups", f"{blood_scratch.VOLUME_PREFIX}{os.getppid()}"}
-    assert (mac.volumes / f"{blood_scratch.VOLUME_PREFIX}99999999").is_dir()
+    assert set(mac.attached.values()) == {"Backups", f"{PREFIX}{os.getppid()}"}
+    assert (mac.volumes / f"{PREFIX}99999999").is_dir()
     assert not any(call == ("diskutil", "eject", "/dev/disk3") for call in mac.calls)
 
 
@@ -425,7 +435,7 @@ def test_a_command_that_cannot_start_or_answers_a_broken_plist_fails_quietly(mon
 def test_a_disk_that_does_not_attach_leaves_the_scratch_where_it_was(mac, monkeypatch, capsys, fails):
     monkeypatch.setenv("TMPDIR", "/var/folders/xy/T/")
     setattr(mac, f"{fails}_fails", True)
-    with blood_scratch.ram_disk() as disk:
+    with _blood_check_disk() as disk:
         assert disk is None and os.environ["TMPDIR"] == "/var/folders/xy/T/" and not _holding()
     assert mac.attached == {}
     assert "no RAM disk" in capsys.readouterr().out
@@ -434,7 +444,7 @@ def test_a_disk_that_does_not_attach_leaves_the_scratch_where_it_was(mac, monkey
 def test_off_darwin_there_is_no_disk(monkeypatch):
     monkeypatch.setattr(blood_scratch, "DARWIN", False)
     monkeypatch.setattr(blood_scratch, "_command", lambda *argv: pytest.fail(f"ran {argv}"))
-    with blood_scratch.ram_disk() as disk:
+    with _blood_check_disk() as disk:
         assert disk is None
 
 
@@ -447,7 +457,7 @@ def test_a_failed_pytest_step_s_folders_are_copied_off_the_disk(tmp_path):
     kept = tmp_path / "tmp" / "blood-check-pytest"
     (kept / "stale").mkdir(parents=True)
     disk = blood_scratch.RamDisk("/dev/disk20", mount)
-    assert blood_scratch.keep_pytest(disk, kept) == kept
+    assert blood_scratch.keep_pytest(disk, kept, SAY) == kept
     assert sorted(path.name for path in kept.iterdir()) == ["pytest-of-me"]
     assert (kept / "pytest-of-me" / "pytest-0" / "test_a_run0" / "out.json").read_text() == "{}"
     assert (kept / "pytest-of-me" / "pytest-current").is_symlink()
@@ -464,11 +474,13 @@ def test_a_copy_that_fails_leaves_the_kept_folders_as_they_were(tmp_path, monkey
         raise OSError("No space left on device")
 
     monkeypatch.setattr(blood_scratch.shutil, "copytree", fails)
-    assert blood_scratch.keep_pytest(blood_scratch.RamDisk("/dev/disk20", mount), kept) is None
+    assert blood_scratch.keep_pytest(blood_scratch.RamDisk("/dev/disk20", mount), kept, SAY) is None
     assert (kept / "pytest-of-me" / "pytest-0").is_dir()
     assert sorted(path.name for path in kept.parent.iterdir()) == ["blood-check-pytest"]
     assert "were not kept: No space left on device" in capsys.readouterr().out
-    assert blood_scratch.keep_pytest(blood_scratch.RamDisk("/dev/disk21", tmp_path / "empty"), kept) is None
+    assert (
+        blood_scratch.keep_pytest(blood_scratch.RamDisk("/dev/disk21", tmp_path / "empty"), kept, SAY) is None
+    )
 
 
 def test_a_copy_that_a_signal_stops_is_deleted_and_the_signal_goes_on(tmp_path, monkeypatch):
@@ -482,7 +494,7 @@ def test_a_copy_that_a_signal_stops_is_deleted_and_the_signal_goes_on(tmp_path, 
 
     monkeypatch.setattr(blood_scratch.shutil, "copytree", stopped)
     with pytest.raises(blood_scratch.Terminated):
-        blood_scratch.keep_pytest(blood_scratch.RamDisk("/dev/disk20", mount), kept)
+        blood_scratch.keep_pytest(blood_scratch.RamDisk("/dev/disk20", mount), kept, SAY)
     assert sorted(path.name for path in kept.parent.iterdir()) == ["blood-check-pytest"]
     assert (kept / "pytest-of-me" / "pytest-0").is_dir()
 
@@ -510,7 +522,7 @@ def test_an_entry_that_does_not_copy_is_left_out_of_the_kept_folders(tmp_path, c
     (session / "out.json").write_text("{}")
     os.mkfifo(session / "pipe")
     kept = tmp_path / "tmp" / "blood-check-pytest"
-    assert blood_scratch.keep_pytest(blood_scratch.RamDisk("/dev/disk20", mount), kept) == kept
+    assert blood_scratch.keep_pytest(blood_scratch.RamDisk("/dev/disk20", mount), kept, SAY) == kept
     assert (kept / "pytest-of-me" / "pytest-1" / "out.json").read_text() == "{}"
     assert not (kept / "pytest-of-me" / "pytest-1" / "pipe").exists()
     assert (
@@ -527,6 +539,105 @@ def test_a_read_only_folder_in_the_kept_copy_does_not_stop_the_next_copy(tmp_pat
     locked.mkdir(parents=True)
     (locked / "out.json").write_text("{}")
     locked.chmod(0o555)
-    assert blood_scratch.keep_pytest(blood_scratch.RamDisk("/dev/disk20", mount), kept) == kept
+    assert blood_scratch.keep_pytest(blood_scratch.RamDisk("/dev/disk20", mount), kept, SAY) == kept
     assert sorted(path.name for path in (kept / "pytest-of-me").iterdir()) == ["pytest-2"]
     assert sorted(path.name for path in kept.parent.iterdir()) == ["blood-check-pytest"]
+
+
+def test_the_engine_suite_s_disk_is_4_gib_and_named_for_its_kind(mac):
+    with blood_scratch.ram_disk(blood_scratch.ENGINE_SUITE, SAY) as disk:
+        assert disk is not None
+        assert disk.mount == mac.volumes / f"{blood_scratch.ENGINE_SUITE.prefix}{os.getpid()}"
+    assert mac.sizes == [4 << 30] and mac.attached == {}
+
+
+def test_the_disks_of_killed_gates_of_either_kind_go_and_running_gates_of_either_kind_stay(mac, gone):
+    """A gate ejects the disks that killed gates of both kinds left, and never a running gate's, of its own kind or the other."""
+    engine = blood_scratch.ENGINE_SUITE.prefix
+    killed = {mac.leave(f"{PREFIX}{gone}"), mac.leave(f"{engine}{gone}")}
+    running = {mac.leave(f"{PREFIX}{os.getppid()}"), mac.leave(f"{engine}{os.getppid()}")}
+    for kind in blood_scratch.KINDS:
+        with blood_scratch.ram_disk(kind, SAY) as disk:
+            assert disk is not None and not killed & set(mac.attached) and running < set(mac.attached)
+    assert set(mac.attached) == running
+
+
+def test_a_disk_for_a_child_leaves_the_process_s_state_alone_and_ejects_from_any_thread(
+    mac, monkeypatch, tmp_path
+):
+    """`child_ram_disk` changes neither `TMPDIR`, `tempfile` nor a signal handler, so a worker thread can attach it beside other gates, and it ejects the disk when the body ends, an exception included."""
+    monkeypatch.setenv("TMPDIR", f"{tmp_path}/")
+    monkeypatch.setattr(tempfile, "tempdir", None)
+    handlers = {signum: signal.getsignal(signum) for signum in blood_scratch.SIGNALS}
+    seen: list[object] = []
+
+    def gate() -> None:
+        with blood_scratch.child_ram_disk(blood_scratch.ENGINE_SUITE, SAY) as disk:
+            seen.append(disk)
+            seen.append((os.environ["TMPDIR"], tempfile.gettempdir(), dict(mac.attached)))
+            seen.append({signum: signal.getsignal(signum) for signum in blood_scratch.SIGNALS})
+        with pytest.raises(RuntimeError, match="the suite failed"):
+            with blood_scratch.child_ram_disk(blood_scratch.ENGINE_SUITE, SAY):
+                raise RuntimeError("the suite failed")
+
+    thread = threading.Thread(target=gate)
+    thread.start()
+    thread.join()
+    name = f"{blood_scratch.ENGINE_SUITE.prefix}{os.getpid()}"
+    assert seen[0] == blood_scratch.RamDisk("/dev/disk20", mac.volumes / name)
+    assert seen[1] == (f"{tmp_path}/", str(tmp_path), {"/dev/disk20": name})
+    assert seen[2] == handlers and mac.attached == {} and mac.sizes == [4 << 30] * 2
+
+
+def test_a_disk_for_a_child_that_does_not_attach_or_off_darwin_is_none(mac, monkeypatch, capsys):
+    mac.attach_fails = True
+    with blood_scratch.child_ram_disk(
+        blood_scratch.ENGINE_SUITE, blood_scratch.printer("make test-engine")
+    ) as disk:
+        assert disk is None
+    assert "make test-engine: no RAM disk (hdiutil attach ended with status 1" in capsys.readouterr().out
+    monkeypatch.setattr(blood_scratch, "DARWIN", False)
+    calls = len(mac.calls)
+    with blood_scratch.child_ram_disk(blood_scratch.ENGINE_SUITE, SAY) as disk:
+        assert disk is None
+    assert len(mac.calls) == calls
+
+
+def _usage(free: int):
+    return lambda path: types.SimpleNamespace(total=4 << 30, used=(4 << 30) - free, free=free)
+
+
+@pytest.mark.parametrize(
+    ("free", "output", "named"),
+    [
+        (1 << 30, "FAILED engine/test_a.py::test_b - AssertionError", False),
+        (1 << 30, "E   OSError: [Errno 28] No space left on device: '/Volumes/x/a'", True),
+        (blood_scratch.ROOM_LEFT - 1, "FAILED engine/test_a.py::test_b", True),
+    ],
+    ids=["room", "enospc", "nearly-full"],
+)
+def test_a_failed_run_names_a_full_disk_as_its_cause(tmp_path, monkeypatch, free, output, named):
+    monkeypatch.setattr(blood_scratch.shutil, "disk_usage", _usage(free))
+    said = blood_scratch.out_of_room(blood_scratch.RamDisk("/dev/disk20", tmp_path), output)
+    assert (said is not None) == named
+    if said is not None:
+        assert said.startswith(f"the RAM disk {tmp_path} ran out of room ({free >> 20} MiB of 4096 MiB free")
+
+
+def test_a_disk_that_cannot_be_measured_is_named_too(tmp_path):
+    said = blood_scratch.out_of_room(blood_scratch.RamDisk("/dev/disk20", tmp_path / "gone"), "")
+    assert said is not None and "could not be measured" in said
+
+
+def test_a_failed_run_says_the_disk_was_full_and_where_its_folders_are(tmp_path, monkeypatch, capsys):
+    mount = tmp_path / "volume"
+    (mount / "pytest-of-me" / "pytest-0" / "test_a0").mkdir(parents=True)
+    kept = tmp_path / "tmp" / "test-engine-pytest"
+    monkeypatch.setattr(blood_scratch.shutil, "disk_usage", _usage(0))
+    blood_scratch.keep_failed_run(
+        blood_scratch.RamDisk("/dev/disk20", mount), kept, "", blood_scratch.printer("make test-engine")
+    )
+    out = capsys.readouterr().out.splitlines()
+    assert out[0].startswith(f"make test-engine: the RAM disk {mount} ran out of room (0 MiB")
+    assert out[1:] == [f"make test-engine: pytest's directories are kept in {kept}"]
+    assert (kept / "pytest-of-me" / "pytest-0" / "test_a0").is_dir()

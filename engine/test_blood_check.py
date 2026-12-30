@@ -119,7 +119,8 @@ def _stand_in_steps(monkeypatch, steps: list[str]) -> None:
     monkeypatch.setattr(blood_check, "_pytest", lambda: steps.append("pytest"))
 
     @contextlib.contextmanager
-    def ram_disk():
+    def ram_disk(kind, say):
+        assert kind == blood_check.blood_scratch.BLOOD_CHECK
         steps.append("ram disk")
         try:
             yield None
@@ -162,7 +163,7 @@ def test_a_failed_pytest_step_keeps_its_folders_off_the_ram_disk(monkeypatch, ca
     disk = blood_check.blood_scratch.RamDisk("/dev/disk20", tmp_path / "volume")
 
     @contextlib.contextmanager
-    def ram_disk():
+    def ram_disk(kind, say):
         yield disk if on_a_disk else None
         steps.append("ejected")
 
@@ -174,11 +175,11 @@ def test_a_failed_pytest_step_keeps_its_folders_off_the_ram_disk(monkeypatch, ca
     monkeypatch.setattr(
         blood_check.blood_scratch,
         "keep_pytest",
-        lambda kept: steps.append(f"keep {kept.device}") or tmp_path / "kept",
+        lambda kept, into, say: steps.append(f"keep {kept.device} in {into.name}") or into,
     )
     with pytest.raises(blood_check.CheckError, match="pytest ended with status 1"):
         blood_check.check()
-    assert steps[-1:] == (["keep /dev/disk20"] if on_a_disk else ["build ams-sweep"])
+    assert steps[-1:] == (["keep /dev/disk20 in blood-check-pytest"] if on_a_disk else ["build ams-sweep"])
     assert ("pytest's directories are kept in" in capsys.readouterr().out) == on_a_disk
 
 
