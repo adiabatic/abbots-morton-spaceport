@@ -2,7 +2,7 @@
 
 `ensure_source` downloads the sdist from the URL the lock names, refuses it unless its SHA-256 is the lock's, and unpacks the tree to `engine/harfbuzz/uharfbuzz-<version>/src`, beside a `sdist.sha256` stamp that holds the hash. The stamp is written last, so a tree with the lock's hash in its stamp is whole, and a call that finds one does nothing and reaches no network. The Blood packages compile a copy of it inside `engine/sweep-blood` (`engine/tools/blood_harfbuzz.py`).
 
-`seed_source` copies a stamped tree from one checkout to another that pins the same sdist, so a tree the review snapshot's remake exports (`engine/review/accept.py`) or a checkout `make blood-compare` makes (`engine/tools/blood_compare.py`), at whatever commit, builds its programs without the network.
+`seed_source` copies a stamped tree from one checkout to another that pins the same sdist, so a tree the review snapshot's remake exports (`engine/review/accept.py`), a checkout `make blood-compare` makes (`engine/tools/blood_compare.py`) or a scratch tree (`engine/tools/scratch_tree.py`), at whatever commit, builds its programs without the network.
 
 The module imports only the standard library.
 
