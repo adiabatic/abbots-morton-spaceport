@@ -1,7 +1,7 @@
 // The kerning feed's model: which facing pairs to ask the author about, in what order, and how to put the question. Pure functions over kern-alike.js's suggestions; nothing here fetches or touches the DOM.
 
 import { SECTION_AFTER, SECTION_BEFORE, SECTION_LETTERS, SECTION_MARKS, isApart, pairLabel, signed } from './kern.js';
-import { BY_PRECEDENTS, BY_RULE, MARK_FAMILIES, alikeContext, alikeIndex, handSetValue, hasRoom, isHeld, markFamily, markGroups, precedentsOf, suggest, triedValues } from './kern-alike.js';
+import { BY_PRECEDENTS, BY_RULE, MARK_FAMILIES, alikeContext, alikeIndex, handSetValue, hasRoom, isHeld, markFamily, markGroups, oncePerMeeting, precedentsOf, suggest, triedValues } from './kern-alike.js';
 
 // The feed's sections, in the order it asks them: letters whose suggestion is sure, letters whose suggestion is likely, letters before marks, marks before letters, and marks beside marks, which is off until asked for.
 export const FEED_SURE = 'letters-sure';
@@ -56,9 +56,23 @@ function sectionFor(context, pairId, suggestion) {
 function isOpen(context, pairId, suggestion) {
   const { model, values, index, value } = context;
   if (!suggestion?.chosen || suggestion.outweighed || suggestion.value === value[pairId] || isApart(model, values, pairId)) return false;
-  if (index.closest[pairId] !== null && index.closest[pairId] + suggestion.value < 1) return false;
-  const answer = context.kept.get(model.pairKeys[pairId]);
-  return !(answer && answer.by === value[pairId] && answer.suggested === suggestion.value);
+  return leavesPixel(index, pairId, suggestion.value) && !isKept(context, pairId, suggestion.value);
+}
+
+// Whether a pair at a value has a clear pixel where its ink is closest, or no such place.
+export function leavesPixel(index, pairId, by) {
+  return index.closest[pairId] === null || index.closest[pairId] + by >= 1;
+}
+
+// Whether the author kept a pair at the value it has in the feed, against the value `suggested` or, without one, against any.
+export function isKept(context, pairId, suggested = undefined) {
+  const answer = context.kept.get(context.model.pairKeys[pairId]);
+  return Boolean(answer) && answer.by === context.value[pairId] && (suggested === undefined || answer.suggested === suggested);
+}
+
+// Whether a pair's suggestion is one the feed asks about, before it weighs its questions against each other (`withoutContradictions`).
+export function isAsked(context, pairId, suggestion = suggest(context.model, pairId, context)) {
+  return hasRoom(context.model, pairId) && isOpen(context, pairId, suggestion) && sectionFor(context, pairId, suggestion) !== null;
 }
 
 // The key of the question about a pair: what meets at the break, the value now and the value suggested, in names a rebuild keeps. Pairs with one key are one question, so a letter's stances and the ligatures it ends or begins are asked about together, and so are all the marks of a family.
@@ -75,26 +89,15 @@ function lettersKey(context, card) {
 
 // The examples a card shows from a list of precedents: the heaviest of each two letters, at most `limit`, nearest first; and how many such pairs of letters the whole list holds.
 function examples(context, precedents, limit) {
-  const shown = [];
-  const seen = new Set();
-  for (const precedent of precedents) {
-    const meeting = context.index.meetings[precedent.id].join('|');
-    if (seen.has(meeting)) continue;
-    seen.add(meeting);
-    if (shown.length < limit) shown.push(precedent);
-  }
-  return { ids: shown.sort((one, two) => one.distance - two.distance || two.weight - one.weight).map((one) => one.id), votes: seen.size };
+  const votes = oncePerMeeting(context.model, precedents);
+  const nearest = votes.slice(0, limit).sort((one, two) => one.distance - two.distance || two.weight - one.weight);
+  return { ids: nearest.map((one) => one.id), votes: votes.length };
 }
 
 // How much of a card's support comes from the pairs of another, from 0 to 1, each two letters counted by their heaviest pair.
 function leansOn(context, card, other) {
   const from = new Set(other.pairs);
-  const heaviest = new Map();
-  for (const one of card.support) {
-    const meeting = context.index.meetings[one.id].join('|');
-    if (!heaviest.has(meeting)) heaviest.set(meeting, one);
-  }
-  const all = [...heaviest.values()];
+  const all = oncePerMeeting(context.model, card.support);
   const sum = (list) => list.reduce((total, one) => total + one.weight, 0);
   return all.length === 0 ? 0 : sum(all.filter((one) => from.has(one.id))) / sum(all);
 }
@@ -144,7 +147,7 @@ export function feedCards(model, values, valueOf, { sections = FEED_DEFAULT, bef
   for (const id of model.pairKeys.keys()) {
     if (!hasRoom(model, id)) continue;
     const suggestion = suggest(model, id, context);
-    if (!isOpen(context, id, suggestion) || sectionFor(context, id, suggestion) === null) continue;
+    if (!isAsked(context, id, suggestion)) continue;
     const now = context.value[id];
     const key = cardKey(model, id, now, suggestion.value);
     if (!questions.has(key)) questions.set(key, { key, now, suggested: suggestion.value, pairs: [], exemplar: id, best: suggestion, kind: UNDONE, held: false, tried: false, common: 0 });

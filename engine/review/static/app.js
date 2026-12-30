@@ -166,6 +166,8 @@ const queueShown = loadQueueShown();
 let kernView = null;
 // The feed's keys that act again while held.
 const FEED_REPEATS = new Set(['kern-feed-tighter', 'kern-feed-looser', 'kern-feed-item-next', 'kern-feed-item-prev', 'kern-changes-tighter', 'kern-changes-looser', 'kern-changes-up', 'kern-changes-down', 'kern-changes-left', 'kern-changes-right']);
+// The kerning view's keys that act once while held: each opens a panel, undoes, asks before it writes, or marks a pair and moves on.
+const KERN_ONCE = new Set(['kern-feed', 'kern-changes', 'kern-undo', 'kern-give', 'kern-apart']);
 let lastQueueShownKey = null;
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 
@@ -2890,8 +2892,8 @@ function wireEvents() {
     }
     if (action.startsWith('kern-')) {
       event.preventDefault();
-      // A held key answers one card of the kerning feed, and undoes one change, not one after another.
-      if (event.repeat && (action === 'kern-feed' || action === 'kern-changes' || action === 'kern-undo' || ((state.feed || state.changes) && !FEED_REPEATS.has(action)))) return;
+      // A held key answers one card of the kerning feed, undoes one change and marks one pair, not one after another, and never confirms what it asked.
+      if (event.repeat && (KERN_ONCE.has(action) || ((state.feed || state.changes) && !FEED_REPEATS.has(action)))) return;
       kernViewOf().handle(action);
       return;
     }

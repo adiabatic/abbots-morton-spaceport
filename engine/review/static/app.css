@@ -2522,6 +2522,13 @@ body.kern-view {
       }
     }
 
+    .kern-giving {
+      margin-bottom: 0.6rem;
+      padding: 0.4rem;
+      border: 1px solid var(--accent);
+      border-radius: 6px;
+    }
+
     .kern-relative-head {
       display: flex;
       flex-wrap: wrap;

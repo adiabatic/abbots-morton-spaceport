@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { indexInventory, indexValues } from '../static/kern.js';
-import { BY_PRECEDENTS, BY_RULE, QUIKSCRIPT, UNSET_WEIGHT, alikeContext, alikeIndex, handSetValue, hasRoom, markGroups, meetingOf, precedentsOf, suggest, triedValues } from '../static/kern-alike.js';
+import { BY_PRECEDENTS, BY_RULE, LETTER_MEASURE, MARK_MEASURE, QUIKSCRIPT, UNSET_WEIGHT, alikeContext, alikeIndex, differenceOf, handSetValue, hasRoom, likeOf, markGroups, meetingOf, oncePerMeeting, precedentsOf, suggest, triedValues } from '../static/kern-alike.js';
 
 // Small hand-made inventories. A letter's drawing is its rows from the top one down, the bottom one on row `y`; every letter that leads faces every one that follows. A letter's or a mark's ink starts at its pen position and its advance leaves a pixel after its ink, so two straight strokes start a pixel apart.
 const ELL = ['#..', '#..', '#..', '#..', '#..', '###'];
@@ -251,4 +251,36 @@ test('the values tried for a pair are those set on it or on its two letters and 
 
 test('the geometry is worked out once for a model', () => {
   assert.equal(alikeIndex(twins), alikeIndex(twins));
+});
+
+test('the pairs like a pair are found by the drawings alone, whatever their values, nearest first', () => {
+  const model = inventoryOf([['qsOne', ELL], ['qsTwo', ELL], ['qsSlope', ['#..', '#..', '##.', '##.', '#..', '###']]], [['qsSeven', SEVEN]]);
+  const own = at(model, 'qsOne|qsSeven');
+  assert.deepEqual(likeOf(model, own), [
+    { id: at(model, 'qsTwo|qsSeven'), relation: 'same', distance: 0 },
+    { id: at(model, 'qsSlope|qsSeven'), relation: 'same', distance: 2 },
+  ]);
+  assert.deepEqual(precedentsOf(model, own, contextOf(model, {}, { apart: ['qsTwo|qsSeven', 'qsSlope|qsSeven'] })), []);
+  assert.deepEqual(likeOf(twins, at(twins, 'qsOne|qsBar')), []);
+});
+
+test('the parts of a difference add up to the distance, between letters and beside a mark, upside down and in a mirror', () => {
+  const lean = ['#..', '#..', '##.', '##.', '#..', '###'];
+  const model = inventoryOf([['qsOne', ELL], ['qsLean', lean], ['qsGay', GAMMA], high('asterisk')], [['qsSeven', SEVEN], ['qsJay', JAY], ['qsJug', ['..#', '..#', '.##', '..#', '..#', '###']], high('asterisk')]);
+  const relations = new Set();
+  for (const id of model.pairKeys.keys()) {
+    const { gapCost } = alikeIndex(model).section[id] === 'letters' ? LETTER_MEASURE : MARK_MEASURE;
+    for (const like of likeOf(model, id)) {
+      const { lead, follow, gap } = differenceOf(model, id, like);
+      assert.equal(lead + follow + gapCost * gap, like.distance, `${model.pairKeys[id]} and ${model.pairKeys[like.id]}`);
+      relations.add(like.relation);
+    }
+  }
+  assert.deepEqual([...relations].sort(), ['flip', 'mirror', 'same']);
+});
+
+test('one pair stands for each two letters that meet', () => {
+  const model = inventoryOf([['qsOne', ELL], ['qsSix_qsOne', ELL], ['qsTwo', ELL]], [['qsSeven', SEVEN]]);
+  const pairs = ['qsSix_qsOne|qsSeven', 'qsOne|qsSeven', 'qsTwo|qsSeven'].map((key) => ({ id: at(model, key) }));
+  assert.deepEqual(oncePerMeeting(model, pairs), [pairs[0], pairs[2]]);
 });

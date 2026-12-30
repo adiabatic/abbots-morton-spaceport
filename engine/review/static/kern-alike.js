@@ -8,10 +8,10 @@
 //
 // The geometry never changes for an inventory, so `alikeIndex` works it out once for a model. A context (`alikeContext`) holds one state of the values and the author's answers; build a new one after every answer.
 
-import { FLIP_SUM, SECTION_LETTERS, SECTION_MARKS, decidersOf, isApart, liveValue, sectionOf, sideBlanks } from './kern.js';
+import { SECTION_LETTERS, SECTION_MARKS, closestOf, decidersOf, isApart, liveValue, sectionOf, sideBlanks } from './kern.js';
 
 // Everything that depends on an alphabet's proportions. `holds`: whether a rune is one of its letters. `flipSum`: a vertical flip sends row y to flipSum - y, so the baseline row and the x-height row change places. `short`: the rows of the Short zone. `flipInside` and `flipOutside`: an upside-down precedent's weight beside a same-way-up one at the same distance, when the close ink of both pairs stays inside the Short zone and when it does not (there the flip trades an ascender for a descender, whose limits differ).
-export const QUIKSCRIPT = { name: 'Quikscript', holds: (rune) => rune.name.startsWith('qs'), flipSum: FLIP_SUM, short: [0, 5], flipInside: 0.6, flipOutside: 0.15 };
+export const QUIKSCRIPT = { name: 'Quikscript', holds: (rune) => rune.name.startsWith('qs'), flipSum: 5, short: [0, 5], flipInside: 0.6, flipOutside: 0.15 };
 // The alphabets the matcher knows. A letter of none of them, and a pair of letters of two of them, takes no suggestion and is no precedent, and pairs of one alphabet are never precedents for another's.
 export const SCRIPTS = [QUIKSCRIPT];
 
@@ -79,24 +79,17 @@ function scriptOf(model, pairId) {
   return found;
 }
 
-// The closest gap between two edges at a value of 0, neighboring rows included, or null when no ink of one is on or beside a row of the other's.
-function closestGap(lead, follow) {
-  let least = Infinity;
-  for (const [y, blank] of lead) for (const step of [-1, 0, 1]) if (follow.has(y + step)) least = Math.min(least, blank + follow.get(y + step));
-  return least === Infinity ? null : least;
-}
-
 function numberer() {
   const numbers = new Map();
   return { of: (text) => numbers.get(text) ?? (numbers.set(text, numbers.size), numbers.size - 1), count: () => numbers.size };
 }
 
-// The geometry of every facing pair, worked out once for a model. `closest` holds each pair's closest gap at a value of 0 (null when it has none) and `section` its section of the grid.
+// The geometry of every facing pair, worked out once for a model. `closest` holds each pair's closest gap at a value of 0 (`closestOf`) and `section` its section of the grid.
 export function alikeIndex(model) {
   if (indexes.has(model)) return indexes.get(model);
   const { doc } = model;
   const edges = doc.pairs.map((_pair, id) => ({ lead: sideBlanks(model, id, true), follow: sideBlanks(model, id, false) }));
-  const closest = edges.map(({ lead, follow }) => closestGap(lead, follow));
+  const closest = doc.pairs.map((_pair, id) => closestOf(model, id));
   const section = doc.pairs.map((pair) => sectionOf(model, { row: doc.sides[pair.lead].rune, col: doc.sides[pair.follow].rune }));
   const script = doc.pairs.map((_pair, id) => scriptOf(model, id));
   const meetings = doc.pairs.map((_pair, id) => meetingOf(model, id));
@@ -144,32 +137,45 @@ function lettersIndex(shared) {
   return { meets, meetCount: meet.count(), links };
 }
 
+// A pair of letters' rows as the letter measure compares them, the leading side's from the lowest row up and then the following side's: `blank`, each row's blank, up to the side's cap; `counts`, what a pixel of difference on it counts, 0 where the side has no ink; both again upside down (`turnedBlank`, `turnedCounts`); and `inside`, whether the ink within a pixel of the closest gap stays in the Short zone. `low` is the lowest row and `span` how many there are.
+function letterRows({ lead, follow }, closest, script, low, span) {
+  const { cap, loneRow } = LETTER_MEASURE;
+  const caps = [cap.lead, cap.follow];
+  const blank = Float64Array.from({ length: 2 * span }, (_none, at) => caps[at < span ? 0 : 1]);
+  const counts = new Float64Array(2 * span);
+  const turnedBlank = Float64Array.from(blank);
+  const turnedCounts = new Float64Array(2 * span);
+  let inside = true;
+  for (const [side, [mine, other]] of [[lead, follow], [follow, lead]].entries()) {
+    for (const [y, own] of mine) {
+      let gap = Infinity;
+      for (const step of [-1, 0, 1]) if (other.has(y + step)) gap = Math.min(gap, own + other.get(y + step));
+      const base = side * span - low;
+      blank[base + y] = turnedBlank[base + script.flipSum - y] = Math.min(own, caps[side]);
+      counts[base + y] = turnedCounts[base + script.flipSum - y] = gap < Infinity ? 1 : loneRow;
+      if (gap <= closest + 1 && (y < script.short[0] || y > script.short[1])) inside = false;
+    }
+  }
+  return { blank, counts, turnedBlank, turnedCounts, inside };
+}
+
 // Every pair of letters of one alphabet with the ones like it, heaviest first. A pair of the same two runes in other stances is among them with a weight of 0, since it is no second opinion.
 function letterLinks(shared, script, ids, links) {
   if (ids.length === 0) return;
-  const { cap, loneRow, gapCost, limit, falloff } = LETTER_MEASURE;
-  const caps = [cap.lead, cap.follow];
+  const { gapCost, limit, falloff } = LETTER_MEASURE;
   const { doc } = shared.model;
   const low = Math.min(shared.low, script.flipSum - (shared.low + shared.span - 1));
   const span = script.flipSum - low - low + 1;
   const width = 2 * span;
-  const blank = Float64Array.from({ length: ids.length * width }, (_none, at) => caps[at % width < span ? 0 : 1]);
-  const counts = new Float64Array(ids.length * width);
-  const turnedBlank = Float64Array.from(blank);
-  const turnedCounts = new Float64Array(ids.length * width);
-  const inside = new Uint8Array(ids.length).fill(1);
+  const [blank, counts, turnedBlank, turnedCounts] = Array.from({ length: 4 }, () => new Float64Array(ids.length * width));
+  const inside = new Uint8Array(ids.length);
   for (const [at, id] of ids.entries()) {
-    const { lead, follow } = shared.edges[id];
-    for (const [side, [mine, other]] of [[lead, follow], [follow, lead]].entries()) {
-      for (const [y, own] of mine) {
-        let gap = Infinity;
-        for (const step of [-1, 0, 1]) if (other.has(y + step)) gap = Math.min(gap, own + other.get(y + step));
-        const base = at * width + side * span - low;
-        blank[base + y] = turnedBlank[base + script.flipSum - y] = Math.min(own, caps[side]);
-        counts[base + y] = turnedCounts[base + script.flipSum - y] = gap < Infinity ? 1 : loneRow;
-        if (gap <= shared.closest[id] + 1 && (y < script.short[0] || y > script.short[1])) inside[at] = 0;
-      }
-    }
+    const rows = letterRows(shared.edges[id], shared.closest[id], script, low, span);
+    blank.set(rows.blank, at * width);
+    counts.set(rows.counts, at * width);
+    turnedBlank.set(rows.turnedBlank, at * width);
+    turnedCounts.set(rows.turnedCounts, at * width);
+    inside[at] = rows.inside ? 1 : 0;
   }
   const measure = (one, two, otherBlank, otherCounts) => {
     let total = gapCost * Math.abs(shared.closest[ids[one]] - shared.closest[ids[two]]);
@@ -204,6 +210,21 @@ function letterLinks(shared, script, ids, links) {
     list.sort(heavier);
     links.set(ids[at], { ids: Int32Array.from(list, (one) => one.id), distances: Float64Array.from(list, (one) => one.distance), weights: Float64Array.from(list, (one) => one.weight), flips: Uint8Array.from(list, (one) => one.flip) });
   }
+}
+
+// How far each part of two pairs of letters is apart, as `differenceOf` gives it: the sums that `letterLinks`' distance adds up.
+function letterDifference(model, pairId, otherId, flip) {
+  const { closest, script } = alikeIndex(model);
+  const edges = [pairId, otherId].map((id) => ({ lead: sideBlanks(model, id, true), follow: sideBlanks(model, id, false) }));
+  const { flipSum } = script[pairId];
+  const inked = edges.flatMap(({ lead, follow }) => [...lead.keys(), ...follow.keys()]);
+  const low = Math.min(...inked, flipSum - Math.max(...inked));
+  const span = flipSum - low - low + 1;
+  const [mine, other] = [pairId, otherId].map((id, at) => letterRows(edges[at], closest[id], script[id], low, span));
+  const [blank, counts] = flip ? [other.turnedBlank, other.turnedCounts] : [other.blank, other.counts];
+  const sides = [0, 0];
+  for (let at = 0; at < 2 * span; at += 1) sides[at < span ? 0 : 1] += Math.max(mine.counts[at], counts[at]) * Math.abs(mine.blank[at] - blank[at]);
+  return { lead: sides[0], follow: sides[1], gap: Math.abs(closest[pairId] - closest[otherId]) };
 }
 
 function letterPrecedents(context, pairId) {
@@ -316,18 +337,29 @@ function shapeOf(shared, pairId) {
   return { blanks, costs: [costs(follow), costs(lead)], gap, rule: 0 - slack, key: `${blanks[0].join()} ${blanks[1].join()} ${inked.join(' ')} ${gap}` };
 }
 
-// How far the edges of shape `two` are from those of `one`, which sets what each row costs, or Infinity past the measure's limit; `mirrored` exchanges the two sides of `two`.
+// How far one side of shape `two` is from that side of `one`, which sets what each row costs, given up once the sum passes `limit`; `mirrored` takes the other side of `two`.
+function edgeDistance(one, two, side, mirrored, limit = Infinity) {
+  const mine = one.blanks[side];
+  const other = two.blanks[mirrored ? 1 - side : side];
+  const costs = one.costs[side];
+  let total = 0;
+  for (let at = 0; at < mine.length && total <= limit; at += 1) total += costs[at] * Math.abs(mine[at] - other[at]);
+  return total;
+}
+
+// How far the edges of shape `two` are from those of `one`, or Infinity past the measure's limit; `mirrored` exchanges the two sides of `two`.
 function shapeDistance(one, two, mirrored) {
   const { gapCost, limit } = MARK_MEASURE;
   if ((one.gap === null) !== (two.gap === null)) return Infinity;
   let total = one.gap === null ? 0 : gapCost * Math.abs(one.gap - two.gap);
-  for (const side of [0, 1]) {
-    const mine = one.blanks[side];
-    const other = two.blanks[mirrored ? 1 - side : side];
-    const costs = one.costs[side];
-    for (let at = 0; at < mine.length && total <= limit; at += 1) total += costs[at] * Math.abs(mine[at] - other[at]);
-  }
+  for (const side of [0, 1]) if (total <= limit) total += edgeDistance(one, two, side, mirrored, limit - total);
   return total <= limit ? total : Infinity;
+}
+
+function markDifference(model, pairId, otherId, mirrored) {
+  const { shapes, places, placeOf } = alikeIndex(model).marks;
+  const [one, two] = [pairId, otherId].map((id) => shapes[places[placeOf[id]].shape]);
+  return { lead: edgeDistance(one, two, 0, mirrored), follow: edgeDistance(one, two, 1, mirrored), gap: one.gap === null ? 0 : Math.abs(one.gap - two.gap) };
 }
 
 function nearShapes(marks, shape, mirrored) {
@@ -514,6 +546,38 @@ export function alikeContext(model, values, valueOf) {
 // The pairs that count as evidence for a pair in a context, heaviest first: `id`; `relation`, 'same', 'flip' (upside down) or 'mirror' (the other order of letter and mark); `distance` in pixels; `weight`; and `gives`, the value it votes for, which beside a mark is not always its own value. Another stance of the same two letters is listed with `ownLetters` and a weight of 0.
 export function precedentsOf(model, pairId, context) {
   return context.index.section[pairId] === SECTION_LETTERS ? letterPrecedents(context, pairId) : markPrecedents(context, pairId);
+}
+
+// Every pair shaped like a pair, by the drawings alone, nearest first: each one's `id`, its `relation` and its `distance`, as `precedentsOf` gives them, whatever its value and whoever chose it.
+export function likeOf(model, pairId) {
+  const { section, letters, marks } = alikeIndex(model);
+  const byDistance = (one, two) => one.distance - two.distance || one.id - two.id;
+  if (section[pairId] === SECTION_LETTERS) {
+    const { ids, distances, flips } = letters.links.get(pairId) ?? NO_LINKS;
+    return Array.from(ids, (id, at) => ({ id, relation: flips[at] ? 'flip' : 'same', distance: distances[at] })).sort(byDistance);
+  }
+  const at = marks.placeOf[pairId];
+  if (at < 0) return [];
+  return placeLinks(marks, at)
+    .flatMap(({ place, relation, distance }) => marks.places[place].members.filter((id) => id !== pairId).map((id) => ({ id, relation, distance })))
+    .sort(byDistance);
+}
+
+// Where the distance between a pair and one like it (`likeOf`, `precedentsOf`) comes from: `lead` and `follow`, how far that pair's edges are from this pair's leading and following edge, and `gap`, how many pixels apart the two closest gaps are, each of which counts for the measure's `gapCost`. In a mirror this pair's leading edge is compared with the other's following one.
+export function differenceOf(model, pairId, { id, relation }) {
+  return alikeIndex(model).section[pairId] === SECTION_LETTERS ? letterDifference(model, pairId, id, relation === 'flip') : markDifference(model, pairId, id, relation === 'mirror');
+}
+
+// The first pair of each two letters, or of a letter and a family of marks, in a list of pairs. Those that share a meeting share one vote, so in a list with the heaviest first these are the votes.
+export function oncePerMeeting(model, pairs) {
+  const { meetings } = alikeIndex(model);
+  const seen = new Set();
+  return pairs.filter(({ id }) => {
+    const meeting = meetings[id].join('|');
+    if (seen.has(meeting)) return false;
+    seen.add(meeting);
+    return true;
+  });
 }
 
 // The value a pair's evidence suggests in a context: `value`; `confidence`, its share of the weight; `votes`, how many pairs of letters, or letters beside a family of marks, count for it, and `against`, how many count only for other values; `relation`, 'same' when any of them is the same way round, otherwise 'flip' or 'mirror', and null when only the clearance rule speaks for it; `chosen`, whether the rule or a value the author chose is behind it; and for a pair with a mark, `rule`, the clearance rule's value, `share`, the value's share of the weight with the rule's own vote in it, `basis`, `BY_PRECEDENTS` or `BY_RULE`, and `outweighed`, whether the precedents the author chose give another value as much weight or more, so that only the rule's vote decides it. Beside a mark `confidence` is the share that precedents alone give the value, so the rule's vote only ever counts as doubt, one precedent reaches two thirds at most and two reach four fifths, and it is null when the rule is the basis. Null when nothing speaks for any value.

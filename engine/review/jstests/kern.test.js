@@ -16,8 +16,8 @@ import {
   blockOf,
   builtValue,
   carriedFacing,
-  classMembers,
   clearanceOf,
+  closestOf,
   countRows,
   comparablesOf,
   configNames,
@@ -38,7 +38,6 @@ import {
   inventoryRefusal,
   isApart,
   journalLines,
-  junctionOf,
   listLine,
   listedAt,
   listedFacing,
@@ -51,8 +50,6 @@ import {
   moveFacing,
   moveGridCursor,
   moveListCursor,
-  nearRelativesOf,
-  nextAfterApart,
   nextComparison,
   nextSection,
   nextSplit,
@@ -65,12 +62,6 @@ import {
   reachText,
   refusalText,
   resolvePairList,
-  relationText,
-  relationWord,
-  relativesIndex,
-  relativesOf,
-  relativesToGive,
-  relativesValue,
   resendAfter,
   runePairAt,
   scopeRecord,
@@ -82,7 +73,6 @@ import {
   shiftedPositions,
   shownValue,
   signed,
-  splitStanding,
   staleAnswer,
   stalenessLines,
   stepInOrder,
@@ -614,16 +604,16 @@ test('a poll older than a write the view saw is ignored, but a restarted journal
   assert.equal(BY_LIMIT, 64);
 });
 
-// A hand-made inventory for the relatives: ·A is a diagonal rising to the right and ·B its mirror image, which is also ·A upside down; ·S is a stem; ·C is ·A with one pixel of its second row from the top a column to the left; ·D is ·A under a Tall stem set far back from its right edge. Each rune has one leading and one following side, and the facing pairs are listed in `RELATIVE_PAIRS`' order.
+// A hand-made inventory of facing pairs: ·A is a diagonal rising to the right and ·B its mirror image, which is also ·A upside down; ·S is a stem; ·C is ·A with one pixel of its second row from the top a column to the left; ·D is ·A under a Tall stem set far back from its right edge. Each rune has one leading and one following side, and the facing pairs are listed in `SHAPE_PAIRS`' order.
 const DIAGONAL = ['     #', '    # ', '   #  ', '  #   ', ' #    ', '#     '];
-const RELATIVE_GLYPHS = {
+const SHAPE_GLYPHS = {
   qsA: { rows: DIAGONAL, adv: 7 },
   qsB: { rows: DIAGONAL.map((row) => [...row].reverse().join('')), adv: 7 },
   qsS: { rows: ['#', '#', '#', '#', '#', '#'], adv: 2 },
   qsC: { rows: ['     #', '   #  ', '   #  ', '  #   ', ' #    ', '#     '], adv: 7 },
   qsD: { rows: ['#     ', '#     ', '#     ', ...DIAGONAL], adv: 7 },
 };
-const RELATIVE_PAIRS = [
+const SHAPE_PAIRS = [
   ['qsA', 'qsS'],
   ['qsS', 'qsB'],
   ['qsB', 'qsS'],
@@ -633,7 +623,7 @@ const RELATIVE_PAIRS = [
   ['qsD', 'qsS'],
 ];
 
-function relativesModel(glyphs = RELATIVE_GLYPHS, pairs = RELATIVE_PAIRS) {
+function shapesModel(glyphs = SHAPE_GLYPHS, pairs = SHAPE_PAIRS) {
   const names = Object.keys(glyphs);
   const count = names.length;
   const doc = {
@@ -663,181 +653,28 @@ function relativesModel(glyphs = RELATIVE_GLYPHS, pairs = RELATIVE_PAIRS) {
   return indexInventory(doc);
 }
 
-const relModel = relativesModel();
-const [AS, SB, BS, SA, SS, CS, DS] = RELATIVE_PAIRS.keys();
-const valuesWith = (by = {}, apart = []) => ({ values: { apart: new Set(apart.map((id) => relModel.pairKeys[id])) }, valueOf: (id) => by[id] ?? 0 });
+const shapes = shapesModel();
+const [AS, SB, BS, SA, SS, CS, DS] = SHAPE_PAIRS.keys();
 
-test('a junction is every gap between the two sides’ ink on one row or on neighboring rows, with the side bearings summed', () => {
-  const gaps = junctionOf(relModel, AS);
-  // ·A's blank right of its ink is 1 on its top row and 6 on its bottom row, and ·S's ink starts at its pen position on every row.
-  assert.deepEqual([...gaps.values()].sort((one, other) => one - other).slice(0, 2), [1, 1]);
-  assert.equal(Math.min(...gaps.values()), 1);
-  assert.equal(Math.max(...gaps.values()), 6);
-  assert.equal(gaps.size, 16);
-  assert.equal(junctionOf(relModel, SS).size, 16);
+test('the closest gap is the least sum of the two sides’ blanks on one row or on rows one apart, and a pair with none has null', () => {
+  // ·A's blank right of its ink is 1 on its top row, and ·S's ink starts at its pen position on every row.
+  assert.equal(closestOf(shapes, AS), 1);
+  assert.equal(closestOf(shapes, SS), 1);
+  const corner = shapesModel({ qsO: { rows: ['##', '##'], adv: 4 }, qsP: { rows: ['##'], adv: 3, y: 2 }, qsQ: { rows: ['##'], adv: 3, y: 3 } }, [['qsO', 'qsP'], ['qsO', 'qsQ']]);
+  assert.equal(closestOf(corner, 0), 2);
+  assert.equal(closestOf(corner, 1), null);
 });
 
-test('a facing pair’s relatives are the pairs with its junction as it is, mirrored, upside down or turned half round', () => {
-  assert.deepEqual(relativesOf(relModel, AS), [
-    { id: SB, relation: 'mirror', exact: true },
-    { id: BS, relation: 'flip', exact: true },
-    { id: SA, relation: 'turn', exact: true },
-    { id: DS, relation: 'same', exact: false },
-  ]);
-  assert.deepEqual(
-    relativesOf(relModel, SB).map((relative) => [relative.id, relative.relation]),
-    [
-      [AS, 'mirror'],
-      [BS, 'turn'],
-      [SA, 'flip'],
-      [DS, 'mirror'],
-    ],
-  );
-  assert.deepEqual(relativesOf(relModel, SS), []);
-  assert.deepEqual([...classMembers(relModel, AS)], [AS, SB, BS, SA, DS]);
-  assert.deepEqual([...classMembers(relModel, SS)], [SS]);
-  assert.equal(relativesIndex(relModel), relativesIndex(relModel));
-});
-
-test('a pair of two letters and a pair with a punctuation mark are no relatives, near or otherwise', () => {
-  const glyphs = { ...RELATIVE_GLYPHS, period: { ...RELATIVE_GLYPHS.qsS, glyph: true } };
-  const pairs = [
-    ['qsA', 'qsS'],
-    ['qsS', 'qsB'],
-    ['qsA', 'period'],
-    ['period', 'qsB'],
-    ['qsC', 'period'],
-  ];
-  const model = relativesModel(glyphs, pairs);
-  const [AS, SB, AP, PB, CP] = pairs.keys();
-  assert.deepEqual(relativesOf(model, AS), [{ id: SB, relation: 'mirror', exact: true }]);
-  assert.deepEqual(relativesOf(model, AP), [{ id: PB, relation: 'mirror', exact: true }]);
-  assert.deepEqual(nearRelativesOf(model, AS), []);
-  assert.deepEqual(
-    nearRelativesOf(model, CP).map((relative) => relative.id),
-    [AP, PB],
-  );
-});
-
-test('ink set well back from the junction makes a relative that is not pixel for pixel one, and the view says which', () => {
-  assert.equal(relationText({ relation: 'mirror', exact: true }), 'its mirror image, pixel for pixel');
-  assert.equal(relationText({ relation: 'same', exact: false }), 'the same two edges, as far as 3 px past the closest ink');
-  assert.equal(relationText({ relation: 'flip', distance: 2 }), 'nearly the same junction upside down: 2 px of difference in all');
-});
-
-// A bowl before a stem under a loop: ·U’s bowl sticks out furthest a row or two below the x-height, and ·K is ·U under a Tall stem 3 px behind the bowl’s front; ·Y’s loop leans 1 px out from its stem toward that stem, and ·F’s top row 2 px out.
-const BOWL_BELOW_X = ['    ### ', '   ##  #', '  # #  #', ' #   ## ', '#       ', '#       '];
-const SET_BACK_GLYPHS = {
-  qsU: { rows: BOWL_BELOW_X, adv: 9 },
-  qsK: { rows: ['    #   ', '    #   ', '    #   ', ...BOWL_BELOW_X], adv: 9 },
-  qsY: { rows: ['  # ', ' # #', '### ', ...Array(6).fill(' #  ')], adv: 5 },
-  qsF: { rows: ['###', ...Array(8).fill('  #')], adv: 4 },
-};
-const SET_BACK_PAIRS = [
-  ['qsU', 'qsY'],
-  ['qsK', 'qsY'],
-  ['qsU', 'qsF'],
-  ['qsK', 'qsF'],
-];
-
-test('ink set back behind the rest of its side counts only where it comes within a pixel of the closest gap', () => {
-  const model = relativesModel(SET_BACK_GLYPHS, SET_BACK_PAIRS);
-  const [UY, KY, UF, KF] = SET_BACK_PAIRS.keys();
-  // ·K’s stem is 4 px from ·Y’s loop, 2 px looser than the bowl is from ·Y’s stem, so ·K before ·Y is ·U before ·Y.
-  assert.equal(Math.min(...junctionOf(model, KY).values()), 2);
-  assert.deepEqual(relativesOf(model, UY), [{ id: KY, relation: 'same', exact: false }]);
-  // ·K’s stem is 4 px from ·F’s top row, 1 px looser than the bowl is from ·F’s stem, so ·K before ·F is not ·U before ·F.
-  assert.equal(Math.min(...junctionOf(model, KF).values()), 3);
-  assert.deepEqual(relativesOf(model, UF), []);
-  assert.deepEqual(relativesOf(model, KF), []);
-});
-
-// Shapes that meet only at a corner: ·O has a rounded shoulder, ·T is ·O under a Tall stem set back, ·V has a steeper shoulder, ·P sits above all three, ·Q is ·P with one more pixel below, and ·M is ·O’s mirror image.
-const BOWL = ['###  ', '#  # ', '#   #', '#   #', '#   #', '#   #'];
-const CAP = [' ## ', '#  #', '#  #'];
-const CORNER_GLYPHS = {
-  qsO: { rows: BOWL, adv: 6 },
-  qsT: { rows: ['#    ', '#    ', '#    ', ...BOWL], adv: 6 },
-  qsV: { rows: ['###  ', '# #  ', '#  # ', '#  # ', '#  # ', '#  # '], adv: 6 },
-  qsP: { rows: CAP, adv: 5, y: 6 },
-  qsQ: { rows: [...CAP, '   #'], adv: 5, y: 5 },
-  qsM: { rows: BOWL.map((row) => [...row].reverse().join('')), adv: 6 },
-};
-const CORNER_PAIRS = [
-  ['qsO', 'qsP'],
-  ['qsO', 'qsQ'],
-  ['qsT', 'qsP'],
-  ['qsV', 'qsP'],
-  ['qsP', 'qsM'],
-];
-
-test('two shapes that meet only at a corner are relatives by their edges going away from it, not by the one pixel where they meet', () => {
-  const model = relativesModel(CORNER_GLYPHS, CORNER_PAIRS);
-  const [OP, OQ, TP, VP, PM] = CORNER_PAIRS.keys();
-  assert.deepEqual(junctionOf(model, VP), junctionOf(model, OP));
-  assert.deepEqual(relativesOf(model, OP), [
-    { id: OQ, relation: 'same', exact: false, corner: true },
-    { id: TP, relation: 'same', exact: false, corner: true },
-    { id: PM, relation: 'mirror', exact: true, corner: true },
-  ]);
-  assert.deepEqual(relativesOf(model, VP), []);
-  assert.deepEqual(nearRelativesOf(model, OP), []);
-  assert.equal(relationText(relativesOf(model, OP)[1]), 'the same two edges, as far as 5 rows from the corner');
-});
-
-test('a near relative’s junction differs by a few pixels in all, and a pair further off is none', () => {
-  assert.deepEqual(nearRelativesOf(relModel, AS), [{ id: CS, relation: 'same', distance: 3 }]);
-  assert.deepEqual(
-    nearRelativesOf(relModel, CS).map((relative) => relative.id),
-    [AS, SB, BS, SA, DS],
-  );
-  assert.deepEqual(nearRelativesOf(relModel, SS), []);
-});
-
-test('relatives that take more than one value are kerned inconsistently, until the odd one is marked apart', () => {
-  const even = valuesWith();
-  assert.deepEqual(splitStanding(relModel, even.values, even.valueOf), { pairs: new Set(), classes: 0 });
-  const odd = valuesWith({ [AS]: -1 });
-  const standing = splitStanding(relModel, odd.values, odd.valueOf);
-  assert.equal(standing.classes, 1);
-  assert.deepEqual([...standing.pairs], [AS, SB, BS, SA, DS]);
-  const marked = valuesWith({ [AS]: -1 }, [AS]);
-  assert.equal(isApart(relModel, marked.values, AS), true);
-  assert.equal(isApart(relModel, marked.values, SB), false);
-  assert.equal(splitStanding(relModel, marked.values, marked.valueOf).classes, 0);
-  // A near relative is in no count.
-  const near = valuesWith({ [CS]: -2 });
-  assert.equal(splitStanding(relModel, near.values, near.valueOf).classes, 0);
-});
-
-test('the value to take is the one most relatives have, and the relatives to give a value to are those that differ', () => {
-  const odd = valuesWith({ [AS]: -1 });
-  assert.deepEqual(relativesValue(relModel, odd.values, odd.valueOf, AS), { value: 0, tied: [0] });
-  assert.deepEqual(relativesToGive(relModel, odd.values, odd.valueOf, AS, -1), [SB, BS, SA, DS]);
-  const tied = valuesWith({ [SB]: -1, [BS]: -1 });
-  assert.deepEqual(relativesValue(relModel, tied.values, tied.valueOf, AS), { value: null, tied: [-1, 0] });
-  assert.deepEqual(relativesValue(relModel, tied.values, tied.valueOf, SS), { value: null, tied: [] });
-  const apart = valuesWith({ [SB]: -1, [BS]: -1 }, [SB]);
-  assert.deepEqual(relativesValue(relModel, apart.values, apart.valueOf, AS), { value: 0, tied: [0] });
-  assert.deepEqual(relativesToGive(relModel, apart.values, apart.valueOf, AS, 0), [BS]);
-});
-
-test('the tour of inconsistent pairs moves in reading order, wraps round, and leaves the selected pair’s own class behind', () => {
+test('the tour moves through the pairs it is given in reading order, wraps round, and passes over the ones to skip', () => {
   const split = new Set([AS, SB, SS]);
-  const at = (id) => selectionOfPair(relModel, id);
+  const at = (id) => selectionOfPair(shapes, id);
   assert.deepEqual(at(SB), { cursor: { row: 2, col: 1 }, facing: 0 });
-  assert.deepEqual(nextSplit(relModel, split, at(AS).cursor, 0, 1), at(SB));
-  assert.deepEqual(nextSplit(relModel, split, at(AS).cursor, 0, -1), at(SS));
-  assert.deepEqual(nextSplit(relModel, split, at(AS).cursor, 0, 1, classMembers(relModel, AS)), at(SS));
-  assert.deepEqual(nextSplit(relModel, split, at(SS).cursor, 0, 1), at(AS));
-  assert.equal(nextSplit(relModel, new Set([AS]), at(AS).cursor, 0, 1), null);
-  assert.equal(nextSplit(relModel, new Set(), at(AS).cursor, 0, 1), null);
-});
-
-test('marking a pair apart moves on to the next class still kerned inconsistently, reading the mark as made', () => {
-  const odd = valuesWith({ [AS]: -1 });
-  const from = selectionOfPair(relModel, AS);
-  assert.equal(nextAfterApart(relModel, odd.values, odd.valueOf, from.cursor, from.facing, [relModel.pairKeys[AS]]), null);
+  assert.deepEqual(nextSplit(shapes, split, at(AS).cursor, 0, 1), at(SB));
+  assert.deepEqual(nextSplit(shapes, split, at(AS).cursor, 0, -1), at(SS));
+  assert.deepEqual(nextSplit(shapes, split, at(AS).cursor, 0, 1, new Set([AS, SB])), at(SS));
+  assert.deepEqual(nextSplit(shapes, split, at(SS).cursor, 0, 1), at(AS));
+  assert.equal(nextSplit(shapes, new Set([AS]), at(AS).cursor, 0, 1), null);
+  assert.equal(nextSplit(shapes, new Set(), at(AS).cursor, 0, 1), null);
 });
 
 test('the server’s apart marks are read by facing pair key, and a side is named by its letter', () => {
@@ -847,12 +684,12 @@ test('the server’s apart marks are read by facing pair key, and a side is name
   assert.equal(isApart(model, marked, flippedHalf), false);
   assert.deepEqual([...indexValues(null).apart], []);
   assert.equal(pairLabel(model, flippedHalf), '·No[flipped] | ·Tea[half exit=x-height]');
-  assert.equal(pairLabel(relModel, AS), '·A | ·S');
+  assert.equal(pairLabel(shapes, AS), '·A | ·S');
 });
 
 test('the first shapes to compare before one second shape are those with a like edge, most alike first, and the rest of the column after', () => {
   // ·C is ·A but for a pixel on one row; the stem, the Tall ·D and the mirrored ·B are further off than a pixel a row.
-  assert.deepEqual(comparablesOf(relModel, AS, 'lead'), {
+  assert.deepEqual(comparablesOf(shapes, AS, 'lead'), {
     budget: 6,
     like: [{ id: CS, distance: 1, offset: 0 }],
     rest: [
@@ -862,7 +699,7 @@ test('the first shapes to compare before one second shape are those with a like 
     ],
   });
   // After ·S, ·A's diagonal and ·B's are as far from a stem as each other, and a pair is never its own comparable.
-  const after = comparablesOf(relModel, SB, 'follow');
+  const after = comparablesOf(shapes, SB, 'follow');
   assert.deepEqual(after.like, []);
   assert.deepEqual(
     after.rest.map((one) => one.id),
@@ -883,17 +720,17 @@ test('two edges are alike once the distance each is set from the junction is tak
 });
 
 test('a pair’s clearance is its closest gap moved by its value, and the value for a clearance undoes that', () => {
-  assert.equal(clearanceOf(relModel, AS, 0), 1);
-  assert.equal(clearanceOf(relModel, AS, -1), 0);
-  assert.equal(valueForClearance(relModel, CS, 0), -1);
-  assert.equal(valueForClearance(relModel, SS, 2), 1);
-  assert.equal(valueForClearance(relModel, SS, null), null);
+  assert.equal(clearanceOf(shapes, AS, 0), 1);
+  assert.equal(clearanceOf(shapes, AS, -1), 0);
+  assert.equal(valueForClearance(shapes, CS, 0), -1);
+  assert.equal(valueForClearance(shapes, SS, 2), 1);
+  assert.equal(valueForClearance(shapes, SS, null), null);
 });
 
 test('the comparison key steps through the relatives, the like first shapes and the like second shapes, and round again', () => {
-  assert.equal(nextComparison('junction'), 'lead');
+  assert.equal(nextComparison('both'), 'lead');
   assert.equal(nextComparison('lead'), 'follow');
-  assert.equal(nextComparison('follow'), 'junction');
+  assert.equal(nextComparison('follow'), 'both');
 });
 
 test('a pair of letters’ facing pairs are listed by second shape, so the pairs that share one stand together', () => {
@@ -955,13 +792,7 @@ test('up and down step through that order, and past either end give way to anoth
   assert.equal(stepInOrder([], 0, 1), null);
 });
 
-test('a tile names a relative’s relation in a word or two', () => {
-  assert.equal(relationWord({ relation: 'mirror', exact: true }), 'mirror');
-  assert.equal(relationWord({ relation: 'flip', exact: false }), '≈ upside down');
-  assert.equal(relationWord({ relation: 'turn', distance: 2 }), 'near half turn, 2 px');
-});
-
-test('the counts list the built font’s lag, the unwritten changes and the split groups only when there are any', () => {
+test('the counts list the built font’s lag, the unwritten changes and the pairs kerned differently only when there are any', () => {
   const settled = { runePairs: 7, facingPairs: 1234, kerned: 5, unbuilt: 0, unsent: 0, split: 0 };
   assert.deepEqual(
     countRows(settled).map((row) => [row.label, row.value, Boolean(row.sub)]),
@@ -978,7 +809,7 @@ test('the counts list the built font’s lag, the unwritten changes and the spli
     [
       ['not in the built font yet', '2'],
       ['changes being written', '1'],
-      ['shape-pair groups kerned differently', '3'],
+      ['kerned differently from similar pairs', '3'],
     ],
   );
 });

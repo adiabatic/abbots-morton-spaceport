@@ -641,7 +641,7 @@ export function createKernFeed({ root, host }) {
     return canvas;
   }
 
-  // A listed precedent as the model gives it: how its junction relates to the card's exemplar's, and the value it speaks for.
+  // A listed precedent as the model gives it: how its shapes relate to the card's exemplar's, and the value it speaks for.
   function precedentOf(id, one) {
     const model = host.model();
     feed.evidence ??= new Map(precedentsOf(model, one.exemplar, alikeContext(model, host.values(), host.valueOf)).map((precedent) => [precedent.id, precedent]));

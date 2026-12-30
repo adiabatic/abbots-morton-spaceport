@@ -2,13 +2,13 @@
 //
 // Editing: a change applies to the drawings at once and goes to the server through kern-writes.js, which holds the changes on their way, the values, and the tab's undo history. Presses on one scope close together become one `POST kern`, and one request goes at a time, each against the block the last reply named. A reply that took the change gives the server's values, which replace the edit; a conflict whose reply carries the block as it stands is sent once more against that block; a refusal or a second conflict drops the edit, so the drawing goes back, and shows the server's message beside the pair; a reply that says a cycle pass holds the runes keeps the edit, marked as waiting, until `GET kern` reports no pending change. `u` takes back the tab's newest change: one not sent yet is dropped, and any other the server undoes by its journal seq (`POST kern/undo`), or cancels while it still waits for a pass.
 //
-// Relatives: under the facing pairs, the detail panel lists the selected facing pair's relatives (`relativesOf`, the facing pairs whose junction is the same one, mirrored, upside down or turned half round), grouped by the value each takes, and its near relatives (`nearRelativesOf`). A class of relatives that takes more than one value is kerned inconsistently (`splitStanding`): its members are marked in the grid and in their detail rows, `r` and `w` move to the next and the previous such class, `y` sets the selected facing pair to the value most of its relatives take, `m` gives its value to every relative that differs, and `p` marks it as apart on purpose (`POST kern/apart`), which leaves it out of the comparison, and moves on.
+// Relatives: under the facing pairs, the detail panel lists the selected facing pair's relatives (kern-relatives.js), the facing pairs whose two shapes are like its own, each side's edge compared with the same side's, by the value they suggest. It is the feed's measure (kern-alike.js), and a pair is kerned differently from its relatives (`splitStanding`) when the feed would ask about it on their evidence: it is marked in the grid and in its detail row, `r` and `w` move to the next and the previous such pair, `y` sets the selected pair to the value its relatives suggest, `m` gives its value to the closest ones that differ, once it is pressed again to confirm, and `p` marks it as apart on purpose (`POST kern/apart`), which leaves it out of the comparison, and moves on.
 //
 // Layout: the facing pairs are listed by second shape (`facingOrder`), under a line naming it when the two letters have several, and only those with the selected pair's second shape are listed in full, the others as one line each, unless the checkbox above the list (`view.expandAll`, kept in localStorage) lists every second shape in full; the relatives and comparables are tiles, a small drawing with a name, a line and its buttons, the rest in the tile's tooltip.
 //
 // List mode: with the URL hash's `pairs` (`parsePairList`), the grid pane shows only the listed pairs, in the listed order, one cell each, drawn as the grid draws its cells (`paintCell`), a listed facing pair drawn and opened as itself, with a line above it that counts them and a button that leaves the list for the whole grid. A listed pair the inventory does not know, or whose letters never meet at a break, keeps its place with a note saying which (`listedNote`), and the cursor passes over the ones the inventory does not know. The grid's moves, `]` and `[`, and a move past either end of the detail panel's facing pairs stay among the listed pairs; any other move to a pair outside the list, the jump box's among them, leaves list mode as a new history entry, so the browser's Back returns to the list.
 //
-// Sections: an inventory with punctuation marks (the registry's kern glyphs) has four grids, of which the pane shows one (`view.section`): every letter before every letter, every letter before every mark, every mark before every letter, and every mark before every mark. The buttons beside the title, and `g`, choose it, and a move to a pair of another section (the jump box, a relative's tile, `r` and `w`) shows that pair's section. A mark is a rune of the inventory like any letter, with one shape on each side, so the detail panel, the edits and the relatives treat a pair with one as any other; its record is written to the letter's rune file when the letter leads, and to the mark's own entry of glyph_data/punctuation.yaml when the mark does. The namer dot is two marks, `·` and its lowered form before a Short letter, and Chromium kerns neither against a letter beside it, since it shapes the dot in a run of its own.
+// Sections: an inventory with punctuation marks (the registry's kern glyphs) has four grids, of which the pane shows one (`view.section`): every letter before every letter, every letter before every mark, every mark before every letter, and every mark before every mark. The buttons beside the title, and `g`, choose it, and a move to a pair of another section (the jump box, a relative's tile, `r` and `w`) shows that pair's section. A mark is a rune of the inventory like any letter, with one shape on each side, so the detail panel and the edits treat a pair with one as any other, while its relatives suggest a value by the clearance each has and not by its own value; its record is written to the letter's rune file when the letter leads, and to the mark's own entry of glyph_data/punctuation.yaml when the mark does. The namer dot is two marks, `·` and its lowered form before a Short letter, and Chromium kerns neither against a letter beside it, since it shapes the dot in a run of its own.
 //
 // Comparables: the section's three buttons, and `o`, choose what it lists (`view.compare`): the relatives, or the facing pairs with the same second shape whose first shape is like the selected pair's (`comparablesOf` with `COMPARE_LEAD`: every letter shaped like ·Ye before half ·Way), or those with the same first shape and a like second shape. Each row gives how alike the two shapes are, how far apart the pair's ink is where it is closest (`clearanceOf`) against the selected pair's, and buttons that tighten or loosen that pair in place or set it to the selected pair's clearance.
 //
@@ -19,8 +19,8 @@
 import { formatCount } from './render.js';
 import {
   BY_LIMIT,
+  COMPARE_BOTH,
   COMPARE_FOLLOW,
-  COMPARE_JUNCTION,
   COMPARE_LEAD,
   SCOPE_FACING,
   SCOPE_LETTERS,
@@ -29,7 +29,6 @@ import {
   blockOf,
   builtValue,
   carriedFacing,
-  classMembers,
   clearanceOf,
   comparablesOf,
   configNames,
@@ -58,8 +57,6 @@ import {
   moveFacing,
   moveGridCursor,
   moveListCursor,
-  nearRelativesOf,
-  nextAfterApart,
   nextComparison,
   nextSection,
   nextSplit,
@@ -71,11 +68,6 @@ import {
   reachChip,
   reachText,
   resolvePairList,
-  relationText,
-  relationWord,
-  relativesOf,
-  relativesToGive,
-  relativesValue,
   runePairAt,
   scopeRecord,
   sectionAxes,
@@ -86,7 +78,6 @@ import {
   selectionOfPair,
   sideLabel,
   signed,
-  splitStanding,
   stalenessLines,
   stepInOrder,
   stepListed,
@@ -105,6 +96,8 @@ import {
   pairDrawList,
   textDrawList,
 } from './kern-draw.js';
+import { alikeContext } from './kern-alike.js';
+import { CLOSE_RELATIVE, askToGive, askedWith, nextAfterApart, relationText, relationWord, relativesNote, relativesOf, splitStanding, stillAsked, valueToTake } from './kern-relatives.js';
 import { FEED_NEXT, clickGate, createKernFeed } from './kern-feed-view.js';
 import { CHANGES_ALL } from './kern-changes.js';
 import { CHANGES_OWNER, createKernChanges } from './kern-changes-view.js';
@@ -123,9 +116,8 @@ const CHANGES = 'changes';
 // How long after the last change the counts on the two panels' buttons are worked out again while neither is open.
 const FEED_COUNT_MS = 600;
 const COLOR_ROLES = [...ROLES, 'guide', 'text', 'muted', 'mark', 'differs'];
-// How many relatives a group of the detail panel lists before its "show all" button, and how many near relatives the panel lists.
+// How many relatives a group of the detail panel lists before its "show all" button.
 const GROUP_SHOWN = 8;
-const NEAR_SHOWN = 8;
 const GRID_CHIPS = { 'only across a ZWNJ': 'ZWNJ', 'only under ss10': 'ss10', 'only across a ZWNJ or under ss10': 'ZWNJ ss10' };
 // What to call the marks whose character no font of the page has, which the inventory labels with their glyph's name.
 const MARK_LABELS = { 'periodcentered.lowered': 'lowered namer dot', qsAngleParenLeft: 'left angle parenthesis', qsAngleParenRight: 'right angle parenthesis' };
@@ -236,10 +228,13 @@ export function createKernView({ root, bar, toast, writeSelection }) {
     requested: { pair: null, facing: null },
     messages: new Map(),
     note: null,
-    split: { pairs: new Set(), classes: 0 },
+    split: { pairs: new Map(), count: 0 },
+    // The state of the values that the relatives are read from, null once a value moves; what `m` asked (`askToGive`), until it is answered or no longer holds; and whether values came in while a note was open, which leaves the panes to redraw as it closes.
+    context: null,
+    giving: null,
+    missed: false,
     opened: new Set(),
-    near: { id: null, found: [] },
-    compare: COMPARE_JUNCTION,
+    compare: COMPARE_BOTH,
     // Whether every second shape's facing pairs are listed in full, not only the selected pair's (`EXPAND_STORAGE_KEY`).
     expandAll: loadExpandAll(),
     // The panel in the grid's place (`FEED`, `CHANGES`, or null for the grid), each one's URL key, and what the hidden grid needs as it closes (`paint` for its cells, `build` for its rows too).
@@ -286,10 +281,32 @@ export function createKernView({ root, bar, toast, writeSelection }) {
     if (separateClick(event)) writes.undo();
   }
 
-  // The facing pairs kerned differently from a relative, with the view's changes applied.
-  function stand() {
-    view.split = splitStanding(view.model, writes.values, valueOf);
+  // The state of the values, with the view's changes applied, that the relatives are read from, and with it `view.split`, the facing pairs kerned differently from theirs.
+  function contextNow() {
+    if (view.context === null) {
+      view.context = alikeContext(view.model, writes.values, valueOf);
+      view.split = splitStanding(view.model, writes.values, valueOf);
+    }
+    return view.context;
+  }
+
+  function splitNow() {
+    contextNow();
     return view.split;
+  }
+
+  // Take back what `m` asked, and the live region's words for it.
+  function dropGiving(said = '') {
+    if (!view.giving) return;
+    view.giving = null;
+    view.dom.live.textContent = said;
+  }
+
+  // Redraw the panes if values came in while a note was open, and say whether they did.
+  function redrawMissed() {
+    if (!view.missed) return false;
+    redrawPanes();
+    return true;
   }
 
   // What a change of the values redraws when it differs from the last one drawn.
@@ -451,7 +468,8 @@ export function createKernView({ root, bar, toast, writeSelection }) {
     relatives.addEventListener('click', (event) => {
       const pressed = event.target.closest?.('button[data-action]');
       if (pressed) {
-        relativesAction(pressed.dataset);
+        // A double click asks and does not answer.
+        if (pressed.dataset.action !== 'kern-give' || separateClick(event)) relativesAction(pressed.dataset);
         view.dom.detail.focus();
         return;
       }
@@ -564,7 +582,7 @@ export function createKernView({ root, bar, toast, writeSelection }) {
     }
     const withPairs = doc.rune_pairs.filter((entry) => entry.pairs.length > 0).length;
     const unsent = writes.unsent();
-    const split = stand().classes;
+    const split = splitNow().count;
     view.dom.counts.textContent = `${formatCount(doc.pairs.length)} facing pairs`;
     view.dom.counts.hidden = false;
     const rows = countRows({ runePairs: withPairs, facingPairs: doc.pairs.length, kerned, unbuilt, unsent, split });
@@ -694,7 +712,7 @@ export function createKernView({ root, bar, toast, writeSelection }) {
   }
 
   function paintRows() {
-    stand();
+    contextNow();
     if (view.list) {
       for (const [at, item] of view.list.entries()) paintCell(cellContext(view.dom.listCanvases[at], view.cell.width), 0, item.entry);
       return;
@@ -874,7 +892,7 @@ export function createKernView({ root, bar, toast, writeSelection }) {
     }
     const edit = writes.editOf(id);
     if (edit) what.append(el('span', `kern-pending ${edit.state}`, `changed here, ${EDIT_STATES[edit.state]}`));
-    if (view.split.pairs.has(id)) what.append(el('span', 'kern-differs', 'kerned differently from a relative: see Relatives below'));
+    if (view.split.pairs.has(id)) what.append(el('span', 'kern-differs', 'kerned differently from its relatives, listed below'));
     if (isApart(model, values, id)) what.append(el('span', 'kern-apart', 'kerned apart from its relatives on purpose (p takes the mark off)'));
     if (notInFont(model, values, id)) what.append(el('span', 'kern-mark', `not in the built font yet, which has ${signed(builtValue(model, values, id))}`));
     const number = el('div', `kern-value${value === 0 ? ' zero' : ''}`, signed(value));
@@ -999,7 +1017,7 @@ export function createKernView({ root, bar, toast, writeSelection }) {
     const { model } = view;
     if (!model) return;
     const typing = document.activeElement === view.dom.scope.noteInput;
-    stand();
+    contextNow();
     if (unlisted()) {
       view.dom.detail.replaceChildren(el('p', 'kern-empty', 'No listed pair names two letters the kern inventory has; the list says what it lacks.'));
       return;
@@ -1095,7 +1113,12 @@ export function createKernView({ root, bar, toast, writeSelection }) {
       },
       keeping: writes.keeping,
       refusal: writes.refusal,
-      answer: writes.answer,
+      answer: (given) => {
+        // The answer moves the drawings at once, before its reply redraws anything.
+        view.context = null;
+        view.behind ??= 'paint';
+        return writes.answer(given);
+      },
       approve: writes.approve,
       approvalOf: writes.approvalOf,
       write: (key, { push = false } = {}) => {
@@ -1119,6 +1142,9 @@ export function createKernView({ root, bar, toast, writeSelection }) {
       panelNow()?.close();
       view.panel = panel;
       view.note = null;
+      if (view.missed || view.giving) view.behind ??= 'paint';
+      dropGiving();
+      view.missed = false;
       showPanel();
     }
     if (panel === FEED) view.feedKey = key;
@@ -1200,10 +1226,11 @@ export function createKernView({ root, bar, toast, writeSelection }) {
     const item = at === null ? null : view.list[at];
     view.facing = item && item.id !== null ? listedFacing(currentEntry(), item) : carriedFacing(view.model, currentEntry(), previous);
     view.note = null;
+    dropGiving();
     view.opened.clear();
     syncSection();
     placeCursor();
-    renderDetail();
+    if (!redrawMissed()) renderDetail();
     showListed();
     announce();
     writeState({ push: push && !leaving });
@@ -1215,6 +1242,7 @@ export function createKernView({ root, bar, toast, writeSelection }) {
     const before = view.model.doc.pairs[entry.pairs[view.facing] ?? entry.pairs[0]].follow;
     view.facing = moveFacing(index, 0, entry.pairs.length);
     view.opened.clear();
+    dropGiving();
     if (!view.expandAll && view.model.doc.pairs[entry.pairs[view.facing]].follow !== before) {
       // Another second shape: its group opens in full and the one left collapses.
       renderDetail();
@@ -1267,7 +1295,7 @@ export function createKernView({ root, bar, toast, writeSelection }) {
   function setScope(mode) {
     view.scopeMode = mode;
     view.note = null;
-    renderDetail();
+    if (!redrawMissed()) renderDetail();
   }
 
   // Redraw what a change to the values or the edits moves: the grid's cells, the detail panel and the status lines.
@@ -1278,6 +1306,8 @@ export function createKernView({ root, bar, toast, writeSelection }) {
 
   // The open panel, or the grid's cells and the detail panel, with the counts on the panels' buttons.
   function redrawPanes() {
+    view.context = null;
+    view.missed = false;
     if (view.panel) {
       view.behind ??= 'paint';
       panelNow().refresh();
@@ -1338,7 +1368,7 @@ export function createKernView({ root, bar, toast, writeSelection }) {
 
   function closeNote() {
     view.note = null;
-    renderScope(currentEntry());
+    if (!redrawMissed()) renderScope(currentEntry());
     view.dom.detail.focus();
   }
 
@@ -1350,7 +1380,10 @@ export function createKernView({ root, bar, toast, writeSelection }) {
     const by = edit && edit.by !== null ? edit.by : record?.by;
     const why = view.dom.scope.noteInput.value;
     view.note = null;
-    if (by === undefined || by === null) return;
+    if (by === undefined || by === null) {
+      redrawMissed();
+      return;
+    }
     writes.change(scope, by, { why, now: true });
     view.dom.detail.focus();
   }
@@ -1391,8 +1424,9 @@ export function createKernView({ root, bar, toast, writeSelection }) {
       view.feed.forget();
       view.changes.forget();
     }
-    view.near = { id: null, found: [] };
     const { error, stale } = writes.receive(values, asked);
+    view.context = null;
+    dropGiving();
     view.refreshError = error;
     if (!error && !stale) view.drawn = drawnOf(values.body);
     view.colors = readColors();
@@ -1420,6 +1454,7 @@ export function createKernView({ root, bar, toast, writeSelection }) {
     const chosen = selectionFromState(view.model, pair, facing, view.list);
     view.cursor = chosen.cursor;
     view.facing = chosen.facing;
+    dropGiving();
     syncSection();
     placeCursor();
     renderDetail();
@@ -1484,12 +1519,15 @@ export function createKernView({ root, bar, toast, writeSelection }) {
       const drawn = drawnOf(values.body);
       const changed = drawn !== view.drawn;
       view.drawn = drawn;
+      view.context = null;
       if (inventoryMoved(view.model, writes.values)) {
         const selection = stateFromSelection(view.model, view.cursor, view.facing);
         await loadInventory();
         if (view.model && view.panel) panelNow().open(view.panel === FEED ? view.feedKey : view.changesKey);
         else if (view.model) applySelection(selection.pair, selection.facing);
-      } else if (changed && !view.note) {
+      } else if (changed && view.note) {
+        view.missed = true;
+      } else if (changed) {
         redrawPanes();
       }
       renderStatus();
@@ -1540,16 +1578,17 @@ export function createKernView({ root, bar, toast, writeSelection }) {
     } else if (action === 'kern-compare') {
       setCompare(nextComparison(view.compare));
     } else if (action === 'kern-take' || action === 'kern-give' || action === 'kern-apart') {
-      if (view.compare !== COMPARE_JUNCTION) toast('y, m and p act on the same-junction relatives; o shows them');
+      if (view.compare !== COMPARE_BOTH) toast('y, m and p act on the relatives; o shows them');
       else if (action === 'kern-take') takeRelatives();
       else if (action === 'kern-give') giveRelatives();
       else markApart();
     }
   }
 
-  // Choose what the relatives section lists: the same-junction relatives, or the pairs with a like first or second shape.
+  // Choose what the relatives section lists: the relatives, or the pairs with a like first or second shape.
   function setCompare(compare) {
     view.compare = compare;
+    dropGiving();
     view.opened.clear();
     renderRelatives();
   }
@@ -1567,12 +1606,13 @@ export function createKernView({ root, bar, toast, writeSelection }) {
     setFacing(facing, { push: push && !moves });
   }
 
-  // Move to the next (`step` 1) or the previous (`step` -1) facing pair kerned differently from a relative, past the selected pair's own class.
+  // Move to the next (`step` 1) or the previous (`step` -1) facing pair kerned differently from its relatives, past the ones the feed asks about together with the selected pair.
   function jumpSplit(step) {
     const id = selectedPair();
-    const found = nextSplit(view.model, stand().pairs, view.cursor, view.facing, step, id === null ? null : classMembers(view.model, id));
+    const split = splitNow();
+    const found = nextSplit(view.model, split.pairs, view.cursor, view.facing, step, id === null ? null : askedWith(split, id));
     if (found) goTo(found);
-    else toast(view.split.classes > 0 ? 'This is the only group of matching shape pairs kerned differently' : 'No matching shape pairs are kerned differently');
+    else toast(split.count > 0 ? 'No other shape pair is kerned differently from its relatives' : 'No shape pair is kerned differently from its relatives');
   }
 
   // Set the selected facing pair's own record to `value`.
@@ -1584,36 +1624,51 @@ export function createKernView({ root, bar, toast, writeSelection }) {
     writes.change(facingScope(view.model, id), value);
   }
 
-  // Set the selected facing pair to the value most of its relatives take.
+  // Set the selected facing pair to the value its relatives suggest.
   function takeRelatives() {
     const id = selectedPair();
     if (id === null) return;
-    const found = relativesValue(view.model, writes.values, valueOf, id);
-    if (found.value !== null) takeValue(id, found.value);
-    else if (found.tied.length === 0) toast('This shape pair has no relative to take a value from');
-    else toast(`Its relatives are split between ${found.tied.map(signed).join(' and ')}; choose one in the list`);
+    const { value, refusal } = valueToTake(contextNow(), id);
+    if (refusal) toast(refusal);
+    else takeValue(id, value);
   }
 
-  // Give the selected facing pair's value to every relative that has another and is not marked apart, each as its own record's change.
+  // Give the selected facing pair's value to its closest relatives that have another (`askToGive`), each as its own record's change, once the key is pressed again on the list of them.
   function giveRelatives() {
     const id = selectedPair();
     if (id === null) return;
-    const value = valueOf(id);
-    const targets = relativesToGive(view.model, writes.values, valueOf, id, value);
-    if (targets.length === 0) {
-      toast('Every relative not marked apart already has this value');
+    const context = contextNow();
+    const count = (ids) => `${ids.length} relative${ids.length === 1 ? '' : 's'}`;
+    if (stillAsked(context, view.giving, id)) {
+      const { value, ids } = view.giving;
+      dropGiving(`${signed(value)} given to ${count(ids)}`);
+      for (const target of ids) writes.change(facingScope(view.model, target), value, { now: true, quiet: true });
+      redraw();
       return;
     }
-    for (const target of targets) writes.change(facingScope(view.model, target), value, { now: true, quiet: true });
-    view.dom.live.textContent = `${signed(value)} given to ${targets.length} relative${targets.length === 1 ? '' : 's'}`;
-    redraw();
+    const { refusal, ...asked } = askToGive(context, id);
+    if (refusal) {
+      toast(refusal);
+      return;
+    }
+    view.giving = asked;
+    renderRelatives();
+    view.dom.relatives.querySelector('.kern-giving')?.scrollIntoView({ block: 'nearest' });
+    view.dom.live.textContent = `Set ${count(asked.ids)} to ${signed(asked.value)}? m again to confirm, Escape to cancel`;
+  }
+
+  // Leave the relatives `m` asked about as they are.
+  function cancelGiving() {
+    if (!view.giving) return;
+    dropGiving('The relatives were left as they are');
+    renderRelatives();
   }
 
   function apartBody(ids, apart) {
     return { pairs: ids.map((id) => ({ lead: view.model.doc.sides[view.model.doc.pairs[id].lead].name, follow: view.model.doc.sides[view.model.doc.pairs[id].follow].name })), apart };
   }
 
-  // Mark the selected facing pair as kerned apart from its relatives on purpose and move to the next class kerned differently, or take the mark off and stay.
+  // Mark the selected facing pair as kerned apart from its relatives on purpose and move to the next one kerned differently, or take the mark off and stay.
   function markApart() {
     const id = selectedPair();
     if (id === null) return;
@@ -1621,28 +1676,25 @@ export function createKernView({ root, bar, toast, writeSelection }) {
       writes.apart(apartBody([id], false));
       return;
     }
-    if (relativesOf(view.model, id).length === 0) {
+    const { groups, apart, silent } = relativesOf(contextNow(), id);
+    if (groups.length + apart.length + silent.length === 0) {
       toast('This shape pair has no relative to be kerned apart from');
       return;
     }
     writes.apart(apartBody([id], true));
-    const next = nextAfterApart(view.model, writes.values, valueOf, view.cursor, view.facing, [view.model.pairKeys[id]]);
+    const next = nextAfterApart(view.model, writes.values, valueOf, view.cursor, view.facing);
     if (next) goTo(next);
-    else toast('No other matching shape pairs are kerned differently');
+    else toast('No other shape pair is kerned differently from its relatives');
   }
 
-  // A button of the relatives section: take a group's value, mark a group apart or take its marks off, or list a group in full.
+  // A button of the relatives section: take a group's value, list a group in full, choose what the section lists, kern a tile's own pair, or do what a key does.
   function relativesAction(data) {
     const id = selectedPair();
     if (id === null) return;
     if (data.action === 'kern-take-value') {
       takeValue(id, Number(data.value));
-    } else if (data.action === 'kern-apart-group' || data.action === 'kern-together-group') {
-      const apart = data.action === 'kern-apart-group';
-      const ids = relativesOf(view.model, id)
-        .map((relative) => relative.id)
-        .filter((one) => isApart(view.model, writes.values, one) !== apart && (!apart || valueOf(one) === Number(data.value)));
-      if (ids.length > 0) writes.apart(apartBody(ids, apart));
+    } else if (data.action === 'kern-give-cancel') {
+      cancelGiving();
     } else if (data.action === 'kern-show-group') {
       view.opened.add(data.group);
       renderRelatives();
@@ -1674,7 +1726,7 @@ export function createKernView({ root, bar, toast, writeSelection }) {
     return clearance === null ? 'no ink on the same or neighboring rows' : `closest ink ${clearance} px, rows one apart counted`;
   }
 
-  // A tile of the relatives section: a facing pair drawn small as its two shapes alone at its value, its name (`label`), a line under it, and the buttons that tighten and loosen it in place. A relative's line is how its junction relates to the selected pair's; with `ownClearance` given the tile is a comparable, its line is its clearance, in color when it is not the selected pair's, and it has the button that sets it to that clearance. The rest is in the tile's tooltip, and a click on the tile goes to the pair as a new history entry.
+  // A tile of the relatives section: a facing pair drawn small as its two shapes alone at its value, its name (`label`), a line under it, and the buttons that tighten and loosen it in place. A relative's line is how like the selected pair it is; with `ownClearance` given the tile is a comparable, its line is its clearance, in color when it is not the selected pair's, and it has the button that sets it to that clearance. The rest is in the tile's tooltip, and a click on the tile goes to the pair as a new history entry.
   function relativeTile(relative, own, label, ownClearance = undefined) {
     const { model } = view;
     const { values } = writes;
@@ -1687,7 +1739,8 @@ export function createKernView({ root, bar, toast, writeSelection }) {
     const source = deciderText(decidersOf(model, values, relative.id));
     tile.title = [
       pairLabel(model, relative.id),
-      comparable ? likenessText(relative) : relationText(relative),
+      comparable ? likenessText(relative) : relationText(model, own.id, relative),
+      ...(relative.gives !== undefined && relative.gives !== value ? [`at ${signed(value)}, with its own clearance, it suggests ${signed(relative.gives)} for the selected pair`] : []),
       clearanceText(clearance),
       reachText(pair.reach),
       source ? `decided by ${source}` : 'no record: the default spacing',
@@ -1697,7 +1750,7 @@ export function createKernView({ root, bar, toast, writeSelection }) {
     const line = comparable
       ? el('span', `kern-clearance${clearance === ownClearance ? '' : ' differs'}`, clearance === null ? 'no near ink' : `${clearance} px apart`)
       : el('span', 'kern-relation', relationWord(relative));
-    const number = el('span', `kern-value${value === 0 ? ' zero' : ''}${comparable || value === own ? '' : ' differs'}${edit ? ' pending' : ''}`, signed(value));
+    const number = el('span', `kern-value${value === 0 ? ' zero' : ''}${comparable || (relative.gives ?? value) === own.value ? '' : ' differs'}${edit ? ' pending' : ''}`, signed(value));
     const adjust = el('div', 'kern-row-actions');
     adjust.append(
       rowButton('−', 'kern-row-tighten', 'Tighten this pair by a pixel, as its own record', relative.id),
@@ -1710,7 +1763,7 @@ export function createKernView({ root, bar, toast, writeSelection }) {
   }
 
   // The selected facing pair as the first tile of a list, for comparison with the tiles after it.
-  function ownTile(id, own, line) {
+  function ownTile({ id, value: own }, line) {
     const tile = el('li', 'kern-tile own');
     tile.title = `${pairLabel(view.model, id)}\nthe selected shape pair, drawn alone`;
     const adjust = el('div', 'kern-row-actions');
@@ -1734,7 +1787,7 @@ export function createKernView({ root, bar, toast, writeSelection }) {
     toggle.setAttribute('role', 'group');
     toggle.setAttribute('aria-label', 'What to compare this shape pair with');
     const choices = [
-      [COMPARE_JUNCTION, 'Same junction', 'The shape pairs whose junction is this one, mirrored, upside down or turned half round'],
+      [COMPARE_BOTH, 'Both shapes alike', 'The shape pairs whose first and second shapes are both like this pair’s'],
       [COMPARE_LEAD, `Like ${lead} before ${follow}`, `The first shapes shaped like ${lead} that meet ${follow} at a break`],
       [COMPARE_FOLLOW, `Like ${follow} after ${lead}`, `The second shapes shaped like ${follow} that ${lead} meets at a break`],
     ];
@@ -1755,8 +1808,8 @@ export function createKernView({ root, bar, toast, writeSelection }) {
     const lead = sideLabel(model, pair.lead);
     const follow = sideLabel(model, pair.follow);
     const leading = view.compare === COMPARE_LEAD;
-    const own = valueOf(id);
-    const ownClearance = clearanceOf(model, id, own);
+    const own = { id, value: valueOf(id) };
+    const ownClearance = clearanceOf(model, id, own.value);
     const found = comparablesOf(model, id, view.compare);
     const nodes = [el('h4', null, leading ? `Before ${follow}: first shapes like ${lead}` : `After ${lead}: second shapes like ${follow}`)];
     const shape = leading ? lead : follow;
@@ -1771,7 +1824,7 @@ export function createKernView({ root, bar, toast, writeSelection }) {
     );
     const label = (comparable) => sideLabel(model, leading ? model.doc.pairs[comparable.id].lead : model.doc.pairs[comparable.id].follow);
     const ownLine = ownClearance === null ? 'no near ink' : `${ownClearance} px apart`;
-    nodes.push(tileList([ownTile(id, own, ownLine), ...found.like.map((comparable) => relativeTile(comparable, own, label(comparable), ownClearance))]));
+    nodes.push(tileList([ownTile(own, ownLine), ...found.like.map((comparable) => relativeTile(comparable, own, label(comparable), ownClearance))]));
     if (found.rest.length > 0) {
       if (view.opened.has('rest')) {
         nodes.push(el('h4', null, leading ? `The other first shapes before ${follow}` : `The other second shapes after ${lead}`));
@@ -1785,99 +1838,77 @@ export function createKernView({ root, bar, toast, writeSelection }) {
     return nodes;
   }
 
-  function relativeGroup(name, title, relatives, own, buttons) {
+  // A group of relatives under a heading, with its buttons: `shown`, or all of `relatives` once the group is opened in full. A heading that counts each two letters once counts fewer than the button does, which counts every facing pair.
+  function relativeGroup(name, title, { relatives, shown = relatives.slice(0, GROUP_SHOWN) }, own, buttons = []) {
     const group = el('div', 'kern-relative-group');
     const head = el('div', 'kern-relative-head');
     head.append(el('span', null, title), ...buttons);
-    const open = view.opened.has(name) || relatives.length <= GROUP_SHOWN + 1;
-    const list = tileList((open ? relatives : relatives.slice(0, GROUP_SHOWN)).map((relative) => relativeTile(relative, own, pairLabel(view.model, relative.id))));
-    group.append(head, list);
+    const open = view.opened.has(name) || relatives.length <= shown.length;
+    group.append(head, tileList((open ? relatives : shown).map((relative) => relativeTile(relative, own, pairLabel(view.model, relative.id)))));
     if (!open) {
-      const more = button(`show all ${relatives.length}`, 'kern-show-group', 'List every relative of this group');
+      const more = button(`show all ${relatives.length} shape pairs`, 'kern-show-group', 'List every relative of this group. The heading counts two letters once, however many of their stances and ligatures are here');
       more.dataset.group = name;
       group.append(more);
     }
     return group;
   }
 
-  // The relatives section of the detail panel, for the selected facing pair: what its relatives are and whether they agree, the keys' buttons, the pair drawn alone for comparison, its relatives grouped by the value each takes (those that differ first, the largest group first), those marked apart, and its nearest near relatives.
+  // The relatives `m` is about to change, with the buttons that change them and that leave them.
+  function givingGroup(own, relatives) {
+    const group = relativeGroup('giving', `Set ${relatives.length === 1 ? 'this relative' : `these ${relatives.length} relatives`} to ${signed(own.value)}?`, { relatives, shown: relatives }, own, [
+      button('change', 'kern-give', 'Give each of these the selected pair’s value, as its own record', ['m']),
+      button('cancel', 'kern-give-cancel', 'Leave them as they are', ['Esc']),
+    ]);
+    group.classList.add('kern-giving');
+    return group;
+  }
+
+  // The relatives section of the detail panel, for the selected facing pair: what its relatives suggest, the keys' buttons, the pair drawn alone for comparison, its relatives grouped by the value each suggests, the one with the most behind it first and in each group one for each two letters until it is opened in full, those marked apart, and those that suggest nothing.
   function renderRelatives() {
     const { model } = view;
-    const { values } = writes;
     const box = view.dom.relatives;
     const id = selectedPair();
     if (id === null) {
       box.replaceChildren();
       return;
     }
-    if (view.compare !== COMPARE_JUNCTION) {
+    if (view.compare !== COMPARE_BOTH) {
       box.replaceChildren(compareToggle(id), ...comparableNodes(id));
       return;
     }
-    const own = valueOf(id);
-    const apart = isApart(model, values, id);
-    const relatives = relativesOf(model, id);
-    const counted = relatives.filter((relative) => !isApart(model, values, relative.id));
-    const marked = relatives.filter((relative) => isApart(model, values, relative.id));
-    const groups = new Map();
-    for (const relative of counted) {
-      const value = valueOf(relative.id);
-      if (!groups.has(value)) groups.set(value, []);
-      groups.get(value).push(relative);
-    }
-    const differing = counted.length - (groups.get(own)?.length ?? 0);
-    const nodes = [compareToggle(id), el('h4', null, `Relatives of ${pairLabel(model, id)}`)];
-    let note;
-    if (relatives.length === 0) note = 'No other shape pair has this junction.';
-    else if (apart) note = 'Marked as kerned apart from its relatives on purpose, so it is compared with none of them.';
-    else if (differing === 0) note = `${counted.length === 1 ? 'The one shape pair' : `All ${counted.length} shape pairs`} with this junction ${counted.length === 1 ? 'has' : 'have'} this value.`;
-    else note = `${differing} of the ${counted.length} shape pair${counted.length === 1 ? '' : 's'} with this junction ${differing === 1 ? 'has' : 'have'} another value.`;
-    nodes.push(el('p', `kern-relatives-note${differing > 0 && !apart ? ' differs' : ''}`, note));
+    const context = contextNow();
+    if (!stillAsked(context, view.giving, id)) dropGiving();
+    const own = { id, value: valueOf(id) };
+    const letters = sectionOf(model, view.cursor) === SECTION_LETTERS;
+    const { groups, apart, silent } = relativesOf(context, id);
+    const { text, differs } = relativesNote(context, id, view.split);
     const actions = el('div', 'kern-actions');
+    const marked = isApart(model, writes.values, id);
     actions.append(
-      button('take their value', 'kern-take', 'Set this shape pair to the value most of its relatives take', ['y']),
-      button('give them this value', 'kern-give', 'Set every relative that has another value, and is not marked apart, to this shape pair’s value', ['m']),
-      button(apart ? 'not apart' : 'apart on purpose', 'kern-apart', 'Mark this shape pair as kerned apart from its relatives on purpose, so it is compared with none of them, and move to the next group kerned differently; on a marked pair, take the mark off', ['p']),
-      button('previous', 'kern-prev-split', 'The previous group of matching shape pairs kerned differently', ['w']),
-      button('next', 'kern-next-split', 'The next group of matching shape pairs kerned differently', ['r']),
+      button('take their value', 'kern-take', 'Set this shape pair to the value its relatives suggest', ['y']),
+      ...(letters ? [button('give them this value', 'kern-give', `Set the relatives at most ${CLOSE_RELATIVE} px off that have another value, and are not marked apart, to this shape pair’s value; asks once more first`, ['m'])] : []),
+      button(marked ? 'not apart' : 'apart on purpose', 'kern-apart', 'Mark this shape pair as kerned apart from its relatives on purpose, so it is compared with none of them, and move to the next one kerned differently; on a marked pair, take the mark off', ['p']),
+      button('previous', 'kern-prev-split', 'The previous shape pair kerned differently from its relatives', ['w']),
+      button('next', 'kern-next-split', 'The next shape pair kerned differently from its relatives', ['r']),
     );
-    nodes.push(actions);
-    if (relatives.length > 0) {
-      const ownClearance = clearanceOf(model, id, own);
-      nodes.push(tileList([ownTile(id, own, ownClearance === null ? 'no near ink' : `${ownClearance} px apart`)]));
+    const nodes = [compareToggle(id), el('h4', null, `Relatives of ${pairLabel(model, id)}`), el('p', `kern-relatives-note${differs ? ' differs' : ''}`, text), actions];
+    if (view.giving) {
+      const relatives = new Map(groups.flatMap((group) => group.relatives).map((relative) => [relative.id, relative]));
+      nodes.push(givingGroup(own, view.giving.ids.map((target) => relatives.get(target))));
     }
-    const ordered = [...groups].sort((one, other) => Number(one[0] === own) - Number(other[0] === own) || other[1].length - one[1].length || one[0] - other[0]);
-    for (const [value, members] of ordered) {
-      const count = `${members.length} relative${members.length === 1 ? '' : 's'}`;
-      const buttons = [];
-      if (value !== own) {
-        const take = button(`take ${signed(value)}`, 'kern-take-value', `Set this shape pair to ${signed(value)}`);
-        take.dataset.value = String(value);
-        const part = button(members.length === 1 ? 'mark it apart' : `mark these ${members.length} apart`, 'kern-apart-group', 'Mark every relative at this value as kerned apart from the others on purpose');
-        part.dataset.value = String(value);
-        buttons.push(take, part);
-      }
-      nodes.push(relativeGroup(`value:${value}`, value === own ? `${count} at ${signed(value)}, as this one` : `${count} at ${signed(value)}`, members, own, buttons));
+    if (groups.length + apart.length + silent.length > 0) {
+      const clearance = clearanceOf(model, id, own.value);
+      nodes.push(tileList([ownTile(own, clearance === null ? 'no near ink' : `${clearance} px apart`)]));
     }
-    if (marked.length > 0) {
-      nodes.push(
-        relativeGroup('apart', `${marked.length} marked apart on purpose, and compared with none`, marked, own, [
-          button(marked.length === 1 ? 'take the mark off' : 'take the marks off', 'kern-together-group', 'Compare these with their relatives again'),
-        ]),
-      );
+    for (const { gives, relatives, votes, undone } of groups) {
+      const take = button(`take ${signed(gives)}`, 'kern-take-value', `Set this shape pair to ${signed(gives)}`);
+      take.dataset.value = String(gives);
+      const count = `${votes.length} ${letters ? 'at' : votes.length === 1 ? 'suggests' : 'suggest'} ${signed(gives)}`;
+      const title = [count, ...(gives === own.value ? ['as this one'] : []), ...(undone > 0 ? [`${undone === votes.length ? '' : `${undone} of them `}not kerned yet`] : [])].join(', ');
+      nodes.push(relativeGroup(`value:${gives}`, title, { relatives, shown: votes.slice(0, GROUP_SHOWN) }, own, gives === own.value ? [] : [take]));
     }
-    if (view.near.id !== id) view.near = { id, found: nearRelativesOf(model, id) };
-    const near = [...view.near.found].sort((one, other) => one.distance - other.distance || Number(valueOf(one.id) === own) - Number(valueOf(other.id) === own) || one.id - other.id);
-    if (near.length > 0) {
-      const open = view.opened.has('near') || near.length <= NEAR_SHOWN + 1;
-      nodes.push(el('h4', null, `Near relatives (${near.length})`));
-      nodes.push(tileList((open ? near : near.slice(0, NEAR_SHOWN)).map((relative) => relativeTile(relative, own, pairLabel(model, relative.id)))));
-      if (!open) {
-        const more = button(`show all ${near.length}`, 'kern-show-group', 'List every near relative');
-        more.dataset.group = 'near';
-        nodes.push(more);
-      }
-    }
+    if (apart.length > 0) nodes.push(relativeGroup('apart', `${apart.length} marked apart on purpose, and not compared`, { relatives: apart }, own));
+    if (silent.length > 0) nodes.push(relativeGroup('silent', `${silent.length} like it that suggest${silent.length === 1 ? 's' : ''} nothing`, { relatives: silent }, own));
     box.replaceChildren(...nodes);
   }
 
@@ -1891,7 +1922,8 @@ export function createKernView({ root, bar, toast, writeSelection }) {
 
   // Take back what a key asked about before writing it.
   function cancel() {
-    panelNow()?.cancel();
+    if (view.panel) panelNow().cancel();
+    else cancelGiving();
   }
 
   // Take the focus back from a field that Escape left, so the keys an element in focus answers to, such as Enter on a change, go on working.
