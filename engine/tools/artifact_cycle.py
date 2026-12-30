@@ -1337,7 +1337,7 @@ class Plan:
         )
 
     def contracts_type_check(self) -> bool:
-        """Return whether gate:engine-contracts asks for the type check beside its suite (`engine.tools.pyright_gate`): on a pass that skips gate:make-test, which runs it otherwise, or that leaves the skip to that gate's wrapper. An edit under engine/ alone moves the engine suite's key and pyright's but not gate:make-test's. The check still skips on its own green record, so it starts in both gates only when an undecided gate:make-test runs over changed Python."""
+        """Return whether gate:engine-contracts asks for the type check beside its suite (`engine.tools.pyright_gate`): on a pass that skips gate:make-test, which runs it otherwise, or that leaves the skip to that gate's wrapper. An edit under engine/ alone moves the engine suite's key and pyright's but not gate:make-test's. The check still skips on its own green record, and a run that begins it while the other gate's check runs waits for that check and skips on its green (`pyright_gate.begin`), so the second gate type-checks the tree only when the first gate's check did not record a green over the same closure, or when the lock file could not be opened or locked."""
         return self.skip_make_test or self.make_test_undecided()
 
     def argv(self, name: str) -> list[str]:

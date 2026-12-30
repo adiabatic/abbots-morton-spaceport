@@ -2,7 +2,7 @@
 
 The tree is the git worktree that holds the hook input's `cwd`, which follows the agent into a worktree it has entered, so a worktree session checks that worktree and not the checkout the session started in. An input with no `cwd` is taken to be about the checkout the hook runs from, and a `cwd` in no worktree of this repository is left alone. A tree other than the checkout the hook runs from is checked by that tree's own copy of this module, started in that tree (`_hand_over`), so the check, the closure and the green record are the ones that tree's gate uses. The hook hands a tree over only when the tree's closure differs from the one the running checkout last checked green: equal fingerprints mean equal sources, this module's and the gate's among them, so a worktree whose Python matches that green starts no pyright and no `uv` environment. A tree whose branch has no copy of this module is left to its gates.
 
-The check is `pyright_gate`'s: the tree once per platform view (`pyright_gate.check_platforms`), keyed on the tree's pyright closure (`pyright_gate.closure_fingerprint`), recorded in the gate's green record (`cycle_paths.PYRIGHT_GREEN`) by the gate's own `conclude`. A green from the hook or from the gate skips both. One hook check runs at a time on the machine (`CHECK_LOCK`), and a stop that waited for another one's check reads the records again before it starts its own, so stops that overlap over one closure run pyright once. A stop that has waited `CHECK_WAIT` seconds for the lock skips the check and tells the user.
+The check is `pyright_gate`'s: the tree once per platform view (`pyright_gate.check_platforms`), keyed on the tree's pyright closure (`pyright_gate.closure_fingerprint`), recorded in the gate's green record (`cycle_paths.PYRIGHT_GREEN`) by the gate's own `conclude`. A green from the hook or from the gate skips both. One hook check runs at a time on the machine (`CHECK_LOCK`), and it also holds the tree's type-check lock (`cycle_paths.PYRIGHT_LOCK`), which a `make test` or `make test-engine` check holds from before it reads the green record until it skips or its process exits (`pyright_gate.begin`). A stop that waited for either lock reads the records again before it starts its own check, so stops that overlap over one closure run pyright once, and a stop that overlaps a gate's green check over its closure runs none. A stop that has waited `CHECK_WAIT` seconds for the two locks skips the check and tells the user.
 
 The hook speaks only through the JSON it prints on stdout, and it exits 0 whatever it decides; the settings command turns any other exit, such as `uv`'s 2 when it cannot read pyproject.toml or uv.lock, into 1, which Claude Code takes as a failed hook and not as a block. So only this module's own decision keeps a turn going. A failing check is stored with its output (`REPORTED`), and each agent that stops over that closure is told once: the hook prints `decision: "block"` with pyright's output as the `reason`, which Claude Code gives the agent as the reason its turn goes on, and adds the agent (`agent_key`: the session, and the subagent within it) to the agents told. A stop over a closure whose failure is stored starts no pyright, and the hook says nothing to an agent already told. Errors left in place then cost each later stop one closure fingerprint, and in a handed-over worktree also the start of that worktree's `uv run python`. The check covers the whole tree, so the message says the errors may come from another agent or an earlier turn. The hook blocks a stop at most once in a row: when the input's `stop_hook_active` says the turn is already going on because of a Stop hook, errors the agent has not been told go to the user in a `systemMessage`, the turn ends, and the agent is not counted as told, so its next stop that is not a continuation gives it the stored errors. Claude Code's hook reference advises that check for a condition that may never resolve. A run that is not a type check of every platform view (an exit other than 0 and 1, or an exit 1 whose output lacks a pyright count line, `SUMMARY`, in some platform view) records nothing and reaches only the user, and the next stop over that closure tries again; so does a handed-over hook that fails to start, exits nonzero with no JSON on stdout, or prints something on stdout that is not JSON.
 """
@@ -34,7 +34,7 @@ REPORTED = Path("engine", "out", "pyright-hook-reported.json")
 REPORTED_LOCK = Path("engine", "out", "pyright-hook-reported.lock")
 # The machine's lock on the hook's check, per user and outside every checkout, so hooks in every clone and worktree run one check at a time. It is not the gate lock (`cycle_paths.GATE_LOCK`), which a gate holds for minutes.
 CHECK_LOCK = Path("/tmp") / f"abbots-morton-spaceport-pyright-hook-{os.getuid()}.lock"
-# The seconds a stop waits for `CHECK_LOCK` before it skips the check, under the 300-second timeout that `.claude/settings.json` gives the hook.
+# The seconds a stop waits for `CHECK_LOCK` and `cycle_paths.PYRIGHT_LOCK` together before it skips the check, under the 300-second timeout that `.claude/settings.json` gives the hook.
 CHECK_WAIT = 240.0
 # Set on the hook that another checkout's hook starts in a tree (`_hand_over`), which checks that tree or nothing.
 HANDED_OVER_ENV = "AMS_PYRIGHT_HOOK_HANDED_OVER"
@@ -184,11 +184,13 @@ def check_tree(tree: Path, event: dict) -> dict | None:
     answer = _answer_without_a_check(tree, before, key, continuing)
     if answer is not None:
         return answer[0]
-    with _locked(CHECK_LOCK, wait=CHECK_WAIT) as held:
-        if not held:
-            return {
-                "systemMessage": f"pyright did not check {tree}: another hook's check held the lock for {CHECK_WAIT:.0f} s. The next stop tries again."
-            }
+    deadline = time.monotonic() + CHECK_WAIT
+    with contextlib.ExitStack() as locks:
+        for lock in (CHECK_LOCK, cycle_paths.PYRIGHT_LOCK):
+            if not locks.enter_context(_locked(lock, wait=max(0.0, deadline - time.monotonic()))):
+                return {
+                    "systemMessage": f"pyright did not check {tree}: another type check held its lock for {CHECK_WAIT:.0f} s. The next stop tries again."
+                }
         answer = _answer_without_a_check(tree, before, key, continuing)
         if answer is not None:
             return answer[0]

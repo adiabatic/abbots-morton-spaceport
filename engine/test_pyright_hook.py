@@ -1,4 +1,4 @@
-"""Tests for `engine/tools/pyright_hook.py`, the Claude Code hook that type-checks a tree when an agent's turn ends: which tree it checks and who checks it, when it skips before any pyright starts, which agent is told what and when, what reaches only the user, and that `.claude/settings.json` runs it on Stop and SubagentStop and runs no pyright after an edit. Each tree is a git repository under `tmp_path`, and the pyright run is stubbed, because the suite's own pyright run is the real check. Another tree's copy of the hook is stubbed too, or is a `sh` child that fails the way `uv` does; the settings command itself runs for real only against projects `uv` cannot read, where it stops before any Python starts."""
+"""Tests for `engine/tools/pyright_hook.py`, the Claude Code hook that type-checks a tree when an agent's turn ends: which tree it checks and who checks it, when it skips before any pyright starts, which agent is told what and when, how its check and a `make test` check wait for each other's lock, what reaches only the user, and that `.claude/settings.json` runs it on Stop and SubagentStop and runs no pyright after an edit. Each tree is a git repository under `tmp_path`, and the pyright run is stubbed, because the suite's own pyright run is the real check. Another tree's copy of the hook is stubbed too, or is a `sh` child that fails the way `uv` does; the settings command itself runs for real only against projects `uv` cannot read, where it stops before any Python starts."""
 
 import fcntl
 import io
@@ -335,6 +335,66 @@ def test_a_stop_that_waits_too_long_for_another_check_skips_its_own_and_tells_th
 ):
     monkeypatch.setattr(ph, "CHECK_WAIT", 0.3)
     fd = os.open(ph.CHECK_LOCK, os.O_RDWR | os.O_CREAT, 0o644)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        message = _message(ph.run_hook(_event(repo), root=repo))
+    finally:
+        os.close(fd)
+    assert f"pyright did not check {repo}" in message
+    assert pyright.trees == [] and not (repo / ph.REPORTED).exists()
+
+
+def test_a_stop_that_waited_for_a_gate_s_check_skips_on_its_green(repo, pyright, monkeypatch):
+    """A `make test` or `make test-engine` check holds the type check's lock until its process exits and records its green. A stop that overlaps it waits for that lock and, finding the green, starts no pyright."""
+    fingerprint = ph.pyright_gate.closure_fingerprint(repo)
+    assert fingerprint is not None
+    first_look = threading.Event()
+    answer = ph._answer_without_a_check
+
+    def looked(*args):
+        found = answer(*args)
+        first_look.set()
+        return found
+
+    monkeypatch.setattr(ph, "_answer_without_a_check", looked)
+    results: list[dict | None] = []
+    cycle_paths.PYRIGHT_LOCK.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(cycle_paths.PYRIGHT_LOCK, os.O_RDWR | os.O_CREAT, 0o644)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        waiter = threading.Thread(target=lambda: results.append(ph.run_hook(_event(repo), root=repo)))
+        waiter.start()
+        assert first_look.wait(timeout=30)
+        ph.pyright_gate.record_green(cycle_paths.PYRIGHT_GREEN, fingerprint)
+    finally:
+        os.close(fd)
+    waiter.join(timeout=30)
+    assert results == [None]
+    assert pyright.trees == []
+
+
+def test_a_gate_check_that_begins_during_a_stop_s_check_skips_on_its_green(repo, pyright, capsys):
+    """The stop's check holds the type check's lock, so a gate that begins its check meanwhile waits for it and skips on the green the stop records."""
+    pyright.returncode = 0
+    pyright.output = GREEN
+    gates: list[ph.pyright_gate.Check | None] = []
+    pyright.during = lambda tree: gates.append(
+        ph.pyright_gate.begin({ph.pyright_gate.PYRIGHT_ENV: "1"}, repo)
+    )
+    assert ph.run_hook(_event(repo), root=repo) is None
+    assert pyright.trees == [repo]
+    [gate] = gates
+    assert gate is not None and gate._waiter is not None
+    assert gate.wait() == 0 and gate.process is None
+    assert "pyright: SKIPPED" in capsys.readouterr().out
+
+
+def test_a_stop_that_waits_too_long_for_a_gate_s_check_skips_its_own_and_tells_the_user(
+    repo, pyright, monkeypatch
+):
+    monkeypatch.setattr(ph, "CHECK_WAIT", 0.3)
+    cycle_paths.PYRIGHT_LOCK.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(cycle_paths.PYRIGHT_LOCK, os.O_RDWR | os.O_CREAT, 0o644)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX)
         message = _message(ph.run_hook(_event(repo), root=repo))

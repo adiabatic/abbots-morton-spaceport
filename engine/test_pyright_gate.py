@@ -1,7 +1,9 @@
-"""Tests for the pyright check's self-skip in `engine/tools/pyright_gate.py`: which files its closure covers, when a matching green record skips the check before anything spawns, and what a finished check records. The spawn is stubbed, because the suite's own pyright run is the real check. engine/conftest.py's autouse fixture redirects every green record under tmp_path."""
+"""Tests for the pyright check's self-skip in `engine/tools/pyright_gate.py`: which files its closure covers, when a matching green record skips the check before anything spawns, what a finished check records, how a second check over the same tree waits for the first, and what abandoning or interrupting a check leaves. The spawn is stubbed, because the suite's own pyright run is the real check. engine/conftest.py's autouse fixture redirects every green record and the type check's lock under tmp_path."""
 
+import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 
@@ -190,6 +192,211 @@ def test_without_git_the_check_runs_and_records_nothing(monkeypatch, capsys):
     assert "not recorded" in capsys.readouterr().out
 
 
+# The stub check: it appends a line to the file its first argument names, waits until the file its environment's RELEASE names exists, or the file its second argument names when RELEASE is unset, for at most 60 s, and exits with the code in its environment's CODE.
+_HELD_CHECK = (
+    "import os, sys, time\n"
+    "with open(sys.argv[1], 'a') as runs:\n"
+    "    runs.write('ran\\n')\n"
+    "deadline = time.monotonic() + 60\n"
+    "release = os.environ.get('RELEASE', sys.argv[2])\n"
+    "while not os.path.exists(release) and time.monotonic() < deadline:\n"
+    "    time.sleep(0.01)\n"
+    "raise SystemExit(int(os.environ['CODE']))\n"
+)
+
+
+@pytest.fixture
+def held_check(monkeypatch, tmp_path):
+    """Make `ARGV` the stub check over files under tmp_path and the closure key whatever `key["now"]` holds when it is read. Returns the key, the file each run appends to, and the file whose creation lets every run without RELEASE in its environment exit."""
+    runs = tmp_path / "runs"
+    release = tmp_path / "release"
+    monkeypatch.setattr(pg, "ARGV", [sys.executable, "-c", _HELD_CHECK, str(runs), str(release)])
+    key = {"now": "p-1"}
+    monkeypatch.setattr(pg, "closure_fingerprint", lambda root=ROOT: key["now"])
+    return key, runs, release
+
+
+def _code(code: int, release: Path | None = None) -> dict[str, str]:
+    env = {**os.environ, "CODE": str(code)}
+    if release is not None:
+        env["RELEASE"] = str(release)
+    return env
+
+
+def _count(runs: Path) -> int:
+    return len(runs.read_text().splitlines()) if runs.exists() else 0
+
+
+def test_a_second_check_over_the_same_closure_waits_for_the_first_and_skips_on_its_green(held_check, capsys):
+    """gate:make-test and gate:engine-contracts begin the check about together on a pass after a Python edit. The second finds the lock held, returns without blocking its caller, and once the first has recorded its green, skips on it: the stub runs once."""
+    _key, runs, release = held_check
+    first = pg.begin({pg.PYRIGHT_ENV: "1"}, ROOT, env=_code(0))
+    second = pg.begin({pg.PYRIGHT_ENV: "1"}, ROOT, env=_code(0))
+    assert first is not None and second is not None
+    assert "another run holds the type check's lock; waiting for it" in capsys.readouterr().out
+    release.touch()
+    assert first.wait() == 0
+    assert "pyright: green — closure fingerprint recorded in" in capsys.readouterr().out
+    assert second.wait() == 0
+    assert second.process is None
+    assert "pyright: SKIPPED" in capsys.readouterr().out
+    assert _count(runs) == 1
+
+
+def test_a_green_is_recorded_when_the_process_exits_not_when_the_caller_joins(held_check):
+    """The engine suite joins its check only at session end, so the record is written as soon as the process exits, and the lock released, for the other gate's check to skip on."""
+    _key, runs, release = held_check
+    first = pg.begin({pg.PYRIGHT_ENV: "1"}, ROOT, env=_code(0))
+    assert first is not None and first._watcher is not None
+    release.touch()
+    first._watcher.join(timeout=60)
+    record = ac.read_green_record(cycle_paths.PYRIGHT_GREEN)
+    assert record is not None and record["fingerprint"] == "p-1"
+    second = pg.begin({pg.PYRIGHT_ENV: "1"}, ROOT, env=_code(0))
+    assert second is not None and second.process is None and second._waiter is None
+    assert first.wait() == 0
+    assert _count(runs) == 1
+
+
+def test_a_red_first_check_makes_the_second_run_its_own(held_check):
+    _key, runs, release = held_check
+    first = pg.begin({pg.PYRIGHT_ENV: "1"}, ROOT, env=_code(1))
+    second = pg.begin({pg.PYRIGHT_ENV: "1"}, ROOT, env=_code(0))
+    assert first is not None and second is not None
+    release.touch()
+    assert first.wait() == 1
+    assert second.wait() == 0
+    assert second.process is not None
+    assert _count(runs) == 2
+
+
+def test_a_closure_that_moved_during_the_first_check_makes_the_second_run_its_own(held_check, capsys):
+    key, runs, release = held_check
+    first = pg.begin({pg.PYRIGHT_ENV: "1"}, ROOT, env=_code(0))
+    second = pg.begin({pg.PYRIGHT_ENV: "1"}, ROOT, env=_code(0))
+    assert first is not None and second is not None
+    key["now"] = "p-2"
+    release.touch()
+    assert first.wait() == 0
+    assert "green not recorded" in capsys.readouterr().out
+    assert second.wait() == 0
+    assert _count(runs) == 2
+    record = ac.read_green_record(cycle_paths.PYRIGHT_GREEN)
+    assert record is not None and record["fingerprint"] == "p-2"
+
+
+def test_a_check_abandoned_while_it_waits_for_the_lock_spawns_nothing(held_check, capsys):
+    _key, runs, release = held_check
+    first = pg.begin({pg.PYRIGHT_ENV: "1"}, ROOT, env=_code(0))
+    second = pg.begin({pg.PYRIGHT_ENV: pg.FORCE}, ROOT, env=_code(0))
+    assert first is not None and second is not None and second._waiter is not None
+    second.abandon()
+    release.touch()
+    assert first.wait() == 0
+    second._waiter.join(timeout=60)
+    assert not second._waiter.is_alive()
+    assert second.process is None
+    assert _count(runs) == 1
+    assert "pyright: abandoned" not in capsys.readouterr().out
+
+
+def test_abandoning_a_check_the_waiter_spawned_kills_it_records_nothing_and_ends_the_waiter(
+    held_check, monkeypatch, tmp_path, capsys
+):
+    """A check that waited for a red first check spawns its own process on its waiter thread. Abandoning it terminates that process, and `abandon` returns only once the waiter, which releases the lock, has ended: the waiter's release of the lock is slowed so that an `abandon` that did not join it would return first."""
+    _key, runs, release = held_check
+    first = pg.begin({pg.PYRIGHT_ENV: "1"}, ROOT, env=_code(1))
+    second = pg.begin({pg.PYRIGHT_ENV: "1"}, ROOT, env=_code(0, tmp_path / "never"))
+    assert first is not None and second is not None and second._waiter is not None
+    release.touch()
+    assert first.wait() == 1
+    deadline = time.monotonic() + 60
+    while _count(runs) < 2 and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert second.process is not None
+
+    def slow_close(fd: int) -> None:
+        time.sleep(0.3)
+        os.close(fd)
+
+    monkeypatch.setattr(pg, "os", SimpleNamespace(**{**vars(os), "close": slow_close}))
+    second.abandon()
+    monkeypatch.setattr(pg, "os", os)
+    assert not second._waiter.is_alive()
+    assert second.process.returncode != 0
+    assert "pyright: abandoned" in capsys.readouterr().out
+    assert ac.read_green_record(cycle_paths.PYRIGHT_GREEN) is None
+    third = pg.begin({pg.PYRIGHT_ENV: "1"}, ROOT, env=_code(0))
+    assert third is not None and third._waiter is None
+    assert third.wait() == 0
+
+
+def test_a_wait_interrupted_while_the_check_waits_for_the_lock_spawns_nothing_once_it_frees(
+    held_check, monkeypatch
+):
+    """A Ctrl-C of a cycle pass reaches the run that waits for the other gate's check inside `wait`, and also kills that check, which frees the lock. The interrupted `wait` abandons its check, so its waiter spawns nothing once it takes the lock, and no check outlives the run."""
+    _key, runs, release = held_check
+    first = pg.begin({pg.PYRIGHT_ENV: "1"}, ROOT, env=_code(1))
+    second = pg.begin({pg.PYRIGHT_ENV: "1"}, ROOT, env=_code(0))
+    assert first is not None and second is not None and second._waiter is not None
+    waiter = second._waiter
+    join = waiter.join
+
+    def interrupted_join(timeout: float | None = None) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(waiter, "join", interrupted_join)
+    with pytest.raises(KeyboardInterrupt):
+        second.wait()
+    release.touch()
+    assert first.wait() == 1
+    join(timeout=60)
+    assert not waiter.is_alive()
+    assert second.process is None
+    assert _count(runs) == 1
+
+
+def test_abandoning_a_check_whose_green_was_recorded_reports_the_green_and_keeps_it(held_check, capsys):
+    _key, _runs, release = held_check
+    first = pg.begin({pg.PYRIGHT_ENV: "1"}, ROOT, env=_code(0))
+    assert first is not None and first._watcher is not None
+    release.touch()
+    first._watcher.join(timeout=60)
+    first.abandon()
+    assert "pyright: green — closure fingerprint recorded in" in capsys.readouterr().out
+    record = ac.read_green_record(cycle_paths.PYRIGHT_GREEN)
+    assert record is not None and record["fingerprint"] == "p-1"
+
+
+def test_a_lock_file_that_cannot_be_opened_leaves_the_check_to_run_without_it(
+    held_check, monkeypatch, tmp_path, capsys
+):
+    _key, runs, release = held_check
+    blocker = tmp_path / "blocker"
+    blocker.write_text("")
+    monkeypatch.setattr(cycle_paths, "PYRIGHT_LOCK", blocker / "pyright.lock")
+    release.touch()
+    check = pg.begin({pg.PYRIGHT_ENV: "1"}, ROOT, env=_code(0))
+    assert check is not None and check.process is not None
+    assert "deciding without the type check's lock" in capsys.readouterr().out
+    assert check.wait() == 0
+    record = ac.read_green_record(cycle_paths.PYRIGHT_GREEN)
+    assert record is not None and record["fingerprint"] == "p-1"
+    assert _count(runs) == 1
+
+
+def test_beginning_a_check_leaves_the_lock_file_unwritten(held_check):
+    _key, _runs, release = held_check
+    lock = cycle_paths.PYRIGHT_LOCK
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    lock.write_text("x")
+    before = lock.stat().st_mtime_ns
+    release.touch()
+    check = pg.begin({pg.PYRIGHT_ENV: "1"}, ROOT, env=_code(0))
+    assert check is not None and check.wait() == 0
+    assert lock.read_text() == "x" and lock.stat().st_mtime_ns == before
+
+
 class _FakeCheck:
     """A stand-in check that counts its `wait` and `abandon` calls and returns the exit code it was built with from `wait`."""
 
@@ -243,7 +450,7 @@ def _drive_sessionfinish(
 
 
 class TestWhenTheCheckIsJoined:
-    """Drive the root conftest's `pytest_configure` and `pytest_sessionfinish` on the plugin object pytest loaded (the `root_hook` fixture in engine/test_cores.py says why it is not imported). `pyright_gate.begin` is stubbed to return a fake check, the conftest's `subprocess` is stubbed to record the font publish instead of running it, and `sweep_binary.ensure_built` and `sweep_binary.adopt_parent_build` to record the sweep binary's build and a worker's taking of it. `_deferred_pyright` and `_font_cache` are replaced with fresh containers so the test cannot change the state of the session running it."""
+    """Drive the root conftest's `pytest_configure`, `pytest_sessionfinish` and `pytest_unconfigure` on the plugin object pytest loaded (the `root_hook` fixture in engine/test_cores.py says why it is not imported). `pyright_gate.begin` is stubbed to return a fake check, the conftest's `subprocess` is stubbed to record the font publish instead of running it, and `sweep_binary.ensure_built` and `sweep_binary.adopt_parent_build` to record the sweep binary's build and a worker's taking of it. `_deferred_pyright` and `_font_cache` are replaced with fresh containers so the test cannot change the state of the session running it."""
 
     @pytest.fixture
     def root(self, pytestconfig: pytest.Config, monkeypatch: pytest.MonkeyPatch) -> ModuleType:
@@ -377,6 +584,38 @@ class TestWhenTheCheckIsJoined:
         node = SimpleNamespace(workerinput={})
         root.pytest_configure_node(node)
         assert node.workerinput == {}
+
+    def test_a_publish_interrupted_by_ctrl_c_abandons_the_check_and_lets_the_interrupt_through(
+        self, root: ModuleType, monkeypatch: pytest.MonkeyPatch
+    ):
+        """A Ctrl-C during the publish abandons the check rather than leaving it, so a check that waits for another run's lock spawns nothing once that lock is free."""
+        check = _FakeCheck(0)
+        self._begin(monkeypatch, check)
+
+        def interrupted_run(argv, cwd, check, env, **_capture):
+            raise KeyboardInterrupt
+
+        monkeypatch.setattr(root, "subprocess", SimpleNamespace(run=interrupted_run))
+        with pytest.raises(KeyboardInterrupt):
+            root.pytest_configure(_RootStubConfig("test/", "site/"))
+        assert (check.waits, check.abandons) == (0, 1)
+
+    def test_a_deferred_check_the_session_never_joined_is_abandoned_at_unconfigure(
+        self, root: ModuleType, builds: list[list[str]], monkeypatch: pytest.MonkeyPatch
+    ):
+        """pytest runs `pytest_sessionfinish` only once session start has completed, but `pytest_unconfigure` on every exit once configure has begun. A Ctrl-C between the two, while xdist starts its workers, leaves the engine-only run's deferred check to unconfigure, which abandons it so a check waiting for another run's lock spawns nothing. After a session that joined the check, unconfigure does nothing."""
+        check = _FakeCheck(0)
+        self._begin(monkeypatch, check)
+        root.pytest_configure(_RootStubConfig("engine/"))
+        root.pytest_unconfigure(_RootStubConfig("engine/"))
+        assert (check.waits, check.abandons) == (0, 1)
+        assert root._deferred_pyright == []
+        joined = _FakeCheck(0)
+        self._begin(monkeypatch, joined)
+        root.pytest_configure(_RootStubConfig("engine/"))
+        _drive_sessionfinish(root, _RootStubConfig("engine/"))
+        root.pytest_unconfigure(_RootStubConfig("engine/"))
+        assert (joined.waits, joined.abandons) == (1, 0)
 
     def test_a_worker_begins_no_check_and_publishes_nothing(
         self, root: ModuleType, builds: list[list[str]], monkeypatch: pytest.MonkeyPatch

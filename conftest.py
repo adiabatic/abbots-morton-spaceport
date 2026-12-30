@@ -20,7 +20,7 @@ _font_cache: dict[Any, Any] = {}
 # The key of a worker's input that says its controller built the sweep binary before starting it (`pytest_configure_node`).
 SWEEP_BUILT_INPUT = "ams_sweep_built"
 
-# The pyright check that pytest_configure starts on an engine-only run, for pytest_sessionfinish to join. It is popped, not read, so nothing is waited on twice.
+# The pyright check that pytest_configure starts on an engine-only run, for pytest_sessionfinish to join, or for pytest_unconfigure to abandon when the session ends before pytest_sessionfinish runs. It is popped, not read, so nothing is waited on twice.
 _deferred_pyright: list["Check"] = []
 
 
@@ -112,7 +112,7 @@ def pytest_configure(config: pytest.Config) -> None:
         return
     if config.getoption("dist", "no") == "no":
         return
-    # An engine-only run reads no site font, so it publishes nothing and builds no binary for its workers, and its pyright check is deferred for pytest_sessionfinish to join, so it runs beside the xdist pool instead of before it. Any other run publishes the fonts, and builds the binary when it collects a pin page, with the check running beside them.
+    # An engine-only run reads no site font, so it publishes nothing and builds no binary for its workers, and its pyright check is deferred for pytest_sessionfinish to join, so it runs beside the xdist pool instead of before it. Any other run publishes the fonts, and builds the binary when it collects a pin page, with the check running beside them. A publish or build that fails or is interrupted abandons the check, as an interrupted `wait` does itself, and `pytest_unconfigure` abandons a deferred check that pytest_sessionfinish never joined, so a check still waiting for another run's lock spawns nothing after a Ctrl-C.
     from engine.tools import pyright_gate
 
     pyright = pyright_gate.begin(os.environ, ROOT, env=_make_env())
@@ -124,7 +124,7 @@ def pytest_configure(config: pytest.Config) -> None:
         _publish_fonts()
         if _collects_pin_pages(config):
             _build_sweep()
-    except pytest.UsageError:
+    except BaseException:
         if pyright is not None:
             pyright.abandon()
         raise
@@ -168,6 +168,11 @@ def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> Generator[
     if returncode != 0:
         pytest.exit("pyright type check failed (see output above)", returncode=pytest.ExitCode.USAGE_ERROR)
     return result
+
+
+# pytest runs this on every exit once configure has begun, but runs pytest_sessionfinish only once session start has completed, so a Ctrl-C or an error between `pyright_gate.begin` and the end of session start (the rest of configure, or xdist starting its workers) leaves a deferred check that only this hook sees. It abandons that check, so one still waiting for another run's lock spawns nothing. After a session that reached pytest_sessionfinish the list is empty, and it does nothing.
+def pytest_unconfigure(config: pytest.Config) -> None:
+    _join_deferred_pyright(True)
 
 
 @pytest.hookimpl(optionalhook=True)

@@ -468,6 +468,8 @@ def _redirect_cycle_writes(monkeypatch, tmp_path):
 
     The green records in `GREEN_RECORDS` and the cycle summary are redirected because a test driving `_run_cycle` over mocked stages would otherwise leave a record in engine/out that the next real cycle reads as a pass. The build-log root is redirected because `main` creates a run directory and a `latest` symlink under it, which the next reader would take for the newest real pass. The cycle directory (`cycle_paths.CYCLE_VAR`) is redirected because `main` takes the pass lock there and creates a scratch directory under it, and a real pass holds that lock while the engine suite runs as its child, so a test driving `main` against the live one would wait on its own parent. The machine's gate lock (`cycle_paths.GATE_LOCK`) is redirected for the same reason and because every checkout on the machine shares it, and `cycle_paths.GATE_LOCK_HOLDER_ENV` is removed from the environment, because a real gate that runs the suite names itself there.
 
+    The type check's lock (`cycle_paths.PYRIGHT_LOCK`) is redirected because the controller of a real gate holds it while its check runs, so a test that begins a check against the live one would wait on that gate.
+
     The build directory (`cycle_paths.BUILD_OUT`) is redirected because the cycle takes the lock beside it as it settles a build's green (engine/pipeline/build_lock.py), which a real build may hold while the suite runs.
 
     The timings journal (`cycle_timings.JOURNAL`) is redirected because most of its writers are not the cycle. Every evaluated check records its outcome there, so a test driving either gate wrapper or run_build's CLI would add a stubbed suite's outcome to what `make cycle-timings --by-outcome` reports. `record_check` reads the constant at call time, so this redirect reaches every writer.
@@ -498,6 +500,7 @@ def _redirect_cycle_writes(monkeypatch, tmp_path):
     monkeypatch.setattr(cycle_paths, "BUILD_LOGS_ROOT", tmp_path / "build-logs")
     monkeypatch.setattr(cycle_paths, "CYCLE_VAR", tmp_path / "cycle")
     monkeypatch.setattr(cycle_paths, "GATE_LOCK", tmp_path / "gate.lock")
+    monkeypatch.setattr(cycle_paths, "PYRIGHT_LOCK", tmp_path / "pyright.lock")
     monkeypatch.setattr(cycle_paths, "RETENTION_ENABLED", False)
     monkeypatch.setattr(cycle_paths, "READINESS_ENABLED", False)
     monkeypatch.setattr(cycle_paths, "SNAPSHOT_INSTALL_ENABLED", False)
