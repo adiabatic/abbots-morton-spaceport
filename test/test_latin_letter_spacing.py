@@ -137,6 +137,14 @@ class Font:
             for first, second, kerned, unkerned in zip(texts, texts[1:], glyphs, loose)
         }
 
+    def after(self, letter: str, others: list[str]) -> dict[str, float]:
+        """How many pixels from the start of a letter each other character starts after it, kerning included, in a run where the letter stands before and after each of them. Either may be a letter and its mark, which are one glyph. No glyph of the run is offset, and the letter that ends it is as it is alone and unkerned."""
+        texts = [letter] + [text for other in others for text in (other, letter)]
+        glyphs = self.shape("".join(texts))
+        assert len(glyphs) == len(texts) and glyphs[-1] == self.shape(letter, kern=False)[0]
+        assert all(glyph[2:] == (0, 0) for glyph in glyphs)
+        return {letter + other: glyph[1] / PIXEL for other, glyph in zip(others, glyphs[::2])}
+
     @cached_property
     def kerns(self) -> dict[str, float]:
         """How many pixels kerning moves each ordered pair of Latin letters."""
@@ -246,32 +254,53 @@ def test_the_letters_are_all_but_quikscript_and_shavian(family):
     assert set(" 1.-$\u00a0\ue650\U00010450") <= set(family["Regular"].others)
 
 
+def placement(near: float, boxes: float, apart: int, shared: int) -> float:
+    """How far from the start of one glyph the next one starts where their ink is `apart` pixels apart, or as close to that as it comes with the boxes around the two sharing `shared` columns, given their `clearance` and `gap` with no advance. Where no two rows are level or next to each other, as with a period and ª, the boxes are `apart` pixels apart."""
+    return max(apart - (boxes if near == float("inf") else near), apart - 1 - shared - boxes)
+
+
 def placed(
     first: dict[int, tuple[int, int]], second: dict[int, tuple[int, int]], apart: int, shared: int
 ) -> float:
-    """How far from the start of one glyph the next one starts where their ink is `apart` pixels apart, or as close to that as it comes with the boxes around the two sharing `shared` columns. Where no two rows are level or next to each other, as with a period and ª, the boxes are `apart` pixels apart."""
-    near, boxes = clearance(first, second, 0), gap(first, second, 0)
-    return max(apart - (boxes if near == float("inf") else near), apart - 1 - shared - boxes)
+    """The `placement` of two glyphs by their ink."""
+    return placement(clearance(first, second, 0), gap(first, second, 0), apart, shared)
+
+
+class Edges:
+    """The edges of a glyph's ink as `clearance` and `gap` read them: the left and right sides of the box around it, the column past the last inked one of each row, and for each row level with some ink or next to it, the first inked column over that row and the rows beside it."""
+
+    def __init__(self, rows: dict[int, tuple[int, int]]):
+        self.left = min(left for left, _ in rows.values())
+        self.right = max(right for _, right in rows.values())
+        self.rights = [(row, right) for row, (_, right) in rows.items()]
+        self.near: dict[int, int] = {}
+        for row, (left, _) in rows.items():
+            for beside in (row - 1, row, row + 1):
+                self.near[beside] = min(self.near.get(beside, left), left)
+
+
+def placed_by_edges(first: Edges, second: Edges, apart: int, shared: int) -> float:
+    """What `placed` gives for the ink these edges are of."""
+    near = min(second.near.get(row, float("inf")) - right for row, right in first.rights)
+    return placement(near, second.left - first.right, apart, shared)
 
 
 def spaced_by_their_ink(
     font: Font, ink: dict[str, dict[int, tuple[int, int]]], apart: int
 ) -> dict[str, float]:
-    """How far each two letters of `ink`, or a letter and a digit, are from where they belong in a font, less the pairs that are there. They belong where their ink is `apart` pixels apart, but the boxes around them share no more than a column, or none where one of the two is a pixel or two wide: such a pair stands as close as that lets it, with its ink farther apart. Bold's boxes are measured as Regular draws them, a pixel farther apart."""
-    wide = {letter: gap(rows, rows, 0) for letter, rows in ink.items()}
+    """How far each two letters of `ink`, or a letter and a digit, are from where they belong in a font, less the pairs that are there. They belong where their ink is `apart` pixels apart, but the boxes around them share no more than a column, or none where one of the two is a pixel or two wide: such a pair stands as close as that lets it, with its ink farther apart. Bold's boxes are measured as Regular draws them, a pixel farther apart. Where a pair stands is where the first one's kerned advance in a run of such pairs puts the second."""
+    edges = {letter: Edges(rows) for letter, rows in ink.items()}
+    narrow = {letter: one.right - one.left < 3 for letter, one in edges.items()}
     astray = {}
-    for letter in ink:
-        advance = font.shape(letter, kern=False)[0][1] / PIXEL
-        kerns = font.beside(letter, list(ink))
-        for other in ink:
+    for letter, first in edges.items():
+        starts = font.after(letter, list(ink))
+        for other, second in edges.items():
             if letter in DIGITS and other in DIGITS:
                 continue
-            pair, first, second = letter + other, ink[letter], ink[other]
-            kern = kerns[pair]
-            shared = 0 if max(wide[letter], wide[other]) > -3 else 1
-            wanted = placed(first, second, apart, shared)
-            if advance + kern != wanted:
-                astray[pair] = advance + kern - wanted
+            pair = letter + other
+            wanted = placed_by_edges(first, second, apart, 0 if narrow[letter] or narrow[other] else 1)
+            if starts[pair] != wanted:
+                astray[pair] = starts[pair] - wanted
     return astray
 
 
@@ -282,6 +311,29 @@ def test_any_two_letters_stand_where_their_ink_and_their_boxes_let_them(family, 
     digits = {digit: regular.inked(regular.cmap[ord(digit)]) for digit in DIGITS}
     assert len(regular.rows) > 150 and len(regular.typed) > 400
     assert not spaced_by_their_ink(family[weight], regular.rows | regular.typed | digits, apart)
+
+
+def test_edges_place_two_glyphs_as_their_ink_does(family):
+    """`placed_by_edges` gives what `placed` gives, for marks, digits and letters, two of which have no rows level or next to each other."""
+    regular = family["Regular"]
+    ink = {one: regular.inked(regular.cmap[ord(one)]) for one in SENTENCE_MARKS + DIGITS + "il\u00aaxmT"}
+    assert clearance(ink["."], ink["\u00aa"], 0) == float("inf")
+    edges = {one: Edges(rows) for one, rows in ink.items()}
+    unlike = {
+        (first, second, apart, shared): (by_edges, by_ink)
+        for first in ink
+        for second in ink
+        for apart in (1, 2)
+        for shared in (0, 1)
+        for by_edges, by_ink in [
+            (
+                placed_by_edges(edges[first], edges[second], apart, shared),
+                placed(ink[first], ink[second], apart, shared),
+            )
+        ]
+        if by_edges != by_ink
+    }
+    assert not unlike
 
 
 @pytest.mark.parametrize("weight, apart", [("Regular", 1), ("Bold", 2)])
