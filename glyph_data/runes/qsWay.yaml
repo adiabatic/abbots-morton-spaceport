@@ -154,6 +154,7 @@ kern:
 - {right: {family: qsWhy_qsUtter}, by: -2}
 - {right: {family: qsIng}, by: -1}
 - {right: {family: qsMay, stance: grounded-loop}, by: -1}
+- {right: {family: qsMay, stance: loop}, by: -1}
 - {right: {family: qsNo, stance: flipped}, by: -1}
 - {right: {family: qsLow}, by: -1}
 - {right: {family: qsRoe, stance: sole, exit: x-height}, by: -1}
