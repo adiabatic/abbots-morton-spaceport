@@ -30,3 +30,4 @@ engine/out/
 /verdicts-*.json
 /verdicts.json
 /verdicts-autosave.json.lock
+/verdicts-autosave.json.tmp
