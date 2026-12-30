@@ -112,7 +112,7 @@ verdict-ready:
 review-accept:
 	uv run python -m engine.review.accept $(ARGS)
 
-# Installs the snapshot engine/review-snapshot.json names on a machine without it, as a cycle pass does by itself before it plans, from a build of the commit that last changed the pointer, with that commit's own programs: `git archive` of that commit into var/cycle/snapshot-remake/, that tree's own table build, glyph chain and snapshot, holding the pass lock; it runs the whole table build, so never beside a gate. ARGS takes --rev and --home; engine/review/accept.py's module docstring gives the rest.
+# Installs the snapshot engine/review-snapshot.json names on a machine without it, as a cycle pass does by itself when no build of its own gives that snapshot, from a build of the commit that last changed the pointer, with that commit's own programs: `git archive` of that commit into var/cycle/snapshot-remake/, that tree's own table build, glyph chain and snapshot, holding the pass lock; it runs the whole table build, so never beside a gate. ARGS takes --rev and --home; engine/review/accept.py's module docstring gives the rest.
 review-snapshot-remake:
 	uv run python -m engine.review.accept remake $(ARGS)
 

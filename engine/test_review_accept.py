@@ -1,8 +1,9 @@
-"""Tests for the table-diff accept and the remake (`engine/review/accept.py`): each refusal of the accept, the dry run, which writes nothing, an `--apply`, which takes the snapshot, writes the pointer, empties the store under its lock beside a listening review server and tells the open tabs, `--retake`, and the remake, over a stubbed export and build, in a git tree whose last commit to the pointer names the snapshot.
+"""Tests for the table-diff accept and the remake (`engine/review/accept.py`): each refusal of the accept, the dry run, which writes nothing, an `--apply`, which takes the snapshot, writes the pointer, empties the store under its lock beside a listening review server and tells the open tabs, `--retake`, the remake, over a stubbed export and build, in a git tree whose last commit to the pointer names the snapshot, and the install of a build's own snapshot that a pass runs in the remake's place, with the route it takes there.
 
 The build is a real table build of the pipeline's mini fixture spec with the frozen mini bundle's font and a small kern table beside it, as engine/test_review_snapshot.py builds one; the corpus is a manifest written by hand, since the accept reads only its stamp, its human units, its after font and its `tables` component. The readiness check and the reload sent to the open tabs are stubbed.
 """
 
+import contextlib
 import fcntl
 import functools
 import gzip
@@ -23,7 +24,7 @@ import pytest
 from fontTools.ttLib import TTFont
 
 from engine.fixtures import make_snapshot, tree_copy
-from engine.pipeline import build_lock, fingerprint, fixtures, table_build_exec
+from engine.pipeline import build_lock, fingerprint, fixtures, row_delta, table_build_exec
 from engine.pipeline import table as table_module
 from engine.review import accept, accept_sweep, snapshot, status
 from engine.review.store_lock import hold_flock, lock_path_for, store_lock
@@ -884,13 +885,14 @@ def test_a_pass_finds_the_accepted_snapshot_missing_only_where_a_remake_can_inst
 def test_a_pass_remakes_a_missing_accepted_snapshot_under_its_own_lock_and_a_dry_run_only_says_so(
     monkeypatch, capsys
 ):
-    """A pass on a machine that lacks the accepted snapshot runs the remake of the pointer's commit, telling it the pass lock is held; a dry run names what a pass would do and builds nothing; a machine that has the snapshot, and the engine suite's switch, run no remake."""
+    """A pass on a machine that lacks the accepted snapshot, on the remake's route (`artifact_cycle.ROUTE_REMAKE`), runs the remake of the pointer's commit, telling it the pass lock is held; a dry run names what a pass would do and builds nothing; a machine that has the snapshot, and the engine suite's switch, run no remake."""
     remakes: list[dict] = []
     monkeypatch.setattr(accept, "remake", lambda **arguments: remakes.append(arguments) or 0)
     monkeypatch.setattr(ac, "missing_accepted_snapshot", lambda **_: ("d" * 64, "c" * 40))
     ac.install_accepted_snapshot()
     assert remakes == [] and capsys.readouterr().out == ""
     monkeypatch.setattr(cycle_paths, "SNAPSHOT_INSTALL_ENABLED", True)
+    monkeypatch.setattr(ac, "snapshot_route", lambda _digest, _commit, root=None: ac.ROUTE_REMAKE)
     ac.install_accepted_snapshot(dry_run=True)
     assert remakes == []
     assert "a pass first remakes it from a build of cccccccccccc" in capsys.readouterr().out
@@ -928,6 +930,7 @@ def test_a_remake_and_a_pass_install_past_a_current_that_dangles_and_delete_noth
     (pass_home / snapshot.CURRENT_NAME).write_text("fedcba987654\n", encoding="utf-8")
     (pass_home / "0123456789ab").mkdir()
     monkeypatch.setattr(cycle_paths, "SNAPSHOT_INSTALL_ENABLED", True)
+    monkeypatch.setattr(ac, "snapshot_route", lambda _digest, _commit, root=None: ac.ROUTE_REMAKE)
     monkeypatch.setattr(ac, "ROOT", root)
     monkeypatch.setattr(snapshot, "DEFAULT_HOME", pass_home)
     remake = accept.remake
@@ -985,7 +988,7 @@ def test_a_remake_and_a_pass_refuse_a_current_that_names_nothing_before_any_buil
     monkeypatch.setattr(accept, "remake", lambda **_: pytest.fail("the pass ran the remake"))
     for dry_run in (False, True):
         refusal = ac.install_accepted_snapshot(dry_run=dry_run)
-        assert refusal is not None and "is not UTF-8" in refusal
+        assert isinstance(refusal, str) and "is not UTF-8" in refusal
     assert ac.heavy_stages(None) == []
 
 
@@ -1002,6 +1005,7 @@ def test_a_dry_run_pass_asks_about_the_accepted_snapshot_without_the_sweep_binar
     another = snapshot.take(other, tmp_path / "another", spec=SPEC)
     capsys.readouterr()
     monkeypatch.setattr(cycle_paths, "SNAPSHOT_INSTALL_ENABLED", True)
+    monkeypatch.setattr(ac, "snapshot_route", lambda _digest, _commit, root=None: ac.ROUTE_REMAKE)
     monkeypatch.setattr(ac, "ROOT", root)
     monkeypatch.setattr(snapshot, "DEFAULT_HOME", home)
     monkeypatch.setattr(sweep_binary, "_BUILT", False)
@@ -1017,6 +1021,237 @@ def test_a_dry_run_pass_asks_about_the_accepted_snapshot_without_the_sweep_binar
         in capsys.readouterr().out
     )
     assert ac.heavy_stages(None) == ["the accepted snapshot's remake"]
+
+
+def _windows_base(tables: Path) -> Path:
+    return tables / row_delta.base_name(table_module.WINDOWS_OUTPUT, 0)
+
+
+def _with_table_digest(tables: Path, digest: str) -> None:
+    """Rewrite the windows head under `tables` to record `digest` as its table digest, as a head whose rows give another would."""
+    path = table_module.windows_head_path(tables)
+    head = json.loads(path.read_text(encoding="utf-8"))
+    head["stamps"][table_module.TABLE_DIGEST_STAMP] = digest
+    path.write_text(json.dumps(head), encoding="utf-8")
+
+
+@pytest.fixture
+def pass_lacking(pointed, built, tmp_path, monkeypatch):
+    """A pass on a machine that lacks the accepted snapshot, the one `pointed` names, with a copy of the mini build as engine/out/build, the green build of the sources on disk (`accept.built_refusal`), an empty snapshot home, and the remake recording each call it gets in place of a build. Yields the repo, the accepted snapshot, the build, the home and the remakes."""
+    root, taken = pointed
+    tables, home = tmp_path / "build", tmp_path / "home"
+    tree_copy.copytree(built, tables)
+    remakes: list[dict] = []
+    monkeypatch.setattr(cycle_paths, "SNAPSHOT_INSTALL_ENABLED", True)
+    monkeypatch.setattr(cycle_paths, "BUILD_OUT", tables)
+    monkeypatch.setattr(ac, "ROOT", root)
+    monkeypatch.setattr(snapshot, "DEFAULT_HOME", home)
+    monkeypatch.setattr(accept, "built_refusal", lambda _tables: None)
+    monkeypatch.setattr(
+        accept, "install_built", functools.partial(accept.install_built, spec=SPEC, work=tmp_path / "work")
+    )
+    monkeypatch.setattr(accept, "remake", lambda **arguments: remakes.append(arguments) or 0)
+    return root, taken, tables, home, remakes
+
+
+def test_a_pass_installs_the_snapshot_of_engine_out_build_when_it_is_the_accepted_one_with_no_remake(
+    pass_lacking, monkeypatch, capsys
+):
+    """A pass whose engine/out/build is a green build of the sources on disk takes its snapshot before it plans, holding the build's lock as a reader while it checks and takes it, and installs it when its digest is the pointer's and its windows rows give the table digest its record holds, with no export and no build; the snapshot's windows parts are hard links to the build's, the scratch directory is gone, and the journal holds one green `snapshot-install` line."""
+    root, taken, tables, home, remakes = pass_lacking
+    read: list[Path] = []
+    reading = snapshot.reading
+
+    @contextlib.contextmanager
+    def reading_here(tables_dir):
+        read.append(tables_dir)
+        with reading(tables_dir):
+            yield
+
+    monkeypatch.setattr(snapshot, "reading", reading_here)
+    assert ac.snapshot_route(taken.digest, "c" * 40) == ac.ROUTE_BUILT
+    assert ac.install_accepted_snapshot() is None
+    out = capsys.readouterr().out
+    assert f"so this pass first takes a snapshot of {tables}" in out
+    assert f"Installed the accepted snapshot, {taken.digest[:12]}, from {tables}" in out
+    current = snapshot.current(home)
+    assert remakes == [] and current is not None and snapshot.load(current).digest == taken.digest
+    assert os.path.samefile(_windows_base(current / snapshot.WINDOWS_DIR), _windows_base(tables))
+    assert not (root.parent / "work").exists()
+    assert ac.missing_accepted_snapshot(root, home) is None
+    assert read == [tables]
+    assert [(line["check"], line["status"]) for line in ct.load_checks(ct.JOURNAL)] == [
+        (accept.INSTALL_CHECK, "green")
+    ]
+
+
+@pytest.mark.parametrize("change", ["font", "kern", "table-digest", "flipped-part", "head-digest"])
+def test_a_pass_remakes_the_accepted_snapshot_when_its_build_does_not_give_it(
+    pass_lacking, tmp_path, capsys, change
+):
+    """A build whose font, kern table or table digest is not the accepted snapshot's gives another digest, and a windows part with a flipped byte, which the take checks by its size alone, or a head recording a table digest the rows do not give, under a pointer that names the snapshot of that head, fails the check of the rows on disk; each leaves the home as it was and runs the remake of the pointer's commit under the pass's lock."""
+    root, taken, tables, home, remakes = pass_lacking
+    if change == "font":
+        font = bytearray((tables / snapshot.FONT_NAME).read_bytes())
+        font[-1] ^= 0xFF
+        (tables / snapshot.FONT_NAME).write_bytes(bytes(font))
+    elif change == "kern":
+        (tables / "kern.tsv").write_text("# kern table\nleading\tleading_other\n", encoding="utf-8")
+    elif change == "table-digest":
+        _with_table_digest(tables, "0" * 64)
+    elif change == "flipped-part":
+        base = _windows_base(tables)
+        part = bytearray(base.read_bytes())
+        part[len(part) // 2] ^= 0xFF
+        base.unlink()
+        base.write_bytes(bytes(part))
+    else:
+        _with_table_digest(tables, "0" * 64)
+        lying = snapshot.take(tables, tmp_path / "lying", spec=SPEC)
+        snapshot.write_pointer(lying, root / snapshot.POINTER_RELATIVE)
+        _git(root, "commit", "-q", "-am", "accept a head the rows do not give")
+        taken = lying
+    commit = _git(root, "rev-parse", "HEAD")
+    assert ac.install_accepted_snapshot() is None
+    out = capsys.readouterr().out
+    clause = {
+        "font": f"is not installed (the snapshot of {tables} is ",
+        "kern": f"is not installed (the snapshot of {tables} is ",
+        "table-digest": f"is not installed (the snapshot of {tables} is ",
+        "flipped-part": "do not read",
+        "head-digest": "give the table digest",
+    }[change]
+    assert clause in out and f"remakes the accepted snapshot from a build of {commit[:12]}" in out
+    assert remakes == [{"revision": commit, "pass_held": True}]
+    assert snapshot.current(home) is None and not (tmp_path / "work").exists()
+
+
+def test_a_home_that_already_holds_the_accepted_snapshot_s_directory_goes_to_the_remake(
+    pass_lacking, tmp_path, capsys
+):
+    """A home that holds a directory under the accepted snapshot's name, here a copy of it with a windows part flipped at the same size and no `current`, is left to the remake on every route: the install, which would keep that directory and delete the snapshot it checked, takes no snapshot and says why, and a pass runs the remake in its place, before it plans and after its run_build alike, and never says it installed the snapshot from the build."""
+    _root, taken, tables, home, remakes = pass_lacking
+    held = home / taken.digest[: snapshot.DIGEST_NAME_LENGTH]
+    shutil.copytree(taken.directory, held)
+    base = _windows_base(held / snapshot.WINDOWS_DIR)
+    part = bytearray(base.read_bytes())
+    part[len(part) // 2] ^= 0xFF
+    base.write_bytes(bytes(part))
+    assert accept.install_built(taken.digest, tables=tables, home=home) == f"{home} already holds {held.name}"
+    assert ac.snapshot_route(taken.digest, "c" * 40) == ac.ROUTE_REMAKE
+    assert ac.install_accepted_snapshot() is None
+    ac.install_built_snapshot(taken.digest, "c" * 40)
+    out = capsys.readouterr().out
+    assert "Installed the accepted snapshot" not in out
+    assert f"is not installed ({home} already holds {held.name})" in out
+    assert len(remakes) == 2 and all(arguments["pass_held"] for arguments in remakes)
+    assert snapshot.current(home) is None and base.read_bytes() == bytes(part)
+    assert not (tmp_path / "work").exists()
+
+
+def test_a_build_the_sources_on_disk_do_not_stamp_or_no_green_run_left_is_not_taken(
+    pointed, built, tmp_path, monkeypatch
+):
+    """`install_built` takes no snapshot of a build that is no green build of the sources on disk, or whose tables do not carry their stamp, or where that question raises, and says why, with the home as it was."""
+    _root, taken = pointed
+    home = tmp_path / "home"
+    install = functools.partial(
+        accept.install_built, taken.digest, tables=built, home=home, spec=SPEC, work=tmp_path / "work"
+    )
+    monkeypatch.setattr(accept, "unsettled", lambda _tables: "no green build stands")
+    assert install() == "no green build stands"
+    monkeypatch.setattr(accept, "unsettled", lambda _tables: None)
+    monkeypatch.setattr(accept, "tables_current", lambda _tables: False)
+    assert install() == f"the tables in {built} do not carry the stamp the sources on disk give"
+
+    def unreadable(_tables):
+        raise ValueError("a rune file does not parse")
+
+    monkeypatch.setattr(accept, "tables_current", unreadable)
+    assert "a rune file does not parse" in str(install())
+    assert snapshot.current(home) is None
+    monkeypatch.setattr(accept, "tables_current", lambda _tables: True)
+    assert install() is None and snapshot.current(home) == home / taken.digest[:12]
+
+
+def test_the_route_waits_for_the_pass_s_build_only_where_the_tree_holds_the_accepted_commit_s_inputs(
+    pointed, tmp_path, monkeypatch
+):
+    """With no build on disk to take, a pass takes the snapshot of its own build once run_build is done when the working tree and the commit that accepted the snapshot agree on every file the tables' stamp and the font are built from: a file elsewhere, a Blood test among them, may differ, and a git-ignored one may stand among them. A tracked input changed, staged, deleted, or an input git does not track, sends the pass to the remake, and so does a home that already holds a directory under the snapshot's name, whatever the build on disk."""
+    root, taken = pointed
+    home = tmp_path / "home"
+    monkeypatch.setattr(snapshot, "DEFAULT_HOME", home)
+    digest = taken.digest
+    runes = root / "glyph_data" / "runes"
+    runes.mkdir(parents=True)
+    (runes / "qsPea.yaml").write_text("rune: qsPea\n", encoding="utf-8")
+    (root / "engine" / "sweep-blood").mkdir()
+    (root / "engine" / "sweep-blood" / "snapshot.blood").write_text("// a source\n", encoding="utf-8")
+    (root / "engine" / "sweep-blood" / "snapshot_tests.blood").write_text("// a test\n", encoding="utf-8")
+    (root / "README.md").write_text("readme\n", encoding="utf-8")
+    (root / ".gitignore").write_text("*.tmp\n", encoding="utf-8")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "inputs")
+    commit = _git(root, "rev-parse", "HEAD")
+    monkeypatch.setattr(accept, "built_refusal", lambda _tables: "no build")
+    assert ac.snapshot_inputs_moved(commit, root) is None
+    assert ac.snapshot_route(digest, commit, root) == ac.ROUTE_AFTER_BUILD
+    (root / "README.md").write_text("an edited readme\n", encoding="utf-8")
+    (runes / "scratch.tmp").write_text("ignored\n", encoding="utf-8")
+    (root / "engine" / "sweep-blood" / "snapshot_tests.blood").write_text(
+        "// an edited test\n", encoding="utf-8"
+    )
+    assert ac.snapshot_route(digest, commit, root) == ac.ROUTE_AFTER_BUILD
+
+    def moved(edit) -> str | None:
+        edit()
+        found = ac.snapshot_inputs_moved(commit, root)
+        assert ac.snapshot_route(digest, commit, root) == ac.ROUTE_REMAKE
+        _git(root, "reset", "-q", "--hard", commit)
+        _git(root, "clean", "-q", "-f")
+        assert ac.snapshot_inputs_moved(commit, root) is None
+        return found
+
+    assert moved(lambda: (runes / "qsPea.yaml").write_text("rune: qsPea\nedited: 1\n", encoding="utf-8")) == (
+        f"glyph_data/runes/qsPea.yaml is not as {commit[:12]} holds it"
+    )
+    assert moved(lambda: _git(root, "rm", "-q", "glyph_data/runes/qsPea.yaml")) is not None
+    assert moved(lambda: (runes / "qsBay.yaml").write_text("rune: qsBay\n", encoding="utf-8")) == (
+        f"glyph_data/runes/qsBay.yaml is not as {commit[:12]} holds it"
+    )
+    assert moved(
+        lambda: (root / "engine" / "sweep-blood" / "snapshot.blood").write_text(
+            "// edited\n", encoding="utf-8"
+        )
+    ) == (f"engine/sweep-blood/snapshot.blood is not as {commit[:12]} holds it")
+    assert ac.snapshot_inputs_moved("f" * 40, root) is not None
+    monkeypatch.setattr(accept, "built_refusal", lambda _tables: None)
+    (runes / "qsPea.yaml").write_text("rune: qsPea\nedited: 1\n", encoding="utf-8")
+    assert ac.snapshot_route(digest, commit, root) == ac.ROUTE_BUILT
+    (home / digest[: snapshot.DIGEST_NAME_LENGTH]).mkdir(parents=True)
+    assert ac.snapshot_route(digest, commit, root) == ac.ROUTE_REMAKE
+
+
+def test_a_pass_whose_tree_holds_the_accepted_inputs_leaves_the_install_for_after_its_build(
+    pass_lacking, monkeypatch, capsys
+):
+    """On the second route the pass builds nothing before it plans: it returns the install for the plan, the dry run too, and the heavy stages name each route."""
+    _root, taken, _tables, _home, remakes = pass_lacking
+    monkeypatch.setattr(ac, "snapshot_route", lambda _digest, _commit, root=None: ac.ROUTE_AFTER_BUILD)
+    monkeypatch.setattr(
+        accept, "install_built", lambda *_, **__: pytest.fail("took a snapshot before the plan")
+    )
+    for dry_run in (True, False):
+        deferred = ac.install_accepted_snapshot(dry_run=dry_run)
+        assert isinstance(deferred, ac.DeferredInstall) and deferred.digest == taken.digest
+        assert "installs the snapshot of its own build once run_build is done" in capsys.readouterr().out
+    assert remakes == []
+    for route in (ac.ROUTE_BUILT, ac.ROUTE_AFTER_BUILD, ac.ROUTE_REMAKE):
+        monkeypatch.setattr(ac, "snapshot_route", lambda _digest, _commit, root=None, route=route: route)
+        assert ac.heavy_stages(None) == [ac.ROUTE_STAGES[route]]
+    monkeypatch.setattr(ac, "snapshot_route", lambda _digest, _commit, root=None: ac.ROUTE_BUILT)
+    assert ac.install_accepted_snapshot(dry_run=True) is None
+    assert "a pass first installs the snapshot of" in capsys.readouterr().out
 
 
 def test_a_remake_whose_binary_fails_says_whether_the_snapshot_is_installed(
@@ -1202,12 +1437,15 @@ def test_the_remake_refuses_with_no_pointer_commit_or_another_snapshot_format(tm
 def test_the_remake_environment_shares_this_checkouts_uv_cache_and_python_without_its_virtual_environment(
     monkeypatch, tmp_path
 ):
-    """The tree's environment is made with this process's Python, so a tree exported from a commit with no `.python-version`, or another one, stamps its tables as this checkout does."""
+    """The tree's environment is made with this process's Python, so a tree exported from a commit with no `.python-version`, or another one, stamps its tables as this checkout does, and it leaves out the run id and the counts file of a pass that runs the remake."""
     monkeypatch.setenv("VIRTUAL_ENV", "/somewhere/.venv")
     monkeypatch.setenv("UV_PYTHON", "3.0")
+    monkeypatch.setenv(ct.CYCLE_RUN_ENV, "0123456789ab")
+    monkeypatch.setenv(ct.OUTPUT_COUNTS_ENV, str(tmp_path / "counts.tsv"))
     monkeypatch.delenv("UV_CACHE_DIR", raising=False)
     environment = accept.remake_environment(tmp_path)
     assert "VIRTUAL_ENV" not in environment
+    assert ct.CYCLE_RUN_ENV not in environment and ct.OUTPUT_COUNTS_ENV not in environment
     assert environment["UV_PYTHON"] == platform.python_version()
     assert environment["UV_CACHE_DIR"] == str(tmp_path / ".uv-cache")
 

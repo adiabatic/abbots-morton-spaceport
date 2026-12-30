@@ -6,7 +6,7 @@ The terminal shows one banner per step with that step's description, the phases 
 
 A pass refuses before it parses its command line while the alphabet switch (`spec_load.RUNES_ENV`) is set outside the fault kit (`spec_load.small_alphabet_refusal`), so a shell that leaks it cannot build a small alphabet into the live tree.
 
-A pass started on the command line in the foreground of an agent harness's shell refuses before its first stage of minutes, the accepted snapshot's remake or a step of its resolved plan (`foreground_refusal`), and gives the `--detach` command, which starts the pass apart from the shell (`engine.tools.cycle_control`).
+A pass started on the command line in the foreground of an agent harness's shell refuses before its first stage of minutes, the accepted snapshot's install, which can end in its remake, or a step of its resolved plan (`foreground_refusal`), and gives the `--detach` command, which starts the pass apart from the shell (`engine.tools.cycle_control`).
 
 A pass, a dry run included, refuses as it takes the pass lock while var/kern/unfinished.json records a kern answer the review server was killed while writing (`unfinished_kern_refusal`), since some of the rune files may hold it and others not.
 
@@ -1275,7 +1275,7 @@ class Step:
 
 @dataclass
 class Plan:
-    """The resolved pass. `corpus_dir` is the corpus the pass serves when it ends (the staging directory on a staging pass), `update_corpus` the one the corpus build writes, and `next_corpus` the tree the land swaps in for the served one (`review.next` on a building pass, the staged directory on a promotion, None when the corpus does not move). `land` says whether the pass lands a corpus, carrying the verdict store onto it (`landing.land_argv`), with its scratch files under `scratch_dir`, and `broadcast` whether it tells the listening review server's tabs what moved, which it does not for a server serving another checkout."""
+    """The resolved pass. `corpus_dir` is the corpus the pass serves when it ends (the staging directory on a staging pass), `update_corpus` the one the corpus build writes, and `next_corpus` the tree the land swaps in for the served one (`review.next` on a building pass, the staged directory on a promotion, None when the corpus does not move). `land` says whether the pass lands a corpus, carrying the verdict store onto it (`landing.land_argv`), with its scratch files under `scratch_dir`, and `broadcast` whether it tells the listening review server's tabs what moved, which it does not for a server serving another checkout. `snapshot_install` is the accepted snapshot's install that waits for run_build (`install_accepted_snapshot`), None on a pass without one."""
 
     short_id: str
     first_run: bool
@@ -1327,6 +1327,7 @@ class Plan:
     scratch_dir: Path | None = None
     steps: list[Step] = field(default_factory=list)
     owed: list[str] = field(default_factory=list)
+    snapshot_install: DeferredInstall | None = None
 
     @property
     def gates_queue(self) -> bool:
@@ -3337,6 +3338,22 @@ def _run_cycle(
             fingerprint=plan.run_build_fingerprint,
             timings=timings,
         )
+        # The snapshot of the build run_build has just left, before any gate but gate:js and the corpus build start (`install_accepted_snapshot`). A red build is refused before any take (`accept.built_refusal`), and the pass remakes the snapshot here instead. A pass that remakes here, or whose install or remake raises, leaves its writes out of every write class (`CycleTimings.unclass_writes`), since the remake's would be most of them. Such an exception is noted, and the pass goes on against whatever snapshot is current, which the readiness checklist reports.
+        if plan.snapshot_install is not None:
+            try:
+                remade = install_built_snapshot(
+                    plan.snapshot_install.digest,
+                    plan.snapshot_install.commit,
+                    functools.partial(emit.note, "build"),
+                )
+            except Exception as error:
+                remade = True
+                emit.note(
+                    "build",
+                    f"The accepted snapshot is not installed ({error!r}), so the pass goes on without it.",
+                )
+            if remade and timings is not None:
+                timings.unclass_writes()
         if gate is None or not gate.ok:
             failures.extend(_run_build_reasons(gate))
             report.run_build_failed = True
@@ -3887,23 +3904,23 @@ HEAVY_STEPS = ("build", "corpus-build", "gate:make-test", "gate:conform", "gate:
 
 
 def heavy_stages(plan: Plan | None) -> list[str]:
-    """Return the stages of a pass that can each run for minutes: the plan's `HEAVY_STEPS` that it runs or decides only after run_build, or, before a plan is resolved, the accepted snapshot's remake when the pass would start with it (`install_accepted_snapshot`), which is a whole table build, judged from the current snapshot's record so the question builds nothing, and none when the snapshot home's `current` names nothing, which stops the pass at once."""
+    """Return the stages of a pass that can each run for minutes: the plan's `HEAVY_STEPS` that it runs or decides only after run_build, with the accepted snapshot's install after run_build when the plan holds one (`Plan.snapshot_install`), or, before a plan is resolved, the accepted snapshot's install when the pass lacks that snapshot (`install_accepted_snapshot`), named by the route it takes (`ROUTE_STAGES`, `snapshot_route`), since every route can end in the remake, a whole table build. Whether the pass lacks the snapshot is judged from the current snapshot's record, without the sweep binary, and the answer is none when the snapshot home's `current` names nothing, which stops the pass at once; naming the route fingerprints the sources, which runs the spec loader's program and builds it when it is stale."""
     if plan is None:
         from engine.review import snapshot
 
         try:
-            missing = (
-                cycle_paths.SNAPSHOT_INSTALL_ENABLED and missing_accepted_snapshot(load=False) is not None
-            )
+            missing = missing_accepted_snapshot(load=False) if cycle_paths.SNAPSHOT_INSTALL_ENABLED else None
         except snapshot.SnapshotError:
-            missing = False
-        return ["the accepted snapshot's remake"] if missing else []
+            missing = None
+        return [] if missing is None else [ROUTE_STAGES[snapshot_route(*missing)]]
     stages: list[str] = []
     for name in HEAVY_STEPS:
-        if name == "build" and (plan.rerun_gates_only or plan.rerun_kern_only):
-            continue
-        if plan.runs(name):
-            stages.append("run_build" if name == "build" else name)
+        if name == "build" and not (plan.rerun_gates_only or plan.rerun_kern_only) and plan.runs(name):
+            stages.append("run_build")
+        elif name != "build" and plan.runs(name):
+            stages.append(name)
+        if name == "build" and plan.snapshot_install is not None:
+            stages.append(ROUTE_STAGES[ROUTE_AFTER_BUILD])
     return stages
 
 
@@ -4206,8 +4223,102 @@ def missing_accepted_snapshot(
     return (digest, commit) if committed.get("digest") == digest else None
 
 
-def install_accepted_snapshot(*, dry_run: bool = False) -> str | None:
-    """Install the accepted snapshot on a machine that lacks it (`missing_accepted_snapshot`), as a pass's first act once its recovery is done, so the pass builds its corpus against the snapshot and can end ready on a fresh clone and after a pull that brings another machine's accept. It runs the remake (`engine.review.accept.remake`, which `make review-snapshot-remake` runs too) under the pass lock this pass holds: the build of the commit that accepted the snapshot, a whole table build, alone, before the pass plans anything or starts a gate. A remake that refuses prints why, and the pass goes on against whatever snapshot is current, which the readiness checklist reports with its remedy. The remake records its own `snapshot-remake` check line in the timings journal (`accept.record_remake`), since it runs before the pass's `CycleTimings` begins, so its seconds and writes are on that line and in neither the pass's run line nor its write class. A dry run prints what a pass would do and builds nothing, the sweep binary included: it answers from the current snapshot's record (`missing_accepted_snapshot`'s `load`). Returns the pass's refusal when the snapshot home's `current` names nothing (`snapshot.read_current`), before any build, and None otherwise. The engine suite switches it off (`cycle_paths.SNAPSHOT_INSTALL_ENABLED`)."""
+# The ways a pass that lacks the accepted snapshot installs it (`snapshot_route`): from the snapshot of engine/out/build before it plans, from the snapshot of its own build once run_build is done, or by the remake.
+ROUTE_BUILT = "built"
+ROUTE_AFTER_BUILD = "after-build"
+ROUTE_REMAKE = "remake"
+# Each route as `heavy_stages` names it: every route can end in the remake, a whole table build.
+ROUTE_STAGES = {
+    ROUTE_BUILT: "the accepted snapshot's install from engine/out/build, or its remake",
+    ROUTE_AFTER_BUILD: "the accepted snapshot's install after run_build, or its remake",
+    ROUTE_REMAKE: "the accepted snapshot's remake",
+}
+# The files a pass compares with the commit that accepted the snapshot before it takes `ROUTE_AFTER_BUILD` (`snapshot_inputs_moved`), as git pathspecs over the checkout: the data under glyph_data and engine/schema, the glyph names the font compile reads (`font_sources.font_data_paths`), the pipeline's code, the Blood workspace's files and its packages' sources and manifests, tests aside, the HarfBuzz pin in uv.lock, the module whose commands the HarfBuzz line hashes (`blood_harfbuzz.recipe_digest`), and the Python pin, whose minor version the stamp's AST dump follows (`fingerprint._projected_python`). They are meant to hold every file the tables' stamp hashes (`run_build.tables_inputs`) and the Regular font and the kern table are built from; a file they miss sends the pass to a take whose digest is not the pointer's and then to the remake, never to a wrong install, since `accept.install_built` checks the digest and the rows.
+SNAPSHOT_INPUT_PATHSPECS = (
+    "glyph_data",
+    "postscript_glyph_names.yaml",
+    "engine/schema",
+    "engine/pipeline",
+    "engine/workspace.blood",
+    "engine/package.lock",
+    ":(glob)engine/*-blood/**/*.blood",
+    ":(exclude,glob)engine/*-blood/**/*_tests.blood",
+    "engine/tools/blood_harfbuzz.py",
+    "uv.lock",
+    ".python-version",
+)
+
+
+@dataclass(frozen=True)
+class DeferredInstall:
+    """The accepted snapshot's install that waits for the pass's run_build (`ROUTE_AFTER_BUILD`): the snapshot's digest and the commit whose build remakes it."""
+
+    digest: str
+    commit: str
+
+
+def snapshot_inputs_moved(commit: str, root: Path | None = None) -> str | None:
+    """The first file under `SNAPSHOT_INPUT_PATHSPECS` in which the working tree under `root` differs from `commit`, said as a clause: a tracked file changed, added or deleted since `commit`, staged or not, or a file git neither tracks nor ignores. A git that fails is said as a clause too. None when the two agree on every such file."""
+    root = ROOT if root is None else root
+    for argv in (
+        ["git", "diff", "--name-only", "--no-renames", commit, "--", *SNAPSHOT_INPUT_PATHSPECS],
+        ["git", "ls-files", "--others", "--exclude-standard", "--", *SNAPSHOT_INPUT_PATHSPECS],
+    ):
+        try:
+            listed = subprocess.run(argv, cwd=root, capture_output=True, text=True, check=True).stdout
+        except (OSError, subprocess.CalledProcessError) as error:
+            return f"`{' '.join(argv[:3])}` failed ({error})"
+        if moved := listed.splitlines():
+            return f"{moved[0]} is not as {commit[:12]} holds it"
+    return None
+
+
+def snapshot_route(digest: str, commit: str, root: Path | None = None) -> str:
+    """Which way a pass that lacks the accepted snapshot with `digest`, which `commit` accepted, installs it. `ROUTE_REMAKE` when the snapshot home already holds a directory under the digest's name (`accept.held_refusal`), which the remake makes current with no build when it loads as that snapshot. Otherwise `ROUTE_BUILT` when engine/out/build is a build whose snapshot `accept.install_built` takes (`accept.built_refusal`): the pass takes it before it plans, as `install_accepted_snapshot` says. Otherwise `ROUTE_AFTER_BUILD` when the working tree under `root` and `commit` agree on every file under `SNAPSHOT_INPUT_PATHSPECS` (`snapshot_inputs_moved`), so the pass's own build stamps its tables as that commit's build does, and the pass takes the snapshot of its own build once run_build is done. Otherwise `ROUTE_REMAKE`. A file that differs does not prove the snapshots differ; such a pass remakes the snapshot, as on `ROUTE_REMAKE`. Asking `accept.built_refusal` fingerprints the sources, which runs the spec loader's program and builds it when it is stale."""
+    from engine.review import accept, snapshot
+
+    if accept.held_refusal(digest, snapshot.DEFAULT_HOME) is not None:
+        return ROUTE_REMAKE
+    if accept.built_refusal(cycle_paths.BUILD_OUT) is None:
+        return ROUTE_BUILT
+    return ROUTE_AFTER_BUILD if snapshot_inputs_moved(commit, root) is None else ROUTE_REMAKE
+
+
+def remake_accepted_snapshot(commit: str, say: Callable[[str], None] = print) -> None:
+    """Run the remake of `commit` (`engine.review.accept.remake`, which `make review-snapshot-remake` runs too) under the pass lock this pass holds, and say through `say` when it does not install the snapshot, so the pass goes on against whatever snapshot is current, which the readiness checklist reports with its remedy."""
+    from engine.review import accept
+
+    if accept.remake(revision=commit, pass_held=True) != 0:
+        say("The accepted snapshot is not installed, so the pass goes on without it.")
+
+
+def install_built_snapshot(digest: str, commit: str, say: Callable[[str], None] = print) -> bool:
+    """Install the snapshot of engine/out/build when it is the accepted one, with the digest `digest` (`engine.review.accept.install_built`), and remake the snapshot from a build of `commit` when it is not (`remake_accepted_snapshot`), saying through `say` which it did. Returns whether it ran the remake."""
+    from engine.review import accept, snapshot
+
+    started = time.perf_counter()
+    why = accept.install_built(digest, tables=cycle_paths.BUILD_OUT, home=snapshot.DEFAULT_HOME)
+    if why is None:
+        say(
+            f"Installed the accepted snapshot, {digest[:12]}, from {cycle_paths.BUILD_OUT} in {time.perf_counter() - started:.0f}s."
+        )
+        return False
+    say(
+        f"The snapshot of {cycle_paths.BUILD_OUT} is not installed ({why}), so the pass remakes the accepted snapshot from a build of {commit[:12]}, the commit that accepted it."
+    )
+    remake_accepted_snapshot(commit, say)
+    return True
+
+
+def install_accepted_snapshot(*, dry_run: bool = False) -> str | DeferredInstall | None:
+    """Install the accepted snapshot on a machine that lacks it (`missing_accepted_snapshot`), as a pass's first act once its recovery is done or, on one route, once its run_build is done, so the pass builds its corpus against the snapshot and can end ready on a fresh clone and after a pull that brings another machine's accept. Which way it goes is `snapshot_route`'s answer. Each of the first two ways installs only a snapshot whose digest is the pointer's and whose windows rows give its table digest from the parts on disk, into a home that holds no directory under its name (`accept.install_built`), and remakes the snapshot otherwise:
+
+    - `ROUTE_BUILT`: before the pass plans anything, it takes a snapshot of engine/out/build and installs it when it is the accepted one (`install_built_snapshot`);
+    - `ROUTE_AFTER_BUILD`: it returns a `DeferredInstall`, and the pass takes the snapshot of its own build once run_build is done, before it starts a gate but gate:js or builds its corpus (`_run_cycle`). A pass whose run_build writes no font, a skip or a gates-only rerun, remakes the snapshot instead before it decides whether to skip or promote its corpus (`_run_pass`), so that no such decision reads the snapshot current before run_build; a pass whose run_build writes its font, a full build or a kern-only rebuild, makes no such decision;
+    - `ROUTE_REMAKE`: it runs the remake (`remake_accepted_snapshot`), the build of the commit that accepted the snapshot, a whole table build, alone, before the pass plans anything or starts a gate.
+
+    A remake that refuses prints why, and the pass goes on against whatever snapshot is current, which the readiness checklist reports with its remedy. The remake records its own `snapshot-remake` check line in the timings journal (`accept.record_remake`), and the install its `snapshot-install` line (`accept.record_install`). Before the plan they run before the pass's `CycleTimings` begins, so their seconds and writes are on those lines and in neither the pass's run line nor its write class; after run_build they run inside them, outside any step, so their seconds and writes are in the pass's run line too, and a pass that remakes there, or whose install there raises, has no write class (`CycleTimings.unclass_writes`). A dry run prints what a pass would do and builds neither tables nor the sweep binary: it answers from the current snapshot's record (`missing_accepted_snapshot`'s `load`), though naming the route fingerprints the sources, which runs the spec loader's program and builds it when it is stale (`snapshot_route`), and returns the `DeferredInstall` too, for `_run_pass` to say what the plan makes of it. Returns the pass's refusal when the snapshot home's `current` names nothing (`snapshot.read_current`), before any build, the `DeferredInstall` of `ROUTE_AFTER_BUILD`, and None otherwise. The engine suite switches it off (`cycle_paths.SNAPSHOT_INSTALL_ENABLED`).
+    """
     if not cycle_paths.SNAPSHOT_INSTALL_ENABLED:
         return None
     from engine.review import snapshot
@@ -4220,22 +4331,36 @@ def install_accepted_snapshot(*, dry_run: bool = False) -> str | None:
         return None
     digest, commit = missing
     lacks = f"This machine lacks the accepted snapshot, {digest[:12]}"
+    accepted = f"from a build of {commit[:12]}, the commit that accepted it"
+    route = snapshot_route(digest, commit)
+    if route == ROUTE_AFTER_BUILD:
+        print(
+            f"{lacks}; {'a pass' if dry_run else 'this pass'} installs the snapshot of its own build once run_build is done when it is that one, and otherwise remakes it {accepted}.",
+            flush=True,
+        )
+        return DeferredInstall(digest, commit)
     if dry_run:
-        print(f"{lacks}; a pass first remakes it from a build of {commit[:12]}, the commit that accepted it.")
+        if route == ROUTE_BUILT:
+            print(
+                f"{lacks}; a pass first installs the snapshot of {cycle_paths.BUILD_OUT} when it is that one, and otherwise remakes it {accepted}."
+            )
+        else:
+            print(f"{lacks}; a pass first remakes it {accepted}.")
         return None
-    from engine.review import accept
-
-    print(
-        f"{lacks}, so this pass first remakes it from a build of {commit[:12]}, the commit that accepted it.",
-        flush=True,
-    )
-    if accept.remake(revision=commit, pass_held=True) != 0:
-        print("The accepted snapshot is not installed, so the pass goes on without it.", flush=True)
+    if route == ROUTE_BUILT:
+        print(
+            f"{lacks}, so this pass first takes a snapshot of {cycle_paths.BUILD_OUT} and installs it when it is that one.",
+            flush=True,
+        )
+        install_built_snapshot(digest, commit, functools.partial(print, flush=True))
+        return None
+    print(f"{lacks}, so this pass first remakes it {accepted}.", flush=True)
+    remake_accepted_snapshot(commit, functools.partial(print, flush=True))
     return None
 
 
 def _run_pass(args: argparse.Namespace, *, recover: bool = True) -> int:
-    """Resolve the plan for the parsed arguments and run it, or print it on a dry run. `main` runs it under the pass lock (`pass_lock`), except a dry run that found the lock held, which passes `recover=False` and leaves what earlier passes left to the pass that holds it. A pass that holds the lock refuses first while a kern answer is half written (`unfinished_kern_refusal`). Recovery runs next, in order: a `.superseded` tree (`recover_superseded_corpus`), then the run directories and counts files (`sweep_run_dirs`), then an unfinished `review.next` (`recover_next_corpus`). A pass that is not a staging one then installs the accepted snapshot when the machine lacks it (`install_accepted_snapshot`), before anything is planned."""
+    """Resolve the plan for the parsed arguments and run it, or print it on a dry run. `main` runs it under the pass lock (`pass_lock`), except a dry run that found the lock held, which passes `recover=False` and leaves what earlier passes left to the pass that holds it. A pass that holds the lock refuses first while a kern answer is half written (`unfinished_kern_refusal`). Recovery runs next, in order: a `.superseded` tree (`recover_superseded_corpus`), then the run directories and counts files (`sweep_run_dirs`), then an unfinished `review.next` (`recover_next_corpus`). A pass that is not a staging one then installs the accepted snapshot when the machine lacks it (`install_accepted_snapshot`), before anything is planned, or leaves the install for after its run_build in the plan (`Plan.snapshot_install`), which a pass whose run_build writes no font turns into the remake before it decides on its corpus."""
     if recover and (refusal := unfinished_kern_refusal()) is not None:
         print(refusal)
         return 2
@@ -4243,13 +4368,16 @@ def _run_pass(args: argparse.Namespace, *, recover: bool = True) -> int:
     if recover and not args.dry_run:
         sweep_run_dirs()
     kept_next = recover_next_corpus(delete=not args.dry_run) if recover else None
+    deferred: DeferredInstall | None = None
     if recover and args.review_out is None:
         if (refusal := foreground_refusal(args)) is not None:
             print(refusal)
             return 2
-        if (refusal := install_accepted_snapshot(dry_run=args.dry_run)) is not None:
-            print(refusal)
+        installing = install_accepted_snapshot(dry_run=args.dry_run)
+        if isinstance(installing, str):
+            print(installing)
             return 2
+        deferred = installing
     first_run = not (REVIEW_OUT / "manifest.json").exists()
 
     skip_make_test = False
@@ -4317,6 +4445,13 @@ def _run_pass(args: argparse.Namespace, *, recover: bool = True) -> int:
                     run_build_note = (
                         "nothing moved since its last green, but a later run replaced that build's files"
                     )
+    # A pass whose run_build writes no font, a skip or a gates-only rerun, can skip or promote its corpus below against the snapshot current before run_build, so it remakes the accepted snapshot here, before those decisions read it (`install_accepted_snapshot`).
+    if deferred is not None and (skip_run_build or rerun_gates_only):
+        said = f"This pass's run_build writes no font, so it {'would first remake' if args.dry_run else 'first remakes'} the accepted snapshot from a build of {deferred.commit[:12]}, the commit that accepted it, before it decides on its corpus."
+        print(said, flush=True)
+        if not args.dry_run:
+            remake_accepted_snapshot(deferred.commit, functools.partial(print, flush=True))
+        deferred = None
     # gate:make-test's key covers the built Senior (`make_test_font_lines`), which a full or kern-only build rewrites, so the plan can skip the gate only on a pass whose run_build writes no font; on any other the wrapper decides once run_build has finished.
     if not args.skip_gates:
         make_test_fp = make_test_closure_fingerprint(ROOT)
@@ -4395,6 +4530,7 @@ def _run_pass(args: argparse.Namespace, *, recover: bool = True) -> int:
         recipe_serves=args.recipe_serves,
         scratch_dir=cycle_paths.CYCLE_VAR / f"{stamp}-{short_id}" if args.review_out is None else None,
     )
+    plan.snapshot_install = deferred
 
     if args.dry_run:
         print("\n".join(render_plan(plan)))

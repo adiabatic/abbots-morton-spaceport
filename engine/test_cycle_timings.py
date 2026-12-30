@@ -594,6 +594,19 @@ def test_the_run_lines_outputs_block_sums_every_processs_helper_calls_and_remove
     assert not unused.exists()
 
 
+def test_a_pass_whose_writes_are_unclassed_has_no_write_class(tmp_path):
+    """A pass the cycle marks with `unclass_writes`, one that ran the accepted snapshot's remake after its run_build, records its writes with a null `class`, where the same pass unmarked has its plan's class."""
+    path = tmp_path / "j.ndjson"
+    plan = {"skip_run_build": True, "skip_corpus": True}
+    ct.CycleTimings(path, meter=_Meter()).finish({"exit": "ok", "plan": plan})
+    assert _lines(path)[-1]["written"]["class"] == "nothing"
+    unclassed = ct.CycleTimings(path, meter=_Meter())
+    unclassed.unclass_writes()
+    writes = unclassed.finish({"exit": "ok", "plan": plan})
+    assert _lines(path)[-1]["written"]["class"] is None
+    assert writes is not None and writes.write_class is None and writes.ceiling is None
+
+
 @pytest.mark.parametrize("fault", ["raises", "self-check"])
 def test_a_failing_write_meter_never_fails_the_pass(tmp_path, capsys, fault):
     """A reading that raises is dropped, so its windows have no figure and the run line no `written` block. A reading that fails its self-check sends the pass's figure to the device's machine-wide count. Each says why on a `[warn]` line, and the step and run lines are still written."""

@@ -8,7 +8,7 @@ The module imports nothing from the repo because `closure_of` in `engine.tools.c
 
 `REVIEW_RELOAD_ENABLED` switches off the reload the cycle sends to a listening review server after an assets refresh or a pass that moved the served corpus (`artifact_cycle._broadcast_review_reload`). The port is the live one, so the engine suite sets it to False, and a test mocking those steps cannot reload the reviewer's open tabs. A test that checks the reload sets it back to True and patches `artifact_cycle.force_reload`.
 
-`SNAPSHOT_INSTALL_ENABLED` switches off the remake a pass starts with on a machine that lacks the accepted snapshot (`artifact_cycle.install_accepted_snapshot`), which reads the live tree's pointer and git history and runs a whole table build. The engine suite sets it to False, and a test that checks the install calls that function with its parts patched.
+`SNAPSHOT_INSTALL_ENABLED` switches off the install of the accepted snapshot a pass runs on a machine that lacks it (`artifact_cycle.install_accepted_snapshot`), which reads the live tree's pointer, git history and engine/out/build, and can run a whole table build. The engine suite sets it to False, and a test that checks the install calls that function with its parts patched.
 """
 
 from __future__ import annotations

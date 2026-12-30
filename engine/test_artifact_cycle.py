@@ -4279,12 +4279,19 @@ def test_a_harness_foreground_pass_refuses_before_the_snapshot_remake(tmp_path, 
     _in_harness_shell(monkeypatch)
     monkeypatch.setattr(cycle_paths, "SNAPSHOT_INSTALL_ENABLED", True)
     monkeypatch.setattr(ac, "missing_accepted_snapshot", lambda **_: ("d" * 64, "c" * 40))
+    monkeypatch.setattr(ac, "snapshot_route", lambda _digest, _commit, root=None: ac.ROUTE_REMAKE)
     monkeypatch.setattr(
         ac, "install_accepted_snapshot", lambda dry_run=False: pytest.fail("remade the snapshot")
     )
     assert ac.main(["--recipe-serves", "--skip-gates"], guard_foreground=True) == 2
     out = capsys.readouterr().out
     assert "this pass runs the accepted snapshot's remake" in out
+    monkeypatch.setattr(ac, "snapshot_route", lambda _digest, _commit, root=None: ac.ROUTE_AFTER_BUILD)
+    assert ac.main(["--recipe-serves", "--skip-gates"], guard_foreground=True) == 2
+    assert (
+        "this pass runs the accepted snapshot's install after run_build, or its remake"
+        in capsys.readouterr().out
+    )
     assert "make artifact-cycle ARGS='--detach --skip-gates'" in out and "make review-cycle SERVE=bg" in out
 
 
@@ -4298,6 +4305,137 @@ def test_the_heavy_stages_are_those_that_can_run_for_minutes():
     ]
     assert ac.heavy_stages(_plan(rerun_kern_only=True, skip_gates=True)) == ["corpus-build"]
     assert ac.heavy_stages(_plan(skip_run_build=True, skip_corpus=True, skip_gates=True)) == []
+    deferred = _plan(rerun_kern_only=True, skip_gates=True)
+    deferred.snapshot_install = ac.DeferredInstall("d" * 64, "c" * 40)
+    assert ac.heavy_stages(deferred) == [ac.ROUTE_STAGES[ac.ROUTE_AFTER_BUILD], "corpus-build"]
+
+
+def test_the_snapshot_install_after_run_build_runs_before_the_gates_and_the_corpus_build(monkeypatch):
+    """A plan holding the accepted snapshot's install (`Plan.snapshot_install`) runs it once run_build has returned, green or red, and before gate:make-test and the corpus build start; a plan without one runs none."""
+    order: list[str] = []
+
+    def run_build(report, *, spawn, emit, registry, **_):
+        order.append("run_build")
+        return _run_build_green()
+
+    def corpus(*_a, **_k):
+        order.append("corpus-build")
+        return _corpus_ok(*_a, **_k)
+
+    def make_test(argv, spawn, emit, registry):
+        order.append("gate:make-test")
+        return _make_ok(argv, spawn, emit, registry)
+
+    monkeypatch.setattr(ac, "_do_run_build", run_build)
+    monkeypatch.setattr(ac, "_do_corpus_build", corpus)
+    monkeypatch.setattr(ac, "_gate_js_task", _js_ok)
+    monkeypatch.setattr(ac, "_gate_make_test_task", make_test)
+    monkeypatch.setattr(ac, "_gate_conform_task", _conform_green)
+    monkeypatch.setattr(ac, "_gate_contracts_task", _contracts_green)
+    _patch_gate_fingerprints(monkeypatch)
+    monkeypatch.setattr(
+        ac,
+        "install_built_snapshot",
+        lambda digest, commit, say: order.append(f"install {digest[:1]} {commit[:1]}"),
+    )
+    plan = _plan(skip_conform=True, skip_contracts=True)
+    plan.snapshot_install = ac.DeferredInstall("d" * 64, "c" * 40)
+    ac._run_cycle(plan, ac.CycleReport(), ac._Emitter(), ac._ChildRegistry(), spawn=lambda *a, **k: _step())
+    assert order[:2] == ["run_build", "install d c"]
+    assert set(order[2:]) == {"gate:make-test", "corpus-build"}
+    order.clear()
+    monkeypatch.setattr(ac, "_do_run_build", lambda report, **_: order.append("run_build") or None)
+    ac._run_cycle(plan, ac.CycleReport(), ac._Emitter(), ac._ChildRegistry(), spawn=lambda *a, **k: _step())
+    assert order == ["run_build", "install d c"]
+    order.clear()
+    ac._run_cycle(
+        _plan(skip_conform=True, skip_contracts=True),
+        ac.CycleReport(),
+        ac._Emitter(),
+        ac._ChildRegistry(),
+        spawn=lambda *a, **k: _step(),
+    )
+    assert order == ["run_build"]
+
+
+@pytest.mark.parametrize("outcome", ["installed", "remade", "raised"])
+def test_a_pass_that_remakes_the_snapshot_after_run_build_has_no_write_class_and_goes_on_past_a_raise(
+    tmp_path, monkeypatch, capsys, outcome
+):
+    """A pass whose install after run_build fell back to the remake, or raised, leaves its writes out of every write class (`CycleTimings.unclass_writes`), since the remake's would be most of them; one that installed the build's snapshot keeps its class. An exception from the install or the remake is noted, and the pass goes on to its gates and corpus build."""
+    order: list[str] = []
+    monkeypatch.setattr(ac, "_do_run_build", lambda report, **_: _run_build_green())
+    monkeypatch.setattr(
+        ac, "_do_corpus_build", lambda *a, **k: order.append("corpus-build") or _corpus_ok(*a, **k)
+    )
+    monkeypatch.setattr(ac, "_gate_js_task", _js_ok)
+    monkeypatch.setattr(ac, "_gate_make_test_task", _make_ok)
+    _patch_gate_fingerprints(monkeypatch)
+
+    def install(_digest, _commit, _say):
+        if outcome == "raised":
+            raise KeyError("windows")
+        return outcome == "remade"
+
+    monkeypatch.setattr(ac, "install_built_snapshot", install)
+    monkeypatch.setattr(ct.CycleTimings, "unclass_writes", lambda self: order.append("unclassed"))
+    plan = _plan(skip_conform=True, skip_contracts=True)
+    plan.snapshot_install = ac.DeferredInstall("d" * 64, "c" * 40)
+    ac._run_cycle(
+        plan,
+        ac.CycleReport(),
+        ac._Emitter(),
+        ac._ChildRegistry(),
+        spawn=lambda *a, **k: _step(),
+        timings=ct.CycleTimings(tmp_path / "j.ndjson"),
+    )
+    assert order == (["corpus-build"] if outcome == "installed" else ["unclassed", "corpus-build"])
+    said = capsys.readouterr().out
+    assert ("The accepted snapshot is not installed (KeyError('windows'))" in said) == (outcome == "raised")
+
+
+@pytest.mark.parametrize("kind", ["skip", "gates-only", "kern-only", "full"])
+@pytest.mark.parametrize("dry_run", [False, True])
+def test_a_pass_whose_run_build_writes_no_font_remakes_the_snapshot_before_its_corpus_decision(
+    tmp_path, monkeypatch, capsys, kind, dry_run
+):
+    """The install that waits for run_build (`install_accepted_snapshot`'s `DeferredInstall`) stays in the plan of a pass whose run_build writes its font, a full build or a kern-only rebuild, which makes no corpus decision before run_build; a pass whose run_build writes no font, a skip or a gates-only rerun, remakes the snapshot instead before it decides whether to skip or promote its corpus, which the dry run says and does not run."""
+    if kind == "skip":
+        _settled_repo(tmp_path, monkeypatch)
+    elif kind == "full":
+        _unsettled_repo(tmp_path, monkeypatch)
+    else:
+        _gate_side_drift(
+            tmp_path,
+            monkeypatch,
+            **({"moved": "glyph_data/runes/qsNo.yaml#kern"} if kind == "kern-only" else {}),
+        )
+        monkeypatch.setattr(ac, "stage_a_current", lambda root=None: True)
+        monkeypatch.setattr(ac, "corpus_build_skippable", lambda *a, **k: True)
+    deferred = ac.DeferredInstall("d" * 64, "c" * 40)
+    events: list[str] = []
+    monkeypatch.setattr(ac, "install_accepted_snapshot", lambda dry_run=False: deferred)
+    monkeypatch.setattr(
+        ac, "remake_accepted_snapshot", lambda commit, say=print: events.append(f"remake {commit[:1]}")
+    )
+    real_skippable = ac.corpus_build_skippable
+
+    def skippable(*a, **k):
+        events.append("corpus decision")
+        return real_skippable(*a, **k)
+
+    monkeypatch.setattr(ac, "corpus_build_skippable", skippable)
+    plans: list[ac.Plan] = []
+    monkeypatch.setattr(ac, "_run_cycle", lambda plan, *a, **k: plans.append(plan) or 0)
+    assert ac.main(["--dry-run"] if dry_run else []) == 0
+    out = capsys.readouterr().out
+    if kind in ("skip", "gates-only"):
+        assert ("would first remake" if dry_run else "first remakes") in out
+        assert events == ([] if dry_run else ["remake c"]) + ["corpus decision"]
+        assert all(plan.snapshot_install is None for plan in plans)
+    else:
+        assert "remake" not in out and events == []
+        assert [plan.snapshot_install for plan in plans] == ([] if dry_run else [deferred])
 
 
 def test_detach_starts_the_same_pass_apart_from_the_shell(monkeypatch):
