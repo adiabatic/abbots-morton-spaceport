@@ -302,6 +302,8 @@ def test_a_run_deletes_what_the_run_before_made_and_nothing_else(two_versions):
         other / blood_build.TARGET / "left",
         vendored / "src" / "hb.cc",
         vendored / harfbuzz_source.STAMP_NAME,
+        vendored / blood_harfbuzz.LIB_DIR / f"lib{blood_harfbuzz.LIBRARY}.a",
+        vendored / blood_harfbuzz.LIB_DIR / blood_harfbuzz.ARCHIVE_STAMP_NAME,
         other / harfbuzz_source.STORE / "uharfbuzz-1.0" / "src" / "hb.cc",
     ]
     kernel = engine / "kernel-blood" / "main.blood"

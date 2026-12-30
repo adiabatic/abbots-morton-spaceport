@@ -2,9 +2,11 @@
 
 import ast
 import fcntl
+import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -702,16 +704,332 @@ def test_an_incomplete_harfbuzz_tree_is_copied_again(tmp_path):
     def names(tree: Path) -> list[str]:
         return sorted(path.relative_to(tree).as_posix() for path in tree.rglob("*") if path.is_file())
 
-    tree = blood_harfbuzz.ensure_package_source(tmp_path)
+    tree = blood_harfbuzz.ensure_tree(tmp_path)
     assert names(tree) == names(kept)
     held = tree.stat().st_ino
-    assert blood_harfbuzz.ensure_package_source(tmp_path).stat().st_ino == held
+    assert blood_harfbuzz.ensure_tree(tmp_path).stat().st_ino == held
     (tree / "hb.hh").unlink()
-    assert names(blood_harfbuzz.ensure_package_source(tmp_path)) == names(kept)
+    assert names(blood_harfbuzz.ensure_tree(tmp_path)) == names(kept)
     (tree / "below" / "part.hh").unlink()
     (tree.parent / source.STAMP_NAME).write_text(pin.sha256 + "\n")
-    assert names(blood_harfbuzz.ensure_package_source(tmp_path)) == names(kept)
+    assert names(blood_harfbuzz.ensure_tree(tmp_path)) == names(kept)
     assert [path.name for path in (tmp_path / source.STORE).iterdir()] == [kept.parent.name]
+
+
+def _stand_in_clang(path: Path, tools: Path, version: str) -> None:
+    """A compiler that says `version`, logs its folder and arguments to `compiles`, writes an object, and writes to the `-MF` file a rule from the object to the files that `reads` lists."""
+    path.write_text(
+        f'#!/bin/sh\nif [ "$1" = --version ]; then echo "{version}"; exit 0; fi\n'
+        f'echo "$PWD $*" >> "{tools}/compiles"\n'
+        'while [ "$1" != -MF ]; do shift; done\nlist="$2"\n'
+        'while [ "$1" != -o ]; do shift; done\necho object > "$2"\n'
+        f'printf "%s: " "$2" > "$list"\ncat "{tools}/reads" >> "$list"\n',
+        encoding="utf-8",
+    )
+    path.chmod(0o755)
+
+
+@pytest.fixture
+def archive_kit(tmp_path, monkeypatch) -> dict[str, Path]:
+    """A package's HarfBuzz home with a stamped tree, a folder of system headers, and a PATH of a stand-in `clang` and `ar` and the few tools they run: the compiler says the version its `version` file holds, logs its arguments to `compiles`, writes the object and lists as read the files its `reads` file names, the source, a header of the tree and two system headers, one by a path with a space and a line break escaped as Clang escapes them; `ar` copies the object to the archive."""
+    home = tmp_path / blood_harfbuzz.PACKAGE_HOME
+    (home / "src").mkdir(parents=True)
+    (home / "src" / "harfbuzz.cc").write_text("// the amalgamation\n", encoding="utf-8")
+    (home / "src" / "hb.hh").write_text("// a header of the tree\n", encoding="utf-8")
+    (home / blood_harfbuzz.harfbuzz_source.STAMP_NAME).write_text("tree\n", encoding="utf-8")
+    include = tmp_path / "include"
+    (include / "c++").mkdir(parents=True)
+    (include / "c++" / "vector").write_text("// the C++ library\n", encoding="utf-8")
+    (include / "std io.h").write_text("// the C library\n", encoding="utf-8")
+    tools = tmp_path / "bin"
+    tools.mkdir()
+    (tools / "reads").write_text(
+        f"src/harfbuzz.cc src/hb.hh \\\n  {include}/c++/../c++/vector {include}/std\\ io.h\n",
+        encoding="utf-8",
+    )
+    (tools / "version").write_text("clang version 1\n", encoding="utf-8")
+    _stand_in_clang(tools / "clang", tools, "$(cat " + str(tools / "version") + ")")
+    (tools / "ar").write_text('#!/bin/sh\ncp "$3" "$2"\n', encoding="utf-8")
+    (tools / "ar").chmod(0o755)
+    system = tmp_path / "system"
+    system.mkdir()
+    for name in ("cat", "cp", "printf"):
+        found = shutil.which(name)
+        assert found is not None
+        (system / name).symlink_to(found)
+    monkeypatch.setenv("PATH", f"{tools}{os.pathsep}{system}")
+    for name in (blood_harfbuzz.COMPILER_ENV, blood_harfbuzz.CPU_ENV, blood_harfbuzz.DEPLOYMENT_ENV):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(blood_harfbuzz, "_host", lambda: ("linux", "x86_64"))
+    return {"root": tmp_path, "home": home, "tools": tools, "include": include}
+
+
+def test_the_harfbuzz_library_is_compiled_once_for_its_inputs(archive_kit, monkeypatch):
+    """In the HarfBuzz home, with the host's command lines (`commands`), into the library the manifest names. Another Blood release for the command, tree stamp, tree content, compile or `ar` line, compiler version or binary, `BLOOD_CC` naming another compiler, a library that is not the one compiled, or another file beside it compiles it again; nothing else does, and a compile deletes a folder a killed compile left."""
+    root, home, tools = archive_kit["root"], archive_kit["home"], archive_kit["tools"]
+
+    def compiles() -> int:
+        log = tools / "compiles"
+        return len(log.read_text(encoding="utf-8").splitlines()) if log.exists() else 0
+
+    left = home / ".lib.killed"
+    left.mkdir()
+    archive = blood_harfbuzz.ensure_archive(root)
+    assert archive == home / "lib" / "libharfbuzz_ams.a"
+    assert archive.read_text(encoding="utf-8") == "object\n"
+    [first] = (tools / "compiles").read_text(encoding="utf-8").splitlines()
+    [line, joined] = blood_harfbuzz.commands(("linux", "x86_64"))
+    assert line[:5] == [blood_harfbuzz.COMPILER, "-c", "-MD", "-MF", blood_harfbuzz.DEPFILE]
+    assert line[-4:] == ["-o", blood_harfbuzz.OBJECT, "--", "src/harfbuzz.cc"]
+    [folder, *logged] = first.split(" ")
+    assert folder == str(home) and len(logged) == len(line) - 1
+    staged = {blood_harfbuzz.OBJECT: "harfbuzz.o", blood_harfbuzz.DEPFILE: "harfbuzz.d"}
+    for word, expected in zip(logged, line[1:]):
+        if expected in staged:
+            assert Path(word).name == staged[expected] and Path(word).parent.parent == home
+        else:
+            assert word == expected
+    assert "--target=x86_64-unknown-linux-gnu" in line and "-march=x86-64-v3" in line
+    assert joined == [blood_harfbuzz.AR, "rcs", blood_harfbuzz.ARCHIVE, blood_harfbuzz.OBJECT]
+    assert sorted(path.name for path in home.iterdir()) == ["lib", "sdist.sha256", "src"]
+    blood_harfbuzz.ensure_archive(root)
+    assert compiles() == 1
+
+    def moved(change: Callable[[], object]) -> None:
+        held = compiles()
+        change()
+        blood_harfbuzz.ensure_archive(root)
+        assert compiles() == held + 1
+        blood_harfbuzz.ensure_archive(root)
+        assert compiles() == held + 1
+
+    moved(
+        lambda: (home / blood_harfbuzz.harfbuzz_source.STAMP_NAME).write_text(
+            "another tree\n", encoding="utf-8"
+        )
+    )
+    moved(lambda: (home / "src" / "harfbuzz.cc").write_text("// the amalgamatioN\n", encoding="utf-8"))
+    moved(lambda: monkeypatch.setattr(blood_harfbuzz, "COMMAND_BLOOD", "0.0.99"))
+    moved(
+        lambda: monkeypatch.setattr(
+            blood_harfbuzz, "SOURCE_FLAGS", (*blood_harfbuzz.SOURCE_FLAGS, "-DHB_NO_DRAW")
+        )
+    )
+    moved(lambda: (tools / "version").write_text("clang version 2\n", encoding="utf-8"))
+    rebuilt = (tools / "clang").read_text(encoding="utf-8") + "# another build of the same version\n"
+    moved(lambda: (tools / "clang").write_text(rebuilt, encoding="utf-8"))
+    moved(lambda: archive.write_bytes(b""))
+    assert archive.read_text(encoding="utf-8") == "object\n"
+    moved(lambda: archive.write_text("someone else's library\n", encoding="utf-8"))
+    assert archive.read_text(encoding="utf-8") == "object\n"
+    moved(lambda: (archive.parent / blood_harfbuzz.ARCHIVE_STAMP_NAME).write_bytes(b"\xff\xfe"))
+    moved(lambda: (archive.parent / "libm.a").write_text("someone else's library\n", encoding="utf-8"))
+    assert sorted(path.name for path in archive.parent.iterdir()) == [
+        blood_harfbuzz.ARCHIVE_STAMP_NAME,
+        archive.name,
+    ]
+    made = blood_harfbuzz.commands
+
+    def another_ar(host: tuple[str, str]) -> list[list[str]]:
+        compile_line, ar_line = made(host)
+        return [compile_line, [ar_line[0], "rcsD", *ar_line[2:]]]
+
+    moved(lambda: monkeypatch.setattr(blood_harfbuzz, "commands", another_ar))
+    other = tools / "other-clang"
+    _stand_in_clang(other, tools, "other version 1")
+    moved(lambda: monkeypatch.setenv(blood_harfbuzz.COMPILER_ENV, str(other)))
+    assert "other version" in (archive.parent / blood_harfbuzz.ARCHIVE_STAMP_NAME).read_text(encoding="utf-8")
+
+
+def test_the_files_outside_the_tree_that_the_compile_read_are_in_the_library_stamp(archive_kit):
+    """The stamp ends with every file outside the tree that the compile lists as read, sorted, as the list names it, with its digest; an edit to one, or one gone, compiles the library again. A compile that lists a file that cannot be read, or writes no list, stops the build with the library left as it was."""
+    root, home, tools, include = (archive_kit[name] for name in ("root", "home", "tools", "include"))
+
+    def compiles() -> int:
+        return len((tools / "compiles").read_text(encoding="utf-8").splitlines())
+
+    def digest(path: Path) -> str:
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+
+    archive = blood_harfbuzz.ensure_archive(root)
+    stamp = archive.parent / blood_harfbuzz.ARCHIVE_STAMP_NAME
+    vector, spaced = f"{include}/c++/../c++/vector", include / "std io.h"
+    held = stamp.read_text(encoding="utf-8")
+    assert held.endswith(f"{digest(archive)}\n{digest(Path(vector))}\t{vector}\n{digest(spaced)}\t{spaced}\n")
+    assert held.count("\t") == 2
+    blood_harfbuzz.ensure_archive(root)
+    assert compiles() == 1
+    (include / "c++" / "vector").write_text("// the C++ library, patched\n", encoding="utf-8")
+    blood_harfbuzz.ensure_archive(root)
+    blood_harfbuzz.ensure_archive(root)
+    assert compiles() == 2
+    spaced.unlink()
+    (tools / "reads").write_text(f"src/harfbuzz.cc {vector}\n", encoding="utf-8")
+    blood_harfbuzz.ensure_archive(root)
+    blood_harfbuzz.ensure_archive(root)
+    assert compiles() == 3
+    assert str(spaced) not in stamp.read_text(encoding="utf-8")
+    held = stamp.read_text(encoding="utf-8")
+    (tools / "reads").write_text(f"src/harfbuzz.cc {vector} {include}/gone.h\n", encoding="utf-8")
+    (include / "c++" / "vector").write_text("// the C++ library, patched again\n", encoding="utf-8")
+    with pytest.raises(blood_harfbuzz.harfbuzz_source.HarfBuzzSourceError, match="cannot be read"):
+        blood_harfbuzz.ensure_archive(root)
+    assert stamp.read_text(encoding="utf-8") == held and archive.read_text(encoding="utf-8") == "object\n"
+    silent = "\n".join(
+        line for line in (tools / "clang").read_text(encoding="utf-8").splitlines() if "list" not in line
+    )
+    (tools / "clang").write_text(f"{silent}\n", encoding="utf-8")
+    with pytest.raises(blood_harfbuzz.harfbuzz_source.HarfBuzzSourceError, match="wrote no list"):
+        blood_harfbuzz.ensure_archive(root)
+    assert stamp.read_text(encoding="utf-8") == held
+    assert sorted(path.name for path in home.iterdir()) == ["lib", "sdist.sha256", "src"]
+
+
+def test_the_list_of_the_files_a_compile_read_is_unescaped_as_clang_escapes_it():
+    """A backslash before a space or `#` is the character, `$$` is `$`, a backslash before a line break joins the lines, and any other backslash stays."""
+    text = "out/hb.o: src/hb.cc \\\n /a\\ b/c\\#d.h /e$$f.h\t/g\\h.h \\\r\n /i.h\n"
+    assert blood_harfbuzz._depfile_words(text) == [
+        "out/hb.o:",
+        "src/hb.cc",
+        "/a b/c#d.h",
+        "/e$f.h",
+        "/g\\h.h",
+        "/i.h",
+    ]
+
+
+def test_the_harfbuzz_library_is_compiled_by_the_compiler_blood_runs(tmp_path, monkeypatch):
+    """`BLOOD_CC` where it is set, a relative path taken from the workspace folder Blood runs in and a symbolic link kept as named; else on Linux the highest-numbered `clang-<N>` on the PATH, the first of that number, and `clang` where there is none, and on macOS `clang`."""
+    folders = [tmp_path / name for name in ("a", "b", "c")]
+    for folder, names in zip(
+        folders, (("clang", "clang-9"), ("clang-12", "clang-format", "clang-cpp"), ("clang-12",))
+    ):
+        folder.mkdir()
+        for name in names:
+            (folder / name).write_text("#!/bin/sh\n", encoding="utf-8")
+            (folder / name).chmod(0o755)
+    (folders[0] / "clang-40").write_text("not a program\n", encoding="utf-8")
+    monkeypatch.delenv(blood_harfbuzz.COMPILER_ENV, raising=False)
+    monkeypatch.setenv("PATH", os.pathsep.join(map(str, folders)))
+    monkeypatch.setattr(blood_harfbuzz, "_host", lambda: ("linux", "x86_64"))
+    assert blood_harfbuzz.blood_compiler() == str(folders[1] / "clang-12")
+    monkeypatch.setattr(blood_harfbuzz, "_host", lambda: ("darwin", "arm64"))
+    assert blood_harfbuzz.blood_compiler() == str(folders[0] / "clang")
+    monkeypatch.setattr(blood_harfbuzz, "_host", lambda: ("linux", "x86_64"))
+    monkeypatch.setenv("PATH", str(folders[0]))
+    assert blood_harfbuzz.blood_compiler() == str(folders[0] / "clang-9")
+    (folders[0] / "clang-9").unlink()
+    assert blood_harfbuzz.blood_compiler() == str(folders[0] / "clang")
+    monkeypatch.setenv(blood_harfbuzz.COMPILER_ENV, "clang-12")
+    monkeypatch.setenv("PATH", os.pathsep.join(map(str, folders[1:])))
+    assert blood_harfbuzz.blood_compiler() == str(folders[1] / "clang-12")
+    workspace = tmp_path / "root" / blood_build.WORKSPACE
+    workspace.mkdir(parents=True)
+    (workspace / "clang").symlink_to(folders[2] / "clang-12")
+    monkeypatch.chdir(folders[2])
+    monkeypatch.setenv(blood_harfbuzz.COMPILER_ENV, "./clang")
+    assert blood_harfbuzz.blood_compiler(tmp_path / "root") == str(workspace / "clang")
+    monkeypatch.setenv(blood_harfbuzz.COMPILER_ENV, str(workspace / "clang"))
+    assert blood_harfbuzz.blood_compiler(tmp_path / "root") == str(workspace / "clang")
+    assert blood_harfbuzz.WORKSPACE == blood_build.WORKSPACE
+    monkeypatch.setenv(blood_harfbuzz.COMPILER_ENV, "clang-77")
+    with pytest.raises(blood_harfbuzz.harfbuzz_source.HarfBuzzSourceError, match="no clang-77 on PATH"):
+        blood_harfbuzz.blood_compiler()
+
+
+def test_the_harfbuzz_command_is_the_one_of_the_blood_the_lock_pins():
+    """`HOSTS` and `commands` follow one Blood release's command for a `c_sources` entry, so a Blood bump has to derive them again and move `COMMAND_BLOOD`."""
+    assert blood_harfbuzz.COMMAND_BLOOD == blood_build.pinned_version(REPO_ROOT)
+
+
+def test_a_harfbuzz_library_that_does_not_compile_leaves_the_one_there(archive_kit):
+    """The error is one line with the end of what the compiler said, and the library and its stamp from before stay, with no folder of the failed compile left beside them. A compiler whose `--version` fails compiles nothing."""
+    root, home, tools = archive_kit["root"], archive_kit["home"], archive_kit["tools"]
+    archive = blood_harfbuzz.ensure_archive(root)
+    stamp = (archive.parent / blood_harfbuzz.ARCHIVE_STAMP_NAME).read_text(encoding="utf-8")
+    (tools / "version").write_text("clang version 2\n", encoding="utf-8")
+    (tools / "clang").write_text(
+        f'#!/bin/sh\nif [ "$1" = --version ]; then cat "{tools}/version"; exit 0; fi\n'
+        'echo "harfbuzz.cc:1: error: no room"\necho "1 error generated."\nexit 1\n',
+        encoding="utf-8",
+    )
+    with pytest.raises(blood_harfbuzz.harfbuzz_source.HarfBuzzSourceError) as failed:
+        blood_harfbuzz.ensure_archive(root)
+    assert str(failed.value) == "clang exits 1 on HarfBuzz (harfbuzz.cc:1: error: no room 1 error generated.)"
+    assert archive.read_text(encoding="utf-8") == "object\n"
+    assert (archive.parent / blood_harfbuzz.ARCHIVE_STAMP_NAME).read_text(encoding="utf-8") == stamp
+    assert sorted(path.name for path in home.iterdir()) == ["lib", "sdist.sha256", "src"]
+    (tools / "clang").write_text("#!/bin/sh\nexit 3\n", encoding="utf-8")
+    with pytest.raises(blood_harfbuzz.harfbuzz_source.HarfBuzzSourceError, match="`--version` exits 3"):
+        blood_harfbuzz.ensure_archive(root)
+    assert (archive.parent / blood_harfbuzz.ARCHIVE_STAMP_NAME).read_text(encoding="utf-8") == stamp
+
+
+def test_a_cpu_blood_is_told_to_compile_for_is_refused(archive_kit, monkeypatch):
+    """The library is compiled for Blood's default CPU, so a BLOOD_CPU that Blood would compile the rest of the program for stops the build, with the library left as it was."""
+    root = archive_kit["root"]
+    archive = blood_harfbuzz.ensure_archive(root)
+    monkeypatch.setenv(blood_harfbuzz.CPU_ENV, "x86-64-v2")
+    with pytest.raises(blood_harfbuzz.harfbuzz_source.HarfBuzzSourceError, match="BLOOD_CPU is set"):
+        blood_harfbuzz.ensure_archive(root)
+    assert archive.read_text(encoding="utf-8") == "object\n"
+    assert (archive_kit["tools"] / "compiles").read_text(encoding="utf-8").count("\n") == 1
+
+
+def test_a_macos_version_blood_is_told_to_compile_for_is_refused_on_macos(archive_kit, monkeypatch):
+    """The macOS library is compiled for the version in `HOSTS`, so on macOS a MACOSX_DEPLOYMENT_TARGET, which Blood would compile the rest of the program for, stops the build, with the library left as it was; elsewhere Blood does not read it."""
+    root = archive_kit["root"]
+    archive = blood_harfbuzz.ensure_archive(root)
+    monkeypatch.setenv(blood_harfbuzz.DEPLOYMENT_ENV, "26.0")
+    assert blood_harfbuzz.ensure_archive(root) == archive
+    monkeypatch.setattr(blood_harfbuzz, "_host", lambda: ("darwin", "arm64"))
+    with pytest.raises(
+        blood_harfbuzz.harfbuzz_source.HarfBuzzSourceError, match="MACOSX_DEPLOYMENT_TARGET is set"
+    ):
+        blood_harfbuzz.ensure_archive(root)
+    assert archive.read_text(encoding="utf-8") == "object\n"
+    assert (archive_kit["tools"] / "compiles").read_text(encoding="utf-8").count("\n") == 1
+
+
+def test_the_harfbuzz_line_names_the_pin_and_the_command_that_compiles_the_library(tmp_path, monkeypatch):
+    """The manifest names the library and not its source, so the keys name what the library is made from: the pin, and the command lines on every host under its name, which are the same on each machine."""
+    (tmp_path / "uv.lock").write_text(
+        '[[package]]\nname = "uharfbuzz"\nversion = "1.0"\nsdist = { url = "https://example.invalid/x.tar.gz", hash = "sha256:'
+        + "ab" * 32
+        + '" }\n'
+    )
+    line = blood_build._harfbuzz_line(tmp_path)
+    assert line == f"engine/sweep-blood/harfbuzz\t1.0 {'ab' * 32} {blood_harfbuzz.recipe_digest()}"
+    monkeypatch.setattr(blood_harfbuzz, "_host", lambda: ("darwin", "arm64"))
+    assert blood_build._harfbuzz_line(tmp_path) == line
+    monkeypatch.setattr(blood_harfbuzz, "SOURCE_FLAGS", (*blood_harfbuzz.SOURCE_FLAGS, "-DHB_NO_DRAW"))
+    assert blood_build._harfbuzz_line(tmp_path) != line
+    monkeypatch.undo()
+    for host, ends in (
+        (("darwin", "arm64"), ("--target=arm64-apple-macosx15.0", "-mcpu=apple-m4")),
+        (("linux", "x86_64"), ("--target=x86_64-unknown-linux-gnu", "-march=x86-64-v4")),
+        (("linux", "aarch64"), ("--target=aarch64-unknown-linux-gnu", "-march=armv9-a")),
+    ):
+        monkeypatch.setitem(blood_harfbuzz.HOSTS, host, ends)
+        assert blood_build._harfbuzz_line(tmp_path) != line
+        monkeypatch.undo()
+    commands = blood_harfbuzz.commands
+    monkeypatch.setattr(
+        blood_harfbuzz,
+        "commands",
+        lambda host: [*commands(host)[:1], ["<ar>", "rcsD", "<archive>", "<object>"]],
+    )
+    assert blood_build._harfbuzz_line(tmp_path) != line
+    monkeypatch.undo()
+    monkeypatch.setattr(
+        blood_harfbuzz,
+        "HOSTS",
+        {
+            (system, "other" if machine == "arm64" else machine): ends
+            for (system, machine), ends in blood_harfbuzz.HOSTS.items()
+        },
+    )
+    assert blood_build._harfbuzz_line(tmp_path) != line
 
 
 @pytest.mark.parametrize("name", MODULES)
@@ -873,7 +1191,7 @@ def test_a_harfbuzz_source_that_cannot_be_had_is_one_line(name, checkout, monkey
 
     monkeypatch.setattr(blood_harfbuzz, "ensure_package_source", unavailable)
     with pytest.raises(
-        RuntimeError, match="HarfBuzz source is not available: the download failed"
+        RuntimeError, match="HarfBuzz library is not available: the download failed"
     ) as refused:
         MODULES[name].build_binary()
     assert "\n" not in str(refused.value)

@@ -914,7 +914,7 @@ def test_a_snapshot_puts_the_programs_back(tmp_path):
 
 
 def test_the_tree_takes_the_programs_whose_sources_it_holds(tmp_path):
-    """The HarfBuzz source comes over with each program the tree's sources build. Neither a binary another edit's sources built nor a compiler store in the checkout's workspace comes over: the compiler ignores a store there, since it keeps each workspace's store in the user's cache. Nothing of what comes over dirties the tree, by the repository's own ignore files."""
+    """The HarfBuzz source and library come over with each program the tree's sources build, the HarfBuzz home again whenever the stamp of its tree or of its library moves. Neither a binary another edit's sources built nor a compiler store in the checkout's workspace comes over: the compiler ignores a store there, since it keeps each workspace's store in the user's cache. Nothing of what comes over dirties the tree, by the repository's own ignore files."""
     source = tmp_path / "main"
     source.mkdir()
     _git(source, "init", "-q")
@@ -931,8 +931,10 @@ def test_the_tree_takes_the_programs_whose_sources_it_holds(tmp_path):
     files |= {f"engine/{package}/main.blood": f"{package}\n" for package in blood_build.PACKAGES}
     _commit(source, files, "start")
     home = source / blood_harfbuzz.PACKAGE_HOME
+    library = home / blood_harfbuzz.LIB_DIR
     for path, text in (
         (home / harfbuzz_source.STAMP_NAME, "stamp\n"),
+        (library / blood_harfbuzz.ARCHIVE_STAMP_NAME, "library\n"),
         (source / blood_build.WORKSPACE / ".blood" / "store-main" / "objects", "store"),
     ):
         path.parent.mkdir(parents=True)
@@ -948,6 +950,8 @@ def test_the_tree_takes_the_programs_whose_sources_it_holds(tmp_path):
     fault_kit.prepare_tree(source, root, store)
     assert _git(root, "status", "--porcelain") == ""
     assert (root / blood_harfbuzz.PACKAGE_HOME / harfbuzz_source.STAMP_NAME).read_text() == "stamp\n"
+    kept = root / blood_harfbuzz.PACKAGE_HOME / blood_harfbuzz.LIB_DIR / blood_harfbuzz.ARCHIVE_STAMP_NAME
+    assert kept.read_text() == "library\n"
     assert not (root / blood_build.WORKSPACE / ".blood").exists()
     held = {name for name in blood_build.PROGRAMS if (root / fault_kit.BLOOD_TARGET / name).exists()}
     assert held == set(blood_build.PROGRAMS) - {"ams-spec"}
@@ -963,6 +967,15 @@ def test_the_tree_takes_the_programs_whose_sources_it_holds(tmp_path):
     fault_kit.prepare_tree(source, root, store)
     assert faulted.read_text() == "ams-kernel built"
     assert (root / blood_harfbuzz.PACKAGE_HOME / harfbuzz_source.STAMP_NAME).read_text() == "another\n"
+
+    (library / blood_harfbuzz.ARCHIVE_STAMP_NAME).write_text("recompiled\n")
+    (library / "libharfbuzz_ams.a").write_text("the new library")
+    fault_kit.prepare_tree(source, root, store)
+    assert kept.read_text() == "recompiled\n"
+    assert (kept.parent / "libharfbuzz_ams.a").read_text() == "the new library"
+    (library / blood_harfbuzz.ARCHIVE_STAMP_NAME).unlink()
+    fault_kit.prepare_tree(source, root, store)
+    assert kept.read_text() == "recompiled\n"
 
 
 TWENTY_LINES = "".join(f"line {number}\n" for number in range(1, 21))

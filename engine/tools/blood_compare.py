@@ -6,7 +6,7 @@ A file that differs is named, and so, apart from those, is one that differs only
 
 The argument is a Blood version or a commit. A build with that one is made first, and then a build with today's packages and the version `engine/package.lock` pins:
 
-- A version, such as `0.0.21`, compiles today's packages, with their lock made again for that version. It has to be installed beside the pinned one, and a line says how to install it when it is not.
+- A version, such as `0.0.21`, compiles today's packages, with their lock made again for that version. It has to be installed beside the pinned one, and a line says how to install it when it is not. The HarfBuzz library both builds link is compiled with the command of the Blood release `blood_harfbuzz.COMMAND_BLOOD` names, so the comparison does not cover how the other version compiles a C source.
 - A commit, for packages that only one of the two versions compiles, gives the first build that commit's packages and the version its lock pins. The Python, the glyph data and the HarfBuzz source are today's in both builds, so a difference can come from the packages' own changes as well as from the compiler, and the commit has to hold the packages that `blood_build.PROGRAMS` names, with programs that take the command lines and requests that today's Python gives them. A commit whose packages and lock are today's is refused. One that differs in the packages alone is a check of that change, with one compiler on both sides, and the verdict says so.
 
 The build with the other version is made in a checkout of its own under `HOME`, named by the version and what it is made from (`_checkout_name`): a copy of this checkout's files, with its own lock, compiler's store and `engine/blood-target`, and compiled without Blood's object cache. So nothing the other version compiles there stands where a build of this checkout looks for a program. That holds for the other version's checkout alone: the machine's `~/.cache/blood`, where the compiler keeps this checkout's store too, can hold work of both versions, from the compiles made here before and after a move, and the build with the pinned version uses them as any build here does. Each build's child says which version its programs were compiled with, and any but the one meant fails it. A run keeps the checkout for the next one that compiles the same packages, a commit's or today's, with the same version, and brings its files to what a copy made anew would hold (`_make_checkout`), so a repeat with no edit between compiles nothing there, by the same currency check as every build here. `MADE` lists the kept checkouts, and a run keeps its own and the one used last before it, if a run used that within `KEPT_DAYS` days. Under Blood 0.0.25 and later, a checkout's store is in the Blood cache, and Blood deletes the store of a workspace whose folder is gone once it has been idle for an hour (`blood cache prune`, and the pruning Blood does on its own), so deleting a checkout here takes no step for its store.
@@ -63,11 +63,16 @@ CHECKOUT = "checkout-"
 # How many checkouts a run keeps at most, its own among them, and for how many days it keeps another that no run has used.
 KEPT_CHECKOUTS = 2
 KEPT_DAYS = 7
-# What a checkout keeps of what its compiles leave, which no copy of the files gives. `.blood` is the folder where Blood keeps a workspace's store in a version such as 0.0.21; 0.0.25 and later keep it in the Blood cache instead, under the path and identity of the checkout's `engine` folder, which `_make_checkout` therefore never makes anew. `blood_build.TARGET` holds the programs, each with the record of its sources that a compile checks before it uses it. The HarfBuzz source's download (`harfbuzz_source.STORE`) is used where its stamp names the hash `uv.lock` pins, and the package's copy of it, its `src` and its stamp, where its stamp holds that hash and the digest of the path and size of each file of the copy, which it checks by nothing else (`blood_harfbuzz.ensure_package_source`).
+# What a checkout keeps of what its compiles leave, which no copy of the files gives. `.blood` is the folder where Blood keeps a workspace's store in a version such as 0.0.21; 0.0.25 and later keep it in the Blood cache instead, under the path and identity of the checkout's `engine` folder, which `_make_checkout` therefore never makes anew. `blood_build.TARGET` holds the programs, each with the record of its sources that a compile checks before it uses it. The HarfBuzz source's download (`harfbuzz_source.STORE`) is used where its stamp names the hash `uv.lock` pins, and the package's copy of it, its `src` and its stamp, where its stamp holds that hash and the digest of the path and size of each file of the copy, which it checks by nothing else, and the library compiled from that copy, its folder `lib`, where the stamp beside the library names it (`blood_harfbuzz.ensure_package_source`).
 KEPT_FOLDERS = frozenset({".blood"})
 KEPT_PATHS = frozenset(
     path.as_posix()
-    for path in (blood_build.TARGET, harfbuzz_source.STORE, blood_harfbuzz.PACKAGE_HOME / "src")
+    for path in (
+        blood_build.TARGET,
+        harfbuzz_source.STORE,
+        blood_harfbuzz.PACKAGE_HOME / "src",
+        blood_harfbuzz.PACKAGE_HOME / blood_harfbuzz.LIB_DIR,
+    )
 )
 KEPT_FILES = frozenset({(blood_harfbuzz.PACKAGE_HOME / harfbuzz_source.STAMP_NAME).as_posix()})
 # What a checkout takes from the commit the argument names.

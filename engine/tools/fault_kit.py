@@ -4,9 +4,9 @@ The manifest, `engine/perf/faults.yaml` (format `ams-fault-kit/1`), is the autho
 
 Selection. `--rows all` selects every row, and a comma-separated id list selects those rows. `--rows auto` reads `--changed`, one repo-relative path per line (both sides of a rename), and selects a row when a changed path is a file its patch modifies, its own patch file, the manifest or this module (the last two select every row), or a path one of its gates covers, reached or not: the gate's `files`, the import closure of its `modules` (`contracts_closure.ImportGraph` walked on the root, kept to the `.py` files under `engine/` and `tools/`, so a candidate's new imports count), for a `kernel` gate, every source of the kernel package but its tests, and the files of the parts its `blood` names. The last two bring the manifests of the packages they stand in, the workspace's manifest and its lock. An empty `--changed` selects nothing. A gate the change touches that no selected step reaches is reported under `unreached` with the selected rows that carry it; under `all`, an id list, or a change to a row's own patch, its patched files, the manifest or this module, every gate of the rows so selected counts as touched.
 
-The tree. A run works in `TREE_PATH` and keeps its controls in `STORE_PATH`, both under this checkout's `var/perf/`. `prepare_tree` makes the tree from this checkout at the start of every run, before anything else reads it: every file git does not ignore, as the work tree holds it, cloned with `cp -c` on Darwin and copied elsewhere, when it or its clone moved since the last run (`SYNC_RECORD` holds what each clone came from) or the tree's index lacks it, since the run's `git clean` deletes such a path before the sync, and stamped with the time of the clone, so the bytecode caches rebuild whatever a clone changed; what the builds would otherwise make from nothing, this checkout's HarfBuzz source and its programs, wherever the sources they were built from are the tree's (`warm_packages`), so neither a compile nor a download starts that need not; and a git repository that borrows this checkout's objects (`objects/info/alternates`), its HEAD detached at this checkout's HEAD when the work tree matches it and otherwise at a commit of the work tree on top of it, so the tree under test is the work tree, uncommitted changes included. It removes whatever else git would not ignore, and refuses a directory there that holds anything but no repository, since it would clean it. Before it starts, it deletes the lock files a git command killed partway leaves in the tree's `.git`, and `_leave_as_found` does too (`clear_git_locks`). The seed, `<store>/seed`, is an empty `engine/out`, and every control starts from it, so every control build is cold. A run holds `<tree>.lock` beside the tree (`var/perf/kit.lock`, `store_lock.hold_flock`) from before it refreshes the tree until it has left the tree as found, and refuses with exit 2 when another run holds it, since two runs would clone over, reset and replace each other's tree and snapshots.
+The tree. A run works in `TREE_PATH` and keeps its controls in `STORE_PATH`, both under this checkout's `var/perf/`. `prepare_tree` makes the tree from this checkout at the start of every run, before anything else reads it: every file git does not ignore, as the work tree holds it, cloned with `cp -c` on Darwin and copied elsewhere, when it or its clone moved since the last run (`SYNC_RECORD` holds what each clone came from) or the tree's index lacks it, since the run's `git clean` deletes such a path before the sync, and stamped with the time of the clone, so the bytecode caches rebuild whatever a clone changed; what the builds would otherwise make from nothing, this checkout's HarfBuzz source and the library compiled from it, and its programs, wherever the sources they were built from are the tree's (`warm_packages`), so neither a compile nor a download starts that need not; and a git repository that borrows this checkout's objects (`objects/info/alternates`), its HEAD detached at this checkout's HEAD when the work tree matches it and otherwise at a commit of the work tree on top of it, so the tree under test is the work tree, uncommitted changes included. It removes whatever else git would not ignore, and refuses a directory there that holds anything but no repository, since it would clean it. Before it starts, it deletes the lock files a git command killed partway leaves in the tree's `.git`, and `_leave_as_found` does too (`clear_git_locks`). The seed, `<store>/seed`, is an empty `engine/out`, and every control starts from it, so every control build is cold. A run holds `<tree>.lock` beside the tree (`var/perf/kit.lock`, `store_lock.hold_flock`) from before it refreshes the tree until it has left the tree as found, and refuses with exit 2 when another run holds it, since two runs would clone over, reset and replace each other's tree and snapshots.
 
-Where a tree replaces another (the HarfBuzz source in `warm_packages`, a snapshot's `out` and programs in `restore_out`), `mirror_tree` puts it there: on Darwin a delete and an APFS clone, which writes no data; elsewhere, where a copy writes every byte, it copies only the files that differ from the source's and deletes the rest, so a row's restore writes what its build rewrote rather than the whole snapshot. Taking a snapshot makes a new slot, a whole copy off Darwin.
+Where a tree replaces another (the HarfBuzz home in `warm_packages`, a snapshot's `out` and programs in `restore_out`), `mirror_tree` puts it there: on Darwin a delete and an APFS clone, which writes no data; elsewhere, where a copy writes every byte, it copies only the files that differ from the source's and deletes the rest, so a row's restore writes what its build rewrote rather than the whole snapshot. Taking a snapshot makes a new slot, a whole copy off Darwin.
 
 The store's slots (the seed and each snapshot) are whole or absent. A slot is built under its `PARTIAL_SUFFIX` name, its `out` filled first and its marker written last, then renamed into place; a slot is deleted by renaming it to its `RETIRED_SUFFIX` name first (`retire_slot`). So a run that a signal or the meter gate stops partway leaves no marker beside a partial `out`, only a name the next run's `prune_store` removes.
 
@@ -759,20 +759,28 @@ def source_files(source: Path) -> list[str]:
     return sorted(path for path in listed if path and (source / path).is_file())
 
 
-def _stamp(home: Path) -> str | None:
+def _stamp(path: Path) -> bytes | None:
     try:
-        return (home / harfbuzz_source.STAMP_NAME).read_text(encoding="utf-8")
+        return path.read_bytes()
     except OSError:
         return None
 
 
 def warm_packages(source: Path, root: Path) -> None:
-    """Give `root` from `source` what a build of the programs there would otherwise make or download: the HarfBuzz source the package compiles, whenever its stamp is not the one `source` has; and each program that `root`'s sources build and whose binary there is another, with its record. The downloaded packages are in the user's cache, which every checkout shares. It holds `source`'s store lock, so no compile through `blood_build` is writing what it copies."""
+    """Give `root` from `source` what a build of the programs there would otherwise make or download: the HarfBuzz home, which holds the source tree and the library the package links, whenever `source` has a tree and `root`'s stamp of the tree, or of a library `source` has, is not `source`'s; and each program that `root`'s sources build and whose binary there is another, with its record. The downloaded packages are in the user's cache, which every checkout shares. It holds `source`'s store lock, so no compile through `blood_build` is writing what it copies."""
     if not (source / BLOOD_TARGET).is_dir():
         return
     with blood_build.store_lock(source):
         home = blood_harfbuzz.PACKAGE_HOME
-        if _stamp(source / home) not in (None, _stamp(root / home)):
+        tree, library = (
+            Path(harfbuzz_source.STAMP_NAME),
+            Path(blood_harfbuzz.LIB_DIR) / blood_harfbuzz.ARCHIVE_STAMP_NAME,
+        )
+        held = _stamp(source / home / tree)
+        if held is not None and (
+            held != _stamp(root / home / tree)
+            or _stamp(source / home / library) not in (None, _stamp(root / home / library))
+        ):
             mirror_tree(source / home, root / home)
         (root / BLOOD_TARGET).mkdir(parents=True, exist_ok=True)
         for name in blood_build.PROGRAMS:

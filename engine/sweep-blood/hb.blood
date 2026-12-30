@@ -1,4 +1,4 @@
-// The binding to HarfBuzz, the shaper whose answers the sweeps compare with settlement. Its source is the tree `package.blood` compiles into the program, which is built thread-safe, so threads that each hold a [`Shaper`] of their own may shape at once.
+// The binding to HarfBuzz, the shaper whose answers the sweeps compare with settlement. Its source is the tree `uv.lock` pins, compiled into the library `package.blood` links (`engine/tools/blood_harfbuzz.py`), which is built thread-safe, so threads that each hold a [`Shaper`] of their own may shape at once.
 //
 // [`Shaper`] shapes as uharfbuzz does for the engine suite: one font over the file's first face, one reused buffer, the text added as UTF-32 so that a cluster is a code point's index, and the segment's properties guessed.
 namespace ams_sweep

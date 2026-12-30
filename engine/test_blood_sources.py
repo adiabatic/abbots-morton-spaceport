@@ -42,14 +42,14 @@ COPIED = (
 
 
 def _package_files(package: str) -> list[Path]:
-    """Every file of a package but the compiler's stores and the HarfBuzz source, by a walk that shares no rule with the keys'."""
+    """Every file of a package but the compiler's stores and the HarfBuzz source and library, by a walk that shares no rule with the keys'."""
     home = REPO_ROOT / blood_build.WORKSPACE / package
-    vendored = REPO_ROOT / blood_harfbuzz.PACKAGE_HOME / "src"
+    vendored = [REPO_ROOT / blood_harfbuzz.PACKAGE_HOME / name for name in ("src", blood_harfbuzz.LIB_DIR)]
     return [
         path
         for path in sorted(home.rglob("*"))
         if path.is_file()
-        and vendored not in path.parents
+        and not any(folder in path.parents for folder in vendored)
         and not any(part.startswith(".") for part in path.relative_to(home).parts)
     ]
 
@@ -73,7 +73,7 @@ def _lines(root: Path, *names: str) -> dict[str, str]:
 
 @pytest.mark.parametrize("name", [None, kernel_exec.PACKAGE])
 def test_an_edit_to_any_source_moves_its_line_of_the_keys(name, tmp_path):
-    """Over a copy of the packages, for the keys that cover every program and for those that cover the kernel alone: the keys have a line for each source and manifest of the packages a program is compiled from, the workspace's own files, the compiler version and the HarfBuzz pin, and for nothing else, and a line of code added to each source at once moves every source's line."""
+    """Over a copy of the packages, for the keys that cover every program and for those that cover the kernel alone: the keys have a line for each source and manifest of the packages a program is compiled from, the workspace's own files, the compiler version and the HarfBuzz line, and for nothing else, and a line of code added to each source at once moves every source's line."""
     names = () if name is None else (name,)
     packages = blood_build.PACKAGES if name is None else blood_build.PROGRAMS[name].packages
     files = [path for package in packages for path in _package_files(package)]
@@ -180,7 +180,7 @@ def test_an_edit_to_the_workspaces_files_moves_every_key(label, standing, moved)
 
 
 def test_another_harfbuzz_moves_every_key(tree, standing, moved):
-    """By the pin in uv.lock, which names the HarfBuzz source the packages compile."""
+    """By the pin in uv.lock, which names the HarfBuzz source the sweep package's library is compiled from."""
     pin = blood_build.harfbuzz_source.locked_pin(tree / "uv.lock").sha256.encode()
     assert moved(lambda text: text.replace(pin, b"0" * len(pin)), "uv.lock") == set(standing)
 
@@ -221,14 +221,14 @@ def test_after_an_edit_to_a_package_the_tables_are_built_again():
         assert not artifact_cycle.gate_side_label(label), label
 
 
-# The fields a manifest may write. The rest of what Blood takes there needs a rule in the keys first: `src` and `batches` choose which files a build compiles, a batch being able to compile a `*_tests.blood` file into a program, and `lib_dirs`, `frameworks` and `ld_flags` link what no key names.
+# The fields a manifest may write. The rest of what Blood takes there needs a rule in the keys first: `src` and `batches` choose which files a build compiles, a batch being able to compile a `*_tests.blood` file into a program, and `frameworks` and `ld_flags` link what no key names. `lib_dirs` may name the HarfBuzz library's folder alone, which the keys name by the HarfBuzz line (`blood_build._harfbuzz_line`).
 MANIFEST_FIELDS = {
     "Workspace": {"members"},
     "Package": {"name", "version", "entry", "deps", "ffi"},
     "Dep": {"name", "source", "allow_ffi"},
     "Path": {"path"},
     "Ffi": {"symbols", "common", "macos", "linux"},
-    "Link": {"c_sources", "include_dirs", "c_flags", "libs"},
+    "Link": {"c_sources", "include_dirs", "c_flags", "libs", "lib_dirs"},
 }
 
 
@@ -239,7 +239,7 @@ def _is_read(source: str | None) -> bool:
 
 
 def _unread_of_a_manifest(text: str, *, vendored: bool) -> list[str]:
-    """What a manifest writes that could compile in a file the keys leave out: a field `MANIFEST_FIELDS` lacks, a dependency whose source the keys do not read (`_is_read`) or that states none, which Blood finds in the workspace by its name, a C source or include directory outside the HarfBuzz source, which only the package that holds it may name (`vendored`), and a C flag that names a file."""
+    """What a manifest writes that could compile or link in a file the keys leave out: a field `MANIFEST_FIELDS` lacks, a dependency whose source the keys do not read (`_is_read`) or that states none, which Blood finds in the workspace by its name, a C source or include directory outside the HarfBuzz source and a library folder other than the HarfBuzz library's, which only the package that holds them may name (`vendored`), and a C flag that names a file."""
     code = re.sub(r"//[^\n]*", "", text)
     found: list[str] = []
     opened: list[str] = []
@@ -260,6 +260,9 @@ def _unread_of_a_manifest(text: str, *, vendored: bool) -> list[str]:
             for path in re.findall(r'"([^"]*)"', listed)
             if not vendored or not f"{path}/".startswith("harfbuzz/src/") or ".." in path
         ]
+    library = f"{blood_harfbuzz.PACKAGE_HOME.name}/{blood_harfbuzz.LIB_DIR}"
+    for listed in re.findall(r"lib_dirs:\s*\[([^\]]*)\]", code):
+        found += [path for path in re.findall(r'"([^"]*)"', listed) if not vendored or path != library]
     for listed in re.findall(r"c_flags:\s*\[([^\]]*)\]", code):
         found += [
             flag for flag in re.findall(r'"([^"]*)"', listed) if not re.match(r"-(?:std=|D|O|w$)", flag)
@@ -268,7 +271,7 @@ def _unread_of_a_manifest(text: str, *, vendored: bool) -> list[str]:
 
 
 def test_no_manifest_compiles_in_a_file_the_keys_leave_out():
-    """The keys read the `.blood` files of each package's folder but `*_tests.blood`, as the compiler does for a manifest that says nothing else, and name HarfBuzz by its pin. So the manifests say nothing that changes which files are compiled, and the only C they compile is HarfBuzz."""
+    """The keys read the `.blood` files of each package's folder but `*_tests.blood`, as the compiler does for a manifest that says nothing else, and name HarfBuzz by its pin and the command that compiles its library. So the manifests say nothing that changes which files are compiled, and the only C they compile or link from the packages is HarfBuzz."""
     manifests = {
         path.parent.name: path.read_text(encoding="utf-8")
         for path in blood_build._sources_of(REPO_ROOT, blood_build.PACKAGES)
@@ -299,14 +302,32 @@ def test_no_manifest_compiles_in_a_file_the_keys_leave_out():
         ('ffi: Ffi { common: Link { c_sources: ["harfbuzz/shim.c"] } }', ["harfbuzz/shim.c"]),
         ('ffi: Ffi { common: Link { include_dirs: ["harfbuzz/src/../c"] } }', ["harfbuzz/src/../c"]),
         ('ffi: Ffi { common: Link { c_flags: ["-O3", "-include", "x.h"] } }', ["-include", "x.h"]),
+        ('ffi: Ffi { common: Link { lib_dirs: ["harfbuzz/lib"] } }', ["harfbuzz/lib"]),
+        (
+            'ffi: Ffi { linux: Link { lib_dirs: ["harfbuzz/lib", "vendor/lib"] } }',
+            ["harfbuzz/lib", "vendor/lib"],
+        ),
         ('ffi: Ffi { macos: Link { ld_flags: ["x.o"] } }', ["ld_flags"]),
     ],
 )
 def test_the_reading_of_a_manifest_finds_what_the_keys_leave_out(line, unread):
+    """The library folder the package that holds HarfBuzz may name is found in any other package and not in that one."""
     text = f'Package {{\n    name: "ams_x"\n    {line}\n}}\n'
-    assert _unread_of_a_manifest(text, vendored=True) == unread
-    if "harfbuzz" not in line:
-        assert _unread_of_a_manifest(text, vendored=False) == unread
+    assert _unread_of_a_manifest(text, vendored=False) == unread
+    assert _unread_of_a_manifest(text, vendored=True) == [path for path in unread if path != "harfbuzz/lib"]
+
+
+def test_the_sweep_package_links_the_library_that_blood_harfbuzz_compiles():
+    """The manifest names the folder and the library `blood_harfbuzz.ensure_archive` writes, first among each host's libraries, and compiles no C itself."""
+    text = (REPO_ROOT / blood_harfbuzz.PACKAGE_HOME.parent / "package.blood").read_text(encoding="utf-8")
+    code = re.sub(r"//[^\n]*", "", text)
+    folder = blood_harfbuzz.archive_path(REPO_ROOT).parent.relative_to(
+        REPO_ROOT / blood_harfbuzz.PACKAGE_HOME.parent
+    )
+    assert re.findall(r"lib_dirs:\s*\[([^\]]*)\]", code) == [f'"{folder.as_posix()}"']
+    hosts = dict(re.findall(r"(\w+): Link \{ libs: \[\"(\w+)\"", code))
+    assert hosts == {"macos": blood_harfbuzz.LIBRARY, "linux": blood_harfbuzz.LIBRARY}
+    assert "c_sources" not in code
 
 
 @pytest.fixture(scope="module")

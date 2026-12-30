@@ -124,7 +124,7 @@ cycle-timings:
 kernel-build:
 	uv run python -m engine.pipeline.kernel_exec
 
-# Builds the sweep binary (engine/sweep-blood) in release mode, with the compiler's output on the terminal, after fetching the HarfBuzz source it compiles if that is not unpacked (engine/tools/harfbuzz_source.py). It goes through `sweep_binary.build_binary`, which holds the binary's relink lock as `kernel_exec.build_binary` holds the kernel's.
+# Builds the sweep binary (engine/sweep-blood) in release mode, with the compiler's output on the terminal, after fetching the HarfBuzz source if that is not unpacked (engine/tools/harfbuzz_source.py) and compiling the library it links from it if that is not current (engine/tools/blood_harfbuzz.py). It goes through `sweep_binary.build_binary`, which holds the binary's relink lock as `kernel_exec.build_binary` holds the kernel's.
 sweep-build:
 	uv run python -m engine.tools.sweep_binary
 
@@ -140,7 +140,7 @@ spec-build:
 blood-compare:
 	uv run python -m engine.tools.blood_compare $(ARGS)
 
-# The Blood packages' gate (engine/tools/blood_check.py): `blood check`, `blood lint`, whose warnings it counts by rule and does not fail on (only a lint error fails it), every test of engine/{spec,kernel,sweep,build}-blood, a release build of the four programs into engine/blood-target, where the cycle runs them, and then the pytest modules that run those programs over readable cases (`PYTEST_MODULES` in engine/tools/blood_check.py). It needs the Blood release that engine/package.lock pins, fetches the package that lock names and the HarfBuzz source, and runs two workers unless BLOOD_JOBS and BLOOD_THREADS state numbers. On macOS it runs every step with TMPDIR on a 1 GiB RAM disk of its own, so the tests' scratch does not reach the SSD (a BLOOD_JOBS far above two can fill it), and keeps a failed pytest step's directories in tmp/blood-check-pytest/ (engine/tools/blood_scratch.py). Run it around any change to the packages; no cycle gate runs their own tests.
+# The Blood packages' gate (engine/tools/blood_check.py): `blood check`, `blood lint`, whose warnings it counts by rule and does not fail on (only a lint error fails it), every test of engine/{spec,kernel,sweep,build}-blood, a release build of the four programs into engine/blood-target, where the cycle runs them, and then the pytest modules that run those programs over readable cases (`PYTEST_MODULES` in engine/tools/blood_check.py). It needs the Blood release that engine/package.lock pins, fetches the package that lock names and the HarfBuzz source, compiles the HarfBuzz library where it is not current, and runs two workers unless BLOOD_JOBS and BLOOD_THREADS state numbers. On macOS it runs every step with TMPDIR on a 1 GiB RAM disk of its own, so the tests' scratch does not reach the SSD (a BLOOD_JOBS far above two can fill it), and keeps a failed pytest step's directories in tmp/blood-check-pytest/ (engine/tools/blood_scratch.py). Run it around any change to the packages; no cycle gate runs their own tests.
 blood-check:
 	uv run python -m engine.tools.blood_check
 

@@ -1215,7 +1215,7 @@ def test_the_remake_environment_shares_this_checkouts_uv_cache_and_python_withou
 def test_the_remake_seeds_the_trees_harfbuzz_source_from_this_checkouts_without_the_network(
     tmp_path, monkeypatch
 ):
-    """The exported tree builds its own sweep binary, which compiles the HarfBuzz source `uv.lock` pins. The tree build copies this checkout's stamped source to the store when the tree's lock pins the same sdist (`harfbuzz_source.seed_source`), so it fetches nothing; a tree pinning another sdist leaves its own build to fetch it, and one with a stamped source keeps it."""
+    """The exported tree builds its own sweep binary, which is built from the HarfBuzz source `uv.lock` pins. The tree build copies this checkout's stamped source to the store when the tree's lock pins the same sdist (`harfbuzz_source.seed_source`), so it fetches nothing; a tree pinning another sdist leaves its own build to fetch it, and one with a stamped source keeps it."""
 
     def no_fetch(*_arguments):
         pytest.fail("the remake fetched the HarfBuzz sdist")

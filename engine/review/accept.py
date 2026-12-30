@@ -805,12 +805,12 @@ def remake_environment(repo_root: Path = ROOT) -> dict[str, str]:
 def build_in_tree(
     tree: Path, out: Path, scratch_home: Path, environment: Mapping[str, str], *, repo_root: Path = ROOT
 ) -> None:
-    """Run the exported tree's own build and snapshot: its `engine.review.accept build` into `out`, then its `engine.review.snapshot take` of `out` into `scratch_home`, each with `uv run` in the tree, its output on this terminal, after the HarfBuzz source the tree's sweep binary compiles is copied into the tree from `repo_root`'s when the two pin the same one (`harfbuzz_source.seed_source`), so the tree builds without the network as long as `uv.lock`'s uharfbuzz is the one this checkout pins."""
+    """Run the exported tree's own build and snapshot: its `engine.review.accept build` into `out`, then its `engine.review.snapshot take` of `out` into `scratch_home`, each with `uv run` in the tree, its output on this terminal, after the HarfBuzz source the tree's sweep binary is built from is copied into the tree from `repo_root`'s when the two pin the same one (`harfbuzz_source.seed_source`), so the tree builds without the network as long as `uv.lock`'s uharfbuzz is the one this checkout pins."""
     try:
         harfbuzz_source.seed_source(tree, repo_root)
     except harfbuzz_source.HarfBuzzSourceError as error:
         raise Refused(
-            f"the HarfBuzz source the tree's sweep binary compiles is not at hand: {error}"
+            f"the HarfBuzz source the tree's sweep binary is built from is not at hand: {error}"
         ) from None
     for argv in (
         ["uv", "run", "python", "-m", "engine.review.accept", "build", "--out", str(out)],

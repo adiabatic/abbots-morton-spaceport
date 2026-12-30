@@ -2,7 +2,7 @@
 
 The four modules that build and spawn a program (`engine/pipeline/spec_exec.py`, `engine/pipeline/kernel_exec.py`, `engine/pipeline/build_exec.py`, `engine/tools/sweep_binary.py`) take its binary, its relink lock, its sources and its build from here. The binaries, their locks and the records beside them stand in `TARGET`, which git ignores, apart from the packages, whose directories hold sources.
 
-`build` leaves the record beside the binary that `build_record` specifies, and while that matches compiles nothing and starts no compiler. A compile needs the Blood version that `engine/package.lock` pins (`pinned_version`), installed for the `blood` on the PATH or in `~/.blood/bin`; it never downloads a compiler. It does download the packages that lock pins where this machine lacks them (`_ensure_packages`), and the lock's hash decides what it takes. The two programs that shape text compile HarfBuzz too, whose source it puts in place first (`blood_harfbuzz.ensure_package_source`).
+`build` leaves the record beside the binary that `build_record` specifies, and while that matches compiles nothing and starts no compiler. A compile needs the Blood version that `engine/package.lock` pins (`pinned_version`), installed for the `blood` on the PATH or in `~/.blood/bin`; it never downloads a compiler. It does download the packages that lock pins where this machine lacks them (`_ensure_packages`), and the lock's hash decides what it takes. The two programs that shape text link HarfBuzz too, whose source and library it puts in place first (`blood_harfbuzz.ensure_package_source`).
 
 `key_lines` gives the lines that keys over the programs' code carry, and `reach_lines` the same over the part of it that some definitions reach, by the compiler's answer (`reached_sources`).
 
@@ -29,7 +29,7 @@ from engine.tools import blood_harfbuzz, build_record, harfbuzz_source
 REPO_ROOT = Path(__file__).resolve().parents[2]
 WORKSPACE = Path("engine")
 TARGET = WORKSPACE / "blood-target"
-# Held through every compile (`store_lock`), since the packages' builds share the workspace's store and the HarfBuzz tree.
+# Held through every compile (`store_lock`), since the packages' builds share the workspace's store and the HarfBuzz tree and library.
 STORE_LOCK_NAME = ".build.lock"
 LOCK_FILE = WORKSPACE / "package.lock"
 WORKSPACE_FILES = (WORKSPACE / "workspace.blood", LOCK_FILE)
@@ -64,12 +64,12 @@ GLYPH_NAMES_SOURCE = WORKSPACE / GLYPH_NAMES_HOME / "glyph_names.blood"
 
 
 class BloodError(RuntimeError):
-    """A Blood program cannot be built here: the compiler is missing or of another version, the packages the lock pins or the HarfBuzz source are not at hand, or the glyph-name map the package holds is not the repository's. The message is one line."""
+    """A Blood program cannot be built here: the compiler is missing or of another version, the packages the lock pins or the HarfBuzz library are not at hand, or the glyph-name map the package holds is not the repository's. The message is one line."""
 
 
 @dataclass(frozen=True)
 class Program:
-    """One program: its entry, the packages it is compiled from, by directory under engine/, and whether HarfBuzz is compiled into it."""
+    """One program: its entry, the packages it is compiled from, by directory under engine/, and whether HarfBuzz is linked into it."""
 
     entry: str
     packages: tuple[str, ...]
@@ -120,13 +120,13 @@ def _sources_of(root: Path, packages: Iterable[str]) -> list[Path]:
 
 
 def _harfbuzz_line(root: Path) -> str:
-    """The line that names the HarfBuzz source the programs compile, by the pin in `uv.lock`."""
+    """The line that names the HarfBuzz library the programs link, by the pin in `uv.lock` and the command that compiles it (`blood_harfbuzz.recipe_digest`)."""
     label = blood_harfbuzz.PACKAGE_HOME.as_posix()
     try:
         pin = harfbuzz_source.locked_pin(root / "uv.lock")
     except harfbuzz_source.HarfBuzzSourceError:
         return f"{label}\tunpinned"
-    return f"{label}\t{pin.version} {pin.sha256}"
+    return f"{label}\t{pin.version} {pin.sha256} {blood_harfbuzz.recipe_digest()}"
 
 
 def source_paths(root: Path, name: str) -> list[Path]:
@@ -244,7 +244,7 @@ def _arguments(name: str, output: str) -> list[str]:
 
 
 def sources_digest(root: Path, name: str) -> str:
-    """The digest of what the program `name` is built from: `source_paths`, the HarfBuzz pin where it compiles HarfBuzz, and the compiler's arguments."""
+    """The digest of what the program `name` is built from: `source_paths`, the HarfBuzz line where it links HarfBuzz (`_harfbuzz_line`), and the compiler's arguments."""
     arguments = f"arguments\t{' '.join(_arguments(name, name))}"
     return build_record.digest(root, source_paths(root, name), extra=(*_extra_lines(root, name), arguments))
 
@@ -256,7 +256,7 @@ def code_digest(root: Path, name: str) -> str:
 
 
 def key_lines(root: Path, *names: str) -> list[str]:
-    """The `label\\tdigest` lines that every key, stamp and green record over the programs' code carries: the compiler version the workspace's lock pins (`compiler_version`), the workspace's own files, each source of the packages the programs `names` are built from, without its whole-line comments (`_code_lines`), and the HarfBuzz pin. Without `names` they cover every program, which most keys take: that costs a run after an edit to a program the key does not cover, and leaves no list to go stale."""
+    """The `label\\tdigest` lines that every key, stamp and green record over the programs' code carries: the compiler version the workspace's lock pins (`compiler_version`), the workspace's own files, each source of the packages the programs `names` are built from, without its whole-line comments (`_code_lines`), and the HarfBuzz line (`_harfbuzz_line`). Without `names` they cover every program, which most keys take: that costs a run after an edit to a program the key does not cover, and leaves no list to go stale."""
     root = Path(root)
     packages = sorted({package for name in names for package in PROGRAMS[name].packages}) or PACKAGES
     return [
@@ -269,7 +269,7 @@ def key_lines(root: Path, *names: str) -> list[str]:
 def reach_lines(
     root: Path, name: str, entries: Iterable[str], homes: Iterable[str] = (), whole: Iterable[str] = ()
 ) -> list[str]:
-    """The lines of `key_lines` over part of the programs' code: the compiler version, the workspace's own files, the manifests of the packages the programs `name` and `whole` are built from, every source of `whole`'s packages, the sources `reached_sources` gives for the definitions `entries` and `homes`, and the HarfBuzz pin. Where the compiler cannot say what `entries` reach, they are `key_lines(root)`, over every program, so a key built from them moves rather than miss a source."""
+    """The lines of `key_lines` over part of the programs' code: the compiler version, the workspace's own files, the manifests of the packages the programs `name` and `whole` are built from, every source of `whole`'s packages, the sources `reached_sources` gives for the definitions `entries` and `homes`, and the HarfBuzz line (`_harfbuzz_line`). Where the compiler cannot say what `entries` reach, they are `key_lines(root)`, over every program, so a key built from them moves rather than miss a source."""
     root = Path(root)
     entries = tuple(entries)
     reached = reached_sources(root, entries, homes)
@@ -313,7 +313,7 @@ _FELL_BACK: set[tuple[str, ...]] = set()
 def reached_sources(root: Path, entries: Iterable[str], homes: Iterable[str] = ()) -> list[Path] | None:
     """The non-test sources under `root` that the definitions `entries` reach, as `blood map` and `blood lint --dead` with those entries answer (`engine/test_blood_code_closure.py` reads them the same way), sorted: every source that defines a definition they reach, every source that holds a trait impl whose type or trait they reach (by its name, as the impl's namespace defines it, or else as any package does), since the compiler counts every impl as reached, and the source that defines each of `homes`, without what that reaches. None when the compiler cannot say: `root` is another tree than this checkout and no answer is kept for its sources, there is no compiler of the pinned version, a package holds a source below its top level, an answer does not read, names no entry or names a file the keys do not hash, or a source moved while it answered. A process asks the compiler once over the same sources of one tree, whatever it answers.
 
-    An answer is kept in `REACH_FILE` under the digest of every program's `key_lines`, the definitions asked about and this module's source, and the compiler is asked again once a source, a manifest, the workspace's files, the compiler version, the HarfBuzz pin or this module moves, or the file does not hold the answer. A kept answer that names a file the keys do not hash is not taken.
+    An answer is kept in `REACH_FILE` under the digest of every program's `key_lines`, the definitions asked about and this module's source, and the compiler is asked again once a source, a manifest, the workspace's files, the compiler version, the HarfBuzz line or this module moves, or the file does not hold the answer. A kept answer that names a file the keys do not hash is not taken.
     """
     root = Path(root)
     entries, homes = tuple(entries), tuple(homes)
@@ -599,7 +599,7 @@ def _check_glyph_names(root: Path) -> None:
 
 @contextlib.contextmanager
 def store_lock(root: Path) -> Iterator[None]:
-    """Hold the lock of `root`'s workspace store: one compile at a time, and none while the HarfBuzz tree is put in place."""
+    """Hold the lock of `root`'s workspace store: one compile at a time, and none while the HarfBuzz tree and library are put in place."""
     path = root / TARGET / STORE_LOCK_NAME
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w") as handle:
@@ -645,7 +645,7 @@ def build(
                 try:
                     blood_harfbuzz.ensure_package_source(REPO_ROOT)
                 except (harfbuzz_source.HarfBuzzSourceError, OSError) as error:
-                    raise BloodError(f"its HarfBuzz source is not available: {error}") from None
+                    raise BloodError(f"its HarfBuzz library is not available: {error}") from None
             finished = subprocess.run(
                 arguments,
                 cwd=REPO_ROOT / WORKSPACE,

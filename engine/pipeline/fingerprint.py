@@ -136,7 +136,7 @@ REVIEW_NON_BUILD_MODULES = frozenset(
 )
 
 
-# The engine/tools modules the corpus build runs that build or spawn the sweep binary, whose `review-corpus` builds the corpus, as repo-relative paths: the build-and-spawn leaf, and the fetch of the HarfBuzz source the binary compiles, which `review_code_lines` also pins by the lock's hash. engine/test_review_code_closure.py checks that the build reaches each, and that every module it reaches outside engine/review and engine/pipeline is one of these or a width or telemetry module.
+# The engine/tools modules the corpus build runs that build or spawn the sweep binary, whose `review-corpus` builds the corpus, as repo-relative paths: the build-and-spawn leaf, and the fetch of the HarfBuzz source the binary's HarfBuzz library is compiled from, which `review_code_lines` also pins by the lock's hash. engine/test_review_code_closure.py checks that the build reaches each, and that every module it reaches outside engine/review and engine/pipeline is one of these or a width or telemetry module.
 REVIEW_TOOL_MODULES = frozenset({"engine/tools/sweep_binary.py", "engine/tools/harfbuzz_source.py"})
 
 
@@ -151,7 +151,7 @@ def review_code_paths(repo_root: Path) -> list[Path]:
 
 
 def harfbuzz_pin_line(repo_root: Path) -> str:
-    """Return the line that names the HarfBuzz the sweep binary compiles: the uharfbuzz sdist `uv.lock` pins, by version and SHA-256 (`harfbuzz_source.locked_pin`), which the sweep package compiles and the Python `Shaper` runs as a wheel of the same version. A lock that does not read, or pins no such sdist, gives a line saying so, so the value stays computable over a tree without a lock."""
+    """Return the line that names the HarfBuzz the sweep binary links: the uharfbuzz sdist `uv.lock` pins, by version and SHA-256 (`harfbuzz_source.locked_pin`), whose source the sweep package's library is compiled from and which the Python `Shaper` runs as a wheel of the same version. A lock that does not read, or pins no such sdist, gives a line saying so, so the value stays computable over a tree without a lock."""
     try:
         pin = harfbuzz_source.locked_pin(Path(repo_root) / "uv.lock")
     except harfbuzz_source.HarfBuzzSourceError:
