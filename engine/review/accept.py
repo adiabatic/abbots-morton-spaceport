@@ -25,7 +25,7 @@ The dry run reads the store and plans those writes in the binary too (`accept_pl
 
 `--retake` skips the verdict refusals and the readiness and corpus refusals, for a snapshot-format bump, which leaves no snapshot this checkout reads, and for a snapshot no build of its commit remakes, both of which leave the snapshot row failing and the corpus stale. It checks instead that engine/out/build's tables carry the stamp the sources on disk give (`run_build.tables_inputs`), and that the build there is one green build of them (`engine/review/settled_build.py`), so the snapshot is of this tree's build and not of one build's tables beside another's font, and it prints the span it accepts unreviewed: the commit the old snapshot stands for, or that none is known, and the corpus's counts when it can read them. The snapshot it installs is of the build that check read, by its font and its tables' stamp (`build_marks`).
 
-The remake, `uv run python -m engine.review.accept remake [--rev REV] [--home DIR]` (`make review-snapshot-remake`), installs the snapshot the pointer names on a clone or machine without it; a cycle pass on such a machine runs it unless the snapshot it takes of engine/out/build, before it plans or once its run_build is done, installs in its place (`install_built`; `artifact_cycle.install_accepted_snapshot` says which pass takes one and when). It reads the pointer at `--rev`, by default the last commit that changed it (`snapshot.last_pointer_commit`); a snapshot under the home that already holds the pointer's digest is made current with no build. Otherwise, holding the pass lock, it exports that revision's tree with `git archive` into var/cycle/snapshot-remake/tree (no worktree, and no `.git`: the build names no commit it cannot read, `run_build.head_commit` answering None there), runs that tree's own build there (`build`, run_build's table build and glyph chain, then that tree's `engine.review.snapshot take` into a scratch home beside it), and installs the result (`snapshot.install`) once its digest is the pointer's. The children run with `UV_PYTHON` at the version of the Python the remake runs under, so the tree's virtual environment is made with this checkout's Python whatever `.python-version` the tree holds or lacks: the tables' stamp hashes the pipeline's code as that Python's AST dump (`fingerprint._projected_python`), so a tree built under another minor version stamps its tables differently. They run with `UV_CACHE_DIR` at this checkout's uv cache. A digest that is not the pointer's is reported with `make review-accept ARGS='--apply --retake'` as the remedy, and the work directory is left for inspection; a pass deletes it. The load and install here run in this checkout's sweep binary, and the tree's snapshot take in the tree's own where its revision takes snapshots in the binary; a sweep binary that does not build or fails ends the remake with one line, as it ends the accept. When the pointer records the Python that took the snapshot and the remade snapshot was taken under another (`_python_clause`), the report names both. A remake that ends, alone or in a pass, appends a `snapshot-remake` check line to the cycle-timings journal with its outcome, its seconds unless it found the snapshot in the home and made it current, which records no figures even when loading the snapshot built the sweep binary, and its peak RSS and writes when it reached its sweep-binary step or the sweep binary failed (`record_remake`, which says what a skipped, a refused and a stopped remake record).
+The remake, `uv run python -m engine.review.accept remake [--rev REV] [--home DIR]` (`make review-snapshot-remake`), installs the snapshot the pointer names on a clone or machine without it; a cycle pass on such a machine runs it unless the snapshot it takes of engine/out/build, before it plans or once its run_build is done, installs in its place (`install_built`; `artifact_cycle.install_accepted_snapshot` says which pass takes one and when). It reads the pointer at `--rev`, by default the last commit that changed it (`snapshot.last_pointer_commit`); a snapshot under the home that already holds the pointer's digest is made current with no build. Otherwise, holding the pass lock, it exports that revision's tree with `git archive` into var/cycle/snapshot-remake/tree (no worktree, and no `.git`: the build names no commit it cannot read, `run_build.head_commit` answering None there), runs that tree's own build there (`build`, run_build's table build and glyph chain, then that tree's `engine.review.snapshot take` into a scratch home beside it), and installs the result (`snapshot.install`) once its digest is the pointer's. The tree builds into var/cycle/snapshot-remake/out, which starts from hard links to engine/out/build's windows head, head file and parts when that head reads and the two share a file system (`link_windows`, which holds the lock on engine/out/build as one of its readers and so waits for a build running there), so the tree's windows writer writes a segment of only the rows that differ, and no part when none differ, instead of the whole payload as a base, unless the parts' fold is due or a part is not the one the head records; the snapshot of such a build is installed only once its windows rows, read from the parts on disk, give the table digest its record holds (`windows_refusal`). The children run with `UV_PYTHON` at the version of the Python the remake runs under, so the tree's virtual environment is made with this checkout's Python whatever `.python-version` the tree holds or lacks: the tables' stamp hashes the pipeline's code as that Python's AST dump (`fingerprint._projected_python`), so a tree built under another minor version stamps its tables differently. They run with `UV_CACHE_DIR` at this checkout's uv cache. A digest that is not the pointer's is reported with `make review-accept ARGS='--apply --retake'` as the remedy, and the work directory is left for inspection; a pass deletes it. The load and install here run in this checkout's sweep binary, and the tree's snapshot take in the tree's own where its revision takes snapshots in the binary; a sweep binary that does not build or fails ends the remake with one line, as it ends the accept. When the pointer records the Python that took the snapshot and the remade snapshot was taken under another (`_python_clause`), the report names both. A remake that ends, alone or in a pass, appends a `snapshot-remake` check line to the cycle-timings journal with its outcome, its seconds unless it found the snapshot in the home and made it current, which records no figures even when loading the snapshot built the sweep binary, and its peak RSS and writes when it reached its sweep-binary step or the sweep binary failed (`record_remake`, which says what a skipped, a refused and a stopped remake record).
 
 `install_built` is what a pass runs in the remake's place: it takes a snapshot of engine/out/build into var/cycle/snapshot-built and installs it only when the home holds no directory under the pointer's digest, its digest is the pointer's and its windows rows, read from the parts on disk, give the table digest its record holds (`windows_refusal`). The digest leaves out when and where a snapshot was taken, so that snapshot holds the files the remake's would hold. It appends a `snapshot-install` check line to the cycle-timings journal (`record_install`).
 
@@ -869,8 +869,9 @@ def remake(
     export: Callable[[str, Path], None] | None = None,
     build: Callable[[Path, Path, Path], None] | None = None,
     pass_held: bool = False,
+    live: Path | None = None,
 ) -> int:
-    """Install the snapshot the pointer at `revision` names (the module docstring). `pass_held` says the caller holds the pass lock, as a cycle pass that runs the remake does (`artifact_cycle.install_accepted_snapshot`), so the remake does not take it. `export(revision, tree)` writes the tree and `build(tree, out, scratch_home)` builds and snapshots it; both default to the real ones. The pass lock is the one beside `store`. What can refuse the install without the build is checked before the export: a `current` under `home` that names nothing (`snapshot.read_current`), a `work` on another file system than `home`, and this checkout's sweep binary, which loads and installs the remade snapshot, failing to build."""
+    """Install the snapshot the pointer at `revision` names (the module docstring). `pass_held` says the caller holds the pass lock, as a cycle pass that runs the remake does (`artifact_cycle.install_accepted_snapshot`), so the remake does not take it. `export(revision, tree)` writes the tree and `build(tree, out, scratch_home)` builds and snapshots it; both default to the real ones. The pass lock is the one beside `store`. `live` is the build whose windows parts `out` starts from (`link_windows`), by default `repo_root`'s engine/out/build; when they are linked, the remade snapshot's windows rows must give the table digest its record holds (`windows_refusal`) before it is installed. What can refuse the install without the build is checked before the export: a `current` under `home` that names nothing (`snapshot.read_current`), a `work` on another file system than `home`, and this checkout's sweep binary, which loads and installs the remade snapshot, failing to build."""
     started = time.perf_counter()
     tally = write_meter.Tally()
     worked = locked = False
@@ -919,6 +920,15 @@ def remake(
             tree, out, scratch_home = work / "tree", work / "out", work / "home"
             print(f"remake: exporting {revision[:12]} into {tree}", flush=True)
             (export or functools.partial(export_tree, repo_root=repo_root))(revision, tree)
+            live = Path(repo_root) / "engine" / "out" / "build" if live is None else live
+            unlinked = link_windows(live, out)
+            if unlinked is None:
+                print(f"remake: {out} starts from hard links to the windows parts of {live}", flush=True)
+            else:
+                print(
+                    f"remake: {out} does not start from the windows parts of {live}, since {unlinked}",
+                    flush=True,
+                )
             environment = remake_environment(repo_root)
             (build or functools.partial(build_in_tree, environment=environment))(tree, out, scratch_home)
             directory = snapshot.current(scratch_home)
@@ -935,6 +945,11 @@ def remake(
                     f"the build of {revision[:12]} gives the snapshot {remade.digest[:12]}, not {digest[:12]}, the one its "
                     f"pointer names, so that commit does not remake it{_python_clause(pointer, remade, environment)} "
                     f"({work} is left for inspection); take one with {RETAKE_REMEDY}"
+                )
+            if unlinked is None and (why := windows_refusal(remade, work)) is not None:
+                raise Refused(
+                    f"the build of {revision[:12]} over the windows parts of {live} gives the snapshot {digest[:12]}, "
+                    f"but {why} ({work} is left for inspection)"
                 )
             try:
                 installed = snapshot.install(remade.directory, home)
@@ -1007,17 +1022,45 @@ def record_remake(
 
 
 def _apart(work: Path, home: Path) -> str | None:
-    """The remake's refusal when `work`, where the tree's build takes its snapshot, and `home`, which the install moves it into by one rename, are on different file systems, judged by their nearest directories that exist; None when they share one."""
-
-    def device(path: Path) -> int:
-        path = path.absolute()
-        while not path.exists():
-            path = path.parent
-        return path.stat().st_dev
-
-    if device(work) == device(home):
+    """The remake's refusal when `work`, where the tree's build takes its snapshot, and `home`, which the install moves it into by one rename, are on different file systems, judged by their nearest directories that exist (`_device`); None when they share one."""
+    if _device(work) == _device(home):
         return None
     return f"{work} and {home} are on different file systems, and the install moves the remade snapshot into {home} by one rename; put the two on one"
+
+
+def _device(path: Path) -> int:
+    """The file system of `path`'s nearest directory that exists."""
+    path = path.absolute()
+    while not path.exists():
+        path = path.parent
+    return path.stat().st_dev
+
+
+def link_windows(live: Path, out: Path) -> str | None:
+    """Make `out`, where the remake's tree builds, start from the windows rows of the build in `live`: hard-link the table's windows head, the head file its stamps name and every part it lists into `out`, holding the lock on `live` as one of its readers (`snapshot.reading`). The tree's windows writer then checks each part's size and sha256 against the head and writes a segment of only the rows that differ, and no part when none differ, where a build into an empty directory writes the whole payload as a base; a writer whose fold is due, or that cannot read the head or finds a part that is not the one the head records, writes a base. Every writer of the parts makes each file under a staging name and renames it into place, and deletes only parts no head lists, so no build in `out` writes into `live`'s files. Returns None once they are linked, and otherwise why not, leaving no `out` it made: `live` holds no build, `out` exists already, `out` is on another file system than `live`, `live`'s head or head file does not read (`table.read_head_line`), or a link fails."""
+    from engine.pipeline import table
+
+    if not live.is_dir():
+        return f"{live} holds no build"
+    if out.exists() or out.is_symlink():
+        return f"{out} exists already"
+    if _device(out) != _device(live):
+        return f"{out} and {live} are on different file systems"
+    try:
+        with snapshot.reading(live):
+            head, _line = table.read_head_line(live)
+            names = [
+                table.windows_head_path(live).name,
+                head.stamps[table.HEAD_FILE_STAMP]["name"],
+                *(part.name for part in head.parts),
+            ]
+            out.mkdir(parents=True)
+            for name in names:
+                os.link(live / name, out / name)
+    except (OSError, ValueError) as error:
+        shutil.rmtree(out, ignore_errors=True)
+        return f"the windows parts of {live} are not linked: {error}"
+    return None
 
 
 def install_built(

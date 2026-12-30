@@ -17,6 +17,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, cast
 
@@ -24,7 +25,7 @@ import pytest
 from fontTools.ttLib import TTFont
 
 from engine.fixtures import make_snapshot, tree_copy
-from engine.pipeline import build_lock, fingerprint, fixtures, row_delta, table_build_exec
+from engine.pipeline import build_lock, fingerprint, fixtures, row_delta, spec_load, table_build_exec
 from engine.pipeline import table as table_module
 from engine.review import accept, accept_sweep, snapshot, status
 from engine.review.store_lock import hold_flock, lock_path_for, store_lock
@@ -37,6 +38,8 @@ from engine.tools import cycle_timings as ct
 REPO_ROOT = Path(__file__).resolve().parent.parent
 MINI_FONT = REPO_ROOT / "engine" / "review" / "fixtures" / "mini" / "Senior-Regular.otf"
 SPEC = fixtures.mini_spec()
+# The mini spec narrowed to three runes: a build of either spec over the other's rows moves most rows.
+NARROW = spec_load.narrowed(SPEC, ("qsTea", "qsMay", "qsIt"))
 STAMP = "2026-11-26T09:00:00Z"
 HUMAN = ["u-1AAAAAAAAAA", "u-1BBBBBBBBBB"]
 READY = ({"checks": {"corpus": {"level": "ok", "detail": "present"}}}, True)
@@ -828,14 +831,20 @@ def pointed(tmp_path, built):
 
 
 def _remake(
-    root: Path, home: Path, built: Path, source: Path | None = None, *, pass_held: bool = False
+    root: Path,
+    home: Path,
+    built: Path,
+    source: Path | None = None,
+    *,
+    pass_held: bool = False,
+    build: Callable[[Path, Path, Path], None] | None = None,
 ) -> int:
-    """Run the remake with an export that makes an empty tree and a build that takes a snapshot of `source`, the mini build unless another is named, as the tree's own build and snapshot would."""
+    """Run the remake with an export that makes an empty tree and `build`, by default a build that takes a snapshot of `source`, the mini build unless another is named, as the tree's own build and snapshot would."""
 
     def export(_revision: str, tree: Path) -> None:
         tree.mkdir(parents=True)
 
-    def build(_tree: Path, _out: Path, scratch_home: Path) -> None:
+    def take(_tree: Path, _out: Path, scratch_home: Path) -> None:
         snapshot.take(source or built, scratch_home, spec=SPEC)
 
     return accept.remake(
@@ -844,7 +853,7 @@ def _remake(
         store=root / AUTOSAVE_NAME,
         repo_root=root,
         export=export,
-        build=build,
+        build=build or take,
         pass_held=pass_held,
     )
 
@@ -1283,6 +1292,119 @@ def test_a_remake_whose_binary_fails_says_whether_the_snapshot_is_installed(
     lines = ct.load_checks(ct.JOURNAL)
     assert [(line["outcome"], line["status"]) for line in lines] == [("red", "FAILED"), ("green", "green")]
     assert all(isinstance(line["elapsed_s"], int | float) and line["peak_rss_bytes"] > 0 for line in lines)
+
+
+def _inodes_and_bytes(directory: Path) -> dict[str, tuple[int, bytes]]:
+    """Each file in `directory` by name, with its inode and its bytes."""
+    return {
+        path.name: (path.stat().st_ino, path.read_bytes()) for path in directory.iterdir() if path.is_file()
+    }
+
+
+def _windows_names(tables: Path) -> set[str]:
+    """The names of the windows head, the head file and every part the head lists in `tables`."""
+    head = table_module.windows_head(tables)
+    return {
+        table_module.windows_head_path(tables).name,
+        table_module.windows_head_file(tables).name,
+        *(part.name for part in head.parts),
+    }
+
+
+@pytest.mark.parametrize("route", ["head", "segment", "fold"])
+def test_a_remake_builds_over_links_to_the_live_windows_parts_and_changes_no_file_of_the_live_build(
+    pointed, built, tmp_path, capsys, route
+):
+    """The remake's tree builds into a directory that holds hard links to the windows head, head file and parts of the build in the checkout's engine/out/build and nothing else, and the real windows writer, building the accepted spec there, writes a head alone over a build of the same rows under another stamp, a segment over a build of the narrowed spec, or folds a base and segment into the next generation's base and deletes the old parts; either way every file of the live build keeps its inode and its bytes, and the remade snapshot, whose rows the remake reads from its parts before it installs it, is installed as the pointer's."""
+    root, taken = pointed
+    live = root / "engine" / "out" / "build"
+    if route == "head":
+        table_build_exec.build_tables(SPEC, live, inputs="fp-live")
+    else:
+        table_build_exec.build_tables(NARROW, live, inputs="fp-narrow")
+    if route == "fold":
+        table_build_exec.build_tables(SPEC, live, inputs="fp-accept")
+    before = _inodes_and_bytes(live)
+    linked = _windows_names(live)
+    capsys.readouterr()
+
+    def build(_tree: Path, out: Path, scratch_home: Path) -> None:
+        assert {path.name for path in out.iterdir()} == linked
+        assert all(os.path.samefile(out / name, live / name) for name in linked)
+        table_build_exec.build_tables(SPEC, out, inputs="fp-accept")
+        for name in (snapshot.FONT_NAME, "kern.tsv"):
+            shutil.copyfile(built / name, out / name)
+        snapshot.take(out, scratch_home, spec=SPEC)
+
+    home = tmp_path / "home"
+    assert _remake(root, home, built, build=build) == 0
+    out = capsys.readouterr().out
+    assert f"starts from hard links to the windows parts of {live}" in out
+    assert {"head": "wrote=head", "segment": "wrote=segment", "fold": "wrote=base reason=fold"}[route] in out
+    assert _inodes_and_bytes(live) == before
+    current = snapshot.current(home)
+    assert current is not None and snapshot.load(current).digest == taken.digest
+    remade_base = (current / snapshot.WINDOWS_DIR) / table_module.windows_head(
+        current / snapshot.WINDOWS_DIR
+    ).base.name
+    assert os.path.samefile(remade_base, _windows_base(live)) == (route != "fold")
+
+
+def test_a_remake_over_a_linked_windows_part_that_is_not_the_one_its_head_records_installs_nothing(
+    pointed, built, tmp_path, capsys
+):
+    """A remade snapshot whose windows parts are linked from the live build, one of them flipped at the same size, which the take checks by its size alone, gives the pointer's digest, and the remake refuses it once it reads the rows from the parts, leaving the home as it was, the work directory for inspection and the live build's files as they were."""
+    root, taken = pointed
+    live = root / "engine" / "out" / "build"
+    tree_copy.copytree(built, live)
+    base = _windows_base(live)
+    part = bytearray(base.read_bytes())
+    part[len(part) // 2] ^= 0xFF
+    base.unlink()
+    base.write_bytes(bytes(part))
+    before = _inodes_and_bytes(live)
+
+    def build(_tree: Path, out: Path, scratch_home: Path) -> None:
+        for path in built.iterdir():
+            if path.is_file() and not (out / path.name).exists():
+                shutil.copyfile(path, out / path.name)
+        snapshot.take(out, scratch_home, spec=SPEC)
+
+    home = tmp_path / "home"
+    assert _remake(root, home, built, build=build) == 1
+    out = capsys.readouterr().out
+    assert (
+        f"over the windows parts of {live} gives the snapshot {taken.digest[:12]}, but the windows rows of"
+        in out
+    )
+    assert "do not read" in out
+    assert snapshot.current(home) is None and (root / "work").is_dir()
+    assert _inodes_and_bytes(live) == before
+
+
+def test_a_remake_builds_into_an_empty_directory_when_the_live_windows_head_does_not_read(
+    pointed, built, tmp_path, capsys
+):
+    """A live build whose windows head names a head file that is gone links nothing: the tree builds into a directory that does not exist yet, as with no live build at all, and the remake says why."""
+    root, taken = pointed
+    live = root / "engine" / "out" / "build"
+    tree_copy.copytree(built, live)
+    table_module.windows_head_file(live).unlink()
+    seen: list[bool] = []
+
+    def build(_tree: Path, out: Path, scratch_home: Path) -> None:
+        seen.append(out.exists())
+        snapshot.take(built, scratch_home, spec=SPEC)
+
+    home = tmp_path / "home"
+    assert _remake(root, home, built, build=build) == 0
+    assert seen == [False]
+    assert (
+        f"does not start from the windows parts of {live}, since the windows parts of {live} are not linked"
+        in capsys.readouterr().out
+    )
+    current = snapshot.current(home)
+    assert current is not None and snapshot.load(current).digest == taken.digest
 
 
 def test_a_remake_whose_sweep_binary_does_not_build_records_a_failure_with_its_figures(
