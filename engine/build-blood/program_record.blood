@@ -233,8 +233,15 @@ priv struct ReadCode {
     past_sweep: Set<str>,
 }
 
+/// Fails for an answer that refuses the question itself, as a version of the compiler with other flags does. One about sources that do not compile holds diagnostics.
+priv fn check_understood(answer: ams_kernel.Json) fails { BuildError } {
+    if !is_rejected(answer) || answer.field(answer.root, "diagnostics").is_some() { return }
+    fail build_failure("the compiler does not take a question that `program_record.blood` asks: ${text_under(answer, answer.root, "message") ?? "it gives no reason"}")
+}
+
 /// Reads the compiler's four answers about the workspace, or answers None while a test does not compile. A list of definitions stands beside a test whose types are wrong, and what is reached does not.
 priv fn read_code(answers: [ams_kernel.Json]) -> Option<ReadCode> fails { BuildError } {
+    for answer in answers { check_understood(answer)? }
     let listed = listed_definitions(answers[0], answers[1])?
     let .Some(definitions) = move listed else { return .None }
     let known: Set<str> = Set.new()
@@ -250,7 +257,7 @@ priv fn read_code(answers: [ams_kernel.Json]) -> Option<ReadCode> fails { BuildE
 /// The record of a program of the SHA-256 `binary`, compiled from the sources on disk, whose digest is `sources`. While a test does not compile the compiler says nothing of the code, so its digests are over the bytes of the sources, and all of it counts as reached.
 priv fn ProgramRecord.make(home: str, sources: str, binary: str, compiler: str) -> ProgramRecord needs { std.sys.Fs, std.sys.Process, ams_sweep.Posix } fails { BuildError } {
     let tested = program_sources(home, true)?
-    let show: Vec<str> = ["show", "--all"]
+    let show: Vec<str> = ["show"]
     for (_folder, space) in PACKAGES { show.push("$space.*") }
     let answers = ask_compiler(home, [show, ["map", "--names", "--all", "--kind=test"].to_vec(), reach_question(TABLE_ENTRIES), reach_question(SWEEP_ENTRIES)])?
     let read = read_code(answers)?

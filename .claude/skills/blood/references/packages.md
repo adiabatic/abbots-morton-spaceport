@@ -44,7 +44,7 @@ for tests), `std.Log` (service; `log` provides sinks), `cli` (`cli.Command` CLI 
 | `md` | Markdown and GFM to HTML or terminal text | pure |
 | `mermaid` | Mermaid diagrams, laid out and exported as SVG | pure |
 | `msgpack` (early) | MessagePack encoding and decoding | pure |
-| `parquet` (early) | reads Apache Parquet files | pure |
+| `parquet` (early) | reads and writes Parquet | pure |
 | `pdf` | reads, splits and merges PDFs, and extracts raw text | pure |
 | `proto` | Protobuf encoding, decoding and code generation | pure |
 | `proto.gen` | Protobuf encoding, decoding and code generation | pure |
@@ -68,13 +68,13 @@ for tests), `std.Log` (service; `log` provides sinks), `cli` (`cli.Command` CLI 
 
 | Package | Purpose | Authority |
 |---|---|---|
-| `bsqlite` | reads and writes SQLite 3 files, also from C and WebAssembly | `Clock`, `Fs`, `Stdio` |
-| `bsqlite.cabi` (workspace-only) | reads and writes SQLite 3 files, also from C and WebAssembly | `Clock`, `Fs`, `Stdio`, `ffi` |
+| `bsqlite` | reads and writes SQLite 3 files (plus C/Wasm) | `Clock`, `Fs`, `Random`, `Stdio` |
+| `bsqlite.cabi` (workspace-only) | reads and writes SQLite 3 files (plus C/Wasm) | `Clock`, `Fs`, `Random`, `Stdio`, `ffi` |
 | `kv` | an embedded key-value store | `Fs` |
 | `pg` | a PostgreSQL client | `Clock`, `Fs`, `Net`, `Random` |
 | `redis` (early) | a Redis client | `Clock`, `Fs`, `Net`, `Random` |
 | `sql` | one interface for SQL databases, on `bsqlite` or `pg` | `Clock` |
-| `sql.sqlite` | one interface for SQL databases, on `bsqlite` or `pg` | `Clock`, `Fs`, `Stdio` |
+| `sql.sqlite` | one interface for SQL databases, on `bsqlite` or `pg` | `Clock`, `Fs`, `Random`, `Stdio` |
 | `sql.pg` | one interface for SQL databases, on `bsqlite` or `pg` | `Clock`, `Fs`, `Net`, `Random` |
 
 ## Networking
@@ -84,15 +84,23 @@ for tests), `std.Log` (service; `log` provides sinks), `cli` (`cli.Command` CLI 
 | `grpc` | gRPC clients and servers | `Clock`, `Fs`, `Net`, `Process`, `Random`, `Scheduler` |
 | `http` | HTTP/1.1 and HTTP/2 clients/servers, routing, OpenAPI, SSE and WebSockets | `Clock`, `Fs`, `Net`, `Process`, `Random`, `Scheduler` |
 | `http.h3` (early) | HTTP/3 over `quic` | `Clock`, `Fs`, `Net`, `Process`, `Random`, `Scheduler`, `ffi` (via dep) |
-| `http.tls` | HTTPS for `http` clients | `Clock`, `Fs`, `Net`, `Process`, `Random`, `Scheduler` |
+| `http.tls` | HTTPS for `http` clients (unaudited; not for production) | `Clock`, `Fs`, `Net`, `Process`, `Random`, `Scheduler` |
 | `jsonrpc` (early) | JSON-RPC 2.0 messages, clients and servers | pure |
 | `jwt` (early) | signs and verifies JSON Web Tokens | pure |
-| `mcp` (early) | MCP server and stdio | pure |
-| `mcp.stdio` (early) | MCP server and stdio | `Stdio` |
+| `mcp` (early) | MCP server, client and extensions | pure |
+| `mcp.client` (early) | MCP server, client and extensions | pure |
+| `mcp.events` (early) | MCP server, client and extensions | pure |
+| `mcp.http` (early) | MCP server, client and extensions | `Clock`, `Fs`, `Net`, `Process`, `Random`, `Scheduler` |
+| `mcp.oauth` (early) | MCP server, client and extensions | pure |
+| `mcp.process` (early) | MCP server, client and extensions | `Clock`, `Process` |
+| `mcp.skills` (early) | MCP server, client and extensions | pure |
+| `mcp.stdio` (early) | MCP server, client and extensions | `Stdio` |
+| `mcp.tasks` (early) | MCP server, client and extensions | pure |
+| `mcp.testing` (early) | MCP server, client and extensions | pure |
 | `quic` (early) | QUIC through ngtcp2 and OpenSSL | `Clock`, `Fs`, `Net`, `ffi` |
-| `tls` | TLS 1.3 and certificate checks; only `tls.io` uses sockets | `Fs` |
-| `tls.io` | TLS 1.3 and certificate checks; only `tls.io` uses sockets | `Fs`, `Net` |
-| `tls.openssl` (early) | Linux OpenSSL 3 `tls.Tls` | `Fs`, `Random`, `ffi` |
+| `tls` | TLS 1.3 and certificate checks; only `tls.io` uses sockets (unaudited; not for production) | `Fs` |
+| `tls.io` | TLS 1.3 and certificate checks; only `tls.io` uses sockets (unaudited; not for production) | `Fs`, `Net` |
+| `tls.awslc` (early) | AWS-LC `tls.Tls` | `Fs`, `Random`, `ffi` |
 
 ## Text and search
 
@@ -104,6 +112,7 @@ for tests), `std.Log` (service; `log` provides sinks), `cli` (`cli.Command` CLI 
 | `grammar` | constrains model output to a JSON Schema, regex or EBNF grammar | `ffi` |
 | `regex` | regular expressions | pure |
 | `syntax` | a fast lexer for highlighting ten languages | pure |
+| `text.font` (early) | TrueType/OpenType parser | pure |
 | `tree_sitter` | runs Tree-sitter grammars, with incremental edits | `Random` |
 
 ## Collections and numbers
@@ -133,7 +142,7 @@ for tests), `std.Log` (service; `log` provides sinks), `cli` (`cli.Command` CLI 
 |---|---|---|
 | `bls` (early) | BLS12-381 signatures, through the native `blst` library | `ffi` |
 | `crypto` (early) | swappable `Crypto` service | pure |
-| `crypto.openssl` (early) | Linux OpenSSL 3 `crypto.Crypto` | `ffi` |
+| `crypto.awslc` (early) | AWS-LC and Argon2 `crypto.Crypto` | `ffi` |
 | `kzg` (early) | KZG polynomial commitments, through `blst` | `ffi` |
 | `merkle` (early) | Merkle trees and inclusion proofs | pure |
 | `secp256k1` (early) | ECDSA verification and key recovery, through `libsecp256k1` | `ffi` |

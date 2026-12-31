@@ -62,16 +62,28 @@ case "${BLOOD_CC:-}" in
     */*) case "$BLOOD_CC" in /*) ;; *) export BLOOD_CC="$here/$BLOOD_CC" ;; esac ;;
 esac
 clang=${BLOOD_CC:-}
-# Blood takes the newest versioned Clang on Linux, and `clang` where there is none and on macOS.
-version=40
-while [ -z "$clang" ] && [ "$(uname -s)" = Linux ] && [ $version -ge 16 ]; do
-    clang=$(command -v clang-$version || true)
-    version=$((version - 1))
-done
+major() { "$1" -dumpversion | sed 's/[^0-9].*//'; }
+# Blood takes the newest versioned Clang on Linux, but for a `clang` in an earlier folder of the PATH that is no older, and `clang` where there is none and on macOS.
 needs_clang() {
+    version=40
+    while [ -z "$clang" ] && [ "$(uname -s)" = Linux ] && [ $version -ge 16 ]; do
+        if clang=$(command -v clang-$version); then
+            newest=${clang%/*}
+            IFS=:
+            for folder in $PATH; do
+                [ "$folder" != "$newest" ] || break
+                if [ -x "$folder/clang" ] && [ "$(major "$folder/clang")" -ge $version ]; then
+                    clang=$folder/clang
+                    break
+                fi
+            done
+            unset IFS
+        fi
+        version=$((version - 1))
+    done
     [ -n "$clang" ] || clang=$(command -v clang) || fail "no clang on the PATH: install Clang 16 or later, or name one in BLOOD_CC"
-    major=$("$clang" -dumpversion | sed 's/[^0-9].*//')
-    [ "${major:-0}" -ge 16 ] || fail "$clang is no Clang 16 or later: install one, or name one in BLOOD_CC"
+    found=$(major "$clang")
+    [ "${found:-0}" -ge 16 ] || fail "$clang is no Clang 16 or later: install one, or name one in BLOOD_CC"
 }
 needs_blood() {
     command -v blood >/dev/null || fail "no blood on the PATH or in ~/.blood/bin: install Blood $pinned (https://github.com/anomalyco/blood)"

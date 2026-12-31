@@ -291,12 +291,21 @@ def test_the_installers_own_folder_is_searched_after_the_path(checkout):
 
 
 def test_harfbuzz_is_compiled_by_the_clang_that_blood_takes(checkout):
-    """The one `BLOOD_CC` names, a relative path from the caller's folder; else on Linux the newest versioned one, and `clang` where there is none and on macOS."""
+    """The one `BLOOD_CC` names, a relative path from the caller's folder; else on Linux the newest versioned one, or a `clang` in an earlier folder of the PATH that is no older, and `clang` where there is none and on macOS."""
     for name, version in (("clang-17", 17), ("clang-20", 20)):
         checkout.clang(name, version)
     assert checkout.run()[0] == 0
     [command] = checkout.log("clang")
     assert Path(command.split()[0]).name == ("clang-20" if sys.platform == "linux" else "clang")
+    for version, taken in ((19, "clang-20"), (20, "clang")):
+        earlier = checkout.kit / f"earlier {version}"
+        earlier.mkdir()
+        checkout.clang("clang", version, earlier)
+        (checkout.kit / "clang").unlink()
+        shutil.rmtree(checkout.library.parent)
+        assert checkout.run(PATH=f"{earlier}:{checkout.bin}")[0] == 0
+        [command] = checkout.log("clang")
+        assert f"/{taken if sys.platform == 'linux' else 'clang'} -c " in command
     (checkout.root / "tools").mkdir()
     checkout.clang("mine", 18, checkout.root / "tools")
     shutil.rmtree(checkout.library.parent)

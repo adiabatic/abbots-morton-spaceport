@@ -97,6 +97,9 @@ test "the code is read whole, and not at all while a test does not compile" {
     assert code.definitions.len() == every.len() && code.past_tables.contains("ams_build.never") && code.past_sweep.len() == 1
     // A type error in a test leaves the list of definitions and takes away what is reached.
     assert read_code([ams_kernel.parse_json(shown)?, ams_kernel.parse_json("[]")?, ams_kernel.parse_json(refused)?, ams_kernel.parse_json(refused)?])? is .None
+    // A flag that the compiler does not have is no error in a test.
+    let unknown = try read_code([ams_kernel.parse_json("{\"ok\":false,\"error\":\"bad_operand\",\"message\":\"show: no such flag\"}")?, ams_kernel.parse_json("[]")?, ams_kernel.parse_json(reached)?, ams_kernel.parse_json(reached)?])
+    assert unknown is .Err(BuildError { message }) && message.ends_with(" asks: show: no such flag")
     let _ = every.pop()?
     let _ = every.pop()?
     let lacks = try read_code([ams_kernel.parse_json("{\"ok\":true,\"items\":[${listing(every)}]}")?, ams_kernel.parse_json("[]")?, ams_kernel.parse_json(reached)?, ams_kernel.parse_json(reached)?])
