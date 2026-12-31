@@ -19,7 +19,7 @@ import pytest
 from engine.review import kern_changes, snapshot_exec, status
 from engine.review.status import compute_status
 from engine.test_review_kern_changes import kern_table
-from engine.tools import ams_program, sweep_binary, verdict_ready
+from engine.tools import ams_program, verdict_ready
 
 REPO = Path(__file__).resolve().parent.parent
 STAMP = "2026-07-17T20:24:44Z"
@@ -363,7 +363,6 @@ def _cannot_answer(case: str, tmp_path: Path, monkeypatch) -> tuple[str, str]:
     if case == "not-executable":
         fake.chmod(0o644)
     monkeypatch.setattr(ams_program, "BINARY", fake)
-    monkeypatch.setattr(sweep_binary, "COMMAND", (str(fake),))
     if case.endswith("moved"):
         monkeypatch.setattr(snapshot_exec, "_LOADED", "the Python this process loaded")
     return reason, remedy
@@ -573,7 +572,7 @@ SERVER_CHILD = """
 import json, sys
 from pathlib import Path
 from engine.review import serve, snapshot_exec
-from engine.tools import ams_program, sweep_binary
+from engine.tools import ams_program
 root = Path(sys.argv[1])
 patch = json.loads(sys.argv[3])
 serve.REPO_ROOT = root
@@ -585,7 +584,6 @@ serve.AUTOSAVE_PATH = root / "verdicts-autosave.json"
 serve.PORT = int(sys.argv[2])
 if "binary" in patch:
     ams_program.BINARY = Path(patch["binary"])
-    sweep_binary.COMMAND = (patch["binary"],)
 if patch.get("moved"):
     snapshot_exec._LOADED = "the Python this process loaded"
 serve.main()

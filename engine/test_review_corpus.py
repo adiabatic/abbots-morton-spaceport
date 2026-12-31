@@ -246,9 +246,9 @@ class _ScriptedBinary:
     def __init__(self, monkeypatch, runs):
         self.runs = list(runs)
         monkeypatch.setattr(ams_program, "ensure_built", lambda: None)
-        monkeypatch.setattr(review_corpus.sweep_binary, "spawn", self.spawn)
+        monkeypatch.setattr(ams_program, "spawn", self.spawn)
 
-    def spawn(self, arguments, *, stdin, pass_fds=()):
+    def spawn(self, _group, _arguments, *, stdin, pass_fds=()):
         return subprocess.Popen(
             [sys.executable, "-c", self.SCRIPT, json.dumps(self.runs.pop(0))],
             stdin=stdin,

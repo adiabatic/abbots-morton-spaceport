@@ -331,7 +331,6 @@ def test_the_runs_for_blood_compare_read_back_each_built_case_as_its_case_says(
     import subprocess
 
     from engine.fixtures import program_runs
-    from engine.pipeline import build_exec
 
     builds = {"full": read_back_full, "undispatched": read_back_undispatched, "cosmetic": read_back_cosmetic}
     monkeypatch.setattr(
@@ -352,7 +351,10 @@ def test_the_runs_for_blood_compare_read_back_each_built_case_as_its_case_says(
         at = tmp_path / case.name
         program_runs.lay(run, at, lambda made: (scratch / made.replace(":", "/", 1)).read_bytes())
         done = subprocess.run(
-            [*build_exec.COMMAND, *(word.replace(program_runs.AT, str(at)) for word in run.arguments)],
+            [
+                *ams_program.command("build"),
+                *(word.replace(program_runs.AT, str(at)) for word in run.arguments),
+            ],
             capture_output=True,
             text=True,
             timeout=120,

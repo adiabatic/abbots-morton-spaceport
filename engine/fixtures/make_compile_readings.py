@@ -19,7 +19,7 @@ from fontTools.pens.recordingPen import RecordingPen
 from fontTools.ttLib import TTFont
 from fontTools.ttLib.tables import otBase, otTables
 
-from engine.fixtures import builder_runs, program_runs
+from engine.fixtures import program_runs
 from engine.tools import ams_program
 
 ENGINE = Path(__file__).resolve().parents[1]
@@ -64,7 +64,9 @@ def compile_case(case: str, directory: Path) -> dict[str, Path]:
     """Lay the case's inputs in `directory`, compile them, and return the font of each style."""
     folder, name = CASES[case]
     run = lay_run(folder, name, directory)
-    builder_runs.run([argument.replace(program_runs.AT, str(directory)) for argument in run.arguments])
+    ams_program.output(
+        "build", [argument.replace(program_runs.AT, str(directory)) for argument in run.arguments]
+    )
     return {style: directory / path for style, path in STYLES.items()}
 
 
@@ -81,7 +83,9 @@ def lay_run(folder: str, name: str, directory: Path) -> program_runs.ProgramRun:
         earlier, _, file = rest.partition("/")
         at = directory.parent / f"{directory.name}.{len(list(directory.parent.glob(f'{directory.name}.*')))}"
         laid = lay_run(folder, earlier, at)
-        builder_runs.run([argument.replace(program_runs.AT, str(at)) for argument in laid.arguments])
+        ams_program.output(
+            "build", [argument.replace(program_runs.AT, str(at)) for argument in laid.arguments]
+        )
         return (at / file).read_bytes()
 
     directory.mkdir(parents=True, exist_ok=True)

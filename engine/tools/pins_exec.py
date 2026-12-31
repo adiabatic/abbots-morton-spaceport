@@ -1,6 +1,6 @@
 """Run the `data-expect` pin checker in `ams sweep` and decode its answers strictly. `check_pins` collects the pins of the pin pages and checks each against the fonts it is given (`engine/sweep-blood/check_pins.blood` specifies the answer); `check_texts` shapes texts as the checker does and checks each against candidate expect strings (`engine/sweep-blood/check_texts.blood`), and `TextChecker` holds one font's arguments to it. The root conftest's pin items check the pins through `check_pins`, and the font suite's regression checks and `tools/manual_letters_prefill.py` shape through `check_texts`.
 
-Each answer is one versioned JSON document on one line. The decoders refuse anything else, and the shapes the binary never writes, with `PinAnswerError`: a document of another format, an object with a key missing or extra, a value of another type, a status the pin's failures, faults and pending mark do not give, a pin with no runs or with more runs checked and skipped than it has, a raw glyph's parse with heights or adjustments, a shaped text whose slots, clusters, positions or junctions do not line up with it or whose candidates' failures do not end where its match is, and a glyph table that does not list the texts' glyphs in the order they first appear or numbers their outlines out of that order. `check_pins` and `check_texts` refuse with `ValueError`, before they run anything, the arguments the command line or a request line cannot carry. The program is built through `engine/tools/ams_program.py` and started through `engine/tools/sweep_binary.py`, leaves like this module, which import no pipeline code; `engine/test_pins_exec.py` tests the decoders and the refusals.
+Each answer is one versioned JSON document on one line. The decoders refuse anything else, and the shapes the binary never writes, with `PinAnswerError`: a document of another format, an object with a key missing or extra, a value of another type, a status the pin's failures, faults and pending mark do not give, a pin with no runs or with more runs checked and skipped than it has, a raw glyph's parse with heights or adjustments, a shaped text whose slots, clusters, positions or junctions do not line up with it or whose candidates' failures do not end where its match is, and a glyph table that does not list the texts' glyphs in the order they first appear or numbers their outlines out of that order. `check_pins` and `check_texts` refuse with `ValueError`, before they run anything, the arguments the command line or a request line cannot carry. The program is built and started through `engine/tools/ams_program.py`, a leaf like this module, which imports no pipeline code; `engine/test_pins_exec.py` tests the decoders and the refusals.
 """
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ from typing import Any, Literal, cast
 
 import yaml
 
-from engine.tools import ams_program, sweep_binary
+from engine.tools import ams_program
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 # The map from each glyph name to its code point that the checker's grammar reads an escaped character by, which `check_pins` and `check_texts` name to it (`--glyph-names=`), and `glyph_characters` reads.
@@ -223,7 +223,9 @@ def check_pins(
         arguments.append("--glyphs-only")
     if junior is not None:
         arguments.append(f"--junior={junior}")
-    document = _object(_one_line(sweep_binary.run(arguments), "check-pins"), ("format", "pins"), "an answer")
+    document = _object(
+        _one_line(ams_program.output("sweep", arguments), "check-pins"), ("format", "pins"), "an answer"
+    )
     if document["format"] != PIN_ANSWER_FORMAT:
         raise _refuse(f"a document other than {PIN_ANSWER_FORMAT}:", document["format"])
     if not isinstance(document["pins"], list):
@@ -452,7 +454,7 @@ def check_texts(
     if glyphs_only:
         arguments.append("--glyphs-only")
     document = _object(
-        _one_line(sweep_binary.run(arguments, payload), "check-texts"),
+        _one_line(ams_program.output("sweep", arguments, stdin=payload), "check-texts"),
         ("format", "texts", "glyphs"),
         "an answer",
     )

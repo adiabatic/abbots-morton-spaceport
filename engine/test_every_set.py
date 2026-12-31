@@ -50,7 +50,7 @@ def build_tables(spec, out_dir, *more) -> list[dict]:
     ams_program.ensure_built()
     finished = subprocess.run(
         [
-            *kernel_exec.COMMAND,
+            *ams_program.command("kernel"),
             "build-tables",
             str(kernel_exec._spec_dump(spec)),
             str(out_dir),
@@ -60,7 +60,7 @@ def build_tables(spec, out_dir, *more) -> list[dict]:
         ],
         capture_output=True,
         text=True,
-        timeout=kernel_exec.TIMEOUT,
+        timeout=ams_program.TIMEOUT,
     )
     assert finished.returncode == 0, finished.stderr
     return [json.loads(line) for line in finished.stdout.splitlines()]
@@ -148,7 +148,7 @@ def walk(out_dir, config, tmp_path, rows, context) -> subprocess.CompletedProces
     renames.write_text(context)
     return subprocess.run(
         [
-            *kernel_exec.COMMAND,
+            *ams_program.command("kernel"),
             "replay-emitted",
             str(out_dir / f"windows-{config}.tsv"),
             f"--table={out_dir / f'settlement-{config}.tsv'}",
@@ -158,7 +158,7 @@ def walk(out_dir, config, tmp_path, rows, context) -> subprocess.CompletedProces
         ],
         capture_output=True,
         text=True,
-        timeout=kernel_exec.TIMEOUT,
+        timeout=ams_program.TIMEOUT,
     )
 
 
@@ -266,7 +266,7 @@ UNNAMED = [config for config in COMBINATIONS if config not in NAMED]
 def replay(spec, tables, configs, *more) -> subprocess.CompletedProcess:
     return subprocess.run(
         [
-            *kernel_exec.COMMAND,
+            *ams_program.command("kernel"),
             "replay-strings",
             str(kernel_exec._spec_dump(spec)),
             str(tables),
@@ -277,7 +277,7 @@ def replay(spec, tables, configs, *more) -> subprocess.CompletedProcess:
         ],
         capture_output=True,
         text=True,
-        timeout=kernel_exec.TIMEOUT,
+        timeout=ams_program.TIMEOUT,
     )
 
 
@@ -346,7 +346,7 @@ def test_every_rule_of_the_one_table_fires_on_its_certificate(spec, built, tmp_p
     listed.write_text("".join("\t".join(tokens) + "\n" for tokens in certificates))
     checked = subprocess.run(
         [
-            *kernel_exec.COMMAND,
+            *ams_program.command("kernel"),
             "witness-rules",
             str(kernel_exec._spec_dump(spec)),
             str(built),
@@ -354,7 +354,7 @@ def test_every_rule_of_the_one_table_fires_on_its_certificate(spec, built, tmp_p
         ],
         capture_output=True,
         text=True,
-        timeout=kernel_exec.TIMEOUT,
+        timeout=ams_program.TIMEOUT,
     )
     assert checked.returncode == 0, checked.stderr[:2000]
     (answer,) = map(json.loads, checked.stdout.splitlines())

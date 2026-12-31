@@ -8,7 +8,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from engine.pipeline.model import ResolvedSpec
-from engine.tools import ams_program, sweep_binary
+from engine.tools import ams_program
 
 SS10_COPY_SUFFIX = ".ss10"
 
@@ -37,7 +37,9 @@ def check_positions(
         named.write_text(json.dumps(dict(copies)) + "\n")
         flags = [f"--overlay={','.join(overlay)}"] if overlay else []
         answer = json.loads(
-            sweep_binary.run(["check-inventory", str(font), str(inventory), f"--copies={named}", *flags])
+            ams_program.output(
+                "sweep", ["check-inventory", str(font), str(inventory), f"--copies={named}", *flags]
+            )
         )
     assert answer["texts"] == len(json.loads(inventory.read_text(encoding="utf-8"))["texts"])
     return answer["problems"]

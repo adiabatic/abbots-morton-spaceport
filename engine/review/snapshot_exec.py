@@ -18,7 +18,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from engine.tools import ams_program, sweep_binary
+from engine.tools import ams_program
 
 # The `format` values of `snapshot.blood`'s and `accept_sweep.blood`'s requests and answers.
 TAKE_REQUEST_FORMAT = "ams-snapshot-take-request/3"
@@ -90,7 +90,8 @@ def run(
     read_end, held = os.pipe() if lifeline else (None, None)
     arguments = [*arguments, *([f"--lifeline=/dev/fd/{read_end}"] if lifeline else [])]
     try:
-        process = sweep_binary.spawn(
+        process = ams_program.spawn(
+            "sweep",
             arguments,
             stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL,
             pass_fds=(read_end,) if read_end is not None else (),

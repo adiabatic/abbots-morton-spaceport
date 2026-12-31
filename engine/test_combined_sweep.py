@@ -12,7 +12,7 @@ from engine.test_emission import edit_head
 from engine.test_kern_inventory import write_tables
 from engine.test_sweep_boundary import _redrawn, build_mini_spec
 from engine.test_sweep_boundary import one_driver as one_driver
-from engine.tools import sweep_binary
+from engine.tools import ams_program
 
 STAMP = "combined-sweep"
 MAX_LENGTH = 3
@@ -80,7 +80,9 @@ def unit(built: SimpleNamespace, config: str, groups: tuple[str, ...] = ()) -> d
     flags += [f"--settle-features={settled}"] if settled else []
     flags += [f"--triggers={letters}" for letters in groups]
     return json.loads(
-        sweep_binary.run(["sweep-font", str(built.dump), str(built.facts), str(built.font), *flags])
+        ams_program.output(
+            "sweep", ["sweep-font", str(built.dump), str(built.facts), str(built.font), *flags]
+        )
     )
 
 

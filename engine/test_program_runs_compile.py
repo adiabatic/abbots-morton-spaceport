@@ -27,7 +27,6 @@ from fontTools.ttLib import TTFont
 
 from engine.fixtures import compile_edits  # noqa: F401  (registers the edits the case folders name in `made`)
 from engine.fixtures import large_layouts, make_compile_readings, program_runs
-from engine.pipeline import build_exec
 from engine.tools import ams_program
 
 HOME = program_runs.ENGINE / "build-blood" / "fixtures" / "compile-runs"
@@ -57,7 +56,7 @@ def _invoke(run: program_runs.ProgramRun, at: Path) -> Any:
     assert (
         run.program == "build" and arguments[:1] == ["compile"] and not run.input and not run.goes_on
     ), run.name
-    return build_exec.invoke(arguments)
+    return ams_program.invoke("build", arguments)
 
 
 def _ran(name: str, root: str) -> tuple[Path, Any, frozenset[str]]:

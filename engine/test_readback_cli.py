@@ -13,7 +13,6 @@ from typing import Any
 import pytest
 
 from engine.fixtures import mini_build
-from engine.pipeline import build_exec
 from engine.test_program_runs_readback import (
     read_back_undispatched,
 )  # noqa: F401 (`read_back_undispatched` is a fixture)
@@ -33,7 +32,7 @@ def _built() -> None:
 
 
 def _run(*arguments: object) -> subprocess.CompletedProcess:
-    words = [*build_exec.COMMAND, *map(str, arguments)]
+    words = [*ams_program.command("build"), *map(str, arguments)]
     return subprocess.run(words, stdin=subprocess.DEVNULL, capture_output=True, timeout=TIMEOUT, check=False)
 
 

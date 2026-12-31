@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from engine.pipeline import build_exec, kernel_exec, kernel_io, table
+from engine.pipeline import kernel_exec, kernel_io, table
 from engine.pipeline.defects import Defect
 from engine.pipeline.model import CellId, GlyphRecord, ResolvedSpec
 from engine.pipeline.table import DecisionTable, JoinTable
@@ -297,10 +297,10 @@ def draw(
             "contact": asked,
         }
         (directory / "request.json").write_text(json.dumps(request) + "\n")
-        finished = build_exec.invoke(["draw", str(dump), str(directory / "request.json")])
+        finished = ams_program.invoke("build", ["draw", str(dump), str(directory / "request.json")])
     errors = finished.stderr.decode(errors="replace")
     if finished.returncode == 1:
-        raise DrawError(errors.strip().removeprefix(build_exec.ERROR_PREFIX))
+        raise DrawError(errors.strip().removeprefix(ams_program.ERROR_PREFIX))
     if finished.returncode != 0 or errors:
         raise DrawAnswerError(f"the program exited {finished.returncode} on draw: {errors.strip()}")
     answer = parse_answer(finished.stdout)

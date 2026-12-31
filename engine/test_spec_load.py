@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from engine.fixtures import spec_facts
-from engine.pipeline import fixtures, labels, model, spec_exec, spec_load
+from engine.pipeline import fixtures, labels, model, spec_load
 from engine.pipeline.model import Condition, PolicyRecord
 from engine.pipeline.spec_load import SpecError, SpecWarning, load_default_spec, load_spec
 from engine.tools import ams_program
@@ -631,18 +631,18 @@ def test_a_failure_other_than_a_spec_error_is_raised_as_python_raises_it(tmp_pat
 
 
 def test_a_binary_that_answers_otherwise_is_a_run_error(monkeypatch):
-    """An answer that is not the loader's document, or an exit the loader never gives, is a `spec_exec.SpecRunError`, never a spec."""
+    """An answer that is not the loader's document, or an exit the loader never gives, is a `spec_load.SpecRunError`, never a spec."""
     answers = iter(
         [
-            spec_exec.Answer(0, json.dumps({"format": "other"}), ""),
-            spec_exec.Answer(2, "", "ams spec: usage"),
+            subprocess.CompletedProcess([], 0, json.dumps({"format": "other"}).encode(), b""),
+            subprocess.CompletedProcess([], 2, b"", b"ams spec: usage"),
         ]
     )
-    monkeypatch.setattr(spec_exec, "run", lambda *_arguments, **_rest: next(answers))
+    monkeypatch.setattr(ams_program, "invoke", lambda *_arguments, **_rest: next(answers))
     monkeypatch.setattr(ams_program, "ensure_built", lambda: None)
-    with pytest.raises(spec_exec.SpecRunError, match="something other than"):
+    with pytest.raises(spec_load.SpecRunError, match="something other than"):
         load_default_spec()
-    with pytest.raises(spec_exec.SpecRunError, match="exited 2"):
+    with pytest.raises(spec_load.SpecRunError, match="exited 2"):
         load_default_spec()
 
 
@@ -683,23 +683,29 @@ def _command_line(tmp_path: Path, command: str, rune: str) -> list[str]:
     ]
 
 
+def _spec(arguments: list[str], stdin: bytes | None = None) -> tuple[int, str, str]:
+    """The exit status, stdout and stderr of one `ams spec` run."""
+    ran = ams_program.invoke("spec", arguments, stdin=stdin)
+    return ran.returncode, ran.stdout.decode(), ran.stderr.decode()
+
+
 def test_the_binary_ends_with_its_status_and_each_stream_holds_its_own_text(tmp_path):
     """A store that loads is its document on stdout and exit 0, with its warnings on stderr; a refused store is its issues on stderr and exit 1, or for `load` a document on stdout and nothing on stderr; a usage mistake is the mistake and the usage on stderr and exit 2."""
     ams_program.ensure_built()
-    dumped = spec_exec.run(_command_line(tmp_path, "dump", MINIMAL_RUNE + PAIRING_WARNING))
-    assert dumped.returncode == 0
-    assert list(json.loads(dumped.stdout)["runes"]) == ["qsIt"]
-    assert re.fullmatch(r"warning: runes/qsIt\.yaml: .+ the pairing is vacuous\n", dumped.stderr)
-    read = spec_exec.run(["read-yaml"], stdin=b'["a: 1\\n"]')
-    assert read == spec_exec.Answer(0, '{"format":"ams-spec-yaml/1","texts":[{"documents":[{"a":1}]}]}\n', "")
+    status, dumped, warned = _spec(_command_line(tmp_path, "dump", MINIMAL_RUNE + PAIRING_WARNING))
+    assert status == 0
+    assert list(json.loads(dumped)["runes"]) == ["qsIt"]
+    assert re.fullmatch(r"warning: runes/qsIt\.yaml: .+ the pairing is vacuous\n", warned)
+    read = _spec(["read-yaml"], stdin=b'["a: 1\\n"]')
+    assert read == (0, '{"format":"ams-spec-yaml/1","texts":[{"documents":[{"a":1}]}]}\n', "")
 
     broken = MINIMAL_RUNE.replace("motion: sole", "motion: pole")
-    refused = spec_exec.run(_command_line(tmp_path, "dump", broken))
-    loaded = spec_exec.run(_command_line(tmp_path, "load", broken))
-    assert (loaded.returncode, loaded.stderr) == (1, "")
-    message = json.loads(loaded.stdout)["error"]["message"]
+    refused = _spec(_command_line(tmp_path, "dump", broken))
+    status, loaded, said = _spec(_command_line(tmp_path, "load", broken))
+    assert (status, said) == (1, "")
+    message = json.loads(loaded)["error"]["message"]
     assert message.startswith("runes/qsIt.yaml:")
-    assert refused == spec_exec.Answer(1, "", f"{message}\n")
+    assert refused == (1, "", f"{message}\n")
 
     for arguments, mistake in (
         ([], "no subcommand"),
@@ -707,10 +713,10 @@ def test_the_binary_ends_with_its_status_and_each_stream_holds_its_own_text(tmp_
         (["read-yaml", "extra"], "read-yaml takes no arguments"),
         (_command_line(tmp_path, "dump", MINIMAL_RUNE)[:-1], "dump needs exactly one of --omissions="),
     ):
-        answer = spec_exec.run(arguments)
-        assert (answer.returncode, answer.stdout) == (2, "")
-        assert answer.stderr.startswith(f"ams spec: {mistake}")
-        assert "\nusage: ams spec " in answer.stderr
+        status, answered, said = _spec(arguments)
+        assert (status, answered) == (2, "")
+        assert said.startswith(f"ams spec: {mistake}")
+        assert "\nusage: ams spec " in said
 
 
 @pytest.mark.parametrize("command", ["dump", "kern", "extras", "load", "read-yaml", "digests"])
@@ -724,7 +730,7 @@ def test_an_answer_that_cannot_be_written_is_a_failure(tmp_path, command):
     os.close(reader)
     try:
         ended = subprocess.run(
-            [*spec_exec.COMMAND, *arguments], input=b"[]", stdout=writer, stderr=subprocess.PIPE
+            [*ams_program.command("spec"), *arguments], input=b"[]", stdout=writer, stderr=subprocess.PIPE
         )
     finally:
         os.close(writer)
@@ -733,7 +739,9 @@ def test_an_answer_that_cannot_be_written_is_a_failure(tmp_path, command):
 
 def test_an_argument_that_is_not_unicode_is_a_usage_mistake():
     ams_program.ensure_built()
-    ended = subprocess.run([*map(os.fsencode, spec_exec.COMMAND), b"dump", b"runes\xff"], capture_output=True)
+    ended = subprocess.run(
+        [*map(os.fsencode, ams_program.command("spec")), b"dump", b"runes\xff"], capture_output=True
+    )
     assert (ended.returncode, ended.stdout) == (2, b"")
     assert ended.stderr.startswith(b"ams spec: an argument is not valid Unicode\nusage: ")
 
@@ -761,13 +769,13 @@ def test_read_yaml_reads_as_the_loader_reads():
 def test_read_yaml_reads_the_texts_it_has_not_read_in_one_process(monkeypatch):
     """The texts a process has not read before are read in one run of the binary, and a text read before costs none."""
     runs: list[list[str]] = []
-    run = spec_exec.run
+    invoke = ams_program.invoke
 
-    def counting(arguments, **rest):
+    def counting(group, arguments, **rest):
         runs.append(list(arguments))
-        return run(arguments, **rest)
+        return invoke(group, arguments, **rest)
 
-    monkeypatch.setattr(spec_exec, "run", counting)
+    monkeypatch.setattr(ams_program, "invoke", counting)
     fresh = [f"read_yaml_batch_{os.getpid()}_{index}: {index}\n" for index in range(3)]
     spec_load.read_yaml(fresh)
     assert runs == [["read-yaml"]]

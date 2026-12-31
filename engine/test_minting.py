@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from engine.pipeline import build_exec, fixtures, minting
+from engine.pipeline import fixtures, minting
 from engine.tools import ams_program
 
 ANSWER: dict[str, Any] = {
@@ -44,7 +44,9 @@ def drawn(monkeypatch):
     def draw(answer: dict[str, Any] | bytes) -> minting.Drawn:
         said = answer if isinstance(answer, bytes) else f"{json.dumps(answer)}\n".encode()
         monkeypatch.setattr(
-            build_exec, "invoke", lambda arguments: subprocess.CompletedProcess(arguments, 0, said, b"")
+            ams_program,
+            "invoke",
+            lambda _group, arguments: subprocess.CompletedProcess(arguments, 0, said, b""),
         )
         return minting.draw(fixtures.mini_spec())
 

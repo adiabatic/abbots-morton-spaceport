@@ -16,12 +16,13 @@ import pytest
 
 from engine.fixtures import chain_runs, compile_runs, kernel_runs, settlement
 from engine.fixtures import make_emit_fixtures as writer
-from engine.pipeline import kernel_exec, labels, table
+from engine.pipeline import labels, table
 from engine.pipeline.model import CellId, ResolvedSpec, marker_glyph_name
 from engine.test_combined_sweep import _short, with_it_and_tea
 from engine.test_emission import combination_context_of, edit_head
 from engine.test_every_set import build_tables, head_of
 from engine.test_shaper import Shaper
+from engine.tools import ams_program
 
 FIXTURE = next(fixture for fixture in writer.FIXTURES if fixture.name == table.TABLE)
 # The length of the longest text each font is shaped over. A window reaches four letters ahead, and a text of four letters holds every combination of ·Tea, ·It and ·Owe with a letter to spare.
@@ -226,7 +227,7 @@ def _walked(spec: ResolvedSpec, alone: Path, config: str, order: str, scratch: P
     )
     return subprocess.run(
         [
-            *kernel_exec.COMMAND,
+            *ams_program.command("kernel"),
             "replay-emitted",
             str(alone / f"windows-{config}.tsv"),
             f"--table={alone / f'settlement-{config}.tsv'}",

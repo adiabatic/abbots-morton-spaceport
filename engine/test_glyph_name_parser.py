@@ -12,7 +12,7 @@ from engine.fixtures.inventory_check import ss10_copy_name
 from engine.pipeline.model import CellId, cosmetic_copy_name, locked_glyph_name
 from engine.fixtures.settlement import cell_label
 from engine.pipeline.spec_load import load_default_spec
-from engine.tools import ams_program, sweep_binary
+from engine.tools import ams_program
 
 ADJUSTMENTS = (
     (),
@@ -33,7 +33,7 @@ def _parsed(names: list[str]) -> list[SimpleNamespace]:
     """Each name's parse, in one run of `ams sweep parse-glyph-names`; a name the parser refuses fails the test with its message."""
     ams_program.ensure_built()
     lines = "".join(json.dumps(name) + "\n" for name in names).encode()
-    parses = json.loads(sweep_binary.run(["parse-glyph-names", "-"], lines))["names"]
+    parses = json.loads(ams_program.output("sweep", ["parse-glyph-names", "-"], stdin=lines))["names"]
     assert len(parses) == len(names)
     assert [parse["error"] for parse in parses if "error" in parse] == []
     return [SimpleNamespace(**parse) for parse in parses]

@@ -15,7 +15,6 @@ import pytest
 
 from engine.fixtures import program_runs, readback_runs
 from engine.fixtures import readback_sources as sources
-from engine.pipeline import build_exec
 from engine.tools import ams_program
 
 # How the lines begin that a report over the empty plan gives of the font's own features.
@@ -143,7 +142,10 @@ def test_the_runs_for_blood_compare_read_back_each_case(right_fonts, monkeypatch
         at = tmp_path / name
         program_runs.lay(run, at, lambda made: (scratch / made.replace(":", "/", 1)).read_bytes())
         done = subprocess.run(
-            [*build_exec.COMMAND, *(word.replace(program_runs.AT, str(at)) for word in run.arguments)],
+            [
+                *ams_program.command("build"),
+                *(word.replace(program_runs.AT, str(at)) for word in run.arguments),
+            ],
             capture_output=True,
             text=True,
             timeout=120,

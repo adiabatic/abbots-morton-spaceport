@@ -129,9 +129,7 @@ def test_a_build_waits_for_a_reader(tmp_path):
     build_out = tmp_path / "engine" / "out" / "build"
     ams_program.ensure_built()
     with build_lock.reading(build_out):
-        build = ams_program.spawn(
-            [str(ams_program.BINARY), "build", f"--root={tmp_path}"], stdin=subprocess.DEVNULL
-        )
+        build = ams_program.spawn("build", ["build", f"--root={tmp_path}"], stdin=subprocess.DEVNULL)
         assert build.stderr is not None
         said = build.stderr.readline().decode()
         assert said == f"[warn] waiting for the runs that read {build_out} to finish with it\n"

@@ -19,15 +19,7 @@ from typing import Any
 import pytest
 
 from engine.fixtures import drawn_glyphs, kern_payloads, table_runs
-from engine.pipeline import (
-    build_exec,
-    kern,
-    kern_inventory,
-    kernel_exec,
-    labels,
-    minting,
-    spec_load,
-)
+from engine.pipeline import kern, kern_inventory, kernel_exec, labels, minting, spec_load
 from engine.pipeline import table as table_module
 from engine.fixtures.settlement import cell_label
 from engine.pipeline.table import DecisionTable, JoinRow, JoinTable
@@ -245,18 +237,17 @@ class TestTheValues:
         assert (inventory["tables_current"], inventory["manual_current"]) == (False, False)
         assert tree.routes.inventory_bytes() == path.read_bytes()
 
-    def test_a_missing_kernel_binary_is_the_answer_s_error_and_builds_nothing(
+    def test_a_missing_kernel_binary_is_the_live_values_error_and_builds_nothing(
         self, tmp_path, no_kernel, minted, monkeypatch
     ):
-        """The routes run the binary a build left and build none, so with no binary the live values are the error that names it, and the fixture sees no build."""
-        monkeypatch.setattr(ams_program, "BINARY", tmp_path / "no-such-program")
-        monkeypatch.setattr(kernel_exec, "COMMAND", (str(tmp_path / "no-such-program"),))
+        """The routes run the binary a build left and build none, so with no binary the live values of a loaded spec are the error that names it, and the fixture sees no build."""
         tree = Tree(tmp_path, {"qsNo": FLIPPED_HALF})
-        payload = tree.routes.values_payload()
-        assert payload["live"]["values"] == []
-        message = payload["live"]["error"]["message"]
+        tree.routes.spec()
+        monkeypatch.setattr(ams_program, "BINARY", tmp_path / "no-such-program")
+        live = tree.routes.live()
+        assert live["values"] == []
+        message = live["error"]["message"]
         assert "StaleError" in message and "no-such-program" in message, message
-        assert kern_payloads.check_values_payload(payload) == []
 
     def test_a_running_pass_is_named_by_its_pid(self, tmp_path, no_kernel, minted):
         tree = Tree(tmp_path)
@@ -510,8 +501,8 @@ class TestTheWrites:
         tree = Tree(tmp_path)
         rune = tree.routes.runes_dir / "qsNo.yaml"
         before = rune.read_bytes()
+        tree.routes.spec()
         monkeypatch.setattr(ams_program, "BINARY", tmp_path / "no-such-program")
-        monkeypatch.setattr(kernel_exec, "COMMAND", (str(tmp_path / "no-such-program"),))
         status, reply = facing(tree, LOOP_FULL, -1)
         assert (status, reply["status"]) == (422, "refused")
         assert "StaleError" in reply["message"] and "no-such-program" in reply["message"]
@@ -1184,7 +1175,6 @@ class TestNamesAndBounds:
         rune = tree.routes.runes_dir / "qsNo.yaml"
         before = rune.read_bytes()
         monkeypatch.setattr(ams_program, "BINARY", tmp_path / "no-such-program")
-        monkeypatch.setattr(build_exec, "COMMAND", (str(tmp_path / "no-such-program"),))
         status, reply = facing(tree, LOOP_FULL, -1)
         assert (status, reply["status"]) == (500, "error")
         assert "no-such-program" in reply["message"]
@@ -1194,10 +1184,10 @@ class TestNamesAndBounds:
     def test_a_failure_of_the_build_binary_is_not_kept(self, tmp_path, monkeypatch, fault):
         """With no program, or one that is not what its sources make, the live values are an error that names it, and an edit is refused. Once the binary is back, the next read and the next edit work, with no rune file or table moved."""
         tree = Tree(tmp_path)
+        tree.routes.spec()
         with monkeypatch.context() as patched:
             if fault == "missing":
                 patched.setattr(ams_program, "BINARY", tmp_path / "no-such-program")
-                patched.setattr(build_exec, "COMMAND", (str(tmp_path / "no-such-program"),))
             else:
                 patched.setattr(ams_program, "is_current", lambda: False)
             assert str(ams_program.BINARY) in tree.routes.live()["error"]["message"]
@@ -1948,9 +1938,8 @@ class TestTheLiveKernFont:
         binary = tmp_path / "ams"
         binary.write_bytes(b"built from other sources")
         monkeypatch.setattr(ams_program, "BINARY", binary)
-        monkeypatch.setattr(build_exec, "COMMAND", (str(binary),))
         binary.chmod(0o755)
-        monkeypatch.setattr(build_exec.ams_program, "spawn", lambda *_a, **_k: pytest.fail("the binary ran"))
+        monkeypatch.setattr(ams_program, "spawn", lambda *_a, **_k: pytest.fail("the binary ran"))
         with pytest.raises(ams_program.StaleError, match="make ams"):
             compile_exec.with_kern(b"font", [])
 
@@ -1964,7 +1953,6 @@ class TestTheLiveKernFont:
         binary.write_text("#!/bin/sh\nexec sleep 30\n")
         binary.chmod(0o755)
         monkeypatch.setattr(ams_program, "BINARY", binary)
-        monkeypatch.setattr(build_exec, "COMMAND", (str(binary),))
         monkeypatch.setattr(ams_program, "require_current", lambda: None)
         monkeypatch.setattr(compile_exec, "KERN_TIMEOUT_S", 0.3)
         start = time.monotonic()

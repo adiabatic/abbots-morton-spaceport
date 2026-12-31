@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from engine.fixtures import kernel_runs
-from engine.pipeline import build_exec, kernel_exec
+from engine.pipeline import kernel_exec
 from engine.pipeline import table as table_module
 from engine.pipeline.model import ResolvedSpec
 from engine.pipeline.table import UNNAMED_INPUTS, DecisionTable, JoinTable
@@ -43,8 +43,8 @@ def answer(
     with tempfile.TemporaryDirectory() as scratch:
         path = Path(scratch) / "request.json"
         path.write_text(json.dumps(request))
-        ran = build_exec.invoke([*arguments, str(path)], timeout=float(kernel_exec.TIMEOUT))
-    lines, _, message = f"\n{ran.stderr.decode()}".partition(f"\n{build_exec.ERROR_PREFIX}")
+        ran = ams_program.invoke("build", [*arguments, str(path)])
+    lines, _, message = f"\n{ran.stderr.decode()}".partition(f"\n{ams_program.ERROR_PREFIX}")
     for line in lines.splitlines()[1:]:
         say(line)
     if ran.returncode != 0 or message:
@@ -72,7 +72,7 @@ def request_document(
         "claims": str(cycle_paths.CYCLE_VAR),
         "inputs": inputs,
         "threads": usable_cores(),
-        "seconds": limits(kernel=float(kernel_exec.TIMEOUT)),
+        "seconds": limits(kernel=float(ams_program.TIMEOUT)),
         "record": None if record is None else dict(record),
         "reuse": None if reuse is None else dict(reuse),
     }

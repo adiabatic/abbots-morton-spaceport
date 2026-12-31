@@ -32,7 +32,7 @@ from engine.tools import contracts_closure, cycle_paths, cycle_stop, green_recor
 from engine.tools import make_test_key
 from engine.tools import cycle_timings as ct
 from engine.tools import make_test_gate as mtg
-from engine.tools import sweep_binary, write_meter
+from engine.tools import ams_program, write_meter
 from engine.tools.cycle_timings import CycleTimings, PassWrites
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -354,7 +354,7 @@ def test_the_plan_lands_the_table_diff_corpus_right_after_its_build():
     assert names.index("land") == names.index("corpus-build") + 1
     assert plan.scratch_dir is not None and plan.land
     argv = _argv({step.name: step for step in plan.steps}["land"])
-    assert argv[:3] == [*sweep_binary.COMMAND, "land"]
+    assert argv[:3] == [*ams_program.command("sweep"), "land"]
     for gone in ("--prepared", "--journal", "--scan-state", "--allow-orphans"):
         assert gone not in argv
     assert argv[argv.index("--run-dir") + 1] == str(plan.scratch_dir)

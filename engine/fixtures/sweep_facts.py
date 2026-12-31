@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import subprocess
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -81,20 +80,9 @@ def sweep_facts(
     with tempfile.TemporaryDirectory() as scratch:
         asked = Path(scratch) / "request.json"
         asked.write_text(json.dumps(request) + "\n")
-        process = subprocess.Popen(
-            [
-                *ams_program.command("build"),
-                "sweep-facts",
-                str(kernel_exec._spec_dump(spec)),
-                str(asked),
-            ],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-        )
-        stdout, stderr = process.communicate(timeout=float(kernel_exec.TIMEOUT))
-    if process.returncode != 0:
-        raise SweepFactsRunError(stderr.strip().removeprefix("ams: "))
-    assert json.loads(stdout)["format"] == ANSWER_FORMAT and not stderr, stderr
+        ran = ams_program.invoke("build", ["sweep-facts", str(kernel_exec._spec_dump(spec)), str(asked)])
+    stderr = ran.stderr.decode()
+    if ran.returncode != 0:
+        raise SweepFactsRunError(stderr.strip().removeprefix(ams_program.ERROR_PREFIX))
+    assert json.loads(ran.stdout)["format"] == ANSWER_FORMAT and not stderr, stderr
     return Path(path)

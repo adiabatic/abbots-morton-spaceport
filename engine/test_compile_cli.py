@@ -15,7 +15,7 @@ import pytest
 from fontTools.ttLib import TTFont
 
 from engine.fixtures import make_compile_readings
-from engine.pipeline import build_exec, fingerprint
+from engine.pipeline import fingerprint
 from engine.tools import ams_program
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -29,7 +29,7 @@ def _built() -> None:
 
 
 def _run(*arguments: object) -> subprocess.CompletedProcess:
-    words = [*build_exec.COMMAND, "compile", *map(str, arguments)]
+    words = [*ams_program.command("build"), "compile", *map(str, arguments)]
     return subprocess.run(words, stdin=subprocess.DEVNULL, capture_output=True, timeout=TIMEOUT, check=False)
 
 

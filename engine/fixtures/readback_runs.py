@@ -13,7 +13,6 @@ from pathlib import Path
 from typing import Any
 
 from engine.fixtures import compile_runs
-from engine.pipeline import build_exec
 from engine.tools import ams_program
 
 FORMAT = "ams-readback/2"
@@ -101,10 +100,10 @@ def run(request: Mapping[str, Any]) -> Answer:
     with tempfile.TemporaryDirectory() as scratch:
         path = Path(scratch) / "request.json"
         path.write_text(json.dumps(request) + "\n")
-        finished = build_exec.invoke(["readback", str(path)])
+        finished = ams_program.invoke("build", ["readback", str(path)])
     errors = finished.stderr.decode(errors="replace").strip()
     if finished.returncode == 1:
-        raise ReadbackRunError(errors.removeprefix(build_exec.ERROR_PREFIX))
+        raise ReadbackRunError(errors.removeprefix(ams_program.ERROR_PREFIX))
     if finished.returncode != 0:
         raise ams_program.RunError(f"the program exited {finished.returncode} on readback: {errors}")
     answer = json.loads(finished.stdout)

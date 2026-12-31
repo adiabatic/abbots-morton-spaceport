@@ -18,7 +18,7 @@ from typing import Any
 
 import pytest
 
-from engine.fixtures import builder_runs, chain_runs, drawn_glyphs, inventory_check, table_runs
+from engine.fixtures import chain_runs, drawn_glyphs, inventory_check, table_runs
 from engine.pipeline import fingerprint, fixtures, kern, kern_inventory, kernel_exec, kernel_io, row_delta
 from engine.pipeline import table as table_module
 from engine.pipeline.table import DecisionTable, JoinTable
@@ -171,7 +171,9 @@ def _echoed(spec, directory: Path, root: Path, names: Path, *, marks: bool) -> d
     path = directory / "request.json"
     path.write_text(json.dumps(request))
     dump = str(kernel_exec._spec_dump(spec))
-    return json.loads(builder_runs.run(["kern-inventory", dump, str(path), "--kern-request"]))["inventory"]
+    return json.loads(ams_program.output("build", ["kern-inventory", dump, str(path), "--kern-request"]))[
+        "inventory"
+    ]
 
 
 @pytest.mark.usefixtures("one_inventory")

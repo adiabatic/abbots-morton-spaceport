@@ -6,7 +6,7 @@
 
 `_spec_dump` holds one dump of each live spec for every run that reads one from a file, as the draws' do (`minting.draw`).
 
-Every invocation is waited for up to a limit, and one that has not answered by then is killed and raises `KernelRunError` (`_run_kernel_reaped`'s `timeout`).
+Every invocation is waited for up to a limit, and one that has not answered by then is killed and raises `KernelRunError` (`_run_kernel`'s `timeout`).
 
 Every invocation's result is checked strictly against the CLI contract. Exit 2 is a usage error, which for a well-formed invocation means the subcommand is missing or the flag sets on the two sides have diverged. Any other nonzero exit is the kernel rejecting its inputs. Output on stderr after a clean exit is a failure.
 """
@@ -18,27 +18,16 @@ import os
 import subprocess
 import tempfile
 import threading
-import time
 from collections import OrderedDict
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import IO, Any
+from typing import Any
 
 from engine.pipeline import kernel_io, table
 from engine.pipeline.model import CellId, GlyphRecord, ResolvedSpec, kern_glyph_cell
 from engine.pipeline.table import DecisionTable, JoinTable
 from engine.tools import ams_program
-from engine.tools.peak_rss import ReapedPeaks, reap_peaks_bytes
-
-# The word that names the kernel's commands (`ams_program.command`).
-GROUP = "kernel"
-# How a command of the kernel starts. A test puts a stand-in here.
-COMMAND = ams_program.command(GROUP)
-
-
-# How long a kernel call is waited for before it is killed: a limit that stops a kernel that has hung, not one that bounds a slow one.
-TIMEOUT = 1800
 
 # One scratch dump per live spec, keyed on identity. Each entry holds the spec itself so its id cannot be reused while the entry exists. A dump costs about ten milliseconds and a couple of hundred kilobytes, which every run over the spec would otherwise pay. The cap is small because the callers that matter hold one spec, and eviction deletes the dump's directory.
 _SPEC_DUMPS: OrderedDict[int, tuple[ResolvedSpec, tempfile.TemporaryDirectory | None, Path]] = OrderedDict()
@@ -48,26 +37,6 @@ _SPEC_DUMPS_LOCK = threading.Lock()
 
 class KernelRunError(ams_program.RunError):
     """The binary refused the invocation, exited nonzero, reported an error on a clean exit, or left a stream unwritten."""
-
-
-def _spawn_kernel(
-    arguments: list[str],
-    *,
-    stdin: int | None,
-    env: Mapping[str, str] | None = None,
-    pass_fds: Sequence[int] = (),
-) -> subprocess.Popen:
-    """Spawn the binary. `stdin` is the child's standard input as `subprocess.Popen` takes it: `subprocess.PIPE` for a pipe the caller writes through `communicate`, a descriptor the child reads, or None for this process's own. With `env`, the child runs with that environment instead of this process's. `pass_fds` are the descriptors the child inherits at their own numbers (`_InheritedPipes`); `subprocess` closes every other descriptor in the child, so a child spawned beside another call's never holds that call's pipes. Raises `KernelRunError` for a missing binary."""
-    try:
-        return ams_program.spawn(arguments, stdin=stdin, env=env, pass_fds=pass_fds)
-    except FileNotFoundError:
-        raise KernelRunError(str(ams_program.missing(arguments[0]))) from None
-
-
-def _no_answer(arguments: list[str], verb: str, timeout: float) -> KernelRunError:
-    return KernelRunError(
-        f"the kernel gave no answer within {timeout:.0f} seconds on {verb} ({' '.join(arguments)})"
-    )
 
 
 def _write_all(descriptor: int, view: memoryview) -> None:
@@ -87,7 +56,7 @@ def _feed_bytes(data: bytes) -> Callable[[int], None]:
 class _InheritedPipes:
     """The inputs one kernel process reads through pipes it inherits, so none reaches the disk. `inputs` maps each input's label to the function that writes it into a descriptor without closing it (`_feed_bytes`). Each input gets its own `os.pipe()`, whose two descriptors no child inherits unless it is named to the spawn; the read end goes to the child through `pass_fds`, which keeps its number, so the child opens it as `path(label)`, `/dev/fd/<number>`, except the input `stdin` names, which is the child's standard input. Since `subprocess` closes every descriptor outside `pass_fds` in a child, calls spawning at once from several threads never hand one child another call's write end, which would keep that call's pipe from ever ending.
 
-    `_run_kernel_reaped` runs it. This process closes its read ends right after the spawn, and after a failed spawn too (`close_read_ends`): a read end it kept would keep a child that exits early from breaking the pipe, and the writer would block for good. Then one daemon thread a pipe writes its input and closes the write end (`start`), so a writer an interrupted call leaves never holds the interpreter open. Each writer takes its write end from this object under a lock as it begins, so every write end has one owner, the writer that took it or this object, and only its owner closes it. A broken pipe ends a writer quietly, since the child has exited or closed the pipe, and the child's exit status says why; Python ignores SIGPIPE, so the write raises `BrokenPipeError` instead of ending the process. Once the child is reaped, every writer is joined (`finish`): a writer that failed any other way fails the call, and a child that exited 0 must not have broken any input's pipe, so every writer wrote all of its input into its pipe. That checks what was written, not what the child read: an input that fits in a pipe's buffer is written whole whether or not the child reads it. A wait that ends in an exception kills and reaps the child, then closes every write end no writer has taken and joins every writer that took one (`abort`), so none is left blocked and no writer outlives the call; a writer whose start the exception cut short before it took its write end finds it closed and ends without writing. As a context manager it closes, on exit, every descriptor no writer has taken over, so a call that never spawns leaks none.
+    `_run_kernel` runs it. This process closes its read ends right after the spawn, and after a failed spawn too (`close_read_ends`): a read end it kept would keep a child that exits early from breaking the pipe, and the writer would block for good. Then one daemon thread a pipe writes its input and closes the write end (`start`), so a writer an interrupted call leaves never holds the interpreter open. Each writer takes its write end from this object under a lock as it begins, so every write end has one owner, the writer that took it or this object, and only its owner closes it. A broken pipe ends a writer quietly, since the child has exited or closed the pipe, and the child's exit status says why; Python ignores SIGPIPE, so the write raises `BrokenPipeError` instead of ending the process. Once the child is reaped, every writer is joined (`finish`): a writer that failed any other way fails the call, and a child that exited 0 must not have broken any input's pipe, so every writer wrote all of its input into its pipe. That checks what was written, not what the child read: an input that fits in a pipe's buffer is written whole whether or not the child reads it. A wait that ends in an exception kills and reaps the child, then closes every write end no writer has taken and joins every writer that took one (`abort`), so none is left blocked and no writer outlives the call; a writer whose start the exception cut short before it took its write end finds it closed and ends without writing. As a context manager it closes, on exit, every descriptor no writer has taken over, so a call that never spawns leaks none.
     """
 
     def __init__(self, inputs: Mapping[str, Callable[[int], None]], *, stdin: str | None = None) -> None:
@@ -118,7 +87,7 @@ class _InheritedPipes:
 
     @property
     def stdin(self) -> int | None:
-        """The read end the child takes as its standard input, as `_spawn_kernel` takes `stdin`."""
+        """The read end the child takes as its standard input, as `ams_program.spawn` takes `stdin`."""
         return None if self._stdin is None else self._read[self._stdin]
 
     @property
@@ -184,63 +153,37 @@ class _InheritedPipes:
                 os.close(descriptor)
 
 
-def _run_kernel_reaped(
-    arguments: list[str],
-    verb: str,
-    *,
-    timeout: float,
-    env: Mapping[str, str] | None = None,
-    pipes: _InheritedPipes | None = None,
-) -> tuple[subprocess.CompletedProcess, ReapedPeaks]:
-    """Run the binary to completion (`_spawn_kernel`), with the child's inputs on inherited pipes or none, waiting at most `timeout` seconds, and return beside its exit code and output the child process's own resident peak and peak footprint in bytes (`peak_rss.reap_peaks_bytes`), either None where it cannot be read. `communicate` reaps the child with `waitpid`, which discards its resource usage and its footprint, so this drains each pipe on a thread of its own and, once both are closed, waits for the child's exit, reads its peak footprint and reaps it with `os.wait4`. The kernel starts no process of its own, so both figures are the kernel's. `env` is the child's environment, as `_spawn_kernel` takes it. With `pipes`, the child inherits their read ends and their writers run while it does, and once it is reaped they are joined and checked (`_InheritedPipes`); without them, it inherits this process's standard input. Raises `KernelRunError` for a missing binary, for a timeout after killing the child, or for an input whose writer failed, or whose pipe broke under a child that exited 0. An interrupt while it waits kills and reaps the child before it propagates, and then closes every write end no writer has taken and joins the writers (`_InheritedPipes.abort`), so no kernel process outlives its caller's cleanup, and no writer outlives the call."""
+def _run_kernel(
+    arguments: list[str], *, timeout: float, pipes: _InheritedPipes | None = None
+) -> subprocess.CompletedProcess[bytes]:
+    """Run the kernel's command `arguments` to its end (`ams_program.spawn`), waiting at most `timeout` seconds, and return its exit status and output. With `pipes`, the child inherits their read ends and their writers run while it does, and once it exits they are joined and checked (`_InheritedPipes`); without them, it inherits this process's standard input. Raises `ams_program.MissingError` for a missing binary, and `KernelRunError` for a timeout, or for an input whose writer failed, or whose pipe broke under a child that exited 0. A timeout or an interrupt kills and reaps the child, then closes every write end no writer has taken and joins the writers (`_InheritedPipes.abort`), so no kernel process outlives its caller's cleanup, and no writer outlives the call."""
     try:
-        process = _spawn_kernel(
+        process = ams_program.spawn(
+            "kernel",
             arguments,
             stdin=pipes.stdin if pipes is not None else None,
-            env=env,
             pass_fds=pipes.pass_fds if pipes is not None else (),
         )
     finally:
         if pipes is not None:
             pipes.close_read_ends()
-    assert process.stdout is not None and process.stderr is not None
-    drained: dict[str, bytes] = {}
-
-    def drain(name: str, stream: IO[bytes]) -> None:
-        with stream:
-            drained[name] = stream.read()
-
-    readers = [
-        threading.Thread(target=drain, args=("stdout", process.stdout), daemon=True),
-        threading.Thread(target=drain, args=("stderr", process.stderr), daemon=True),
-    ]
-    deadline = time.monotonic() + timeout
     try:
         if pipes is not None:
             pipes.start()
-        for reader in readers:
-            reader.start()
-        for reader in readers:
-            reader.join(max(0.0, deadline - time.monotonic()))
-    except BaseException:
+        stdout, stderr = process.communicate(timeout=timeout)
+    except BaseException as error:
         process.kill()
-        process.wait()
+        process.communicate()
         if pipes is not None:
             pipes.abort()
+        if isinstance(error, subprocess.TimeoutExpired):
+            raise KernelRunError(ams_program.no_answer(arguments, timeout)) from None
         raise
-    if any(reader.is_alive() for reader in readers):
-        process.kill()
-        for reader in readers:
-            reader.join()
-        process.wait()
-        if pipes is not None:
-            pipes.join()
-        raise _no_answer(arguments, verb, timeout)
-    peaks = reap_peaks_bytes(process)
-    returncode = process.wait()
     if pipes is not None:
-        pipes.finish(verb, returncode)
-    return subprocess.CompletedProcess(arguments, returncode, drained["stdout"], drained["stderr"]), peaks
+        pipes.finish(arguments[0], process.returncode)
+    return subprocess.CompletedProcess(
+        [*ams_program.command("kernel"), *arguments], process.returncode, stdout, stderr
+    )
 
 
 def _spec_dump(spec: ResolvedSpec) -> Path:
@@ -332,12 +275,12 @@ def _kern_output(
                 ss10,
             )
         )
-        arguments = [*COMMAND, "resolve-kern", pipes.path("spec"), "-"]
-        finished, _peaks = _run_kernel_reaped(arguments, "resolve-kern", timeout=TIMEOUT, pipes=pipes)
+        arguments = ["resolve-kern", pipes.path("spec"), "-"]
+        finished = _run_kernel(arguments, timeout=ams_program.TIMEOUT, pipes=pipes)
     errors = finished.stderr.decode(errors="replace").strip()
     if finished.returncode == 2:
         raise KernelRunError(
-            f"kernel does not support resolve-kern yet, or rejected the invocation as a usage error: {errors} ({' '.join(arguments)})"
+            f"kernel does not support resolve-kern yet, or rejected the invocation as a usage error: {errors} ({' '.join(finished.args)})"
         )
     if finished.returncode != 0:
         raise KernelRunError(f"the kernel exited {finished.returncode} on resolve-kern: {errors}")

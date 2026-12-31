@@ -23,7 +23,7 @@ from engine.pipeline import fixtures
 from engine.pipeline import table as table_module
 from engine.pipeline.model import ResolvedSpec
 from engine.review import snapshot, snapshot_exec
-from engine.tools import ams_program, sweep_binary
+from engine.tools import ams_program
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 MINI_FONT = REPO_ROOT / "engine" / "review" / "fixtures" / "mini" / "Senior-Regular.otf"
@@ -627,7 +627,6 @@ def test_an_answer_the_binary_does_not_write_and_a_failure_of_the_binary_are_its
     """A refusal, an exit of 1, is the snapshot's own error with the binary's message; any other exit, a clean exit with an error line, and an answer that is not one line of the specified record are `SnapshotAnswerError`, and a program that does not build is `ams_program.BuildError`, each of which the command line prints as one line."""
     stand_in = tmp_path / "ams sweep"
     monkeypatch.setattr(ams_program, "BINARY", stand_in)
-    monkeypatch.setattr(sweep_binary, "COMMAND", (str(stand_in),))
     monkeypatch.setattr(ams_program, "ensure_built", lambda: None)
     directory = tmp_path / "snapshot"
 
@@ -792,7 +791,7 @@ def test_a_stopped_binary_that_finishes_after_its_commit_is_waited_for(
     monkeypatch.setattr(ams_program, "require_current", lambda: None)
     spawned: list[subprocess.Popen] = []
 
-    def spawn(arguments, *, stdin, stderr=subprocess.PIPE, pass_fds=()):
+    def spawn(_group, arguments, *, stdin, stderr=subprocess.PIPE, pass_fds=()):
         process = subprocess.Popen(
             [sys.executable, str(stub), *arguments],
             stdin=stdin,
@@ -803,7 +802,7 @@ def test_a_stopped_binary_that_finishes_after_its_commit_is_waited_for(
         spawned.append(process)
         return process
 
-    monkeypatch.setattr(sweep_binary, "spawn", spawn)
+    monkeypatch.setattr(ams_program, "spawn", spawn)
 
     def say(line: str) -> None:
         if line == "go":

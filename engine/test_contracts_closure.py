@@ -12,13 +12,12 @@ from pathlib import Path
 
 import pytest
 
-from engine.pipeline import build_exec, kernel_exec, spec_exec, spec_load
+from engine.pipeline import spec_load
 from engine.tools import artifact_cycle as ac
 from engine.tools import ams_program, closure_record, console, green_record
 from engine.tools import contracts_closure as cc
 from engine.tools import cycle_paths
 from engine.tools import engine_gate as rg
-from engine.tools import sweep_binary
 
 pytest_plugins = ("pytester",)
 
@@ -106,21 +105,21 @@ class TestHermeticChildren:
         ("argv", "group"),
         [
             (
-                [*kernel_exec.COMMAND, "settle-cases", "/scratch/spec.json", "/scratch/cases.tsv"],
+                [*ams_program.command("kernel"), "settle-cases", "/scratch/spec.json", "/scratch/cases.tsv"],
                 "kernel",
             ),
-            ([*sweep_binary.COMMAND, "snapshot-load", "/scratch/snapshot"], "sweep"),
-            ([*sweep_binary.COMMAND, "review-corpus", "/scratch/request.json"], "store"),
-            ([*build_exec.COMMAND, "build-tables", "/scratch/request.json"], "build"),
+            ([*ams_program.command("sweep"), "snapshot-load", "/scratch/snapshot"], "sweep"),
+            ([*ams_program.command("sweep"), "review-corpus", "/scratch/request.json"], "store"),
+            ([*ams_program.command("build"), "build-tables", "/scratch/request.json"], "build"),
             ([str(ams_program.BINARY)], "build"),
-            ([*build_exec.COMMAND, "build", "--root=/repo", "--stamps"], "checkout"),
-            ([*build_exec.COMMAND, "conform", "--root=/repo"], "checkout"),
-            ([*build_exec.COMMAND, "explain", "E650"], "checkout"),
-            ([*build_exec.COMMAND, "probe", "--root=/repo", "E650"], "checkout"),
-            ([*build_exec.COMMAND, "fonts", "--root=/repo", "--out=/scratch"], "checkout"),
+            ([*ams_program.command("build"), "build", "--root=/repo", "--stamps"], "checkout"),
+            ([*ams_program.command("build"), "conform", "--root=/repo"], "checkout"),
+            ([*ams_program.command("build"), "explain", "E650"], "checkout"),
+            ([*ams_program.command("build"), "probe", "--root=/repo", "E650"], "checkout"),
+            ([*ams_program.command("build"), "fonts", "--root=/repo", "--out=/scratch"], "checkout"),
             (
                 [
-                    *spec_exec.COMMAND,
+                    *ams_program.command("spec"),
                     "load",
                     *spec_load.load_arguments(
                         Path("/scratch/runes"), Path("/scratch/script.yaml"), Path("/scratch/schema")
@@ -129,7 +128,7 @@ class TestHermeticChildren:
                 "spec",
             ),
             (["/checkout/engine/bootstrap.sh"], "build"),
-            ([*build_exec.COMMAND, "record", "--root=/checkout", "--check"], "build"),
+            ([*ams_program.command("build"), "record", "--root=/checkout", "--check"], "build"),
         ],
     )
     def test_a_command_is_a_child_of_its_group(self, argv, group):

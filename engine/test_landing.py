@@ -24,7 +24,7 @@ from engine.review.verdict_store import (
     orphan_path,
     orphans_dir_for,
 )
-from engine.tools import ams_program, sweep_binary
+from engine.tools import ams_program
 
 NOW = "2026-12-17T12:00:00Z"
 WAIT_SECONDS = 20.0
@@ -156,7 +156,7 @@ def test_the_land_runs_the_binary_with_the_cycle_s_arguments():
         keep_discard=True,
     )
     assert argv == [
-        *sweep_binary.COMMAND,
+        *ams_program.command("sweep"),
         "land",
         "--autosave",
         "/r/a.json",
@@ -612,7 +612,6 @@ ROUTE_IMPORTS_OUTSIDE_THE_DIGEST = {
     "engine/review/snapshot.py": "the snapshot's reader, which the digest covers by `STATUS_MODULES`",
     "engine/review/store_lock.py": "a land-protocol module, which the digest covers by `PROTOCOL_MODULES`",
     "engine/tools/ams_program.py": "the program's start, which the digest covers by `STATUS_TOOL_MODULES`",
-    "engine/tools/peak_rss.py": "memory telemetry",
 }
 
 

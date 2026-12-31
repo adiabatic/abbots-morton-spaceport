@@ -12,9 +12,9 @@ from pathlib import Path
 
 import pytest
 
-from engine.pipeline import build_exec, fingerprint, kernel_exec, spec_exec
+from engine.pipeline import fingerprint
 from engine.review import landing
-from engine.tools import ams_program, make_test_key, sweep_binary
+from engine.tools import ams_program, make_test_key
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 RECORD = {"format": ams_program.RECORD_FORMAT, "code": "the code"}
@@ -67,11 +67,10 @@ def compiles(root: Path) -> int:
     return len(log.read_text().splitlines()) if log.exists() else 0
 
 
-def test_each_module_starts_the_program_with_the_word_of_its_group():
+def test_each_group_starts_the_program_with_its_word():
     program = str(REPO_ROOT / "engine" / "blood-target" / "ams")
     assert str(ams_program.BINARY) == program
-    modules = {module.GROUP: module for module in (spec_exec, kernel_exec, build_exec, sweep_binary)}
-    assert {name: module.COMMAND for name, module in modules.items()} == {
+    assert {group: ams_program.command(group) for group in ("spec", "kernel", "build", "sweep")} == {
         "spec": (program, "spec"),
         "kernel": (program, "kernel"),
         "build": (program,),

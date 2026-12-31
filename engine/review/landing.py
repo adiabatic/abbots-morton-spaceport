@@ -15,7 +15,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from engine.tools import ams_program, sweep_binary
+from engine.tools import ams_program
 
 LAND_PROTOCOL = 2
 PROTOCOL_MODULES = (
@@ -32,10 +32,7 @@ STATUS_MODULES = (
     "review/snapshot_exec.py",
     "review/sweep_record.py",
 )
-STATUS_TOOL_MODULES = (
-    "ams_program.py",
-    "sweep_binary.py",
-)
+STATUS_TOOL_MODULES = ("ams_program.py",)
 # The modules the server answers its other routes from, under `review_dir`: the kerning view's routes, the reading of the kern values that differ from the accepted build's, and the block writer the routes write through. They take no part in the land, but a server running an older copy of one, or of a module one runs, would answer the app with it until the cycle restarted it, so the digest covers them and the pipeline they run (`served_paths`).
 SERVED_MODULES = ("kern_routes.py", "kern_changes.py", "kern_writer.py")
 REPORT_NAME = "land-report.json"
@@ -55,7 +52,7 @@ def land_argv(
     if (staged is None) != (live is None) or (keep_discard and staged is None):
         raise ValueError("the land swaps `staged` in for `live`: give both, or neither and no `keep_discard`")
     argv = [
-        *sweep_binary.COMMAND,
+        *ams_program.command("sweep"),
         "land",
         "--autosave",
         str(autosave),

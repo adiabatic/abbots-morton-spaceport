@@ -38,15 +38,7 @@ CASE_INPUT_FIELD = 8
 def run(*arguments: object, stdin: bytes | None = None) -> subprocess.CompletedProcess[bytes]:
     """`ams kernel` with `arguments`, run to its end with `stdin` on its standard input: its exit status, stdout and stderr, whatever the status."""
     ams_program.ensure_built()
-    words = [*kernel_exec.COMMAND, *map(str, arguments)]
-    process = ams_program.spawn(words, stdin=subprocess.DEVNULL if stdin is None else subprocess.PIPE)
-    try:
-        stdout, stderr = process.communicate(stdin, timeout=kernel_exec.TIMEOUT)
-    except BaseException:
-        process.kill()
-        process.communicate()
-        raise
-    return subprocess.CompletedProcess(words, process.returncode, stdout, stderr)
+    return ams_program.invoke("kernel", [str(argument) for argument in arguments], stdin=stdin)
 
 
 def answer(command: str, *arguments: object, stdin: bytes | None = None) -> str:

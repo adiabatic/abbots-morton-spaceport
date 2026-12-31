@@ -11,7 +11,6 @@ from typing import Any
 import pytest
 
 from engine.fixtures import make_emit_fixtures
-from engine.pipeline import build_exec
 from engine.tools import ams_program, console
 
 FIXTURES = Path(__file__).resolve().parent / "build-blood" / "fixtures"
@@ -57,7 +56,7 @@ def _change(build: Path, **paths: Path | str) -> None:
 
 
 def _invoke(*arguments: str) -> tuple[int, str, str]:
-    done = build_exec.invoke(["sweep-facts", *arguments])
+    done = ams_program.invoke("build", ["sweep-facts", *arguments])
     return done.returncode, done.stdout.decode(), done.stderr.decode()
 
 

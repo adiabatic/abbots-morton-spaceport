@@ -1,6 +1,6 @@
 """Start `ams`, the one program every tool here runs, and have it compiled first where the one on disk is not what its sources make. `engine/bootstrap.sh` compiles it, and `engine/ams-blood/main.blood` gives its commands: `ams kernel`, `ams spec` and `ams sweep` each run a command of one package, and any other `ams <command>` is the font builder's.
 
-A module for each group of commands starts them with its own arguments, limits and errors: `engine/pipeline/spec_exec.py`, `engine/pipeline/kernel_exec.py`, `engine/pipeline/build_exec.py` and `engine/tools/sweep_binary.py`. Each puts its group's word first on the command line (`command`). A caller that wants a command run to its end, a build or the fonts, uses `run`.
+A command of a group starts with the group's word (`command`). `spawn` starts one, `invoke` runs one to its end and `output` returns the stdout of one that succeeds, for the modules that hold each group's requests and answers; a caller that wants a command of the font builder's run as a person follows it, a build or the fonts, uses `run`.
 
 What of a checkout is current, the program says (`status`): the stamp of the tables its sources make, what a build of it would do, whether its Senior may be published and where its checks stand. It says of itself what it was compiled from (`record`). No Python works out any of it. `lend` gives another checkout what the script has made in this one.
 
@@ -20,7 +20,7 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -64,8 +64,12 @@ _BUILT_LOCK = threading.Lock()
 _COMPILES = True
 
 
+# How long `invoke` waits for a command before it kills it: a limit that stops a hung process, not one that bounds a slow one.
+TIMEOUT = 1800
+
+
 def command(group: str) -> tuple[str, ...]:
-    """What starts a command of `group`, one of `kernel`, `spec`, `sweep` and `build`: the binary, and the word that names the group where it has one."""
+    """What starts a command of `group`, one of `build`, `kernel`, `spec` and `sweep`: the binary, which a test may replace with a stand-in (`BINARY`), and the word that names the group where it has one."""
     return (str(BINARY),) if group == "build" else (str(BINARY), group)
 
 
@@ -98,8 +102,8 @@ def is_current(binary: Path | None = None, root: Path | None = None) -> bool:
     return checked.returncode == 0
 
 
-def missing(binary: Path | str | None = None) -> MissingError:
-    return MissingError(f"no program at {binary or BINARY}; run `make ams`")
+def missing() -> MissingError:
+    return MissingError(f"no program at {BINARY}; run `make ams`")
 
 
 def require_current() -> None:
@@ -189,35 +193,68 @@ def adopt_parent_build() -> None:
 
 
 def spawn(
-    command: Sequence[str],
+    group: str,
+    arguments: Sequence[str],
     *,
     stdin: int | None,
     stderr: int | None = subprocess.PIPE,
-    env: Mapping[str, str] | None = None,
     pass_fds: Sequence[int] = (),
 ) -> subprocess.Popen[Any]:
-    """Start `command`, the program and its arguments, with its stdout on a pipe. `stdin` is the child's standard input as `subprocess.Popen` takes it. With `env`, the child runs with that environment instead of this process's. `pass_fds` are the descriptors the child inherits at their own numbers; `subprocess` closes every other one. Raises `FileNotFoundError` for a missing binary, which each group's module turns into its own `MissingError`."""
-    return subprocess.Popen(
-        list(command),
-        stdin=stdin,
-        stdout=subprocess.PIPE,
-        stderr=stderr,
-        env=env,
-        pass_fds=tuple(pass_fds),
-    )
+    """Start the command of `group` with `arguments`, its stdout on a pipe. `stdin` is the child's standard input as `subprocess.Popen` takes it. `pass_fds` are the descriptors the child inherits at their own numbers; `subprocess` closes every other one. Raises `MissingError` for a missing binary."""
+    try:
+        return subprocess.Popen(
+            [*command(group), *arguments],
+            stdin=stdin,
+            stdout=subprocess.PIPE,
+            stderr=stderr,
+            pass_fds=tuple(pass_fds),
+        )
+    except FileNotFoundError:
+        raise missing() from None
+
+
+def no_answer(arguments: Sequence[str], timeout: float) -> str:
+    """The message of a command that gave no answer within `timeout` seconds and was killed."""
+    return f"the program gave no answer within {timeout:.0f} seconds on {' '.join(arguments)}"
+
+
+def invoke(
+    group: str, arguments: Sequence[str], *, stdin: bytes | None = None, timeout: float = TIMEOUT
+) -> subprocess.CompletedProcess[bytes]:
+    """Run the command of `group` with `arguments` to its end, `stdin` on its standard input or none, and return its exit status, stdout and stderr, whatever the status. Raises `MissingError` for a missing binary and `RunError` for a command that has not answered within `timeout`, which it kills, as it does one an exception interrupts."""
+    process = spawn(group, arguments, stdin=subprocess.DEVNULL if stdin is None else subprocess.PIPE)
+    try:
+        stdout, stderr = process.communicate(stdin, timeout=timeout)
+    except BaseException as error:
+        process.kill()
+        process.communicate()
+        if isinstance(error, subprocess.TimeoutExpired):
+            raise RunError(no_answer(arguments, timeout)) from None
+        raise
+    return subprocess.CompletedProcess([*command(group), *arguments], process.returncode, stdout, stderr)
+
+
+def output(
+    group: str, arguments: Sequence[str], *, stdin: bytes | None = None, timeout: float = TIMEOUT
+) -> bytes:
+    """The stdout of `invoke`. Raises `RunError` as `invoke` does, and for a nonzero exit, with the command's stderr in the message."""
+    finished = invoke(group, arguments, stdin=stdin, timeout=timeout)
+    if finished.returncode != 0:
+        errors = finished.stderr.decode(errors="replace").strip()
+        raise RunError(f"the program exited {finished.returncode} on {arguments[0]}: {errors}")
+    return finished.stdout
 
 
 def run(arguments: Sequence[str], *, stream: bool = False) -> subprocess.CompletedProcess[str]:
     """Build the program unless this process has, run a command of the font builder's to its end, and return its exit status, its standard output and its standard error, whatever the status. With `stream`, what the run writes on standard error goes where this process's does as it comes, for a command a person follows, and the result holds none of it. A stop of this process is passed on: the run is told to end, and killed when it is still there `STOP_SECONDS` later. Raises `BuildError` for a program that does not compile and `MissingError` for one that is gone."""
     ensure_built()
-    line = [str(BINARY), *arguments]
     process: subprocess.Popen[bytes] | None = None
     with stop_signals():
         try:
-            process = spawn(line, stdin=subprocess.DEVNULL, stderr=None if stream else subprocess.PIPE)
-            output, errors = process.communicate()
-        except FileNotFoundError:
-            raise missing() from None
+            process = spawn(
+                "build", arguments, stdin=subprocess.DEVNULL, stderr=None if stream else subprocess.PIPE
+            )
+            said, errors = process.communicate()
         except BaseException:
             if process is not None:
                 process.terminate()
@@ -227,7 +264,10 @@ def run(arguments: Sequence[str], *, stream: bool = False) -> subprocess.Complet
                 process.wait()
             raise
     return subprocess.CompletedProcess(
-        line, process.returncode, output.decode(errors="replace"), (errors or b"").decode(errors="replace")
+        [*command("build"), *arguments],
+        process.returncode,
+        said.decode(errors="replace"),
+        (errors or b"").decode(errors="replace"),
     )
 
 

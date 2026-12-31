@@ -16,7 +16,7 @@ from typing import Any
 import pytest
 
 from engine.fixtures import chain_runs, drawn_glyphs, table_readings, table_runs
-from engine.pipeline import kernel_exec, labels, model, row_delta
+from engine.pipeline import labels, model, row_delta
 from engine.pipeline import table as table_module
 from engine.test_glyph_chain_exec import kernable_spec
 from engine.tools import ams_program
@@ -45,7 +45,7 @@ def walked(directory: Path, order: str, context: str, scratch: Path) -> subproce
     ams_program.ensure_built()
     return subprocess.run(
         [
-            *kernel_exec.COMMAND,
+            *ams_program.command("kernel"),
             "replay-emitted",
             str(scratch / "windows.tsv"),
             f"--table={table_readings.settlement_path(directory)}",

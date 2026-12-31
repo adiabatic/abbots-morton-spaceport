@@ -10,7 +10,7 @@ import pytest
 import yaml
 
 from engine.fixtures import kernel_runs, whole_runs
-from engine.pipeline import build_exec, fixtures, spec_load
+from engine.pipeline import fixtures, spec_load
 from engine.pipeline.model import (
     Condition,
     FamilyInfo,
@@ -81,7 +81,7 @@ def check(
             canned = directory / "answers.json"
             canned.write_text(json.dumps({"format": "ams-outgoing-answers/1", "answers": answers}))
             arguments.append(f"--settle-answers={canned}")
-        ran = build_exec.invoke(arguments, timeout=900)
+        ran = ams_program.invoke("build", arguments, timeout=900)
     assert (ran.returncode, ran.stderr) == (0, b"")
     answer = json.loads(ran.stdout)
     refused = answer["refused"]

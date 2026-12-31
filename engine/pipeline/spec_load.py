@@ -1,4 +1,4 @@
-"""Load the rune files, the script registry, the kern glyph file and the ligature-omission ledger into a `ResolvedSpec`, through the spec loader, `ams spec` (`engine/spec-blood`, which `spec_exec` runs). The loader reads every file with its YAML 1.2 reader, checks each against its schema under engine/schema/, runs the lints, resolves the records, holds the right-facing ligature omissions to their ledger and checks the kern records; `engine/spec-blood/load.blood` says how it reads a store, and `engine/spec-blood/yaml.blood` what it refuses that a YAML 1.1 reader would read. `load_spec` runs one `ams spec load` and rebuilds the whole spec from the three documents it writes (`resolved_spec`), re-raises each of the load's warnings as a `SpecWarning`, and raises a store the loader refuses as a `SpecError` with every issue's file, path, line and message.
+"""Load the rune files, the script registry, the kern glyph file and the ligature-omission ledger into a `ResolvedSpec`, through the spec loader, `ams spec` (`engine/spec-blood`). The loader reads every file with its YAML 1.2 reader, checks each against its schema under engine/schema/, runs the lints, resolves the records, holds the right-facing ligature omissions to their ledger and checks the kern records; `engine/spec-blood/load.blood` says how it reads a store, and `engine/spec-blood/yaml.blood` what it refuses that a YAML 1.1 reader would read. `load_spec` runs one `ams spec load` and rebuilds the whole spec from the three documents it writes (`resolved_spec`), re-raises each of the load's warnings as a `SpecWarning`, and raises a store the loader refuses as a `SpecError` with every issue's file, path, line and message.
 
 A rune's `kern:` block becomes its `Rune.kern` (`model.KernBlock`), which the kernel's spec dump leaves out; the kern payload carries it, and the extras carry the other fields the dump leaves out, each rune's `cosmetic:` records and the registry's variation sequences and kern glyphs. Ligature outgoing inheritance records which trailing stance each ligature stance takes its kern records from (`KernBlock.inherits`); the kern stage applies them (`engine/kernel-blood/kern_records.blood`, **Tiers.**).
 
@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 import sys
 import threading
 import warnings
@@ -19,7 +20,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
-from engine.pipeline import kernel_io, spec_exec
+from engine.pipeline import kernel_io
 from engine.pipeline.model import (
     CosmeticRecord,
     KernBlock,
@@ -86,6 +87,14 @@ class SpecWarning(UserWarning):
     pass
 
 
+class SpecRunError(ams_program.RunError):
+    """The spec loader answered with something other than its documents."""
+
+
+def _said(answer: subprocess.CompletedProcess[bytes]) -> str:
+    return answer.stderr.decode(errors="replace").strip()
+
+
 # The exception each failure other than a `SpecError` that the loader names is raised as, with the loader's message as its text: a file that does not open as the operating system's error, and a file that is not UTF-8 or a schema that is not JSON as a ValueError.
 _FAILURES: dict[str, type[Exception]] = {
     "FileNotFoundError": FileNotFoundError,
@@ -136,19 +145,19 @@ def _refusal(error: dict) -> Exception:
         )
     failure = _FAILURES.get(kind) if isinstance(kind, str) else None
     if failure is None or not isinstance(message, str):
-        return spec_exec.SpecRunError(f"ams spec load answered an error it does not name: {error!r}")
+        return SpecRunError(f"ams spec load answered an error it does not name: {error!r}")
     return failure(message)
 
 
 def _load_document(arguments: Sequence[str]) -> dict[str, Any]:
-    """Run `ams spec load` with `arguments` (`load_arguments`) and return its `ams-spec-load/1` document, the warnings re-raised as `SpecWarning`s in their order, or raise what the load refused with (`_refusal`). Raises `spec_exec.SpecRunError` for a binary that answers with anything else."""
+    """Run `ams spec load` with `arguments` (`load_arguments`) and return its `ams-spec-load/1` document, the warnings re-raised as `SpecWarning`s in their order, or raise what the load refused with (`_refusal`). Raises `SpecRunError` for a binary that answers with anything else."""
     ams_program.ensure_built()
-    answer = spec_exec.run(["load", *arguments])
+    answer = ams_program.invoke("spec", ["load", *arguments])
     if answer.returncode not in (0, 1) or not answer.stdout:
-        raise spec_exec.SpecRunError(f"ams spec load exited {answer.returncode}: {answer.stderr.strip()}")
+        raise SpecRunError(f"ams spec load exited {answer.returncode}: {_said(answer)}")
     document = json.loads(answer.stdout)
     if not isinstance(document, dict) or document.get("format") != LOAD_FORMAT:
-        raise spec_exec.SpecRunError(f"ams spec load answered something other than an {LOAD_FORMAT} document")
+        raise SpecRunError(f"ams spec load answered something other than an {LOAD_FORMAT} document")
     for message in document["warnings"]:
         warnings.warn(message, SpecWarning, stacklevel=3)
     if document["error"] is not None:
@@ -284,26 +293,22 @@ def _universal_newlines(text: str) -> str:
 
 def read_yaml(texts: Sequence[str]) -> list[list[Any] | YamlRefused]:
     """Read each text with the loader's YAML reader, as the loader reads a file, and return, in order, its documents as JSON values (none for a text that holds no document, one otherwise) or the reader's refusal (`YamlRefused`). The texts not read before in this process (`_TEXTS_READ`) are read in one `ams spec read-yaml` process. A mapping key reads as Python's `json.dumps` writes it: an integer key as its decimal digits, a boolean as `true` or `false`, null as `null`. The values are shared with every later caller that reads the same text, so a caller builds new containers instead of changing the ones it is given. Every call raises `PROGRAM_EVENT`."""
-    sys.audit(PROGRAM_EVENT, spec_exec.GROUP)
+    sys.audit(PROGRAM_EVENT, "spec")
     texts = [_universal_newlines(text) for text in texts]
     with _TEXTS_READ_LOCK:
         known = {text: _TEXTS_READ[text] for text in texts if text in _TEXTS_READ}
     unread = list(dict.fromkeys(text for text in texts if text not in known))
     if unread:
         ams_program.ensure_built()
-        answer = spec_exec.run(["read-yaml"], stdin=json.dumps(unread).encode("utf-8"))
+        answer = ams_program.invoke("spec", ["read-yaml"], stdin=json.dumps(unread).encode("utf-8"))
         if answer.returncode != 0:
-            raise spec_exec.SpecRunError(
-                f"ams spec read-yaml exited {answer.returncode}: {answer.stderr.strip()}"
-            )
+            raise SpecRunError(f"ams spec read-yaml exited {answer.returncode}: {_said(answer)}")
         document = json.loads(answer.stdout)
         if not isinstance(document, dict) or document.get("format") != YAML_FORMAT:
-            raise spec_exec.SpecRunError(
-                f"ams spec read-yaml answered something other than an {YAML_FORMAT} document"
-            )
+            raise SpecRunError(f"ams spec read-yaml answered something other than an {YAML_FORMAT} document")
         read = document["texts"]
         if not isinstance(read, list) or len(read) != len(unread):
-            raise spec_exec.SpecRunError(
+            raise SpecRunError(
                 f"ams spec read-yaml answered for other texts than the {len(unread)} it was given"
             )
         for text, entry in zip(unread, read):

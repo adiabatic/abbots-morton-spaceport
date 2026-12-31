@@ -1,4 +1,4 @@
-"""Run the shaping subcommands of `ams sweep`, which shape with HarfBuzz at the version uharfbuzz bundles: `shape` and `harfbuzz-version`. `USAGE` in `engine/sweep-blood/main.blood` gives the subcommands with their arguments. The sweeps themselves are `ams conform`'s; the engine suite holds `shape` equal to uharfbuzz (`engine/test_compile_exec.py`). `engine/tools/ams_program.py` has the program compiled and `engine/tools/sweep_binary.py` starts these commands for every caller, this one among them."""
+"""Run the shaping subcommands of `ams sweep`, which shape with HarfBuzz at the version uharfbuzz bundles: `shape` and `harfbuzz-version`. `USAGE` in `engine/sweep-blood/main.blood` gives the subcommands with their arguments. The sweeps themselves are `ams conform`'s; the engine suite holds `shape` equal to uharfbuzz (`engine/test_compile_exec.py`). `engine/tools/ams_program.py` has the program compiled and starts it."""
 
 from __future__ import annotations
 
@@ -6,13 +6,13 @@ from collections.abc import Collection, Sequence
 from pathlib import Path
 from typing import NamedTuple
 
-from engine.tools import ams_program, sweep_binary
+from engine.tools import ams_program
 
 
 def harfbuzz_version() -> str:
     """The version of the HarfBuzz the binary links."""
     ams_program.ensure_built()
-    return sweep_binary.run(["harfbuzz-version"]).decode().strip()
+    return ams_program.output("sweep", ["harfbuzz-version"]).decode().strip()
 
 
 class _Spellings(dict[int, str]):
@@ -49,7 +49,7 @@ def shape(
         arguments.append(f"--features={','.join(sorted(features))}")
     if not kern:
         arguments.append("--no-kern")
-    lines = sweep_binary.run(arguments, _texts_input(texts)).decode().split("\n")[:-1]
+    lines = ams_program.output("sweep", arguments, stdin=_texts_input(texts)).decode().split("\n")[:-1]
     if len(lines) != len(texts):
         raise ams_program.RunError(f"shape returned {len(lines)} lines for {len(texts)} texts")
     return [

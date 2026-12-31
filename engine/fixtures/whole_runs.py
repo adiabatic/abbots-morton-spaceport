@@ -30,7 +30,7 @@ def outgoing_request(spec: ResolvedSpec, runes: Path, *, threads: int | None = N
         "runes": str(runes),
         "configs": list(labels.ACCEPTANCE_CONFIGS),
         "threads": usable_cores() if threads is None else threads,
-        "seconds": table_runs.limits(kernel=float(kernel_exec.TIMEOUT)),
+        "seconds": table_runs.limits(kernel=float(ams_program.TIMEOUT)),
     }
 
 
@@ -46,7 +46,7 @@ def request_document(
     """The request for a build of `spec` into `directory`, stamped `inputs`, over this checkout's rune files, glyph files and Manual pages, with the contact allow-list's signatures `allow`. With `fresh_tables` the kernel runs whatever the table-reuse record there says."""
     ams_program.ensure_built()
     dump = kernel_io.spec_bytes(spec)
-    limit = float(kernel_exec.TIMEOUT)
+    limit = float(ams_program.TIMEOUT)
     tables = table_runs.request_document(
         spec,
         directory,

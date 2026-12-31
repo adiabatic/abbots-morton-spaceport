@@ -25,7 +25,7 @@ from engine.review import accept, accept_sweep, build, snapshot, snapshot_exec, 
 from engine.review.verdict_store import AUTOSAVE_NAME
 from engine.test_glyph_chain_exec import kernable_spec
 from engine.test_review_diff_units import _current, _mini_build, _without_tea_extension
-from engine.tools import ams_program, sweep_binary
+from engine.tools import ams_program
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SPEC = kernable_spec()
@@ -338,7 +338,6 @@ def test_a_refused_or_failed_sweep_is_the_sweeps_error_on_one_line(builds, tmp_p
     stand_in.chmod(0o755)
     monkeypatch.setattr(ams_program, "ensure_built", lambda: None)
     monkeypatch.setattr(ams_program, "BINARY", stand_in)
-    monkeypatch.setattr(sweep_binary, "COMMAND", (str(stand_in),))
     with pytest.raises(
         accept_sweep.SweepError,
         match="^the accept sweep cannot run: the program exited -9 on accept-sweep",

@@ -16,7 +16,7 @@ from pathlib import Path
 
 from engine.pipeline import fingerprint
 from engine.review import snapshot
-from engine.tools import ams_program, sweep_binary
+from engine.tools import ams_program
 from engine.tools.cores import usable_cores
 from engine.tools.peak_rss import ReapedPeaks, format_gb, reap_peaks_bytes
 
@@ -189,7 +189,8 @@ def _ask(document: dict, width: int) -> CorpusAnswer:
     ams_program.ensure_built()
     lifeline, held = os.pipe()
     try:
-        process = sweep_binary.spawn(
+        process = ams_program.spawn(
+            "sweep",
             ["review-corpus", "-", f"--threads={width}", f"--lifeline=/dev/fd/{lifeline}"],
             stdin=subprocess.PIPE,
             pass_fds=(lifeline,),

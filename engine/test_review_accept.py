@@ -40,13 +40,7 @@ from engine.review.store_lock import hold_flock, lock_path_for, store_lock
 from engine.review.verdict_store import AUTOSAVE_NAME
 from engine.test_review_kern_changes import kern_table
 from engine.tools import artifact_cycle as ac
-from engine.tools import (
-    ams_program,
-    cycle_paths,
-    store_guards,
-    sweep_binary,
-    write_meter,
-)
+from engine.tools import ams_program, cycle_paths, store_guards, write_meter
 from engine.tools import cycle_timings as ct
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -1851,7 +1845,9 @@ def _accept_places(root: Path, *, older_files: int = 0, accepted: bool = False) 
     if accepted:
         request = root / "first-request.json"
         request.write_bytes(_accept_request(places, root))
-        first = _run_binary([*sweep_binary.COMMAND, "accept-apply", str(request)], timeout=STOP_WAIT_SECONDS)
+        first = _run_binary(
+            [*ams_program.command("sweep"), "accept-apply", str(request)], timeout=STOP_WAIT_SECONDS
+        )
         assert first.returncode == 0, first.stderr
         (root / AUTOSAVE_NAME).write_bytes(ACCEPT_STORE)
         shutil.rmtree(root / "var")
@@ -1910,7 +1906,7 @@ def test_an_accept_that_ends_without_its_answer_is_read_from_disk(stop, accepted
     if held is not None:
         held.__enter__()
     process = subprocess.Popen(
-        [*sweep_binary.COMMAND, "accept-apply", str(request), "--lifeline=/dev/stdin"],
+        [*ams_program.command("sweep"), "accept-apply", str(request), "--lifeline=/dev/stdin"],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -2005,7 +2001,7 @@ def test_a_save_the_server_makes_meanwhile_is_not_taken_for_the_accept_s(finish,
     with store_lock(places["store"], quiet=True):
         places["store"].write_bytes(saved)
         process = subprocess.Popen(
-            [*sweep_binary.COMMAND, "accept-apply", str(request), "--lifeline=/dev/stdin"],
+            [*ams_program.command("sweep"), "accept-apply", str(request), "--lifeline=/dev/stdin"],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -2044,7 +2040,7 @@ def test_accept_apply_reads_a_lost_answer_from_disk(tmp_path, monkeypatch):
         def run(arguments, stdin, **_options):
             if kind != "nothing":
                 process = subprocess.Popen(
-                    [*sweep_binary.COMMAND, *arguments],
+                    [*ams_program.command("sweep"), *arguments],
                     stdin=subprocess.PIPE,
                     stdout=subprocess.DEVNULL,
                     stderr=subprocess.DEVNULL,

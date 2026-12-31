@@ -18,7 +18,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from engine.pipeline import build_exec, fingerprint, spec_exec
+from engine.pipeline import fingerprint, spec_load
 from engine.tools import ams_program, contracts_closure, green_record, make_test_key
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -74,7 +74,7 @@ def _fake_repo(tmp_path):
     (root / "engine" / "sweep-blood" / "review_scan.blood").write_text("// The scan.\nlet chunk = 2048\n")
     (root / "engine" / "sweep-blood" / "pin_check.blood").write_text("let traits = 2\n")
     (root / "engine" / "tools").mkdir(parents=True, exist_ok=True)
-    (root / "engine" / "tools" / "sweep_binary.py").write_text("BINARY = 1\n")
+    (root / "engine" / "tools" / "ams_program.py").write_text("BINARY = 1\n")
     (root / "uv.lock").write_text(
         '[[package]]\nname = "uharfbuzz"\nversion = "0.1.0"\nsdist = { url = "https://example.invalid/u.tar.gz", hash = "sha256:aa" }\n'
     )
@@ -248,13 +248,13 @@ def test_review_code_excludes_the_non_build_modules(tmp_path):
 
 
 def test_review_code_covers_the_program_and_the_modules_that_start_it(tmp_path, monkeypatch):
-    """The corpus is built by `ams sweep review-corpus`, so `review_code` moves with the program's code, whose digest leaves comments out and holds the HarfBuzz it links, and with an edit to the leaf that starts the `ams sweep` commands."""
+    """The corpus is built by `ams sweep review-corpus`, so `review_code` moves with the program's code, whose digest leaves comments out and holds the HarfBuzz it links, and with an edit to the module that starts it."""
     assert {REPO_ROOT / relative for relative in fingerprint.REVIEW_TOOL_MODULES} <= set(
         fingerprint.review_code_paths(REPO_ROOT)
     )
     root = _fake_repo(tmp_path)
     before = _components(root)
-    (root / "engine" / "tools" / "sweep_binary.py").write_text("BINARY = 2\n")
+    (root / "engine" / "tools" / "ams_program.py").write_text("BINARY = 2\n")
     after = _components(root)
     assert after == {**before, "review_code": after["review_code"]} and after != before
     record = ams_program.record()
@@ -322,13 +322,14 @@ def test_a_kern_edit_moves_only_the_rune_s_kern_line_and_the_suite_closure(tmp_p
 def _digest_runs(monkeypatch) -> list[list[str]]:
     """The arguments of every start of the spec loader from here on."""
     runs: list[list[str]] = []
-    run = spec_exec.run
+    invoke = ams_program.invoke
 
-    def counting(arguments, **rest):
-        runs.append(list(arguments))
-        return run(arguments, **rest)
+    def counting(group, arguments, **rest):
+        if group == "spec":
+            runs.append(list(arguments))
+        return invoke(group, arguments, **rest)
 
-    monkeypatch.setattr(spec_exec, "run", counting)
+    monkeypatch.setattr(ams_program, "invoke", counting)
     return runs
 
 
@@ -398,7 +399,7 @@ def test_a_file_that_does_not_open_is_named(tmp_path):
     root = _fake_repo(tmp_path)
     rune = root / "glyph_data" / "runes" / "qsPea.yaml"
     rune.chmod(0)
-    with pytest.raises(spec_exec.SpecRunError, match="Permission denied: .*qsPea.yaml"):
+    with pytest.raises(spec_load.SpecRunError, match="Permission denied: .*qsPea.yaml"):
         _data_value(root)
 
 

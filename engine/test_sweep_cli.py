@@ -24,7 +24,7 @@ from engine.pipeline import fingerprint, fixtures
 from engine.pipeline import table as table_module
 from engine.review import accept, snapshot
 from engine.review.verdict_store import AUTOSAVE_NAME
-from engine.tools import ams_program, sweep_binary
+from engine.tools import ams_program
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 MINI_FONT = REPO_ROOT / "engine" / "review" / "fixtures" / "mini" / "Senior-Regular.otf"
@@ -79,7 +79,7 @@ def _heed_stops() -> None:
 def _start(started: list[subprocess.Popen], *arguments: object, stdout: int = subprocess.PIPE) -> Any:
     """Start the program. Its type is `Any` because `Popen` types each stream as one that may be None."""
     process = subprocess.Popen(
-        [*sweep_binary.COMMAND, *map(str, arguments)],
+        [*ams_program.command("sweep"), *map(str, arguments)],
         stdin=subprocess.PIPE,
         stdout=stdout,
         stderr=subprocess.PIPE,

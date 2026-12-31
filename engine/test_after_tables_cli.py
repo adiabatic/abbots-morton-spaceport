@@ -16,7 +16,6 @@ from typing import Any
 import pytest
 
 from engine.fixtures import mini_build, spec_dumps
-from engine.pipeline import build_exec
 from engine.tools import ams_program
 
 FIXTURE = mini_build.FOLDER
@@ -52,7 +51,7 @@ def _run(arguments: Sequence[object], **streams: Any) -> subprocess.CompletedPro
         **streams,
     }
     return subprocess.run(
-        [*build_exec.COMMAND, *map(str, arguments)],
+        [*ams_program.command("build"), *map(str, arguments)],
         env=env,
         timeout=TIMEOUT,
         check=False,

@@ -12,7 +12,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from engine.pipeline import build_exec
 from engine.tools import ams_program
 
 KERN_REQUEST_FORMAT = "ams-compile-kern-request/1"
@@ -82,12 +81,12 @@ def decode_answer(stdout: bytes) -> Compiled:
     return Compiled(_fonts(answer["fonts"]))
 
 
-def run(request: Mapping[str, Any], *, timeout: float = build_exec.TIMEOUT) -> Compiled:
+def run(request: Mapping[str, Any], *, timeout: float = ams_program.TIMEOUT) -> Compiled:
     """Run `ams compile` over `request`, which it writes into a scratch directory removed when the run ends, and return its answer. The program on disk runs, and this compiles none. `timeout` bounds the run. Raises as the module docstring says."""
     with tempfile.TemporaryDirectory() as scratch:
         path = Path(scratch) / "request.json"
         path.write_text(json.dumps(request) + "\n")
-        finished = build_exec.invoke(["compile", str(path)], timeout=timeout)
+        finished = ams_program.invoke("build", ["compile", str(path)], timeout=timeout)
     errors = finished.stderr.decode(errors="replace")
     if finished.returncode == 1:
         raise FontCompileError(errors.strip().removeprefix("ams: "))

@@ -32,7 +32,7 @@ WIDTH_AND_TELEMETRY_MODULES = frozenset(
 )
 
 
-# The modules of engine/pipeline the corpus build reaches, none of which decides anything of the corpus: `fingerprint` and the list of glyph files it watches, `font_sources`, give the components of the corpus's stamp, which the readiness check works out again; `table`, with `row_delta`, reads the stamp of the tables a snapshot holds; `build_lock` and `output_sink` hold the build directory and put whole files in place; and `spec_load`, with `model`, `kernel_io` and `spec_exec`, which it imports, says whether the alphabet switch refuses the build.
+# The modules of engine/pipeline the corpus build reaches, none of which decides anything of the corpus: `fingerprint` and the list of glyph files it watches, `font_sources`, give the components of the corpus's stamp, which the readiness check works out again; `table`, with `row_delta`, reads the stamp of the tables a snapshot holds; `build_lock` and `output_sink` hold the build directory and put whole files in place; and `spec_load`, with `model` and `kernel_io`, which it imports, says whether the alphabet switch refuses the build.
 PIPELINE_BYSTANDERS = frozenset(
     {
         "engine/pipeline/build_lock.py",
@@ -42,7 +42,6 @@ PIPELINE_BYSTANDERS = frozenset(
         "engine/pipeline/model.py",
         "engine/pipeline/output_sink.py",
         "engine/pipeline/row_delta.py",
-        "engine/pipeline/spec_exec.py",
         "engine/pipeline/spec_load.py",
         "engine/pipeline/table.py",
     }

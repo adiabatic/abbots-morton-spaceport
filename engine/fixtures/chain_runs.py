@@ -15,7 +15,7 @@ from typing import Any
 
 import yaml
 
-from engine.fixtures import builder_runs, compile_runs, spec_facts, sweep_facts, table_runs
+from engine.fixtures import compile_runs, spec_facts, sweep_facts, table_runs
 from engine.pipeline import kern, kern_inventory, kernel_exec, labels, minting
 from engine.pipeline.defects import Defect
 from engine.pipeline.model import CellId, GlyphRecord, ResolvedSpec
@@ -128,7 +128,9 @@ def _answered(spec: ResolvedSpec, request: Mapping[str, Any]) -> dict[str, Any]:
     with tempfile.TemporaryDirectory() as scratch:
         path = Path(scratch) / "request.json"
         path.write_text(json.dumps(request))
-        return json.loads(builder_runs.run(["glyph-chain", str(kernel_exec._spec_dump(spec)), str(path)]))
+        return json.loads(
+            ams_program.output("build", ["glyph-chain", str(kernel_exec._spec_dump(spec)), str(path)])
+        )
 
 
 def glyph_chain(spec: ResolvedSpec, directory: Path, inputs: str, **options: Any) -> GlyphChain:

@@ -27,24 +27,25 @@ _INTERRUPTED_RUN = """
 import signal
 
 from engine.pipeline import kernel_exec
-from engine.tools import cycle_stop
+from engine.tools import ams_program, cycle_stop
 
 signal.signal(signal.SIGINT, signal.default_int_handler)
 signal.signal(signal.SIGTERM, signal.SIG_DFL)
 signal.signal(signal.SIGHUP, signal.SIG_DFL)
-spawn = kernel_exec._spawn_kernel
+spawn = ams_program.spawn
 
 
-def spawned(arguments, **rest):
-    process = spawn(arguments, **rest)
+def spawned(group, arguments, **rest):
+    process = spawn(group, arguments, **rest)
     print(process.pid, flush=True)
     return process
 
 
-kernel_exec._spawn_kernel = spawned
+ams_program.command = lambda _group: ("/bin/sleep",)
+ams_program.spawn = spawned
 try:
     with cycle_stop.stop_signals():
-        kernel_exec._run_kernel_reaped(["/bin/sleep", "120"], "resolve-kern", timeout=600)
+        kernel_exec._run_kernel(["120"], timeout=600)
 except KeyboardInterrupt:
     print("interrupted", flush=True)
 """
@@ -52,36 +53,16 @@ except KeyboardInterrupt:
 
 class TestTheInvocationInterface:
     def test_a_call_past_its_limit_is_killed_after_waiting_that_long(self, monkeypatch):
-        """`_run_kernel_reaped` waits for the limit the caller passes and no other: it stops waiting on the child's pipes at that deadline and kills it, which closes them."""
-        killed = []
-
-        class Hung:
-            def __init__(self):
-                out, self._out = os.pipe()
-                err, self._err = os.pipe()
-                self.stdout = os.fdopen(out, "rb")
-                self.stderr = os.fdopen(err, "rb")
-
-            def kill(self):
-                killed.append("killed")
-                os.close(self._out)
-                os.close(self._err)
-
-            def wait(self):
-                return -9
-
-        monkeypatch.setattr(
-            kernel_exec, "_spawn_kernel", lambda arguments, *, stdin, env=None, pass_fds=(): Hung()
-        )
+        """`_run_kernel` waits for the limit the caller passes and no other, then kills the child. A `sleep` stands in for the kernel."""
+        monkeypatch.setattr(ams_program, "command", lambda _group: ("/bin/sleep",))
         started = time.monotonic()
-        with pytest.raises(kernel_exec.KernelRunError, match="on resolve-kern"):
-            kernel_exec._run_kernel_reaped(["ams kernel"], "resolve-kern", timeout=0.2)
-        assert time.monotonic() - started >= 0.2
-        assert killed == ["killed"]
+        with pytest.raises(kernel_exec.KernelRunError, match="gave no answer within .* on 120"):
+            kernel_exec._run_kernel(["120"], timeout=0.2)
+        assert 0.2 <= time.monotonic() - started < 60
 
     @pytest.mark.parametrize("stop", [signal.SIGINT, signal.SIGTERM, signal.SIGHUP])
     def test_an_interrupt_kills_and_reaps_the_child_before_it_propagates(self, stop):
-        """A real stop signal sent to the waiting process alone, as `kill -INT`, `kill -TERM` or `kill -HUP` sends one, reaches its caller as `KeyboardInterrupt` only once `_run_kernel_reaped` has killed and reaped the child, so no kernel outlives the caller's cleanup. A SIGTERM or SIGHUP would otherwise end the process with no cleanup at all (`cycle_stop.stop_signals`). A `sleep` stands in for the kernel. The waiting process starts from the dispositions a run started from a terminal inherits, so the test does not depend on whether the suite was started under `nohup` or in the background."""
+        """A real stop signal sent to the waiting process alone, as `kill -INT`, `kill -TERM` or `kill -HUP` sends one, reaches its caller as `KeyboardInterrupt` only once `_run_kernel` has killed and reaped the child, so no kernel outlives the caller's cleanup. A SIGTERM or SIGHUP would otherwise end the process with no cleanup at all (`cycle_stop.stop_signals`). A `sleep` stands in for the kernel. The waiting process starts from the dispositions a run started from a terminal inherits, so the test does not depend on whether the suite was started under `nohup` or in the background."""
         waiter = subprocess.Popen(
             [sys.executable, "-c", _INTERRUPTED_RUN],
             cwd=ams_program.REPO_ROOT,
@@ -114,9 +95,8 @@ class TestTheInvocationInterface:
         before = set(threading.enumerate())
         padded = kernel_io.spec_bytes(SPEC).ljust(1 << 20)
         with kernel_exec._InheritedPipes({"spec": kernel_exec._feed_bytes(padded)}) as pipes:
-            finished, _peaks = kernel_exec._run_kernel_reaped(
-                [*kernel_exec.COMMAND, "resolve-kern", pipes.path("spec")],
-                "resolve-kern",
+            finished = kernel_exec._run_kernel(
+                ["resolve-kern", pipes.path("spec")],
                 timeout=60,
                 pipes=pipes,
             )
@@ -124,9 +104,9 @@ class TestTheInvocationInterface:
         assert [thread for thread in threading.enumerate() if thread not in before] == []
 
     def test_a_missing_binary_names_the_recipe_that_builds_one(self, monkeypatch, tmp_path):
-        monkeypatch.setattr(kernel_exec, "COMMAND", (str(tmp_path / "ams kernel"),))
-        with pytest.raises(kernel_exec.KernelRunError) as raised:
-            kernel_exec._run_kernel_reaped([*kernel_exec.COMMAND], "resolve-kern", timeout=60)
+        monkeypatch.setattr(ams_program, "BINARY", tmp_path / "ams")
+        with pytest.raises(ams_program.MissingError) as raised:
+            kernel_exec._run_kernel(["resolve-kern"], timeout=60)
         assert "make ams" in str(raised.value)
 
     def test_the_program_is_built_once_per_process(self, monkeypatch):
@@ -183,11 +163,10 @@ class TestResolveKern:
     ):
         """Run `resolve_kern` over two mini cells and the table, with the sets `ss03` (in its head, `head_sets`), one break row reached under `default` and a head that lists two cells before a ZWNJ, one under `default` alone and one under both combinations, reporting `default` and `ss03`, against a stubbed `resolve-kern` that exits `returncode` with `stdout`. Return what it returns beside the arguments the stub ran with and every input the stub read, by label."""
         from engine.pipeline.model import GlyphRecord
-        from engine.tools.peak_rss import ReapedPeaks
 
         calls = []
 
-        def reaped(arguments, verb, *, timeout, env=None, pipes=None):
+        def run(arguments, *, timeout, pipes=None):
             assert pipes is not None and pipes.stdin is not None
             descriptors = dict(pipes._read)
             pipes.start()
@@ -197,11 +176,11 @@ class TestResolveKern:
                     read[label] = handle.read()
             calls.append((arguments, read))
             pipes.close_read_ends()
-            pipes.finish(verb, returncode)
+            pipes.finish(arguments[0], returncode)
             stderr = b"" if returncode == 0 else b"the stub's failure"
-            return subprocess.CompletedProcess(arguments, returncode, stdout, stderr), ReapedPeaks(1, 1, 0.1)
+            return subprocess.CompletedProcess(arguments, returncode, stdout, stderr)
 
-        monkeypatch.setattr(kernel_exec, "_run_kernel_reaped", reaped)
+        monkeypatch.setattr(kernel_exec, "_run_kernel", run)
         monkeypatch.setattr(ams_program, "ensure_built", lambda: None)
         decision = table_module.DecisionTable(
             config=table_module.TABLE,
@@ -225,8 +204,8 @@ class TestResolveKern:
         """The spec dump, the kern request on standard input and the table's join rows each reach the kernel on a pipe of its own, the request naming the reported configurations, the join rows' pipe, the head's label lists sorted, empty where the head lists none, and beside them the sets and the masks parallel to the lists."""
         _answer, calls = self._answered(monkeypatch, self.RESOLVED)
         ((arguments, read),) = calls
-        assert arguments[2:4] == ["resolve-kern", arguments[3]] and arguments[3].startswith("/dev/fd/")
-        assert arguments[4:] == ["-"]
+        assert arguments[0] == "resolve-kern" and arguments[1].startswith("/dev/fd/")
+        assert arguments[2:] == ["-"]
         assert read["spec"] == kernel_io.spec_bytes(self.KERNED)
         assert read["joins"] == (
             b"# join table, config every-set, sets ss03\nleft\tright\tjunction\textension\tunder\n"

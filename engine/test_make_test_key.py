@@ -74,7 +74,6 @@ def test_make_test_exempt_classification():
         "engine/tools/ams_program.py",
         "engine/tools/suite_fonts.py",
         "engine/tools/pins_exec.py",
-        "engine/tools/sweep_binary.py",
     ):
         assert not make_test_key.make_test_exempt(path), path
     for path in (
@@ -458,9 +457,8 @@ def stamped_copy(tmp_path_factory) -> Path:
 
 def _stage_keys(root: Path) -> dict[str, object]:
     """The key of each stage over the checkout at `root`: the stamps of a build by the program itself, and gate:make-test's."""
-    from engine.pipeline import build_exec
 
-    ran = build_exec.invoke(["build", f"--root={root}", "--stamps"])
+    ran = ams_program.invoke("build", ["build", f"--root={root}", "--stamps"])
     assert ran.returncode == 0, ran.stderr.decode()
     stamps = json.loads(ran.stdout)
     return {

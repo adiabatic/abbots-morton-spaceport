@@ -36,14 +36,13 @@ MAKE_TEST_EXEMPT_FILES = (
     "site/print.typ",
 )
 MAKE_TEST_EXEMPT_NAME_GLOBS = (("reference", "*.pdf"), ("reference", "*.png"), ("site", "*.svg"))
-# The files under engine/ the font suite runs to check the `data-expect` pins and the any-of and contextual regression checks, which `make_test_exempt` keeps in the closure: the names of the fonts it checks (engine/tools/suite_fonts.py); the module that runs and decodes the pin checker (engine/tools/pins_exec.py), the leaf that starts it (engine/tools/sweep_binary.py), and what has the program compiled and starts it (engine/tools/ams_program.py) with the two leaves that imports (engine/tools/closure_record.py, engine/tools/cycle_stop.py). The program's code is in the key through `make_test_font_lines`. The HarfBuzz the lock pins is in the closure through uv.lock, which it holds as a file. engine/test_make_test_key.py holds the Python modules to the root conftest's import closure.
+# The files under engine/ the font suite runs to check the `data-expect` pins and the any-of and contextual regression checks, which `make_test_exempt` keeps in the closure: the names of the fonts it checks (engine/tools/suite_fonts.py); the module that runs and decodes the pin checker (engine/tools/pins_exec.py), and what has the program compiled and starts it (engine/tools/ams_program.py) with the two leaves that imports (engine/tools/closure_record.py, engine/tools/cycle_stop.py). The program's code is in the key through `make_test_font_lines`. The HarfBuzz the lock pins is in the closure through uv.lock, which it holds as a file. engine/test_make_test_key.py holds the Python modules to the root conftest's import closure.
 MAKE_TEST_ENGINE_FILES = (
     "engine/tools/ams_program.py",
     "engine/tools/closure_record.py",
     "engine/tools/cycle_stop.py",
     "engine/tools/pins_exec.py",
     "engine/tools/suite_fonts.py",
-    "engine/tools/sweep_binary.py",
 )
 # The files outside those the font suite's own tests read and compare with a page of the site: the review app's preview module, of which site/type-preview.js is a copy, and README.md, whose list of stylistic sets the Overview page repeats (test/test_shared.py). engine/test_make_test_key.py holds every file a test/ module names to the closure.
 MAKE_TEST_COMPARED_FILES = ("README.md", "engine/review/static/preview.js")
