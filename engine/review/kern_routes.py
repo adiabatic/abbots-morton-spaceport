@@ -24,7 +24,7 @@
 - `POST /kern/answer` (`post_answer`) takes one answer of the kerning feed whole: `{"id": <a name the client makes>, "pairs": [{"lead": <leading side>, "follow": <following side>, "from": <the value the card showed>, "to": <value>}, ...], "sets": [...], "keep": [...]}`. The sets are those of `POST /kern` with no `base`, of any number of owners, and one with `"hold": true` and a value only keeps a pair where it is; `keep` holds answers as `POST /kern/feed` takes them. See **An answer** below.
 - `POST /kern/undo` takes `{"undoes": seq}`, the journal `seq` a write's reply gave for the change to undo (`post_undo`). A pending request's `seq` cancels it while it waits, journaled as `cancelled`, and reverts nothing written. Otherwise the change, or the `applied` event a pending request became, must be the newest applied change no undo has reverted (`kern_writer.JournalState.undo_target`), and its block must still be what it wrote; an older change, one never written, or one already undone is refused and changes nothing.
 
-**An edit** (`_edit`). A set whose `base` is neither the block on disk nor the block this write began from (`starts`, so a client's change queued behind its own earlier one still applies) changes nothing and is a conflict (409) carrying the block as it stands. Otherwise each set gives or replaces its scope's record, or drops it; a record never touches one that carries a class, a family list or an `except`, beside which it stands as a narrower one. A record equal to what it would inherit is dropped: the spec with the record and without it are resolved in memory (`_values_with`), and when every facing pair takes the same value both ways the record goes, its `why` with it; a set that brings a note to a record that goes is refused, since a note needs a record. The new block (`kern_writer.render_block` in `kern_writer.canonical` order) replaces the old after the file's last byte before it (`kern_writer.splice`). A file is read and written as its bytes hold it, and a block's lines end the way the file's first line does (`kern_writer.line_ending`), so a CRLF file keeps every byte outside its block. Before anything is replaced, `_validate` writes the new file into a temporary copy of the runes directory and runs the spec loader, `kern.resolve` and the check that the kern lookup moves no join (`kern.KernResolution.check_joins`) over the copy, and the defect gate's contact check at the kerned offset (`defects.check_kerned_breaks`, under `engine/contact-allow.yaml`) over every member break whose value the edit moves. A refusal (422) carries the build's own messages, with the copy's paths read as the runes directory's, and changes nothing. The file is then replaced atomically, through a staging file beside the journal renamed over it (`_replace`), and the change is appended to the journal (`kern_writer.Journal`, `var/kern/journal.ndjson`) before the reply; an append that fails puts the file back. The reply (200) names the change and carries the values the edit resolved to, which the routes keep, so the next `GET /kern` answers from them.
+**An edit** (`_edit`). A set whose `base` is neither the block on disk nor the block this write began from (`starts`, so a client's change queued behind its own earlier one still applies) changes nothing and is a conflict (409) carrying the block as it stands. Otherwise each set gives or replaces its scope's record, or drops it; a record never touches one that carries a class, a family list or an `except`, beside which it stands as a narrower one. A record equal to what it would inherit is dropped: the spec with the record and without it are resolved in memory (`_values_with`), and when every facing pair takes the same value both ways the record goes, its `why` with it; a set that brings a note to a record that goes is refused, since a note needs a record. The new block (`kern_writer.render_block` in `kern_writer.canonical` order) replaces the old after the file's last byte before it (`kern_writer.splice`). A file is read and written as its bytes hold it, and a block's lines end the way the file's first line does (`kern_writer.line_ending`), so a CRLF file keeps every byte outside its block. Before anything is replaced, `_validate` writes the new file into a temporary copy of the runes directory and runs the spec loader, `kern.resolve` and the check that the kern lookup moves no join (`kern.KernResolution.check_joins`) over the copy, and the defect gate's contact check at the kerned offset (`defects.check_kerned_breaks`, under `engine/contact-allow.yaml`), which the build binary makes as a build's gates do, over every member break whose value the edit moves. A refusal (422) carries the build's own messages, with the copy's paths read as the runes directory's, and changes nothing. The file is then replaced atomically, through a staging file beside the journal renamed over it (`_replace`), and the change is appended to the journal (`kern_writer.Journal`, `var/kern/journal.ndjson`) before the reply; an append that fails puts the file back. The reply (200) names the change and carries the values the edit resolved to, which the routes keep, so the next `GET /kern` answers from them.
 
 **A group's edit.** A set of scope `group` writes the group's list alone, and the kern stage gives the record to each mark of the group under its own records and a narrower group's (`engine/kernel-blood/kern_records.blood`, **Tiers.**), so a mark that has a record of its own for the letter keeps it. The reply to one that was applied or changed nothing carries `reaches`, the `lead|follow` keys of the facing pairs the sets decide, and `exceptions` (`_group_reach`), each facing pair the sets name that another record decides over theirs, with its `lead`, `follow` and value (`by`) and that record's holder (`owner`, a mark or a kern group, and `kind`, `mark` or `group`). The marks a group holds change only by hand.
 
@@ -38,7 +38,7 @@ An `id` the journal holds is answered with what came of the first request and wr
 
 **Undo** (`_undo`) puts back the block the change found, when the block on disk is still the one it wrote, and otherwise is a conflict; it is checked as an edit is, and journaled as an `undo` event. An undo always names its change, so a queued undo whose delta was dropped, or a press that changed nothing, never reverts an older change in its place.
 
-Anything that goes wrong while `GET /kern` is computed comes back as the same document with `live.error` naming it (`failure_payload`), never as a server error, and a spec or a table that does not load is not read again until one of its files moves. Neither read route writes. A route that resolves the kern blocks (`kern.resolve`) runs the kernel binary a build left, which collects the breaks and resolves the records in one `resolve-kern` process (`kernel_exec.resolve_kern` with `build` false), the live font recompiles the After font's rune kern lookups through the build binary a build left (`with_live_kern`), and nothing the routes run builds a program or settles a text, so no route runs a compiler or settlement: a missing binary is the error the answer carries, in `live.error` for a read, as the JSON error reply for a write, and as the reason the live font holds the built values. The tables are read with `table.read_windows_head(cells_only=True)` and `table.read_join_tsv`, and kept, with the spec, the minted glyphs and the last answer, until a file they came from moves (`file_signature`). The reads run in the server's executor, and concurrent requests share one computation; the writes run one at a time on a thread of their own.
+Anything that goes wrong while `GET /kern` is computed comes back as the same document with `live.error` naming it (`failure_payload`), never as a server error, and a spec or a table that does not load is not read again until one of its files moves. Neither read route writes. The glyphs are drawn, and the breaks an edit moves checked, by the build binary a build left (`minting.draw` with `build` false), a route that resolves the kern blocks (`kern.resolve`) runs the kernel binary a build left, which collects the breaks and resolves the records in one `resolve-kern` process (`kernel_exec.resolve_kern` with `build` false), the live font recompiles the After font's rune kern lookups through the build binary a build left (`with_live_kern`), and nothing the routes run builds a program or settles a text, so no route runs a compiler or settlement: a missing binary is the error the answer carries, in `live.error` for a read, as the JSON error reply for a write, and as the reason the live font holds the built values. The tables are read with `table.read_windows_head(cells_only=True)` and `table.read_join_tsv`, and kept, with the spec, the minted glyphs and the last answer, until a file they came from moves (`file_signature`). The reads run in the server's executor, and concurrent requests share one computation; the writes run one at a time on a thread of their own.
 
 It is server-only: the corpus build never imports it or `kern_writer` (`fingerprint.REVIEW_NON_BUILD_MODULES`), `serve.main` imports it when the server starts, so no tool that imports `serve.py` reaches it, and the server's code digest covers both (`landing.SERVED_MODULES`). The routes take the runes directory (`runes_dir`), so a test server writes into a copy.
 """
@@ -66,8 +66,10 @@ from engine.pipeline import (
     build_exec,
     compile_exec,
     defects,
+    glyph_chain_exec,
     kern,
     kern_inventory,
+    kernel_exec,
     minting,
     output_sink,
     spec_load,
@@ -99,6 +101,9 @@ GROUP_NAME = re.compile(
 BY_LIMIT = 64  # the largest |by| a kern record takes, `engine/schema/rune.schema.json`'s bound on `by`; the font's value record overflows int16 at 655 pixels
 ANSWER_ID = re.compile(r"^[!-~]{1,128}$")
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
+
+# What the routes' reads of the glyphs and the kern values raise when a program a build left fails, whatever the rune files hold.
+PROGRAM_FAILURES = (build_exec.RunError, glyph_chain_exec.GlyphChainAnswerError, kernel_exec.KernelRunError)
 
 Signature = tuple[int, int, int] | None
 
@@ -876,12 +881,12 @@ def _letters_key(key: str) -> str:
 
 @dataclass(frozen=True)
 class _Context:
-    """What an edit is checked against: the spec on disk, the table, the minted glyphs and ss10 copies, the resolution of the blocks on disk (None when they do not resolve), and the signature of the table and of the rune files all of it came from."""
+    """What an edit is checked against: the spec on disk, the table, the minted glyphs, the overlay's source cells with the glyphs drawn for those no settlement reaches (`kern.overlay_sources`), the resolution of the blocks on disk (None when they do not resolve), and the signature of the table and of the rune files all of it came from."""
 
     spec: ResolvedSpec
     table: tuple[DecisionTable, JoinTable]
     glyphs: dict[CellId, GlyphRecord]
-    ss10: dict[str, str]
+    overlay: tuple[dict[str, CellId], dict[CellId, GlyphRecord]]
     before: kern.KernResolution | None
     table_key: tuple | None = None
     spec_key: tuple | None = None
@@ -1092,7 +1097,7 @@ class KernRoutes:
         self._spec_error: str | None = None
         self._live_key: tuple | None = None
         self._live: dict | None = None
-        self._resolved: tuple[dict, dict, kern.KernResolution | None] | None = None
+        self._resolved: tuple[dict, tuple[dict, dict], kern.KernResolution | None] | None = None
         self._current: tuple[float, str | None, bool | None] | None = None
         self._inventory: tuple[Signature, bytes | None, dict | None] | None = None
         self._future = None
@@ -1168,23 +1173,25 @@ class KernRoutes:
         return self._spec, key, self._spec_error
 
     def live(self) -> dict:
-        """Return the `live` part of the answer: the values the rune files on disk resolve to over the table on disk, or the reason they do not."""
+        """Return the `live` part of the answer: the values the rune files on disk resolve to over the table on disk, or the reason they do not. It is kept until a rune file or the table moves, but for a program's failure (`PROGRAM_FAILURES`: missing, not the one its sources build, killed, no answer in time), which the next call tries again."""
         table, _stamp, table_error = self.table()
         spec, spec_key, spec_error = self.spec()
         key = (self._table_key, spec_key)
         if key == self._live_key and self._live is not None:
             return self._live
         self._resolved = None
+        keep = True
         if table is None or spec is None:
             live = {"values": [], "error": {"message": table_error or spec_error or "", "issues": []}}
         else:
 
             try:
-                glyphs = minting.mint_cell_glyphs(spec, table[0])
-                _bare, _copies, ss10_copies = minting.mint_raw_glyphs(spec)
-                self._resolved = (glyphs, ss10_copies, None)
-                resolution = kern.resolve(spec, table, glyphs, ss10_copies, build=False)
-                self._resolved = (glyphs, ss10_copies, resolution)
+                drawn = minting.draw(spec, minting.reachable_cells(spec, table[0]), build=False)
+                glyphs = drawn.glyphs["cells"]
+                overlay = (drawn.ss10_sources, drawn.glyphs["realized"])
+                self._resolved = (glyphs, overlay, None)
+                resolution = kern.resolve(spec, table, glyphs, build=False, overlay=overlay)
+                self._resolved = (glyphs, overlay, resolution)
                 live = {"values": live_values(resolution), "error": None}
             except kern.KernError as error:
                 live = {
@@ -1192,6 +1199,15 @@ class KernRoutes:
                     "error": {
                         "message": "the kern blocks on disk do not resolve over the table on disk",
                         "issues": [list(issue) for issue in error.issues],
+                    },
+                }
+            except PROGRAM_FAILURES as error:
+                keep = False
+                live = {
+                    "values": [],
+                    "error": {
+                        "message": f"a program that draws the glyphs or resolves the kern blocks did not answer ({type(error).__name__}: {error})",
+                        "issues": [],
                     },
                 }
             except Exception as error:
@@ -1202,7 +1218,7 @@ class KernRoutes:
                         "issues": [],
                     },
                 }
-        self._live_key = key
+        self._live_key = key if keep else None
         self._live = live
         return live
 
@@ -1222,6 +1238,7 @@ class KernRoutes:
             glyphs, _ss10, resolution = resolved if resolved is not None else ({}, {}, None)
             if live.get("error"):
                 reason = f"the live kern values do not resolve: {live['error']['message']}"
+                keep = key[3] is not None
             elif resolution is None:
                 reason = "the live kern values were not computed"
             else:
@@ -1674,8 +1691,8 @@ class KernRoutes:
                     f"the editor cannot check a change: {live_error.get('message', 'the glyphs were not minted')}",
                     live_error.get("issues", ()),
                 )
-            glyphs, ss10, before = self._resolved
-            return _Context(spec, table, glyphs, ss10, before, self._table_key, self._spec_key)
+            glyphs, overlay, before = self._resolved
+            return _Context(spec, table, glyphs, overlay, before, self._table_key, self._spec_key)
 
     def _order_key(self, spec: ResolvedSpec) -> Callable[[str], tuple[int, ...]]:
         return lambda rune: kern.rune_order_key(spec, rune)
@@ -1709,8 +1726,8 @@ class KernRoutes:
             replace(context.spec, runes=runes, kern_glyphs=glyphs, kern_groups=groups),
             context.table,
             context.glyphs,
-            context.ss10,
             build=False,
+            overlay=context.overlay,
         )
 
     def _values_with(self, context: _Context, rune: str, records: list) -> dict[tuple[str, str], int]:
@@ -1798,7 +1815,9 @@ class KernRoutes:
             },
         )
         try:
-            resolution = kern.resolve(spec, context.table, context.glyphs, context.ss10, build=False)
+            resolution = kern.resolve(
+                spec, context.table, context.glyphs, build=False, overlay=context.overlay
+            )
         except kern.KernError as error:
             raise Refused("refused", "the kern stage refuses the result", error.issues) from None
         try:
@@ -1813,29 +1832,42 @@ class KernRoutes:
             for member, value in _member_values(resolution).items()
             if before.get(member, 0) != value
         }
-        records = {**resolution.realized, **context.glyphs}
-        allow = defects.read_allow(self.allow_path) if self.allow_path.is_file() else frozenset()
-        copies = defects.cosmetic_glyphs(spec, context.glyphs)
-        joined = defects.joined_cells(context.table[1], context.glyphs)
-        report = defects.check_kerned_breaks(allow, records, moved, copies, joined)
-        if report.errors:
+        near = [pair for pair in resolution.pairs if any(member in moved for member in pair.members)]
+        reports = (
+            defects.check_kerned_breaks(
+                spec,
+                self._allow(),
+                context.glyphs,
+                [
+                    moved,
+                    *({member: moved[member] for member in pair.members if member in moved} for pair in near),
+                ],
+                context.table[1],
+                build=False,
+            )
+            if moved
+            else [defects.DefectReport()]
+        )
+        if reports[0].errors:
             stood = {} if context.before is None else _pair_values(context.before)
             raise Refused(
                 "refused",
                 "the defect gate refuses the result: kerned ink would touch, overlap or pass",
-                [(defect.code, f"[{defect.signature}]: {defect.message}") for defect in report.errors],
+                [(defect.code, f"[{defect.signature}]: {defect.message}") for defect in reports[0].errors],
                 pairs=_why_pairs(
                     "contact",
                     (
                         (names, pair.by, stood.get(names))
-                        for pair in resolution.pairs
-                        if (near := {member: moved[member] for member in pair.members if member in moved})
-                        and defects.check_kerned_breaks(allow, records, near, copies, joined).errors
-                        and (names := (pair.leading.name, pair.following.name))
+                        for pair, report in zip(near, reports[1:])
+                        if report.errors and (names := (pair.leading.name, pair.following.name))
                     ),
                 ),
             )
         return spec, resolution
+
+    def _allow(self) -> frozenset[str]:
+        """The signatures `engine/contact-allow.yaml` blesses, none while there is no such file."""
+        return defects.read_allow(self.allow_path) if self.allow_path.is_file() else frozenset()
 
     @contextmanager
     def hold_pass_lock(self) -> Iterator[None]:
@@ -1938,7 +1970,7 @@ class KernRoutes:
             key = self._spec_signature()
             if kern_writer.read_text(path) == new_text:
                 self._spec_key, self._spec, self._spec_error = key, spec, None
-                self._resolved = (context.glyphs, context.ss10, resolution)
+                self._resolved = (context.glyphs, context.overlay, resolution)
                 self._live_key = (self._table_key, key)
                 self._live = {"values": live_values(resolution), "error": None}
             else:
@@ -2101,12 +2133,8 @@ class KernRoutes:
         found = [one for one in refusal.pairs or () if one["reason"] == "contact"]
         if not found or context.before is None:
             return []
-        joined = defects.joined_cells(context.table[1], context.glyphs)
-        allow = defects.read_allow(self.allow_path) if self.allow_path.is_file() else frozenset()
-        records = {**context.before.realized, **context.glyphs}
-        copies = defects.cosmetic_glyphs(context.spec, context.glyphs)
         members = {(pair.leading.name, pair.following.name): pair for pair in context.before.pairs}
-        holds: list[EditSet] = []
+        tried: list[tuple[kern_writer.Scope, int, list[int]]] = []
         for one in found:
             pair = members.get((one["lead"], one["follow"]))
             if pair is None or pair.leading.rune != rune or not kern_writer.kerned_by_itself(pair):
@@ -2116,21 +2144,21 @@ class KernRoutes:
                 return []
             wanted, stood = one["want"], pair.by
             step = 1 if stood > wanted else -1
-            by = next(
-                (
-                    value
-                    for value in range(wanted + step, stood, step)
-                    if not defects.check_kerned_breaks(
-                        allow,
-                        records,
-                        dict.fromkeys(pair.members, value),
-                        copies,
-                        joined,
-                    ).errors
-                ),
-                stood,
+            tried.append((scope, stood, list(range(wanted + step, stood, step))))
+        checks = [
+            dict.fromkeys(members[(one["lead"], one["follow"])].members, value)
+            for one, (_scope, _stood, values) in zip(found, tried)
+            for value in values
+        ]
+        reports = iter(
+            defects.check_kerned_breaks(
+                context.spec, self._allow(), context.glyphs, checks, context.table[1], build=False
             )
-            holds.append(EditSet(scope, by, sets[0].base, None, hold=True))
+        )
+        holds: list[EditSet] = []
+        for scope, stood, values in tried:
+            passed = [value for value in values if not next(reports).errors]
+            holds.append(EditSet(scope, passed[0] if passed else stood, sets[0].base, None, hold=True))
         return holds
 
     def _group_reach(
@@ -2555,7 +2583,7 @@ class KernRoutes:
                 and all(kern_writer.read_text(path) == new_text for path, _text, new_text in files)
             ):
                 self._spec_key, self._spec, self._spec_error = key, spec, None
-                self._resolved = (context.glyphs, context.ss10, resolution)
+                self._resolved = (context.glyphs, context.overlay, resolution)
                 self._live_key = (self._table_key, key)
                 self._live = {"values": live_values(resolution), "error": None}
             else:

@@ -93,6 +93,23 @@ priv fn position_of(position: Map<ams_kernel.KernCell, u32>, cell: ams_kernel.Ke
     position.get(cell) catch { std.NotFound { .. } => { assert false } }
 }
 
+/// Each ss10 copy's name with the isolated cell of its letter, in the order of `ss10_copies`, and the drawing of each of those cells that `cells` does not hold, each once and in that order, under its label.
+pub fn realized_sources(index: ams_kernel.Index, mut pool: ams_kernel.Interner, cells: [ChainGlyph], ss10_copies: [(ams_kernel.Sym, ams_kernel.Sym)]) -> (Vec<(ams_kernel.Sym, ams_kernel.KernCell)>, Vec<ChainGlyph>) fails { BuildError } {
+    let held: Set<ams_kernel.KernCell> = Set.new()
+    for glyph in cells { held.insert(glyph.cell.clone()) }
+    let sources: Vec<(ams_kernel.Sym, ams_kernel.KernCell)> = []
+    for pair in ss10_copies { sources.push((pair.1, isolated_cell(index, pair.0)?)) }
+    let realized: Vec<ChainGlyph> = []
+    for source in sources {
+        if !held.insert(source.1.clone()) { continue }
+        let label = chain_label(index, pool, source.1)?
+        let plan = resolve_cell(index, pool, source.1)?
+        let name = pool.intern(label)
+        realized.push(ChainGlyph { cell: source.1.clone(), record: realize(index, mut pool, source.1, plan, name)? })
+    }
+    (sources, realized)
+}
+
 /// Builds the kern request over the settled cells' glyphs in minting order, each letter with its ss10 copy in the spec's rune order, the reported configurations `configs`, and the table at `paths`. `payload` is a request that holds the kern records alone, and may hold the inventory's section.
 pub fn kern_request(
     index: ams_kernel.Index,
@@ -111,18 +128,10 @@ pub fn kern_request(
         push_request_cell(pool, mut request, cells[at])
     }
     request.minted = cells.len()
-    let sources: Vec<(ams_kernel.Sym, ams_kernel.KernCell)> = []
-    for pair in ss10_copies { sources.push((pair.1, isolated_cell(index, pair.0)?)) }
-    let realized: Vec<ChainGlyph> = []
-    for source in sources {
-        if position.contains(source.1) { continue }
-        let label = chain_label(index, pool, source.1)?
-        let plan = resolve_cell(index, pool, source.1)?
-        let name = pool.intern(label)
-        let glyph = ChainGlyph { cell: source.1.clone(), record: realize(index, mut pool, source.1, plan, name)? }
-        position.insert(source.1.clone(), request.cells.len().to_u32())
+    let (sources, realized) = realized_sources(index, mut pool, cells, ss10_copies)?
+    for glyph in realized {
+        position.insert(glyph.cell.clone(), request.cells.len().to_u32())
         push_request_cell(pool, mut request, glyph)
-        realized.push(move glyph)
     }
     let beside: Vec<ams_kernel.BesideList> = []
     for at in 0..table.beside.len() {

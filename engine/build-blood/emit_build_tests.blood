@@ -263,7 +263,7 @@ test "a kern record before a glyph that enters with coverage alone is refused, a
         let directory = scratch.path()
         letters.write_tables(directory, [])?
         let told = letters.run(directory, letters.request(directory, emission_fields(directory)))?
-        assert answer_at(told.answer, ["emission"]) == "{\"refused\":[\"KernPlanError\",\"qsTea.half.ex-y5 carries a cursive entry anchor at (0, 8) but follows a kerned break, so the kern lookup would read it after a glyph it adjusts; a `selectable: false` entry row gives every cell of its stance that anchor (`surface.resolve_cell`). Remove the kern records that reach its following side (qsTea[half]), or give the stance's entry row `selectable: true`\"]}"
+        assert answer_at(told.answer, ["emission"]) == "{\"refused\":[\"KernPlanError\",\"qsTea.half.ex-y5 carries a cursive entry anchor at (0, 8) but follows a kerned break, so the kern lookup would read it after a glyph it adjusts; a `selectable: false` entry row gives every cell of its stance that anchor (`resolve_cell` in `engine/build-blood/surface.blood`). Remove the kern records that reach its following side (qsTea[half]), or give the stance's entry row `selectable: true`\"]}"
         assert files_there(directory, EMISSION_FILES).is_empty()
     }
 }

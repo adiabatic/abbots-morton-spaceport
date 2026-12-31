@@ -18,12 +18,11 @@ import yaml
 from engine.pipeline import (
     compile_exec,
     fixtures,
-    geometry,
     kern,
     kernel_exec,
     kernel_io,
+    minting,
     spec_load,
-    surface,
 )
 from engine.pipeline.model import (
     CellId,
@@ -249,10 +248,7 @@ def glyphs(spec: ResolvedSpec, rows: dict[str, list[tuple[CellId, CellId, str]]]
         for left, right, _junction in config_rows
         for side in (left, right)
     }
-    return {
-        one: geometry.realize(spec, surface.resolve_cell(spec, one), name=cell_label(spec, one))
-        for one in cells
-    }
+    return minting.realized(spec, cells)
 
 
 def breaks(
@@ -996,10 +992,7 @@ def zwnj_tables(
 
 
 def realized(spec: ResolvedSpec, cells) -> dict:
-    return {
-        one: geometry.realize(spec, surface.resolve_cell(spec, one), name=cell_label(spec, one))
-        for one in cells
-    }
+    return minting.realized(spec, cells)
 
 
 TEA_FULL_LOCKED = cell("qsTea", "full", None, None, "locked")

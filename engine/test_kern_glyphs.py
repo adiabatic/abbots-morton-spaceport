@@ -666,14 +666,13 @@ class TestThePlanAndTheGates:
 
     def test_a_kerned_mark_is_placed_at_its_own_advance(self, tmp_path):
         spec, resolution, cells = self._kerned(tmp_path)
-        records = {**resolution.realized, **cells}
         # The quotation mark is drawn three pixels wide with a blank column after it and its advance is 5, so the Tall ·Tea's bar stands one blank column from the mark's last column at -1, beside it at -2 and in it at -3.
         for by, found in (
             (-1, []),
             (-2, ["contact:quotedblleft:qsTea.full:touch:edges3:kern-2"]),
             (-3, ["contact:quotedblleft:qsTea.full:overlap:px3:kern-3"]),
         ):
-            report = defects.check_kerned_breaks(frozenset(), records, {(QUOTE_CELL, TEA_FULL): by})
+            (report,) = defects.check_kerned_breaks(spec, (), cells, [{(QUOTE_CELL, TEA_FULL): by}])
             assert [defect.signature for defect in report.errors] == found
 
 
@@ -965,9 +964,9 @@ class MarkedTree:
 
 @pytest.fixture
 def minted(monkeypatch):
-    """Mint the test's cells as engine/test_kern.py realizes them, since the handed tables' heads list no reachable cells."""
+    """Draw the test's cells, since the handed tables' heads list no reachable cells."""
 
-    monkeypatch.setattr(minting, "mint_cell_glyphs", lambda spec, _built: realized(spec, CELLS))
+    monkeypatch.setattr(minting, "reachable_cells", lambda spec, _built: list(CELLS))
 
 
 def live(reply: dict) -> dict[tuple[str, str], int]:

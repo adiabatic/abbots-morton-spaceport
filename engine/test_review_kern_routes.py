@@ -19,6 +19,7 @@ from typing import Any
 import pytest
 
 from engine.pipeline import (
+    build_exec,
     conform,
     fixtures,
     kern,
@@ -28,7 +29,6 @@ from engine.pipeline import (
     spec_load,
     table_build_exec,
 )
-from engine.pipeline import geometry, surface
 from engine.pipeline import table as table_module
 from engine.pipeline.settle import cell_label
 from engine.pipeline.table import DecisionTable, JoinRow, JoinTable
@@ -75,13 +75,14 @@ def row_table(spec, rows: list) -> tuple[RowDecision, JoinTable]:
     return decision, joins
 
 
+def row_cells(rows: list) -> list:
+    """Every cell `rows` names, once."""
+    return list(dict.fromkeys(side for left, right, _junction in rows for side in (left, right)))
+
+
 def glyphs(spec, rows: list) -> dict:
-    """The glyph record of every cell `rows` names, realized as engine/test_kern.py realizes them."""
-    cells = {side for left, right, _junction in rows for side in (left, right)}
-    return {
-        one: geometry.realize(spec, surface.resolve_cell(spec, one), name=cell_label(spec, one))
-        for one in cells
-    }
+    """The glyph record of every cell `rows` names, as `ams-build` draws them (`minting.realized`)."""
+    return minting.realized(spec, row_cells(rows))
 
 
 class Tree:
@@ -105,7 +106,6 @@ class Tree:
         self.routes.schema_dir = spec_load.DEFAULT_SCHEMA_DIR
         built = row_table(self.spec, rows or ROWS)
         self.routes.table = lambda: (built, "the-stamp", None)  # pyright: ignore[reportAttributeAccessIssue]
-        self.glyphs = glyphs(self.spec, rows or ROWS)
 
     def classes(self, values: list) -> None:
         (self.build_out / kern.KERN_CLASSES_JSON).write_text(
@@ -113,17 +113,21 @@ class Tree:
         )
 
 
-def mint(spec, decision):
-    return glyphs(spec, getattr(decision, "rows", ROWS))
+def reached(spec, decision):
+    return row_cells(getattr(decision, "rows", ROWS))
 
 
 @pytest.fixture
 def no_kernel(monkeypatch):
-    """Fail the test if anything builds the kernel or settles or forms through it while the routes answer. The routes may run the binary a build left to resolve the kern records (`kernel_exec.resolve_kern` with `build` false), so the binary is built first, as a build would have left it."""
+    """Fail the test if anything builds the kernel or the build binary, or settles or forms through the kernel, while the routes answer. The routes may run the binaries a build left, to resolve the kern records (`kernel_exec.resolve_kern` with `build` false) and to draw the glyphs and check the kerned breaks (`minting.draw` with `build` false), so both are built first, as a build would have left them."""
     kernel_exec.ensure_built()
+    build_exec.ensure_built()
 
     def refuse(*_args, **_kwargs):
-        raise AssertionError("the kern routes built the kernel or settled through it")
+        raise AssertionError("the kern routes built a binary or settled through the kernel")
+
+    monkeypatch.setattr(build_exec, "build_binary", refuse)
+    monkeypatch.setattr(build_exec, "ensure_built", refuse)
 
     monkeypatch.setattr(kernel_exec, "build_binary", refuse)
     monkeypatch.setattr(kernel_exec, "ensure_built", refuse)
@@ -133,9 +137,9 @@ def no_kernel(monkeypatch):
 
 @pytest.fixture
 def minted(monkeypatch):
-    """Mint the test's cells the way engine/test_kern.py realizes them, since the handed tables have no decision table to read reachable cells from."""
+    """Draw the cells the test's rows name, since the handed tables have no decision table to read reachable cells from."""
 
-    monkeypatch.setattr(minting, "mint_cell_glyphs", mint)
+    monkeypatch.setattr(minting, "reachable_cells", reached)
 
 
 class TestTheBlocks:
@@ -929,7 +933,7 @@ spec = tests.spec_load.load_spec(root / "alphabet" / "runes", root / "alphabet" 
 built = tests.row_table(spec, tests.ROWS)
 kern_routes.KernRoutes.table = lambda self: (built, "the-stamp", None)
 kern_routes.KernRoutes._source_inputs = lambda self: "the-stamp"
-minting.mint_cell_glyphs = tests.mint
+minting.reachable_cells = tests.reached
 original = kern_routes.KernRoutes.__init__
 def init(self, *args, **kwargs):
     original(self, *args, **kwargs)
@@ -1174,19 +1178,32 @@ class TestNamesAndBounds:
         assert reply["issues"] == [["KernPlanError", "qsTea.full carries a cursive entry anchor"]]
         assert block(tree) == ""
 
-    def test_an_edit_is_written_whatever_became_of_the_build_binary(self, tmp_path, monkeypatch):
-        """An edit is checked in the server's own process and the kernel's, so a build binary that is missing, or not the one its sources build, refuses no edit."""
-        from engine.pipeline import build_exec
-
-        def none(*_args, **_options):
-            raise AssertionError("an edit ran the build binary")
-
-        monkeypatch.setattr(build_exec, "spawn", none)
-        monkeypatch.setattr(build_exec, "ensure_built", none)
+    def test_an_edit_with_no_build_binary_is_an_error_reply_that_writes_nothing(self, tmp_path, monkeypatch):
+        """The build binary a build left draws the glyphs and checks the kerned breaks an edit moves, and the routes build none, so with no binary an edit cannot be checked: the reply is the JSON error reply naming the binary, and the rune file keeps its bytes."""
         tree = Tree(tmp_path)
+        tree.routes.values_payload()
+        rune = tree.routes.runes_dir / "qsNo.yaml"
+        before = rune.read_bytes()
+        monkeypatch.setattr(build_exec, "BINARY", tmp_path / "no-such-ams-build")
         status, reply = facing(tree, LOOP_FULL, -1)
-        assert (status, reply["status"]) == (200, "applied")
-        assert "by: -1" in block(tree)
+        assert (status, reply["status"]) == (500, "error")
+        assert "no-such-ams-build" in reply["message"]
+        assert rune.read_bytes() == before
+
+    @pytest.mark.parametrize("fault", ["missing", "other sources"])
+    def test_a_failure_of_the_build_binary_is_not_kept(self, tmp_path, monkeypatch, fault):
+        """With no build binary, or one that its sources no longer build, the live values are an error that names it, and an edit is refused. Once the binary is back, the next read and the next edit work, with no rune file or table moved."""
+        tree = Tree(tmp_path)
+        with monkeypatch.context() as patched:
+            if fault == "missing":
+                patched.setattr(build_exec, "BINARY", tmp_path / "no-such-ams-build")
+            else:
+                patched.setattr(build_exec, "runs_other_code", lambda: True)
+            assert str(build_exec.BINARY) in tree.routes.live()["error"]["message"]
+            assert facing(tree, LOOP_FULL, -1)[0] == 422
+            assert block(tree) == ""
+        assert tree.routes.live()["error"] is None
+        assert facing(tree, LOOP_FULL, -1)[0] == 200
 
 
 @pytest.mark.usefixtures("no_kernel", "minted")

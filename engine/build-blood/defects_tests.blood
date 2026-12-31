@@ -602,3 +602,45 @@ test "the summary lists the allow-list's signatures that match no finding" {
     let told = t.run()?.summary()
     assert told.unmatched_allows == ["contact:a:a:overlap", "contact:z:z:overlap"] && told.notes[1] == "2 of 2 allow-list signatures match no finding"
 }
+
+/// The `E-CONTACT` findings of the kerned breaks alone ([`kerned_contacts`]), each as its signature and its message.
+priv fn Gated.kerned(mut t: Gated) -> Vec<str> {
+    let pool = t.chain.pool.clone()
+    let combinations = config_combinations(t.joins, t.configs) catch { BuildError { message } => { return [message.clone()] } }
+    let inputs = GateInputs {
+        index: t.chain.index, configs: t.configs, combinations, cited: t.cited, joins: t.joins, glyphs: t.glyphs, allow: t.allow, kern_cells: t.kern_cells, member_values: t.member_values, extra_records: t.extra_records,
+        cosmetic: t.cosmetic,
+    }
+    contacts(kerned_contacts(inputs, pool).errors, true)
+}
+
+test "a kerned break checked alone is checked at its value, and one at 0 for overlap alone" {
+    let t = two_bars(["#"], ["#"])
+    t.glyphs[0].record.advance_width = .Some(0)
+    t.member_values = [MemberValue { left: 0, right: 1, by: 0 }]
+    assert t.kerned() == ["contact:may:no:overlap:px1: may + no: ink overlap at [(0, 0)]"]
+    let kerned = two_bars(["#", "#", "#"], ["#", "#", "#"])
+    kerned.member_values = [MemberValue { left: 0, right: 1, by: -1 }]
+    assert kerned.kerned() == [touch_line(3, "-1", "[0, 1, 2]")]
+}
+
+test "a kerned break checked alone brings a joined letter from two places apart only where a join row says it joins" {
+    let joined = three_told([["#"], ["#"], ["#"]], true, -2, 1)
+    let t = gated(move chain())
+    let cells = [t.chain.cell("qsMay", "loop", "-", "-", []), t.chain.cell("qsNo", "bare", "-", "-", []), t.chain.cell("qsNo", "bare", "b", "-", [])]
+    let names: [str; 3] = ["may", "no", "low"]
+    for i in 0..3 {
+        let exit: Option<(i64, i64)> = if i == 1 { .Some((1, 0)) } else { .None }
+        let entry: Option<(i64, i64)> = if i == 2 { .Some((1, 0)) } else { .None }
+        t.glyphs.push(t.glyph(cells[i], names[i], ["#"], entry, exit))
+    }
+    t.kern_cells = [cells[0].clone(), cells[1].clone(), cells[2].clone()]
+    t.member_values = [MemberValue { left: 0, right: 1, by: -2 }]
+    let alone: Vec<str> = []
+    for line in t.kerned() { if line.starts_with("contact:may:no:low:") { alone.push(line.clone()) } }
+    assert !joined.is_empty() && alone.is_empty()
+    t.table(1, ["no low baseline 0"])
+    let through: Vec<str> = []
+    for line in t.kerned() { if line.starts_with("contact:may:no:low:") { through.push(line.clone()) } }
+    assert through == joined
+}

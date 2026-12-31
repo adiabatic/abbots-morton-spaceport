@@ -365,15 +365,8 @@ priv fn repr_ranks(pool: ams_kernel.Interner, cells: [ams_kernel.KernCell]) -> V
     out
 }
 
-/// Checks the join rows, then the kerned breaks. The extra records and the cosmetic copies are added to the settled glyphs' placed ones.
-priv fn DefectReport.check_joins(mut out: DefectReport, g: GateInputs, mut pool: ams_kernel.Interner, mut placed: Vec<Placed>) fails { BuildError } {
-    let after: Vec<Vec<Beyond>> = []
-    let before: Vec<Vec<Beyond>> = []
-    for _ in g.glyphs {
-        after.push([])
-        before.push([])
-    }
-    let break_under: Map<(u64, u64), u32> = Map.new()
+/// The settled glyphs by every name a join row can give one: its glyph's, its label with its heights by name and its label.
+priv fn GateInputs.named(g: GateInputs, pool: ams_kernel.Interner) -> Map<str, u64> {
     let named: Map<str, u64> = Map.new()
     for at in 0..g.glyphs.len() {
         let glyph: view ChainGlyph = g.glyphs[at]
@@ -382,10 +375,58 @@ priv fn DefectReport.check_joins(mut out: DefectReport, g: GateInputs, mut pool:
         let label = chain_label(g.index, pool, glyph.cell) catch { BuildError { .. } => continue }
         named.insert(label, at)
     }
-    let position: Map<ams_kernel.KernCell, u64> = Map.new()
-    for at in 0..g.kern_cells.len() { if !position.contains(g.kern_cells[at]) { position.insert(g.kern_cells[at].clone(), at) } }
+    named
+}
+
+/// What the join rows say of each settled glyph beside a kerned break: the glyphs that join its exit (`after`) and its entry (`before`), each with the combinations that reach the join, and the combinations that reach each break between two of them.
+priv struct Joined {
+    after: Vec<Vec<Beyond>>,
+    before: Vec<Vec<Beyond>>,
+    break_under: Map<(u64, u64), u32>,
+}
+
+priv fn GateInputs.joined(g: GateInputs, named: Map<str, u64>) -> Joined {
+    let out = Joined { after: [], before: [], break_under: Map.new() }
+    for _ in g.glyphs {
+        out.after.push([])
+        out.before.push([])
+    }
+    for row in g.joins.rows {
+        let .Some(left) = named.get_cloned_str(row.left) else { continue }
+        let .Some(right) = named.get_cloned_str(row.right) else { continue }
+        if row.junction == "break" {
+            out.break_under.insert((left, right), (out.break_under.get_cloned((left, right)) ?? 0) | row.under)
+        } else {
+            out.after[left].push(Beyond { glyph: right, under: row.under })
+            out.before[right].push(Beyond { glyph: left, under: row.under })
+        }
+    }
+    out
+}
+
+/// The kerned breaks, by their cells' positions among the kern cells.
+priv fn GateInputs.kern(g: GateInputs) -> Map<(u64, u64), i64> {
     let kern: Map<(u64, u64), i64> = Map.new()
     for held in g.member_values { kern.insert((held.left, held.right), held.by) }
+    kern
+}
+
+/// The `E-CONTACT` findings of the kerned breaks alone, each checked as [`run_gates`] checks a kerned break that no join row has.
+pub fn kerned_contacts(inputs: GateInputs, pool: ams_kernel.Interner) -> DefectReport {
+    let out = DefectReport { errors: [], flags: [], blessed: [], waiting_on_absent_family: [], unused_records: [], unmatched_allows: [], notes: [] }
+    let placed: Vec<Placed> = []
+    for glyph in inputs.glyphs { placed.push(placed_of(pool, glyph.record)) }
+    let named = inputs.named(pool)
+    out.check_kerned(inputs, pool, mut placed, inputs.joined(named), inputs.kern(), Set.new())
+    out
+}
+
+/// Checks the join rows, then the kerned breaks. The extra records and the cosmetic copies are added to the settled glyphs' placed ones.
+priv fn DefectReport.check_joins(mut out: DefectReport, g: GateInputs, mut pool: ams_kernel.Interner, mut placed: Vec<Placed>) fails { BuildError } {
+    let named = g.named(pool)
+    let position: Map<ams_kernel.KernCell, u64> = Map.new()
+    for at in 0..g.kern_cells.len() { if !position.contains(g.kern_cells[at]) { position.insert(g.kern_cells[at].clone(), at) } }
+    let kern = g.kern()
     let spot: Vec<Option<u64>> = []
     for glyph in g.glyphs { spot.push(position.get_cloned(glyph.cell)) }
     let seen: Set<(u64, u64, ams_kernel.Sym, i64)> = Set.new()
@@ -399,14 +440,6 @@ priv fn DefectReport.check_joins(mut out: DefectReport, g: GateInputs, mut pool:
             let .Some(left) = named.get_cloned_str(row.left) else { continue }
             let .Some(right) = named.get_cloned_str(row.right) else { continue }
             let height = pool.intern(row.junction)
-            if rest {
-                if row.junction == "break" {
-                    break_under.insert((left, right), (break_under.get_cloned((left, right)) ?? 0) | row.under)
-                } else {
-                    after[left].push(Beyond { glyph: right, under: row.under })
-                    before[right].push(Beyond { glyph: left, under: row.under })
-                }
-            }
             if !seen.insert((left, right, height, row.extension)) { continue }
             let errors = out.errors.len()
             let flags = out.flags.len()
@@ -430,6 +463,11 @@ priv fn DefectReport.check_joins(mut out: DefectReport, g: GateInputs, mut pool:
         }
     }
     out.say_where(g, combined)?
+    out.check_kerned(g, pool, mut placed, g.joined(named), kern, checked)
+}
+
+/// Checks the kerned breaks that are not in `checked`, then the letters they bring together from two places apart, then the cosmetic copies at each of them.
+priv fn DefectReport.check_kerned(mut out: DefectReport, g: GateInputs, pool: ams_kernel.Interner, mut placed: Vec<Placed>, joined: Joined, kern: Map<(u64, u64), i64>, checked: Set<(u64, u64)>) {
     if kern.is_empty() { return () }
     let settled = g.glyphs.len()
     let records: Map<ams_kernel.KernCell, u64> = Map.new()
@@ -460,17 +498,17 @@ priv fn DefectReport.check_joins(mut out: DefectReport, g: GateInputs, mut pool:
         let .Some(left) = drawn[held.left] else { continue }
         let .Some(right) = drawn[held.right] else { continue }
         // A break no join row has, such as one across a ZWNJ, is met under any combination.
-        let under = break_under.get_cloned((left, right)) ?? 0xFFFF_FFFF
+        let under = joined.break_under.get_cloned((left, right)) ?? 0xFFFF_FFFF
         let apart = placed[left].advance.wrapping_add(held.by)
         if right < settled {
-            for next in after[right] {
+            for next in joined.after[right] {
                 if (next.under & under) == 0 { continue }
                 let .Some(join) = join_shift(placed[right], placed[next.glyph]) else { continue }
                 out.check_through(g, pool, placed, (left, right, next.glyph), (left, next.glyph), apart.wrapping_add(join), held.by)
             }
         }
         if left < settled {
-            for last in before[left] {
+            for last in joined.before[left] {
                 if (last.under & under) == 0 { continue }
                 let .Some(join) = join_shift(placed[last.glyph], placed[left]) else { continue }
                 out.check_through(g, pool, placed, (last.glyph, left, right), (last.glyph, right), apart.wrapping_add(join), held.by)

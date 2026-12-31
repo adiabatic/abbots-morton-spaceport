@@ -8,7 +8,7 @@ import json
 
 import pytest
 
-from engine.pipeline import conform, fixtures, geometry, kernel_exec, spec_load, surface
+from engine.pipeline import conform, fixtures, kernel_exec, minting, spec_load
 from engine.pipeline.model import CellId, Condition, PolicyRecord, Settled, When
 from engine.pipeline.settle import (
     EDGE,
@@ -408,6 +408,32 @@ TEA_JAI_CONTEXT_NAMES = tuple(
 )
 
 
+def _drawn(spec, *settled):
+    """The glyph records of the settled cells, as `ams-build` draws them (`minting.realized`), in the order given."""
+    drawn = minting.realized(spec, [item.cell for item in settled])
+    return [drawn[item.cell] for item in settled]
+
+
+def _ink(record, x_origin: int = 0) -> set[tuple[int, int]]:
+    """The record's ink pixels as `(x, y)` in glyph space, shifted right by `x_origin`."""
+    height = len(record.bitmap)
+    return {
+        (x + x_origin, record.y_offset + height - 1 - row)
+        for row, line in enumerate(record.bitmap)
+        for x, pixel in enumerate(line)
+        if pixel == "#"
+    }
+
+
+def _joins_closed(left, right) -> bool:
+    """Whether the left record's exit and the right's entry, laid one on the other, leave the ink of the junction's row neither apart nor overlapping."""
+    y = left.exit[1]
+    shift = left.exit[0] - right.entry[0]
+    return max(x for x, row in _ink(left) if row == y) + 1 == min(
+        x for x, row in _ink(right, shift) if row == y
+    )
+
+
 @pytest.mark.parametrize("features", TEA_CLEARANCE_FEATURES)
 @pytest.mark.parametrize("names", TEA_CLEARANCE_NAMES)
 def test_half_tea_keeps_nonadjacent_ink_separate(real_spec, real_settled, names, features):
@@ -416,16 +442,13 @@ def test_half_tea_keeps_nonadjacent_ink_separate(real_spec, real_settled, names,
     predecessor, tea, follower = settled[index - 1 : index + 2]
     assert tea.cell.stance == "half" and tea.cell.entry is None
     assert predecessor.junction is None and tea.junction == follower.cell.entry == "x-height"
-    predecessor_record, tea_record, follower_record = (
-        geometry.realize(real_spec, surface.resolve_cell(real_spec, item.cell))
-        for item in (predecessor, tea, follower)
-    )
+    predecessor_record, tea_record, follower_record = _drawn(real_spec, predecessor, tea, follower)
     assert tea_record.exit is not None and follower_record.entry is not None
-    assert geometry.junction_gap(tea_record, follower_record, "x-height") == 0
+    assert _joins_closed(tea_record, follower_record)
     tea_origin = max(map(len, predecessor_record.bitmap)) + 1
     follower_origin = tea_origin + tea_record.exit[0] - follower_record.entry[0]
-    predecessor_ink = geometry.ink_cells(predecessor_record)
-    follower_ink = geometry.ink_cells(follower_record, follower_origin)
+    predecessor_ink = _ink(predecessor_record)
+    follower_ink = _ink(follower_record, follower_origin)
     assert min(x for x, y in follower_ink if y < 5) >= tea_origin
     assert (
         min(
@@ -456,15 +479,13 @@ def test_half_tea_keeps_the_jai_crown_narrow_in_context(real_spec, real_settled,
     assert tea.junction == follower.cell.entry == "x-height"
     if index:
         assert settled[index - 1].junction is None
-    tea_record, follower_record = (
-        geometry.realize(real_spec, surface.resolve_cell(real_spec, item.cell)) for item in (tea, follower)
-    )
-    assert geometry.junction_gap(tea_record, follower_record, "x-height") == 0
+    tea_record, follower_record = _drawn(real_spec, tea, follower)
     assert tea_record.exit is not None and follower_record.entry is not None
+    assert _joins_closed(tea_record, follower_record)
     follower_origin = tea_record.exit[0] - follower_record.entry[0]
-    tea_ink = geometry.ink_cells(tea_record)
+    tea_ink = _ink(tea_record)
     tea_x = min(x for x, y in tea_ink)
-    ink = {(x - tea_x, y) for x, y in tea_ink | geometry.ink_cells(follower_record, follower_origin)}
+    ink = {(x - tea_x, y) for x, y in tea_ink | _ink(follower_record, follower_origin)}
     expected_crown = {0, 1, 2, 3} | ({7, 8} if follower.cell.rune == "qsJai_qsUtter" else set())
     assert {x for x, y in ink if y == 5} == expected_crown
 

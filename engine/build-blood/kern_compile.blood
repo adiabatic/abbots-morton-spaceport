@@ -41,15 +41,18 @@ pub struct KernRequest { pub fonts: Vec<KernFont>, pub kern: KernSource }
 pub struct Recompiled { pub fonts: Vec<Written>, pub glyphs: Vec<u64>, pub features: u64, pub splice: u64 }
 
 /// The document of a kern request, or none when the text is another request's. A text that is no JSON is another's, which refuses it.
-pub fn kern_request_document(text: str) -> Option<ams_kernel.Json> fails { BuildError } {
+pub fn kern_request_document(text: str) -> Option<ams_kernel.Json> fails { BuildError } { request_document_of(text, KERN_REQUEST_FORMAT)? }
+
+/// The document of a request of a format, or none when the text is another request's. A text that is no JSON is another's, which refuses it.
+pub fn request_document_of(text: str, format: str) -> Option<ams_kernel.Json> fails { BuildError } {
     // A string can spell the format with escapes, so a text that lacks the format is another's only when it holds no escape.
-    if !text.contains(KERN_REQUEST_FORMAT) && !text.contains("\\") { return .None }
+    if !text.contains(format) && !text.contains("\\") { return .None }
     let read: Option<ams_kernel.Json> = try ams_kernel.parse_json(text)
     let .Some(doc) = read else { return .None }
     if doc.kind(doc.root) != .Object { return .None }
-    let .Some(format) = doc.field(doc.root, "format") else { return .None }
-    if !ams_sweep.is_the_text(doc, format, KERN_REQUEST_FORMAT) { return .None }
-    .Some(parse_request_json(text, KERN_REQUEST_FORMAT)?)
+    let .Some(told) = doc.field(doc.root, "format") else { return .None }
+    if !ams_sweep.is_the_text(doc, told, format) { return .None }
+    .Some(parse_request_json(text, format)?)
 }
 
 /// Reads the request a document holds.
@@ -91,6 +94,27 @@ priv fn kern_side(mut sides: KernSides, mut held: Map<str, u32>, leads: bool, na
     index
 }
 
+/// The sides of a resolution given by name: each glyph's leading and following side, and each pair's sides and value, with the word space's sides added ([`set_word_space`]). A side is named by its text on each face, so the leading and the following sides of one name are two.
+pub fn named_kern_sides(leading: [(str, str)], following: [(str, str)], values: [(str, str, i64)]) -> KernSides {
+    let sides = no_kern_sides()
+    let leads: Map<str, u32> = Map.new()
+    let follows: Map<str, u32> = Map.new()
+    for (glyph, name) in leading {
+        let side = kern_side(mut sides, mut leads, true, name)
+        sides.leading.push((glyph.clone(), side))
+    }
+    for (glyph, name) in following {
+        let side = kern_side(mut sides, mut follows, false, name)
+        sides.following.push((glyph.clone(), side))
+    }
+    for (lead, follow, by) in values {
+        let first = kern_side(mut sides, mut leads, true, lead)
+        sides.pairs.push((first, kern_side(mut sides, mut follows, false, follow), by))
+    }
+    set_word_space(mut sides)
+    sides
+}
+
 /// Reads the resolution a request carries, named by `named`: its sides and the anchors of the glyphs that have one. A side is named by its text on each face, so the leading and the following sides of one name are two.
 pub fn kern_resolution(doc: ams_kernel.Json, node: u32, named: str) -> (KernSides, Map<str, KernEnds>) fails { BuildError } {
     check_fields(doc, node, named, ["classes", "anchors"])?
@@ -100,37 +124,31 @@ pub fn kern_resolution(doc: ams_kernel.Json, node: u32, named: str) -> (KernSide
     if !ams_sweep.is_the_text(doc, format, CLASSES_FORMAT) {
         fail build_failure("$named.classes is not an $CLASSES_FORMAT document: its format is ${ams_sweep.json_value_text_of_build(doc, format)}")
     }
-    let sides = no_kern_sides()
-    let leading: Map<str, u32> = Map.new()
-    let following: Map<str, u32> = Map.new()
-    let lead_names = request_field(doc, classes, "leading")
-    check_mapping(doc, lead_names, "$named.classes.leading")?
-    for at in 0..doc.len(lead_names) {
-        let glyph = doc.key(lead_names, at).to_owned()
-        let name = request_text(doc, doc.value(lead_names, at), "$named.classes.leading.$glyph")?
-        let side = kern_side(mut sides, mut leading, true, name)
-        sides.leading.push((move glyph, side))
-    }
-    let follow_names = request_field(doc, classes, "following")
-    check_mapping(doc, follow_names, "$named.classes.following")?
-    for at in 0..doc.len(follow_names) {
-        let glyph = doc.key(follow_names, at).to_owned()
-        let name = request_text(doc, doc.value(follow_names, at), "$named.classes.following.$glyph")?
-        let side = kern_side(mut sides, mut following, false, name)
-        sides.following.push((move glyph, side))
+    let faces: Vec<Vec<(str, str)>> = []
+    for face in ["leading", "following"] {
+        let listed = request_field(doc, classes, face)
+        check_mapping(doc, listed, "$named.classes.$face")?
+        let glyphs: Vec<(str, str)> = []
+        for at in 0..doc.len(listed) {
+            let glyph = doc.key(listed, at).to_owned()
+            let name = request_text(doc, doc.value(listed, at), "$named.classes.$face.$glyph")?
+            glyphs.push((move glyph, name))
+        }
+        faces.push(move glyphs)
     }
     let values = request_field(doc, classes, "values")
     check_items(doc, values, "$named.classes.values")?
+    let pairs: Vec<(str, str, i64)> = []
     for at in 0..doc.len(values) {
         let item = doc.item(values, at)
         let what = "$named.classes.values[$at]"
         check_items(doc, item, what)?
         if doc.len(item) != 3 { fail build_failure("$what is not a leading side, a following side and a value") }
-        let lead = kern_side(mut sides, mut leading, true, request_text(doc, doc.item(item, 0), what)?)
-        let follow = kern_side(mut sides, mut following, false, request_text(doc, doc.item(item, 1), what)?)
-        sides.pairs.push((lead, follow, request_integer(doc, doc.item(item, 2), what)?))
+        let lead = request_text(doc, doc.item(item, 0), what)?
+        let follow = request_text(doc, doc.item(item, 1), what)?
+        pairs.push((lead, follow, request_integer(doc, doc.item(item, 2), what)?))
     }
-    set_word_space(mut sides)
+    let sides = named_kern_sides(faces[0], faces[1], pairs)
     let ends: Map<str, KernEnds> = Map.new()
     let anchors = request_field(doc, node, "anchors")
     check_mapping(doc, anchors, "$named.anchors")?

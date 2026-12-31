@@ -1,0 +1,96 @@
+// Tests of Mono's and Junior's glyphs and of Junior's kerning, over the letters of `overlay_index`.
+namespace ams_build
+
+/// The fixture with a Mono drawing of one row of five columns at `y_offset` 1 for every rune, ·Tea's half stance drawn `rows`, and `ss03` a cosmetic set.
+priv fn family_chain(ligature: bool, rows: [str]) -> Chain {
+    let index = overlay_index(ligature)
+    let mono = index.spec.symbols.intern("#####")
+    let drawn: Vec<ams_kernel.Sym> = []
+    for row in rows { drawn.push(index.spec.symbols.intern(row)) }
+    for at in 0..index.spec.root.runes.len() {
+        index.spec.root.runes[at].1.mono = .Some(ams_kernel.Bitmap { rows: [mono], y_offset: 1 })
+        if index.resolve(index.spec.root.runes[at].0) == "qsTea" { index.spec.root.runes[at].1.stances[0].1.bitmap.rows = drawn.clone() }
+    }
+    index.spec.root.registry.features[0].1.overlay = .Some(index.spec.symbols.intern("cosmetic"))
+    chain_of(move index)
+}
+
+/// Each record as `name=rows@y_offset`, the rows joined by `|`.
+priv fn family_told(family: FamilyGlyphs) -> Vec<str> {
+    let out: Vec<str> = []
+    for record in family.records { out.push("${record.name}=${std.text.join(record.bitmap, "|")}@${record.y_offset}") }
+    out
+}
+
+priv fn family_refused(c: Chain, extras: Extras) -> str {
+    let pool = c.pool.clone()
+    let made = try family_glyphs(c.index, mut pool, extras)
+    if made is .Err(error) { error.message.clone() } else { "" }
+}
+
+priv fn family_selector(c: Chain, fonts: [str]) -> Extras {
+    let extras = no_extras()
+    let .Some(tea) = c.pool.find("qsTea") else { assert false }
+    let .Some(half) = c.pool.find("half") else { assert false }
+    extras.variation_sequences.push(VariationSelector { selector: 0xFE01, fonts: fonts.to_vec(), runes: [(tea, half)] })
+    extras
+}
+
+test "Mono draws each letter's `mono:` drawing, Junior its bare glyph, and no ligature has one" {
+    let c = family_chain(true, [])
+    let family = family_glyphs(c.index, mut c.pool, no_extras())?
+    let raw = mint_raw(c.index, mut c.pool)?
+    let expected: Vec<str> = []
+    for glyph in raw.bare {
+        let name = c.pool.resolve(glyph.record.name).to_owned()
+        if name == "qsTea_qsOy" { continue }
+        expected.push("$name=#####@1")
+        expected.push("$name.prop=${std.text.join(pool_texts(c.pool, glyph.record.bitmap), "|")}@${glyph.record.y_offset}")
+    }
+    assert family_told(family) == expected && expected.len() == 6
+    assert family.letters == [("qsIt", "qsIt"), ("qsOy", "qsOy"), ("qsTea", "qsTea")]
+    assert family.drawn.len() == 3 && family.cells == [("qsIt", 0), ("qsOy", 1), ("qsTea", 2)]
+    let bare = family_chain(true, [])
+    bare.index.spec.root.runes[0].1.mono = .None
+    assert family_refused(bare, no_extras()) == "qsIt has no `mono:` drawing for Mono"
+}
+
+test "Junior has the copy a cosmetic set draws of a letter's unjoined cell, under Senior's name for it" {
+    let c = family_chain(false, [])
+    let extras = no_extras()
+    extras.cosmetic.push((c.pool.intern("qsTea"), [c.cosmetic_of("ss10", "full", "#"), c.cosmetic_of("ss03", "half", "  #"), c.cosmetic_of("ss03", "full", "##")]))
+    let family = family_glyphs(c.index, mut c.pool, extras)?
+    assert family_told(family).contains("qsTea.full.ss03.prop=##@1") && family_told(family).len() == 7
+    assert family.cosmetic.len() == 1 && family.cosmetic[0].tag == "ss03" && family.cosmetic[0].pairs == [("qsTea", "qsTea.full.ss03")]
+    assert family.letters[3] == ("qsTea.full.ss03", "qsTea") && family.cells[3] == ("qsTea.full.ss03", 2)
+}
+
+test "a variation sequence draws Junior's glyph as Senior's, and Mono's from the stance's base drawing" {
+    let c = family_chain(false, ["#####", "#####"])
+    let both = family_selector(c, ["mono", "junior"])
+    let family = family_glyphs(c.index, mut c.pool, both)?
+    let alone = family_selector(c, ["senior"])
+    let senior = mint_variation(c.index, mut c.pool, alone, [])?
+    let told = family_told(family)
+    assert told.contains("qsTea.half=#####|#####@0") && told.contains("qsTea.half.prop=${std.text.join(pool_texts(c.pool, senior.glyphs[0].record.bitmap), "|")}@${senior.glyphs[0].record.y_offset}")
+    assert family.letters[3] == ("qsTea.half", "qsTea")
+    for font in 0..2 {
+        assert family.sequences[font].len() == 1 && family.sequences[font][0].selector == 0xFE01 && family.sequences[font][0].bases.len() == 1
+        assert family.sequences[font][0].bases[0].codepoint == 58962 && family.sequences[font][0].bases[0].glyph == "qsTea.half"
+    }
+    let only = family_selector(c, ["junior"])
+    let junior = family_glyphs(c.index, mut c.pool, only)?
+    assert family_told(junior).len() == 7 && junior.sequences[0].is_empty() && junior.sequences[1].len() == 1
+    assert family_glyphs(c.index, mut c.pool, alone)?.records.len() == 6
+    assert family_refused(c, family_selector(c, ["mono"])) == "U+FE01 reaches Mono but not Junior, and Junior would take its Mono glyphs as its own"
+    let wide = family_chain(false, ["#####", "######"])
+    assert family_refused(wide, family_selector(wide, ["junior", "mono"])) == "U+FE01 selects qsTea's 'half' in Mono, which draws it from the stance's base bitmap, but its rows are 5, 6 columns wide, not 5"
+}
+
+test "Junior kerns its letters as Senior kerns their unjoined copies" {
+    let c = family_chain(false, [])
+    let family = family_glyphs(c.index, mut c.pool, no_extras())?
+    let code = fea_code_json(junior_kern(c.index, mut c.pool, stage_payload([stage_record(-2, "null", 0)])?, family)?)
+    assert code.contains("qs_kern_value_m100") && code.contains("\"qsTea\"") && code.contains("\"qsIt\"")
+    assert !fea_code_json(junior_kern(c.index, mut c.pool, stage_payload([])?, family)?).contains("qs_kern_value_m100")
+}

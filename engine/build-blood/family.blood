@@ -1,0 +1,259 @@
+// Mono and Junior: their Quikscript glyphs, drawn by the functions that draw Senior's, Junior's kerning, and the compile request that makes the two fonts from the spec. Neither font reads a settlement table.
+//
+// **The glyphs** ([`family_glyphs`]), each keyed as a glyph file keys its glyph: a bare name for a Mono drawing, `<name>.prop` for a Junior one. For each rune in the spec's order that has a code point and is no ligature, so that no ligature and no glyph that no text reaches has one:
+// - Mono's glyph is the rune's `mono:` drawing, which every such rune has.
+// - Junior's is its isolated cell ([`isolated_cell`]) drawn as Senior's bare glyph is (`mint.blood`), under the rune's name.
+// - Where a cosmetic set redraws the rune's unjoined cell of its default stance in Senior, Junior has the copy under the name Senior gives the copy of that cell (`mint.blood`).
+//
+// Then, for each variation selector in ascending order whose `fonts` names Mono or Junior, and each rune it names, the sequence's glyph takes the name of the unjoined cell of the stance it selects. Junior's is drawn as Senior draws it ([`variation_plan`]); Mono's is the stance's base drawing, whose rows must be [`MONO_COLUMNS`] wide. A selector that reaches Mono but not Junior is refused, since Junior would take its Mono glyphs as its own. A later glyph of a name takes the place of an earlier one.
+//
+// **Junior's kerning** ([`junior_kern`]) resolves the spec's kern records, as narrowed since most are for the joined forms and ligatures Junior lacks, over a table with no join row that lists every Junior letter beside every boundary, so every two of them meet at a break. No letter joins in Junior, so each stands as Senior sets its unjoined copy under ss10. A cosmetic copy is kerned as its letter, and a glyph that only a variation selector picks leads on a side of its own, so it is kerned before the word space alone, as in Senior. Where two records match the same pairs of Junior's and neither is written as the narrower, the first listed decides, which could be another than Senior's choice; test/test_latin_letter_spacing.py holds Junior's spacing to Senior's.
+//
+// **The request** that `compile` takes ([`FAMILY_REQUEST_FORMAT`]) is one JSON object, no object in it holding a key twice, with exactly these fields:
+// - `format`: [`FAMILY_REQUEST_FORMAT`].
+// - `spec`: the path of the spec dump (`ams-spec/1`).
+// - `kern`, `cosmetic` and `variation_sequences`: the kern records, the cosmetic records and the variation selectors, as a glyph chain's request holds them (`chain_request.blood`).
+// - `labels`: `{set: label}`, the name apps show for each stylistic set that has one.
+// - `glyph_files` and `glyph_names`: the glyph files in the order they merge and the glyph-name map (`font_data.blood`).
+// - `departure`: the path of Departure Mono, whose glyphs Mono bundles and whose layout tables it takes (`departure.blood`).
+// - `outputs`: `{"mono": <font>, "junior": <font>}`, each null for a font not made or `{"regular", "bold"}`, two paths, no two of the four one file.
+//
+// Mono takes Departure Mono's layout tables. Junior compiles its Latin features and then its Quikscript code (`junior.blood`) from the glyphs and the kerning above. Every font is made before a file is written, and the fonts are replaced all together or not at all (`write_files`). The answer is a compile's (`compile.blood`), Mono's fonts first. Everything this file refuses ends the run with exit status 1.
+namespace ams_build
+
+/// The value of a family request's `format`.
+pub const FAMILY_REQUEST_FORMAT: str = "ams-compile-family-request/1"
+/// How many columns wide Mono draws every glyph.
+pub const MONO_COLUMNS: u64 = 5
+
+priv const FAMILY_FIELDS: [str; 10] = ["format", "spec", "kern", "cosmetic", "variation_sequences", "labels", "glyph_files", "glyph_names", "departure", "outputs"]
+
+/// Mono's and Junior's Quikscript glyphs: the records in the order the fonts take them; the letter each Junior glyph draws, a bare letter naming itself; each cosmetic set's substitutions from letter to copy; each font's variation sequences, Mono's and then Junior's; Junior's letters' drawn cells; and the drawn cell each letter and each cosmetic copy is kerned as, by its index there.
+pub struct FamilyGlyphs {
+    pub records: Vec<RuneGlyph>,
+    pub letters: Vec<(str, str)>,
+    pub cosmetic: Vec<CosmeticSet>,
+    pub sequences: [Vec<VariationSequences>; 2],
+    pub drawn: Vec<ChainGlyph>,
+    pub cells: Vec<(str, u64)>,
+}
+
+/// Puts a value under a key, in the place of the key's value where it has one.
+priv fn family_put(mut pairs: Vec<(str, str)>, key: str, value: str) {
+    for at in 0..pairs.len() { if pairs[at].0 == key { pairs[at].1 = value.clone(); return } }
+    pairs.push((key.clone(), value.clone()))
+}
+
+priv fn family_record(mut records: Vec<RuneGlyph>, mut at: Map<str, u64>, name: str, bitmap: Vec<str>, y_offset: i64) {
+    let glyph = RuneGlyph { name: name.clone(), bitmap: bitmap.clone(), y_offset, advance_width: .None }
+    if at.lookup(name) is .Some(place) { records[place] = glyph; return }
+    at.insert(name.clone(), records.len())
+    records.push(glyph)
+}
+
+/// Puts a variation sequence among a font's, which stay in ascending order of selector and of code point.
+priv fn family_sequence(mut sequences: Vec<VariationSequences>, selector: u32, codepoint: u32, glyph: str) {
+    let slot = sequences.len()
+    for at in 0..sequences.len() { if sequences[at].selector == selector { slot = at } }
+    if slot == sequences.len() { sequences.push(VariationSequences { selector, bases: [] }) }
+    let bases: view Vec<VariationBase> = sequences[slot].bases
+    for at in 0..bases.len() { if bases[at].codepoint == codepoint { sequences[slot].bases[at].glyph = glyph.clone(); return } }
+    sequences[slot].bases.push(VariationBase { codepoint, glyph: glyph.clone() })
+    sequences[slot].bases.sort_by() { a, b => a.codepoint.cmp(b.codepoint) }
+}
+
+/// Mono's and Junior's Quikscript glyphs, as the file's opening comment says.
+pub fn family_glyphs(index: ams_kernel.Index, mut pool: ams_kernel.Interner, extras: Extras) -> FamilyGlyphs fails { BuildError } {
+    let out = FamilyGlyphs { records: [], letters: [], cosmetic: [], sequences: [[], []], drawn: [], cells: [] }
+    let at: Map<str, u64> = Map.new()
+    let sets = overlay_features(index, "cosmetic")
+    for entry in index.spec.root.runes {
+        let rune: view ams_kernel.Rune = entry.1
+        let composed = if rune.sequence is .Some(parts) { !parts.is_empty() } else { false }
+        if composed || rune.codepoint.is_none() { continue }
+        let name = index.resolve(entry.0).to_owned()
+        let .Some(mono) = rune.mono else { fail build_failure("$name has no `mono:` drawing for Mono") }
+        family_record(mut out.records, mut at, name, pool_texts(pool, mono.rows), mono.y_offset)
+        let cell = isolated_cell(index, entry.0)?
+        let record = realize(index, mut pool, cell, resolve_cell(index, pool, cell)?, entry.0)?
+        family_record(mut out.records, mut at, "$name.prop", pool_texts(pool, record.bitmap), record.y_offset)
+        family_put(mut out.letters, name, name)
+        out.cells.push((name.clone(), out.drawn.len()))
+        let .Some(default) = default_stance_of(rune) else { fail build_failure("$name has no stance") }
+        let unjoined = cell_of(entry.0, default, .None, .None)
+        if cosmetic_record(extras, unjoined, sets) is .Some(drawing) {
+            let feature = pool.resolve(drawing.feature).to_owned()
+            let copy = "${chain_label(index, pool, unjoined)?}.$feature"
+            family_record(mut out.records, mut at, "$copy.prop", pool_texts(pool, drawing.bitmap), drawing.y_offset)
+            let slot = out.cosmetic.len()
+            for place in 0..out.cosmetic.len() { if out.cosmetic[place].tag == feature { slot = place } }
+            if slot == out.cosmetic.len() { out.cosmetic.push(CosmeticSet { tag: feature.clone(), pairs: [] }) }
+            family_put(mut out.cosmetic[slot].pairs, name, copy)
+            family_put(mut out.letters, copy, name)
+            out.cells.push((copy, out.drawn.len()))
+        }
+        out.drawn.push(ChainGlyph { cell, record })
+    }
+    let order: Vec<(i64, u64)> = []
+    for place in 0..extras.variation_sequences.len() { order.push((extras.variation_sequences[place].selector, place)) }
+    order.sort()
+    for (selector, place) in order {
+        let entry: view VariationSelector = extras.variation_sequences[place]
+        let mono = has_text(entry.fonts, "mono")
+        let junior = has_text(entry.fonts, "junior")
+        if !mono && !junior { continue }
+        let told = font_data_codepoint(selector.to_u32())
+        if !junior { fail build_failure("$told reaches Mono but not Junior, and Junior would take its Mono glyphs as its own") }
+        for (rune_name, stance_name) in entry.runes {
+            let rune_text = pool.resolve(rune_name).to_owned()
+            let stance_text = pool.resolve(stance_name).to_owned()
+            let .Some(rune) = index.rune(rune_name) else { fail build_failure("$told selects $rune_text, which the spec does not model") }
+            let .Some(codepoint) = rune.codepoint else { fail build_failure("$told selects $rune_text, which has no code point") }
+            let .Some(stance) = stance_named(rune, stance_name) else { fail build_failure("$told selects $rune_text's '$stance_text', which is none of its stances") }
+            let cell = cell_of(rune_name, stance_name, .None, .None)
+            let glyph = chain_label(index, pool, cell)?
+            if mono {
+                let widths: Vec<u64> = []
+                for row in stance.bitmap.rows { widths.push(pool.resolve(row).len()) }
+                widths.sort()
+                widths.dedup()
+                if widths.len() != 1 || widths[0] != MONO_COLUMNS {
+                    let listed: Vec<str> = []
+                    for width in widths { listed.push("$width") }
+                    fail build_failure("$told selects $rune_text's '$stance_text' in Mono, which draws it from the stance's base bitmap, but its rows are ${std.text.join(listed, ", ")} columns wide, not $MONO_COLUMNS")
+                }
+                family_record(mut out.records, mut at, glyph, pool_texts(pool, stance.bitmap.rows), stance.bitmap.y_offset)
+            }
+            let planned = variation_plan(index, pool, cell)
+            let named = pool.intern(glyph)
+            let record = realize(index, mut pool, cell, planned.0, named)?
+            family_record(mut out.records, mut at, "$glyph.prop", pool_texts(pool, record.bitmap), record.y_offset)
+            family_put(mut out.letters, glyph, rune_text)
+            if mono { family_sequence(mut out.sequences[0], selector.to_u32(), codepoint.to_u32(), glyph) }
+            family_sequence(mut out.sequences[1], selector.to_u32(), codepoint.to_u32(), glyph)
+        }
+    }
+    out
+}
+
+/// Junior's kern code, as the file's opening comment says. `payload` is a request that holds the kern records alone.
+pub fn junior_kern(index: ams_kernel.Index, mut pool: ams_kernel.Interner, move payload: ams_kernel.KernRequest, family: FamilyGlyphs) -> Vec<FeaStatement> fails { BuildError } {
+    let request = move payload
+    request.narrowed = true
+    let labels: Vec<str> = []
+    for glyph in family.drawn {
+        push_request_cell(pool, mut request, glyph)
+        labels.push(pool.resolve(glyph.record.name).to_owned())
+    }
+    request.minted = family.drawn.len()
+    labels.sort()
+    let beside: Vec<ams_kernel.BesideList> = []
+    for _ in ams_kernel.BESIDE_KEYS {
+        let listed: Vec<ams_kernel.Sym> = []
+        for label in labels { listed.push(request.symbols.intern(label)) }
+        let reached: u32 = 1
+        beside.push(ams_kernel.BesideList { labels: listed, under: Vec.filled(labels.len(), reached) })
+    }
+    request.configs.push(request.symbols.intern("default"))
+    request.table = ams_kernel.TableInput { joins: "", beside, sets: [] }
+    let c = kern_collection(index, move request, ams_kernel.JoinTable { config: ams_kernel.EVERY_SET.clone(), sets: [], rows: [] })?
+    let collected = try c.collect()
+    let breaks = ams_kernel.Breaks.new()
+    match move collected {
+        .Ok(found) => { breaks = move found },
+        .Err(error) => { fail build_failure("Junior's kerning does not resolve: ${error.message}") },
+    }
+    let outcome = ams_kernel.resolve_breaks(index, c, breaks) catch { ams_kernel.KernFault { message } => fail build_failure(message) }
+    let resolution = match move outcome {
+        .Issues(issues) => {
+            let told: Vec<str> = []
+            for issue in issues { told.push("${issue.code}: ${issue.message}") }
+            fail build_failure("Junior's kerning does not resolve: ${std.text.join(told, "; ")}")
+        },
+        .Resolved(resolution) => resolution,
+    }
+    let names: Vec<str> = []
+    for side in resolution.sides.sides { names.push(side.name(c.request.symbols)) }
+    let drawn = family.drawn.len()
+    let faces: Vec<Vec<(str, str)>> = []
+    for list in [resolution.sides.leading.clone(), resolution.sides.following.clone()] {
+        let marks: Vec<(str, str)> = []
+        let side_of = Vec.filled(drawn, std.u32.MAX)
+        for (cell, side) in list {
+            if cell.to_u64() < drawn { side_of[cell.to_u64()] = side } else { marks.push((c.request.text(c.request.glyphs[cell.to_u64() - drawn].key).to_owned(), names[side].clone())) }
+        }
+        marks.sort()
+        for (glyph, cell) in family.cells {
+            if side_of[cell] == std.u32.MAX { fail build_failure("Junior's kerning gives $glyph no side on a face") }
+            marks.push((glyph.clone(), names[side_of[cell]].clone()))
+        }
+        faces.push(move marks)
+    }
+    for (glyph, _letter) in family.letters {
+        let kerned = false
+        for (held, _cell) in family.cells { kerned = kerned || held == glyph }
+        if !kerned { faces[0].push((glyph.clone(), glyph.clone())) }
+    }
+    let values: Vec<(str, str, i64)> = []
+    for pair in resolution.pairs { if pair.by != 0 { values.push((names[pair.leading].clone(), names[pair.following].clone(), pair.by)) } }
+    let ends: Map<str, KernEnds> = Map.new()
+    for glyph in family.drawn {
+        let entry = if glyph.record.entry.is_some() { glyph.record.entry } else { glyph.record.entry_curs_only }
+        if entry.is_some() || glyph.record.exit.is_some() { ends.insert(pool.resolve(glyph.record.name).to_owned(), KernEnds { entry, exit: glyph.record.exit }) }
+    }
+    resolved_kern_code(named_kern_sides(faces[0], faces[1], values), ends)?
+}
+
+/// Reads a family request and makes the fonts it asks for, in memory.
+pub fn run_family_request(doc: ams_kernel.Json, mut timings: CompileTimings, start: u64) -> Compiled needs { std.sys.Fs, std.sys.Clock } fails { BuildError } {
+    let top = doc.root
+    check_fields(doc, top, "the request", FAMILY_FIELDS)?
+    let index = read_spec_index(request_name(doc, request_field(doc, top, "spec"), "spec")?)?
+    let payload = ams_kernel.parse_kern_payload(doc, top) catch { ams_kernel.IngestError { message } => fail build_failure("kern: $message") }
+    let extras = RequestExtras { cosmetic: read_cosmetic(doc, request_field(doc, top, "cosmetic"))?, variation_sequences: read_selectors(doc, request_field(doc, top, "variation_sequences"))?, namer_dots: [] }
+    let labels = read_set_labels(doc, request_field(doc, top, "labels"), "labels")?
+    let glyph_files = request_texts(doc, request_field(doc, top, "glyph_files"), "glyph_files")?
+    let glyph_names = request_name(doc, request_field(doc, top, "glyph_names"), "glyph_names")?
+    let departure = request_name(doc, request_field(doc, top, "departure"), "departure")?
+    let outputs = request_field(doc, top, "outputs")
+    check_fields(doc, outputs, "outputs", ["mono", "junior"])?
+    let fonts: Vec<(Variant, str, str)> = []
+    for (variant, font) in [(Variant.Mono, "mono"), (Variant.Junior, "junior")] {
+        let node = request_field(doc, outputs, font)
+        if doc.kind(node) == .Null { continue }
+        check_fields(doc, node, "outputs.$font", ["regular", "bold"])?
+        let regular = request_name(doc, request_field(doc, node, "regular"), "outputs.$font.regular")?
+        fonts.push((variant, regular, request_name(doc, request_field(doc, node, "bold"), "outputs.$font.bold")?))
+    }
+    let pool = glyph_pool(index)
+    let pooled = extras.pooled(mut pool)
+    let family = family_glyphs(index, mut pool, pooled)?
+    let names = read_glyph_names(glyph_names)?
+    let sources = read_sources(glyph_files, names)?
+    let junior: Option<JuniorCode> = .None
+    for font in fonts {
+        if font.0 != .Junior { continue }
+        let shorts: Vec<str> = []
+        for class in index.spec.root.registry.predicate_classes { if index.resolve(class.0) == SHORTS_CLASS { for member in class.1 { shorts.push(index.resolve(member).to_owned()) } } }
+        shorts.sort()
+        let cosmetic_sets = pool_texts(pool, overlay_features(index, "cosmetic"))
+        let isolated_sets = pool_texts(pool, overlay_features(index, "isolated"))
+        let kern = junior_kern(index, mut pool, move payload, family)?
+        junior = .Some(JuniorCode { letters: family.letters.clone(), cosmetic: family.cosmetic.clone(), cosmetic_sets, isolated_sets, kern, labels: labels.clone(), shorts })
+        break
+    }
+    let made = Compiled { files: [], fonts: [] }
+    for (variant, regular, bold) in fonts {
+        let mono = variant == .Mono
+        let quikscript: Quikscript = .None
+        if !mono && junior is .Some(code) { quikscript = .Junior(code.clone()) }
+        let request = CompileRequest {
+            variant, glyphs: family.records.clone(), sequences: family.sequences[if mono { 0 } else { 1 }].clone(), glyph_files: .Some(glyph_files.clone()), glyph_names: glyph_names.clone(),
+            layout: if mono { .Departure(departure.clone()) } else { .Compile(.None) }, regular: regular.clone(), bold: .Some(bold.clone()),
+        }
+        let compiled = compile_from(request, names, .Some(sources.clone()), move quikscript, mut timings, start)?
+        for file in compiled.files { made.files.push(file.clone()) }
+        for font in compiled.fonts { made.fonts.push(font.clone()) }
+    }
+    made
+}

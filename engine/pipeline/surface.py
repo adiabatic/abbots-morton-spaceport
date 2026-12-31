@@ -1,7 +1,4 @@
-"""Cell enumeration and binding resolution. Each side's options are its declared rows plus `none`, filtered by pairings, `require`, and unlocks. A cell's bitmap comes from a matching explicit `cells:` binding, else from the side bindings, else the base bitmap, and a `cells:` binding can also override the anchor x positions.
-
-Pairings constrain two-sided cells only. One-sided and isolated cells always exist unless `require` removes them. A mid-word declined exit reaches this module as settlement's `ex-bind-<bitmap>` adjustment and resolves to the exit rows' `unjoined:` binding. The exit-none cell with no adjustment token is the boundary rendering: its exit was never declined, so `unjoined:` bindings do not apply and the base drawing stands.
-"""
+"""Cell enumeration, for the tests that hold the rune files to what a stance offers. Each side's options are its declared rows plus `none`, filtered by pairings, `require`, and unlocks. Pairings constrain two-sided cells only. One-sided and isolated cells always exist unless `require` removes them. `check_cell_bindings` warns about a `cells:` row that no enumerable cell matches. The plan a cell is drawn by is `ams-build`'s (`resolve_cell` in `engine/build-blood/surface.blood`)."""
 
 from __future__ import annotations
 
@@ -9,7 +6,6 @@ import warnings
 
 from engine.pipeline.model import (
     CellId,
-    CellPlan,
     Height,
     ResolvedSpec,
     Stance,
@@ -106,138 +102,12 @@ def enumerate_cells(
     return tuple(cell for cell, _tags in enumerate_cells_with_unlocks(spec, rune, features))
 
 
-def unlocks_for_cell(spec: ResolvedSpec, cell: CellId) -> tuple[Unlock, ...]:
-    """Every unlock record gating this cell; empty when the cell exists at default capability."""
-    bare = CellId(cell.rune, cell.stance, cell.entry, cell.exit, ())
-    if bare in enumerate_cells(spec, cell.rune, frozenset()):
-        return ()
-    for candidate, tags in enumerate_cells_with_unlocks(spec, cell.rune, _all_features(spec)):
-        if candidate == bare:
-            return tags
-    raise SpecError(
-        cell.rune, "", f"cell {bare} exists under no feature configuration; it cannot be resolved"
-    )
-
-
 def _matches_state(token: str, side: str | None, declared: dict[str, SurfaceRow]) -> bool:
     if token == "none":
         return side is None
     if token.endswith("-unjoined"):
         return side is None and token.removesuffix("-unjoined") in declared
     return side == token
-
-
-def resolve_cell(spec: ResolvedSpec, cell: CellId) -> CellPlan:
-    rune_obj = spec.runes[cell.rune]
-    if cell.stance not in rune_obj.stances:
-        raise SpecError(cell.rune, "", f"unknown stance {cell.stance!r} on {cell.rune}")
-    stance = rune_obj.stances[cell.stance]
-    entries, exits, _granted = effective_rows(spec, cell.rune, cell.stance, None)
-    if cell.entry is not None and cell.entry not in entries:
-        raise SpecError(
-            cell.rune, "", f"{cell} names entry {cell.entry!r}, which {cell.stance!r} never offers"
-        )
-    if cell.exit is not None and cell.exit not in exits:
-        raise SpecError(cell.rune, "", f"{cell} names exit {cell.exit!r}, which {cell.stance!r} never offers")
-
-    explicit = None
-    for binding in stance.surface.cells:
-        if _matches_state(binding.entry, cell.entry, entries) and _matches_state(
-            binding.exit, cell.exit, exits
-        ):
-            explicit = binding
-            break
-
-    entry_row = entries.get(cell.entry) if cell.entry is not None else None
-    exit_row = exits.get(cell.exit) if cell.exit is not None else None
-
-    bitmap_name: str | None = None
-    # An `unjoined:` binding applies when the bound exit's base-drawing ink must come off: when the cell exits live at a different height, or on a mid-word decline (settlement's `ex-bind-<bitmap>` adjustment). The exit-none cell with no adjustment token is the boundary rendering: its exit was never declined, so the base drawing stands, dangling anchor included. This matches settlement, which adds unjoined-binding tokens only for a mid-word decline.
-    unjoined_exit = cell.exit is not None or any(token.startswith("ex-bind-") for token in cell.adjustments)
-    if explicit is not None:
-        bitmap_name = explicit.bitmap
-    else:
-        candidates: dict[str, str] = {}
-        if entry_row is not None and entry_row.joined is not None:
-            candidates[entry_row.joined] = f"entry {cell.entry} joined: binding"
-        if unjoined_exit:
-            for height, row in exits.items():
-                if height != cell.exit and row.unjoined not in (None, "safe"):
-                    candidates[row.unjoined] = f"exit {height} unjoined: binding"
-        if len(candidates) > 1:
-            described = "; ".join(
-                f"{name!r} from the {source}" for name, source in sorted(candidates.items())
-            )
-            raise SpecError(
-                cell.rune,
-                f"stances.{cell.stance}.surface.cells",
-                f"cell {cell} has disagreeing side bindings ({described}) and no explicit cells: row; name the composition explicitly",
-            )
-        if candidates:
-            bitmap_name = next(iter(candidates))
-
-    joined_active = (
-        entry_row is not None
-        and entry_row.joined is not None
-        and (explicit is None or explicit.bitmap == entry_row.joined)
-    )
-    entry_x: int | None = None
-    if entry_row is not None:
-        if explicit is not None and explicit.entry_x is not None:
-            entry_x = explicit.entry_x
-        elif joined_active and entry_row.joined_x is not None:
-            entry_x = entry_row.joined_x
-        else:
-            entry_x = entry_row.x
-    exit_x: int | None = None
-    if exit_row is not None:
-        if explicit is not None and explicit.exit_x is not None:
-            exit_x = explicit.exit_x
-        else:
-            exit_x = exit_row.x
-
-    safety_checks = tuple(
-        ("exit", height)
-        for height, row in exits.items()
-        if height != cell.exit and row.unjoined in (None, "safe")
-    )
-
-    entry_curs_only = None
-    for height, row in entries.items():
-        if not row.selectable:
-            entry_curs_only = (row.x, spec.registry.heights[height])
-            break
-
-    unlock = None
-    tags = unlocks_for_cell(spec, cell)
-    if tags:
-        unlock = tags[0]
-
-    return CellPlan(
-        cell=cell,
-        bitmap=bitmap_name,
-        entry_x=entry_x,
-        exit_x=exit_x,
-        entry_stub=entry_row.stub if (explicit is None and entry_row is not None) else None,
-        exit_stub=exit_row.stub if (explicit is None and exit_row is not None) else None,
-        entry_curs_only=entry_curs_only,
-        exit_ink_y=exit_row.ink_y if exit_row is not None else None,
-        convention_exempt=tuple(
-            side
-            for side, row in (("entry", entry_row), ("exit", exit_row))
-            if row is not None and row.x_off_convention
-        ),
-        safety_checks=safety_checks,
-        unlock=unlock,
-    )
-
-
-def variation_plan(spec: ResolvedSpec, cell: CellId) -> tuple[CellPlan, str]:
-    """Return the plan a variation sequence draws `cell` by, the unjoined cell of the stance the registry names, and which drawing that is: the cell as `resolve_cell` binds it (`"unjoined cell"`), or, where no feature configuration has the cell (a stance whose surface requires an exit, as ·Utter's `alternate` does), the stance's base drawing (`"base drawing"`). `build_family.family_glyphs` draws Junior's sequences by it, and `ams-build` draws Senior's by the same choice (`variation_plan` in `engine/build-blood/surface.blood`), so the two fonts draw a sequence alike."""
-    try:
-        return resolve_cell(spec, cell), "unjoined cell"
-    except SpecError:
-        return CellPlan(cell=cell), "base drawing"
 
 
 def _ink_columns(row: str) -> list[int]:

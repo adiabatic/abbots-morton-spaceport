@@ -6,8 +6,6 @@ Each rune transcribes spec_load's resolved output for this rune set, not the raw
 
 There are two sets of ligatures. qsTea_qsOy forms unconditionally, so it tests the plain type-4 formation lookup. qsDay, qsUtter, qsLow, qsSee, and qsDay_qsUtter carry the late-formation guard's worked example, so the guard's FEA rows and the raw labels it changes can be tested without the loaded spec. That second set leaves out every policy record whose `when:` has a `then:` chain. A chained record opens a depth-3 or depth-4 window, and the mini spec stays at depth 2 so its table builds stay cheap; engine/test_conform.py's deep-slot tests use the real spec. The records that are kept carry their real YAML indices in `Provenance.path`, so gaps in the indices show which were left out. Apart from those chained records, a record is left out of `mini_spec` only where it is vacuous over its alphabet: without qsTea's full-baseline-entry refusal, ·Tea·Tea, ·Pea·Tea and an entered ·It·Tea would join, contradicting the rune files.
 
-`mint_cosmetic_glyphs` and `mint_variation_glyphs` mint the cosmetic copies and the glyphs the variation sequences select from a spec alone, with no table, for the tests of the full font's compile and of Junior's (engine/test_compile_exec.py, engine/test_build_family.py). The build mints them in `ams-build` (`engine/build-blood/mint.blood`), and engine/test_glyph_chain_exec.py holds these to its records over a kernel build of `mini_spec`.
-
 `kern_resolution` decodes the kern stage's resolution in a glyph chain's answer into a `kern.KernResolution`, for the tests that hold the kernel's resolution to `kern.resolve` (engine/test_glyph_chain_exec.py).
 
 `midword_glyphs` gives the namer dot's mid-word glyphs the glyph files hold, as `ams-build` takes them for a build, for the tests that compile the whole font.
@@ -32,7 +30,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
-from engine.pipeline import geometry, minting, row_delta, surface
+from engine.pipeline import row_delta
 from engine.pipeline.table import DecisionTable, JoinTable
 from engine.pipeline.model import (
     Bitmap,
@@ -1396,68 +1394,6 @@ def prospect_spec() -> ResolvedSpec:
         },
     )
     return ResolvedSpec(runes={"A": a, "B": b, "C": c, "D": d}, registry=registry)
-
-
-def mint_cosmetic_glyphs(
-    spec: ResolvedSpec, cell_glyphs: Mapping[CellId, GlyphRecord]
-) -> tuple[dict[CellId, GlyphRecord], dict[str, dict[str, str]]]:
-    """Return the cosmetic copies and, for each cosmetic set, the map from cell glyph to copy that its lookup substitutes (`engine/build-blood/emit_gsub.blood`), as `ams-build` mints them for the build. A copy (`model.cosmetic_copies`) is its cell's record under the copy's name with the cosmetic record's drawing: the cell has no anchor, so neither has the copy, and `spec_load` holds the drawing to its stance's width and `y_offset`, so the copy keeps the cell's advance. Copies are keyed under the synthetic `minting.RAW_STANCE`, after the cell's own adjustments, then the feature and the copy's name, so no cosmetic record or settled-cell reader takes one for a cell, and a locked cell's copy keeps the `locked` adjustment that gives it the cell's coverage-only cursive registrations (`cursive_registrations` in `engine/build-blood/emit_gpos.blood`)."""
-    names = {cell: record.name for cell, record in cell_glyphs.items()}
-    copies: dict[CellId, GlyphRecord] = {}
-    substitutions: dict[str, dict[str, str]] = {}
-    for copy_name, (cell, record) in sorted(cosmetic_copies(spec, names).items()):
-        source = cell_glyphs[cell]
-        copies[
-            CellId(cell.rune, minting.RAW_STANCE, None, None, (*cell.adjustments, record.feature, copy_name))
-        ] = replace(source, name=copy_name, bitmap=record.bitmap.rows, y_offset=record.bitmap.y_offset)
-        substitutions.setdefault(record.feature, {})[source.name] = copy_name
-    return copies, substitutions
-
-
-@dataclass(frozen=True)
-class VariationGlyphs:
-    """What `mint_variation_glyphs` gives the compile: the glyphs the variation sequences select, keyed by their unjoined cell, the cmap format 14 mapping (selector to base code point to glyph name), and one record per sequence for `pipeline_summary.json`, saying whether its glyph is the stance's unjoined cell or, where the stance has none, its base drawing."""
-
-    glyphs: dict[CellId, GlyphRecord]
-    sequences: dict[int, dict[int, str]]
-    report: tuple[dict, ...]
-
-
-def mint_variation_glyphs(
-    spec: ResolvedSpec, cell_glyphs: Mapping[CellId, GlyphRecord], font: str = "senior"
-) -> VariationGlyphs:
-    """Mint the glyph each variation sequence of `font` selects (`model.ScriptRegistry.variation_sequences`): the unjoined cell (no entry, no exit, no adjustment) of the stance the registry names, drawn as `surface.resolve_cell` binds it, or the stance's base drawing where the stance has no unjoined cell (a stance whose surface requires an exit, as ·Utter's `alternate` does), the choice `surface.variation_plan` makes for Junior's sequences too (`build_family`). Either way the glyph is named by the cell's label and carries no anchor, so no cursive lookup attaches it, and it is no settled cell: settlement reads only the raw cmap glyphs, so a sequence selects its glyph and no settlement rule names it, which read-back checks (`check_variation_glyphs` in `engine/build-blood/readback_gpos.blood`). A cell some table reaches is a settled cell the build mints already (`cell_glyphs`); its sequence names that glyph, and read-back then reports it, because the glyph is in settlement's classes. A rune the alphabet leaves out has no sequence. `ams-build` mints Senior's for the build."""
-    glyphs: dict[CellId, GlyphRecord] = {}
-    sequences: dict[int, dict[int, str]] = {}
-    report: list[dict] = []
-    for selector, entry in sorted(spec.registry.variation_sequences.items()):
-        if font not in entry.fonts:
-            continue
-        for rune_name, stance in entry.runes.items():
-            rune = spec.runes.get(rune_name)
-            if rune is None or rune.codepoint is None:
-                continue
-            cell = CellId(rune_name, stance, None, None, ())
-            name = cell_label(spec, cell)
-            settled = cell_glyphs.get(cell)
-            if settled is not None:
-                name = settled.name
-                drawn = "settled cell"
-            else:
-                plan, drawn = surface.variation_plan(spec, cell)
-                record = geometry.realize(spec, plan, name=name)
-                glyphs[cell] = replace(record, entry=None, exit=None, entry_curs_only=None, safety_checks=())
-            sequences.setdefault(selector, {})[rune.codepoint] = name
-            report.append(
-                {
-                    "selector": f"U+{selector:04X}",
-                    "rune": rune_name,
-                    "stance": stance,
-                    "glyph": name,
-                    "drawn": drawn,
-                }
-            )
-    return VariationGlyphs(glyphs, sequences, tuple(report))
 
 
 def _is_index(value: object, bound: int) -> bool:

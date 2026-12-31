@@ -28,7 +28,7 @@ from engine.test_kern import (
 )
 from engine.test_kern_glyphs import CELLS, MarkedTree, with_groups
 from engine.test_review_autosave import REPO, free_port
-from engine.test_review_kern_routes import REAL_SERVER_CHILD, Tree, block, facing, get, letters, mint, post
+from engine.test_review_kern_routes import REAL_SERVER_CHILD, Tree, block, facing, get, letters, post, reached
 
 ROWS = [
     (LIGATURE_FULL, TEA_FULL, "break"),
@@ -55,7 +55,7 @@ GROUPS = """\
 @pytest.fixture(autouse=True)
 def minted(monkeypatch):
     """Mint the test's cells the way engine/test_kern.py realizes them, since the handed tables have no decision table to read reachable cells from."""
-    monkeypatch.setattr(minting, "mint_cell_glyphs", mint)
+    monkeypatch.setattr(minting, "reachable_cells", reached)
 
 
 def pair(names: tuple[str, str], was: int, to: int) -> dict:
@@ -1023,7 +1023,7 @@ class TestTheMarks:
 
     @pytest.fixture
     def marked(self, tmp_path, monkeypatch) -> MarkedTree:
-        monkeypatch.setattr(minting, "mint_cell_glyphs", lambda spec, _built: realized(spec, CELLS))
+        monkeypatch.setattr(minting, "reachable_cells", lambda spec, _built: list(CELLS))
         return MarkedTree(tmp_path, punctuation=with_groups(GROUPS))
 
     def test_a_group_s_record_and_a_mark_s_hold_go_into_one_file_together(self, marked):

@@ -545,14 +545,8 @@ priv fn write_answer_texts(answer: i32, mut pen: ams_sweep.JsonPen, texts: [(str
     pen.end_map()
 }
 
-/// Writes the answer to a request whose stages ran to a descriptor. Its texts go out a part at a time, since the whole answer can be as large as everything `ran` holds.
-pub fn write_chain_answer(answer: i32, ask: ChainAsk, ran: ChainRan) needs { ams_sweep.Posix } fails { BuildError } {
-    let pool: view ams_kernel.Interner = ran.pool
-    let minted: view Minted = ran.minted
-    let pen = ams_sweep.JsonPen.new(ams_sweep.COMPACT)
-    pen.begin_map()
-    pen.key("format")
-    pen.text(CHAIN_ANSWER_FORMAT)
+/// Writes the answer's fields `glyphs`, `ss10_copies`, `ss10_sources`, `cosmetic_substitutions`, `cosmetic_sources` and `variation_sequences`.
+pub fn pen_minted(mut pen: ams_sweep.JsonPen, pool: ams_kernel.Interner, minted: Minted, realized: [ChainGlyph], ss10_sources: [(ams_kernel.Sym, ams_kernel.KernCell)]) {
     pen.key("glyphs")
     pen.begin_map()
     pen_glyphs(mut pen, pool, "cells", minted.cells)
@@ -561,12 +555,12 @@ pub fn write_chain_answer(answer: i32, ask: ChainAsk, ran: ChainRan) needs { ams
     pen_glyphs(mut pen, pool, "cosmetic", minted.cosmetic.glyphs)
     pen_glyphs(mut pen, pool, "variation", minted.variation.glyphs)
     pen_glyphs(mut pen, pool, "dots", minted.dots)
-    pen_glyphs(mut pen, pool, "realized", ran.resolved.realized)
+    pen_glyphs(mut pen, pool, "realized", realized)
     pen.end_map()
     pen.key("ss10_copies")
     pen_sym_pairs(mut pen, pool, minted.raw.ss10_copies)
     pen.key("ss10_sources")
-    pen_copy_sources(mut pen, pool, ran.resolved.ss10_sources)
+    pen_copy_sources(mut pen, pool, ss10_sources)
     pen.key("cosmetic_substitutions")
     pen.begin_map()
     for set in minted.cosmetic.substitutions {
@@ -592,6 +586,17 @@ pub fn write_chain_answer(answer: i32, ask: ChainAsk, ran: ChainRan) needs { ams
         pen.end_list()
     }
     pen.end_list()
+}
+
+/// Writes the answer to a request whose stages ran to a descriptor. Its texts go out a part at a time, since the whole answer can be as large as everything `ran` holds.
+pub fn write_chain_answer(answer: i32, ask: ChainAsk, ran: ChainRan) needs { ams_sweep.Posix } fails { BuildError } {
+    let pool: view ams_kernel.Interner = ran.pool
+    let minted: view Minted = ran.minted
+    let pen = ams_sweep.JsonPen.new(ams_sweep.COMPACT)
+    pen.begin_map()
+    pen.key("format")
+    pen.text(CHAIN_ANSWER_FORMAT)
+    pen_minted(mut pen, pool, minted, ran.resolved.realized, ran.resolved.ss10_sources)
     pen.key("summary")
     ran.summary.pen(mut pen)
     pen.key("defects")

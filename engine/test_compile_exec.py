@@ -1,4 +1,4 @@
-"""Tests for `engine/pipeline/compile_exec.py`, the boundary to the build binary's font compile (`engine/build-blood/compile.blood`), and for the fonts it compiles, through the binary: the request and the answer, a refusal raised as `FontCompileError`; the mini font, six glyphs of four mini-spec letters and a hand-written settlement lookup, shaped and classified; and the full font, the checked-in runes' raw glyphs and variation glyphs with the namer dot pair and the glyph files, held to Junior, which `build_family` compiles from the same glyph files, and Bold held to Regular through read-back. What the compile writes table by table is the build package's own tests' (`engine/build-blood/compile_tests.blood` and the tests of its compile modules) and `engine/test_program_runs_compile.py`'s."""
+"""Tests for `engine/pipeline/compile_exec.py`, the boundary to the build binary's font compile (`engine/build-blood/compile.blood`), and for the fonts it compiles, through the binary: the request and the answer, a refusal raised as `FontCompileError`; the mini font, six glyphs of four mini-spec letters beside the mini spec's bare glyphs and a hand-written settlement lookup, shaped and classified; and the full font, the checked-in runes' raw glyphs and variation glyphs with the namer dot pair and the glyph files, held to Junior, which `build_family` compiles from the same glyph files, and Bold held to Regular through read-back. What the compile writes table by table is the build package's own tests' (`engine/build-blood/compile_tests.blood` and the tests of its compile modules) and `engine/test_program_runs_compile.py`'s."""
 
 import json
 from types import SimpleNamespace
@@ -11,13 +11,12 @@ from engine.pipeline import (
     build_family,
     compile_exec,
     fixtures,
-    geometry,
     glyph_chain_exec,
     minting,
     readback_exec,
 )
 from engine.pipeline.fixtures import mini_spec
-from engine.pipeline.model import CellId, CellPlan, GlyphRecord
+from engine.pipeline.model import CellId, GlyphRecord
 from engine.pipeline.spec_load import load_default_spec
 
 NAME_IDS = (0, 1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 13, 14, 19)
@@ -46,10 +45,10 @@ def inputs():
         CellId("qsMay", "loop", "baseline", "x-height", ()),
         CellId("qsPea", "full", "y6", None, ()),
     ]
-    glyphs = {cell: geometry.realize(spec, CellPlan(cell=cell)) for cell in cells}
     tea_half = CellId("qsTea", "half", None, "x-height", ())
-    glyphs[tea_half] = geometry.realize(spec, CellPlan(cell=tea_half, entry_curs_only=(0, 8)))
-    names = {cell: record.name for cell, record in glyphs.items()}
+    drawn = minting.draw(spec, [*cells, tea_half])
+    glyphs = {**drawn.glyphs["bare"], **drawn.glyphs["cells"]}
+    names = {cell: record.name for cell, record in drawn.glyphs["cells"].items()}
     settle = [
         {"chain": "sub", "before": [], "at": [["qsIt"]], "after": ["qsMay"], "by": names[cells[1]]},
         {"chain": "sub", "before": [names[cells[1]]], "at": [["qsMay"]], "after": [], "by": names[cells[3]]},
@@ -169,8 +168,6 @@ class TestTheBoundary:
         }
         given = [compile_exec.kern_request([], [], kern)["kern"] for kern in (tmp_path / "k.json", {"a": 1})]
         assert given == [str(tmp_path / "k.json"), {"a": 1}]
-        parts = {"junior": {"letters": []}}
-        assert compile_exec.compiled_layout(parts) == {"compile": {"features": parts}}
         assert compile_exec.compiled_layout(None) == {"compile": {"features": None}}
 
     def test_a_refused_request_raises_with_the_binary_s_message_and_writes_nothing(self, tmp_path):
@@ -330,9 +327,9 @@ def _cmap14_sequences(font) -> dict[int, dict[int, str]]:
 def full(tmp_path_factory):
     """The checked-in runes' raw glyphs, the glyphs their variation sequences select, and the namer dot pair, compiled twice over rune feature code that substitutes nothing: once with the glyph files and Bold beside it, and once without, as the tests' mini fonts are. Junior Regular, which `build_family` builds from the same glyph files, is built beside them."""
     spec = load_default_spec()
-    bare, _copies, _ss10 = minting.mint_raw_glyphs(spec)
-    variation = fixtures.mint_variation_glyphs(spec, {})
-    glyphs = {**bare, **variation.glyphs, **glyph_chain_exec.namer_dot_glyphs()}
+    drawn = minting.draw(spec)
+    variation = SimpleNamespace(glyphs=drawn.glyphs["variation"], sequences=drawn.variation_sequences)
+    glyphs = {**drawn.glyphs["bare"], **variation.glyphs, **glyph_chain_exec.namer_dot_glyphs()}
     directory = tmp_path_factory.mktemp("full-font")
     regular = compile_exec.build_font(
         glyphs,
@@ -435,35 +432,6 @@ class TestTheFullFont:
     def test_the_variation_sequences_reach_both_cmaps(self, full):
         for path in (full.regular, full.bold):
             assert _cmap14_sequences(_open(path)) == full.variation.sequences
-
-
-class TestTheVariationGlyphs:
-    """`fixtures.mint_variation_glyphs` over the checked-in registry and runes."""
-
-    def test_each_sequence_selects_its_stance_unjoined_and_anchorless(self, full):
-        drawn = {(row["rune"], row["stance"]): row["drawn"] for row in full.variation.report}
-        assert drawn[("qsNo", "flipped")] == "unjoined cell"
-        assert drawn[("qsTea", "half")] == "unjoined cell"
-        # ·Utter's alternate requires an exit, so it has no unjoined cell, and the sequence takes its base drawing.
-        assert drawn[("qsUtter", "alternate")] == "base drawing"
-        for cell, record in full.variation.glyphs.items():
-            assert (cell.entry, cell.exit, cell.adjustments) == (None, None, ())
-            assert (record.entry, record.exit, record.entry_curs_only) == (None, None, None)
-        names = {name for mapping in full.variation.sequences.values() for name in mapping.values()}
-        assert names == {record.name for record in full.variation.glyphs.values()}
-        assert full.variation.sequences[0xFE00][0xE67A] == "qsUtter.alternate"
-
-    def test_a_sequence_whose_cell_settlement_reaches_names_the_settled_glyph(self, full):
-        cell = CellId("qsNo", "flipped", None, None, ())
-        settled = GlyphRecord(name="qsNo.flipped", bitmap=())
-        variation = fixtures.mint_variation_glyphs(full.spec, {cell: settled})
-        assert cell not in variation.glyphs
-        assert variation.sequences[0xFE00][0xE666] == "qsNo.flipped"
-        assert {row["drawn"] for row in variation.report if row["rune"] == "qsNo"} == {"settled cell"}
-
-    def test_only_the_named_font_carries_a_selector(self, full):
-        junior = fixtures.mint_variation_glyphs(full.spec, {}, font="junior")
-        assert set(junior.sequences) == {0xFE00}
 
 
 class TestSweepBinaryShapes:

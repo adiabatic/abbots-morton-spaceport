@@ -4,7 +4,7 @@
 //
 // Every font is made in memory before a file is written, so a run that fails writes nothing. Each file is then written beside its path and renamed over it once all are written, so a path holds its old bytes or its new ones whole. The temporary files of a run that is killed stay beside the paths, and the next run that writes there removes them, once they are older than a few seconds and no process holds them locked. The same request gives the same bytes on every run.
 //
-// `ams-build compile <request> [--timings]` reads one JSON object. `compile_exec.request_document` writes it. A request of [`KERN_REQUEST_FORMAT`] is a kern request instead (`kern_compile.blood`), which has the same answer.
+// `ams-build compile <request> [--timings]` reads one JSON object. `compile_exec.request_document` writes it. A request of [`KERN_REQUEST_FORMAT`] is a kern request instead (`kern_compile.blood`), and one of [`FAMILY_REQUEST_FORMAT`] a family request, which makes Mono and Junior from the spec (`family.blood`); both have the same answer.
 //
 // # The request
 //
@@ -676,7 +676,14 @@ pub fn run_compile(rest: [str]) needs { std.sys.Host, ams_sweep.Posix } fails { 
     let timings = CompileTimings.new()
     let text = font_data_text(named[0])?
     let kern = kern_request_document(text)?
-    let made: Compiled = if kern is .Some(doc) { run_kern_request(doc, mut timings, start)? } else {
+    let family = request_document_of(text, FAMILY_REQUEST_FORMAT)?
+    let made: Compiled = if kern is .Some(doc) { run_kern_request(doc, mut timings, start)? } else if family is .Some(doc) {
+        text = ""
+        let compiled = run_family_request(doc, mut timings, start)?
+        write_files(compiled.files)?
+        timings.record("compile_total", start)
+        compiled
+    } else {
         let request = parse_compile_request(text)?
         text = ""
         let compiled = compile_fonts(request, mut timings)?

@@ -1,7 +1,7 @@
 """Run `ams-build`'s font compile and decode what it answers: `ams-build compile` (`engine/build-blood/compile.blood`, whose opening comment specifies the request and the answer, and `engine/build-blood/kern_compile.blood`, whose opening comment specifies them for a kern request). Every font this repository builds comes from that compile.
 
 - A build and a `--kern-only` pass compile Senior Regular and Bold inside the after-tables run (`engine/pipeline/after_tables_exec.py`), whose request names the glyph files and the glyph-name map the whole Senior is compiled with as `font_data` lists them, and whose compile refusal is raised as `FontCompileError`.
-- `request_document` writes a compile request: Senior's from the glyph chain's records (`glyph_entries`), or Mono's and Junior's from `build_family.family_glyphs`' (`family_entries`), with the layout `compiled_layout` names (Junior's feature code from its parts, `junior_features`) or Departure Mono's for Mono (`departure_layout`). `kern_request` writes a kern request, which recompiles the rune kern lookups of fonts of this build. `run` runs one request through the binary and decodes its answer.
+- `request_document` writes a compile request from glyph records (`glyph_entries`), with the layout `compiled_layout` names or Departure Mono's for Mono (`departure_layout`). `kern_request` writes a kern request, which recompiles the rune kern lookups of fonts of this build, and `build_family.family_request` a family request, which makes Mono and Junior from the spec. `run` runs one request through the binary and decodes its answer.
 - `build_font` compiles Senior from glyph records and a list of Quikscript feature statements, for the tests that compile a font of their own; `with_kern` gives a font with its rune kern lookups recompiled from a resolution of the kern records or a list of kern statements, for the review app's live kern preview (`kern_routes.with_live_kern`), without building the binary, waiting out a build that is relinking it, or running past `KERN_TIMEOUT_S`.
 
 A request, a file or a font the binary refuses, its exit 1, raises `FontCompileError` with the binary's one-line message; a binary that is missing, gives no answer within `build_exec.TIMEOUT`, exits otherwise, or answers outside the specification raises `build_exec.RunError`.
@@ -74,48 +74,9 @@ def glyph_entries(records: Iterable[Any]) -> list[dict[str, Any]]:
     ]
 
 
-def family_entries(records: Mapping[str, Mapping[str, Any]]) -> list[dict[str, Any]]:
-    """A request's `glyphs` for Mono and Junior: the records `build_family.family_glyphs` makes, each under its key."""
-    return [
-        {
-            "name": key,
-            "bitmap": list(record["bitmap"]),
-            "y_offset": record.get("y_offset", 0),
-            "advance_width": record.get("advance_width"),
-        }
-        for key, record in records.items()
-    ]
-
-
-def junior_features(spec: Any, family: Any) -> dict[str, Any]:
-    """A request's `features` for Junior: the parts the binary writes Junior's feature code from (`engine/build-blood/junior.blood`), with the mid-word glyphs its glyph files give: each Junior Quikscript glyph and the letter it draws, each cosmetic set's substitutions, the registry's cosmetic and isolated overlay sets and its labels, the kern records resolved over Junior's glyphs (`build_family.junior_kern`), and the runes of the `shorts` predicate class."""
-    from engine.pipeline import build_family
-    from engine.pipeline.model import COSMETIC_OVERLAY, feature_labels
-
-    features = spec.registry.features
-    return {
-        "junior": {
-            "letters": [[glyph, letter] for glyph, letter in family.letters.items()],
-            "cosmetic": [
-                [tag, [[letter, copy] for letter, copy in pairs.items()]]
-                for tag, pairs in family.cosmetic.items()
-            ],
-            "cosmetic_sets": sorted(
-                tag for tag, info in features.items() if info.overlay == COSMETIC_OVERLAY
-            ),
-            "isolated_sets": sorted(
-                tag for tag, info in features.items() if info.overlay == build_family.ISOLATED_OVERLAY
-            ),
-            "kern": build_family.junior_kern(spec, family),
-            "labels": [[tag, label] for tag, label in feature_labels(spec).items()],
-            "shorts": sorted(spec.registry.predicate_classes.get(build_family.SHORTS_CLASS, frozenset())),
-        }
-    }
-
-
-def compiled_layout(features: Path | Mapping[str, Any] | None) -> dict[str, Any]:
-    """A request's `layout` for a layout the binary compiles: `features` is None for no Quikscript feature code, the path of a file that holds it as a JSON list of statements (`engine/build-blood/fea_code.blood`), or Junior's parts as `junior_features` gives them."""
-    return {"compile": {"features": str(features) if isinstance(features, Path) else features}}
+def compiled_layout(features: Path | None) -> dict[str, Any]:
+    """A request's `layout` for a layout the binary compiles: `features` is None for no Quikscript feature code, or the path of a file that holds it as a JSON list of statements (`engine/build-blood/fea_code.blood`)."""
+    return {"compile": {"features": None if features is None else str(features)}}
 
 
 def departure_layout(root: Path = REPO_ROOT) -> dict[str, Any]:
@@ -134,7 +95,7 @@ def request_document(
     regular: Path,
     bold: Path | None,
 ) -> dict[str, Any]:
-    """The compile request `engine/build-blood/compile.blood` reads: `variant` (`senior`, `junior` or `mono`), its `glyphs` (`glyph_entries`, `family_entries`), each selector's sequences, the glyph files (None for a Senior of the runes alone) and the glyph-name map, the request's `layout` as it stands (`compiled_layout`, `departure_layout`, or None for no layout tables), and the paths of Regular and Bold."""
+    """The compile request `engine/build-blood/compile.blood` reads: `variant` (`senior`, `junior` or `mono`), its `glyphs` (`glyph_entries`), each selector's sequences, the glyph files (None for a Senior of the runes alone) and the glyph-name map, the request's `layout` as it stands (`compiled_layout`, `departure_layout`, or None for no layout tables), and the paths of Regular and Bold."""
     return {
         "format": REQUEST_FORMAT,
         "variant": variant,

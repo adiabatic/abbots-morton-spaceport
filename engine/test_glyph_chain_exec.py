@@ -164,41 +164,26 @@ def _word_space_added(text: str, resolved: dict, selected: list[str]) -> None:
     )
 
 
-def _mints_as_python_does(spec: ResolvedSpec, build: Path, chain: glyph_chain_exec.GlyphChain) -> None:
-    """The answer's records, group by group and in order, are the ones the Python minting gives over the same tables (`minting.mint_cell_glyphs`, `mint_raw_glyphs`, `mint_cosmetic_glyphs`, `mint_variation_glyphs`, `namer_dot_glyphs`), which the review server's kern routes and the compile's and read-back's tests mint from, while a build compiles the binary's."""
-    cells = minting.mint_cell_glyphs(spec, _table(build)[0])
-    bare, copies, ss10_copies = minting.mint_raw_glyphs(spec)
-    cosmetic, substitutions = fixtures.mint_cosmetic_glyphs(spec, cells)
-    variation = fixtures.mint_variation_glyphs(spec, cells)
-    groups = chain.glyphs
-    for group, minted in (
-        ("cells", cells),
-        ("bare", bare),
-        ("copies", copies),
-        ("cosmetic", cosmetic),
-        ("variation", variation.glyphs),
-        ("dots", DOTS),
-    ):
-        assert list(groups[group].items()) == list(minted.items()), group
-    assert list(chain.ss10_copies.items()) == list(ss10_copies.items())
-    assert chain.cosmetic_substitutions == substitutions
-    assert list(chain.variation_sequences.items()) == list(variation.sequences.items())
-    assert chain.summary["variation_sequences"] == list(variation.report)
+def _draws_as_the_chain_mints(spec: ResolvedSpec, build: Path, chain: glyph_chain_exec.GlyphChain) -> None:
+    """A draw of the table's reachable cells (`minting.draw`, `engine/build-blood/draw.blood`), which the review server's kern routes and the tests that hand the kern stage cells of their own take their glyphs from, answers the chain's records group by group and in order, its overlay sources and its copies' substitutions and sequences: the namer dot's glyphs aside, which the chain alone draws."""
+    drawn = minting.draw(spec, minting.reachable_cells(spec, _table(build)[0]))
+    for group in ("cells", "bare", "copies", "cosmetic", "variation", "realized"):
+        assert list(drawn.glyphs[group].items()) == list(chain.glyphs[group].items()), group
+    assert list(chain.glyphs["dots"].items()) == list(DOTS.items()) and not drawn.glyphs["dots"]
+    assert list(drawn.ss10_copies.items()) == list(chain.ss10_copies.items())
+    assert drawn.ss10_sources == chain.ss10_sources and drawn.cosmetic_sources == chain.cosmetic_sources
+    assert drawn.cosmetic_substitutions == chain.cosmetic_substitutions
+    assert list(drawn.variation_sequences.items()) == list(chain.variation_sequences.items())
 
 
 def _kerned_breaks_as_the_review_server_checks_them(
     spec: ResolvedSpec, build: Path, chain: glyph_chain_exec.GlyphChain, allow: Collection[str] = ()
 ) -> None:
-    """The findings the answer has at kerned breaks are the ones the review server's check gives over the same records and kerned breaks (`defects.check_kerned_breaks`). The binary reports a break that a join row records before the others, so the two are compared sorted."""
+    """The findings the answer has at kerned breaks are the ones the review server's check gives over the same cells, join table and kerned breaks (`defects.check_kerned_breaks`, a draw's contact check), although the gates check a break that a join row records with the row and the draw checks every break alike. The binary's gates report a break that a join row records before the others, so the two are compared sorted."""
     table = _table(build)
     resolution = fixtures.kern_resolution(spec, chain, table)
-    cells = chain.glyphs["cells"]
-    report = defects.check_kerned_breaks(
-        frozenset(allow),
-        {**resolution.realized, **cells},
-        resolution.member_values(),
-        defects.cosmetic_glyphs(spec, cells),
-        defects.joined_cells(table[1], cells),
+    (report,) = defects.check_kerned_breaks(
+        spec, allow, chain.glyphs["cells"], [resolution.member_values()], table_module.joins_path(build)
     )
     for answered, checked in ((chain.errors, report.errors), (chain.blessed, report.blessed)):
         kerned = [defect for defect in answered if re.search(r":kern[+-]\d+$", defect.signature)]
@@ -221,7 +206,7 @@ def test_the_kernable_mini_build_answers_the_records_texts_resolution_and_findin
     assert list(chain.texts) == list(glyph_chain_exec.ANSWERABLE)
     assert chain.texts["kern_tsv"].startswith(kern.TSV_COMMENT)
     assert json.loads(chain.texts["glyph_facts"])["format"] == "ams-glyph-facts/1"
-    _mints_as_python_does(spec, builds["kernable"], chain)
+    _draws_as_the_chain_mints(spec, builds["kernable"], chain)
     _resolves_as_the_review_server_does(spec, builds["kernable"], chain)
     assert {"E-CONTACT", "E-DANGLE"} <= _codes(chain)
     assert chain.summary["defect_errors"] == _lines(chain.errors)
@@ -318,7 +303,7 @@ def test_cosmetic_sets_variation_sequences_and_kern_records_reach_the_answer(bui
     }
     assert any(".ss06" in signature for signature in overlaps)
     assert any(".ss06" not in signature for signature in overlaps)
-    _mints_as_python_does(spec, builds["kernable"], chain)
+    _draws_as_the_chain_mints(spec, builds["kernable"], chain)
     resolution = _resolves_as_the_review_server_does(spec, builds["kernable"], chain)
     _kerned_breaks_as_the_review_server_checks_them(spec, builds["kernable"], chain)
     allow = overlaps | {defect.signature for defect in chain.errors if ":touch:" in defect.signature}

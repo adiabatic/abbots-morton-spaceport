@@ -1,11 +1,11 @@
-"""The kern stage: it resolves the runes' `kern:` records over the pairs of settled cells that do not join, for the review server's kern routes, Junior's build (`build_family.junior_kern`) and the tests. `ams-build` turns the resolution into the font's `kern` lookup (`engine/build-blood/emit_gpos.blood`), and the defect gates place each kerned break where the font draws it (`member_values`).
+"""The kern stage: it resolves the runes' `kern:` records over the pairs of settled cells that do not join, for the review server's kern routes and the tests. `ams-build` turns the resolution into the font's `kern` lookup (`engine/build-blood/emit_gpos.blood`), and the defect gates place each kerned break where the font draws it (`member_values`).
 
 A build runs `ams-build`'s own stage (`engine/build-blood/kern_stage.blood`, in its glyph chain), which resolves in process through the kernel modules named below, plans the kern lookup from its resolution in the same process (`engine/build-blood/emit_gpos.blood`), and writes the coverage table `kern.tsv` and `kern-classes.json`; engine/test_glyph_chain_exec.py decodes that stage's resolution into a `KernResolution` and holds it, and both files' text, to this module's. The resolution is the kernel's either way: `resolve` hands the inputs below to one `resolve-kern` process (`kernel_exec.resolve_kern`) and decodes its answer into a `KernResolution`. That process collects the breaks (`engine/kernel-blood/kern_breaks.blood`), splits each rune's cells into sides (`engine/kernel-blood/kern_sides.blood`), matches the records against the breaks and decides each break's value, raising the errors of a record that matches nothing or conflicts with another (`engine/kernel-blood/kern_records.blood`: **Matching.**, **Tiers.**, which covers ligature inheritance and kern groups, and **Precedence.**), and groups the breaks into facing pairs, raising the error of a pair whose breaks take different values (`engine/kernel-blood/kern_pairs.blood`). The comments that open those files are the specification of each step. The stage's inputs:
 
 - The spec's kern records (`model.KernBlock`), which the spec loader parses and checks (`engine/spec-blood/kern.blood`), `spec_load` rebuilds from its kern payload, and the kernel's spec dump leaves out. A rune's `kern:` block sits beside its `policy:`, not in it, because policy shapes settlement and kerning reads settlement's result.
 - The join table, as the build parsed it from `joins-every-set.tsv`, of which the kernel makes each reported configuration's view (`reported_configs`) from the combinations each row is reached under, and takes it whole as well. The collection asserts over every row the invariant the design rests on (`Collection.add_join_rows` in `engine/kernel-blood/kern_breaks.blood`): a row is a `break` exactly when its left cell has no live exit and its right cell has no live entry. A violation raises `KernInternalError` naming the row.
 - The pairs a ZWNJ separates, which no join row records. The windows head lists the cells settled immediately before a ZWNJ and the cells settled immediately after one (`table.DecisionTable.zwnj_before` and `zwnj_after`, which the kernel's fold gathers: `Grain.beside` in `engine/kernel-blood/fold.blood`), each with the combinations it is beside under, and every cell of the first set meets every cell of the second across a ZWNJ in some text, so the collection takes their product under each configuration as that configuration's breaks (`Collection.add_across`). A cell after a ZWNJ is the `.locked` copy of a word-initial cell (or, for a rune with no entry on any stance, the word-initial cell itself), drawn and spaced as that cell is, so it lands on the following side its twin is on whenever both meet a break. A head that does not list the ZWNJ cells, or lists none on one side although the spec can settle a letter beside a ZWNJ (`Collection.across`), or a cell before a ZWNJ with a live exit or after one with a live entry, raises `KernInternalError`.
-- The letters' ss10 copies (`minting.mint_raw_glyphs`). Under the isolated overlay nothing forms or joins, so every ordered pair of letters is a break between their copies (`Collection.add_under`). A copy is drawn from its letter's isolated cell (`geometry.isolated_cell`) with its anchors stripped, so the stage treats the copy as that cell: it is a member of the cell's sides, records match it as they match the cell, and its pairs carry each overlay configuration (`overlay_configs`). A copy whose isolated cell has a live exit would break that rule, and raises `KernInternalError`; no rune draws one.
+- The letters' ss10 copies (`minting.mint_raw_glyphs`), and their source cells' glyph records (`overlay_sources`). Under the isolated overlay nothing forms or joins, so every ordered pair of letters is a break between their copies (`Collection.add_under`). A copy is drawn from its letter's isolated cell with its anchors stripped (`engine/build-blood/mint.blood`), so the stage treats the copy as that cell: it is a member of the cell's sides, records match it as they match the cell, and its pairs carry each overlay configuration (`overlay_configs`). A copy whose isolated cell has a live exit would break that rule, and raises `KernInternalError`; no rune draws one.
 - The realized glyph records, which give each cell its ink and its advance as the font compile advances them (`engine/build-blood/assembly.blood`; `advance` in `engine/kernel-blood/kern_sides.blood`): the drawing's width and a blank pixel on its right.
 
 - The kern glyphs (`ResolvedSpec.kern_glyphs`): the punctuation marks the registry lists, each one cell of its own (`model.kern_glyph_cell`) with the drawing and the advance the loader gave it. The collection gives each its breaks with the letters (`Collection.add_beside_glyphs`): the cells the windows head lists beside the run edge under each configuration, since the font settles a letter beside a mark as it settles one there, or beside the namer dot for the dot's two glyphs, the cells beside a ZWNJ, and the overlay's source cells; and its breaks with the other marks, every one of which it meets in every configuration (`Collection.add_marks`). A mark's own records live in its `KernGlyph.kern`, a record names one with `right.glyph`, and a mark is one side on each face, named by its glyph.
@@ -27,7 +27,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 
-from engine.pipeline import conform, geometry, kernel_exec, surface
+from engine.pipeline import conform, kernel_exec, minting
 from engine.pipeline.model import (
     CellId,
     GlyphRecord,
@@ -147,7 +147,7 @@ class KernResolution:
         return leading, following
 
     def check_joins(self, glyphs: Mapping[CellId, GlyphRecord]) -> None:
-        """Raise `KernPlanError` where the build would refuse the resolution's kern lookup, with the build's message: a settled cell's glyph on the leading side of a kerned pair has an exit anchor, or one on the following side an entry anchor, live or coverage-only. The review server checks an edit with it in its own process, before it writes a rune file, so no missing or stale build binary stands between the user and an edit. engine/test_kern.py holds it to `ams-build`'s."""
+        """Raise `KernPlanError` where the build would refuse the resolution's kern lookup, with the build's message: a settled cell's glyph on the leading side of a kerned pair has an exit anchor, or one on the following side an entry anchor, live or coverage-only. The review server checks an edit with it before it writes a rune file. engine/test_kern.py holds it to `ams-build`'s."""
         leading, following = self.glyph_sides(glyphs)
         records = {record.name: record for record in glyphs.values()}
         rows: dict[Side, list[tuple[int, Side]]] = {}
@@ -169,7 +169,7 @@ class KernResolution:
                 anchor = record.entry if record.entry is not None else record.entry_curs_only
                 if anchor is not None:
                     raise KernPlanError(
-                        f"{name} carries a cursive entry anchor at {anchor} but follows a kerned break, so the kern lookup would read it after a glyph it adjusts; a `selectable: false` entry row gives every cell of its stance that anchor (`surface.resolve_cell`). Remove the kern records that reach its following side ({following[name].name}), or give the stance's entry row `selectable: true`"
+                        f"{name} carries a cursive entry anchor at {anchor} but follows a kerned break, so the kern lookup would read it after a glyph it adjusts; a `selectable: false` entry row gives every cell of its stance that anchor (`resolve_cell` in `engine/build-blood/surface.blood`). Remove the kern records that reach its following side ({following[name].name}), or give the stance's entry row `selectable: true`"
                     )
 
     def member_values(self) -> dict[CellPair, int]:
@@ -182,35 +182,44 @@ def reported_configs(joins: JoinTable) -> tuple[str, ...]:
     return conform.reported_configs(joins.sets)
 
 
+def overlay_sources(
+    spec: ResolvedSpec,
+    glyphs: Mapping[CellId, GlyphRecord],
+    ss10_copies: Mapping[str, str] | None,
+    *,
+    build: bool = True,
+) -> tuple[dict[str, CellId], dict[CellId, GlyphRecord]]:
+    """Return each ss10 copy's source cell, its letter's isolated cell, and the glyph record of each source cell `glyphs` does not hold, under its label, as `ams-build` draws them (`minting.draw`), none without a copy. With `build` false the binary a build left runs."""
+    copies = set((ss10_copies or {}).values())
+    if not copies:
+        return {}, {}
+    drawn = minting.draw(spec, build=build)
+    sources = {copy: cell for copy, cell in drawn.ss10_sources.items() if copy in copies}
+    held = set(sources.values())
+    return sources, {
+        cell: record
+        for cell, record in drawn.glyphs["realized"].items()
+        if cell in held and cell not in glyphs
+    }
+
+
 def _kernel_inputs(
     spec: ResolvedSpec,
     table: tuple[DecisionTable, JoinTable],
     glyphs: Mapping[CellId, GlyphRecord],
-    ss10_copies: Mapping[str, str] | None,
-) -> tuple[dict[str, CellId], dict[CellId, GlyphRecord], tuple]:
-    """Return what the kernel's kern subcommands read beside the spec: each ss10 copy's source cell, the glyph records realized for the sources no settlement minted, and the five request arguments `kernel_exec.resolve_kern` takes after the spec (the minted cells, the realized ones, the reported configurations, the table, and each copy with its source cell's index)."""
-    copies = ss10_copies or {}
-    sources: dict[str, CellId] = {}
-    for rune in spec.runes:
-        copy = copies.get(rune)
-        if copy is not None:
-            sources[copy] = geometry.isolated_cell(spec, rune)
-    realized: dict[CellId, GlyphRecord] = {}
-    for source in sources.values():
-        if source not in glyphs and source not in realized:
-            realized[source] = geometry.realize(
-                spec, surface.resolve_cell(spec, source), name=cell_label(spec, source)
-            )
+    overlay: tuple[Mapping[str, CellId], Mapping[CellId, GlyphRecord]],
+) -> tuple:
+    """Return the five request arguments `kernel_exec.resolve_kern` takes after the spec: the minted cells, the realized ones, the reported configurations, the table, and each copy with its source cell's index."""
+    sources, realized = overlay
     position = {cell: index for index, cell in enumerate(glyphs)}
     position.update({cell: len(glyphs) + index for index, cell in enumerate(realized)})
-    inputs = (
+    return (
         list(glyphs.items()),
         list(realized.items()),
         reported_configs(table[1]),
         table,
         [(copy, position[source]) for copy, source in sources.items()],
     )
-    return sources, realized, inputs
 
 
 def _check_configs(spec: ResolvedSpec, joins: JoinTable, configs: Sequence[str]) -> None:
@@ -290,10 +299,13 @@ def resolve(
     ss10_copies: Mapping[str, str] | None = None,
     *,
     build: bool = True,
+    overlay: tuple[Mapping[str, CellId], Mapping[CellId, GlyphRecord]] | None = None,
 ) -> KernResolution:
-    """Resolve the spec's kern records over the breaks of the table `table`, a `(decision, joins)` pair (the join rows' breaks and the pairs a ZWNJ separates, under each reported configuration and the table whole), the overlay's pairs of `ss10_copies` and the kern glyphs' breaks, as the module docstring says, through the kernel's `resolve-kern` (`kernel_exec.resolve_kern`), which collects the breaks and resolves the records in one process, and decode its answer into a `KernResolution` (`_resolution_of`). Of the decision table only the cells it lists beside each boundary and their combinations are read; `glyphs` are the minted cells' glyph records, whose names are the labels the table names cells by. Each letter `ss10_copies` maps to a copy has its isolated cell (`geometry.isolated_cell`) as the copy's source cell, realized here when no settlement minted it. With `build` false the kernel binary a build left runs and no compiler does, as the review server's kern routes ask. Raises `KernError` with the authoring errors the kernel reports, none of them on a narrowed spec (`engine/kernel-blood/kern_records.blood`, **Precedence.**, and `narrowed_sides` in `engine/kernel-blood/kern_sides.blood`), and `KernInternalError` with the kernel's message when an invariant the stage rests on fails."""
-    sources, realized, inputs = _kernel_inputs(spec, table, glyphs, ss10_copies)
-    answer = kernel_exec.resolve_kern(spec, *inputs, build=build)
+    """Resolve the spec's kern records over the breaks of the table `table`, a `(decision, joins)` pair (the join rows' breaks and the pairs a ZWNJ separates, under each reported configuration and the table whole), the overlay's pairs of `ss10_copies` and the kern glyphs' breaks, as the module docstring says, through the kernel's `resolve-kern` (`kernel_exec.resolve_kern`), which collects the breaks and resolves the records in one process, and decode its answer into a `KernResolution` (`_resolution_of`). Of the decision table only the cells it lists beside each boundary and their combinations are read; `glyphs` are the minted cells' glyph records, whose names are the labels the table names cells by. Each letter `ss10_copies` maps to a copy has its isolated cell as the copy's source cell, drawn by `ams-build` when no settlement minted it (`overlay_sources`, which a caller that has called it gives as `overlay`). With `build` false the binaries a build left run and no compiler does, as the review server's kern routes ask. Raises `KernError` with the authoring errors the kernel reports, none of them on a narrowed spec (`engine/kernel-blood/kern_records.blood`, **Precedence.**, and `narrowed_sides` in `engine/kernel-blood/kern_sides.blood`), and `KernInternalError` with the kernel's message when an invariant the stage rests on fails."""
+    sources, realized = overlay or overlay_sources(spec, glyphs, ss10_copies, build=build)
+    answer = kernel_exec.resolve_kern(
+        spec, *_kernel_inputs(spec, table, glyphs, (sources, realized)), build=build
+    )
     return _resolution_of(spec, table, glyphs, answer, sources, realized)
 
 

@@ -47,7 +47,7 @@ class RelinkingError(RunError):
 
 
 class StaleError(RunError):
-    """The binary is not the one its sources build, and the caller builds nothing (`spawn` without `wait_for_relink`)."""
+    """The binary is not the one its sources build, and the caller builds nothing (`spawn` without `wait_for_relink`, `require_prebuilt`)."""
 
 
 class _RelinkLock:
@@ -74,6 +74,12 @@ class _RelinkLock:
 def _no_binary() -> RunError:
     return RunError(
         f"no build binary at {BINARY} — run `make build-build` first, or let the caller's build_binary() build it"
+    )
+
+
+def _stale() -> StaleError:
+    return StaleError(
+        f"the build binary at {BINARY} is not the one its sources build; run `make build-build` or a build"
     )
 
 
@@ -164,6 +170,15 @@ def ensure_built() -> None:
     _BUILT = True
 
 
+def require_prebuilt() -> None:
+    """Return when the binary is the one its sources build, comments aside (`runs_other_code`), and raise `RunError` when there is none and `StaleError` when it is another. The relink lock is held shared, so a build elsewhere that is replacing the file is waited for. A caller that never builds and can wait for a relink asks this before it spawns, as `kernel_exec._require_prebuilt_binary` is asked for the kernel."""
+    with _RelinkLock(fcntl.LOCK_SH):
+        if not BINARY.is_file():
+            raise _no_binary()
+        if runs_other_code():
+            raise _stale()
+
+
 def spawn(
     arguments: Sequence[str],
     *,
@@ -176,9 +191,7 @@ def spawn(
     try:
         with _RelinkLock(fcntl.LOCK_SH if wait_for_relink else fcntl.LOCK_SH | fcntl.LOCK_NB):
             if not wait_for_relink and BINARY.is_file() and runs_other_code():
-                raise StaleError(
-                    f"the build binary at {BINARY} is not the one its sources build; run `make build-build` or a build"
-                )
+                raise _stale()
             return subprocess.Popen(
                 [str(BINARY), *arguments],
                 stdin=stdin,

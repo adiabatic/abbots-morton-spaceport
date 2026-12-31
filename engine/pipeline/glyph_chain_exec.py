@@ -143,6 +143,30 @@ def namer_dot_glyphs() -> dict[CellId, GlyphRecord]:
     return records
 
 
+def spec_extras(spec: ResolvedSpec) -> dict[str, Any]:
+    """The request fields `kern`, `cosmetic` and `variation_sequences`, which hold what the spec dump leaves out and minting reads: the kern records (`kernel_io.kern_payload`), each rune's cosmetic records, and the registry's variation selectors. A family request (`build_family`) carries them too."""
+    return {
+        "kern": kernel_io.kern_payload(spec),
+        "cosmetic": {
+            name: [
+                {
+                    "feature": record.feature,
+                    "stance": record.stance,
+                    "bitmap": list(record.bitmap.rows),
+                    "y_offset": record.bitmap.y_offset,
+                }
+                for record in rune.cosmetic
+            ]
+            for name, rune in spec.runes.items()
+            if rune.cosmetic
+        },
+        "variation_sequences": [
+            {"selector": selector, "fonts": list(entry.fonts), "runes": dict(entry.runes)}
+            for selector, entry in spec.registry.variation_sequences.items()
+        ],
+    }
+
+
 def request_document(
     spec: ResolvedSpec,
     out_dir: Path,
@@ -164,24 +188,7 @@ def request_document(
         "inputs": inputs,
         "table": table_paths(out_dir, joins),
         "configs": list(conform.reported_configs(conform.table_sets(spec)) if configs is None else configs),
-        "kern": kernel_io.kern_payload(spec),
-        "cosmetic": {
-            name: [
-                {
-                    "feature": record.feature,
-                    "stance": record.stance,
-                    "bitmap": list(record.bitmap.rows),
-                    "y_offset": record.bitmap.y_offset,
-                }
-                for record in rune.cosmetic
-            ]
-            for name, rune in spec.runes.items()
-            if rune.cosmetic
-        },
-        "variation_sequences": [
-            {"selector": selector, "fonts": list(entry.fonts), "runes": dict(entry.runes)}
-            for selector, entry in spec.registry.variation_sequences.items()
-        ],
+        **spec_extras(spec),
         "namer_dots": [
             {"name": name, "bitmap": list(dots[name].bitmap), "y_offset": dots[name].y_offset}
             for name in NAMER_DOTS
@@ -363,21 +370,8 @@ def parse_answer(stdout: bytes) -> Any:
         raise GlyphChainAnswerError(f"glyph-chain answered text that is not JSON: {error}") from None
 
 
-def decode_answer(answer: Any, answered: Sequence[str] = ()) -> GlyphChain:
-    """Decode one answer, parsed (`parse_answer`), to a request whose `answered` names the files of `ANSWERABLE` it asked for, raising `kern.KernError` or `kern.KernInternalError` for the kern stage's refusals and `GlyphChainAnswerError` for anything the specification does not allow: among them an issue that is not `[code, message]`, a code point a selector maps twice, texts for other files than `answered` names, and an `emission` beside the chain's fields."""
-    if not isinstance(answer, dict) or answer.get("format") != ANSWER_FORMAT:
-        raise _refuse("a document of another format", f"{answer!r:.200}")
-    if tuple(answer) == ("format", "kern_issues"):
-        issues = answer["kern_issues"]
-        if not isinstance(issues, list) or not issues:
-            raise _refuse("kern issues", issues)
-        pairs = [_strings(item, "an issue") for item in issues]
-        if any(len(pair) != 2 for pair in pairs):
-            raise _refuse("an issue that is not [code, message]", issues)
-        raise kern.KernError([(code, message) for code, message in pairs])
-    if tuple(answer) == ("format", "kern_internal"):
-        raise kern.KernInternalError(_string(answer["kern_internal"], "an internal message"))
-    fields = _object(answer, ANSWER_KEYS, "an answer")
+def decode_minted(fields: Mapping[str, Any]) -> dict[str, Any]:
+    """The glyph fields of an answer, `glyphs` to `variation_sequences`, as `GlyphChain`'s fields of the same names, which a draw's answer has too (`engine/build-blood/draw.blood`), raising `GlyphChainAnswerError` for any the specification does not allow, a code point that a selector maps twice among them."""
     groups = _object(fields["glyphs"], GLYPH_GROUPS, "the glyphs")
     glyphs = {group: _records(groups[group], group) for group in GLYPH_GROUPS}
     substitutions = fields["cosmetic_substitutions"]
@@ -401,6 +395,34 @@ def decode_answer(answer: Any, answered: Sequence[str] = ()) -> GlyphChain:
         if selector in sequences:
             raise _refuse("a selector twice", item)
         sequences[selector] = mapped
+    return {
+        "glyphs": glyphs,
+        "ss10_copies": _string_map(fields["ss10_copies"], "the ss10 copies"),
+        "ss10_sources": _sources(fields["ss10_sources"], "the ss10 copies' sources"),
+        "cosmetic_sources": _sources(fields["cosmetic_sources"], "the cosmetic copies' sources"),
+        "cosmetic_substitutions": {
+            _string(feature, "a cosmetic set"): _string_map(pairs, "a cosmetic set's substitutions")
+            for feature, pairs in substitutions.items()
+        },
+        "variation_sequences": sequences,
+    }
+
+
+def decode_answer(answer: Any, answered: Sequence[str] = ()) -> GlyphChain:
+    """Decode one answer, parsed (`parse_answer`), to a request whose `answered` names the files of `ANSWERABLE` it asked for, raising `kern.KernError` or `kern.KernInternalError` for the kern stage's refusals and `GlyphChainAnswerError` for anything the specification does not allow: among them an issue that is not `[code, message]`, a code point a selector maps twice, texts for other files than `answered` names, and an `emission` beside the chain's fields."""
+    if not isinstance(answer, dict) or answer.get("format") != ANSWER_FORMAT:
+        raise _refuse("a document of another format", f"{answer!r:.200}")
+    if tuple(answer) == ("format", "kern_issues"):
+        issues = answer["kern_issues"]
+        if not isinstance(issues, list) or not issues:
+            raise _refuse("kern issues", issues)
+        pairs = [_strings(item, "an issue") for item in issues]
+        if any(len(pair) != 2 for pair in pairs):
+            raise _refuse("an issue that is not [code, message]", issues)
+        raise kern.KernError([(code, message) for code, message in pairs])
+    if tuple(answer) == ("format", "kern_internal"):
+        raise kern.KernInternalError(_string(answer["kern_internal"], "an internal message"))
+    fields = _object(answer, ANSWER_KEYS, "an answer")
     found = _object(fields["defects"], DEFECT_KEYS, "the defects")
     resolution = _object(fields["resolution"], RESOLUTION_KEYS, "the resolution")
     texts = _string_map(fields["texts"], "the answered texts")
@@ -409,16 +431,8 @@ def decode_answer(answer: Any, answered: Sequence[str] = ()) -> GlyphChain:
     if list(texts) != list(answered):
         raise _refuse(f"texts for other files than the request's {list(answered)}", list(texts))
     return GlyphChain(
-        glyphs=glyphs,
-        ss10_copies=_string_map(fields["ss10_copies"], "the ss10 copies"),
-        ss10_sources=_sources(fields["ss10_sources"], "the ss10 copies' sources"),
-        cosmetic_sources=_sources(fields["cosmetic_sources"], "the cosmetic copies' sources"),
+        **decode_minted(fields),
         texts=texts,
-        cosmetic_substitutions={
-            _string(feature, "a cosmetic set"): _string_map(pairs, "a cosmetic set's substitutions")
-            for feature, pairs in substitutions.items()
-        },
-        variation_sequences=sequences,
         summary=decode_summary(fields["summary"]),
         errors=_defects(found["errors"], "errors"),
         flags=_defects(found["flags"], "flags"),

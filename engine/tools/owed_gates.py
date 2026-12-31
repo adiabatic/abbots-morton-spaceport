@@ -57,7 +57,6 @@ OWED_GATES: tuple[tuple[str, tuple[str, ...]], ...] = (
             "engine/pipeline/table.py",
             "engine/pipeline/fixtures.py",
             "engine/pipeline/font_sources.py",
-            "engine/pipeline/geometry.py",
             "engine/pipeline/glyph_chain_exec.py",
             "engine/pipeline/kern.py",
             "engine/pipeline/minting.py",

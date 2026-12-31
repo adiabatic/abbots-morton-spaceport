@@ -393,22 +393,11 @@ INVENTORY = kernel_io.inventory_section(
 
 
 def _kern_request(subject: ResolvedSpec, inventory: dict | None = None) -> str:
-    """A kern request over `subject`: its kern records, the isolated cells of its first two runes as minted cells and its third's as a realized one, each with the glyph record `geometry.realize` gives it, the reported configurations `default` and `ss03`, the table with the sets `ss03` whose head lists two of them under every key but one, the first under both combinations and the second under `ss03` alone, an ss10 copy of each, and the inventory section `inventory`."""
-    from engine.pipeline import geometry, surface
+    """A kern request over `subject`: its kern records, the isolated cells of its first two letters as minted cells and its third's as a realized one, each with the glyph record `ams-build` draws for it (`minting.draw`), the reported configurations `default` and `ss03`, the table with the sets `ss03` whose head lists two of them under every key but one, the first under both combinations and the second under `ss03` alone, an ss10 copy of each, and the inventory section `inventory`."""
+    from engine.pipeline import minting
     from engine.pipeline import table as table_module
-    from engine.pipeline.settle import cell_label
 
-    cells = []
-    for name in list(subject.runes)[:3]:
-        cell = geometry.isolated_cell(subject, name)
-        cells.append(
-            (
-                cell,
-                geometry.realize(
-                    subject, surface.resolve_cell(subject, cell), name=cell_label(subject, cell)
-                ),
-            )
-        )
+    cells = list(minting.draw(subject).glyphs["realized"].items())[:3]
     labels = [record.name for _cell, record in cells]
     under = {labels[0]: 3, labels[1]: 2}
     listed = {key: sorted(labels[:2]) for key in table_module.BESIDE_KEYS}

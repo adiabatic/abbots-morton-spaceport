@@ -12,7 +12,6 @@ from engine.pipeline.model import (
     feature_config_token,
     locked_glyph_name,
     marker_glyph_name,
-    parse_adjustment,
     relevant_marker_features,
 )
 
@@ -53,12 +52,6 @@ class TestNaming:
     def test_marker_and_locked_names(self):
         assert marker_glyph_name("qsIt", {"ss04"}) == "qsIt.ss04"
         assert locked_glyph_name("qsTea.ss03") == "qsTea.ss03.noentry"
-
-    def test_adjustment_grammar_is_closed(self):
-        with pytest.raises(ValueError):
-            parse_adjustment("ss03")
-        with pytest.raises(ValueError):
-            parse_adjustment("en-noentry")
 
 
 class TestFixtureSpec:

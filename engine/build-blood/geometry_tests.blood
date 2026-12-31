@@ -148,3 +148,21 @@ test "two drawings without the anchors of a join have no nearest gap" {
     assert nearest_gap(left, right, ink, ink) == .Some(0)
     assert nearest_gap(bare, bare, ink, ink).is_none() && nearest_gap(left, bare, ink, ink).is_none() && nearest_gap(bare, right, ink, ink).is_none()
 }
+
+test "a cell keeps its base drawing and the anchors it has, and adjustments on both sides add up" {
+    let c = chain()
+    assert c.glyph_told("loop", "-", "x", []) == "###|# #|### - 3,5 "
+    assert c.glyph_told("loop", "b", "x", ["locked"]) == "###|# #|### - 3,5 "
+    assert c.glyph_told("loop", "b", "x", ["en-ext-1", "ex-ext-1"]) == " ####| # # |####  0,0 5,5 "
+}
+
+test "a join's gap reads the left glyph's ink at its exit ink row" {
+    let pool = ams_kernel.Interner.new()
+    let left = rows_record(mut pool, ["#  ", "## "])
+    left.exit = .Some((3, 0))
+    let right = rows_record(mut pool, ["#"])
+    right.entry = .Some((0, 0))
+    assert junction_gap(pool, left, right, 0)? == 1
+    left.exit_ink_y = .Some(1)
+    assert junction_gap(pool, left, right, 0)? == 2
+}

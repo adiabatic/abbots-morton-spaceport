@@ -334,7 +334,7 @@ priv fn check_follower(sides: KernSides, ends: Map<str, KernEnds>, name: str) fa
     let .Some(entry) = held.entry else { return }
     let side = ""
     for listed in sides.following { if listed.0 == name { side = sides.names[listed.1].clone() } }
-    fail build_failure("$name carries a cursive entry anchor at (${entry.0}, ${entry.1}) but follows a kerned break, so the kern lookup would read it after a glyph it adjusts; a `selectable: false` entry row gives every cell of its stance that anchor (`surface.resolve_cell`). Remove the kern records that reach its following side ($side), or give the stance's entry row `selectable: true`")
+    fail build_failure("$name carries a cursive entry anchor at (${entry.0}, ${entry.1}) but follows a kerned break, so the kern lookup would read it after a glyph it adjusts; a `selectable: false` entry row gives every cell of its stance that anchor (`resolve_cell` in `engine/build-blood/surface.blood`). Remove the kern records that reach its following side ($side), or give the stance's entry row `selectable: true`")
 }
 
 /// The kern lookup's code: a lookup for each value, the rules' classes and the `kern` feature. It is empty without a rule.

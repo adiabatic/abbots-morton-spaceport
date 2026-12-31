@@ -171,6 +171,7 @@ HOME_NAMES_OUTSIDE = {
     "ams_build.FileOutcome",
     "ams_build.after_tables_command",
     "ams_build.check_sets_command",
+    "ams_build.draw_command",
     "ams_build.explain_command",
     "ams_build.probe_command",
     "ams_build.readback_command",
@@ -233,6 +234,7 @@ def test_the_sweeps_keys_cover_the_parts_that_make_and_sweep_the_font_and_not_th
 # What the homes of the sweeps' keys (`skip_keys.SWEEP_BLOOD_HOMES`) name directly in files the keys do not hash: what runs commands of `ams-build` and `ams-sweep` that the sweeps do not run, the accept's sweep among them.
 SWEEP_HOME_NAMES_OUTSIDE = {
     "ams_build.check_sets_command",
+    "ams_build.draw_command",
     "ams_build.explain_command",
     "ams_build.probe_command",
     "ams_sweep.accept_apply",

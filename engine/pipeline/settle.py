@@ -99,7 +99,7 @@ def boundary_settled(kind: str) -> Settled:
 
 
 def cell_label(spec: ResolvedSpec, cell: CellId) -> str:
-    """Return a deterministic text form of a CellId, used in the diff-stable TSV artifacts; `ams-build` labels cells the same way (`cell_label` in `engine/kernel-blood/say.blood`). The glyph chain also names each settled cell's compiled glyph with it and fails on a label over `geometry.MAX_GLYPH_NAME_BYTES`: `ams-build`'s (`engine/build-blood/mint.blood`) for the build, and `minting.mint_cell_glyphs` for the callers that mint in Python. `geometry.display_name` is a different form, which `geometry.realize` uses only when no name is passed. A kern glyph's cell (`model.kern_glyph_cell`) is labeled with its glyph name."""
+    """Return a deterministic text form of a CellId, used in the diff-stable TSV artifacts; `ams-build` labels cells the same way (`cell_label` in `engine/kernel-blood/say.blood`). `ams-build` also names each settled cell's compiled glyph with it and fails on a label over 63 bytes (`engine/build-blood/mint.blood`). A kern glyph's cell (`model.kern_glyph_cell`) is labeled with its glyph name."""
     if cell.stance == BOUNDARY_STANCE:
         return {"space": "space", "zwnj": "uni200C", "namer-dot": "periodcentered"}[cell.rune]
     if cell.stance == KERN_GLYPH_STANCE:

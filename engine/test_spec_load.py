@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from engine.pipeline import conform, fixtures, geometry, kernel_io, model, spec_exec, spec_load
+from engine.pipeline import conform, fixtures, kernel_io, model, spec_exec, spec_load
 from engine.pipeline.model import Condition, PolicyRecord
 from engine.pipeline.spec_load import SpecError, SpecWarning, load_default_spec, load_spec
 
@@ -294,9 +294,8 @@ def test_the_rune_store_matches_its_ligature_omission_ledger():
         )
 
 
-def test_the_engines_height_tables_are_the_registrys(spec):
-    """`geometry.HEIGHT_Y` and the build program's `CURS_HEIGHT_YS` copy the registry's `heights:` so they work without a spec; a height edited in one place and not the others fails here."""
-    assert geometry.HEIGHT_Y == dict(spec.registry.heights)
+def test_the_build_programs_height_table_is_the_registrys(spec):
+    """The build program's `CURS_HEIGHT_YS` copies the registry's `heights:` so it works without a spec; a height edited in one place and not the other fails here."""
     emission = Path(__file__).resolve().parent / "build-blood" / "emit_gpos.blood"
     held = re.search(
         r"^pub const CURS_HEIGHT_YS: \[i64; \d+\] = (\[.+?\]);?$", emission.read_text(), re.MULTILINE
