@@ -1,0 +1,965 @@
+// `ams kern-check`: the kern values that a checkout's rune files resolve to over the table a build left, and those of candidate texts of its rune files, each checked as the next build checks them, for the review server's kern editor.
+//
+//     ams kern-check [--root=<checkout>] [--directory=<build directory>] [--runes=<a,b>] [--timings] < request
+//
+// `--root` names the checkout as [`checkout_of`] takes it, `--directory` the build whose table it reads, `engine/out/build` under the root by default, and `--runes` narrows the alphabet as `ams build --runes` does. It loads the checkout's rune store as a build does, with the schemas, the omissions ledger and the rule that the store holds a rune file for every family, reads the `every-set` table's cells, beside lists and join table as the glyph chain does, mints the table's reachable cells once, and runs the kern stage over the base and over each candidate. It writes nothing but the preview font, after it has taken the list of the files it read. `--timings` writes `[t] kern_check_tables`, `kern_check_load`, `kern_check_base`, a `kern_check_candidate` for each candidate, `kern_check_font` and `kern_check_total` to standard error.
+//
+// **The request** is one JSON object on standard input, no object of it holding a key twice, with exactly these fields:
+// - `format`: [`KERN_CHECK_REQUEST_FORMAT`].
+// - `candidates`: each `{"files", "check", "reach"}`. `files` maps a file's label, its path under the root, to the text that stands in for the file; a label names a rune file of `glyph_data/runes/` by its exact name, or `glyph_data/punctuation.yaml`. `check` is `values`, which loads and resolves, or `whole`, which also refuses a kern lookup that could move a join and checks for contact every break whose value differs from the base's. `reach`: scopes answered over the candidate.
+// - `reach`: scopes answered over the base, each `{"group", "right"}`: a kern group and its `right` keys as `[key, value]` pairs, `family` or `glyph` first and then any of `stance`, `exit` and `bitmap`.
+// - `probes`: each `[leading side, following side, value]`: whether the breaks of that facing pair of the base, alone at that value, pass the contact check. A pair the base lacks does not.
+// - `font`: null, or `{"source", "output"}`: the font at `source` with its rune kern lookups recompiled from the base's resolution as a build writes them (`kern_compile.blood`), written to `output`.
+//
+// **The answer** is one line of JSON on standard output, and the exit status is 0 whatever the stores hold: `{"format", "read", "tables", "manual", "base", "candidates", "probes", "font"}`.
+// - `read`: every file and directory the answer depends on, in the order first read, each `[path, signature]`, the signature `[size, mtime in nanoseconds, inode]` taken before the file was read, or null for a path that is not there.
+// - `tables`: `{"stamp", "error"}`, the head's `inputs` stamp, or why the table cannot be read. `base` is null exactly when `error` is set.
+// - `manual`: the digest of the Manual's pages and the glyph-name map that the kern inventory's stamp holds under `manual` (`kern_inventory.blood`).
+// - `base` and each of `candidates`: `{"refusal", "spec", "records", "pairs", "reach"}`.
+//   - `refusal`: null, or `{"stage", "kind", "message", "issues", "pairs"}`. `stage` is `spec` (the loader's refusal: `kind` `SpecError` with an issue `["spec", "<file>:<line> at <path>: <message>"]` for each of its issues, or the kind and message of a failure that is no issue), `kern` (the kern stage's authoring errors), `internal` (a broken invariant of the stage, `KernInternalError`, or a failure of its run, `BuildError`), and of a `whole` candidate `plan` (`KernPlanError`) or `contact` (each `E-CONTACT` finding over all the moved breaks as `[code, "[signature]: message"]`, and as `pairs` each facing pair `[lead, follow]` whose own moved breaks have one).
+//   - `spec`: null under a `spec` refusal, and otherwise `{"runes", "kern_glyphs", "kern_groups", "order"}`: the store's runes, each kern glyph's entry `glyphs.<key>` in the glyph file, each kern group's marks, and the order key of every family of the registry and every kern glyph, the code points of its components (`rune_order_key` in `kern_pairs.blood`).
+//   - `records`: once the store loads, every kern record of the runes, the kern glyphs and the kern groups, in that order, each `{"owner", "kind", "file", "path", "by", "why", "text", "keys"}`: `owner` the rune, the kern glyph or `group:<name>`, `kind` `rune`, `glyph` or `group`, `text` the record as the kernel's messages quote it, and `keys` its keys as loaded, `{"stance", "entry", "bitmap", "right": {"family", "glyph", "class", "stance", "exit", "bitmap", "except"}}`.
+//   - `pairs`: once the kern stage passes, every facing pair in `kern.tsv`'s order, `[lead, follow, by, deciders]`, each decider `[record, inherited]` with `record` its place in `records`.
+//   - `reach`: once the kern stage passes, for each scope asked, `{"reached", "exceptions"}`. Of the facing pairs a mark of the group leads where the scope's keys fit some following cell, `reached` holds the `lead|follow` keys of those the group's own record could decide, and `exceptions` the others as `[lead, follow, by, owner, kind]`: a pair that a record of the mark's own decides (`mark`), or one of a narrower group or of the same group with more keys (`group`).
+// - `probes`: a boolean for each probe, false for each while the base does not resolve.
+// - `font`: null, `{"written": true}`, or `{"refused": message}`. It is null too while the base does not resolve.
+//
+// `candidates` and `probes` are empty while there is no base or its store is refused before its kern stage runs (`spec`, or `internal` from minting its cells).
+//
+// A moved break is one whose value differs from the base's, a value the base lacks counting as 0, so that over a base whose kern stage refuses it every break with a value moves. A request out of shape, a label that names no file of the store, or an allow-list that does not read where a probe or a whole check reads it, ends the run with exit status 1 and a message, and a usage mistake with exit status 2.
+namespace ams_build
+
+/// The value of a kern check request's `format`.
+pub const KERN_CHECK_REQUEST_FORMAT: str = "ams-kern-check-request/1"
+priv const KERN_CHECK_FORMAT: str = "ams-kern-check/1"
+priv const KERN_CHECK_FIELDS: [str; 5] = ["format", "candidates", "reach", "probes", "font"]
+/// Where a candidate's glyph file is, and its rune files, under the root.
+priv const CHECKED_GLYPH_FILE: str = "glyph_data/punctuation.yaml"
+priv const CHECKED_RUNES: str = "glyph_data/runes/"
+/// The keys a scope's `right` may name after its follower.
+priv const REACH_KEYS: [str; 3] = ["stance", "exit", "bitmap"]
+
+/// A file the run read, with what it was when it was read first, or None for one that was not there.
+priv struct ReadFile {
+    path: str,
+    stat: Option<std.sys.Stat>,
+}
+
+/// The files a run read, each once.
+priv struct ReadLog {
+    files: Vec<ReadFile>,
+    seen: Set<str>,
+}
+
+priv fn ReadLog.note(mut log: ReadLog, path: str, stat: Option<std.sys.Stat>) {
+    if log.seen.insert(path.clone()) { log.files.push(ReadFile { path: path.clone(), stat }) }
+}
+
+/// The filesystem, with every path that is read, opened, looked at or listed noted with what it was before.
+priv layer LoggedFiles(move log: std.sync.Shared<Mutex<ReadLog>>): std.sys.Fs needs { std.sys.Fs } {
+    fn read(path: str) -> Vec<u8> fails { std.sys.IoError } {
+        let found = stat_there(path)
+        log.with_mutex { mut held => held.note(path, found) }
+        std.sys.Fs.read(path)?
+    }
+    fn open(path: str, how: std.sys.OpenHow) -> std.os.Fd fails { std.sys.IoError } {
+        let found = stat_there(path)
+        log.with_mutex { mut held => held.note(path, found) }
+        std.sys.Fs.open(path, how)?
+    }
+    fn stat(path: str) -> std.sys.Stat fails { std.sys.IoError } {
+        let found = stat_there(path)
+        log.with_mutex { mut held => held.note(path, found) }
+        std.sys.Fs.stat(path)?
+    }
+    fn list(dir: str) -> Vec<std.sys.DirEntry> fails { std.sys.IoError } {
+        let found = stat_there(dir)
+        log.with_mutex { mut held => held.note(dir, found) }
+        std.sys.Fs.list(dir)?
+    }
+    ..
+}
+
+/// The filesystem, with the candidate's texts in place of the files at their paths.
+priv layer CandidateFiles(move texts: Map<str, Vec<u8>>): std.sys.Fs needs { std.sys.Fs } {
+    fn read(path: str) -> Vec<u8> fails { std.sys.IoError } {
+        if texts.lookup(path) is .Some(bytes) { return bytes }
+        std.sys.Fs.read(path)?
+    }
+    ..
+}
+
+/// A scope that a request asks the reach of.
+priv struct ReachScope {
+    group: str,
+    /// The follower's key, `family` or `glyph`, and its name.
+    follower: str,
+    /// The other keys, by their names in [`REACH_KEYS`].
+    keys: Vec<(str, str)>,
+}
+
+priv struct CheckCandidate {
+    /// Each file's path and the text that stands in for it.
+    files: Vec<(str, str)>,
+    whole: bool,
+    reach: Vec<ReachScope>,
+}
+
+priv struct CheckProbe {
+    lead: str,
+    follow: str,
+    by: i64,
+}
+
+priv struct CheckRequest {
+    candidates: Vec<CheckCandidate>,
+    reach: Vec<ReachScope>,
+    probes: Vec<CheckProbe>,
+    /// The font's source and output.
+    font: Option<(str, str)>,
+}
+
+priv fn read_reach(doc: ams_kernel.Json, node: u32, what: str) -> Vec<ReachScope> fails { BuildError } {
+    check_items(doc, node, what)?
+    let out: Vec<ReachScope> = []
+    for at in 0..doc.len(node) {
+        let scope = doc.item(node, at)
+        let named = "$what[$at]"
+        check_fields(doc, scope, named, ["group", "right"])?
+        let group = request_name(doc, request_field(doc, scope, "group"), "$named.group")?
+        let right = request_field(doc, scope, "right")
+        check_items(doc, right, "$named.right")?
+        let keys: Vec<(str, str)> = []
+        for place in 0..doc.len(right) {
+            let pair = request_texts(doc, doc.item(right, place), "$named.right[$place]")?
+            if pair.len() != 2 { fail build_failure("$named.right[$place] is not [key, value]") }
+            keys.push((pair[0].clone(), pair[1].clone()))
+        }
+        if keys.is_empty() || (keys[0].0 != "family" && keys[0].0 != "glyph") { fail build_failure("$named.right does not name its follower first, by family or glyph") }
+        let others: Vec<(str, str)> = []
+        for key in keys[1..keys.len()] {
+            if !REACH_KEYS.to_vec().contains(key.0) { fail build_failure("$named.right names the key ${key.0}, which is none of family, glyph, stance, exit and bitmap") }
+            for held in others { if held.0 == key.0 { fail build_failure("$named.right names ${key.0} twice") } }
+            others.push(key.clone())
+        }
+        out.push(ReachScope { group, follower: keys[0].1.clone(), keys: others })
+    }
+    out
+}
+
+/// Whether a label names a rune file of the store or the glyph file.
+priv fn check_label(label: str, runes: [str], glyph_file: bool, what: str) fails { BuildError } {
+    if label == CHECKED_GLYPH_FILE {
+        if glyph_file { return }
+    } else if label.starts_with(CHECKED_RUNES) {
+        let name = label[CHECKED_RUNES.len()..label.len()].clone()
+        if runes.to_vec().contains(name) { return }
+    }
+    fail build_failure("$what names $label, which is neither a rune file of the store under $CHECKED_RUNES nor $CHECKED_GLYPH_FILE")
+}
+
+priv fn read_check_request(text: str, runes: [str], glyph_file: bool) -> CheckRequest fails { BuildError } {
+    let doc = parse_request_json(text, KERN_CHECK_REQUEST_FORMAT)?
+    let top = doc.root
+    check_mapping(doc, top, "the request")?
+    check_request_format(doc, top, KERN_CHECK_REQUEST_FORMAT)?
+    check_fields(doc, top, "the request", KERN_CHECK_FIELDS)?
+    let listed = request_field(doc, top, "candidates")
+    check_items(doc, listed, "candidates")?
+    let candidates: Vec<CheckCandidate> = []
+    for at in 0..doc.len(listed) {
+        let node = doc.item(listed, at)
+        let what = "candidates[$at]"
+        check_fields(doc, node, what, ["files", "check", "reach"])?
+        let named = request_field(doc, node, "files")
+        check_mapping(doc, named, "$what.files")?
+        let files: Vec<(str, str)> = []
+        for place in 0..doc.len(named) {
+            let label = doc.key(named, place).to_owned()
+            check_label(label, runes, glyph_file, "$what.files")?
+            files.push((label.clone(), request_text(doc, doc.value(named, place), "$what.files.$label")?))
+        }
+        let check = request_name(doc, request_field(doc, node, "check"), "$what.check")?
+        if check != "values" && check != "whole" { fail build_failure("$what.check is $check, which is neither values nor whole") }
+        candidates.push(CheckCandidate { files, whole: check == "whole", reach: read_reach(doc, request_field(doc, node, "reach"), "$what.reach")? })
+    }
+    let reach = read_reach(doc, request_field(doc, top, "reach"), "reach")?
+    let asked = request_field(doc, top, "probes")
+    check_items(doc, asked, "probes")?
+    let probes: Vec<CheckProbe> = []
+    for at in 0..doc.len(asked) {
+        let probe = doc.item(asked, at)
+        let what = "probes[$at]"
+        check_items(doc, probe, what)?
+        if doc.len(probe) != 3 { fail build_failure("$what is not [leading side, following side, value]") }
+        probes.push(CheckProbe { lead: request_name(doc, doc.item(probe, 0), "$what[0]")?, follow: request_name(doc, doc.item(probe, 1), "$what[1]")?, by: request_integer(doc, doc.item(probe, 2), "$what[2]")? })
+    }
+    let font_node = request_field(doc, top, "font")
+    let font: Option<(str, str)> = .None
+    if doc.kind(font_node) != .Null {
+        check_fields(doc, font_node, "font", ["source", "output"])?
+        font = .Some((request_name(doc, request_field(doc, font_node, "source"), "font.source")?, request_name(doc, request_field(doc, font_node, "output"), "font.output")?))
+    }
+    CheckRequest { candidates, reach, probes, font }
+}
+
+/// Why a store is refused.
+priv struct StoreRefusal {
+    stage: str,
+    kind: str,
+    message: str,
+    issues: Vec<(str, str)>,
+    /// The facing pairs whose own moved breaks have a contact finding.
+    pairs: Vec<(str, str)>,
+}
+
+priv fn refused(stage: str, kind: str, message: str, move issues: Vec<(str, str)>) -> StoreRefusal { StoreRefusal { stage: stage.clone(), kind: kind.clone(), message: message.clone(), issues, pairs: [] } }
+
+/// A kern record of a store, by its owner.
+priv struct OwnedRecord {
+    owner: str,
+    kind: str,
+    /// The kern group or the kern glyph it is of, or the rune.
+    holder: str,
+    record: ams_kernel.KernRecord,
+}
+
+/// A store whose kern stage passed.
+priv struct StoreResolved {
+    resolved: KernResolved,
+    /// Every break with its value.
+    values: Map<(ams_kernel.KernCell, ams_kernel.KernCell), i64>,
+    /// The kern glyphs' drawings, whose cells are the last the stage counts through.
+    kern_records: Vec<ams_kernel.GlyphRecord>,
+}
+
+/// What came of one store.
+priv struct StoreOutcome {
+    refusal: Option<StoreRefusal>,
+    /// The store as it loaded, which `spec` is written from.
+    spec: Option<ams_spec.ResolvedSpec>,
+    /// The kern records, once the store loads.
+    payload: Option<ams_kernel.KernRequest>,
+    records: Vec<OwnedRecord>,
+    resolved: Option<StoreResolved>,
+    reach: Vec<(Vec<str>, Vec<(str, str, i64, str, str)>)>,
+}
+
+/// The issues of a load that stopped, as the loader's refusal names them.
+priv fn load_refusal(error: ams_spec.LoadError) -> StoreRefusal {
+    let issues: Vec<(str, str)> = []
+    if error is .Spec(found) {
+        for issue in found {
+            let text = issue.file.clone()
+            if issue.line is .Some(line) { text.push(":$line") }
+            if !issue.path.is_empty() { text.push(" at ${issue.path}") }
+            text.push(": ${issue.message}")
+            issues.push(("spec", text))
+        }
+    }
+    refused("spec", error.kind(), error.message(), move issues)
+}
+
+/// A loaded store, or why it does not load.
+priv struct LoadedStore {
+    spec: Option<ams_spec.ResolvedSpec>,
+    payload: Option<ams_kernel.KernRequest>,
+    refusal: Option<StoreRefusal>,
+}
+
+/// Loads the checkout's rune store, narrowed to `alphabet` where it is given, and its kern records.
+priv fn load_store(checkout: Checkout, alphabet: Option<str>) -> LoadedStore needs { std.sys.Fs } {
+    let ams_spec.Loaded { result, .. } = ams_spec.load_spec(checkout.loader_inputs())
+    let loaded = match move result {
+        .Ok(spec) => spec,
+        .Err(error) => { return LoadedStore { spec: .None, payload: .None, refusal: .Some(load_refusal(error)) } },
+    }
+    if alphabet is .Some(named) {
+        let narrowed = try ams_spec.narrowed(move loaded, ams_spec.switch_runes(named))
+        match move narrowed {
+            .Ok(spec) => { loaded = move spec },
+            .Err(ams_spec.SpecError { issues }) => { return LoadedStore { spec: .None, payload: .None, refusal: .Some(load_refusal(.Spec(issues))) } },
+        }
+    }
+    let kern = try ams_spec.kern_payload_json(loaded)
+    let text = match move kern {
+        .Ok(written) => "{\"kern\":${written.trim()}}",
+        .Err(ams_spec.PyErr { kind, message }) => { return LoadedStore { spec: .Some(move loaded), payload: .None, refusal: .Some(refused("spec", kind, message, [])) } },
+    }
+    let read = try {
+        let doc = ams_kernel.parse_json(text) catch { ams_kernel.JsonError { message, .. } => fail ams_kernel.IngestError { message } }
+        ams_kernel.parse_kern_payload(doc, doc.root)?
+    }
+    match move read {
+        .Ok(payload) => LoadedStore { spec: .Some(move loaded), payload: .Some(move payload), refusal: .None },
+        .Err(ams_kernel.IngestError { message }) => LoadedStore { spec: .Some(move loaded), payload: .None, refusal: .Some(refused("spec", "IngestError", message, [])) },
+    }
+}
+
+/// Every kern record of a store's payload, in the order the stage counts them.
+priv fn owned_records(payload: ams_kernel.KernRequest) -> Vec<OwnedRecord> {
+    let out: Vec<OwnedRecord> = []
+    for rune in payload.runes {
+        let name = payload.text(rune.name).to_owned()
+        for record in rune.kern.records { out.push(OwnedRecord { owner: name.clone(), kind: "rune", holder: name.clone(), record: record.clone() }) }
+    }
+    for glyph in payload.glyphs {
+        let name = payload.text(glyph.key).to_owned()
+        for record in glyph.kern.records { out.push(OwnedRecord { owner: name.clone(), kind: "glyph", holder: name.clone(), record: record.clone() }) }
+    }
+    for group in payload.groups {
+        let name = payload.text(group.name).to_owned()
+        for record in group.kern.records { out.push(OwnedRecord { owner: "group:$name", kind: "group", holder: name.clone(), record: record.clone() }) }
+    }
+    out
+}
+
+/// What every store is checked against: the base's spec, table and minted glyphs.
+priv struct CheckBench {
+    index: ams_kernel.Index,
+    pool: ams_kernel.Interner,
+    minted: Minted,
+    paths: TablePaths,
+    configs: Vec<str>,
+    table: Table,
+    joins: ams_kernel.JoinTable,
+    allow: Set<str>,
+}
+
+/// Runs the kern stage over a store's records.
+priv fn stage_store(mut bench: CheckBench, move payload: ams_kernel.KernRequest) -> Result<StoreResolved, StoreRefusal> {
+    let kern_records: Vec<ams_kernel.GlyphRecord> = []
+    for glyph in payload.glyphs { kern_records.push(recast_record(payload.symbols, mut bench.pool, glyph.record)) }
+    let ran = try run_kern_stage(bench.index, mut bench.pool, move payload, bench.minted, bench.paths, bench.configs, bench.table, bench.joins)
+    let stage = match move ran {
+        .Ok(stage) => stage,
+        .Err(BuildError { message }) => { return .Err(refused("internal", "BuildError", message, [])) },
+    }
+    let resolved = match move stage {
+        .Issues(issues) => {
+            let told: Vec<(str, str)> = []
+            for issue in issues { told.push((issue.code.clone(), issue.message.clone())) }
+            return .Err(refused("kern", "KernError", "the kern stage refuses the records", move told))
+        },
+        .Internal(message) => { return .Err(refused("internal", "KernInternalError", message, [])) },
+        .Resolved(found) => move found,
+    }
+    let values: Map<(ams_kernel.KernCell, ams_kernel.KernCell), i64> = Map.new()
+    for at in 0..resolved.members.len() { for member in resolved.members[at] { values.insert((resolved.cells[member.0].clone(), resolved.cells[member.1].clone()), resolved.sides.pairs[at].2) } }
+    .Ok(StoreResolved { resolved, values, kern_records })
+}
+
+/// The contact findings of breaks at their values, each as its two cells' places among the stage's cells.
+priv fn store_contacts(bench: CheckBench, store: StoreResolved, member_values: [MemberValue]) -> DefectReport {
+    let (extra_records, cosmetic) = contact_extras(bench.minted, store.resolved, store.kern_records)
+    let none: Vec<str> = []
+    let unreached: Vec<u32> = []
+    let cited: Set<str> = Set.new()
+    kerned_contacts(GateInputs { index: bench.index, configs: none, combinations: unreached, cited, joins: bench.joins, glyphs: bench.minted.cells, allow: bench.allow, kern_cells: store.resolved.cells, member_values, extra_records, cosmetic }, bench.pool)
+}
+
+/// Refuses a resolution whose kern lookup could move a join, or whose moved breaks touch, as the next build would. Every break with a value moves from a base that does not resolve.
+priv fn check_whole(bench: CheckBench, store: StoreResolved, base: Option<StoreResolved>) -> Option<StoreRefusal> {
+    let planned = try kern_plan(store.resolved.sides, kern_ends(bench.pool, bench.minted.cells))
+    if planned is .Err(error) { return .Some(refused("plan", "KernPlanError", error.message, [])) }
+    let moved: Vec<MemberValue> = []
+    let near: Vec<(u64, Vec<MemberValue>)> = []
+    for at in 0..store.resolved.members.len() {
+        let by = store.resolved.sides.pairs[at].2
+        let own: Vec<MemberValue> = []
+        for member in store.resolved.members[at] {
+            let was = if base is .Some(before) { before.values.lookup((store.resolved.cells[member.0].clone(), store.resolved.cells[member.1].clone())) ?? 0 } else { 0 }
+            if was == by { continue }
+            let value = MemberValue { left: member.0.to_u64(), right: member.1.to_u64(), by }
+            own.push(value)
+            moved.push(value)
+        }
+        if !own.is_empty() { near.push((at, own)) }
+    }
+    if moved.is_empty() { return .None }
+    let report = store_contacts(bench, store, moved)
+    if report.errors.is_empty() { return .None }
+    let issues: Vec<(str, str)> = []
+    for defect in report.errors { issues.push((defect.code.clone(), "[${defect.signature}]: ${defect.message}")) }
+    let out = refused("contact", "DefectError", "the defect gate refuses the result: kerned ink would touch, overlap or pass", move issues)
+    for (at, own) in near {
+        if store_contacts(bench, store, own).errors.is_empty() { continue }
+        let pair = store.resolved.sides.pairs[at]
+        out.pairs.push((store.resolved.sides.names[pair.0].clone(), store.resolved.sides.names[pair.1].clone()))
+    }
+    .Some(out)
+}
+
+/// Whether a scope's keys fit a following cell, as the kern stage reads them: its rune, its stance, its exit state, and the drawing its last `bind` adjustment names.
+priv fn scope_fits(pool: ams_kernel.Interner, scope: ReachScope, cell: ams_kernel.KernCell) -> bool {
+    if pool.resolve(cell.rune) != scope.follower { return false }
+    let bound: Option<str> = .None
+    for adjustment in cell.adjustments {
+        let text = pool.resolve(adjustment)
+        if text.starts_with("en-bind-") || text.starts_with("ex-bind-") { bound = .Some(text[8..text.len()].clone()) }
+    }
+    for key in scope.keys {
+        let state: Option<str> = match key.0 {
+            "stance" => .Some(pool.resolve(cell.stance).to_owned()),
+            "exit" => .Some(if cell.exit is .Some(exit) { pool.resolve(exit).to_owned() } else { "none" }),
+            _ => bound.clone(),
+        }
+        if state != .Some(key.1.clone()) { return false }
+    }
+    true
+}
+
+/// How many of `stance`, `exit` and `bitmap` narrow a record's follower.
+priv fn follower_narrowness(right: ams_kernel.KernFollower) -> u64 {
+    let count: u64 = 0
+    for key in [right.stance, right.exit, right.bitmap] { if key.is_some() { count += 1 } }
+    count
+}
+
+/// What a store gives the facing pairs that a scope of a kern group names, as the opening comment says.
+priv fn scope_reach(pool: ams_kernel.Interner, payload: ams_kernel.KernRequest, records: [OwnedRecord], store: StoreResolved, scope: ReachScope) -> (Vec<str>, Vec<(str, str, i64, str, str)>) {
+    let reached: Vec<str> = []
+    let exceptions: Vec<(str, str, i64, str, str)> = []
+    let sizes: Map<str, u64> = Map.new()
+    let marks: Vec<str> = []
+    for group in payload.groups {
+        let name = payload.text(group.name).to_owned()
+        sizes.insert(name.clone(), group.glyphs.len())
+        if name == scope.group { for glyph in group.glyphs { marks.push(payload.text(glyph).to_owned()) } }
+    }
+    let .Some(size) = sizes.lookup(scope.group) else { return (reached, exceptions) }
+    for at in 0..store.resolved.members.len() {
+        let pair = store.resolved.sides.pairs[at]
+        if !marks.contains(store.resolved.side_runes[pair.0]) { continue }
+        let fits = false
+        for member in store.resolved.members[at] { fits = fits || scope_fits(pool, scope, store.resolved.cells[member.1]) }
+        if !fits { continue }
+        let lead = store.resolved.sides.names[pair.0].clone()
+        let follow = store.resolved.sides.names[pair.1].clone()
+        let holder: Option<(str, str)> = .None
+        for decider in store.resolved.deciders[at] {
+            let owned: view OwnedRecord = records[decider.0]
+            if owned.kind != "group" {
+                holder = .Some((owned.holder.clone(), "mark"))
+            } else if (sizes.lookup(owned.holder) ?? 0) < size || (owned.holder == scope.group && follower_narrowness(owned.record.right) > scope.keys.len()) {
+                holder = .Some((owned.holder.clone(), "group"))
+            }
+        }
+        if holder is .Some(found) { exceptions.push((lead, follow, pair.2, found.0.clone(), found.1.clone())) } else { reached.push("$lead|$follow") }
+    }
+    (reached, exceptions)
+}
+
+/// What came of a store that did not load.
+priv fn unloaded(move loaded: LoadedStore) -> StoreOutcome {
+    let .Some(refusal) = std.mem.replace(mut loaded.refusal, .None) else { assert false }
+    StoreOutcome { refusal: .Some(move refusal), spec: std.mem.replace(mut loaded.spec, .None), payload: .None, records: [], resolved: .None, reach: [] }
+}
+
+/// Checks one loaded store: its kern stage, and the reach of its scopes.
+priv fn check_store(mut bench: CheckBench, move loaded: LoadedStore, scopes: [ReachScope]) -> StoreOutcome {
+    if loaded.refusal.is_some() { return unloaded(move loaded) }
+    let .Some(payload) = std.mem.replace(mut loaded.payload, .None) else { assert false }
+    let records = owned_records(payload)
+    let out = StoreOutcome { refusal: .None, spec: std.mem.replace(mut loaded.spec, .None), payload: .None, records, resolved: .None, reach: [] }
+    let kept = payload.clone()
+    let staged = stage_store(mut bench, move payload)
+    match move staged {
+        .Err(refusal) => { out.refusal = .Some(move refusal) },
+        .Ok(store) => {
+            for scope in scopes { out.reach.push(scope_reach(bench.pool, kept, out.records, store, scope)) }
+            out.resolved = .Some(move store)
+        },
+    }
+    out.payload = .Some(move kept)
+    out
+}
+
+/// The head's stamp of the build's inputs.
+priv fn head_stamp(paths: TablePaths) -> str needs { std.sys.Fs } fails { BuildError } {
+    let text = at_path(paths.head, try read_regular_text(paths.head))?
+    let doc = ams_kernel.parse_json(text) catch { ams_kernel.JsonError { message } => fail build_failure("${paths.head}: not JSON: $message") }
+    let stamps = ams_sweep.field_of(doc, doc.root, "stamps")
+    if doc.kind(stamps) == .Object { if doc.field(stamps, WINDOWS_INPUTS_STAMP) is .Some(held) { if doc.kind(held) == .String { return doc.text(held).to_owned() } } }
+    fail build_failure("${paths.head}: the head records no $WINDOWS_INPUTS_STAMP stamp")
+}
+
+/// The signatures the reviewed allow-list accepts, none where there is no list.
+priv fn checked_allow(path: str) -> Set<str> needs { std.sys.Fs } fails { BuildError } {
+    let out: Set<str> = Set.new()
+    if (try std.sys.Fs.stat(path)).is_err() { return out }
+    for signature in allowed_signatures(path)? { out.insert(signature.clone()) }
+    out
+}
+
+/// The configurations the kern table names for a spec's dump: each settlement configuration whose sets some rune has marker copies for.
+priv fn dump_configs(index: ams_kernel.Index) -> Vec<str> {
+    let sets: Vec<str> = []
+    for set in ams_kernel.sets_of(index) { sets.push(index.resolve(set).to_owned()) }
+    let out: Vec<str> = []
+    for config in SETTLEMENT_CONFIGS { if config_sets(config).all({ set => sets.contains(set) }) { out.push(config.clone()) } }
+    out
+}
+
+priv fn pen_refusal(mut pen: ams_sweep.JsonPen, refusal: StoreRefusal) {
+    pen.begin_map()
+    pen.key("stage")
+    pen.text(refusal.stage)
+    pen.key("kind")
+    pen.text(refusal.kind)
+    pen.key("message")
+    pen.text(refusal.message)
+    pen.key("issues")
+    pen.begin_list()
+    for issue in refusal.issues { pen.texts([issue.0.clone(), issue.1.clone()]) }
+    pen.end_list()
+    pen.key("pairs")
+    pen.begin_list()
+    for pair in refusal.pairs { pen.texts([pair.0.clone(), pair.1.clone()]) }
+    pen.end_list()
+    pen.end_map()
+}
+
+/// The order key of a family or a kern glyph of a store: the code points of its components, each its registry family's or its rune's, past Unicode for one with none, and a kern glyph's past Unicode with its place.
+priv fn store_order(spec: ams_spec.ResolvedSpec, name: str) -> Vec<i64> {
+    let components: Vec<str> = [name.clone()]
+    if spec.runes.get_view(name) is .Some(rune) { if rune.sequence is .Some(sequence) { if !sequence.is_empty() { components = sequence.clone() } } }
+    let out: Vec<i64> = []
+    for component in components {
+        let point: Option<i64> = .None
+        if spec.registry.families.get_view(component) is .Some(info) { point = info.codepoint }
+        if point.is_none() { if spec.runes.get_view(component) is .Some(rune) { point = rune.codepoint } }
+        out.push(point ?? ams_kernel.PAST_UNICODE)
+    }
+    out
+}
+
+priv fn pen_ints(mut pen: ams_sweep.JsonPen, values: [i64]) {
+    pen.begin_list()
+    for value in values { pen.int(value) }
+    pen.end_list()
+}
+
+priv fn pen_store_spec(mut pen: ams_sweep.JsonPen, spec: ams_spec.ResolvedSpec) {
+    pen.begin_map()
+    pen.key("runes")
+    pen.begin_list()
+    for name in spec.runes.keys_view() { pen.text(name) }
+    pen.end_list()
+    pen.key("kern_glyphs")
+    pen.begin_map()
+    for glyph in spec.kern_glyphs.values_view() {
+        let at = glyph.record.provenance.find(":") ?? glyph.record.provenance.len()
+        let place = if at < glyph.record.provenance.len() { glyph.record.provenance[at + 1..glyph.record.provenance.len()] } else { "" }
+        pen.key(glyph.name)
+        pen.text(if place.is_empty() { "glyphs.${glyph.name}" } else { place })
+    }
+    pen.end_map()
+    pen.key("kern_groups")
+    pen.begin_map()
+    for group in spec.kern_groups.values_view() {
+        pen.key(group.name)
+        pen.texts(group.glyphs)
+    }
+    pen.end_map()
+    pen.key("order")
+    pen.begin_map()
+    for name in spec.registry.families.keys_view() {
+        pen.key(name)
+        pen_ints(mut pen, store_order(spec, name))
+    }
+    let place: i64 = 0
+    for name in spec.kern_glyphs.keys_view() {
+        pen.key(name)
+        pen_ints(mut pen, [ams_kernel.PAST_UNICODE, place])
+        place += 1
+    }
+    pen.end_map()
+    pen.end_map()
+}
+
+priv fn pen_name(mut pen: ams_sweep.JsonPen, pool: ams_kernel.Interner, name: Option<ams_kernel.Sym>) { if name is .Some(held) { pen.text(pool.resolve(held)) } else { pen.null() } }
+
+priv fn pen_syms_list(mut pen: ams_sweep.JsonPen, pool: ams_kernel.Interner, names: [ams_kernel.Sym]) {
+    pen.begin_list()
+    for name in names { pen.text(pool.resolve(name)) }
+    pen.end_list()
+}
+
+priv fn pen_follower(mut pen: ams_sweep.JsonPen, pool: ams_kernel.Interner, right: ams_kernel.KernFollower) {
+    pen.begin_map()
+    pen.key("family")
+    pen_syms_list(mut pen, pool, right.family)
+    pen.key("glyph")
+    pen_syms_list(mut pen, pool, right.glyph)
+    pen.key("class")
+    pen_name(mut pen, pool, right.klass)
+    pen.key("stance")
+    pen_name(mut pen, pool, right.stance)
+    pen.key("exit")
+    pen_name(mut pen, pool, right.exit)
+    pen.key("bitmap")
+    pen_name(mut pen, pool, right.bitmap)
+    pen.key("except")
+    pen.begin_list()
+    for one in right.except_ { pen_follower(mut pen, pool, one) }
+    pen.end_list()
+    pen.end_map()
+}
+
+priv fn pen_records(mut pen: ams_sweep.JsonPen, pool: ams_kernel.Interner, records: [OwnedRecord]) {
+    pen.begin_list()
+    for owned in records {
+        let record: view ams_kernel.KernRecord = owned.record
+        pen.begin_map()
+        pen.key("owner")
+        pen.text(owned.owner)
+        pen.key("kind")
+        pen.text(owned.kind)
+        pen.key("file")
+        pen.text(if record.provenance is .Some(place) { pool.resolve(place.file).to_owned() } else { "" })
+        pen.key("path")
+        pen.text(if record.provenance is .Some(place) { pool.resolve(place.path).to_owned() } else { "" })
+        pen.key("by")
+        pen.int(record.by)
+        pen.key("why")
+        pen_name(mut pen, pool, record.why)
+        pen.key("text")
+        pen.text(ams_kernel.describe_kern_record(pool, record))
+        pen.key("keys")
+        pen.begin_map()
+        pen.key("stance")
+        pen_name(mut pen, pool, record.stance)
+        pen.key("entry")
+        pen_name(mut pen, pool, record.entry)
+        pen.key("bitmap")
+        pen_name(mut pen, pool, record.bitmap)
+        pen.key("right")
+        pen_follower(mut pen, pool, record.right)
+        pen.end_map()
+        pen.end_map()
+    }
+    pen.end_list()
+}
+
+priv fn pen_outcome(mut pen: ams_sweep.JsonPen, outcome: StoreOutcome) {
+    pen.begin_map()
+    pen.key("refusal")
+    if outcome.refusal is .Some(refusal) { pen_refusal(mut pen, refusal) } else { pen.null() }
+    pen.key("spec")
+    if outcome.spec is .Some(spec) { pen_store_spec(mut pen, spec) } else { pen.null() }
+    pen.key("records")
+    if outcome.payload is .Some(payload) {
+        pen_records(mut pen, payload.symbols, outcome.records)
+    } else {
+        pen.begin_list()
+        pen.end_list()
+    }
+    pen.key("pairs")
+    pen.begin_list()
+    if outcome.resolved is .Some(store) {
+        for at in 0..store.resolved.deciders.len() {
+            let pair = store.resolved.sides.pairs[at]
+            pen.begin_list()
+            pen.text(store.resolved.sides.names[pair.0])
+            pen.text(store.resolved.sides.names[pair.1])
+            pen.int(pair.2)
+            pen.begin_list()
+            for decider in store.resolved.deciders[at] {
+                pen.begin_list()
+                pen.count(decider.0.to_u64())
+                pen.bool(decider.1)
+                pen.end_list()
+            }
+            pen.end_list()
+            pen.end_list()
+        }
+    }
+    pen.end_list()
+    pen.key("reach")
+    pen.begin_list()
+    for scope in outcome.reach {
+        pen.begin_map()
+        pen.key("reached")
+        pen.texts(scope.0)
+        pen.key("exceptions")
+        pen.begin_list()
+        for one in scope.1 {
+            pen.begin_list()
+            pen.text(one.0)
+            pen.text(one.1)
+            pen.int(one.2)
+            pen.text(one.3)
+            pen.text(one.4)
+            pen.end_list()
+        }
+        pen.end_list()
+        pen.end_map()
+    }
+    pen.end_list()
+    pen.end_map()
+}
+
+/// Whether the breaks of a facing pair of the base, alone at a value, pass the contact check.
+priv fn probe_passes(bench: CheckBench, base: StoreResolved, probe: CheckProbe) -> bool {
+    for at in 0..base.resolved.members.len() {
+        let pair = base.resolved.sides.pairs[at]
+        if base.resolved.sides.names[pair.0] != probe.lead || base.resolved.sides.names[pair.1] != probe.follow { continue }
+        let values: Vec<MemberValue> = []
+        for member in base.resolved.members[at] { values.push(MemberValue { left: member.0.to_u64(), right: member.1.to_u64(), by: probe.by }) }
+        return store_contacts(bench, base, values).errors.is_empty()
+    }
+    false
+}
+
+/// The preview font's bytes: the source with its rune kern lookups recompiled from the base's resolution, or why there are none.
+priv fn preview_font(bench: CheckBench, base: StoreResolved, source: str) -> Result<Vec<u8>, str> needs { std.sys.Fs, std.sys.Clock } fails { BuildError } {
+    check_path(source)?
+    let bytes = std.sys.Fs.read(source) catch { std.sys.IoError { kind, .. } => { return .Err("$source: ${ams_kernel.io_text(kind)}") } }
+    let made = try {
+        let code = resolved_kern_code(base.resolved.sides, kern_ends(bench.pool, bench.minted.cells))?
+        recompile_kern([move bytes], code)?
+    }
+    let recompiled = match move made {
+        .Ok(found) => found,
+        .Err(BuildError { message }) => { return .Err(message) },
+    }
+    for Written { bytes, .. } in move recompiled.fonts { return .Ok(bytes) }
+    assert false
+}
+
+/// The arguments of the command.
+priv struct CheckPlan {
+    root: Option<str> = .None,
+    directory: Option<str> = .None,
+    runes: Option<str> = .None,
+    timings: bool = false,
+}
+
+priv fn plan_kern_check(rest: [str]) -> CheckPlan fails { BadUsage } {
+    let plan = CheckPlan {}
+    let words = FlagWords.of(rest)
+    while words.next()? is .Some(flag) {
+        match flag {
+            "--root" => plan.root = .Some(words.value()?),
+            "--directory" => plan.directory = .Some(words.value()?),
+            "--runes" => plan.runes = .Some(words.value()?),
+            "--timings" => plan.timings = true,
+            _ => fail unknown_flag(flag),
+        }
+    }
+    plan
+}
+
+/// The request on standard input.
+priv fn read_standard_input() -> str needs { std.sys.Stdio } fails { BuildError } {
+    let input = std.bytes.Bytes.new()
+    try { while std.sys.Stdio.read_in(mut input)? > 0 {} } catch { std.sys.IoError { kind, .. } => fail build_failure("stdin: ${ams_kernel.io_text(kind)}") }
+    input.to_str() catch { std.Malformed { .. } => fail build_failure("the request is not UTF-8 text") }
+}
+
+/// What a run answers, but for the files it read, with the preview font's bytes not yet written.
+priv struct CheckAnswered {
+    stamp: Option<str>,
+    table_error: Option<str>,
+    manual: str,
+    base: Option<StoreOutcome>,
+    candidates: Vec<StoreOutcome>,
+    probes: Vec<bool>,
+    /// The preview font's output and its bytes, or why there are none.
+    font: Option<(str, Result<Vec<u8>, str>)>,
+}
+
+/// What every store is checked against, from the base's spec and the table.
+priv fn check_bench(spec: ams_spec.ResolvedSpec, move found: ReadTable, paths: TablePaths, move allow: Set<str>) -> CheckBench fails { BuildError } {
+    let dump = ams_spec.spec_bytes(spec) catch { ams_spec.PyErr { message, .. } => fail build_failure("the rune files do not load: $message") }
+    let index = dump_index(dump)?
+    let pool = glyph_pool(index)
+    // The namer dots' glyphs are the font's alone, and no kern side holds one.
+    let asked = RequestExtras { cosmetic: cosmetic_records(spec), variation_sequences: selectors(spec), namer_dots: [] }
+    let extras = asked.pooled(mut pool)
+    let reachable = table_cells(mut pool, found.table)
+    let minted = mint_all(index, mut pool, extras, reachable)?
+    let configs = dump_configs(index)
+    CheckBench { index, pool, minted, paths: paths.clone(), configs, table: std.mem.replace(mut found.table, no_table()), joins: std.mem.replace(mut found.joins, no_joins()), allow }
+}
+
+/// What came of a store that loaded and was refused before its kern stage ran.
+priv fn unstaged(move loaded: LoadedStore, move refusal: StoreRefusal) -> StoreOutcome {
+    let .Some(payload) = std.mem.replace(mut loaded.payload, .None) else { assert false }
+    let records = owned_records(payload)
+    StoreOutcome { refusal: .Some(move refusal), spec: std.mem.replace(mut loaded.spec, .None), payload: .Some(move payload), records, resolved: .None, reach: [] }
+}
+
+/// Answers a request over a checkout.
+priv fn answer_kern_check(checkout: Checkout, alphabet: Option<str>, text: str, mut timings: ChainTimings) -> CheckAnswered needs { std.sys.Host, ams_sweep.Posix } fails { BuildError } {
+    let started = std.sys.Clock.now()
+    let runes: Vec<str> = []
+    let listed = try std.sys.Fs.list(checkout.runes())
+    if listed is .Ok(entries) { for entry in entries { if entry.name.ends_with(".yaml") { runes.push(entry.name.clone()) } } }
+    let request = read_check_request(text, runes, (try std.sys.Fs.stat(checkout.kern_glyphs())).is_ok())?
+
+    let since = std.sys.Clock.now()
+    let paths = gate_table_paths(checkout.directory)
+    let answered = CheckAnswered { stamp: .None, table_error: .None, manual: "", base: .None, candidates: [], probes: [], font: .None }
+    let read = try {
+        let inputs = head_stamp(paths)?
+        answered.stamp = .Some(inputs.clone())
+        read_table(paths, inputs)?
+    }
+    let tables: Option<ReadTable> = match move read {
+        .Ok(found) => .Some(move found),
+        .Err(BuildError { message }) => {
+            answered.table_error = .Some(message.clone())
+            .None
+        },
+    }
+    timings.record("kern_check_tables", since)
+    let pages: Vec<(str, str)> = []
+    for page in MANUAL_PAGES { pages.push((page.clone(), checkout.path(page))) }
+    answered.manual = read_inventory_sources(InventoryPaths { pages, glyph_names: checkout.glyph_names(), target: "" }, "")?.stamp_manual
+
+    let .Some(found) = std.mem.replace(mut tables, .None) else {
+        timings.record("kern_check_total", started)
+        return answered
+    }
+    since = std.sys.Clock.now()
+    let loaded = load_store(checkout, alphabet)
+    timings.record("kern_check_load", since)
+    since = std.sys.Clock.now()
+    if loaded.refusal.is_some() {
+        answered.base = .Some(unloaded(move loaded))
+        timings.record("kern_check_total", started)
+        return answered
+    }
+    let .Some(spec) = std.mem.replace(mut loaded.spec, .None) else { assert false }
+    let contact = !request.probes.is_empty() || request.candidates.any({ candidate => candidate.whole })
+    let allow: Set<str> = Set.new()
+    if contact { allow = checked_allow(checkout.allow_list())? }
+    let made = try check_bench(spec, move found, paths, move allow)
+    loaded.spec = .Some(move spec)
+    let bench = match move made {
+        .Ok(built) => built,
+        .Err(BuildError { message }) => {
+            answered.base = .Some(unstaged(move loaded, refused("internal", "BuildError", message, [])))
+            timings.record("kern_check_total", started)
+            return answered
+        },
+    }
+    let outcome = check_store(mut bench, move loaded, request.reach)
+    timings.record("kern_check_base", since)
+    for candidate in request.candidates {
+        since = std.sys.Clock.now()
+        let texts: Map<str, Vec<u8>> = Map.new()
+        for file in candidate.files {
+            let name = file.0[CHECKED_RUNES.len()..file.0.len()].clone()
+            let path = if file.0 == CHECKED_GLYPH_FILE { checkout.kern_glyphs() } else { ams_spec.join_path(checkout.runes(), name) }
+            texts.insert(path, std.bytes.of_str(file.1))
+        }
+        let store = provide { CandidateFiles(texts) } { load_store(checkout, alphabet) }
+        let checked = check_store(mut bench, move store, candidate.reach)
+        if candidate.whole && checked.resolved is .Some(after) { checked.refusal = check_whole(bench, after, outcome.resolved) }
+        answered.candidates.push(move checked)
+        timings.record("kern_check_candidate", since)
+    }
+    for probe in request.probes { answered.probes.push(if outcome.resolved is .Some(before) { probe_passes(bench, before, probe) } else { false }) }
+    if outcome.resolved is .Some(before) {
+        if request.font is .Some(sources) {
+            since = std.sys.Clock.now()
+            answered.font = .Some((sources.1.clone(), preview_font(bench, before, sources.0)?))
+            timings.record("kern_check_font", since)
+        }
+    }
+    answered.base = .Some(move outcome)
+    timings.record("kern_check_total", started)
+    answered
+}
+
+/// The answer's line, with the files read and the font's outcome: none, written, or the message of why not.
+priv fn pen_answer(answered: CheckAnswered, files: [ReadFile], font: Option<Option<str>>) -> str {
+    let pen = ams_sweep.JsonPen.new(ams_sweep.COMPACT)
+    pen.begin_map()
+    pen.key("format")
+    pen.text(KERN_CHECK_FORMAT)
+    pen.key("read")
+    pen.begin_list()
+    for file in files {
+        pen.begin_list()
+        pen.text(file.path)
+        if file.stat is .Some(stat) {
+            pen.begin_list()
+            pen.count(stat.len)
+            pen.int(stat.modified.ns)
+            pen.count(stat.inode)
+            pen.end_list()
+        } else {
+            pen.null()
+        }
+        pen.end_list()
+    }
+    pen.end_list()
+    pen.key("tables")
+    pen.begin_map()
+    pen.key("stamp")
+    pen.opt_text(answered.stamp)
+    pen.key("error")
+    pen.opt_text(answered.table_error)
+    pen.end_map()
+    pen.key("manual")
+    pen.text(answered.manual)
+    pen.key("base")
+    if answered.base is .Some(outcome) { pen_outcome(mut pen, outcome) } else { pen.null() }
+    pen.key("candidates")
+    pen.begin_list()
+    for outcome in answered.candidates { pen_outcome(mut pen, outcome) }
+    pen.end_list()
+    pen.key("probes")
+    pen.begin_list()
+    for passes in answered.probes { pen.bool(passes) }
+    pen.end_list()
+    pen.key("font")
+    match font {
+        .None => pen.null(),
+        .Some(.None) => pen.raw("{\"written\":true}"),
+        .Some(.Some(message)) => {
+            pen.begin_map()
+            pen.key("refused")
+            pen.text(message)
+            pen.end_map()
+        },
+    }
+    pen.end_map()
+    let out = pen.take()
+    out.push("\n")
+    out
+}
+
+/// The answer to a request over a checkout, narrowed to `alphabet` where it is given, with the timings' lines. The preview font is written after the files read are taken, so its output is none of them.
+priv fn kern_check_answer(checkout: Checkout, alphabet: Option<str>, text: str) -> (str, str) needs { std.sys.Host, ams_sweep.Posix } fails { BuildError } {
+    let log = std.sync.Shared.new_mutex(ReadLog { files: [], seen: Set.new() })
+    defer log.release_mutex()
+    let timings = ChainTimings.new()
+    let answered = provide { LoggedFiles(log.share()) } { answer_kern_check(checkout, alphabet, text, mut timings)? }
+    let files = log.with_mutex { mut held => std.mem.take(mut held.files) }
+    let font: Option<Option<str>> = .None
+    if std.mem.replace(mut answered.font, .None) is .Some((output, made)) {
+        match move made {
+            .Ok(bytes) => {
+                let written = try write_files([OutputFile { path: output.clone(), bytes }])
+                font = .Some(if written is .Err(BuildError { message }) { .Some(message.clone()) } else { .None })
+            },
+            .Err(message) => { font = .Some(.Some(message)) },
+        }
+    }
+    (pen_answer(answered, files, font), timings.text())
+}
+
+/// Runs `kern-check` over the arguments after its name.
+pub fn kern_check_command(rest: [str]) -> u8 needs { std.sys.Host, ams_sweep.Posix } fails { BuildError, BadUsage } {
+    let plan = plan_kern_check(rest)?
+    let checkout = Checkout.at(checkout_of(plan.root, running_program(.None)?)?, plan.directory)
+    let (answer, timings) = kern_check_answer(checkout, plan.runes, read_standard_input()?)?
+    write_answer(answer)?
+    if plan.timings { ams_sweep.write_err(timings) }
+    0
+}

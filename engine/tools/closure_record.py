@@ -54,8 +54,10 @@ class Program:
         return any(label.startswith(read) if read.endswith("/") else label == read for read in self.reads)
 
 
-# The builder's commands that read a checkout by its root: a build, the sweeps of its font, the deep replay of its table, the shipped fonts, how texts settle, and what of the checkout is current.
-CHECKOUT_COMMANDS = frozenset(("build", "conform", "explain", "fonts", "probe", "replay", "status"))
+# The builder's commands that read a checkout by its root: a build, the sweeps of its font, the deep replay of its table, the shipped fonts, how texts settle, what of the checkout is current, and the kern values of its rune files and of candidates for them.
+CHECKOUT_COMMANDS = frozenset(
+    ("build", "conform", "explain", "fonts", "kern-check", "probe", "replay", "status")
+)
 # What a load of the checkout's runes and the digests of its data read, the contact allow-list aside, which is no input of the suite.
 SPEC_READS = (
     "glyph_data/",

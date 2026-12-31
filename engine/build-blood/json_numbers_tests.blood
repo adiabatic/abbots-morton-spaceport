@@ -91,3 +91,7 @@ test "`check-sets` prints a configuration's numbers as they are kept" {
         assert !ok && said.ends_with("is of the table $PRINTED_NUMBERS, not of `every-set`")
     }
 }
+
+test "`kern-check` prints a format's numbers as they are kept" {
+    assert told_by(try read_check_request(ODD_FORMAT, [], false)) == other_format(KERN_CHECK_REQUEST_FORMAT)
+}

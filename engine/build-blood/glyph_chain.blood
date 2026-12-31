@@ -305,13 +305,8 @@ pub fn config_combinations(joins: ams_kernel.JoinTable, configs: [str]) -> Vec<u
     combinations
 }
 
-/// Runs the defect gates over the minted glyphs and the kern stage's resolution. `kern_records` holds the kern glyphs' drawings, whose cells are the last the stage counts through.
-priv fn gate_chain(index: ams_kernel.Index, mut pool: ams_kernel.Interner, ask: ChainAsk, sources: ChainSources, minted: Minted, resolved: KernResolved, move kern_records: Vec<ams_kernel.GlyphRecord>) -> DefectReport fails { BuildError } {
-    let combinations = config_combinations(sources.joins, ask.chain.configs)?
-    let allow: Set<str> = Set.new()
-    for signature in ask.chain.allow { allow.insert(signature.clone()) }
-    let member_values: Vec<MemberValue> = Vec.with_capacity(resolved.member_values.len())
-    for member in resolved.member_values { member_values.push(MemberValue { left: member.0.0.to_u64(), right: member.0.1.to_u64(), by: member.1 }) }
+/// The drawings the contact check reads besides the minted cells': the cells the kern stage realizes and the kern glyphs' (`kern_records`, whose cells are the last the stage counts through), and each cosmetic copy's as the cell it copies.
+pub fn contact_extras(minted: Minted, resolved: KernResolved, kern_records: [ams_kernel.GlyphRecord]) -> (Vec<ChainGlyph>, Vec<ChainGlyph>) {
     let extra_records: Vec<ChainGlyph> = []
     for glyph in resolved.realized { extra_records.push(ChainGlyph { cell: glyph.cell.clone(), record: glyph.record.clone() }) }
     let first = resolved.cells.len() - kern_records.len()
@@ -323,6 +318,17 @@ priv fn gate_chain(index: ams_kernel.Index, mut pool: ams_kernel.Interner, ask: 
         let .Some(at) = copies.lookup(source.0) else { assert false }
         cosmetic.push(ChainGlyph { cell: source.1.clone(), record: minted.cosmetic.glyphs[at].record.clone() })
     }
+    (extra_records, cosmetic)
+}
+
+/// Runs the defect gates over the minted glyphs and the kern stage's resolution. `kern_records` holds the kern glyphs' drawings, whose cells are the last the stage counts through.
+priv fn gate_chain(index: ams_kernel.Index, mut pool: ams_kernel.Interner, ask: ChainAsk, sources: ChainSources, minted: Minted, resolved: KernResolved, move kern_records: Vec<ams_kernel.GlyphRecord>) -> DefectReport fails { BuildError } {
+    let combinations = config_combinations(sources.joins, ask.chain.configs)?
+    let allow: Set<str> = Set.new()
+    for signature in ask.chain.allow { allow.insert(signature.clone()) }
+    let member_values: Vec<MemberValue> = Vec.with_capacity(resolved.member_values.len())
+    for member in resolved.member_values { member_values.push(MemberValue { left: member.0.0.to_u64(), right: member.0.1.to_u64(), by: member.1 }) }
+    let (extra_records, cosmetic) = contact_extras(minted, resolved, kern_records)
     run_gates(GateInputs { index, configs: ask.chain.configs, combinations, cited: sources.table.cited, joins: sources.joins, glyphs: minted.cells, allow, kern_cells: resolved.cells, member_values, extra_records, cosmetic }, mut pool)?
 }
 

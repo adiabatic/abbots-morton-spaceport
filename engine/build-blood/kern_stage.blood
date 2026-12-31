@@ -50,6 +50,12 @@ pub struct KernResolved {
     pub classes: str,
     /// Each break of a facing pair with a value other than 0, as its two cells' indexes, with that value.
     pub member_values: Vec<((u32, u32), i64)>,
+    /// Each facing pair's deciders, in the order of `sides.pairs`: each a record's place among the stage's records, with whether a ligature inherits it.
+    pub deciders: Vec<Vec<(u32, bool)>>,
+    /// Each facing pair's breaks, in the order of `sides.pairs`, as their two cells' indexes.
+    pub members: Vec<Vec<(u32, u32)>>,
+    /// Each side's rune, by the side's index.
+    pub side_runes: Vec<str>,
     /// The resolution as the kernel's `resolve-kern` answers it.
     pub answer: str,
     pub sides: KernSides,
@@ -184,10 +190,21 @@ pub fn run_kern_stage(
             for glyph in built.realized { cells.push(glyph.cell.clone()) }
             for glyph in c.request.glyphs { cells.push(kern_glyph_cell(mut pool, c.request.text(glyph.key))) }
             let member_values: Vec<((u32, u32), i64)> = []
+            let deciders: Vec<Vec<(u32, bool)>> = Vec.with_capacity(resolution.pairs.len())
+            let members: Vec<Vec<(u32, u32)>> = Vec.with_capacity(resolution.pairs.len())
             for pair in resolution.pairs {
-                if pair.by == 0 { continue }
-                for member in resolution.members.of(pair.members.to_u64()) { member_values.push((breaks.pairs[member], pair.by)) }
+                let decided: Vec<(u32, bool)> = []
+                for decider in resolution.lists.get(pair.deciders) { decided.push((resolution.records.position(decider >> 1), (decider & 1) == 1)) }
+                deciders.push(move decided)
+                let breaks_of: Vec<(u32, u32)> = []
+                for member in resolution.members.of(pair.members.to_u64()) {
+                    breaks_of.push(breaks.pairs[member])
+                    if pair.by != 0 { member_values.push((breaks.pairs[member], pair.by)) }
+                }
+                members.push(move breaks_of)
             }
+            let side_runes: Vec<str> = Vec.with_capacity(resolution.sides.sides.len())
+            for side in resolution.sides.sides { side_runes.push(c.request.text(side.rune).to_owned()) }
             let sides = stage_sides(pool, minted, built, c, resolution)
             let undecided: Vec<str> = []
             if !c.request.narrowed {
@@ -204,6 +221,9 @@ pub fn run_kern_stage(
                 tsv,
                 classes,
                 member_values,
+                deciders,
+                members,
+                side_runes,
                 answer,
                 sides,
                 undecided,

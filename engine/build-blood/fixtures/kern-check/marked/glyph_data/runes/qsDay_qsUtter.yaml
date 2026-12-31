@@ -1,0 +1,30 @@
+rune: qsDay_qsUtter
+sequence:
+- qsDay
+- qsUtter
+ductus:
+  full: The full motion.
+  bare: The bare motion.
+stances:
+  full:
+    outgoing:
+      stance: sole
+    bitmap:
+    - '####'
+    - '####'
+    - '####'
+    - '####'
+    - '####'
+    - '####'
+    motion: full
+  bare:
+    outgoing:
+      exception: The bare drawing ends without the trailing stroke.
+    bitmap:
+    - '#   '
+    - '#   '
+    - '#   '
+    - '#   '
+    - '#   '
+    - '#   '
+    motion: bare

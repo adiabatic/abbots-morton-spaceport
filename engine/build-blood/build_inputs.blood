@@ -81,7 +81,7 @@ pub fn Checkout.glyph_files(checkout: Checkout) -> Vec<str> needs { std.sys.Fs }
 }
 
 /// How the spec loader is asked for a checkout's runes.
-priv fn Checkout.loader_inputs(checkout: Checkout) -> ams_spec.Inputs {
+pub fn Checkout.loader_inputs(checkout: Checkout) -> ams_spec.Inputs {
     ams_spec.Inputs {
         runes_dir: checkout.runes(),
         registry: checkout.registry(),
