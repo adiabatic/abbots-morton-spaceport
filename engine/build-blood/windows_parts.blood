@@ -268,46 +268,12 @@ priv fn holds_text(doc: ams_kernel.Json, node: u32, key: str, text: str) -> bool
     ams_sweep.is_the_text(doc, held, text)
 }
 
-/// Why bytes that are not all UTF-8 are no JSON document: the first fault, with its place.
-priv fn flawed_json(raw: [u8]) -> str {
-    let (reader, text) = ams_sweep.JsonStream.of_bytes(raw.to_vec())
-    let r = reader
-    let walked = try {
-        walk_json(mut r, text)?
-        r.finish(text)?
-    }
-    let fault = "invalid unicode code point"
-    let .Err(error) = walked else { return fault }
-    // The place told for such a text is the end of its string, where the reader stands.
-    if error.message.starts_with(fault) { r.refuse_value(text, fault).message.clone() } else { error.message.clone() }
-}
-
-/// Goes past one value and reads each string in it.
-priv fn walk_json(mut r: ams_sweep.JsonStream, text: str) fails { ams_sweep.SweepError } {
-    let held: str = ""
-    let first = true
-    match r.next_byte(text) {
-        '{' => {
-            r.open_map(text, "")?
-            while r.next_key(text, mut first, mut held)? {
-                r.colon(text)?
-                walk_json(mut r, text)?
-            }
-            r.close_map(text)?
-        },
-        '[' => {
-            r.open_list(text, "")?
-            while r.more(text, mut first)? { walk_json(mut r, text)? }
-            r.close_list(text)?
-        },
-        '"' => r.read_text(text, "", mut held)?,
-        _ => r.skip(text)?,
-    }
-}
+/// The refusal of a JSON document whose bytes are not UTF-8.
+pub const NOT_UTF8: str = "the document is not UTF-8"
 
 /// Reads bytes as one JSON document.
 pub fn parse_json_bytes(raw: [u8]) -> ams_kernel.Json fails { ams_kernel.JsonError } {
-    let text = std.text.from_utf8_slice(raw) catch { std.Malformed { .. } => fail ams_kernel.JsonError { message: flawed_json(raw) } }
+    let text = std.text.from_utf8_slice(raw) catch { std.Malformed { .. } => fail ams_kernel.JsonError { message: NOT_UTF8 } }
     let doc = ams_kernel.parse_json(text)?
     settle_numbers(mut doc)
     doc

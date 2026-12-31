@@ -181,8 +181,8 @@ priv fn PartLines.check_header(mut p: PartLines, segments: Vec<std.os.Fd>, piece
 
 /// Reads a JSON document from bytes that need not be UTF-8.
 priv fn parse_json_bytes(bytes: [u8]) -> ams_kernel.Json fails { SweepError } {
-    if !std.bytes.is_valid_utf8(bytes) { let _ = parse_py(bytes.to_vec(), .LastWins)? }
-    ams_kernel.parse_json(std.text.from_utf8_lossy(bytes)) catch { ams_kernel.JsonError { message } => fail sweep_failure(message) }
+    let text = std.text.from_utf8_slice(bytes) catch { std.Malformed { .. } => fail sweep_failure("the document is not UTF-8") }
+    ams_kernel.parse_json(text) catch { ams_kernel.JsonError { message } => fail sweep_failure(message) }
 }
 
 /// The value under a key, or none where the document is no object or lacks the key.

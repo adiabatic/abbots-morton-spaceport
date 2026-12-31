@@ -437,13 +437,12 @@ priv fn read_table_line(line: str, name: str, inputs: str, use: LineUse, mut lab
 /// Reads the line's object and answers its keys.
 priv fn TableLine.read_object(mut line: TableLine, s: str, config: str, use: LineUse, mut labels: Labels) -> Vec<str> fails { ams_sweep.SweepError } {
     let r = ams_sweep.JsonStream.new()
-    r.signed_zero = true
     let keys: Vec<str> = []
     let key = ""
     r.open_map(s, "an object")?
     let first = true
     while r.next_key(s, mut first, mut key)? {
-        if keys.contains(key) { fail r.refuse_map(s, "holds ${ams_kernel.debug_str(key)} twice") }
+        if keys.contains(key) { fail r.refuse(s, "holds ${ams_kernel.debug_str(key)} twice") }
         r.colon(s)?
         if key == "config" {
             r.read_text(s, "a string", mut line.config)?
@@ -524,7 +523,7 @@ priv fn TableLine.read_combinations(mut line: TableLine, mut r: ams_sweep.JsonSt
             let first_mask = true
             while r.more(s, mut first_mask)? {
                 let mask = r.read_u64(s)?
-                if mask == 0 || mask > std.u32.MAX.to_u64() { fail r.refuse_value(s, "is the mask $mask, which names no combination or one past 32") }
+                if mask == 0 || mask > std.u32.MAX.to_u64() { fail r.refuse(s, "is the mask $mask, which names no combination or one past 32") }
                 masks.push(mask.to_u32())
             }
             r.close_list(s)?
@@ -539,9 +538,9 @@ priv fn read_deep_class(mut r: ams_sweep.JsonStream, s: str) -> (str, Vec<str>) 
     let name = ""
     r.open_list(s, "a tuple of size 2")?
     let first = true
-    if !r.more(s, mut first)? { fail r.refuse_list(s, "invalid length 0, expected a tuple of size 2") }
+    if !r.more(s, mut first)? { fail r.refuse(s, "invalid length 0, expected a tuple of size 2") }
     r.read_text(s, "a string", mut name)?
-    if !r.more(s, mut first)? { fail r.refuse_list(s, "invalid length 1, expected a tuple of size 2") }
+    if !r.more(s, mut first)? { fail r.refuse(s, "invalid length 1, expected a tuple of size 2") }
     let members = read_text_list(mut r, s)?
     r.close_list(s)?
     (name, members)
@@ -558,7 +557,7 @@ priv fn TableLine.read_cells(mut line: TableLine, mut r: ams_sweep.JsonStream, s
         r.open_list(s, "a tuple of size 5")?
         let first_field = true
         for field in 0..5 {
-            if !r.more(s, mut first_field)? { fail r.refuse_list(s, "invalid length $field, expected a tuple of size 5") }
+            if !r.more(s, mut first_field)? { fail r.refuse(s, "invalid length $field, expected a tuple of size 5") }
             if field == 4 {
                 adjustments = read_text_list(mut r, s)?
             } else if field < 2 || !r.is_null(s)? {
@@ -598,7 +597,7 @@ priv fn TableLine.read_rules(mut line: TableLine, mut r: ams_sweep.JsonStream, s
         } else {
             r.open_list(s, "a rule's nine fields")?
             line.check_rule(mut r, s, use, mut rows, mut held)?
-            if use == .Gates && !rows.fault.is_empty() { fail r.refuse_list(s, rows.fault) }
+            if use == .Gates && !rows.fault.is_empty() { fail r.refuse(s, rows.fault) }
         }
         line.rules += 1
     }
@@ -627,13 +626,13 @@ priv fn SettlementRows.put(mut rows: SettlementRows, label: str) {
 
 /// Fails for a rule that ends after `field` of its fields, or goes on after the last.
 priv fn next_rule_field(mut r: ams_sweep.JsonStream, s: str, mut first: bool, field: u64) fails { ams_sweep.SweepError } {
-    if !r.more(s, mut first)? { fail r.refuse_list(s, "invalid length $field, expected a rule's nine fields") }
+    if !r.more(s, mut first)? { fail r.refuse(s, "invalid length $field, expected a rule's nine fields") }
 }
 
 priv fn close_rule(mut r: ams_sweep.JsonStream, s: str, mut first: bool) fails { ams_sweep.SweepError } {
     if r.more(s, mut first)? {
         r.skip(s)?
-        fail r.refuse_list(s, "invalid length 10, expected a rule's nine fields")
+        fail r.refuse(s, "invalid length 10, expected a rule's nine fields")
     }
     r.close_list(s)?
 }
@@ -686,7 +685,7 @@ priv fn TableLine.check_rule(mut line: TableLine, mut r: ams_sweep.JsonStream, s
 /// Reads a glyph label and answers its number.
 priv fn read_glyph_label(mut r: ams_sweep.JsonStream, s: str, mut labels: Labels, mut held: str) -> u32 fails { ams_sweep.SweepError } {
     r.read_text(s, "a string", mut held)?
-    let .Some(id) = labels.intern_glyph(held) else { fail r.refuse_value(s, bad_label(held)) }
+    let .Some(id) = labels.intern_glyph(held) else { fail r.refuse(s, bad_label(held)) }
     id
 }
 
@@ -717,7 +716,7 @@ priv fn TableLine.keep_rule(mut line: TableLine, mut r: ams_sweep.JsonStream, s:
                 cited[id] = true
             }
             r.close_list(s)?
-            if field < 7 && count == 0 { fail r.refuse_list(s, EMPTY_SLOT) }
+            if field < 7 && count == 0 { fail r.refuse(s, EMPTY_SLOT) }
         }
         if field < 7 { line.shipping.rules.end_slot() }
     }

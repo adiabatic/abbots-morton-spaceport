@@ -103,12 +103,12 @@ priv fn Composed.push_node_json(c: Composed, mut out: str, id: u32, mut budget: 
         .Int => out.push_i64(node.int),
         .Float => {
             out.push("[")
-            out.push(float_json(node.float))
+            out.push(ams_kernel.float_json(node.float))
             out.push(",")
-            push_json_str(mut out, c.text(node))
+            ams_kernel.push_json_str(mut out, c.text(node))
             out.push("]")
         }
-        .Str => push_json_str(mut out, c.text(node)),
+        .Str => ams_kernel.push_json_str(mut out, c.text(node)),
         .List => {
             out.push("[")
             let items = c.kids_of(node)
@@ -130,7 +130,7 @@ priv fn Composed.push_node_json(c: Composed, mut out: str, id: u32, mut budget: 
                 let name = c.text(key).to_owned()
                 if seen.lookup(name) is .Some(first) { fail c.duplicate(key, first, "") }
                 if i > 0 { out.push(",") }
-                push_json_str(mut out, name)
+                ams_kernel.push_json_str(mut out, name)
                 out.push(":")
                 seen.insert(name, key.line)
                 c.push_node_json(mut out, kids[2 * i + 1], mut budget)?
@@ -195,8 +195,8 @@ priv fn Tree.push_json(t: Tree, mut out: str, v: Ref) fails { YamlError } {
         .Absent | .None => out.push("null"),
         .Bool => out.push(if t.as_int(v) != 0 { "true" } else { "false" }),
         .Int => out.push_i64(t.as_int(v)),
-        .Float => out.push(float_json(t.as_float(v))),
-        .Str => push_json_str(mut out, t.text(v)),
+        .Float => out.push(ams_kernel.float_json(t.as_float(v))),
+        .Str => ams_kernel.push_json_str(mut out, t.text(v)),
         .List => {
             out.push("[")
             let items = t.items(v)
@@ -213,7 +213,7 @@ priv fn Tree.push_json(t: Tree, mut out: str, v: Ref) fails { YamlError } {
                 let entry = t.entry(v, i)
                 let name = t.key_name(entry.key)?
                 if i > 0 { out.push(",") }
-                push_json_str(mut out, name)
+                ams_kernel.push_json_str(mut out, name)
                 out.push(":")
                 let shown = str_repr(name)
                 if !seen.insert(name) {

@@ -364,7 +364,7 @@ pub fn Composed.py_str(c: Composed, node: Node) -> str {
         .Str => c.text(node).to_owned(),
         .Bool => if node.int != 0 { "True" } else { "False" },
         .Int => "${node.int}",
-        .Float => float_repr(node.float),
+        .Float => ams_kernel.float_repr(node.float),
         _ => "None",
     }
 }

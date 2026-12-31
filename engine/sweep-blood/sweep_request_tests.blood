@@ -239,8 +239,8 @@ test "the alphabet is read past everything else the facts hold" {
     assert alphabet_text("{\"format\": \"ams-sweep-facts/1\", \"alphabet\": [97]}") == "the facts are not \"ams-sweep-facts/2\""
     assert alphabet_text("{\"format\": \"ams-sweep-facts/2\"}") == "the facts have no alphabet"
     assert alphabet_text("{\"format\": \"ams-sweep-facts/2\", \"alphabet\": [97, 97]}") == "the facts' alphabet is empty or names a symbol twice"
-    assert alphabet_text("{\"alphabet\": [55296]}") == "the facts do not read: the alphabet holds no code point at line 1 column 21"
-    assert alphabet_text("{\"alphabet\": [4294967296]}") == "the facts do not read: invalid value: integer `4294967296`, expected u32 at line 1 column 24"
-    assert alphabet_text("{\"alphabet\": [1.5e-7]}") == "the facts do not read: invalid type: floating point `1.5e-7`, expected u32 at line 1 column 20"
+    assert alphabet_text("{\"alphabet\": [55296]}") == "the facts do not read: the alphabet holds no code point at line 1 column 20"
+    assert alphabet_text("{\"alphabet\": [4294967296]}") == "the facts do not read: expected a count of at most 4294967295, found 4294967296 at line 1 column 24"
+    assert alphabet_text("{\"alphabet\": [1.5e-7]}") == "the facts do not read: expected a count of at most 4294967295, found 1.5e-7 at line 1 column 20"
     assert alphabet_text("{\"alphabet\": [97") == "the facts do not read: EOF while parsing a list at line 1 column 16"
 }

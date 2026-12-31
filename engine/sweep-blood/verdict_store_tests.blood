@@ -81,7 +81,7 @@ test "a store that no writer writes is refused, and a malformed record is named"
         (stored(r#"[], "cleared": {}}"#), "its `cleared` is not a list"),
         (stored(r#"[], "cleared": [{"unit": "u-a"}]}"#), "its `cleared` holds an entry that is not an object of a string `unit` and a string `at`"),
         (stored(r#"[], "cleared": [{"unit": 5, "at": "1"}]}"#), "its `cleared` holds an entry that is not an object of a string `unit` and a string `at`"),
-        (r#"{"format": "ams-review-verdicts/1", "manifest_generated_at": "S", "manifest_generated_at": "T", "verdicts": []}"#, r#"a mapping holds the key "manifest_generated_at" twice at line 1 column 94"#),
+        (r#"{"format": "ams-review-verdicts/1", "manifest_generated_at": "S", "manifest_generated_at": "T", "verdicts": []}"#, r#"an object holds "manifest_generated_at" twice at line 1 column 89"#),
     ]
     for case in cases {
         let refused = try parse_store(std.bytes.of_str(case.0), "the store F")

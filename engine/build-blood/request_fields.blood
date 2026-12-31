@@ -8,20 +8,9 @@ pub fn parse_request_json(text: str, format: str) -> ams_kernel.Json fails { Bui
     doc
 }
 
-/// Rewrites a document's numbers as serde_json holds them where it keeps their digits: `-0` is `0`, and an exponent follows an `e` and a sign.
+/// Rewrites the whole number `-0` of a document as `0`.
 pub fn settle_numbers(mut doc: ams_kernel.Json) {
-    for node in 0..doc.count().to_u32() {
-        if doc.kind(node) != .Number { continue }
-        let text = doc.text(node).to_owned()
-        if text == "-0" {
-            doc.set_text(node, "0")
-            continue
-        }
-        let mark = std.num.min(std.bytes.find_byte(text, 0, text.len(), 'e'), std.bytes.find_byte(text, 0, text.len(), 'E'))
-        if mark == text.len() { continue }
-        let signed = text.byte(mark + 1) == '+' || text.byte(mark + 1) == '-'
-        doc.set_text(node, "${text[0..mark]}e${if signed { "" } else { "+" }}${text[mark + 1..]}")
-    }
+    for node in 0..doc.count().to_u32() { if doc.kind(node) == .Number && doc.text(node) == "-0" { doc.set_text(node, "0") } }
 }
 
 /// Whether a number's text is an integer that 64 bits hold, signed or not.

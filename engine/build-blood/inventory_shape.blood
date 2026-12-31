@@ -134,7 +134,7 @@ priv fn push_number_repr(mut out: str, text: str) {
         out.push(text)
         return
     }
-    let written = ams_sweep.py_float(value)
+    let written = ams_kernel.float_json(value)
     let mark = std.bytes.find_byte(written, 0, written.len(), 'e')
     out.push(written[0..mark])
     if mark == written.len() { return }

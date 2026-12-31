@@ -250,8 +250,7 @@ pub fn fea_code_json(code: [FeaStatement]) -> str {
 
 /// Reads the feature code of a JSON text, which `what` names in a refusal.
 pub fn parse_fea_code(text: str, what: str) -> Vec<FeaStatement> fails { BuildError } {
-    check_unique_keys(text) catch { BuildError { message } => fail build_failure("$what: $message") }
-    let doc = ams_kernel.parse_json(text) catch { ams_kernel.JsonError { message } => fail build_failure("$what: $message") }
+    let doc = ams_kernel.parse_unique_json(text) catch { ams_kernel.JsonError { message } => fail build_failure("$what: $message") }
     fea_statements_of(doc, doc.root, what)?
 }
 

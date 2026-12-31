@@ -693,7 +693,7 @@ def test_the_accept_and_the_land_say_the_same_of_a_store_the_review_server_may_b
     planned = _run("accept-apply", _accept_request(places, "plan"))
     assert planned.returncode == 0, planned.stderr
     refusal = json.loads(planned.stdout)["refusal"]
-    assert 'holds the key "note" twice' in refusal and refusal.endswith(ends)
+    assert 'holds "note" twice' in refusal and refusal.endswith(ends)
 
     path = _land_places(tmp_path / "land", twice("A"), ["u-1"])
     landed = _run(*_land_arguments(tmp_path / "land"))

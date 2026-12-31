@@ -84,9 +84,9 @@ priv fn rules_text(line: str) -> str {
 test "a head line gives the rules that read one letter back and four ahead, with their certificates" {
     let rules = "[\"a\", null, [\"b\"], [\"b\"], [\"b\"], [\"b\"], \"o\", [], true], [\"a\", [\"x\", \"y\"], [\"b\"], null, [\"c\"], [\"d\"], \"o\", [\"p\"], false], [\"a\", [\"x\"], [\"b\"], [\"b\"], [\"c\"], null, \"o\", [], false]"
     assert rules_text("{\"config\": \"default\", \"rules\": [$rules], \"cells\": {\"a\": [1]}, \"certificates\": [[\"q\"], [\"r\", \"s\"], []]}") == "x,y a b  c d : r s"
-    assert rules_text("{\"rules\": [[\"a\", null]]}") == "invalid length 2, expected a rule's nine fields at line 1 column 22"
+    assert rules_text("{\"rules\": [[\"a\", null]]}") == "invalid length 2, expected a rule's nine fields at line 1 column 21"
     assert rules_text("{\"config\": \"a\", \"config\": \"b\"}") == "holds \"config\" twice at line 1 column 24"
-    assert rules_text("{\"rules\": [[\"a\", 5]]}") == "invalid type: integer `5`, expected a sequence at line 1 column 18"
+    assert rules_text("{\"rules\": [[\"a\", 5]]}") == "expected a sequence, found a number at line 1 column 18"
 }
 
 test "a table with a certificate too few or too many for its rules is refused" {

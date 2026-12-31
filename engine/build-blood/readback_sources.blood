@@ -236,7 +236,7 @@ priv fn scalar_repr(doc: ams_kernel.Json, node: u32) -> Option<str> {
         .False => .Some("False"),
         .Number => {
             let read: Option<f64> = try std.num.parse_f64(doc.text(node))
-            .Some(ams_spec.float_repr(read ?? 0.0))
+            .Some(ams_kernel.float_repr(read ?? 0.0))
         }
         .String => .Some(ams_spec.str_repr(doc.text(node))),
         _ => .None,
@@ -392,7 +392,7 @@ priv fn node_advance(doc: ams_spec.Composed, id: u32, what: str) -> SourceAdvanc
     match node.kind {
         .Int => .Whole(node.int),
         .Bool => .Other(if node.int != 0 { "True" } else { "False" }),
-        .Float => .Other(ams_spec.float_repr(node.float)),
+        .Float => .Other(ams_kernel.float_repr(node.float)),
         .Str => .Other(ams_spec.str_repr(doc.text(node))),
         _ => fail at_node(node, "$what is ${node_kind(node)}, not an integer"),
     }

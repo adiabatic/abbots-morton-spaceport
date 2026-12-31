@@ -94,54 +94,6 @@ pub fn Facts.splits(facts: Facts, point: u32) -> bool {
     false
 }
 
-/// Appends a number's text as serde_json writes it back: the digits as they were given, and an exponent as a lowercase `e` and a sign.
-priv fn push_json_number(mut out: str, text: str) {
-    for at in 0..text.len() {
-        let b = text.byte(at)
-        if b != 'e' && b != 'E' { continue }
-        out.push(text[0..at])
-        out.push(if text.byte(at + 1) == '-' || text.byte(at + 1) == '+' { "e" } else { "e+" })
-        out.push(text[at + 1..text.len()])
-        return
-    }
-    out.push(text)
-}
-
-/// Appends a JSON value as serde_json writes it on one line, which is how a refusal quotes it.
-pub fn push_json_node(mut out: str, doc: ams_kernel.Json, node: u32) {
-    match doc.kind(node) {
-        .Null => out.push("null"),
-        .False => out.push("false"),
-        .True => out.push("true"),
-        .Number => push_json_number(mut out, doc.text(node)),
-        .String => ams_kernel.push_json_raw_str(mut out, doc.text(node)),
-        .Array => {
-            out.push("[")
-            for at in 0..doc.len(node) {
-                if at > 0 { out.push(",") }
-                push_json_node(mut out, doc, doc.item(node, at))
-            }
-            out.push("]")
-        },
-        .Object => {
-            out.push("{")
-            for at in 0..doc.len(node) {
-                if at > 0 { out.push(",") }
-                ams_kernel.push_json_raw_str(mut out, doc.key(node, at))
-                out.push(":")
-                push_json_node(mut out, doc, doc.value(node, at))
-            }
-            out.push("}")
-        },
-    }
-}
-
-priv fn quoted_node(doc: ams_kernel.Json, node: u32) -> str {
-    let out: str = ""
-    push_json_node(mut out, doc, node)
-    out
-}
-
 priv fn fact_field(doc: ams_kernel.Json, node: u32, key: str) -> u32 fails { SweepError } {
     let .Some(found) = doc.field(node, key) else { fail sweep_failure("the facts have no ${ams_kernel.debug_str(key)}") }
     found
@@ -155,11 +107,11 @@ priv fn fact_list(doc: ams_kernel.Json, node: u32, what: str) -> u32 fails { Swe
 
 priv fn fact_integer(doc: ams_kernel.Json, node: u32, what: str) -> i64 fails { SweepError } {
     if doc.kind(node) == .Number { if ams_kernel.parse_integer(doc.text(node)) is .Some(value) { return value } }
-    fail sweep_failure("the facts' $what holds ${quoted_node(doc, node)}, which is not an integer")
+    fail sweep_failure("the facts' $what holds ${json_value_text(doc, node)}, which is not an integer")
 }
 
 priv fn fact_text(doc: ams_kernel.Json, node: u32, what: str) -> view str from { doc } fails { SweepError } {
-    if doc.kind(node) != .String { fail sweep_failure("the facts' $what holds ${quoted_node(doc, node)}, which is not a string") }
+    if doc.kind(node) != .String { fail sweep_failure("the facts' $what holds ${json_value_text(doc, node)}, which is not a string") }
     doc.text(node)
 }
 
@@ -176,7 +128,7 @@ priv fn fact_codepoints(doc: ams_kernel.Json, node: u32, what: str) -> Vec<u32> 
     for at in 0..doc.len(list) {
         let item = doc.item(list, at)
         let value = fact_integer(doc, item, what)?
-        if value < 0 || !is_scalar(value.to_u64()) { fail sweep_failure("the facts' $what holds ${quoted_node(doc, item)}, which is not a code point") }
+        if value < 0 || !is_scalar(value.to_u64()) { fail sweep_failure("the facts' $what holds ${json_value_text(doc, item)}, which is not a code point") }
         out.push(value.to_u32())
     }
     out
@@ -193,7 +145,7 @@ priv fn fact_by_glyph(doc: ams_kernel.Json, key: str, glyphs: u64) -> u32 fails 
 priv fn fact_point(doc: ams_kernel.Json, node: u32) -> Option<(i64, i64)> fails { SweepError } {
     if doc.kind(node) == .Null { return .None }
     let list = fact_list(doc, node, "anchors")?
-    if doc.len(list) != 2 { fail sweep_failure("the facts' anchors holds ${quoted_node(doc, node)}, which is not an [x, y] point") }
+    if doc.len(list) != 2 { fail sweep_failure("the facts' anchors holds ${json_value_text(doc, node)}, which is not an [x, y] point") }
     let x = fact_integer(doc, doc.item(list, 0), "anchors")?
     let y = fact_integer(doc, doc.item(list, 1), "anchors")?
     .Some((x, y))
@@ -206,7 +158,7 @@ priv fn read_anchors(doc: ams_kernel.Json, glyphs: u64) -> Option<Vec<Anchors>> 
     for at in 0..glyphs {
         let node = doc.item(list, at)
         let pair = fact_list(doc, node, "anchors")?
-        if doc.len(pair) != 2 { fail sweep_failure("the facts' anchors hold ${quoted_node(doc, node)}, which is not an [entry, exit] pair") }
+        if doc.len(pair) != 2 { fail sweep_failure("the facts' anchors hold ${json_value_text(doc, node)}, which is not an [entry, exit] pair") }
         let anchors = NO_ANCHORS
         if fact_point(doc, doc.item(pair, 0))? is .Some(entry) {
             anchors.enters = true
@@ -248,7 +200,7 @@ priv fn read_sides(doc: ams_kernel.Json, kern: u32, key: str, ids: Map<str, u32>
 priv fn read_kern(doc: ams_kernel.Json, ids: Map<str, u32>) -> Option<Kern> fails { SweepError } {
     let node = fact_field(doc, doc.root, "kern")?
     if doc.kind(node) == .Null { return .None }
-    if doc.kind(node) != .Object { fail sweep_failure("the facts' kern is ${quoted_node(doc, node)}, not an object or null") }
+    if doc.kind(node) != .Object { fail sweep_failure("the facts' kern is ${json_value_text(doc, node)}, not an object or null") }
     let sides: Map<str, u32> = Map.new()
     let leading = read_sides(doc, node, "leading", ids, mut sides)?
     let following = read_sides(doc, node, "following", ids, mut sides)?
@@ -257,7 +209,7 @@ priv fn read_kern(doc: ams_kernel.Json, ids: Map<str, u32>) -> Option<Kern> fail
     for at in 0..doc.len(list) {
         let entry = doc.item(list, at)
         let triple = fact_list(doc, entry, "kern values")?
-        if doc.len(triple) != 3 { fail sweep_failure("the facts' kern values hold ${quoted_node(doc, entry)}, which is not a [lead, follow, value] triple") }
+        if doc.len(triple) != 3 { fail sweep_failure("the facts' kern values hold ${json_value_text(doc, entry)}, which is not a [lead, follow, value] triple") }
         let leads = fact_text(doc, doc.item(triple, 0), "kern values")?
         let follows = fact_text(doc, doc.item(triple, 1), "kern values")?
         let lead = side_id(mut sides, leads.to_owned())
@@ -273,7 +225,7 @@ priv fn read_cells(doc: ams_kernel.Json) -> Map<str, str> fails { SweepError } {
     for at in 0..doc.len(list) {
         let entry = doc.item(list, at)
         let pair = fact_list(doc, entry, "cells")?
-        if doc.len(pair) != 2 { fail sweep_failure("the facts' cells hold ${quoted_node(doc, entry)}, which is not a [label, name] pair") }
+        if doc.len(pair) != 2 { fail sweep_failure("the facts' cells hold ${json_value_text(doc, entry)}, which is not a [label, name] pair") }
         let label = fact_text(doc, doc.item(pair, 0), "cells")?
         let name = fact_text(doc, doc.item(pair, 1), "cells")?
         if out.contains(label) { fail sweep_failure("the facts name the cell ${ams_kernel.debug_str(label)} twice") }
@@ -285,7 +237,7 @@ priv fn read_cells(doc: ams_kernel.Json) -> Map<str, str> fails { SweepError } {
 priv fn read_overlay(doc: ams_kernel.Json, symbols: u64) -> Option<Overlay> fails { SweepError } {
     let node = fact_field(doc, doc.root, "overlay")?
     if doc.kind(node) == .Null { return .None }
-    if doc.kind(node) != .Object { fail sweep_failure("the facts' overlay is ${quoted_node(doc, node)}, not an object or null") }
+    if doc.kind(node) != .Object { fail sweep_failure("the facts' overlay is ${json_value_text(doc, node)}, not an object or null") }
     let labels = fact_strings(doc, fact_field(doc, node, "labels")?, "overlay labels")?
     if labels.len() != symbols { fail sweep_failure("the facts' overlay labels hold ${labels.len()} entries for $symbols symbols") }
     let features = fact_strings(doc, fact_field(doc, node, "features")?, "overlay features")?
@@ -319,7 +271,7 @@ priv fn read_cosmetic(doc: ams_kernel.Json) -> Vec<Cosmetic> fails { SweepError 
     for at in 0..doc.len(list) {
         let entry = doc.item(list, at)
         let halves = fact_list(doc, entry, "cosmetic")?
-        if doc.len(halves) != 2 { fail sweep_failure("the facts' cosmetic holds ${quoted_node(doc, entry)}, which is not a [features, renames] pair") }
+        if doc.len(halves) != 2 { fail sweep_failure("the facts' cosmetic holds ${json_value_text(doc, entry)}, which is not a [features, renames] pair") }
         let features = feature_set(fact_strings(doc, doc.item(halves, 0), "cosmetic features")?)
         for known in out { if known.features == features { fail sweep_failure("the facts give the cosmetic features ${quoted_set(features)} twice") } }
         let pairs = fact_list(doc, doc.item(halves, 1), "cosmetic renames")?
@@ -327,7 +279,7 @@ priv fn read_cosmetic(doc: ams_kernel.Json) -> Vec<Cosmetic> fails { SweepError 
         for place in 0..doc.len(pairs) {
             let node = doc.item(pairs, place)
             let pair = fact_list(doc, node, "cosmetic renames")?
-            if doc.len(pair) != 2 { fail sweep_failure("the facts' cosmetic renames hold ${quoted_node(doc, node)}, which is not a [name, copy] pair") }
+            if doc.len(pair) != 2 { fail sweep_failure("the facts' cosmetic renames hold ${json_value_text(doc, node)}, which is not a [name, copy] pair") }
             let from = fact_text(doc, doc.item(pair, 0), "cosmetic renames")?
             let to = fact_text(doc, doc.item(pair, 1), "cosmetic renames")?
             if renames.contains(from) { fail sweep_failure("the facts rename the glyph ${ams_kernel.debug_str(from)} twice under ${quoted_set(features)}") }
@@ -358,7 +310,7 @@ pub fn read_facts(source: str) -> Facts fails { SweepError } {
     list = fact_by_glyph(doc, "outlines", count)?
     for at in 0..count {
         let class = fact_integer(doc, doc.item(list, at), "outlines")?
-        if class < 0 || class > 0xFFFF_FFFF { fail sweep_failure("the facts' outlines hold ${quoted_node(doc, doc.item(list, at))}, which is no class id") }
+        if class < 0 || class > 0xFFFF_FFFF { fail sweep_failure("the facts' outlines hold ${json_value_text(doc, doc.item(list, at))}, which is no class id") }
         outlines.push(class.to_u32())
     }
     let anchors = read_anchors(doc, count)?

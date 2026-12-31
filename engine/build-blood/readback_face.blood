@@ -323,9 +323,9 @@ priv fn ReadFace.encodings(face: ReadFace, sequences: bool) -> Vec<OtfEncoding> 
     out
 }
 
-/// A floating-point number as Rust's `{:?}` writes it, which has an exponent only from 1e16 up or below 1e-4.
+/// A floating-point number as the report shows it: the shortest digits that read back as the same number, with an exponent, without a `+` or a leading zero, only from 1e16 up or below 1e-4.
 priv fn debug_float(value: f64) -> str {
-    let shown = ams_spec.float_repr(value)
+    let shown = ams_kernel.float_repr(value)
     let found: Option<u64> = try shown.find("e")
     let .Some(at) = found else { return shown }
     if shown.byte(at + 1) == '+' { return "${shown[0..at]}e${shown[at + 2..]}" }

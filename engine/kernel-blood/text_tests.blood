@@ -1,4 +1,4 @@
-// The two forms of a JSON string as Python's `json.dumps` writes them, and the labels of deep classes as Python's `hashlib` gives them. Every expected value comes from Python or from the format, none from this package.
+// The two forms of a JSON string as Python's `json.dumps` writes them, floats as Python's `repr` and `json` write them, and the labels of deep classes as Python's `hashlib` gives them. Every expected value comes from Python or from the format, none from this package.
 namespace ams_kernel
 
 /// The character with this code point.
@@ -61,4 +61,15 @@ test "a member list takes the class label Python computes" {
 test "an empty text and an empty tuple are written as Python writes them" {
     let none: Vec<str> = []
     assert python_repr("") == "''" && python_tuple(none) == "()"
+}
+
+test "a float is written as Python's repr and json write it" {
+    let pairs: Vec<(f64, str)> = [
+        (0.0, "0.0"), (-0.0, "-0.0"), (1.0, "1.0"), (0.1, "0.1"), (0.004, "0.004"), (1500.0, "1500.0"), (1e-4, "0.0001"), (1e-5, "1e-05"), (1.5e-7, "1.5e-07"),
+        (1e15, "1000000000000000.0"), (1e16, "1e+16"), (1.25e100, "1.25e+100"), (123456789012345.6, "123456789012345.6"), (-2.5, "-2.5"), (5e-324, "5e-324"),
+        // Halfway between two texts of the fewest digits, where Python writes the even one.
+        (1216170762708389.25, "1216170762708389.2"), (1216170762708389.75, "1216170762708389.8"), (18181.8179931640625, "18181.817993164062"),
+    ]
+    for (value, text) in pairs { std.test.assert_eq_str(text, float_repr(value), text) }
+    assert float_repr(std.f64.NAN) == "nan" && float_repr(std.f64.NEG_INFINITY) == "-inf" && float_json(std.f64.NAN) == "NaN" && float_json(std.f64.INFINITY) == "Infinity" && float_json(0.5) == "0.5"
 }

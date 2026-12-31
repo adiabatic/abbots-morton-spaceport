@@ -214,7 +214,7 @@ priv fn Tree.push_spelled(t: Tree, mut out: str, v: Ref, spelling: Spelling, ski
         .Float => {
             match scalar_key(.Float, 0, t.as_float(v), "") {
                 .Some(.Int(whole)) => out.push("i$whole;"),
-                _ => out.push("f${float_repr(t.as_float(v))};"),
+                _ => out.push("f${ams_kernel.float_repr(t.as_float(v))};"),
             }
         }
         .Str => {

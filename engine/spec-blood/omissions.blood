@@ -24,13 +24,13 @@ priv struct RecordText {
 /// The text an omission and the ledger entry that lists it share.
 priv fn omission_key(rune: str, record_key: str, selector: str, lead: str, ligature: str) -> str {
     let out: str = "["
-    push_json_str(mut out, rune)
+    ams_kernel.push_json_str(mut out, rune)
     out.push(", $record_key, ")
-    push_json_str(mut out, selector)
+    ams_kernel.push_json_str(mut out, selector)
     out.push(", ")
-    push_json_str(mut out, lead)
+    ams_kernel.push_json_str(mut out, lead)
     out.push(", ")
-    push_json_str(mut out, ligature)
+    ams_kernel.push_json_str(mut out, ligature)
     out.push("]")
     out
 }
@@ -59,8 +59,8 @@ priv fn Tree.push_dumps(t: Tree, mut out: str, v: Ref, sort_keys: bool) {
         .Absent | .None => out.push("null"),
         .Bool => out.push(if t.as_int(v) != 0 { "true" } else { "false" }),
         .Int => out.push_i64(t.as_int(v)),
-        .Float => out.push(float_json(t.as_float(v))),
-        .Str => push_json_str(mut out, t.text(v)),
+        .Float => out.push(ams_kernel.float_json(t.as_float(v))),
+        .Str => ams_kernel.push_json_str(mut out, t.text(v)),
         .List => {
             out.push("[")
             for i in 0..t.len(v) {
@@ -85,7 +85,7 @@ priv fn Tree.push_dumps(t: Tree, mut out: str, v: Ref, sort_keys: bool) {
             out.push("{")
             for i in 0..fields.len() {
                 if i > 0 { out.push(", ") }
-                push_json_str(mut out, fields[i].name)
+                ams_kernel.push_json_str(mut out, fields[i].name)
                 out.push(": ")
                 t.push_dumps(mut out, fields[i].value, sort_keys)
             }
@@ -118,7 +118,7 @@ priv fn is_plain_word(text: str) -> bool {
 
 /// Appends a text in flow YAML, plain wherever YAML reads it back as the same text.
 priv fn push_flow_str(mut out: str, text: str) {
-    if is_plain_word(text) && plain_scalar(text).kind == .Str { out.push(text) } else { push_json_str(mut out, text) }
+    if is_plain_word(text) && plain_scalar(text).kind == .Str { out.push(text) } else { ams_kernel.push_json_str(mut out, text) }
 }
 
 /// Appends a ledger value as one line of flow YAML.

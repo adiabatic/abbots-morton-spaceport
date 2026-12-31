@@ -55,7 +55,7 @@ priv fn intent_differs(answer: str) -> str fails { ams_kernel.JsonError } {
     let every = report.text(ams_sweep.field_of(report, checked, "advances")) == "$advances"
     let diverged = report.text(ams_sweep.field_of(report, checked, "intent_divergences"))
     if every && diverged == "0" { return "" }
-    "$diverged divergences, every advance $every: ${ams_sweep.json_line(report, ams_sweep.field_of(report, report.root, "divergences"))}"
+    "$diverged divergences, every advance $every: ${ams_sweep.json_value_text(report, ams_sweep.field_of(report, report.root, "divergences"))}"
 }
 
 /// Writes a case's checkout under a folder.
@@ -73,7 +73,7 @@ priv fn case_checkout(doc: ams_kernel.Json, case: u32, root: str) -> IntentCheck
     }
     let names = ams_sweep.field_of(doc, case, "names")
     put_text("$root/postscript_glyph_names.yaml", doc.text(if doc.kind(names) == .Null { ams_sweep.field_of(doc, doc.root, "glyph_names") } else { names }))?
-    IntentCheckout { root: root.clone(), glyphs: ams_sweep.json_line(doc, ams_sweep.field_of(doc, case, "glyphs")), codepoints: ams_sweep.json_line(doc, ams_sweep.field_of(doc, case, "rune_codepoints")), files, names: "\"$root/postscript_glyph_names.yaml\"" }
+    IntentCheckout { root: root.clone(), glyphs: ams_sweep.json_value_text(doc, ams_sweep.field_of(doc, case, "glyphs")), codepoints: ams_sweep.json_value_text(doc, ams_sweep.field_of(doc, case, "rune_codepoints")), files, names: "\"$root/postscript_glyph_names.yaml\"" }
 }
 
 /// The intent a checkout's sources give, or their refusal.
@@ -159,7 +159,7 @@ test "each checkout gives the intent, or the refusal, of its golden" {
                     if leave_golden_json("$INTENT_CASES/golden/$name.json", text, 2) { continue }
                     goldens.push("$name.json")
                     let golden = ams_kernel.parse_json(std.sys.Fs.read_text("$folder/golden/$name.json")?)?
-                    assert_same_text(name, text, ams_sweep.json_line(golden, golden.root))
+                    assert_same_text(name, text, ams_sweep.json_value_text(golden, golden.root))
                 },
                 .Err(error) => {
                     let refusal = "${error.message.replace(held.root, "<root>")}\n"
@@ -306,7 +306,7 @@ test "the fonts compiled from the seeded stores hold the intents of the stores" 
             let root = "${scratch.path()}/$at"
             store_run_lay(doc, run, base, root, name)?
             let request = ams_kernel.parse_json(std.sys.Fs.read_text("$root/request.json")?)?
-            let held = IntentCheckout { root, glyphs: ams_sweep.json_line(request, ams_sweep.field_of(request, request.root, "glyphs")), codepoints: codepoints.clone(), files: ams_sweep.json_line(request, ams_sweep.field_of(request, request.root, "glyph_files")), names: ams_sweep.json_line(request, ams_sweep.field_of(request, request.root, "glyph_names")) }
+            let held = IntentCheckout { root, glyphs: ams_sweep.json_value_text(request, ams_sweep.field_of(request, request.root, "glyphs")), codepoints: codepoints.clone(), files: ams_sweep.json_value_text(request, ams_sweep.field_of(request, request.root, "glyph_files")), names: ams_sweep.json_value_text(request, ams_sweep.field_of(request, request.root, "glyph_names")) }
             let refused = checkout_compiled(held)?
             if refused != "" && !refused.contains("both stand for") { continue }
             let told = checkout_read_back(held)?
@@ -379,10 +379,10 @@ test "a read-back given the sources says what one given their intent says, and t
                 },
                 _ => {
                     let .Some(node) = held else { assert false }
-                    let said = ams_sweep.json_line(report, report.value(checked, at))
+                    let said = ams_sweep.json_value_text(report, report.value(checked, at))
                     // How many pairs the glyph files kern in Bold is one of the details.
                     if key == "bold" { said = "${said[..said.find(",\"kern_pairs\"")?]}}" }
-                    assert_same_text(key.to_owned(), ams_sweep.json_line(given, node), said)
+                    assert_same_text(key.to_owned(), ams_sweep.json_value_text(given, node), said)
                 },
             }
         }

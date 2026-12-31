@@ -63,7 +63,7 @@ test "a run whose units answer writes its summary and gives each configuration's
         let answer = ending_of(write_run(scratch.path().clone(), ANSWERER, 3)?, .None)?
         let doc = ams_kernel.parse_json(answer) catch { ams_kernel.JsonError { .. } => fail sweep_failure(answer) }
         assert doc.text(field_of(doc, doc.root, "units")) == "15" && doc.text(field_of(doc, doc.root, "width")) == "3"
-        assert json_line(doc, field_of(doc, doc.root, "summary")) == "{\"sequences\":2,\"shaping_runs\":18,\"divergences\":0,\"pass\":true,\"notes\":[]}"
+        assert json_value_text(doc, field_of(doc, doc.root, "summary")) == "{\"sequences\":2,\"shaping_runs\":18,\"divergences\":0,\"pass\":true,\"notes\":[]}"
         let peaks = field_of(doc, doc.root, "peaks")
         assert doc.len(peaks) == 9 && doc.key(peaks, 6) == "ss10"
         for at in 0..9 { assert doc.text(doc.value(peaks, at)) != "0" }
@@ -493,7 +493,7 @@ test "a run's results and summary are the same whichever unit ends first" {
             make_directories(at)?
             let answer = ending_of(write_run(at, FINDER, jobs)?, .None)?
             let doc = ams_kernel.parse_json(answer) catch { ams_kernel.JsonError { .. } => fail sweep_failure(answer) }
-            told.push(json_line(doc, field_of(doc, doc.root, "results")))
+            told.push(json_value_text(doc, field_of(doc, doc.root, "results")))
             summaries.push(read_text_input("$at/summary.json")?)
             orders.push(read_text_input("$at/order")?)
         }

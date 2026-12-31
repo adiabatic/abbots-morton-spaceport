@@ -199,8 +199,8 @@ pub fn Tree.push_repr(t: Tree, mut out: str, v: Ref) {
         .Absent | .None => out.push("None"),
         .Bool => out.push(if slot.int != 0 { "True" } else { "False" }),
         .Int => out.push_i64(slot.int),
-        .Float => out.push(float_repr(slot.float)),
-        .Str => push_str_repr(mut out, t.texts[slot.first.to_u64()]),
+        .Float => out.push(ams_kernel.float_repr(slot.float)),
+        .Str => ams_kernel.push_str_repr(mut out, t.texts[slot.first.to_u64()]),
         .List => {
             out.push("[")
             let items = t.kids_of(slot)

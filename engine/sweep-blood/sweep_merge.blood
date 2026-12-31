@@ -63,7 +63,7 @@ priv fn parse_rank(digits: str) -> Option<Rank> {
 
 priv fn result_rank(doc: ams_kernel.Json, node: u32, what: str) -> Rank fails { SweepError } {
     let rank: Option<Rank> = if doc.kind(node) == .Number { parse_rank(doc.text(node)) } else { .None }
-    let .Some(read) = rank else { fail sweep_failure("$what is ${json_line(doc, node)}, which is no count") }
+    let .Some(read) = rank else { fail sweep_failure("$what is ${json_value_text(doc, node)}, which is no count") }
     read
 }
 
@@ -84,7 +84,7 @@ priv const EXEMPLAR_FIELDS: [str; 7] = ["text", "position", "expected", "got", "
 
 /// Reads a unit's answer, the document [`UnitResult.json`] writes, keeping the order of its kinds.
 pub fn decode_result(answer: [u8]) -> ConfigResult fails { SweepError } {
-    let source = read_answer_text(answer)?
+    let source = std.text.from_utf8_slice(answer) catch { std.Malformed { .. } => fail sweep_failure("the answer is not UTF-8") }
     let doc = ams_kernel.parse_json(source) catch { ams_kernel.JsonError { message } => fail sweep_failure(message) }
     check_run_record(doc, doc.root, "the result", RESULT_FIELDS)?
     let result = ConfigResult.new("")
@@ -138,59 +138,6 @@ pub fn decode_result(answer: [u8]) -> ConfigResult fails { SweepError } {
     result.sequences = result_count(doc, field_of(doc, doc.root, "sequences"), "sequences")?
     result.shaping_runs = result_count(doc, field_of(doc, doc.root, "shaping_runs"), "shaping_runs")?
     result
-}
-
-/// Where the first bytes that are no character begin, or the end.
-priv fn first_flaw(bytes: [u8], from: u64) -> u64 {
-    let at = from
-    while at < bytes.len() {
-        let width: u64 = 1
-        while width <= 4 && !(at + width <= bytes.len() && std.bytes.is_valid_utf8_range(bytes, at, at + width)) { width += 1 }
-        if width > 4 { break }
-        at += width
-    }
-    at
-}
-
-/// An answer's bytes as text. A string of it that is not UTF-8 is refused as serde_json refuses it: at the first bytes of the string that are no character, unless the document is broken before the string's end.
-priv fn read_answer_text(answer: [u8]) -> str fails { SweepError } {
-    if std.bytes.is_valid_utf8(answer) { return std.text.from_utf8_lossy(answer) }
-    // The bytes past ASCII give way to a mark, one for one, so that every place stays where it is, up to the end of the first string that is not UTF-8.
-    let masked: Vec<u8> = []
-    let opened: Option<u64> = .None
-    let escaped = false
-    let flawed = false
-    let flaw: u64 = 0
-    for at in 0..answer.len() {
-        let b = answer[at]
-        masked.push(if b < 128 { b } else { '?' })
-        if escaped {
-            escaped = false
-        } else if opened is .Some(start) {
-            if b == '\\' { escaped = true }
-            if b == '"' {
-                flawed = !std.bytes.is_valid_utf8_range(answer, start, at)
-                opened = .None
-                if flawed {
-                    flaw = first_flaw(answer, start)
-                    break
-                }
-            }
-        } else if b == '"' {
-            opened = .Some(at)
-        }
-    }
-    let read = try ams_kernel.parse_json(std.text.from_utf8_lossy(masked))
-    if read is .Err(error) && !(flawed && error.message.starts_with("EOF while")) { fail sweep_failure(error.message) }
-    let line: u64 = 1
-    let start: u64 = 0
-    for at in 0..flaw {
-        if masked[at] == '\n' {
-            line += 1
-            start = at + 1
-        }
-    }
-    fail sweep_failure("invalid unicode code point at line $line column ${flaw + 1 - start}")
 }
 
 /// The sum of two counts, or the failure that names whose count of what passes 64 bits.

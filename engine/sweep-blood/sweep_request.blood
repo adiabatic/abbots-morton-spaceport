@@ -89,12 +89,6 @@ pub fn check_run_record(doc: ams_kernel.Json, node: u32, what: str, fields: [str
     for field in fields { if doc.field(node, field).is_none() { fail sweep_failure("$what has no ${ams_kernel.debug_str(field)}") } }
 }
 
-/// A value on one line, as a refusal quotes it.
-pub fn json_line(doc: ams_kernel.Json, node: u32) -> str {
-    let out: str = ""
-    push_json_node(mut out, doc, node)
-    out
-}
 
 priv fn run_text(doc: ams_kernel.Json, node: u32, what: str) -> str fails { SweepError } {
     if doc.kind(node) != .String || doc.text(node) == "" { fail sweep_failure("$what is not a non-empty string") }
@@ -130,13 +124,13 @@ priv fn run_names(doc: ams_kernel.Json, node: u32, what: str) -> Vec<str> fails 
 
 /// A group of trigger letters, sorted and distinct.
 priv fn trigger_group(doc: ams_kernel.Json, node: u32, config: str) -> Vec<u32> fails { SweepError } {
-    if doc.kind(node) != .Array || doc.len(node) == 0 { fail sweep_failure("texts.triggers.$config holds ${json_line(doc, node)}, which is no list of letters") }
+    if doc.kind(node) != .Array || doc.len(node) == 0 { fail sweep_failure("texts.triggers.$config holds ${json_value_text(doc, node)}, which is no list of letters") }
     let points: Vec<u32> = []
     for at in 0..doc.len(node) {
         let item = doc.item(node, at)
         let read: Option<u64> = if doc.kind(item) == .Number { try std.num.parse_u64(doc.text(item)) } else { .None }
         let point = read ?? std.u64.MAX
-        if !is_scalar(point) { fail sweep_failure("texts.triggers.$config holds ${json_line(doc, item)}, which is no code point") }
+        if !is_scalar(point) { fail sweep_failure("texts.triggers.$config holds ${json_value_text(doc, item)}, which is no code point") }
         points.push(point.to_u32())
     }
     points.sort()
@@ -298,7 +292,7 @@ pub fn alphabet_of(source: str) -> Vec<u32> fails { SweepError } {
                     points.push(point)
                 }
                 json.close_list(source)?
-                if !all_scalars { fail json.refuse_map(source, "the alphabet holds no code point") }
+                if !all_scalars { fail json.refuse(source, "the alphabet holds no code point") }
                 alphabet = .Some(move points)
             } else {
                 json.skip(source)?

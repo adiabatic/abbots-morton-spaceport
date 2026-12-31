@@ -182,7 +182,7 @@ priv fn TargetedRules.read_rule(mut rules: TargetedRules, mut json: JsonStream, 
     let kept = true
     let input: str = ""
     for field in 0..9 {
-        if !json.more(line, mut first)? { fail json.refuse_list(line, "invalid length $field, expected a rule's nine fields") }
+        if !json.more(line, mut first)? { fail json.refuse(line, "invalid length $field, expected a rule's nine fields") }
         if field == 0 {
             json.read_text(line, "a string", mut input)?
         } else if field == 6 {
@@ -202,7 +202,7 @@ priv fn TargetedRules.read_rule(mut rules: TargetedRules, mut json: JsonStream, 
     }
     if json.more(line, mut first)? {
         json.skip(line)?
-        fail json.refuse_list(line, "invalid length 10, expected a rule's nine fields")
+        fail json.refuse(line, "invalid length 10, expected a rule's nine fields")
     }
     json.close_list(line)?
     rules.counts.push(kept)
@@ -221,7 +221,7 @@ pub fn TargetedRules.read_line(mut rules: TargetedRules, line: str) -> Vec<str> 
     json.open_map(line, "an object")?
     let first = true
     while json.next_key(line, mut first, mut key)? {
-        if keys.contains(key) { fail json.refuse_map(line, "holds ${ams_kernel.debug_str(key)} twice") }
+        if keys.contains(key) { fail json.refuse(line, "holds ${ams_kernel.debug_str(key)} twice") }
         keys.push(key.clone())
         json.colon(line)?
         match key {

@@ -1,6 +1,6 @@
 // A strict JSON reader for the documents the kernel is handed. A parsed document is one arena: a value is a node id, and an array or object is a range of the arena's child list, so reading a document allocates no tree.
 //
-// The reader accepts and refuses what serde_json does, with its wording and positions, since a caller shows those messages: at most 127 levels of nesting, no lone surrogate escape, and a repeated key keeps its first place and its last value. A number keeps its text, and its reader decides what fits.
+// The reader is strict RFC 8259 with at most 127 levels of nesting and no lone surrogate escape, and a refusal names the line and column. A repeated key keeps its first place and its last value, or is refused. A number keeps its text, its exponent written as `e` and a sign, and its reader decides what fits.
 namespace ams_kernel
 
 /// What a JSON value is.
@@ -25,7 +25,7 @@ pub struct Json {
     pub root: u32,
 }
 
-/// A text that is not one JSON document, with serde_json's wording and its position.
+/// A text that is not one JSON document: what is wrong, and where.
 pub struct JsonError {
     pub message: str,
 }
@@ -92,23 +92,18 @@ priv struct JsonReader {
     doc: Json,
     /// The entries of the arrays and objects that are still open.
     open: Vec<u32>,
-    /// Whether a repeated key is refused as it is read.
+    /// Whether a repeated key is refused.
     strict: bool,
-    /// Whether a repeated key is refused once its value is read.
-    strict_after: bool,
 }
 
 /// Parses one document.
-pub fn parse_json(text: str) -> Json fails { JsonError } { parse_json_as(text, false, false)? }
+pub fn parse_json(text: str) -> Json fails { JsonError } { parse_json_as(text, false)? }
 
 /// Parses one document that holds no key twice in one object. The refusal of one that does names the key and the place.
-pub fn parse_unique_json(text: str) -> Json fails { JsonError } { parse_json_as(text, true, false)? }
+pub fn parse_unique_json(text: str) -> Json fails { JsonError } { parse_json_as(text, true)? }
 
-/// Parses one document as [`parse_unique_json`] does, with a repeated key refused only once its value is read: a fault inside that value is the one told, and the place is past the value.
-pub fn parse_unique_json_by_value(text: str) -> Json fails { JsonError } { parse_json_as(text, false, true)? }
-
-priv fn parse_json_as(text: str, strict: bool, strict_after: bool) -> Json fails { JsonError } {
-    let r = JsonReader { at: 0, depth: 128, doc: Json { nodes: [], children: [], texts: [], root: 0 }, open: [], strict, strict_after }
+priv fn parse_json_as(text: str, strict: bool) -> Json fails { JsonError } {
+    let r = JsonReader { at: 0, depth: 128, doc: Json { nodes: [], children: [], texts: [], root: 0 }, open: [], strict }
     r.doc.nodes.reserve(text.len() / 12)
     let s: [u8] = text
     let root = r.read_value(text, s)?
@@ -118,7 +113,7 @@ priv fn parse_json_as(text: str, strict: bool, strict_after: bool) -> Json fails
     r.doc
 }
 
-/// The error at a byte offset, counted as serde_json counts it: the line, and the bytes since its start.
+/// The error at a byte offset: the line, and the bytes since its start.
 priv fn json_error(s: [u8], at: u64, message: str) -> JsonError {
     let end = if at < s.len() { at } else { s.len() }
     let line: u64 = 1
@@ -331,8 +326,6 @@ priv fn JsonReader.read_array(mut r: JsonReader, text: str, s: [u8]) -> u32 fail
     r.close(.Array, mark, count)
 }
 
-/// The refusal of a repeated key where the reader stands. The object's end counts into the position where it comes next.
-priv fn JsonReader.repeated_key(r: JsonReader, s: [u8], key: u64) -> JsonError { json_error(s, if r.at < s.len() && s[r.at] == '}' { r.at + 1 } else { r.at }, "an object holds ${debug_str(r.doc.texts[key])} twice") }
 
 priv fn JsonReader.read_object(mut r: JsonReader, text: str, s: [u8]) -> u32 fails { JsonError } {
     r.enter(s)?
@@ -367,7 +360,7 @@ priv fn JsonReader.read_object(mut r: JsonReader, text: str, s: [u8]) -> u32 fai
                 }
                 known = seen.contains(r.doc.texts[key])
             }
-            if known { fail r.repeated_key(s, key) }
+            if known { fail json_error(s, r.at, "an object holds ${debug_str(r.doc.texts[key])} twice") }
         }
         if r.at >= s.len() { fail json_error(s, r.at + 1, "EOF while parsing an object") }
         if s[r.at] != ':' { fail json_error(s, r.at + 1, "expected `:`") }
@@ -385,10 +378,6 @@ priv fn JsonReader.read_object(mut r: JsonReader, text: str, s: [u8]) -> u32 fai
             held = seen.lookup(r.doc.texts[key])
         }
         if held is .Some(i) {
-            if r.strict_after {
-                skip_blanks(mut r.at, s)
-                fail r.repeated_key(s, key)
-            }
             r.open[mark + i * 2 + 1] = value
         } else {
             if !seen.is_empty() { seen.insert(r.doc.texts[key].clone(), count) }

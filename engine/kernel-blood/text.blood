@@ -1,4 +1,4 @@
-// The text forms the outputs and messages are written in: Python's `json.dumps` strings in both of its settings, Rust's `{:?}` of a string for the few messages that quote a value that way, and Python's `repr` of a string.
+// The text forms the outputs and messages are written in: Python's `json.dumps` strings in both of its settings, Python's `repr` of a string and of a float, the float `json.dumps` writes, and Rust's `{:?}` of a string for the few messages that quote a value that way.
 namespace ams_kernel
 
 /// Appends the low `width` hex digits of `x`, lowercase.
@@ -90,6 +90,90 @@ pub fn push_json_strs(mut out: str, items: [str]) {
         push_json_str(mut out, items[i])
     }
     out.push("]")
+}
+
+/// Whether Python's `repr` writes a character as an escape: a control character, a space other than U+0020, a private-use character (the Quikscript letters among them), or one of the zero-width and direction marks.
+pub fn is_repr_escaped(c: u32) -> bool {
+    if c < 0x7F { return c < ' ' }
+    if c <= 0xA0 || c == 0xAD { return true }
+    if c >= 0xE000 && c <= 0xF8FF { return true }
+    if c >= 0xF0000 || c == 0xFEFF || c == 0x1680 || c == 0x3000 { return true }
+    (c >= 0x2000 && c <= 0x200F) || (c >= 0x2028 && c <= 0x202F) || (c >= 0x205F && c <= 0x206F)
+}
+
+/// Appends `repr(text)`: in single quotes, or in double ones where the text holds a single quote and no double one, with a backslash before the quote and the backslash, `\t`, `\n` and `\r`, and every other character [`is_repr_escaped`] names as `\xNN`, `\uNNNN` or `\UNNNNNNNN`.
+pub fn push_str_repr(mut out: str, text: str) {
+    let quote: u32 = if text.contains("'") && !text.contains("\"") { '"' } else { '\'' }
+    out.push_scalar(quote)
+    for c in text.chars() {
+        if c == quote || c == '\\' {
+            out.push("\\")
+            out.push_scalar(c)
+        } else if c == '\t' {
+            out.push("\\t")
+        } else if c == '\n' {
+            out.push("\\n")
+        } else if c == '\r' {
+            out.push("\\r")
+        } else if !is_repr_escaped(c) {
+            out.push_scalar(c)
+        } else if c <= 0xFF {
+            out.push("\\x")
+            push_hex(mut out, c, 2)
+        } else if c <= 0xFFFF {
+            out.push("\\u")
+            push_hex(mut out, c, 4)
+        } else {
+            out.push("\\U")
+            push_hex(mut out, c, 8)
+        }
+    }
+    out.push_scalar(quote)
+}
+
+/// `repr(text)`.
+pub fn str_repr(text: str) -> str {
+    let out: str = ""
+    push_str_repr(mut out, text)
+    out
+}
+
+/// Appends a float as Python's `repr` writes it: the shortest digits that read back as the same float, plain from a decimal exponent of -4 to 15 and `d.ddde±NN` past that, and `nan`, `inf` and `-inf`.
+pub fn push_float_repr(mut out: str, value: f64) {
+    if value.is_nan() {
+        out.push("nan")
+        return
+    }
+    if value.is_infinite() {
+        out.push(if value > 0.0 { "inf" } else { "-inf" })
+        return
+    }
+    let shortest: str = ""
+    std.text.push_f64_shortest(mut shortest, value)
+    let .Ok(at) = try shortest.find("e") else {
+        out.push(shortest)
+        return
+    }
+    out.push(shortest[0..at])
+    let negative = shortest.byte(at + 1) == '-'
+    let digits: view str = shortest[if negative { at + 2 } else { at + 1 }..]
+    out.push(if negative { "e-" } else { "e+" })
+    if digits.len() < 2 { out.push("0") }
+    out.push(digits)
+}
+
+/// [`push_float_repr`]'s text.
+pub fn float_repr(value: f64) -> str {
+    let out: str = ""
+    push_float_repr(mut out, value)
+    out
+}
+
+/// A float as Python's `json` module writes it: its `repr`, and `NaN`, `Infinity` and `-Infinity`.
+pub fn float_json(value: f64) -> str {
+    if value.is_nan() { return "NaN" }
+    if value.is_infinite() { return if value > 0.0 { "Infinity" } else { "-Infinity" } }
+    float_repr(value)
 }
 
 /// Appends `text` as Rust's `{:?}` writes a string: double quotes, with the quote, the backslash, `\t`, `\n`, `\r` and `\0` escaped, and any other control character, and any one [`is_unseen`] tells of, as `\u{…}`.

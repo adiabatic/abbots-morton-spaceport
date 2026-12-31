@@ -99,17 +99,10 @@ test "a unit's answer keeps its kinds' order and its large ranks" {
     assert short is .Err(error) && error.message == "the result has no \"sequences\""
 }
 
-test "an answer that is not UTF-8 is refused where the first broken string is" {
-    let cases: Vec<(Vec<u8>, str)> = [
-        (b"{\"config\": \"\xff\"}".to_vec(), "invalid unicode code point at line 1 column 13"),
-        (b"{\"a\"\n: \"\\\"\xff\"\n}".to_vec(), "invalid unicode code point at line 2 column 6"),
-        (b"{\"a\": \"\xc3\xa9\", \"b\": \"\xc3\"}".to_vec(), "invalid unicode code point at line 1 column 19"),
-        (b"{\"a\": nope, \"b\": \"\xff\"}".to_vec(), "expected ident at line 1 column 8"),
-        (b"\xff".to_vec(), "expected value at line 1 column 1"),
-    ]
-    for (answer, message) in cases {
+test "an answer that is not UTF-8 is refused" {
+    for answer in [b"{\"config\": \"\xff\"}".to_vec(), b"\xff".to_vec()] {
         let read = try decode_result(answer)
-        assert read is .Err(error) && error.message == message
+        assert read is .Err(error) && error.message == "the answer is not UTF-8"
     }
 }
 

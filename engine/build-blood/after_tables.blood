@@ -462,7 +462,7 @@ priv fn after_index(spec: str, dump: Option<str>) -> ams_kernel.Index needs { st
 /// A length in nanoseconds as a number of seconds: the fewest digits that read back as the same number, and never an exponent.
 priv fn seconds_shown(took: u64) -> str {
     let seconds = (took / 1_000_000_000).to_f64() + (took % 1_000_000_000).to_f64() / 1e9
-    let text = ams_sweep.py_float(seconds)
+    let text = ams_kernel.float_json(seconds)
     if text.ends_with(".0") { return text[0..text.len() - 2].clone() }
     let mark = text.find("e-") ?? text.len()
     if mark == text.len() { return text }

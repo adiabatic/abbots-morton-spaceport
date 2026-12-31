@@ -89,7 +89,7 @@ test "a table that no build left is refused by name" {
             ("\"deep_classes\":[],", "", "has no \"deep_classes\""),
             (",\"combinations\":{\"sets\":[\"ss03\",\"ss05\"],\"beside\":{\"zwnj_before\":[1,2,1],\"edge_after\":[]}}", "", "has no \"combinations\""),
             (",false]]", "]]", "does not read"),
-            ("\"edge_after\":[],\"combinations\"", "\"edge_after\":-0,\"combinations\"", "invalid type: integer `0`, expected"),
+            ("\"edge_after\":[],\"combinations\"", "\"edge_after\":-0,\"combinations\"", "expected a sequence, found a number"),
             ("\"inputs\":\"stamp\"", "\"inputs\":\"other\"", "is stamped \"other\" where its head records \"stamp\""),
         ] {
             assert table_refusal(root, TABLE_LINE.replace(from, to), "stamp", .Chain)?.contains(said)

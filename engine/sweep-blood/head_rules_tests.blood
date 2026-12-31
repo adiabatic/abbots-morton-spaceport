@@ -71,9 +71,9 @@ test "a head line whose rules or certificates are not as the kernel writes them 
             (",[\"qsBay_qsAh\"]]", "]", "carries 1 certificates for 2 rules"),
             ("\"qsAh.b\",[],false]", "\"qsAh.b\",[]]", "does not read: invalid length 8, expected a rule's nine fields"),
             ("\"qsAh.b\",[],false]", "\"qsAh.b\",[],false,0]", "does not read: invalid length 10, expected a rule's nine fields"),
-            ("\"qsAh.b\",[],false]", "\"qsAh.b\",\"p\",false]", "does not read: invalid type: string \"p\", expected a sequence"),
-            ("[\"qsAh\",null,", "[\"qsAh\",\"qsBay\",", "does not read: invalid type: string \"qsBay\", expected a sequence"),
-            ("\"qsAh\",\"space\"]", "\"qsAh\",3]", "does not read: invalid type: integer `3`, expected a string"),
+            ("\"qsAh.b\",[],false]", "\"qsAh.b\",\"p\",false]", "does not read: expected a sequence, found a string"),
+            ("[\"qsAh\",null,", "[\"qsAh\",\"qsBay\",", "does not read: expected a sequence, found a string"),
+            ("\"qsAh\",\"space\"]", "\"qsAh\",3]", "does not read: expected a string, found a number"),
             ("\"cells\":[]", "\"cells\":[],\"cells\":[]", "does not read: holds \"cells\" twice"),
             ("}\n", "} {\"after\":1}\n", "does not read: trailing characters"),
         ]

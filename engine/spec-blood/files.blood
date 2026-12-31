@@ -221,7 +221,7 @@ pub fn decode_utf8(bytes: [u8]) -> str fails { PyErr } {
     let message: str = "'utf-8' codec can't decode "
     if length == 1 {
         message.push("byte 0x")
-        push_hex(mut message, bytes[at].to_u32(), 2)
+        ams_kernel.push_hex(mut message, bytes[at].to_u32(), 2)
         message.push(" in position $at: $reason")
     } else {
         message.push("bytes in position $at-${at + length - 1}: $reason")

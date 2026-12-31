@@ -90,59 +90,6 @@ pub struct CompileRequest {
     pub bold: Option<str>,
 }
 
-/// Refuses a JSON text in which an object holds a key twice, as well as one that is not JSON.
-pub fn check_unique_keys(text: str) fails { BuildError } {
-    let reader = ams_sweep.JsonStream.new()
-    try {
-        compile_unique_value(mut reader, text)?
-        reader.finish(text)?
-    } catch { ams_sweep.SweepError { message, .. } => fail build_failure(message) }
-}
-
-priv fn compile_unique_value(mut reader: ams_sweep.JsonStream, text: str) fails { ams_sweep.SweepError } {
-    let first = true
-    let opening = reader.next_byte(text)
-    if opening == '[' {
-        reader.open_list(text, "a JSON value")?
-        while reader.more(text, mut first)? { compile_unique_value(mut reader, text)? }
-        reader.close_list(text)?
-    } else if opening == '{' {
-        reader.open_map(text, "a JSON value")?
-        let keys: Set<str> = Set.new()
-        let key = ""
-        while reader.next_key(text, mut first, mut key)? {
-            if !keys.insert(key.clone()) { fail reader.refuse_map(text, "an object holds ${ams_kernel.debug_str(key)} twice") }
-            reader.colon(text)?
-            compile_unique_value(mut reader, text)?
-        }
-        reader.close_map(text)?
-    } else if opening == '"' {
-        // A string is read, not skipped: only a reading refuses half of a surrogate pair.
-        let held = ""
-        reader.read_text(text, "a JSON value", mut held)?
-    } else {
-        let read = try reader.skip(text)
-        let .Err(error) = read else { return }
-        if reader.next_byte(text) == 0 && compile_cut_number(text) { fail reader.refuse_value(text, "EOF while parsing a value") }
-        fail error
-    }
-}
-
-/// Whether a text ends within a number.
-priv fn compile_cut_number(text: str) -> bool {
-    let from = text.len()
-    while from > 0 {
-        let byte = text.byte(from - 1)
-        if !(byte >= '0' && byte <= '9') && byte != '-' && byte != '+' && byte != '.' && byte != 'e' && byte != 'E' { break }
-        from -= 1
-    }
-    let held = ""
-    let reader = ams_sweep.JsonStream.new()
-    let read = try reader.read_text(text[from..], "a JSON value", mut held)
-    let .Err(error) = read else { return false }
-    from < text.len() && error.message.starts_with("EOF")
-}
-
 /// Refuses a value that is not an object of exactly these fields, which are given in order.
 pub fn check_exact_object(doc: ams_kernel.Json, node: u32, what: str, fields: [str]) fails { BuildError } {
     if doc.kind(node) != .Object { fail build_failure("$what is ${ams_sweep.shape_of(doc, node)}, not an object") }
@@ -206,8 +153,7 @@ priv fn compile_text_pairs(doc: ams_kernel.Json, node: u32, what: str) -> Vec<(s
 
 /// Reads one request.
 pub fn parse_compile_request(text: str) -> CompileRequest fails { BuildError } {
-    check_unique_keys(text) catch { BuildError { message } => fail build_failure("not an $COMPILE_REQUEST_FORMAT request: $message") }
-    let doc = ams_kernel.parse_json(text) catch { ams_kernel.JsonError { message } => fail build_failure("not an $COMPILE_REQUEST_FORMAT request: $message") }
+    let doc = ams_kernel.parse_unique_json(text) catch { ams_kernel.JsonError { message } => fail build_failure("not an $COMPILE_REQUEST_FORMAT request: $message") }
     settle_numbers(mut doc)
     compile_request_of(doc)?
 }

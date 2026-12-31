@@ -94,7 +94,7 @@ priv fn HeadRules.read_line(mut rules: HeadRules, s: str, mut config: str) -> Ve
     r.open_map(s, "an object")?
     let first = true
     while r.next_key(s, mut first, mut key)? {
-        if keys.contains(key) { fail r.refuse_map(s, "holds ${ams_kernel.debug_str(key)} twice") }
+        if keys.contains(key) { fail r.refuse(s, "holds ${ams_kernel.debug_str(key)} twice") }
         r.colon(s)?
         if key == "config" {
             r.read_text(s, "a string", mut config)?
@@ -144,7 +144,7 @@ priv fn HeadRules.read_rules(mut rules: HeadRules, mut r: JsonStream, s: str) fa
         r.open_list(s, "a rule's nine fields")?
         let first_field = true
         for field in 0..9 {
-            if !r.more(s, mut first_field)? { fail r.refuse_list(s, "invalid length $field, expected a rule's nine fields") }
+            if !r.more(s, mut first_field)? { fail r.refuse(s, "invalid length $field, expected a rule's nine fields") }
             if field == 0 || field == 6 {
                 r.read_text(s, "a string", mut held)?
                 if field == 0 { rules.inputs.push(rules.name(held)) }
@@ -156,7 +156,7 @@ priv fn HeadRules.read_rules(mut rules: HeadRules, mut r: JsonStream, s: str) fa
         }
         if r.more(s, mut first_field)? {
             r.skip(s)?
-            fail r.refuse_list(s, "invalid length 10, expected a rule's nine fields")
+            fail r.refuse(s, "invalid length 10, expected a rule's nine fields")
         }
         r.close_list(s)?
     }
@@ -196,7 +196,7 @@ priv fn HeadRules.read_combinations(mut rules: HeadRules, mut r: JsonStream, s: 
     r.open_map(s, "the combinations")?
     let first = true
     while r.next_key(s, mut first, mut key)? {
-        if seen.contains(key) { fail r.refuse_map(s, "holds ${ams_kernel.debug_str(key)} twice in its combinations") }
+        if seen.contains(key) { fail r.refuse(s, "holds ${ams_kernel.debug_str(key)} twice in its combinations") }
         seen.push(key.clone())
         r.colon(s)?
         if key == "sets" {

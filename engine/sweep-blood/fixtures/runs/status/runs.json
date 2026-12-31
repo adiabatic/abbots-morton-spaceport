@@ -1845,7 +1845,7 @@
     "status/checks/verdict_store/level": "fail"
    },
    "printed": [
-    "a mapping holds the key \\\"note\\\" twice at line 2 column 61.",
+    "an object holds \\\"note\\\" twice at line 2 column 57.",
     "The review server reads it as a verdict store and may be serving its verdicts",
     "Change any verdict in the review app"
    ]

@@ -1,4 +1,4 @@
-// The forms `json.dumps` writes, as a pen writes them, and floats as Python's `repr` writes them.
+// The forms `json.dumps` writes, as a pen writes them, and floats rounded as Python rounds them.
 namespace ams_sweep
 
 /// Writes one document that has every kind of value.
@@ -47,38 +47,11 @@ test "a value deep in a document is indented as it is there, and a pen starts ov
     assert pen.take() == "null"
 }
 
-test "a float is written as Python writes it" {
-    let pairs: Vec<(f64, str)> = [
-        (0.0, "0.0"), (-0.0, "-0.0"), (1.0, "1.0"), (0.1, "0.1"), (0.004, "0.004"), (1234.5, "1234.5"), (1e-4, "0.0001"), (1e-5, "1e-05"), (1.5e-7, "1.5e-07"),
-        (1e15, "1000000000000000.0"), (1e16, "1e+16"), (1.25e100, "1.25e+100"), (123456789012345.6, "123456789012345.6"), (-2.5, "-2.5"), (5e-324, "5e-324"),
-    ]
-    for (value, text) in pairs { assert py_float(value) == text }
-    // Halfway between two numbers of sixteen digits, where the even one is written.
-    assert py_float(1216170762708389.25) == "1216170762708389.2" && py_float(1216170762708389.75) == "1216170762708389.8"
-    assert py_float(std.f64.NAN) == "NaN" && py_float(std.f64.NEG_INFINITY) == "-Infinity"
-}
-
 test "a float is rounded to three places from its exact value" {
     let pairs: Vec<(f64, str)> = [(0.123456, "0.123"), (2.0004, "2.0"), (0.0625, "0.062"), (0.1875, "0.188"), (1.0005, "1.0"), (-0.0001, "-0.0"), (0.0, "0.0")]
-    for (value, text) in pairs { assert py_float(round3(value)) == text }
+    for (value, text) in pairs { assert ams_kernel.float_json(round3(value)) == text }
 }
 
 test "a digest is written in hexadecimal" {
     assert sha1_hex(b"((), (), 0)") == "f923c43ec75ace57044e02fb709f5c2deba35653" && hex_of([0, 0xAB]) == "00ab"
-}
-
-test "floats of random bits, ties and the edges of the exponent form are written as Python wrote them" {
-    provide { std.sys.Host } {
-        let checked: u64 = 0
-        // A line holds a float's bits and what Python's `repr` writes of it.
-        for line in std.sys.Fs.read_text(sweep_package_file("fixtures/py-float-repr.txt"))?.split("\n") {
-            if line.is_empty() { continue }
-            let bits: u64 = 0
-            for digit in std.bytes.of_str(line[0..16]) { bits = bits << 4 | (if digit <= '9' { digit - '0' } else { digit - 'a' + 10 }).to_u64() }
-            let written = py_float(std.f64.from_bits(bits))
-            if written != line[17..line.len()] { std.test.fail_msg("$line is written as $written") }
-            checked += 1
-        }
-        assert checked > 2900
-    }
 }

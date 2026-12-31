@@ -420,14 +420,14 @@ priv fn TokenClasses.read(mut classes: TokenClasses, output: WindowsOutput) fail
 
 /// Reads a head line's payload for its `deep_classes`, a list of names each with its members, or null.
 pub fn TokenClasses.read_line(mut classes: TokenClasses, move payload: Vec<u8>) fails { SweepError } {
-    let (r, s) = JsonStream.of_bytes(move payload)
+    let (r, s) = JsonStream.of_bytes(move payload)?
     let keys: Vec<str> = []
     let key = ""
     let found: Vec<(str, Vec<str>)> = []
     r.open_map(s, "an object")?
     let first = true
     while r.next_key(s, mut first, mut key)? {
-        if keys.contains(key) { fail r.refuse_map(s, "holds ${ams_kernel.debug_str(key)} twice") }
+        if keys.contains(key) { fail r.refuse(s, "holds ${ams_kernel.debug_str(key)} twice") }
         r.colon(s)?
         if key == "deep_classes" { if !r.is_null(s)? { read_classes(mut r, s, mut found)? } } else { r.skip(s)? }
         keys.push(key.clone())
@@ -446,7 +446,7 @@ priv fn read_classes(mut r: JsonStream, s: str, mut found: Vec<(str, Vec<str>)>)
         let name = ""
         let members: Vec<str> = []
         for field in 0..2 {
-            if !r.more(s, mut first_field)? { fail r.refuse_list(s, "invalid length $field, expected a tuple of size 2") }
+            if !r.more(s, mut first_field)? { fail r.refuse(s, "invalid length $field, expected a tuple of size 2") }
             if field == 0 {
                 r.read_text(s, "a string", mut name)?
                 continue

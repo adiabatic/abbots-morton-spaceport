@@ -24,7 +24,7 @@ test "a document reads in its own order, its escapes decoded" {
 test "a repeated key is refused, or keeps its first place and takes its last value" {
     let text = b"{\"a\": [1, {\"k\": 2}], \"b\": {\"c\": [3]}, \"a\": {\"d\": [4, 5]}, \"e\": 6, \"b\": 7}"
     assert parse_py(text.to_vec(), .LastWins)?.dumps(COMPACT) == "{\"a\":{\"d\":[4,5]},\"b\":7,\"e\":6}"
-    assert doc_refusal(text, .Refuse) == "a mapping holds the key \"a\" twice at line 1 column 56"
+    assert doc_refusal(text, .Refuse) == "an object holds \"a\" twice at line 1 column 41"
     // Past the keys that are compared one by one.
     let many = "{"
     for at in 0..60 { many.push("\"k$at\":$at,") }
@@ -46,7 +46,7 @@ test "what no writer writes is refused where it stands" {
         ("[\"a\\nb\"", "EOF while parsing a list at line 1 column 7"),
     ] { assert doc_refusal(text, .LastWins) == message }
     assert doc_refusal([0xEF, 0xBB, 0xBF, '{', '}'], .Refuse) == "expected value at line 1 column 1"
-    assert doc_refusal(['"', 'a', 0xFF, 'b', '"'], .Refuse) == "invalid unicode code point at line 1 column 3"
+    assert doc_refusal(['"', 'a', 0xFF, 'b', '"'], .Refuse) == "the document is not UTF-8"
     let deep = ""
     for _ in 0..128 { deep.push("[") }
     assert doc_refusal(deep, .Refuse) == "recursion limit exceeded at line 1 column 128" && doc_refusal(deep[0..127], .Refuse) == "EOF while parsing a list at line 1 column 127"
@@ -93,7 +93,7 @@ test "values compare and count as false as in Python" {
 
 test "an integer past 64 bits is refused, or stands as no integer where any is taken" {
     let text = std.bytes.of_str("[9223372036854775807, 9223372036854775808]")
-    for dups in [Dups.Refuse, Dups.LastWins] { assert doc_refusal(text, dups) == "the integer 9223372036854775808 is past what this reader holds at line 1 column 41" }
+    for dups in [Dups.Refuse, Dups.LastWins] { assert doc_refusal(text, dups) == "the integer 9223372036854775808 is past what this reader holds" }
     let doc = parse_py(text.clone(), .LastWinsAnyInteger)?
     assert doc.as_int(doc.first(0)) == .Some(std.i64.MAX) && doc.as_int(doc.after(doc.first(0))).is_none()
 }

@@ -95,8 +95,8 @@ pub struct SettleTables {
 
 /// The JSON document that `raw` holds, no object in it holding a key twice. The failure is the parser's message alone.
 pub fn unique_json(raw: [u8]) -> ams_kernel.Json fails { ams_kernel.JsonError } {
-    let text = std.text.from_utf8_slice(raw) catch { std.Malformed { .. } => fail ams_kernel.JsonError { message: flawed_json(raw) } }
-    let doc = ams_kernel.parse_unique_json_by_value(text)?
+    let text = std.text.from_utf8_slice(raw) catch { std.Malformed { .. } => fail ams_kernel.JsonError { message: NOT_UTF8 } }
+    let doc = ams_kernel.parse_unique_json(text)?
     settle_numbers(mut doc)
     doc
 }
