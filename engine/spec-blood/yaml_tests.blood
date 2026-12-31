@@ -110,11 +110,11 @@ test "every key and item has its line" {
     assert index.key_paths.lookup("16") == .Some("0x10")
     assert index.line_for("stances.sole.surface.exits") == .Some(3)
     assert index.line_for("policy") == .Some(1)
-    let keyed = read_document("a:\n  ? [x]\n  : 1\n", mut t)?
-    assert keyed.key_errors.len() == 1
-    assert keyed.key_errors[0].path == "a.[x]"
-    assert keyed.key_errors[0].message == "keys must be strings, got collection key '[x]'"
-    assert keyed.data == ABSENT
+}
+
+test "a key that is a collection is refused at its mapping" {
+    assert document_refusal("a:\n  ? [x]\n  : 1\n") == "a:2: keys must be strings, got a list as a key"
+    assert document_refusal("a:\n- b: 1\n  {c: 1}: 2\n") == "a[0]:3: keys must be strings, got a mapping as a key"
 }
 
 /// The refusal of a text the loader reads as one file, with the path of the mapping it is at.
@@ -144,11 +144,10 @@ test "a mapping of many keys is read in one pass" {
     assert document_refusal("${numbers}5.0: y\n").starts_with(":60001: ")
 }
 
-test "a comment moves the places after it by its characters" {
-    let texts: Vec<(str, i64)> = [("# plain\na\n", 8), ("# ·Pea\tand é\na\n", 13), ("#\u{1F600}\r\na\n", 4), ("#\u{85}\na\n", 3)]
-    for (text, start) in texts {
+test "the line after a comment is the next" {
+    for text in ["# plain\na\n", "# ·Pea\tand é\na\n", "#\u{1F600}\r\na\n", "#\u{85}\na\n"] {
         let composed = compose(text, true)?
-        assert composed.roots[0] is .Some(root) && composed.node(root).start == start && composed.node(root).line == 2
+        assert composed.roots[0] is .Some(root) && composed.node(root).line == 2
     }
 }
 

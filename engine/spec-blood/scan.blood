@@ -1,4 +1,4 @@
-// The scanner of the YAML reader: a port of the scanner of `saphyr-parser` 0.4.1 (`src/scanner.rs`, `src/char_traits.rs` and `src/input/str.rs` there; its license is LICENSE-saphyr-parser beside this file). It turns a text into tokens, each with the place it starts and ends, and refuses a text in that crate's own words, because the loader's issues quote them. Where that scanner is laxer or stricter than YAML 1.2, this one is too: what the two accept, refuse and report are meant to be the same for every text.
+// The scanner of the YAML reader: a port of the scanner of `saphyr-parser` 0.4.1 (`src/scanner.rs`, `src/char_traits.rs` and `src/input/str.rs` there; its license is LICENSE-saphyr-parser beside this file). It turns a text into tokens, each with the place it starts and ends, and refuses a text in that crate's words. Where that scanner is laxer or stricter than YAML 1.2, this one is too, but for tags and directives, which the store never writes: it refuses a tag at its `!` and a directive at its `%`, where that scanner reads them.
 namespace ams_spec
 
 /// A place in a text: the character it is at, its line (1-based) and its column (0-based), each counted in characters.
@@ -28,9 +28,6 @@ pub enum Style {
 pub enum TokenKind {
     StreamStart
     StreamEnd
-    VersionDirective
-    TagDirective
-    ReservedDirective
     DocumentStart
     DocumentEnd
     ByteOrderMark
@@ -47,18 +44,16 @@ pub enum TokenKind {
     Value
     Alias
     Anchor
-    Tag
     Scalar
 }
 
-/// A token. `text` is a scalar's value, an anchor's or an alias's name, or a tag's or a tag directive's handle, and `suffix` a tag's suffix or a tag directive's prefix.
+/// A token. `text` is a scalar's value or an anchor's or an alias's name.
 pub struct Token {
     pub kind: TokenKind,
     pub start: Mark,
     pub end: Mark,
     pub style: Style = .Plain,
     pub text: str = "",
-    pub suffix: str = "",
 }
 
 pub fn Token.at(kind: TokenKind, mark: Mark) -> Token {
@@ -141,10 +136,6 @@ priv fn is_blank_or_breakz(c: u32) -> bool { is_blank(c) || is_breakz(c) }
 
 priv fn is_digit(c: u32) -> bool { c >= '0' && c <= '9' }
 
-priv fn is_word_char(c: u32) -> bool {
-    is_digit(c) || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '-'
-}
-
 priv fn is_hex(c: u32) -> bool {
     is_digit(c) || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
 }
@@ -166,18 +157,6 @@ priv fn is_flow(c: u32) -> bool {
 priv fn is_yaml_non_break(c: u32) -> bool { !is_breakz(c) && c != BYTE_ORDER_MARK }
 
 priv fn is_yaml_non_space(c: u32) -> bool { is_yaml_non_break(c) && !is_blank(c) }
-
-priv fn is_uri_char(c: u32) -> bool {
-    if is_word_char(c) { return true }
-    if c >= 128 { return false }
-    let marks: str = "#;/?:@&=+$,_.!~*'()[]%"
-    for mark in marks.chars() {
-        if mark == c { return true }
-    }
-    false
-}
-
-priv fn is_tag_char(c: u32) -> bool { is_uri_char(c) && !is_flow(c) && c != '!' }
 
 /// Whether a code is a character's: no surrogate, and none past the last plane.
 priv fn is_scalar_value(code: u32) -> bool {
@@ -288,10 +267,6 @@ priv fn Scanner.skip_linebreak(mut s: Scanner) {
     }
 }
 
-priv fn Scanner.skip_while_blank(mut s: Scanner) {
-    while is_blank(s.peek()) { s.skip_blank() }
-}
-
 /// Skips a comment up to its line break.
 priv fn Scanner.skip_comment(mut s: Scanner) {
     let at = s.pos
@@ -342,10 +317,7 @@ priv fn Scanner.fetch_next_token(mut s: Scanner) fails { ScanError } {
         fail refused(s.mark, "a byte order mark must not appear inside a document")
     }
     if s.mark.col == 0 {
-        if c == '%' {
-            s.fetch_directive()?
-            return
-        }
+        if c == '%' { fail s.unwritten("the directive", "remove it") }
         if s.next_is_indicator('-') {
             s.fetch_document_indicator(.DocumentStart)?
             return
@@ -368,7 +340,7 @@ priv fn Scanner.fetch_next_token(mut s: Scanner) fails { ScanError } {
         ',' => s.fetch_flow_entry()?,
         '*' => s.fetch_anchor(true)?,
         '&' => s.fetch_anchor(false)?,
-        '!' => s.fetch_tag()?,
+        '!' => fail s.unwritten("the tag", "write the value without it"),
         '\'' => s.fetch_flow_scalar(true)?,
         '"' => s.fetch_flow_scalar(false)?,
         '-' if ends => s.fetch_block_entry()?,
@@ -383,6 +355,20 @@ priv fn Scanner.fetch_next_token(mut s: Scanner) fails { ScanError } {
         }
         _ => s.fetch_plain_scalar()?,
     }
+}
+
+/// The refusal of the tag or the directive that starts here, shown as written: a directive up to the end of its line, and a tag up to a blank, a line break or, in a flow collection, a flow indicator.
+priv fn Scanner.unwritten(s: Scanner, what: str, fix: str) -> ScanError {
+    let directive = what == "the directive"
+    let end = s.pos
+    loop {
+        let c = s.char_at(end)
+        if is_breakz(c) || (!directive && (is_blank(c) || (s.flow_level > 0 && is_flow(c)))) { break }
+        end += s.width_at(end)
+    }
+    let written = s.src[s.pos..end].trim()
+    let shown = if directive { str_repr(written) } else { written }
+    refused(s.mark, "$what $shown is not allowed: $fix")
 }
 
 /// The next token, or None past the one that ends the stream.
@@ -532,229 +518,6 @@ priv fn Scanner.fetch_stream_end(mut s: Scanner) fails { ScanError } {
     s.push(Token.at(.StreamEnd, s.mark))
 }
 
-priv fn Scanner.fetch_directive(mut s: Scanner) fails { ScanError } {
-    s.unroll_indent(- 1)
-    s.remove_simple_key()?
-    s.simple_key_allowed = false
-    let token = s.scan_directive()?
-    s.push(token)
-}
-
-priv fn Scanner.scan_directive(mut s: Scanner) -> Token fails { ScanError } {
-    let start = s.mark
-    s.skip_non_blank()
-    let name = s.scan_directive_name()?
-    let token = if name == "YAML" {
-        s.scan_version_directive_value(start)?
-    } else if name == "TAG" {
-        s.scan_tag_directive_value(start)?
-    } else {
-        while is_blank(s.peek()) {
-            s.skip_while_blank()
-            let _ = s.take_directive_word()
-        }
-        Token { kind: .ReservedDirective, start, end: s.mark }
-    }
-    let _ = s.skip_ws_to_eol(true)?
-    if !is_breakz(s.peek()) {
-        fail refused(start, "while scanning a directive, did not find expected comment or line break")
-    }
-    s.skip_linebreak()
-    token
-}
-
-/// Takes a directive's text up to a blank or a break. The place moves by its length in bytes, as it does in `saphyr-parser`.
-priv fn Scanner.take_directive_word(mut s: Scanner) -> str {
-    let from = s.pos
-    while is_yaml_non_space(s.peek()) { s.pos += s.width_at(s.pos) }
-    let bytes = (s.pos - from).to_i64()
-    s.mark.index += bytes
-    s.mark.col += bytes
-    s.src[from..s.pos].clone()
-}
-
-priv fn Scanner.scan_directive_name(mut s: Scanner) -> str fails { ScanError } {
-    let start = s.mark
-    let name = s.take_directive_word()
-    if name.is_empty() {
-        fail refused(start, "while scanning a directive, could not find expected directive name")
-    }
-    if !is_blank_or_breakz(s.peek()) {
-        fail refused(start, "while scanning a directive, found unexpected non-alphabetical character")
-    }
-    name
-}
-
-priv fn Scanner.scan_version_directive_value(mut s: Scanner, start: Mark) -> Token fails { ScanError } {
-    s.skip_while_blank()
-    s.scan_version_directive_number(start)?
-    if s.peek() != '.' {
-        fail refused(start, "while scanning a YAML directive, did not find expected digit or '.' character")
-    }
-    s.skip_non_blank()
-    s.scan_version_directive_number(start)?
-    Token { kind: .VersionDirective, start, end: s.mark }
-}
-
-priv fn Scanner.scan_version_directive_number(mut s: Scanner, start: Mark) fails { ScanError } {
-    let length: u64 = 0
-    while is_digit(s.peek()) {
-        if length + 1 > 9 {
-            fail refused(start, "while scanning a YAML directive, found extremely long version number")
-        }
-        length += 1
-        s.skip_non_blank()
-    }
-    if length == 0 {
-        fail refused(start, "while scanning a YAML directive, did not find expected version number")
-    }
-}
-
-priv fn Scanner.scan_tag_directive_value(mut s: Scanner, start: Mark) -> Token fails { ScanError } {
-    s.skip_while_blank()
-    let handle = s.scan_tag_handle(true, start)?
-    s.skip_while_blank()
-    let prefix = s.scan_tag_prefix(start)?
-    if !is_blank_or_breakz(s.peek()) {
-        fail refused(start, "while scanning TAG, did not find expected whitespace or line break")
-    }
-    Token { kind: .TagDirective, start, end: s.mark, text: handle, suffix: prefix }
-}
-
-priv fn Scanner.fetch_tag(mut s: Scanner) fails { ScanError } {
-    s.save_simple_key()
-    s.simple_key_allowed = false
-    let token = s.scan_tag()?
-    s.push(token)
-}
-
-priv fn Scanner.scan_tag(mut s: Scanner) -> Token fails { ScanError } {
-    let start = s.mark
-    let handle: str = ""
-    let suffix: str = ""
-    if s.peek_nth(1) == '<' {
-        suffix = s.scan_verbatim_tag(start)?
-    } else {
-        handle = s.scan_tag_handle(false, start)?
-        if handle.len() >= 2 && handle.starts_with("!") && handle.ends_with("!") {
-            suffix = s.scan_tag_shorthand_suffix("", start)?
-        } else {
-            suffix = s.scan_tag_shorthand_suffix(handle, start)?
-            handle = "!"
-            if suffix.is_empty() {
-                handle = ""
-                suffix = "!"
-            }
-        }
-    }
-    if !is_blank_or_breakz(s.peek()) && !(s.flow_level > 0 && is_flow(s.peek())) {
-        fail refused(start, "while scanning a tag, did not find expected whitespace or line break")
-    }
-    Token { kind: .Tag, start, end: s.mark, text: handle, suffix }
-}
-
-priv fn Scanner.scan_tag_handle(mut s: Scanner, directive: bool, start: Mark) -> str fails { ScanError } {
-    if s.peek() != '!' { fail refused(start, "while scanning a tag, did not find expected '!'") }
-    let handle: str = "!"
-    s.skip_non_blank()
-    while is_word_char(s.peek()) || s.peek() == '_' {
-        handle.push_scalar(s.peek())
-        s.skip_blank()
-    }
-    if s.peek() == '!' {
-        handle.push("!")
-        s.skip_non_blank()
-    } else if directive && handle != "!" {
-        fail refused(start, "while parsing a tag directive, did not find expected '!'")
-    }
-    handle
-}
-
-/// Appends the next character of a tag, decoding a `%` escape.
-priv fn Scanner.take_tag_char(mut s: Scanner, mut out: str, start: Mark) fails { ScanError } {
-    if s.peek() == '%' {
-        let c = s.scan_uri_escapes(start)?
-        out.push_scalar(c)
-    } else {
-        out.push_scalar(s.peek())
-        s.skip_non_blank()
-    }
-}
-
-priv fn Scanner.scan_tag_prefix(mut s: Scanner, start: Mark) -> str fails { ScanError } {
-    let prefix: str = ""
-    if s.peek() == '!' {
-        prefix.push("!")
-        s.skip_non_blank()
-    } else if !is_tag_char(s.peek()) {
-        fail refused(start, "invalid global tag character")
-    } else {
-        s.take_tag_char(mut prefix, start)?
-    }
-    while is_uri_char(s.peek()) { s.take_tag_char(mut prefix, start)? }
-    prefix
-}
-
-priv fn Scanner.scan_verbatim_tag(mut s: Scanner, start: Mark) -> str fails { ScanError } {
-    s.skip_n_non_blank(2)
-    let tag: str = ""
-    while is_uri_char(s.peek()) { s.take_tag_char(mut tag, start)? }
-    if s.peek() != '>' {
-        fail refused(start, "while scanning a verbatim tag, did not find the expected '>'")
-    }
-    s.skip_non_blank()
-    tag
-}
-
-priv fn Scanner.scan_tag_shorthand_suffix(mut s: Scanner, head: str, start: Mark) -> str fails { ScanError } {
-    let length = head.len()
-    let suffix: str = ""
-    if length > 1 { suffix.push(head[1..]) }
-    while is_tag_char(s.peek()) {
-        s.take_tag_char(mut suffix, start)?
-        length += 1
-    }
-    if length == 0 { fail refused(start, "while parsing a tag, did not find expected tag URI") }
-    suffix
-}
-
-priv fn Scanner.scan_uri_escapes(mut s: Scanner, start: Mark) -> u32 fails { ScanError } {
-    let width: u64 = 0
-    let code: u32 = 0
-    loop {
-        let c = s.peek_nth(1)
-        let nc = s.peek_nth(2)
-        if s.peek() != '%' || !is_hex(c) || !is_hex(nc) {
-            fail refused(start, "while parsing a tag, found an invalid escape sequence")
-        }
-        let byte: u32 = (as_hex(c) << 4) + as_hex(nc)
-        if width == 0 {
-            if byte & 0x80 == 0 {
-                width = 1
-            } else if byte & 0xE0 == 0xC0 {
-                width = 2
-            } else if byte & 0xF0 == 0xE0 {
-                width = 3
-            } else if byte & 0xF8 == 0xF0 {
-                width = 4
-            } else {
-                fail refused(start, "while parsing a tag, found an incorrect leading UTF-8 byte")
-            }
-            code = byte
-        } else {
-            if byte & 0xC0 != 0x80 {
-                fail refused(start, "while parsing a tag, found an incorrect trailing UTF-8 byte")
-            }
-            code = (code << 8) + byte
-        }
-        s.skip_n_non_blank(3)
-        width -= 1
-        if width == 0 { break }
-    }
-    if !is_scalar_value(code) { fail refused(start, "while parsing a tag, found an invalid UTF-8 codepoint") }
-    code
-}
-
 priv fn Scanner.fetch_anchor(mut s: Scanner, alias: bool) fails { ScanError } {
     s.save_simple_key()
     s.simple_key_allowed = false
@@ -823,7 +586,7 @@ priv fn Scanner.fetch_block_entry(mut s: Scanner) fails { ScanError } {
         let last = s.tokens.len() - 1
         let kind = s.tokens[last].kind
         let start = s.tokens[last].start
-        if (kind == .Anchor || kind == .Tag) && s.mark.col == 0 && start.col == 0 && s.indent > - 1 {
+        if kind == .Anchor && s.mark.col == 0 && start.col == 0 && s.indent > - 1 {
             fail refused(start, "invalid indentation for anchor")
         }
     }

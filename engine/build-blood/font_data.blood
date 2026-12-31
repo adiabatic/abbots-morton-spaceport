@@ -16,7 +16,7 @@ pub const GLYPH_FILE_KEYS: [str; 5] = ["glyphs", "kern_groups", "kerning", "lett
 @derive(Copy, Eq, Hash)
 pub enum BitmapOrigin { File, Request, Departure }
 
-/// Where a bitmap came from: the YAML node of a glyph file, by the file's index among those read and the node's first character, which an alias shares with its anchor; a record the request carries, by its index; or a Departure Mono glyph, by its index among those drawn. No two records share either of the last two.
+/// Where a bitmap came from: the YAML node of a glyph file, by the file's index among those read and the node's number in the file, which an alias shares with its anchor; a record the request carries, by its index; or a Departure Mono glyph, by its index among those drawn. No two records share either of the last two.
 @derive(Copy, Eq, Hash)
 pub struct BitmapId { pub origin: BitmapOrigin, pub file: u32, pub at: u32 }
 
@@ -512,7 +512,7 @@ priv fn font_data_bitmap(doc: ams_spec.Composed, id: u32, file: u32, what: str) 
     let rows = font_data_strings(doc, id, what)?
     let node = doc.node(id)
     if stray_pixel(rows) is .Some(stray) { fail font_data_at(doc, doc.kids_of(node)[stray.row], "$what ${stray.problem}") }
-    Bitmap { id: BitmapId { origin: .File, file, at: node.start.to_u32() }, rows }
+    Bitmap { id: BitmapId { origin: .File, file, at: id }, rows }
 }
 
 priv fn font_data_glyph(doc: ams_spec.Composed, id: u32, file: u32, name: str) -> GlyphDef fails { BuildError } {

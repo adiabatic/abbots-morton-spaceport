@@ -1,9 +1,9 @@
-// A file's document and the line index the loader's issues cite: every key path mapped to the line it starts on, the written path of each key whose value prints differently (`0x10:` is checked as `16`), and a "keys must be strings" error for each collection used as a key, in which case the document is not built.
+// A file's document and the line index the loader's issues cite: every key path mapped to the line it starts on, and the written path of each key whose value prints differently (`0x10:` is checked as `16`).
 //
-// Reading a file walks every node of the document's expansion through its aliases before the document is built, and that walk refuses a key its mapping already holds and a document that expands past `MAX_NODES` nodes. The index is built by `Read.index`, when an issue needs a line, so a file without issues costs none.
+// Reading a file walks every node of the document's expansion through its aliases before the document is built, and that walk refuses a key that is a list or a mapping, a key its mapping already holds and a document that expands past `MAX_NODES` nodes. The index is built by `Read.index`, when an issue needs a line, so a file without issues costs none.
 namespace ams_spec
 
-/// The message prefix of a non-string key.
+/// The message prefix of a key that is not a string.
 pub const KEY_TYPE_ERROR: str = "keys must be strings"
 
 /// A path and what is wrong at it.
@@ -12,14 +12,11 @@ pub struct PathError {
     pub message: str,
 }
 
-/// A read file: whether it holds a document, its document (`ABSENT` when it holds none, or when a key was a collection) and its key errors.
+/// A read file: whether it holds a document, and its document (`ABSENT` when it holds none).
 pub struct Read {
     pub document: bool,
     pub data: Ref,
-    pub key_errors: Vec<PathError>,
     priv composed: Composed,
-    /// The text, kept when a key is a collection, for the index to spell it from.
-    priv source: str,
 }
 
 /// Every key path's line, and the written path of each checked path that differs from it.
@@ -45,24 +42,11 @@ pub fn join_key(path: str, key: str) -> str {
     joined
 }
 
-/// The characters of a text from `start` up to `end`, without the whitespace at either end.
-priv fn spelling_of(source: str, node: Node) -> str {
-    let at: i64 = 0
-    let out: str = ""
-    for c in source.chars() {
-        if at >= node.end { break }
-        if at >= node.start { out.push_scalar(c) }
-        at += 1
-    }
-    strip(out)
-}
-
-priv fn Composed.path_of(c: Composed, source: str, trail: Vec<Step>) -> str {
+priv fn Composed.path_of(c: Composed, trail: Vec<Step>) -> str {
     let path: str = ""
     for step in trail {
         if step.key {
-            let node = c.node(step.at.to_u32())
-            path = join_key(path, if is_collection(node.kind) { spelling_of(source, node) } else { c.text(node).to_owned() })
+            path = join_key(path, c.text(c.node(step.at.to_u32())))
         } else {
             path = "$path[${step.at}]"
         }
@@ -73,21 +57,19 @@ priv fn Composed.path_of(c: Composed, source: str, trail: Vec<Step>) -> str {
 /// Reads one text, its document built in `t`.
 pub fn read_document(text: str, mut t: Tree) -> Read fails { YamlError } {
     let composed = compose(text, true)?
-    let key_errors: Vec<PathError> = []
     let data = ABSENT
     let document = composed.roots.len() > 0 && composed.roots[0].is_some()
     if document && composed.roots[0] is .Some(root) {
         let budget: u64 = 0
         let trail: Vec<Step> = []
-        composed.check(text, root, mut trail, mut key_errors, mut budget)?
-        if key_errors.is_empty() { data = composed.construct(root, mut t) }
+        composed.check(root, mut trail, mut budget)?
+        data = composed.construct(root, mut t)
     }
-    let source = if key_errors.is_empty() { "" } else { text.clone() }
-    Read { document, data, key_errors, composed, source }
+    Read { document, data, composed }
 }
 
-/// The walk that refuses a key twice and an expansion past the limit, and notes each collection key.
-priv fn Composed.check(c: Composed, source: str, id: u32, mut trail: Vec<Step>, mut key_errors: Vec<PathError>, mut budget: u64) fails { YamlError } {
+/// The walk that refuses a key that is a collection, a key twice and an expansion past the limit.
+priv fn Composed.check(c: Composed, id: u32, mut trail: Vec<Step>, mut budget: u64) fails { YamlError } {
     let node = c.node(id)
     spend(mut budget, node.line)?
     if !is_collection(node.kind) { return }
@@ -95,7 +77,7 @@ priv fn Composed.check(c: Composed, source: str, id: u32, mut trail: Vec<Step>, 
     if node.kind == .List {
         for i in 0..kids.len() {
             trail.push(Step { key: false, at: i })
-            c.check(source, kids[i], mut trail, mut key_errors, mut budget)?
+            c.check(kids[i], mut trail, mut budget)?
             trail.truncate(trail.len() - 1)
         }
         return
@@ -105,18 +87,15 @@ priv fn Composed.check(c: Composed, source: str, id: u32, mut trail: Vec<Step>, 
         let key = c.node(kids[2 * i])
         spend(mut budget, key.line)?
         if is_collection(key.kind) {
-            let spelling = spelling_of(source, key)
-            let shown = str_repr(spelling)
-            key_errors.push(PathError {
-                path: join_key(c.path_of(source, trail), spelling),
-                message: "${KEY_TYPE_ERROR}, got collection key $shown",
-            })
-        } else if scalar_key(key.kind, key.int, key.float, c.text(key).to_owned()) is .Some(found) {
-            if seen.lookup(found) is .Some(first) { fail c.duplicate(key, first, c.path_of(source, trail)) }
+            let named = if key.kind == .List { "a list" } else { "a mapping" }
+            fail YamlError { message: "${KEY_TYPE_ERROR}, got $named as a key", line: .Some(key.line), path: c.path_of(trail) }
+        }
+        if scalar_key(key.kind, key.int, key.float, c.text(key).to_owned()) is .Some(found) {
+            if seen.lookup(found) is .Some(first) { fail c.duplicate(key, first, c.path_of(trail)) }
             seen.insert(found.clone(), key.line)
         }
         trail.push(Step { key: true, at: kids[2 * i].to_u64() })
-        c.check(source, kids[2 * i + 1], mut trail, mut key_errors, mut budget)?
+        c.check(kids[2 * i + 1], mut trail, mut budget)?
         trail.truncate(trail.len() - 1)
     }
 }
@@ -125,29 +104,27 @@ priv fn Composed.check(c: Composed, source: str, id: u32, mut trail: Vec<Step>, 
 pub fn Read.index(read: Read) -> LineIndex {
     let index = LineIndex { lines: [], key_paths: [] }
     if read.document && read.composed.roots[0] is .Some(root) {
-        read.composed.index_node(read.source, root, "", "", mut index)
+        read.composed.index_node(root, "", "", mut index)
     }
     index
 }
 
-priv fn Composed.index_node(c: Composed, source: str, id: u32, path: str, check_path: str, mut index: LineIndex) {
+priv fn Composed.index_node(c: Composed, id: u32, path: str, check_path: str, mut index: LineIndex) {
     let node = c.node(id)
     if !index.lines.contains(path) { index.lines.insert(path.clone(), node.line) }
     if check_path != path { index.key_paths.insert(check_path.clone(), path.clone()) }
     if !is_collection(node.kind) { return }
     let kids = c.kids_of(node)
     if node.kind == .List {
-        for i in 0..kids.len() { c.index_node(source, kids[i], "$path[$i]", "$check_path[$i]", mut index) }
+        for i in 0..kids.len() { c.index_node(kids[i], "$path[$i]", "$check_path[$i]", mut index) }
         return
     }
     for i in 0..kids.len() / 2 {
         let key = c.node(kids[2 * i])
-        let collection = is_collection(key.kind)
-        let spelling = if collection { spelling_of(source, key) } else { c.text(key).to_owned() }
-        let child = join_key(path, spelling)
-        let check_child = join_key(check_path, if collection { spelling } else { c.py_str(key) })
+        let child = join_key(path, c.text(key))
+        let check_child = join_key(check_path, c.py_str(key))
         index.lines.insert(child.clone(), key.line)
-        c.index_node(source, kids[2 * i + 1], child, check_child, mut index)
+        c.index_node(kids[2 * i + 1], child, check_child, mut index)
     }
 }
 

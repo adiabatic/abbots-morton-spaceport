@@ -194,7 +194,6 @@ priv fn rune_text(t: ams_spec.Tree, v: ams_spec.Ref, what: str) -> str fails { B
 priv fn rune_mappings(text: str, ligature: str, stances: [str]) -> Vec<StanceMapping> fails { BuildError } {
     let t = ams_spec.Tree.new()
     let read = ams_spec.read_document(text, mut t) catch { ams_spec.YamlError { message, line, .. } => fail build_failure(if line is .Some(number) { "line $number: $message" } else { message.clone() }) }
-    for error in read.key_errors { fail build_failure("${error.path}: ${error.message}") }
     let out: Vec<StanceMapping> = []
     for stance in stances { if declared_mapping(t, read.data, ligature, stance)? is .Some(mapping) { out.push(mapping) } }
     out

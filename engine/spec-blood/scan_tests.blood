@@ -50,9 +50,11 @@ test "an escape takes the hexadecimal digits and no letter past them" {
     assert scalar_of("a: \"\\x4a\\x4F\"") == "JO"
 }
 
-test "a verbatim tag ends with its bracket" {
-    assert scalar_of("a: !<tag:x 3") == "1: while scanning a verbatim tag, did not find the expected '>'"
-    assert scalar_of("a: !<tag:x> 3") == "3"
+test "a tag and a directive are refused as written" {
+    assert scalar_of("a: !<tag:x> 3") == "1: the tag !<tag:x> is not allowed: write the value without it"
+    assert scalar_of("a: [1, !!str, 2]") == "1: the tag !!str is not allowed: write the value without it"
+    assert scalar_of("a: 1\n%TAG !e! tag:x,2000: \n") == "2: the directive '%TAG !e! tag:x,2000:' is not allowed: remove it"
+    assert scalar_of("a: b!c") == "b!c"
 }
 
 /// The sign after `|` or `>` stands before the digit of the indentation or after it.

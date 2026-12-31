@@ -15,13 +15,7 @@ pub enum EventKind {
     MappingEnd
 }
 
-/// A node's tag: the prefix its handle stands for, or the handle where nothing declares it, and its suffix.
-pub struct Tag {
-    pub handle: str,
-    pub suffix: str,
-}
-
-/// An event. `text` and `style` are a scalar's. `anchor` numbers the anchor a node declares or an alias names, and is 0 for a node without one. `explicit` marks a document that starts at a `---`.
+/// An event. `text` and `style` are a scalar's. `anchor` numbers the anchor a node declares or an alias names, and is 0 for a node without one.
 pub struct Event {
     pub kind: EventKind,
     pub start: Mark,
@@ -29,8 +23,6 @@ pub struct Event {
     pub text: str = "",
     pub style: Style = .Plain,
     pub anchor: u64 = 0,
-    pub tag: Option<Tag> = .None,
-    pub explicit: bool = false,
 }
 
 @derive(Copy, Eq)
@@ -75,7 +67,6 @@ pub struct Parser {
     priv held: bool = false,
     priv anchors: Map<str, u64>,
     priv anchor_count: u64 = 0,
-    priv tags: Map<str, str>,
     priv ended: bool = false,
 }
 
@@ -88,7 +79,6 @@ pub fn Parser.new(text: str) -> Parser {
         state: Return { state: .StreamStart },
         token: Token.at(.StreamStart, mark),
         anchors: [],
-        tags: [],
     }
 }
 
@@ -180,10 +170,6 @@ priv fn Parser.stream_start(mut p: Parser) -> Event fails { ScanError } {
     event_at(.StreamStart, p.token.start, p.token.end)
 }
 
-priv fn is_directive(kind: TokenKind) -> bool {
-    kind == .VersionDirective || kind == .TagDirective || kind == .ReservedDirective
-}
-
 priv fn Parser.document_start(mut p: Parser, implicit: bool) -> Event fails { ScanError } {
     let kind = p.look()?
     while kind == .DocumentEnd || kind == .ByteOrderMark {
@@ -195,44 +181,20 @@ priv fn Parser.document_start(mut p: Parser, implicit: bool) -> Event fails { Sc
         p.skip()
         return event_at(.StreamEnd, p.token.start, p.token.end)
     }
-    if implicit && !is_directive(kind) && kind != .DocumentStart {
-        p.push_state(.DocumentEnd)
+    p.push_state(.DocumentEnd)
+    if kind != .DocumentStart {
+        if !implicit { fail p.refusal("did not find expected <document start>") }
         p.enter(.BlockNode)
         return event_at(.DocumentStart, p.token.start, p.token.end)
     }
-    p.process_directives()?
-    let found = p.look()?
-    if found == .ByteOrderMark { fail p.refusal("a byte order mark must not appear inside a document") }
-    if found != .DocumentStart { fail p.refusal("did not find expected <document start>") }
-    p.push_state(.DocumentEnd)
     p.enter(.DocumentContent)
     p.skip()
-    Event { kind: .DocumentStart, start: p.token.start, end: p.token.end, explicit: true }
-}
-
-priv fn Parser.process_directives(mut p: Parser) fails { ScanError } {
-    let version: bool = false
-    let tags: Map<str, str> = []
-    loop {
-        let kind = p.look()?
-        if !is_directive(kind) { break }
-        if kind == .VersionDirective {
-            if version { fail p.refusal("duplicate version directive") }
-            version = true
-        } else if kind == .TagDirective {
-            if tags.contains_str(p.token.text) {
-                fail p.refusal("the TAG directive must only be given at most once per handle in the same document")
-            }
-            tags.insert(p.token.text.clone(), p.token.suffix.clone())
-        }
-        p.skip()
-    }
-    for (handle, prefix) in tags.into_entries() { p.tags.insert(handle.clone(), prefix.clone()) }
+    event_at(.DocumentStart, p.token.start, p.token.end)
 }
 
 priv fn Parser.document_content(mut p: Parser) -> Event fails { ScanError } {
     let kind = p.look()?
-    if is_directive(kind) || kind is .DocumentStart | .DocumentEnd | .ByteOrderMark | .StreamEnd {
+    if kind is .DocumentStart | .DocumentEnd | .ByteOrderMark | .StreamEnd {
         p.pop_state()
         return p.empty_scalar()
     }
@@ -249,13 +211,11 @@ priv fn Parser.document_end(mut p: Parser) -> Event fails { ScanError } {
     }
     let kind = p.look()?
     let event = event_at(.DocumentEnd, p.token.start, p.token.end)
-    p.tags.clear()
     if kind == .DocumentEnd {
         p.skip()
         p.enter(.ImplicitDocumentStart)
         return event
     }
-    if is_directive(kind) { fail p.refusal("missing explicit document end marker before directive") }
     if kind != .DocumentStart && kind != .StreamEnd { fail p.refusal("did not find expected <document start>") }
     p.enter(.DocumentStart)
     event
@@ -271,7 +231,6 @@ priv fn Parser.register_anchor(mut p: Parser) -> u64 {
 
 priv fn Parser.parse_node(mut p: Parser, block: bool, indentless_sequence: bool) -> Event fails { ScanError } {
     let anchor: u64 = 0
-    let tag: Option<Tag> = .None
     let kind = p.look()?
     let start = p.token.start
     let end = start
@@ -285,19 +244,6 @@ priv fn Parser.parse_node(mut p: Parser, block: bool, indentless_sequence: bool)
     if kind == .Anchor {
         end = p.token.end
         anchor = p.register_anchor()
-        if p.look()? == .Tag {
-            tag = .Some(p.resolve_tag(start)?)
-            end = p.token.end
-            p.skip()
-        }
-    } else if kind == .Tag {
-        tag = .Some(p.resolve_tag(start)?)
-        end = p.token.end
-        p.skip()
-        if p.look()? == .Anchor {
-            end = p.token.end
-            anchor = p.register_anchor()
-        }
     }
     let content = p.look()?
     let event: EventKind = .Scalar
@@ -308,7 +254,7 @@ priv fn Parser.parse_node(mut p: Parser, block: bool, indentless_sequence: bool)
         p.pop_state()
         p.skip()
         let text = std.mem.take(mut p.token.text)
-        return Event { kind: .Scalar, start, end: p.token.end, text, style: p.token.style, anchor, tag }
+        return Event { kind: .Scalar, start, end: p.token.end, text, style: p.token.style, anchor }
     } else if content == .FlowSequenceStart {
         p.enter(.FlowSequenceFirstEntry)
         event = .SequenceStart
@@ -321,13 +267,13 @@ priv fn Parser.parse_node(mut p: Parser, block: bool, indentless_sequence: bool)
     } else if content == .BlockMappingStart && block {
         p.enter(.BlockMappingFirstKey)
         event = .MappingStart
-    } else if tag.is_some() || anchor > 0 {
+    } else if anchor > 0 {
         p.pop_state()
-        return Event { kind: .Scalar, start, end, anchor, tag }
+        return Event { kind: .Scalar, start, end, anchor }
     } else {
         fail p.refusal("while parsing a node, did not find expected node content")
     }
-    Event { kind: event, start, end: p.token.end, anchor, tag }
+    Event { kind: event, start, end: p.token.end, anchor }
 }
 
 priv fn Parser.block_mapping_key(mut p: Parser, first: bool) -> Event fails { ScanError } {
@@ -508,16 +454,4 @@ priv fn Parser.flow_sequence_entry_mapping_value(mut p: Parser) -> Event fails {
     }
     p.state = Return { state: .FlowSequenceEntryMappingEnd, mark: p.token.end }
     p.empty_scalar()
-}
-
-/// The tag of the token looked at, its handle replaced by the prefix a directive or YAML gives it, refused at `mark` when nothing declares it.
-priv fn Parser.resolve_tag(p: Parser, mark: Mark) -> Tag fails { ScanError } {
-    let handle: view str = p.token.text
-    let suffix = p.token.suffix.clone()
-    if p.tags.get_view_str(handle) is .Some(prefix) { return Tag { handle: prefix.to_owned(), suffix } }
-    if handle == "!!" { return Tag { handle: "tag:yaml.org,2002:", suffix } }
-    if handle.len() >= 2 && handle.starts_with("!") && handle.ends_with("!") {
-        fail refused(mark, "the handle wasn't declared")
-    }
-    Tag { handle: handle.to_owned(), suffix }
 }

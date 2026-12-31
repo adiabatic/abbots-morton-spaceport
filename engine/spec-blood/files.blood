@@ -78,16 +78,13 @@ pub struct FileContext {
     priv read: Option<Read>
 }
 
-/// Reads and loads the file, reporting each collection key as an issue (and loading no data then), and a file the YAML reader refuses as one issue at the line the reader names.
+/// Reads and loads the file, reporting a file the YAML reader refuses as one issue at the line the reader names.
 pub fn FileContext.open(path: str, root: str, mut t: Tree, mut report: Report) -> FileContext needs { std.sys.Fs } fails { PyErr } {
     let text = read_text(path)?
     let label = relative_label(path, root)
     try {
         let read = read_document(text, mut t)?
-        let key_errors = std.mem.take(mut read.key_errors)
-        let context = FileContext { file: label.clone(), data: read.data, unreadable: false, read: .Some(read) }
-        for error in key_errors { context.error(mut report, error.path.clone(), error.message.clone()) }
-        context
+        FileContext { file: label.clone(), data: read.data, unreadable: false, read: .Some(read) }
     } catch {
         YamlError { message, line, path: at } => {
             report.issues.push(SpecIssue { file: label.clone(), path: at, message, line, reader: true })

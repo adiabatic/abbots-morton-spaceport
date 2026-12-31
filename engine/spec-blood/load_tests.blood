@@ -200,8 +200,8 @@ test "keys must be strings" {
         let scalar = it(IT.replace("    motion: sole\n", "    motion: sole\n    17: x\n")).issue("keys must be strings")?
         assert scalar.path == "stances.sole.17"
         assert scalar.message == "keys must be strings, got 17"
-        let collection = it(IT.replace("    motion: sole\n", "    motion: sole\n    ? [a]\n    : x\n")).issue("collection key")?
-        assert collection.message == "keys must be strings, got collection key '[a]'"
+        let collection = it(IT.replace("    motion: sole\n", "    motion: sole\n    ? [a]\n    : x\n")).issue("as a key")?
+        assert collection.message == "keys must be strings, got a list as a key" && collection.path == "stances.sole"
     }
 }
 

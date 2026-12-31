@@ -1,6 +1,6 @@
-// The YAML composer: the parser's events built into nodes, each with its line and its span, and each scalar typed by the YAML 1.2 core schema as `saphyr` 0.4.1 types it. A plain scalar is null (`~`, `null`, empty), a boolean (`true`, `false` in three casings), an integer (decimal, `0x` hexadecimal, `0o` octal) or a float (`.inf`, `.nan`, decimal with an optional exponent), and a string otherwise; a quoted scalar is a string. The YAML 1.1 forms a YAML 1.1 reader types (`yes`/`no`/`on`/`off`, `1_000`, `1:30`, timestamps, `<<` merge keys) are strings here.
+// The YAML composer: the parser's events built into nodes, each with its line, and each scalar typed by the YAML 1.2 core schema as `saphyr` 0.4.1 types it. A plain scalar is null (`~`, `null`, empty), a boolean (`true`, `false` in three casings), an integer (decimal, `0x` hexadecimal, `0o` octal) or a float (`.inf`, `.nan`, decimal with an optional exponent), and a string otherwise; a quoted scalar is a string. The YAML 1.1 forms a YAML 1.1 reader types (`yes`/`no`/`on`/`off`, `1_000`, `1:30`, timestamps, `<<` merge keys) are strings here.
 //
-// `compose` refuses what YAML 1.1 and 1.2 read differently or the store never writes: a plain integer with a leading zero (`017`, octal 15 in YAML 1.1 and 17 in 1.2), an integer outside the 64-bit range, a tag on any node (`!!str`, `!local`) and a `%` directive. It refuses, too, a second document when it reads a single one, a document nested past `MAX_DEPTH` levels and an alias to a collection that holds it, and the walk in lines.blood refuses a key a mapping already holds and a document whose aliases expand past `MAX_NODES` nodes. Each is a `YamlError` at a line, as is any syntax error the parser reports. One of those is a multi-line quoted scalar whose closing line is indented no deeper than its key, a form other readers accept and PyYAML's emitter writes.
+// `compose` refuses what YAML 1.1 and 1.2 read differently or the store never writes: a plain integer with a leading zero (`017`, octal 15 in YAML 1.1 and 17 in 1.2) and an integer outside the 64-bit range, and the scanner refuses a tag on any node (`!!str`, `!local`) and a `%` directive. It refuses, too, a second document when it reads a single one, a document nested past `MAX_DEPTH` levels and an alias to a collection that holds it, and the walk in lines.blood refuses a key that is a collection, a key a mapping already holds and a document whose aliases expand past `MAX_NODES` nodes. Each is a `YamlError` at a line, as is any syntax error the parser reports. One of those is a multi-line quoted scalar whose closing line is indented no deeper than its key, a form other readers accept and PyYAML's emitter writes.
 //
 // An alias is the node its anchor names, so two places of a document can hold one node.
 namespace ams_spec
@@ -17,13 +17,11 @@ pub struct YamlError {
     pub path: str = "",
 }
 
-/// A composed node: its first line, its span in characters, and its content. A scalar's text as written (without quotes) is the text at `first`, and its value `int` or `float` as `kind` says; a sequence's items, or a mapping's keys and values in turn, are the `count` nodes from `first`.
+/// A composed node: its first line and its content. A scalar's text as written (without quotes) is the text at `first`, and its value `int` or `float` as `kind` says; a sequence's items, or a mapping's keys and values in turn, are the `count` nodes from `first`.
 @derive(Copy)
 pub struct Node {
     pub kind: Kind,
     pub line: i64,
-    pub start: i64,
-    pub end: i64,
     pub int: i64 = 0,
     pub float: f64 = 0.0,
     priv first: u32 = 0,
@@ -168,57 +166,6 @@ priv fn check_integer(text: str, kind: Kind, line: i64) fails { YamlError } {
     }
 }
 
-/// Refuses a tag on a node.
-priv fn check_tag(tag: Option<Tag>, line: i64) fails { YamlError } {
-    let .Some(found) = tag else { return }
-    let written = if found.handle == "tag:yaml.org,2002:" {
-        "!!${found.suffix}"
-    } else if found.handle.starts_with("!") || found.suffix.starts_with("!") {
-        "${found.handle}${found.suffix}"
-    } else {
-        "!<${found.handle}${found.suffix}>"
-    }
-    fail YamlError { message: "the tag $written is not allowed: write the value without it", line: .Some(line) }
-}
-
-/// Refuses a `%` directive in the text before a document's `---`: the characters from `from`, where the previous document ended (0 for the first), to `start`, where the `---` starts.
-priv fn check_directives(text: str, from: i64, start: i64) fails { YamlError } {
-    let line: i64 = 1
-    let at: i64 = 0
-    let held: str = ""
-    for c in text.chars() {
-        if at >= start { break }
-        if at >= from {
-            if c == '\n' { check_directive(held, line)? } else { held.push_scalar(c) }
-        }
-        if c == '\n' {
-            line += 1
-            held.clear()
-        }
-        at += 1
-    }
-    check_directive(held, line)?
-}
-
-priv fn check_directive(written: str, line: i64) fails { YamlError } {
-    let from: u64 = 0
-    while std.text.matches_at(written, from, "\u{FEFF}") { from += 3 }
-    if from >= written.len() || written.byte(from) != '%' { return }
-    let shown = str_repr(trim_end(written[from..]))
-    fail YamlError { message: "the directive $shown is not allowed: remove it", line: .Some(line) }
-}
-
-/// The text without the whitespace at its end.
-pub fn trim_end(text: str) -> str {
-    let end: u64 = 0
-    let at: u64 = 0
-    for c in text.chars() {
-        at += if c < 0x80 { 1 } else if c < 0x800 { 2 } else if c < 0x10000 { 3 } else { 4 }
-        if !is_whitespace(c) { end = at }
-    }
-    text[0..end].clone()
-}
-
 /// A collection being composed: where its nodes start among those pending.
 @derive(Copy)
 priv struct Frame {
@@ -249,27 +196,20 @@ priv fn compose_into(text: str, single: bool, mut c: Composed) fails { ScanError
     let frames: Vec<Frame> = []
     let pending: Vec<u32> = []
     let anchors: Map<u64, u32> = []
-    let previous_end: i64 = 0
     while parser.next_event()? is .Some(event) {
         let line = event.start.line
         let id: u32 = 0
         match event.kind {
-            .StreamStart | .StreamEnd => continue,
+            .StreamStart | .StreamEnd | .DocumentEnd => continue,
             .DocumentStart => {
                 if single && c.roots.len() > 0 {
                     fail YamlError { message: "a file holds one YAML document, and this is a second", line: .Some(line) }
                 }
-                if event.explicit { check_directives(text, previous_end, event.start.index)? }
                 anchors.clear()
                 c.roots.push(.None)
                 continue
             }
-            .DocumentEnd => {
-                previous_end = event.end.index
-                continue
-            }
             .Scalar => {
-                check_tag(event.tag, line)?
                 let value = Scalar { kind: .Str }
                 if event.style == .Plain {
                     value = plain_scalar(event.text)
@@ -280,8 +220,6 @@ priv fn compose_into(text: str, single: bool, mut c: Composed) fails { ScanError
                 id = c.add(Node {
                     kind: value.kind,
                     line,
-                    start: event.start.index,
-                    end: event.end.index,
                     int: value.int,
                     float: value.float,
                     first,
@@ -289,7 +227,6 @@ priv fn compose_into(text: str, single: bool, mut c: Composed) fails { ScanError
                 if event.anchor > 0 { anchors.insert(event.anchor, id) }
             }
             .SequenceStart | .MappingStart => {
-                check_tag(event.tag, line)?
                 if frames.len() >= MAX_DEPTH {
                     fail YamlError { message: "the document nests deeper than ${MAX_DEPTH} levels", line: .Some(line) }
                 }
@@ -306,8 +243,6 @@ priv fn compose_into(text: str, single: bool, mut c: Composed) fails { ScanError
                 id = c.add(Node {
                     kind: frame.kind,
                     line: frame.start.line,
-                    start: frame.start.index,
-                    end: event.end.index,
                     first,
                     count,
                 })

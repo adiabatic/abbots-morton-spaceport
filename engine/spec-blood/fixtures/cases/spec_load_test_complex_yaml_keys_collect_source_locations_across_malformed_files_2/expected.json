@@ -2,31 +2,19 @@
  "warnings": [],
  "error": {
   "kind": "SpecError",
-  "message": "runes/qsIt.yaml:21 at {}: keys must be strings, got collection key '{}'\nrunes/qsIt.yaml:1: a rune file must be a YAML mapping\nrunes/qsMay.yaml:18 at stances.sole.surface.entries.{}: keys must be strings, got collection key '{}'\nrunes/qsMay.yaml:1: a rune file must be a YAML mapping",
+  "message": "runes/qsIt.yaml:21: keys must be strings, got a mapping as a key\nrunes/qsMay.yaml:18 at stances.sole.surface.entries: keys must be strings, got a mapping as a key",
   "issues": [
    {
     "file": "runes/qsIt.yaml",
-    "path": "{}",
+    "path": "",
     "line": 21,
-    "message": "keys must be strings, got collection key '{}'"
-   },
-   {
-    "file": "runes/qsIt.yaml",
-    "path": "",
-    "line": 1,
-    "message": "a rune file must be a YAML mapping"
+    "message": "keys must be strings, got a mapping as a key"
    },
    {
     "file": "runes/qsMay.yaml",
-    "path": "stances.sole.surface.entries.{}",
+    "path": "stances.sole.surface.entries",
     "line": 18,
-    "message": "keys must be strings, got collection key '{}'"
-   },
-   {
-    "file": "runes/qsMay.yaml",
-    "path": "",
-    "line": 1,
-    "message": "a rune file must be a YAML mapping"
+    "message": "keys must be strings, got a mapping as a key"
    }
   ]
  }

@@ -28,7 +28,7 @@ pub const NO_PLACE: u64 = 0xFFFF_FFFF_FFFF_FFFF
 
 /// A bitmap: how many rows it has, the width of its widest row in characters, and its ink.
 pub struct SourceBitmap {
-    /// Where it was read, the file's index above the character its node starts at, which an alias shares with its anchor, or [`NO_PLACE`].
+    /// Where it was read, the file's index above its node's number in the file, which an alias shares with its anchor, or [`NO_PLACE`].
     pub place: u64,
     pub rows: i64,
     pub width: i64,
@@ -406,8 +406,7 @@ priv fn source_record(doc: ams_spec.Composed, id: u32, file: u32, name: str) -> 
         let key = doc.text(doc.node(pair.key)).to_owned()
         let what = "glyph $shown's `$key`"
         if key == "bitmap" {
-            let node = doc.node(pair.value)
-            let bitmap = SourceBitmap.new((file.to_u64() << 40) | node.start.to_u64())
+            let bitmap = SourceBitmap.new((file.to_u64() << 40) | pair.value.to_u64())
             for row in node_texts(doc, pair.value, what)? { bitmap.push_row(row) }
             out.bitmap = .Some(bitmap)
         } else if key == "y_offset" { out.y_offset = .Some(node_integer(doc, pair.value, what)?)
