@@ -41,7 +41,11 @@ test "a build that passes leaves its records, and takes the last one's back befo
         bench.write_record("other code")?
         let other = bench.pass([])?
         assert bench.built(STAGE_A_RECORD) == stage_a_text(bench.stamps(.None)?.tables) && bench.built(STAGE_A_RECORD) != stage_a_text(stamps.tables) && !bench.is_stamped(bench.out, stamps.tables)
-        assert other.errors.contains("reused=true") && bench.pass(["--fresh-tables"])?.errors.contains("running the kernel: --fresh-tables asks for it")
+        assert other.errors.contains("reused=true")
+        let reused = bench.files()?
+        assert bench.pass(["--fresh-tables"])?.errors.contains("running the kernel: --fresh-tables asks for it")
+        // The replay's record says which texts it walked, and the build over reused tables walked none.
+        for name in files_moved(reused, bench.files()?).split(" ") { assert name == "" || name.starts_with("~") || name == REPLAY_SUMMARY }
     }
 }
 

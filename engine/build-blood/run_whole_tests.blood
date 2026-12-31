@@ -1,9 +1,18 @@
-// Whole builds through `ams run`, each in a process of its own, over the fixture `mini-build` and the two stand-ins for the kernel (`fixtures/table-build/kernel.sh` and `fixtures/table-gates/kernel.sh`): what a build leaves that passes, goes red, is stopped, or dies. The stand-ins serve the spec that the kernel derives from the fixture's and the table that it builds over it, both made in the process of the first test of the run that asks for them, in a folder whose files each bench links to (`whole_inputs`).
+// Whole runs of a build's stages ([`run_stages`]), each in a process of its own, over the fixture `mini-build` and the two stand-ins for the kernel (`fixtures/table-build/kernel.sh` and `fixtures/table-gates/kernel.sh`): what a build leaves that passes, goes red, is stopped, or dies. The stand-ins serve the spec that the kernel derives from the fixture's and the table that it builds over it, both made in the process of the first test of the run that asks for them, in a folder whose files each bench links to (`whole_inputs`).
 //
-// Each test is the program of its own runs: the tests' binary runs one test for each process, so a test starts that binary again for itself, with the path of a request in its environment, and [`be_the_run`] at the test's beginning is then the command. A script beside a stand-in holds one stage until another has come to some point, so nothing here waits for a race to fall one way. Where a kernel must watch its lifeline, which a stand-in cannot, the stand-in becomes that binary too, and [`be_the_kernel`] is the kernel.
+// Each test is the program of its own runs: the tests' binary runs one test for each process, so a test starts that binary again for itself, with the path of what it asks of the run in its environment ([`WholeAsk`]), and [`be_the_run`] at the test's beginning then makes the request in memory and runs it as a command of the program does. A script beside a stand-in holds one stage until another has come to some point, so nothing here waits for a race to fall one way. Where a kernel must watch its lifeline, which a stand-in cannot, the stand-in becomes that binary too, and [`be_the_kernel`] is the kernel.
 namespace ams_build
 
-priv const RUN_REQUEST_VARIABLE: str = "AMS_BUILD_TEST_REQUEST"
+priv const RUN_ASK_VARIABLE: str = "AMS_BUILD_TEST_ASK"
+/// What a run's refusals call what it was asked.
+priv const WHOLE_ASK: str = "the ask"
+/// The limit of each kernel and of the glyph chain, and the grace, that a bench's run has unless a test asks for others.
+priv const WHOLE_LIMIT: u64 = 60_000_000_000
+priv const WHOLE_GRACE: u64 = 20_000_000_000
+/// How long a run waits for a build of the program to let go of the relink lock.
+priv const WHOLE_RELINK: u64 = 10_000_000_000
+/// The runes whose kern records the fixture's request holds, none of which has any.
+priv const WHOLE_KERNED: [str; 11] = ["qsPea", "qsTea", "qsTea_qsOy", "qsDay", "qsDay_qsUtter", "qsSee", "qsMay", "qsLow", "qsIt", "qsOy", "qsUtter"]
 /// How many windows the outgoing check has over the fixture: each pair of its eleven runes and four boundaries, after each of the four boundaries, for two mappings and two configurations.
 priv const WHOLE_OUTGOING: u64 = 3_600
 /// A script for a kernel that says it has begun and then never ends.
@@ -24,21 +33,195 @@ priv const WHOLE_STAMP: str = "kern-inventory-cli"
 priv const WHOLE_LONGEST: u64 = 4
 priv const WHOLE_PASSED: str = "passed passed passed passed passed passed passed passed"
 
-/// Runs the command in place of the test, in a process that a test started for it. Where a file `faults` is beside the request, a fault ends the process once it holds something.
+/// Runs the stages in place of the test, in a process that a test started for it. Where a file `faults` is beside the ask, a fault ends the process once it holds something.
 priv fn be_the_run() needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix, KernelPosix } {
     if std.sys.Env.var(KERNEL_PART_VARIABLE) is .Some(part) { be_the_kernel(part, std.sys.Env.var(KERNEL_HERE_VARIABLE) ?? "") }
-    let .Some(request) = std.sys.Env.var(RUN_REQUEST_VARIABLE) else { return }
+    let .Some(asked) = std.sys.Env.var(RUN_ASK_VARIABLE) else { return }
     std.sys.Process.ignore_sigpipe()
     // The stop signals reach the run only where no thread is there before it, as in the program itself.
-    if stat_there("$request.faults").is_none() { ams_sweep.Posix.exit_now(((try run_command([request.clone()])).ok() ?? 2).to_i32()) }
+    if stat_there("$asked.faults").is_none() { ams_sweep.Posix.exit_now(whole_run(asked).to_i32()) }
     scope {
         let faults = fork {
-            while (try std.sys.Fs.read_text("$request.faults")).ok() == .Some("") { std.sys.Clock.sleep(std.time.millis(5)) }
+            while (try std.sys.Fs.read_text("$asked.faults")).ok() == .Some("") { std.sys.Clock.sleep(std.time.millis(5)) }
             let none: Vec<str> = []
-            ams_sweep.write_err(none[request.len()])
+            ams_sweep.write_err(none[asked.len()])
         }
-        ams_sweep.Posix.exit_now(((try run_command([request.clone()])).ok() ?? 2).to_i32())
+        ams_sweep.Posix.exit_now(whole_run(asked).to_i32())
         std.tasks.Task.join_ok(move faults)
+    }
+}
+
+/// Runs the stages over the request of the ask at `path` as a command of the program does: under a guard that holds the stop signals back, with the answer on standard output, and the exit status the guard gives.
+priv fn whole_run(path: str) -> u8 needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix, KernelPosix } {
+    let guard = RunGuard.open()
+    defer guard.close()
+    if guard.refusal is .Some(message) { return guard.ended(.Err(run_failure(message))) }
+    scope {
+        let listener = fork { guard.keep_listening() }
+        defer std.tasks.Task.cancel(move listener)
+        guard.wait_for_listener()
+        guard.ended(try whole_stages(path, guard.watch))
+    }
+}
+
+priv fn whole_stages(path: str, watch: RunWatch) needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix, KernelPosix } fails { RunFailure } {
+    let (text, _) = read_input(WHOLE_ASK, path, REQUEST_LIMIT) catch { BuildError { message } => fail run_failure(message) }
+    let request = WholeAsk.of(std.text.from_utf8_lossy(text)).request() catch { BuildError { message } => fail run_failure("$path: $message") }
+    let grace = request.tables.limits.grace
+    watch.set_grace(grace)
+    let (spec, _) = read_input("the spec dump", request.tables.spec, grace) catch { BuildError { message } => fail run_failure(message) }
+    let answer = run_stages(RunNamed { path: path.clone(), read: .None, vouches: .None, followed: true }, move request, move spec, watch)?
+    answer_run(answer.text(), grace)?
+}
+
+/// What a test asks of a run over a bench: the request that [`WholeAsk.request`] makes of the bench's files, with these in it. A run takes it from a file of the bench, a line for each field ([`WholeAsk.text`]).
+pub struct WholeAsk {
+    root: str,
+    /// Whether the run has its outgoing check.
+    outgoing: bool,
+    /// The stamp of the sources.
+    stamp: str,
+    /// The glyph-name map the compile reads, and the Manual's page and the glyph-name map that the inventory reads.
+    names: str,
+    page: str,
+    glyph_names: str,
+    relink_lock: str,
+    /// The limits, in nanoseconds: of the table build's kernel and the outgoing check's, of each of the gates' kernels, and of the glyph chain, and the grace.
+    kernel: u64,
+    replay: u64,
+    witnesses: u64,
+    walk: u64,
+    chain: u64,
+    grace: u64,
+    /// How many combinations the replay walks at once.
+    replay_threads: u64,
+}
+
+/// The ask of a run of everything over the bench at `root`, with the limits and the paths that the bench's run has unless a test asks for others.
+pub fn whole_ask(root: str) -> WholeAsk {
+    WholeAsk {
+        root: root.clone(), outgoing: true, stamp: WHOLE_STAMP, names: "$root/names.yaml", page: "$root/site/the-manual.html", glyph_names: "$root/glyph-names.yaml", relink_lock: "$root/lock",
+        kernel: WHOLE_LIMIT, replay: WHOLE_LIMIT, witnesses: WHOLE_LIMIT, walk: WHOLE_LIMIT, chain: WHOLE_LIMIT, grace: WHOLE_GRACE, replay_threads: 1,
+    }
+}
+
+/// The ask's text: a line `<field> <value>` for each field.
+pub fn WholeAsk.text(ask: WholeAsk) -> str {
+    let fields: Vec<(str, str)> = [
+        ("root", ask.root.clone()), ("outgoing", if ask.outgoing { "true" } else { "false" }), ("stamp", ask.stamp.clone()), ("names", ask.names.clone()), ("page", ask.page.clone()), ("glyph_names", ask.glyph_names.clone()),
+        ("relink_lock", ask.relink_lock.clone()), ("kernel", "${ask.kernel}"), ("replay", "${ask.replay}"), ("witnesses", "${ask.witnesses}"), ("walk", "${ask.walk}"),
+        ("chain", "${ask.chain}"), ("grace", "${ask.grace}"), ("replay_threads", "${ask.replay_threads}"),
+    ]
+    let text = ""
+    for field in fields { text.push("${field.0} ${field.1}\n") }
+    text
+}
+
+/// The ask that [`WholeAsk.text`] wrote.
+pub fn WholeAsk.of(text: str) -> WholeAsk {
+    let ask = whole_ask("")
+    for line in text.lines() {
+        let at = line.find(" ") ?? line.len()
+        let value = line[std.num.min(at + 1, line.len())..].clone()
+        let count = std.num.parse_u64(value) ?? 0
+        match line[..at] {
+            "root" => ask.root = value,
+            "outgoing" => ask.outgoing = value == "true",
+            "stamp" => ask.stamp = value,
+            "names" => ask.names = value,
+            "page" => ask.page = value,
+            "glyph_names" => ask.glyph_names = value,
+            "relink_lock" => ask.relink_lock = value,
+            "kernel" => ask.kernel = count,
+            "replay" => ask.replay = count,
+            "witnesses" => ask.witnesses = count,
+            "walk" => ask.walk = count,
+            "chain" => ask.chain = count,
+            "grace" => ask.grace = count,
+            "replay_threads" => ask.replay_threads = count,
+            _ => assert false,
+        }
+    }
+    ask
+}
+
+/// The text of a file of the bench, or a refusal that names it.
+priv fn whole_bench_text(path: str) -> str needs { std.sys.Fs } fails { BuildError } { std.sys.Fs.read_text(path) catch { std.sys.IoError { kind, .. } => fail build_failure("$path: ${ams_kernel.io_text(kind)}"), std.Malformed { .. } => fail build_failure("$path is not UTF-8") } }
+
+/// The kern records of the fixture's request, as the glyph chain and the inventory each take them.
+priv fn whole_kern() -> ams_kernel.KernRequest fails { BuildError } {
+    let runes: Vec<str> = []
+    for rune in WHOLE_KERNED { runes.push("\"$rune\":{\"records\":[],\"inherits\":{}}") }
+    let text = "{\"kern\":{\"narrowed\":false,\"runes\":{${std.text.join(runes, ",")}},\"kern_glyphs\":{},\"kern_groups\":{}}"
+    text.push("}")
+    let doc = ams_kernel.parse_json(text) catch { ams_kernel.JsonError { message, .. } => fail build_failure(message) }
+    ams_kernel.parse_kern_payload(doc, doc.root) catch { ams_kernel.IngestError { message } => fail build_failure(message) }
+}
+
+/// The run's request over the bench's files, with its sections held to one another as a build's are.
+pub fn WholeAsk.request(ask: WholeAsk) -> RunRequest needs { std.sys.Fs } fails { BuildError } {
+    let root = ask.root
+    let tables = "$root/tables"
+    let spec = "$root/spec.json"
+    let kernel = "$root/kernel.sh"
+    let dump = whole_bench_text(spec)?
+    let digest = "5".repeat(64)
+    let limits = RunLimits { kernel: ask.kernel, relink: WHOLE_RELINK, grace: ask.grace }
+    let lines: Vec<NamedText> = [
+        NamedText { name: "format", value: TABLE_REUSE_FORMAT }, NamedText { name: "spec", value: ams_kernel.sha256_hex(std.bytes.of_str(dump)) }, NamedText { name: "compiler", value: digest.clone() },
+        NamedText { name: "structure", value: digest.clone() }, NamedText { name: "driver", value: digest.clone() },
+    ]
+    let binary = ams_kernel.sha256_hex(std.bytes.of_str(whole_bench_text(kernel)?))
+    let built = TableRequest {
+        kernel: kernel.clone(), relink_lock: ask.relink_lock.clone(), spec: spec.clone(), directory: tables.clone(), claims: "$root/claims", inputs: .Some(ask.stamp.clone()), threads: 2, limits,
+        record: .Some(BuildRecord { structure: digest.clone(), code: "c0de", width: 2, runes: 1 }), reuse: .Some(ReuseKey { force: false, lines, binary }),
+    }
+    let parsed = ams_kernel.parse_spec(dump) catch { ams_kernel.IngestError { message } => fail build_failure("$spec: $message") }
+    let runes: Vec<NamedText> = []
+    for entry in rune_closure(ams_kernel.Index.new(move parsed)) { runes.push(NamedText { name: entry.rune.clone(), value: digest.clone() }) }
+    let gates = GatesRequest {
+        kernel: kernel.clone(), relink_lock: ask.relink_lock.clone(), spec: spec.clone(), directory: tables.clone(), inputs: ask.stamp.clone(), structure: digest.clone(), runes, max_length: WHOLE_LONGEST, shipped: .None,
+        threads: GateThreads { replay: ask.replay_threads, set_table: 1 },
+        seconds: GateSeconds { replay: ask.replay, witnesses: ask.witnesses, walk: ask.walk, set_table: WHOLE_LIMIT, relink: WHOLE_RELINK, grace: ask.grace },
+    }
+    let outgoing: Option<OutgoingRequest> = .None
+    if ask.outgoing { outgoing = .Some(OutgoingRequest { kernel: kernel.clone(), relink_lock: ask.relink_lock.clone(), spec: spec.clone(), runes: "$root/runes", configs: ["default", "ss10", "ss03"], threads: 2, limits }) }
+    let request = RunRequest { outgoing, tables: built, gates, after: ask.after_request(tables)?, chain: ask.chain }
+    request.check_agreement()?
+    request.check_outputs()?
+    request
+}
+
+/// The glyph chain's section of the run's request, whose files go to `tables`.
+priv fn WholeAsk.after_request(ask: WholeAsk, tables: str) -> AfterRequest fails { BuildError } {
+    let root = ask.root
+    let outputs: Vec<Option<str>> = []
+    for text in EMITTED_TEXTS { outputs.push(if text == "behavior_classes" { .Some("$tables/behavior_classes.json") } else { .None }) }
+    let dots: Vec<RequestDrawing> = [RequestDrawing { name: "periodcentered", bitmap: ["#", "#"], y_offset: 3 }, RequestDrawing { name: "periodcentered.lowered", bitmap: ["#", "#"], y_offset: 2 }]
+    let chain = ChainRequest {
+        inputs: ask.stamp.clone(), table: gate_table_paths(tables), configs: ["default", "ss03"], kern: whole_kern()?, extras: RequestExtras { cosmetic: [], variation_sequences: [], namer_dots: dots }, allow: [],
+        outputs: ChainOutputs { kern_tsv: .None, kern_classes: .None, glyph_facts: .None, summary: .None }, answered: [],
+    }
+    let emit = EmitRequest { midword: .None, labels: [("ss03", "Join a half ·Tea"), ("ss10", "No joins")], outputs, answered: ["emitted_order", "plan"], context: true }
+    let glyph_files: Vec<str> = ["$root/letters.yaml", "$root/metadata.yaml"]
+    let regular = "$tables/Senior-Regular.otf"
+    let bold = "$tables/Senior-Bold.otf"
+    let compile = ChainCompile { glyph_files: .Some(glyph_files.clone()), glyph_names: ask.names.clone(), regular: regular.clone(), bold: .Some(bold.clone()) }
+    AfterRequest {
+        chain: ChainAsk { chain, emit: .Some(emit), compile: .Some(compile) },
+        fonts: AfterFonts { regular, bold, glyph_files: .Some(glyph_files), glyph_names: ask.names.clone() },
+        outputs: AfterOutputs {
+            kern_tsv: "$tables/kern.tsv", readback_summary: "$tables/$READBACK_SUMMARY", kern_classes: "$tables/$KERN_CLASSES", glyph_facts: "$tables/Senior.glyph-facts.json", pipeline_summary: "$tables/$PIPELINE_SUMMARY",
+        },
+        leftover: .Some("$tables/Senior-Regular.layout-base.json"),
+        ship: .None,
+        commit: .Some("95521363"),
+        root: root.clone(),
+        inventory: .Some(AfterInventory {
+            paths: InventoryPaths { pages: [("site/the-manual.html", ask.page.clone()), ("site/index.html", "$root/site/index.html")], glyph_names: ask.glyph_names.clone(), target: "$tables/kern-inventory.json" },
+            kern: whole_kern()?,
+        }),
+        hands: true,
     }
 }
 
@@ -252,12 +435,14 @@ pub fn WholeBench.but(bench: WholeBench, from: str, to: str) -> str {
     bench.request.replace(from, to)
 }
 
-/// The request without its outgoing check.
-pub fn WholeBench.unchecked(bench: WholeBench) -> str {
-    let start = bench.request.find("{\"format\":\"ams-ligature-outgoing-request/1\"") ?? 0
-    let end = bench.request.find(",\"tables\":{\"format\"") ?? 0
-    assert start > 0 && end > start
-    "${bench.request[0..start]}null${bench.request[end..]}"
+/// The ask of a run of everything over the bench.
+pub fn WholeBench.ask(bench: WholeBench) -> WholeAsk { whole_ask(bench.root) }
+
+/// The ask of a run without its outgoing check.
+pub fn WholeBench.unchecked(bench: WholeBench) -> WholeAsk {
+    let ask = bench.ask()
+    ask.outgoing = false
+    ask
 }
 
 /// Puts files of an earlier build's in the directory: the summaries, the font and its kern assignment.
@@ -280,11 +465,14 @@ pub fn WholeBench.under_their_names(bench: WholeBench) -> str needs { std.sys.Fs
     std.text.join(told, " ")
 }
 
-/// Starts a run of a request, with nothing left of the last one's notes. The run inherits `inherited`.
-pub fn WholeBench.start(bench: WholeBench, request: str, inherited: [i32]) -> i32 needs { std.sys.Host, ams_sweep.Posix, KernelPosix } fails { std.sys.IoError, std.os.Errno, ams_sweep.SweepError } {
+/// Starts a run of an ask, with nothing left of the last one's notes. The run inherits `inherited`.
+pub fn WholeBench.start(bench: WholeBench, ask: WholeAsk, inherited: [i32]) -> i32 needs { std.sys.Host, ams_sweep.Posix, KernelPosix } fails { std.sys.IoError, std.os.Errno, ams_sweep.SweepError } { bench.start_after(ask, "", inherited)? }
+
+/// Starts a run of an ask after the shell has run `before`, which may set the variables that a build's caller sets. Its streams go to the files `said` and `errors` of the bench, or where `before` puts them.
+pub fn WholeBench.start_after(bench: WholeBench, ask: WholeAsk, before: str, inherited: [i32]) -> i32 needs { std.sys.Host, ams_sweep.Posix, KernelPosix } fails { std.sys.IoError, std.os.Errno, ams_sweep.SweepError } {
     for name in names_held(bench.root) { if name == "pids" || name == "started" || name.starts_with("ready.") { std.sys.Fs.remove("${bench.root}/$name")? } }
-    bench.write("request.json", request)?
-    let script = "exec env -u AMS_CYCLE_RUN -u AMS_OUTPUT_COUNTS \"$RUN_REQUEST_VARIABLE=$$1/request.json\" \"$$2\" \"$$3\" >\"$$1/said\" 2>\"$$1/errors\""
+    bench.write("ask", ask.text())?
+    let script = "exec >\"$$1/said\" 2>\"$$1/errors\"\nunset AMS_CYCLE_RUN AMS_OUTPUT_COUNTS\n$before\nexec env \"$RUN_ASK_VARIABLE=$$1/ask\" \"$$2\" \"$$3\""
     let started = start_kernel("/bin/sh", ["-c", script, "sh", bench.root.clone(), ams_sweep.own_program()?, std.sys.Env.arg(0) ?? ""], -1, inherited, false, -1)?
     close_file(started.stdout)
     close_file(started.stderr)
@@ -319,16 +507,16 @@ pub fn WholeBench.ended(bench: WholeBench, pid: i32) -> WholeEnd needs { std.sys
     WholeEnd { status: status ?? 0, answer: bench.read("said"), errors: bench.read("errors") }
 }
 
-/// Runs a request to its end, and holds that every kernel ended with it.
-pub fn WholeBench.run(bench: WholeBench, request: str) -> WholeEnd needs { std.sys.Host, ams_sweep.Posix, KernelPosix } fails { std.sys.IoError, std.os.Errno, ams_sweep.SweepError } {
-    let end = bench.ended(bench.start(request, [])?)
+/// Runs an ask to its end, and holds that every kernel ended with it.
+pub fn WholeBench.run(bench: WholeBench, ask: WholeAsk) -> WholeEnd needs { std.sys.Host, ams_sweep.Posix, KernelPosix } fails { std.sys.IoError, std.os.Errno, ams_sweep.SweepError } {
+    let end = bench.ended(bench.start(ask, [])?)
     for pid in bench.kernels() { whole_until { => !process_there(pid) } }
     end
 }
 
 /// Starts a run, sends it a signal once `name` is there, and answers how it ended.
-pub fn WholeBench.signalled(bench: WholeBench, request: str, name: str, signal: i32) -> WholeEnd needs { std.sys.Host, ams_sweep.Posix, KernelPosix } fails { std.sys.IoError, std.os.Errno, ams_sweep.SweepError } {
-    let pid = bench.start(request, [])?
+pub fn WholeBench.signalled(bench: WholeBench, ask: WholeAsk, name: str, signal: i32) -> WholeEnd needs { std.sys.Host, ams_sweep.Posix, KernelPosix } fails { std.sys.IoError, std.os.Errno, ams_sweep.SweepError } {
+    let pid = bench.start(ask, [])?
     whole_until { => bench.there(name) }
     let _ = ams_sweep.Posix.kill(pid, signal)
     bench.ended(pid)
@@ -366,7 +554,7 @@ test "a run that passes writes every file, its branches beside each other, and i
         std.sys.Fs.remove("${bench.tables}/$WITNESS_SUMMARY")?
         // The replay ends only once the glyph chain has written its last file but one and the walk has read its table.
         bench.hook("replay-strings", "${bench.after("tables/kern-inventory.json")}${bench.after("seen.replay-emitted.stdin.sha256")}ls \"$$here/tables\" >\"$$here/listed\"\n")?
-        let end = bench.run(bench.request)?
+        let end = bench.run(bench.ask())?
         assert end.red() == "-"
         assert end.status == 0 && end.stages() == WHOLE_PASSED
         assert bench.standing() == "new new new new new new new" && !bench.read("listed").contains("$PIPELINE_SUMMARY\n")
@@ -417,19 +605,19 @@ test "a red before the tables are checked changes no head and starts no branch" 
         bench.earlier()?
         bench.hook("ligature-outgoing", "echo broken >&2\nexit 1\n")?
         let held = names_held(bench.tables)
-        let outgoing = bench.run(bench.request)?
+        let outgoing = bench.run(bench.ask())?
         assert outgoing.status == 0 && outgoing.red() == "outgoing -" && outgoing.answer.contains("\"replaced\":false")
         assert outgoing.stages() == "failed not run not run not run not run not run not run not run" && bench.read("started") == "ligature-outgoing\n"
         assert bench.standing() == "old old old old old old old" && names_held(bench.tables) == held
         bench.hook("ligature-outgoing", "")?
         let clean = bench.read("answer.ligature-outgoing")
         bench.write("answer.ligature-outgoing", "{\"mismatch\":{\"ligature\":\"qsTea_qsOy\",\"stance\":\"sole\",\"source\":\"qsOy\",\"source_stance\":\"sole\",\"config\":\"ss03\",\"left\":\"edge\",\"right\":[\"qsPea\",\"qsPea\",\"edge\",\"edge\"],\"expected\":\"x-height\",\"actual\":null} }\n")?
-        let mismatch = bench.run(bench.request)?
+        let mismatch = bench.run(bench.ask())?
         assert mismatch.red() == "outgoing LigatureOutgoingError" && mismatch.answer.contains("\"replaced\":false") && bench.standing() == "old old old old old old old"
         bench.write("answer.ligature-outgoing", clean)?
         // The font and its kern assignment are still of one build, and so stay.
         bench.hook("answer", "echo broken >&2\nexit 1\n")?
-        let tables = bench.run(bench.request)?
+        let tables = bench.run(bench.ask())?
         assert tables.red() == "tables -" && tables.stages() == "passed failed not run not run not run not run not run not run" && tables.answer.contains("\"replaced\":true")
         assert bench.standing() == "old old - - - - old" && bench.read("started") == "ligature-outgoing\nderive-spec\nbuild-tables\n"
         assert !bench.there("tables/windows-every-set.tsv.gz.head")
@@ -451,10 +639,12 @@ test "a head that cannot be committed ends both branches" {
     }
 }
 
-/// The request with a page in the inventory that it refuses, which is the glyph chain's last phase.
-pub fn WholeBench.refusing_page(bench: WholeBench, request: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+/// The ask with a page in the inventory that it refuses, which is the glyph chain's last phase.
+pub fn WholeBench.refusing_page(bench: WholeBench, move ask: WholeAsk) -> WholeAsk needs { std.sys.Fs } fails { std.sys.IoError } {
     bench.write("page.html", "<p>&#1;</p>\n")?
-    request.replace("${bench.root}/site/the-manual.html", "${bench.root}/page.html")
+    let refusing = ask
+    refusing.page = "${bench.root}/page.html"
+    refusing
 }
 
 test "the red told is the first in order, whichever came first" {
@@ -466,7 +656,6 @@ test "the red told is the first in order, whichever came first" {
         bench.earlier()?
         // The glyph chain's alone leaves what the rest wrote, and this run's font with its assignment.
         let request = bench.refusing_page(bench.unchecked())?
-        assert request != bench.unchecked()
         let chain = bench.run(request)?
         assert chain.red() == "glyph_chain KernInventoryRefusal" && bench.standing() == "new new - new new new new"
         // The glyph chain's, then the walk's.
@@ -490,11 +679,14 @@ test "the red told is the first in order, whichever came first" {
     }
 }
 
-/// Puts a pipe in the place of a file that the glyph chain reads, which holds it there until something is written to the pipe, and answers the request that names it.
-pub fn WholeBench.held_at(bench: WholeBench, request: str, name: str) -> str needs { std.sys.Host, ams_sweep.Posix, KernelPosix } fails { BuildError } {
+/// Puts a pipe in the place of a file that the glyph chain reads, the glyph-name map the compile reads or the Manual's page, which holds it there until something is written to the pipe, and answers the ask that names it.
+pub fn WholeBench.held_at(bench: WholeBench, move ask: WholeAsk, name: str) -> WholeAsk needs { std.sys.Host, ams_sweep.Posix, KernelPosix } fails { BuildError } {
     let made = shell_says("rm -f '${bench.root}/held.pipe'; mkfifo '${bench.root}/held.pipe'", -1, [], false)?
-    assert made.2 == 0 && request.contains("${bench.root}/$name")
-    request.replace("${bench.root}/$name", "${bench.root}/held.pipe")
+    let held = ask
+    let pipe = "${bench.root}/held.pipe"
+    if name == "names.yaml" { held.names = pipe } else if name == "site/the-manual.html" { held.page = pipe } else { assert false }
+    assert made.2 == 0
+    held
 }
 
 test "a red of the checks leaves the glyph chain to end" {
@@ -544,10 +736,12 @@ test "a kernel past its limit, or dead, is a red of its stage" {
         defer std.r#test.TempDir.close_quiet(move dir)
         let bench = WholeBench.new(dir.path())?
         let request = bench.unchecked()
-        for (verb, field, stage) in [("start", "\"kernel\":60", "tables -"), ("replay-strings", "\"replay\":60", "replay -"), ("witness-rules", "\"witnesses\":60", "witnesses -"), ("replay-emitted", "\"walk\":60", "shipped_order -")] {
-            assert request.contains(field)
+        for (verb, stage) in [("start", "tables -"), ("replay-strings", "replay -"), ("witness-rules", "witnesses -"), ("replay-emitted", "shipped_order -")] {
             bench.hook(verb, WHOLE_HANGS)?
-            let late = bench.run(request.replace(field, field.replace("60", "0.3")))?
+            let short = request
+            let limit: u64 = 300_000_000
+            if verb == "start" { short.kernel = limit } else if verb == "replay-strings" { short.replay = limit } else if verb == "witness-rules" { short.witnesses = limit } else { short.walk = limit }
+            let late = bench.run(short)?
             assert late.status == 0 && late.red() == stage && late.answer.contains("0.3 seconds")
             if verb == "witness-rules" {
                 bench.hook(verb, "kill -KILL $$$$\n")?
@@ -568,7 +762,8 @@ test "a glyph chain past its limit ends the process" {
         bench.earlier()?
         bench.hook("replay-strings", WHOLE_HANGS)?
         let request = bench.held_at(bench.unchecked(), "names.yaml")?
-        let end = bench.run(request.replace("\"chain\":60", "\"chain\":0.5"))?
+        request.chain = 500_000_000
+        let end = bench.run(request)?
         assert end.status == 1 && end.answer == "" && end.errors.contains("the glyph chain did not end within 0.5 seconds of the last commit")
         assert bench.standing() == "old - - - - - old"
     }
@@ -580,7 +775,7 @@ pub fn WholeBench.stopped_in(bench: WholeBench, verb: str, asked: i32) -> str ne
     let signal = if shell_says("kill -$asked $$$$", -1, [], false)?.2 == 0 { std.os.SIGTERM } else { asked }
     bench.earlier()?
     bench.hook(verb, "name=held\n$WHOLE_HANGS")?
-    let end = bench.signalled(bench.request, "ready.held", signal)?
+    let end = bench.signalled(bench.ask(), "ready.held", signal)?
     bench.hook(verb, "")?
     assert end.status == 128 + signal && end.answer == "" && end.errors.contains("ams: stopped by ")
     for pid in bench.kernels() { whole_until { => !process_there(pid) } }
@@ -620,7 +815,8 @@ test "a stop is not waited out by a run that is held up" {
         let bench = WholeBench.new(dir.path())?
         bench.earlier()?
         // The glyph chain reads a pipe that nothing is written to, before it makes a font.
-        let request = bench.held_at(bench.unchecked(), "names.yaml")?.replace("\"grace\":20", "\"grace\":0.3")
+        let request = bench.held_at(bench.unchecked(), "names.yaml")?
+        request.grace = 300_000_000
         bench.hook("replay-strings", WHOLE_HANGS)?
         let end = bench.signalled(request, "ready.replay-strings", std.os.SIGTERM)?
         assert end.status == 143 && end.answer == "" && bench.standing() == "old - - - - - old"
@@ -633,11 +829,11 @@ pub fn WholeBench.dies(bench: WholeBench, faults: bool) needs { std.sys.Host, am
     for (verb, left) in [("start", "old old - - - - old"), ("replay-strings", "old - - - - - old")] {
         bench.earlier()?
         bench.hook(verb, "name=held\necho >\"$$here/ready.held\"\ni=0; until [ -e \"$$here/go\" ] || [ $$((i=i+1)) -gt 3000 ]; do sleep 0.02; done\nexit 1\n")?
-        if faults { bench.write("request.json.faults", "")? }
+        if faults { bench.write("ask.faults", "")? }
         let pid = bench.start(bench.held_at(bench.unchecked(), "names.yaml")?, [])?
         whole_until { => bench.there("ready.held") }
         if verb != "start" { whole_until { => bench.there("tables/windows-every-set.tsv.gz.head") } }
-        if faults { bench.write("request.json.faults", "now")? } else { ams_sweep.kill_unit(pid) }
+        if faults { bench.write("ask.faults", "now")? } else { ams_sweep.kill_unit(pid) }
         let end = bench.ended(pid)
         assert end.status != 0 && end.answer == "" && bench.under_their_names() == left
         bench.write("go", "")?
@@ -645,7 +841,7 @@ pub fn WholeBench.dies(bench: WholeBench, faults: bool) needs { std.sys.Host, am
         std.sys.Fs.remove("${bench.root}/go")?
         bench.hook(verb, "")?
     }
-    if faults { std.sys.Fs.remove("${bench.root}/request.json.faults")? }
+    if faults { std.sys.Fs.remove("${bench.root}/ask.faults")? }
     assert bench.run(bench.unchecked())?.red() == "-" && bench.standing() == "new new new new new new new"
 }
 
@@ -664,17 +860,17 @@ pub fn WholeBench.cut_off(bench: WholeBench, verbs: [str], part: str, faults: bo
     // With the summary of a replay that passed, the next run would have none to make.
     bench.earlier()?
     for verb in verbs { bench.hook(verb, "exec ${kernel_part(part)?}")? }
-    if faults { bench.write("request.json.faults", "")? }
+    if faults { bench.write("ask.faults", "")? }
     bench.write("build.lock", "")?
     let lock = ams_sweep.open_file("${bench.root}/build.lock", std.os.O_RDWR, 0)?
     ams_sweep.Posix.flock(lock, 6)?
-    let pid = bench.start(bench.request, [lock])?
+    let pid = bench.start(bench.ask(), [lock])?
     close_file(lock)
     whole_until { => bench.begun() >= verbs.len() }
     let next = ams_sweep.open_file("${bench.root}/build.lock", std.os.O_RDWR, 0)?
     assert (try ams_sweep.Posix.flock(next, 6)).is_err()
     let ended = std.sys.Clock.now()
-    if faults { bench.write("request.json.faults", "now")? } else { ams_sweep.kill_unit(pid) }
+    if faults { bench.write("ask.faults", "now")? } else { ams_sweep.kill_unit(pid) }
     assert bench.ended(pid).status != 0
     whole_until { => (try ams_sweep.Posix.flock(next, 6)).is_ok() }
     for kernel in bench.kernels() { whole_until { => !process_there(kernel) } }
@@ -686,7 +882,7 @@ pub fn WholeBench.cut_off(bench: WholeBench, verbs: [str], part: str, faults: bo
         if is_staged_name(name) { std.sys.Fs.remove("${bench.tables}/$name")? }
     }
     for verb in verbs { bench.hook(verb, "")? }
-    if faults { std.sys.Fs.remove("${bench.root}/request.json.faults")? }
+    if faults { std.sys.Fs.remove("${bench.root}/ask.faults")? }
 }
 
 test "a kernel ends with its run before the tables are made and while they are, and the next run passes" {
@@ -699,7 +895,7 @@ test "a kernel ends with its run before the tables are made and while they are, 
         bench.cut_off(["ligature-outgoing"], "program", false)?
         bench.cut_off(["start"], "long", false)?
         bench.cut_off(["start"], "long", true)?
-        assert bench.run(bench.request)?.red() == "-" && bench.standing() == "new new new new new new new"
+        assert bench.run(bench.ask())?.red() == "-" && bench.standing() == "new new new new new new new"
     }
 }
 
@@ -719,7 +915,7 @@ test "the kernels that check the tables end with their run, one alone and two at
             bench.write("tables/$name", EARLIER_TEXT)?
             bench.write("tables/$name.partial", "half")?
         }
-        assert bench.run(bench.request)?.red() == "-" && bench.standing() == "new new new new new new new"
+        assert bench.run(bench.ask())?.red() == "-" && bench.standing() == "new new new new new new new"
     }
 }
 
@@ -731,7 +927,7 @@ test "the kernels of a run that lives work under their lifeline to their ends" {
         let bench = WholeBench.new(dir.path())?
         let verbs = ["ligature-outgoing", "start", "replay-strings", "witness-rules", "replay-emitted"]
         for verb in verbs { bench.hook(verb, "${kernel_part("short")?}[ $$? = 0 ] || exit 1\n")? }
-        let end = bench.run(bench.request)?
+        let end = bench.run(bench.ask())?
         assert end.red() == "-" && end.stages() == WHOLE_PASSED && bench.begun() == verbs.len()
     }
 }
@@ -769,7 +965,7 @@ test "a kernel that outlives its run holds the caller's lock, and nothing else o
             ams_sweep.Posix.flock(lock, 6)?
             // The kernel tells whether it holds the pipe that the run was handed. On Linux it does, as it holds whatever the caller left open to the programs that it starts.
             bench.hook(verb, "name=held\nif [ -e /dev/fd/${pipe.0} ]; then echo >\"$$here/leaks\"; fi\necho >\"$$here/ready.held\"\ni=0; until [ -e \"$$here/go\" ] || [ $$((i=i+1)) -gt 3000 ]; do sleep 0.02; done\nexit 1\n")?
-            let pid = bench.start(bench.request, [other, lock, pipe.0])?
+            let pid = bench.start(bench.ask(), [other, lock, pipe.0])?
             for fd in [other, lock, pipe.0, pipe.1] { close_file(fd) }
             whole_until { => bench.there("ready.held") }
             ams_sweep.kill_unit(pid)
@@ -797,7 +993,7 @@ test "a file that is not the run's own is refused before anything is written" {
         // A link that comes while the outgoing check runs is found by the second look, and one that is there by the first.
         bench.hook("ligature-outgoing", "ln \"$$here/theirs\" \"$$here/tables/kern.tsv\"\n")?
         for started in ["ligature-outgoing\n", ""] {
-            let end = bench.run(bench.request)?
+            let end = bench.run(bench.ask())?
             assert end.status == 1 && end.answer == "" && end.errors.contains("kern.tsv has another name") && bench.read("started") == started
             assert bench.standing() == "old old old old old old old" && bench.read("theirs") == EARLIER_TEXT
         }
