@@ -83,7 +83,7 @@ def invoke(
         process.kill()
         process.communicate()
         raise ams_program.RunError(
-            f"the build binary gave no answer within {timeout:.0f} seconds on {' '.join(arguments)}"
+            f"the program gave no answer within {timeout:.0f} seconds on {' '.join(arguments)}"
         ) from None
     return subprocess.CompletedProcess([*COMMAND, *arguments], process.returncode, stdout, stderr)
 
@@ -169,11 +169,11 @@ def follow(
                 raise failures[0]
             if drained is not None and drained <= time.monotonic() < deadline:
                 raise error(
-                    f"the build binary ended on {arguments[0]}, and something it started still holds its output open"
+                    f"the program ended on {arguments[0]}, and something it started still holds its output open"
                 )
             exited = exited_by(process, deadline)
             if not exited or any(reader.is_alive() for reader in readers.values()):
-                raise error(f"the build binary gave no answer within {timeout:.0f} seconds on {arguments[0]}")
+                raise error(f"the program gave no answer within {timeout:.0f} seconds on {arguments[0]}")
             peaks = reap_peaks_bytes(process)
             if process.returncode is None:
                 process.wait()

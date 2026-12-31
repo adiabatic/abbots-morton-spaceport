@@ -269,7 +269,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument(
         "--scan-threads",
         type=int,
-        help="the candidate scan's width, the threads of the sweep binary's process that scan at once, which the artifact cycle's plan states (`artifact_cycle.corpus_scan_threads`); unstated, AMS_REVIEW_SCAN_THREADS or the machine's cores (`review_corpus.scan_threads`)",
+        help="the candidate scan's width, the threads of the program's process that scan at once, which the artifact cycle's plan states (`artifact_cycle.corpus_scan_threads`); unstated, AMS_REVIEW_SCAN_THREADS or the machine's cores (`review_corpus.scan_threads`)",
     )
     args = parser.parse_args(argv)
     refuse_the_served_corpus(args.out)
@@ -295,7 +295,7 @@ def main(argv: list[str] | None = None) -> None:
     except snapshot.SnapshotError as error:
         raise SystemExit(f"review.build: {error}") from None
     except (ams_program.BuildError, ams_program.RunError) as error:
-        raise SystemExit(f"review.build: the sweep binary failed: {error}") from None
+        raise SystemExit(f"review.build: the program failed: {error}") from None
     totals = manifest["totals"]
     print(
         f"Wrote {args.out} ({totals['units']} units, {totals['rows']} rows, {totals['batches']} batches)",

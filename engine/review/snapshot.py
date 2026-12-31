@@ -372,7 +372,7 @@ def main(argv: list[str] | None = None) -> None:
     except SnapshotError as error:
         raise SystemExit(str(error)) from None
     except (ams_program.BuildError, ams_program.RunError) as error:
-        raise SystemExit(f"the sweep binary failed: {error}") from None
+        raise SystemExit(f"the program failed: {error}") from None
 
 
 if __name__ == "__main__":

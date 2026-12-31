@@ -660,9 +660,7 @@ def test_an_answer_the_binary_does_not_write_and_a_failure_of_the_binary_are_its
     (home / "0123456789ab" / snapshot.RECORD_NAME).write_text("{}")
     (home / snapshot.CURRENT_NAME).write_text("0123456789ab\n")
     answering("kill -KILL $$\n")
-    with pytest.raises(
-        SystemExit, match="^the sweep binary failed: the sweep binary exited -9 on snapshot-load"
-    ):
+    with pytest.raises(SystemExit, match="^the program failed: the program exited -9 on snapshot-load"):
         snapshot.main(["show", "--home", str(home)])
 
     def no_build():

@@ -5,7 +5,7 @@ namespace ams_build
 
 /// The Stage A record's name in the build directory: what the build a run's gates passed was made from. It is there only for a build that passed.
 pub const STAGE_A_RECORD: str = "inputs_fingerprint.json"
-priv const STAGE_A_FORMAT: str = "ams-stage-a/1"
+priv const STAGE_A_FORMAT: str = "ams-stage-a/2"
 /// The stamp of the tables of a build of candidate rune files, whose sources no digest here names. A checkout's own stamp starts with a digest, so nothing takes these tables for a checkout's.
 priv const UNNAMED_INPUTS: str = "unnamed-sources"
 priv const RUNE_PREFIX: str = "glyph_data/runes/"
@@ -56,8 +56,8 @@ pub struct BuildStamps {
     pub replay: str,
     /// Each rune's digest, by its name.
     pub runes: Vec<NamedText>,
-    /// The Stage A record's values, in its order.
-    pub stage_a: Vec<NamedText>,
+    /// The digest of the data the tables read.
+    pub data: str,
 }
 
 /// The SHA-256 of lines, with an end between two of them and none after the last (`fingerprint.digest_lines`).
@@ -91,10 +91,8 @@ pub fn BuildStamps.of(inputs: BuildInputs, digests: ams_spec.DataDigests, progra
     let stamped = data.clone()
     stamped.push(code.clone())
     let tables = lines_sha256(stamped)
-    let stage_a: Vec<NamedText> = [NamedText { name: "data", value: lines_sha256(data) }, NamedText { name: "code", value: program.code.clone() }]
     if inputs.alphabet is .Some(token) {
         tables = "$tables+alphabet=$token"
-        stage_a.push(NamedText { name: "alphabet", value: token.clone() })
     }
     let structure = crossing.clone()
     structure.push("kernel\t${program.kernel}")
@@ -112,13 +110,15 @@ pub fn BuildStamps.of(inputs: BuildInputs, digests: ams_spec.DataDigests, progra
         }
     }
     if inputs.checkout.rune_files.is_some() {
-        // Nothing takes these tables for anyone's, so two programs' builds of one set of candidates can be held against each other byte for byte.
+        // Nothing takes these tables for anyone's, so two programs' builds of one set of candidates can be held against each other byte for byte. The digests are of the checkout's runes and not of these, so no rune has one.
         let none = lines_sha256([])
-        return BuildStamps { tables: UNNAMED_INPUTS, structure: none.clone(), driver: none.clone(), compiler: none.clone(), binary: program.binary.clone(), spec: none.clone(), replay: none, runes, stage_a: [] }
+        runes = []
+        for name in inputs.spec.runes.keys_view() { runes.push(NamedText { name: name.clone(), value: none.clone() }) }
+        return BuildStamps { tables: UNNAMED_INPUTS, structure: none.clone(), driver: none.clone(), compiler: none.clone(), binary: program.binary.clone(), spec: none.clone(), replay: none.clone(), runes, data: none }
     }
     BuildStamps {
         tables, structure: lines_sha256(structure), driver: program.driver.clone(), compiler: program.compiler.clone(), binary: program.binary.clone(),
-        spec: ams_kernel.sha256_hex(std.bytes.of_str(inputs.dump)), replay: lines_sha256(replay), runes, stage_a,
+        spec: ams_kernel.sha256_hex(std.bytes.of_str(inputs.dump)), replay: lines_sha256(replay), runes, data: lines_sha256(data),
     }
 }
 
@@ -138,7 +138,7 @@ pub fn BuildStamps.text(stamps: BuildStamps) -> str {
     pen.text(STAMPS_FORMAT)
     pen.key("tables")
     pen.text(stamps.tables)
-    for held in [("stage_a", stamps.stage_a.clone()), ("reuse", stamps.reuse_lines()), ("runes", stamps.runes.clone())] {
+    for held in [("reuse", stamps.reuse_lines()), ("runes", stamps.runes.clone())] {
         pen.key(held.0)
         pen.begin_map()
         for one in held.1 {
@@ -159,10 +159,8 @@ pub fn BuildStamps.stage_a_text(stamps: BuildStamps) -> str {
     pen.begin_map()
     pen.key("format")
     pen.text(STAGE_A_FORMAT)
-    for one in stamps.stage_a {
-        pen.key(one.name)
-        pen.text(one.value)
-    }
+    pen.key("tables")
+    pen.text(stamps.tables)
     pen.end_map()
     let text = pen.take()
     text.push("\n")

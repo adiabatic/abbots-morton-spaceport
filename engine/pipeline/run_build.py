@@ -56,10 +56,8 @@ GATE_STAGES = frozenset({"defects", "pins", "inventory"})
 
 
 def tables_inputs() -> str:
-    """Return the stamp the tables carry when they are the sources' on disk (`fingerprint.tables_value`), with the alphabet's token while the alphabet switch is set. `BuildStamps.of` in `engine/build-blood/build_stamps.blood` stamps a build with the same text."""
-    inputs = fingerprint.tables_value(REPO_ROOT)
-    alphabet = spec_load.alphabet_token()
-    return inputs if alphabet is None else f"{inputs}+{spec_load.ALPHABET_LABEL}={alphabet}"
+    """Return the stamp of the tables the sources on disk make (`fingerprint.tables_stamp`), which a build on disk carries when it is theirs."""
+    return fingerprint.tables_stamp(REPO_ROOT)
 
 
 def serialized_tables(out_dir: Path, inputs: str) -> DecisionTable | None:
@@ -237,7 +235,7 @@ def _settle_green(
     why = (
         "the build left nothing to key it on (behavior_classes.json is missing or does not read)"
         if key is None
-        else "its inputs changed while it ran"
+        else "its inputs changed while it ran, or its program was built again"
     )
     console.warn(f"{label}: green, but {why} — green not recorded")
 

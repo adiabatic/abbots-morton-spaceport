@@ -37,7 +37,7 @@ def main() -> int:
             file=sys.stderr,
         )
         return 1
-    if recorded["data"] != fingerprint.data_value(REPO_ROOT):
+    if recorded != fingerprint.tables_stamp(REPO_ROOT):
         print(
             "engine/out/build was not built from the spec as it stands on disk; run run_build first",
             file=sys.stderr,

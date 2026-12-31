@@ -246,7 +246,7 @@ def run(request: Mapping, *, say: Callable[[str], None] | None = console.say, pl
         process = sweep_binary.spawn(arguments, stdin=subprocess.PIPE, pass_fds=(read_end,))
     except OSError as error:
         os.close(held)
-        raise ams_program.RunError(f"the sweep binary did not start: {error}") from None
+        raise ams_program.RunError(f"the program did not start: {error}") from None
     except BaseException:
         os.close(held)
         raise
@@ -300,7 +300,7 @@ def run(request: Mapping, *, say: Callable[[str], None] | None = console.say, pl
     if returncode in STOP_EXITS:
         raise CycleStopped(STOP_EXITS[returncode])
     raise ams_program.RunError(
-        f"the sweep binary exited {returncode} on sweep-run: {chr(10).join([*lines, *errors])}"
+        f"the program exited {returncode} on sweep-run: {chr(10).join([*lines, *errors])}"
     )
 
 

@@ -95,9 +95,9 @@ def test_the_alphabet_is_the_narrowed_spec_s_alphabet_when_imported_under_the_sw
     assert alphabet.ALPHABET > frozenset(seen["alphabet"])
 
 
-def _stamps(root: Path) -> tuple[str, list[str], dict[str, str]]:
-    """Every stamp of a build the switch reaches, over `root`: the tables', the lines of the run_build skip key and the Stage A record's values."""
-    return run_build.tables_inputs(), skip_keys.run_build_skip_lines(root), fingerprint.stage_a(root)
+def _stamps(root: Path) -> tuple[str, str, list[str]]:
+    """Every stamp of a build the switch reaches: the one on the tables and in the Stage A record, as this checkout and `root` have it, and the lines of the run_build skip key."""
+    return run_build.tables_inputs(), fingerprint.tables_stamp(root), skip_keys.run_build_skip_lines(root)
 
 
 def test_the_alphabet_token_joins_every_stamp_only_while_the_switch_is_set(monkeypatch, tmp_path):
@@ -106,14 +106,14 @@ def test_the_alphabet_token_joins_every_stamp_only_while_the_switch_is_set(monke
     monkeypatch.setattr(blood_build, "code_digest", lambda root: "C")
     monkeypatch.setattr(fingerprint, "tables_value", lambda root: "T")
     monkeypatch.delenv(spec_load.RUNES_ENV, raising=False)
-    tables, skip, stage_a = _stamps(tmp_path)
-    assert (tables, stage_a) == ("T", {"data": fingerprint.data_value(tmp_path), "code": "C"})
+    tables, stage_a, skip = _stamps(tmp_path)
+    assert (tables, stage_a) == ("T", "T")
     assert not [line for line in skip if line.startswith("alphabet")]
     monkeypatch.setenv(spec_load.RUNES_ENV, SMALL)
     assert _stamps(tmp_path) == (
         f"T+alphabet={SMALL_TOKEN}",
+        f"T+alphabet={SMALL_TOKEN}",
         [*skip, f"alphabet\t{SMALL_TOKEN}"],
-        {**stage_a, "alphabet": SMALL_TOKEN},
     )
 
 

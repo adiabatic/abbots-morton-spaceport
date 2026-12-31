@@ -190,9 +190,12 @@ def two_versions(checkout, monkeypatch) -> Path:
         (*IDENTITY, "commit", "-q", "-m", "no packages"),
         ("tag", "without"),
         ("add", "-A"),
-        (*IDENTITY, "commit", "-q", "-m", "the old version"),
+        (*IDENTITY, "commit", "-q", "-m", "a program that makes no build of a checkout"),
+        ("tag", "requests"),
     ):
         subprocess.run(["git", *arguments], cwd=checkout, check=True)
+    (checkout / "engine" / "build-blood" / "build_command.blood").write_text("ams build\n")
+    commit_all(checkout)
     lock.write_text(LOCK_TEXT)
     (checkout / "bin" / "blood").write_text(
         f"""#!/bin/sh
@@ -527,6 +530,15 @@ def test_a_run_cut_off_while_it_deletes_a_checkout_leaves_none_a_later_run_keeps
     assert blood_compare.main(["0.0.5"]) == 0
     assert not left.exists()
     assert not (home / blood_compare.GONE).exists()
+
+
+def test_a_commit_whose_program_builds_no_checkout_is_refused_before_anything_is_compiled(
+    two_versions, capsys
+):
+    assert blood_compare.main(["requests"]) == 2
+    said = capsys.readouterr().err
+    assert "has no `ams build` to make a build with" in said and "--runs" in said and said.count("\n") == 1
+    assert commands(two_versions, "build") == []
 
 
 def test_a_commit_with_todays_packages_is_refused(two_versions, capsys):

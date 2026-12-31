@@ -844,11 +844,9 @@ def _stage_keys(root: Path) -> dict[str, object]:
     assert ran.returncode == 0, ran.stderr.decode()
     stamps = json.loads(ran.stdout)
     assert stamps["tables"] == fingerprint.tables_value(root)
-    assert stamps["stage_a"] == fingerprint.stage_a(root)
     assert stamps["runes"] == fingerprint.rune_digests(root)
     return {
         "tables": stamps["tables"],
-        "stage A": stamps["stage_a"],
         "table reuse": stamps["reuse"],
         "replay": (stamps["replay"], stamps["runes"]),
         "build": skip_keys.run_build_skip_fingerprint(root),
@@ -860,7 +858,7 @@ def _stage_keys(root: Path) -> dict[str, object]:
 
 
 # The keys that move with whatever the data digests of `fingerprint.data_lines` tell apart: a build of it stamps other tables, though the kernel need not run for it.
-STAMPING = {"tables", "stage A", "replay", "build"}
+STAMPING = {"tables", "replay", "build"}
 
 
 @pytest.mark.parametrize(
@@ -1170,13 +1168,13 @@ def test_stage_a_current_compares_the_record_against_the_live_sources(tmp_path, 
 
     out = tmp_path / "engine" / "out" / "build"
     out.mkdir(parents=True)
-    monkeypatch.setattr(fingerprint, "stage_a", lambda root: {"data": "d", "code": "c"})
+    monkeypatch.setattr(fingerprint, "tables_stamp", lambda root: "T")
     assert skip_keys.stage_a_current(tmp_path) is False
     (out / fingerprint.STAGE_A_FILENAME).write_text(
-        json.dumps({"format": fingerprint.STAGE_A_FORMAT, "data": "d", "code": "c"})
+        json.dumps({"format": fingerprint.STAGE_A_FORMAT, "tables": "T"})
     )
     assert skip_keys.stage_a_current(tmp_path) is True
-    monkeypatch.setattr(fingerprint, "stage_a", lambda root: {"data": "moved", "code": "c"})
+    monkeypatch.setattr(fingerprint, "tables_stamp", lambda root: "moved")
     assert skip_keys.stage_a_current(tmp_path) is False
 
 

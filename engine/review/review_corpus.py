@@ -284,9 +284,9 @@ def _answered(process: subprocess.Popen, document: dict, width: int) -> CorpusAn
     if returncode == 1:
         raise CorpusRefusal(errors.removeprefix("ams sweep: "))
     if returncode != 0:
-        raise CorpusAnswerError(f"the sweep binary exited {returncode} on review-corpus: {errors}")
+        raise CorpusAnswerError(f"the program exited {returncode} on review-corpus: {errors}")
     if errors:
-        raise CorpusAnswerError(f"the sweep binary wrote to stderr on a clean review-corpus exit: {errors}")
+        raise CorpusAnswerError(f"the program wrote to stderr on a clean review-corpus exit: {errors}")
     return read_answer(answer, peaks, width)
 
 

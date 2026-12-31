@@ -181,7 +181,7 @@ def stage_a_current(root: Path = ROOT) -> bool:
     from engine.pipeline import fingerprint
 
     recorded = fingerprint.read_stage_a(root / "engine" / "out" / "build")
-    return recorded is not None and recorded == fingerprint.stage_a(root)
+    return recorded is not None and recorded == fingerprint.tables_stamp(root)
 
 
 def conform_skip_lines(root: Path = ROOT, max_length: int = CONFORM_MAX_LENGTH_DEFAULT) -> list[str] | None:

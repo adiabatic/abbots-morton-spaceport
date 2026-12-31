@@ -435,7 +435,7 @@ def accept_written(
 
 
 def _cause_of(error: Exception) -> str:
-    """The first clause of a binary's failure, without the lines it said: `the sweep binary exited -9 on accept-apply`, not the plan lines that follow it."""
+    """The first clause of a binary's failure, without the lines it said: `the program exited -9 on accept-apply`, not the plan lines that follow it."""
     first = str(error).strip().splitlines()[0] if str(error).strip() else type(error).__name__
     return first.split(": ", 1)[0]
 
@@ -483,7 +483,7 @@ def accept_apply(
             ams_program.ensure_built()
         except (ams_program.BuildError, ams_program.RunError) as error:
             said = "; ".join(line.strip() for line in str(error).splitlines() if line.strip())
-            raise Refused(f"the sweep binary failed, and {home} is as it was: {said}") from None
+            raise Refused(f"the program failed, and {home} is as it was: {said}") from None
         try:
             stamp = read_corpus(corpus).get("generated_at")
         except Refused:
@@ -511,14 +511,14 @@ def accept_apply(
         except snapshot_exec.Refused as refusal:
             raise Refused(str(refusal)) from None
         except ams_program.RunError as error:
-            return _whole(judged(f"the sweep binary ended without its answer: {_cause_of(error)}"))
+            return _whole(judged(f"the program ended without its answer: {_cause_of(error)}"))
         except KeyboardInterrupt:
             raise Interrupted(judged("interrupted")) from None
     if found["state"] == "accepted" and isinstance(found["digest"], str):
         return Written("all", found["digest"], "")
     if found["state"] == "partly-written" and isinstance(found["message"], str):
         raise PartlyWritten(found["message"])
-    return _whole(judged("the sweep binary answered in another form than its own"))
+    return _whole(judged("the program answered in another form than its own"))
 
 
 def _whole(written: Written) -> Written:
@@ -612,7 +612,7 @@ def run(
         except ams_program.StaleError as error:
             unbuilt = str(error)
         except ams_program.BusyError:
-            unbuilt = f"a build of the sweep binary holds {ams_program.LOCK_PATH}; wait for the sweep binary's build to end"
+            unbuilt = f"a build of the program holds {ams_program.LOCK_PATH}; wait for it to end"
             unread = "is being built"
         if unbuilt is None:
             ams_program.adopt_parent_build()
@@ -635,7 +635,7 @@ def run(
                     swept=swept,
                 )
             except (snapshot_exec.Refused, ams_program.BuildError, ams_program.RunError) as error:
-                print(f"ERROR: the sweep binary failed: {error}. Nothing was written.")
+                print(f"ERROR: the program failed: {error}. Nothing was written.")
                 return 1
         if planned["refusal"] is not None:
             refusals.append(planned["refusal"])
@@ -646,7 +646,7 @@ def run(
             print(f"  {line}")
         if unbuilt is not None:
             print(
-                f"  (not listed: the dry run builds nothing, and the sweep binary that reads the store and plans the writes {unread})"
+                f"  (not listed: the dry run builds nothing, and the program that reads the store and plans the writes {unread})"
             )
         for refusal in refusals:
             print(f"ERROR: --apply would refuse: {refusal}.")
@@ -984,13 +984,13 @@ def remake(
                 if _installed(home, digest):
                     shutil.rmtree(work, ignore_errors=True)
                     print(
-                        f"remake: the sweep binary failed after it installed {digest[:12]}, the snapshot {revision[:12]}'s pointer names, "
+                        f"remake: the program failed after it installed {digest[:12]}, the snapshot {revision[:12]}'s pointer names, "
                         f"which is current under {home} ({error})"
                     )
                     record_remake(None, worked=True, started=started, tally=tally)
                     return 0
                 raise Refused(
-                    f"the sweep binary failed, and {home} is as it was: {error} ({work} is left for inspection)"
+                    f"the program failed, and {home} is as it was: {error} ({work} is left for inspection)"
                 ) from None
             shutil.rmtree(work, ignore_errors=True)
         print(
@@ -1007,7 +1007,7 @@ def remake(
     except snapshot.SnapshotError as error:
         message = str(error)
     except (ams_program.BuildError, ams_program.RunError) as error:
-        message = f"the sweep binary failed: {error}"
+        message = f"the program failed: {error}"
         worked = True
     print(f"ERROR: {message}.")
     record_remake(f"{REMAKE_CHECK}: {message}", worked=worked, refused=locked, started=started, tally=tally)
@@ -1171,14 +1171,14 @@ def _install_built(
             snapshot.install(taken.directory, home)
         except (ams_program.BuildError, ams_program.RunError) as error:
             if _installed(home, digest):
-                print(f"the sweep binary failed after it installed {digest[:12]} under {home} ({error})")
+                print(f"the program failed after it installed {digest[:12]} under {home} ({error})")
                 return None, took
-            return f"the sweep binary failed, and {home} is as it was: {error}", took
+            return f"the program failed, and {home} is as it was: {error}", took
         return None, took
     except snapshot.SnapshotError as error:
         return str(error), took
     except (ams_program.BuildError, ams_program.RunError) as error:
-        return f"the sweep binary failed: {error}", took
+        return f"the program failed: {error}", took
     except OSError as error:
         return f"the snapshot of {tables} is not taken: {error}", took
     finally:

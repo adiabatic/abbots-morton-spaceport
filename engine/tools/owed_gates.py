@@ -66,6 +66,7 @@ OWED_GATES: tuple[tuple[str, tuple[str, ...]], ...] = (
             "engine/tools/sweep_run_exec.py",
             "engine/tools/cycle_timings.py",
             "engine/tools/write_meter.py",
+            "engine/tools/command_line.py",
             "engine/tools/cycle_paths.py",
             "engine/review/snapshot.py",
             "engine/review/snapshot_exec.py",

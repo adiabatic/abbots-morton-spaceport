@@ -150,12 +150,10 @@ def run(
     if returncode == 1:
         raise Refused("\n".join(line.removeprefix(ERROR_PREFIX) for line in errors) or "refused")
     if returncode != 0:
-        raise SnapshotAnswerError(
-            f"the sweep binary exited {returncode} on {arguments[0]}: {chr(10).join(lines)}"
-        )
+        raise SnapshotAnswerError(f"the program exited {returncode} on {arguments[0]}: {chr(10).join(lines)}")
     if errors:
         raise SnapshotAnswerError(
-            f"the sweep binary wrote an error on a clean {arguments[0]} exit: {chr(10).join(errors)}"
+            f"the program wrote an error on a clean {arguments[0]} exit: {chr(10).join(errors)}"
         )
     return Ran(taken[0] if taken else b"", tuple(lines))
 
@@ -178,7 +176,7 @@ def _wait_after_stop(process: subprocess.Popen, stderr_pipe, lines: list[str]) -
             announced = True
             deadline = time.monotonic() + FINISH_WAIT_SECONDS
             print(
-                f"waiting for the sweep binary, which was stopped after its commit and finishes first: {finishing}",
+                f"waiting for the program, which was stopped after its commit and finishes first: {finishing}",
                 file=sys.stderr,
                 flush=True,
             )

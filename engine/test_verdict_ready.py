@@ -331,12 +331,12 @@ def _cannot_answer(case: str, tmp_path: Path, monkeypatch) -> tuple[str, str, Te
         monkeypatch.setattr(sweep_binary, "BUSY_WAIT_SECONDS", 0.3)
         lock = path.open("w")
         fcntl.flock(lock, fcntl.LOCK_EX)
-        return "a build of the sweep binary holds", status.BUSY_REMEDY, lock
+        return "a build of the program holds", status.BUSY_REMEDY, lock
     (tmp_path / "bin").mkdir()
     if case == "garbage":
         _fake_binary(tmp_path / "bin", "echo 'not json'", monkeypatch)
         return (
-            "the sweep binary's readiness answer does not read: review-status's answer is not JSON",
+            "the program's readiness answer does not read: review-status's answer is not JSON",
             status.BUILD_REMEDY,
             lock,
         )
@@ -347,13 +347,13 @@ def _cannot_answer(case: str, tmp_path: Path, monkeypatch) -> tuple[str, str, Te
             monkeypatch,
         )
         return (
-            "the sweep binary refused the readiness request: -: the request is not an ams-review-status-request/2 request",
+            "the program refused the readiness request: -: the request is not an ams-review-status-request/2 request",
             status.BUILD_REMEDY,
             lock,
         )
     if case == "killed":
         _fake_binary(tmp_path / "bin", "kill -9 $$", monkeypatch)
-        return "does not read: the sweep binary exited -9 on review-status", status.BUILD_REMEDY, lock
+        return "does not read: the program exited -9 on review-status", status.BUILD_REMEDY, lock
     if case == "ready-while-failing":
         answer = {
             "format": status.STATUS_ANSWER_FORMAT,
@@ -394,7 +394,7 @@ def _cannot_answer(case: str, tmp_path: Path, monkeypatch) -> tuple[str, str, Te
     assert case == "not-executable"
     _fake_binary(tmp_path / "bin", "echo 'not json'", monkeypatch)
     ams_program.BINARY.chmod(0o644)
-    return "the sweep binary did not run: [Errno 13] Permission denied", status.BUILD_REMEDY, lock
+    return "the program did not run: [Errno 13] Permission denied", status.BUILD_REMEDY, lock
 
 
 CANNOT_ANSWER = (

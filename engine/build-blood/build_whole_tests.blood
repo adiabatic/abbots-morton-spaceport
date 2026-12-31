@@ -122,10 +122,13 @@ test "a red of the run's own leaves no record, and the build after it runs the k
             bench.hook(verb, "")?
             assert bench.pass([])?.errors.contains("running the kernel: no green build recorded the tables on disk")
         }
-        // A refusal of the font's stages has its name before its message.
+        // A refusal of the font's stages has its name before its message, and says nothing against the tables, which the build after it keeps.
+        let names = bench.read("checkout/postscript_glyph_names.yaml")
         bench.write("checkout/postscript_glyph_names.yaml", "[]\n")?
-        let named = bench.run("build", [])?
-        assert named.red().starts_with("found glyph_chain: GlyphChainError: ") && !bench.has(STAGE_A_RECORD)
+        let named = bench.run("build", ["--fresh-tables"])?
+        assert named.red().starts_with("found glyph_chain: GlyphChainError: ") && !bench.has(STAGE_A_RECORD) && bench.has(REUSE_FILENAME)
+        bench.write("checkout/postscript_glyph_names.yaml", names)?
+        assert bench.pass([])?.errors.contains("reused=true")
     }
 }
 
@@ -298,6 +301,13 @@ test "candidate rune files are built beside the checkout's build, held to every 
         let red = bench.run("build", asked)?
         assert red.red().starts_with("found defects: ") && red.red().contains(" defect-gate error(s): E-CONTACT ") && red.replaced() && !red.settled()
         put_text("$out/runes/qsPea.yaml", bench.read("checkout/glyph_data/runes/qsPea.yaml"))?
+        // Nothing an earlier build of other candidates left is taken for this one's, though its stamps are the same.
+        put_text("$out/runes/qsNo.yaml", small_rune("qsNo", "0xE666", armed_stroke(6, 4), ""))?
+        let wider = bench.run("build", asked)?
+        assert wider.red() == "-" && wider.errors.contains("scope=full") && !wider.errors.contains("kept=true")
+        // A rune that the checkout has none of is a candidate like any other.
+        std.sys.Fs.remove("${bench.root}/glyph_data/runes/qsTea_qsOy.yaml")?
+        assert bench.run("build", asked)?.red() == "-"
         bench.edit("site/the-manual.html", "·Tea | ·Pea", "·Tea ~b~ ·Pea")?
         assert bench.run("build", asked)?.red().starts_with("found pins: ")
         for name in [STAGE_A_RECORD, REUSE_FILENAME] { assert !std.sys.Fs.exists("$out/$name")? }
@@ -334,7 +344,7 @@ test "a build of a few runes says so in its stamps" {
         let stamps = bench.stamps(.Some(SMALL_ALPHABET.clone()))?
         assert stamps.tables.starts_with("${whole.tables}+alphabet=qs") && !stamps.tables.contains("qsNo")
         assert bench.is_stamped(bench.out, stamps.tables) && !bench.is_stamped(bench.out, whole.tables)
-        assert bench.built(STAGE_A_RECORD) == stamps.stage_a_text() && bench.built(STAGE_A_RECORD).contains(" \"alphabet\": \"${stamps.tables[stamps.tables.find("=")? + 1..]}\"")
+        assert bench.built(STAGE_A_RECORD) == stamps.stage_a_text() && bench.built(STAGE_A_RECORD).contains("\"${stamps.tables}\"")
         assert few.errors.contains(" runes=6 ")
         // The record is of those runes, so no pass over the whole alphabet stands on it.
         assert bench.run("build", ["--kern-only"])?.red().starts_with("refused kern_only: ") && bench.run("build", ["--kern-only", "--runes=$SMALL_ALPHABET"])?.red() == "-"

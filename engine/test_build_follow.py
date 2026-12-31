@@ -212,7 +212,7 @@ def test_a_pipe_a_descendant_holds_open_does_not_hold_the_caller(
     try:
         with pytest.raises(ams_program.RunError) as failed:
             follow(timeout=10.0)
-        assert str(failed.value) == f"the build binary {said}"
+        assert str(failed.value) == f"the program {said}"
         assert time.monotonic() - began < (9 if ending == "exit 0" else 30)
     finally:
         os.kill(int(descendant.read_text()), signal.SIGKILL)

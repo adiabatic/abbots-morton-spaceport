@@ -170,7 +170,6 @@ def keys(root: Path = REPO_ROOT) -> dict[str, Any]:
         "table driver": facts["driver"],
         "tables' stamp": run_build.tables_inputs(),
         "tables_value": fingerprint.tables_value(root),
-        "stage_a": fingerprint.stage_a(root)["code"],
         "review_code": fingerprint.review_code_value(root),
         "run_build": skip_keys.run_build_skip_lines(root),
         "font suite": make_test_key.make_test_font_lines(root),

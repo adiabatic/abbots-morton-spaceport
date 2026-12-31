@@ -315,7 +315,7 @@ def program_source(name: str) -> bool:
 
 
 def _commit(against: str, runs: bool = False) -> str:
-    """The short id of the commit `against` names. Raises `BloodError` when it names none, or one without the Blood packages, or one whose packages and lock are today's, or, for `runs`, whose program's sources and lock are today's (`program_source`), since its program's runs cannot differ from today's."""
+    """The short id of the commit `against` names. Raises `BloodError` when it names none, or one without the Blood packages, or, for a comparison of builds, one whose program has no `ams build`, or one whose packages and lock are today's, or, for `runs`, whose program's sources and lock are today's (`program_source`), since its program's runs cannot differ from today's."""
     try:
         commit = _git("rev-parse", "--short", "--verify", f"{against}^{{commit}}").decode().strip()
     except blood_build.BloodError as error:
@@ -324,6 +324,11 @@ def _commit(against: str, runs: bool = False) -> str:
     if missing := [path for path in PACKAGES if path not in held]:
         raise blood_build.BloodError(
             f"commit {commit} does not hold the Blood packages: it has no {', '.join(missing)}"
+        )
+    command = "engine/build-blood/build_command.blood"
+    if not runs and not _git("ls-tree", "--name-only", commit, "--", command):
+        raise blood_build.BloodError(
+            f"commit {commit}'s program has no `ams build` to make a build with: it has no {command}; `--runs` compares the two over the test inputs"
         )
     edited = _git("diff", "--name-only", commit, "--", *PACKAGES)
     edited += _git("ls-files", "--others", "--exclude-standard", "--", *PACKAGES)
@@ -922,4 +927,6 @@ def _compare(against: str) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    from engine.tools.command_line import end_with
+
+    end_with(main)

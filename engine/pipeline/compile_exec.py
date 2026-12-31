@@ -35,7 +35,7 @@ class Compiled:
 
 def _refuse(what: str, value: object) -> ams_program.RunError:
     return ams_program.RunError(
-        f"the build binary answered {what} that is not what compile.blood specifies: {value!r:.200}"
+        f"the program answered {what} that is not what compile.blood specifies: {value!r:.200}"
     )
 
 
@@ -71,7 +71,7 @@ def decode_answer(stdout: bytes) -> Compiled:
         answer = json.loads(text)
     except json.JSONDecodeError as error:
         raise ams_program.RunError(
-            f"the build binary answered compile with text that is not JSON: {error}"
+            f"the program answered compile with text that is not JSON: {error}"
         ) from None
     if (
         not isinstance(answer, dict)
@@ -97,9 +97,7 @@ def run(
     if finished.returncode == 1:
         raise FontCompileError(errors.strip().removeprefix("ams: "))
     if finished.returncode != 0:
-        raise ams_program.RunError(
-            f"the build binary exited {finished.returncode} on compile: {errors.strip()}"
-        )
+        raise ams_program.RunError(f"the program exited {finished.returncode} on compile: {errors.strip()}")
     if errors:
         raise _refuse("on stderr", errors)
     return decode_answer(finished.stdout)

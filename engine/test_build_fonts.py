@@ -37,7 +37,7 @@ def _fake_build(root: Path) -> None:
     (root / "glyph_data").mkdir()
     (root / "glyph_data" / "script.yaml").write_text("heights: {baseline: 0}\n")
     (root / fingerprint.CONTACT_ALLOW_LABEL).write_text("[]\n")
-    stage_a = {"format": fingerprint.STAGE_A_FORMAT, **fingerprint.stage_a(root)}
+    stage_a = {"format": fingerprint.STAGE_A_FORMAT, "tables": fingerprint.tables_stamp(root)}
     (build_out / fingerprint.STAGE_A_FILENAME).write_text(json.dumps(stage_a))
     record_green(cycle_paths.BUILD_GREEN, run_build_skip_fingerprint(root), files=run_build_skip_files(root))
 
@@ -217,11 +217,11 @@ class TestTheSenior:
         """A program that does not answer ends the command with exit 1 and its failure, not a traceback and not a refusal of the fonts' sources."""
 
         def fails(*_arguments, **_rest):
-            raise spec_exec.SpecRunError("the spec binary gave no answer")
+            raise spec_exec.SpecRunError("the program gave no answer")
 
         monkeypatch.setattr(build_fonts, "build", fails)
         assert build_fonts.main([]) == 1
-        assert capsys.readouterr().err == "build_fonts: ams failed: the spec binary gave no answer\n"
+        assert capsys.readouterr().err == "build_fonts: ams failed: the program gave no answer\n"
 
     def test_a_moved_gate_side_input_leaves_it_current(self, tmp_path):
         root = tmp_path / "root"
@@ -255,13 +255,12 @@ class TestTheSenior:
         (root / build_fonts.BUILD_OUT / fingerprint.STAGE_A_FILENAME).unlink()
         assert "holds no Stage A record" in (build_fonts.senior_staleness(root) or "")
 
-    @pytest.mark.parametrize("component", ["code", "data"])
-    def test_a_build_of_an_edit_that_was_undone_is_stale(self, tmp_path, component):
+    def test_a_build_of_an_edit_that_was_undone_is_stale(self, tmp_path):
         """The key is the sources' again, and the program that made the font was not."""
         root = tmp_path / "root"
         _fake_build(root)
         path = root / build_fonts.BUILD_OUT / fingerprint.STAGE_A_FILENAME
-        path.write_text(json.dumps({**json.loads(path.read_text()), component: "the edit's"}))
+        path.write_text(json.dumps({**json.loads(path.read_text()), "tables": "the edit's"}))
         assert "an edit that has been undone" in (build_fonts.senior_staleness(root) or "")
 
     def test_without_a_green_build_on_record_it_is_stale(self, tmp_path):
@@ -309,7 +308,7 @@ class TestMonoAndJunior:
         assert str(refused.value) == "the rune files do not load: a.yaml: one\nb.yaml: two"
         assert capsys.readouterr().err == "[warn] one\n"
         answers(-9, "", "")
-        with pytest.raises(ams_program.RunError, match="^the build binary exited -9 on fonts: $"):
+        with pytest.raises(ams_program.RunError, match="^the program exited -9 on fonts: $"):
             build_fonts.build_mono_and_junior(Path("out"))
 
 

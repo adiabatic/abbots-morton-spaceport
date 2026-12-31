@@ -855,4 +855,6 @@ def main(argv: Sequence[str] | None = None, root: Path = REPO_ROOT, runner: Runn
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    from engine.tools.command_line import end_with
+
+    end_with(main)

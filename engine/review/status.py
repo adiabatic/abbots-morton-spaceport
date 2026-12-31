@@ -35,7 +35,7 @@ STATUS_KEYS = frozenset({"ready", "corpus", "checks", "orphans", "conflicts"})
 CORPUS_KEYS = frozenset({"dir", "generated_at", "repo_head", "mode"})
 
 BUILD_REMEDY = "make ams"
-BUSY_REMEDY = "wait for the sweep binary's build to end"
+BUSY_REMEDY = "wait for it to end"
 RESTART_REMEDY = "restart the review server"
 RERUN_REMEDY = "run the command again"
 # The rows that rest on what Python read of the manifest before the binary read it (`compute_status`).
@@ -272,30 +272,30 @@ def compute_status(
     except ams_program.StaleError:
         binary = ams_program.BINARY
         reason = (
-            f"the sweep binary at {binary} is not the one its sources build"
+            f"the program at {binary} is not the one its sources build"
             if binary.is_file()
             else f"there is no sweep binary at {binary}"
         )
         return not_checked(review_dir, manifest, reason, BUILD_REMEDY)
     except ams_program.BusyError:
         return not_checked(
-            review_dir, manifest, f"a build of the sweep binary holds {ams_program.LOCK_PATH}", BUSY_REMEDY
+            review_dir, manifest, f"a build of the program holds {ams_program.LOCK_PATH}", BUSY_REMEDY
         )
     except snapshot_exec.Refused as refusal:
         # The binary is current, so it and this process's Python disagree on the request: a process that loaded older Python is mended by starting it again, and a binary its stamp calls current only by a rebuild.
         moved = snapshot_exec.code_moved()
-        reason = f"the sweep binary refused the readiness request: {refusal}" + (
+        reason = f"the program refused the readiness request: {refusal}" + (
             "; the Python that writes it has changed since this process loaded it" if moved else ""
         )
         return not_checked(review_dir, manifest, reason, _code_moved_remedy() if moved else BUILD_REMEDY)
     except snapshot_exec.SnapshotAnswerError as error:
         moved = snapshot_exec.code_moved()
-        reason = f"the sweep binary's readiness answer does not read: {error}" + (
+        reason = f"the program's readiness answer does not read: {error}" + (
             "; the Python that reads it has changed since this process loaded it" if moved else ""
         )
         return not_checked(review_dir, manifest, reason, _code_moved_remedy() if moved else BUILD_REMEDY)
     except (ams_program.RunError, OSError) as error:
-        return not_checked(review_dir, manifest, f"the sweep binary did not run: {error}", BUILD_REMEDY)
+        return not_checked(review_dir, manifest, f"the program did not run: {error}", BUILD_REMEDY)
     if status["corpus"]["generated_at"] != (manifest or {}).get("generated_at") or read_as != file_signature(
         review_dir / "manifest.json"
     ):

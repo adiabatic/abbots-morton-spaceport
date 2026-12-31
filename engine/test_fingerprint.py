@@ -19,7 +19,7 @@ import pytest
 import yaml
 
 from engine.pipeline import build_exec, fingerprint, run_build, spec_exec, spec_load
-from engine.tools import contracts_closure, green_record, make_test_key, skip_keys
+from engine.tools import blood_build, contracts_closure, green_record, make_test_key, skip_keys
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -92,7 +92,8 @@ COMPONENTS = ("data", "code", "review_code", "static", "font_inputs")
 
 def _components(root: Path) -> dict:
     return {
-        **fingerprint.stage_a(root),
+        "data": fingerprint.data_value(root),
+        "code": blood_build.code_digest(root),
         "review_code": fingerprint.review_code_value(root),
         "static": fingerprint.hash_paths(root, fingerprint.static_paths(root)),
         "font_inputs": fingerprint.font_inputs_value(root),
@@ -267,14 +268,13 @@ def test_review_code_covers_the_programs_the_leaf_and_the_harfbuzz_pin(tmp_path)
     assert fingerprint.harfbuzz_pin_line(root) == "uharfbuzz\tunpinned"
 
 
-def test_read_stage_a_gives_the_values_of_a_record_of_the_program_s_form(tmp_path):
-    """The form is the one `BuildStamps.stage_a_text` writes (`engine/build-blood/build_stamps.blood`): the format and the values `stage_a` gives, among them the alphabet's token where there is one."""
+def test_read_stage_a_gives_the_stamp_of_a_record_of_the_program_s_form(tmp_path):
+    """The form is the one `BuildStamps.stage_a_text` writes (`engine/build-blood/build_stamps.blood`): the format and the tables' stamp."""
     source = (REPO_ROOT / "engine" / "build-blood" / "build_stamps.blood").read_text()
     assert f'"{fingerprint.STAGE_A_FORMAT}"' in source and f'"{fingerprint.STAGE_A_FILENAME}"' in source
-    values = {"data": "d", "code": "c", spec_load.ALPHABET_LABEL: "qsPea,qsTea"}
     path = tmp_path / fingerprint.STAGE_A_FILENAME
-    path.write_text(json.dumps({"format": fingerprint.STAGE_A_FORMAT, **values}))
-    assert fingerprint.read_stage_a(tmp_path) == values
+    path.write_text(json.dumps({"format": fingerprint.STAGE_A_FORMAT, "tables": "T"}))
+    assert fingerprint.read_stage_a(tmp_path) == "T"
 
 
 SMALL_ALPHABET = "qsUtter, qsPea,qsTea,qsSee,qsAh,qsSee_qsUtter"
@@ -290,7 +290,6 @@ def test_the_program_stamps_a_build_as_its_readers_work_the_stamps_out(monkeypat
     token = spec_load.alphabet_token()
     readers = {
         "tables": run_build.tables_inputs(),
-        "stage_a": fingerprint.stage_a(REPO_ROOT),
         "runes": fingerprint.rune_digests(REPO_ROOT),
     }
     options = [] if token is None else [f"--runes={token}"]
@@ -298,14 +297,16 @@ def test_the_program_stamps_a_build_as_its_readers_work_the_stamps_out(monkeypat
     assert ran.returncode == 0, ran.stderr.decode()
     stamps = json.loads(ran.stdout)
     assert {name: stamps[name] for name in readers} == readers
-    assert (spec_load.ALPHABET_LABEL in stamps["stage_a"]) == (alphabet is not None)
+    assert (f"+{spec_load.ALPHABET_LABEL}=" in stamps["tables"]) == (alphabet is not None)
 
 
 def test_read_stage_a_tolerates_missing_and_malformed(tmp_path):
     assert fingerprint.read_stage_a(tmp_path / "nowhere") is None
     (tmp_path / fingerprint.STAGE_A_FILENAME).write_text("not json")
     assert fingerprint.read_stage_a(tmp_path) is None
-    (tmp_path / fingerprint.STAGE_A_FILENAME).write_text(json.dumps({"data": "x"}))
+    (tmp_path / fingerprint.STAGE_A_FILENAME).write_text(
+        json.dumps({"format": fingerprint.STAGE_A_FORMAT, "data": "x"})
+    )
     assert fingerprint.read_stage_a(tmp_path) is None
 
 
@@ -393,7 +394,6 @@ def test_the_build_s_stamps_track_its_data_and_the_program_and_no_python(tmp_pat
     def keys():
         return (
             fingerprint.tables_value(root),
-            fingerprint.stage_a(root),
             skip_keys.run_build_skip_fingerprint(root),
         )
 
@@ -555,12 +555,11 @@ def test_a_font_data_edit_moves_only_its_font_line(tmp_path):
     def keys():
         return (
             fingerprint.tables_value(root),
-            fingerprint.stage_a(root),
             skip_keys.run_build_skip_files(root),
         )
 
     before = keys()
-    labels = [label for label in before[2] if label.endswith(fingerprint.FONT_LINE_SUFFIX)]
+    labels = [label for label in before[1] if label.endswith(fingerprint.FONT_LINE_SUFFIX)]
     assert labels == [
         "glyph_data/latin_letters.yaml#font",
         "glyph_data/punctuation.yaml#font",
@@ -574,10 +573,10 @@ def test_a_font_data_edit_moves_only_its_font_line(tmp_path):
     ]
     latin.write_text("glyphs:\n  a: {bitmap: ['##']}\n")
     edited = keys()
-    assert edited[:2] == before[:2]
-    moved = skip_keys.moved_input_labels({"files": before[2]}, edited[2])
+    assert edited[0] == before[0]
+    moved = skip_keys.moved_input_labels({"files": before[1]}, edited[1])
     assert moved == ["glyph_data/latin_letters.yaml#font"]
-    assert skip_keys.kern_only_rebuild({"files": before[2]}, edited[2]) == moved
+    assert skip_keys.kern_only_rebuild({"files": before[1]}, edited[1]) == moved
 
 
 ALIASED_ACCENT = """glyphs:
@@ -601,18 +600,17 @@ def test_writing_an_aliased_bitmap_out_moves_only_its_font_line(tmp_path, name):
         path.write_text(text)
         return (
             fingerprint.tables_value(root),
-            fingerprint.stage_a(root),
             skip_keys.run_build_skip_files(root),
             fingerprint.font_inputs_value(root),
         )
 
     before = keys(ALIASED_ACCENT)
     written_out = keys(ALIASED_ACCENT.replace("*GRAVE", "['#']"))
-    assert written_out[:2] == before[:2]
-    assert written_out[3] != before[3]
-    moved = skip_keys.moved_input_labels({"files": before[2]}, written_out[2])
+    assert written_out[0] == before[0]
+    assert written_out[2] != before[2]
+    moved = skip_keys.moved_input_labels({"files": before[1]}, written_out[1])
     assert moved == [f"glyph_data/{name}#font"]
-    assert skip_keys.kern_only_rebuild({"files": before[2]}, written_out[2]) == moved
+    assert skip_keys.kern_only_rebuild({"files": before[1]}, written_out[1]) == moved
     assert keys(ALIASED_ACCENT.replace("GRAVE", "ACCENT")) == before
     assert keys("# A comment.\n" + ALIASED_ACCENT.replace('\n      - "#"', " ['#']")) == before
 
@@ -920,11 +918,6 @@ def test_an_unparseable_data_file_hashes_raw(tmp_path):
     digests = dict(line.split("\t", 1) for line in fingerprint.data_lines(root))
     for label in broken:
         assert digests[label] == fingerprint.file_sha256(root / label)
-
-
-def test_stage_a_data_component_is_the_prose_insensitive_value(tmp_path):
-    root = _fake_repo(tmp_path)
-    assert fingerprint.stage_a(root)["data"] == fingerprint.data_value(root)
 
 
 PYTHON_MODULE = textwrap.dedent('''\

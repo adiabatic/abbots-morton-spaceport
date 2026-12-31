@@ -88,7 +88,7 @@ def _build_sweep() -> None:
         ams_program.ensure_built()
     except (ams_program.BuildError, ams_program.RunError) as error:
         raise pytest.UsageError(
-            f"the sweep binary the suite checks the pins with did not build: {error}"
+            f"the program the suite checks the pins with did not build: {error}"
         ) from None
     _font_cache["_sweep_built"] = True
 

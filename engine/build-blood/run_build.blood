@@ -245,6 +245,12 @@ pub fn RunAnswer.hold_to_its_stages(mut answer: RunAnswer, outgoing: bool) {
     }
 }
 
+/// Whether the tables passed every check of them that needs no font.
+pub fn RunAnswer.tables_checked(answer: RunAnswer) -> bool {
+    for part in [RunPart.Tables, .Packing, .Replay, .Witnesses, .SetTable] { if answer.stages[part.place()] != .Passed { return false } }
+    true
+}
+
 priv fn push_opt_peaks(mut pen: ams_sweep.JsonPen, held: Option<RunPeaks>) { if held is .Some(peaks) { peaks.push(mut pen) } else { pen.null() } }
 
 /// The answer's text, but for its newline.

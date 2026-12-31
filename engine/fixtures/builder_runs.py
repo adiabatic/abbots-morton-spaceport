@@ -13,7 +13,5 @@ def run(arguments: Sequence[str], *, timeout: float = build_exec.TIMEOUT) -> byt
     finished = build_exec.invoke(arguments, timeout=timeout)
     if finished.returncode != 0:
         errors = finished.stderr.decode(errors="replace").strip()
-        raise ams_program.RunError(
-            f"the build binary exited {finished.returncode} on {arguments[0]}: {errors}"
-        )
+        raise ams_program.RunError(f"the program exited {finished.returncode} on {arguments[0]}: {errors}")
     return finished.stdout

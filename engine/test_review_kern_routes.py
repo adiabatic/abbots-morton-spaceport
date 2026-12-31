@@ -1916,7 +1916,7 @@ class TestTheLiveKernFont:
         failed = tree.routes.live_font(source)
         assert (failed.body, failed.values) == (b"font", "built")
         assert failed.reason == (
-            "the build binary could not recompile the kern lookups (RunError: no build binary at …)"
+            "the program could not recompile the kern lookups (RunError: no build binary at …)"
         )
         recovered = tree.routes.live_font(source)
         assert (recovered.body, recovered.values, recovered.reason) == (b"font|live", "live", None)

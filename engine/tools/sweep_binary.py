@@ -48,11 +48,9 @@ def run(arguments: Sequence[str], stdin: bytes | None = None, *, timeout: float 
         process.kill()
         process.communicate()
         raise ams_program.RunError(
-            f"the sweep binary gave no answer within {timeout:.0f} seconds on {' '.join(arguments)}"
+            f"the program gave no answer within {timeout:.0f} seconds on {' '.join(arguments)}"
         ) from None
     if process.returncode != 0:
         errors = stderr.decode(errors="replace").strip()
-        raise ams_program.RunError(
-            f"the sweep binary exited {process.returncode} on {arguments[0]}: {errors}"
-        )
+        raise ams_program.RunError(f"the program exited {process.returncode} on {arguments[0]}: {errors}")
     return stdout

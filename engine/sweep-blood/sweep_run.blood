@@ -545,10 +545,10 @@ priv fn UnitPool.end_unit(mut pool: UnitPool, at: u64, process: UnitProcess, mut
 
 /// What a unit that ended this way gave.
 priv fn read_unit_end(output: UnitOutput, reaped: Reaped, peak: u64) -> UnitEnd fails { SweepError } {
-    if reaped.returncode != 0 { fail sweep_failure("the sweep binary exited ${reaped.returncode} on sweep-font: ${output.errors.joined()}") }
-    if !output.errors.is_empty() { fail sweep_failure("the sweep binary wrote to stderr on a clean exit: ${output.errors.joined()}") }
-    if output.past_ceiling { fail sweep_failure("the sweep binary's answer on sweep-font passed $ANSWER_CEILING bytes, more than any answer holds") }
-    let result = decode_result(output.answer) catch { SweepError { message } => fail sweep_failure("the sweep binary's answer on sweep-font does not read: $message") }
+    if reaped.returncode != 0 { fail sweep_failure("the program exited ${reaped.returncode} on sweep-font: ${output.errors.joined()}") }
+    if !output.errors.is_empty() { fail sweep_failure("the program wrote to stderr on a clean exit: ${output.errors.joined()}") }
+    if output.past_ceiling { fail sweep_failure("the program's answer on sweep-font passed $ANSWER_CEILING bytes, more than any answer holds") }
+    let result = decode_result(output.answer) catch { SweepError { message } => fail sweep_failure("the program's answer on sweep-font does not read: $message") }
     UnitEnd.Done { result: move result, peak }
 }
 

@@ -327,7 +327,7 @@ def test_a_refused_or_failed_sweep_is_the_sweeps_error_on_one_line(builds, tmp_p
     monkeypatch.setattr(sweep_binary, "COMMAND", (str(stand_in),))
     with pytest.raises(
         accept_sweep.SweepError,
-        match="^the accept sweep cannot run: the sweep binary exited -9 on accept-sweep",
+        match="^the accept sweep cannot run: the program exited -9 on accept-sweep",
     ):
         _quiet(store=tmp_path / "s.json", tables=edited, home=home, spec=EDITED_SPEC)
 

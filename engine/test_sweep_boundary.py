@@ -1060,7 +1060,7 @@ def test_a_failing_unit_raises_the_drivers_error_naming_the_unit(mini_facts, tmp
         sweep_run_exec.run(_request(mini_facts, tmp_path, program, 4), say=None)
     assert (
         str(failed.value)
-        == "unit 3 of 75 (ss06+ss07, swept whole): the sweep binary exited 1 on sweep-font: ams sweep: boom"
+        == "unit 3 of 75 (ss06+ss07, swept whole): the program exited 1 on sweep-font: ams sweep: boom"
     )
     assert not (tmp_path / "summary.json").exists()
 

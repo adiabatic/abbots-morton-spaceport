@@ -1734,7 +1734,8 @@ def _do_run_build(
                 ):
                     mark_artifacts_replaced(cycle_paths.BUILD_GREEN)
                     emit.note(
-                        "build", "run_build green, but its inputs changed while it ran — green not recorded"
+                        "build",
+                        "run_build green, but its inputs changed while it ran, or its program was built again — green not recorded",
                     )
         return gate
 
@@ -1873,7 +1874,7 @@ def _do_land(
     unmoved = "nothing moved; the next pass builds the corpus again and lands it"
     stale = land_binary_stale()
     if stale is not None:
-        emit.note("land", "the sweep binary is not the one its sources build; rebuilding it before the land")
+        emit.note("land", "the program is not the one its sources build; rebuilding it before the land")
         # A build here is rare: the binary is stale at the land only when what it is built from changed after the pass built it, an edit made while the pass ran (`land_binary_stale`). It is `build_binary` itself, since `ensure_built` does nothing in a driver that has built once. The compile runs `blood_build.BUILD_WORKERS` workers beside gate:conform's sweep, which slows the sweep and changes none of its results.
         try:
             ams_program.build_binary()
@@ -1894,7 +1895,7 @@ def _do_land(
                 report,
                 plan,
                 started,
-                "the sweep binary is not the one its sources build",
+                "the program is not the one its sources build",
                 [stale, unmoved],
             )
             return None

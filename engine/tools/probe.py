@@ -32,4 +32,6 @@ def main(argv: Sequence[str] | None = None) -> None:
 
 
 if __name__ == "__main__":
-    main()
+    from engine.tools.command_line import end_with
+
+    end_with(main)

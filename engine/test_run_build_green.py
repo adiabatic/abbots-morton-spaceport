@@ -200,7 +200,10 @@ def test_an_edit_saved_while_a_run_goes_leaves_no_green_that_matches(checkout, c
     run_build.main(argv)
     assert checkout.green() == _marked(prior)
     assert skip_keys.kern_only_rebuild(checkout.green(), checkout.lines) == ([KERN] if then == "k3" else [])
-    assert "its inputs changed while it ran — green not recorded" in capsys.readouterr().out
+    assert (
+        "its inputs changed while it ran, or its program was built again — green not recorded"
+        in capsys.readouterr().out
+    )
     assert [check["status"] for check in _checks()] == ["green"]
 
 

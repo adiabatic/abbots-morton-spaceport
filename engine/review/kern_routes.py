@@ -1067,7 +1067,9 @@ class KernRoutes:
                 try:
                     body = with_live_kern(body, resolution, glyphs)
                 except ams_program.RunError as error:
-                    reason = f"the build binary could not recompile the kern lookups ({type(error).__name__}: {error})"
+                    reason = (
+                        f"the program could not recompile the kern lookups ({type(error).__name__}: {error})"
+                    )
                     keep = False
                 except Exception as error:
                     reason = f"the live kern values cannot go into the After font ({type(error).__name__}: {error})"

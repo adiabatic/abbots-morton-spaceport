@@ -238,7 +238,7 @@ def switch_runes() -> tuple[str, ...] | None:
 
 
 def alphabet_token() -> str | None:
-    """Return the alphabet token, the switch's rune names (`switch_runes`) joined by commas, or None when the switch is unset. While the switch is set, the token joins every stamp over a build's enumeration or the artifacts beside it: the tables' stamp (`run_build.tables_inputs`), the run_build skip key (`skip_keys.run_build_skip_lines`) and the Stage A record (`fingerprint.stage_a`), so an enumeration or record made over the whole alphabet never reads current to a process on a small one, nor the reverse. While it is unset, no stamp carries anything for it."""
+    """Return the alphabet token, the switch's rune names (`switch_runes`) joined by commas, or None when the switch is unset. While the switch is set, the token joins every stamp over a build's enumeration or the artifacts beside it: the stamp of the tables and of the Stage A record (`fingerprint.tables_stamp`) and the run_build skip key (`skip_keys.run_build_skip_lines`), so an enumeration or record made over the whole alphabet never reads current to a process on a small one, nor the reverse. While it is unset, no stamp carries anything for it."""
     runes = switch_runes()
     return None if runes is None else ",".join(runes)
 

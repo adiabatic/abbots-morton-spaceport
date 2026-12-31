@@ -811,4 +811,6 @@ def run_mode(args: argparse.Namespace, argv: list[str] | None) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    from engine.tools.command_line import end_with
+
+    end_with(main)

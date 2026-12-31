@@ -2944,7 +2944,6 @@ def _upstream_keys(root):
         "build": skip_keys.run_build_skip_fingerprint(root),
         "conform": skip_keys.conform_skip_fingerprint(root),
         "tables": fingerprint.tables_value(root),
-        "stage_a": fingerprint.stage_a(root),
         "contracts": contracts_closure.contracts_closure(root)[0],
     }
 
@@ -3465,14 +3464,14 @@ def test_main_rebuilds_the_font_and_the_corpus_when_the_stage_a_record_does_not_
     green_record.record_green(cycle_paths.BUILD_GREEN, "key")
     monkeypatch.setattr(skip_keys, "run_build_skip_files", lambda root=None: {})
     monkeypatch.setattr(ac, "corpus_build_skippable", lambda root=None: True)
-    monkeypatch.setattr(fingerprint, "stage_a", lambda root: {"data": "d", "code": "c"})
+    monkeypatch.setattr(fingerprint, "tables_stamp", lambda root: "T")
     build_out = tmp_path / "engine" / "out" / "build"
     build_out.mkdir(parents=True, exist_ok=True)
     for name in [path.name for path in cycle_paths.BUILD_SUMMARY_FILES.values()] + ["Senior-Regular.otf"]:
         (build_out / name).write_text("{}")
     if record == "outgrown":
         (build_out / fingerprint.STAGE_A_FILENAME).write_text(
-            json.dumps({"format": fingerprint.STAGE_A_FORMAT, "data": "edited", "code": "c"})
+            json.dumps({"format": fingerprint.STAGE_A_FORMAT, "tables": "edited"})
         )
     assert ac.main(["--dry-run"]) == 0
     out = capsys.readouterr().out
@@ -6275,8 +6274,8 @@ def test_a_stale_sweep_binary_is_rebuilt_once_at_the_land_and_the_land_then_runs
     report, _landed, out = _land_with(spawned, capsys)
     assert builds == ["build_binary"] and spawned == ["land"] and held == [True, True]
     assert build_record.current(ams_program.BINARY, stamp, ams_program.sources_digest())
-    assert "the sweep binary is not the one its sources build; rebuilding it before the land" in out
-    assert not report.land_status.startswith("FAILED (the sweep binary")
+    assert "the program is not the one its sources build; rebuilding it before the land" in out
+    assert not report.land_status.startswith("FAILED (the program")
 
 
 def test_a_stale_sweep_binary_that_does_not_build_or_stays_stale_fails_the_land_step_and_nothing_moves(
@@ -6305,7 +6304,7 @@ def test_a_stale_sweep_binary_that_does_not_build_or_stays_stale_fails_the_land_
     monkeypatch.setattr(ams_program, "build_binary", lambda **_options: builds.append("build_binary"))
     report, landed, out = _land_with(spawned, capsys)
     assert landed is None and spawned == [] and builds == ["build_binary"]
-    assert report.land_status == "FAILED (the sweep binary is not the one its sources build)"
+    assert report.land_status == "FAILED (the program is not the one its sources build)"
     assert f"the program at {ams_program.BINARY} is not the one its sources build; run `make ams`" in out
 
 

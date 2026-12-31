@@ -57,7 +57,7 @@ priv const CLASHING_KERN: str = "by: -1}"
 priv const SMALL_ALPHABET: str = "qsPea,qsTea,qsTea_qsOy,qsMay,qsIt,qsOy"
 
 /// A rune file of one stance whose bitmap is `rows`, with `more` after it.
-priv fn small_rune(name: str, codepoint: str, rows: [str], more: str) -> str {
+pub fn small_rune(name: str, codepoint: str, rows: [str], more: str) -> str {
     let drawn = std.text.join(rows.to_vec(), "\", \"")
     let point = if codepoint.is_empty() { "sequence: [qsTea, qsOy]" } else { "codepoint: $codepoint" }
     let mono = if codepoint.is_empty() { "" } else { "mono:\n  bitmap: [\"  #  \", \"  #  \", \"  #  \", \"  #  \", \"  #  \", \"  #  \"]\n" }
@@ -65,7 +65,7 @@ priv fn small_rune(name: str, codepoint: str, rows: [str], more: str) -> str {
 }
 
 /// A drawing of `height` rows, a stroke three pixels to the right with an arm to the left edge on row `arm` from the top.
-priv fn armed_stroke(height: u64, arm: u64) -> Vec<str> {
+pub fn armed_stroke(height: u64, arm: u64) -> Vec<str> {
     let rows: Vec<str> = []
     for at in 0..height { rows.push(if at == arm { "###" } else { "  #" }) }
     rows

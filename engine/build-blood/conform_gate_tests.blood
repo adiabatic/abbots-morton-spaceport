@@ -93,7 +93,7 @@ test "a unit that fails or counts too few texts fails the sweep, with its scratc
         defer std.r#test.TempDir.close_quiet(move dir)
         let at = dir.path().clone()
         let inputs = conform_checkout(at)?
-        assert conform_told(at, inputs, "emit-cli", ask_with(at, "case \"$$*\" in *--config=ss10*) echo boom >&2; exit 4;; esac\nexec sleep 60\n")?, .None)?.0 == "failed: the conformance sweep failed: unit 1 of 51 (ss10, swept whole): the sweep binary exited 4 on sweep-font: boom"
+        assert conform_told(at, inputs, "emit-cli", ask_with(at, "case \"$$*\" in *--config=ss10*) echo boom >&2; exit 4;; esac\nexec sleep 60\n")?, .None)?.0 == "failed: the conformance sweep failed: unit 1 of 51 (ss10, swept whole): the program exited 4 on sweep-font: boom"
         assert left_nothing(at)?
         assert conform_told(at, inputs, "emit-cli", ask_with(at, COUNTER.replace("n=258", "n=257"))?, .None)?.0 == "failed: the conformance sweep failed: conformance sweep[ss06]: its units shaped 257 texts, not the 258 of every length it sweeps"
         assert left_nothing(at)?

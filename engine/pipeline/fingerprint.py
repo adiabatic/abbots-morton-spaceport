@@ -2,7 +2,7 @@
 
 Each component is a SHA-256 over sorted lines that hold no mtimes, so two builds of the same inputs produce the same value. The lines are `label\\tdigest` pairs over file contents. The corpus manifest's `generated_at` is mtime-based and identifies a corpus build, so that exported verdicts can be matched to it. It cannot tell whether the corpus matches the sources on disk; these fingerprints can.
 
-A build records the Stage A components (`stage_a`: the `data` its tables were made from and the program's `code`, beside the alphabet token while the alphabet switch is set) in `engine/out/build/inputs_fingerprint.json`. It deletes that record before it changes anything there, and writes the values it took before reading its inputs only once its gates pass, so a record matches the sources on disk only beside the artifacts of a passing run over them (`skip_keys.stage_a_current`). The review corpus carries `TABLE_DIFF_COMPONENTS` (`table_diff_values`), whose `tables` component the build copies from the windows heads of the build it compares, and whose `accept_sweep` component names the record of the accept's four-letter sweep it was built with.
+A build records the stamp of its tables (`tables_stamp`: the data they were made from and the program's code, with the alphabet token while the alphabet switch is set) in its Stage A record, `engine/out/build/inputs_fingerprint.json`. It deletes that record before it changes anything there, and writes the values it took before reading its inputs only once its gates pass, so a record matches the sources on disk only beside the artifacts of a passing run over them (`skip_keys.stage_a_current`). The review corpus carries `TABLE_DIFF_COMPONENTS` (`table_diff_values`), whose `tables` component the build copies from the windows heads of the build it compares, and whose `accept_sweep` component names the record of the accept's four-letter sweep it was built with.
 
 `tables_value` is the source stamp a serialized window enumeration carries, so a reader can tell whether the tables on disk were built from the sources on disk. Its data half covers what the tables read: each rune file without its `kern` block, which the kernel's spec dump leaves out too, the schemas, the registry and glyph_data/punctuation.yaml. Its code half is the program whole, what the gates alone run of it among it, because no list here says which source reaches a build. No Python is in it or in Stage A, since none decides what a build makes. The program stamps its files itself (`BuildStamps` in `engine/build-blood/build_stamps.blood`), and engine/test_fingerprint.py holds the two to one answer.
 
@@ -44,7 +44,7 @@ from engine.tools import ams_program, blood_build, harfbuzz_source
 from engine.tools.lock_digest import lock_digest  # re-exported: callers read `fingerprint.lock_digest`
 
 # The form of the Stage A record, which the program writes (`STAGE_A_FORMAT` in `engine/build-blood/build_stamps.blood`).
-STAGE_A_FORMAT = "ams-stage-a/1"
+STAGE_A_FORMAT = "ams-stage-a/2"
 # The inputs fingerprint of a table-diff corpus (`table_diff_values`), which compares a snapshot of the accepted build with a build and reads no site font.
 TABLE_DIFF_COMPONENTS = ("snapshot", "tables", "font_inputs", "review_code", "static", "accept_sweep")
 STAGE_A_FILENAME = "inputs_fingerprint.json"
@@ -81,9 +81,11 @@ _SETTLED_AGE = 20_000_000
 
 
 def _file_states(root: Path) -> tuple[tuple[str, int, int, int, int], ...]:
-    """What `stat` says of every file under `root` that `ams spec digests` reads and that is there: the path, the inode, the size, and the times of the last change to the content and to the file."""
+    """What `stat` says of every file under `root` that `ams spec digests` reads and that is there, and of the program, which may be built again under a server that runs for days: the path, the inode, the size, and the times of the last change to the content and to the file."""
     states = []
-    for path in dict.fromkeys([*data_paths(root), *font_data_paths(root), root / CONTACT_ALLOW_LABEL]):
+    for path in dict.fromkeys(
+        [*data_paths(root), *font_data_paths(root), root / CONTACT_ALLOW_LABEL, ams_program.BINARY]
+    ):
         try:
             found = path.stat()
         except OSError:
@@ -375,14 +377,11 @@ def tables_value(repo_root: Path) -> str:
     return digest_lines([*data_lines(root), f"code\t{blood_build.code_digest(root)}"])
 
 
-def stage_a(repo_root: Path) -> dict[str, str]:
-    """Return what the Stage A record of a passing build of the sources under `repo_root` holds (`BuildStamps.stage_a_text`): the `data` component, the program's `code`, and, while the alphabet switch is set, its token under `spec_load.ALPHABET_LABEL`, so a record a small-alphabet run wrote never matches a whole-alphabet one."""
-    root = Path(repo_root)
-    values = {"data": data_value(root), "code": blood_build.code_digest(root)}
+def tables_stamp(repo_root: Path) -> str:
+    """Return the stamp a build of the sources under `repo_root` puts on its tables and into its Stage A record: `tables_value`, and, while the alphabet switch is set, the alphabet's token after it, so nothing a small-alphabet run wrote passes for a whole-alphabet one's."""
     alphabet = spec_load.alphabet_token()
-    if alphabet is not None:
-        values[spec_load.ALPHABET_LABEL] = alphabet
-    return values
+    value = tables_value(repo_root)
+    return value if alphabet is None else f"{value}+{spec_load.ALPHABET_LABEL}={alphabet}"
 
 
 def font_inputs_value(repo_root: Path) -> str:
@@ -407,12 +406,13 @@ def table_diff_values(
     }
 
 
-def read_stage_a(out_dir: Path) -> dict[str, str] | None:
-    """Return the Stage A record a build left under `out_dir` as `stage_a` returns its values, or None when it is missing or does not read as one."""
+def read_stage_a(out_dir: Path) -> str | None:
+    """Return the stamp the Stage A record under `out_dir` names (`tables_stamp`), or None when it is missing or does not read as one."""
     try:
         record = json.loads((Path(out_dir) / STAGE_A_FILENAME).read_text())
     except OSError, ValueError:
         return None
-    if not isinstance(record, dict) or record.pop("format", None) != STAGE_A_FORMAT:
+    if not isinstance(record, dict) or record.get("format") != STAGE_A_FORMAT:
         return None
-    return record if all(isinstance(value, str) for value in record.values()) else None
+    stamp = record.get("tables")
+    return stamp if isinstance(stamp, str) else None

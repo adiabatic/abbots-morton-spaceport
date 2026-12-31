@@ -148,13 +148,9 @@ def run(spec: ResolvedSpec, request: Mapping[str, Any], *, timings: bool = False
     if process.returncode == 1:
         raise SweepFactsRunError(errors.strip().removeprefix(ERROR_PREFIX))
     if process.returncode != 0:
-        raise SweepFactsRunError(
-            f"the build binary exited {process.returncode} on sweep-facts: {errors.strip()}"
-        )
+        raise SweepFactsRunError(f"the program exited {process.returncode} on sweep-facts: {errors.strip()}")
     if errors and not timings:
-        raise SweepFactsRunError(
-            f"the build binary wrote to stderr on a clean sweep-facts exit: {errors.strip()}"
-        )
+        raise SweepFactsRunError(f"the program wrote to stderr on a clean sweep-facts exit: {errors.strip()}")
     return Ran(drained["stdout"], errors, peaks)
 
 

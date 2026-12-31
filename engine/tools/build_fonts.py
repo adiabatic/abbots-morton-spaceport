@@ -144,7 +144,7 @@ def build_mono_and_junior(
     if finished.returncode == 1:
         raise compile_exec.FontCompileError(message)
     if finished.returncode != 0:
-        raise ams_program.RunError(f"the build binary exited {finished.returncode} on fonts: {message}")
+        raise ams_program.RunError(f"the program exited {finished.returncode} on fonts: {message}")
     return [Path(font["path"]) for font in compile_exec.decode_answer(finished.stdout).fonts]
 
 

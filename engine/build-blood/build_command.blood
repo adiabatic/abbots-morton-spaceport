@@ -6,11 +6,11 @@
 //
 // `--rune-files` builds candidate rune files in place of the checkout's own, into a `--directory` of the caller's, with every stage and gate of a build and no record left, since the stamps are the checkout's. `--runes` narrows the alphabet to the runes it names, and the stamps say so. `--commit` is the commit the read-back's line names. `--fresh-tables` runs the kernel whatever the table-reuse record says. A width not given is the one its variable states (`AMS_KERNEL_THREADS`, `AMS_REPLAY_THREADS`, `AMS_LIGATURE_OUTGOING_THREADS`), or else the cores the process may run on, and none is more than those.
 //
-// `--stamps` reads the checkout and builds nothing. Its answer is what a build of it stamps its files with and looks for tables to reuse by, `{"format": "ams-build-stamps/1", "tables", "stage_a", "reuse", "runes", "replay"}` ([`BuildStamps`]), or for a checkout that does not load the red answer below.
+// `--stamps` reads the checkout and builds nothing. Its answer is what a build of it stamps its files with and looks for tables to reuse by, `{"format": "ams-build-stamps/1", "tables", "reuse", "runes", "replay"}` ([`BuildStamps`]), or for a checkout that does not load the red answer below.
 //
 // `engine/pipeline/run_build.py` is its caller: it builds the program, holds the build directory's lock, which this process and its kernels inherit, and keeps the green record the artifact cycle skips on, by what the answer says.
 //
-// **What vouches for the files.** The Stage A record ([`STAGE_A_RECORD`]) stands in the build directory only beside the files of a build that passed, and names the data and the code they were made from. A run deletes it before it changes anything and writes it last, once every gate has passed and only while every input is still what the run read. Data that cannot be read again counts as moved. This program's own code cannot move under the run, but its kernels start from the program's file, so a build during which that file was replaced writes no Stage A record, and leaves no replay record for the next replay to narrow by; only the kernel that makes the tables is held to this program's bytes. The table-reuse record is written just before the Stage A record, and after a gate that goes red over unmoved data: every stage of the run has passed by then, so the tables are the sources' whatever a gate says of the font.
+// **What vouches for the files.** The Stage A record ([`STAGE_A_RECORD`]) stands in the build directory only beside the files of a build that passed, and holds the tables' stamp, which names the data and the code they were made from. A run deletes it before it changes anything and writes it last, once every gate has passed and only while every input is still what the run read. Data that cannot be read again counts as moved. This program's own code cannot move under the run, but its kernels start from the program's file, so a build during which that file was replaced writes no Stage A record, and leaves no replay record for the next replay to narrow by; only the kernel that makes the tables is held to this program's bytes. The table-reuse record is written just before the Stage A record, and, over unmoved data, after a red of a gate or of the font's own stages, once the tables have passed every check that needs no font: they are the sources' whatever is wrong with the font.
 //
 // **`--kern-only`** makes the font again over the tables on disk, for an edit that moved nothing but `kern` blocks and the font data that is not Quikscript's. It refuses unless the Stage A record names the data and the code as they are, which neither kind of edit moves. Everything after the tables runs into a directory beside the build's (`<directory>-kern-only`), and the kern inventory's positions are checked there, so a red of either leaves the build as it was, and so does an input that moved since it was loaded. Then what changed replaces the build's files, with the Stage A record deleted meanwhile and put back after. A defect the gate finds holds nothing back: whoever is kerning can look at the font. The Manual's pins are not replayed, since kerning moves none.
 //
@@ -240,7 +240,7 @@ priv fn load_work(plan: BuildPlan, runs_by: Option<str>, watch: RunWatch) -> Res
 /// Whether the data of the checkout is still what the build read, by what the Stage A record names of it.
 priv fn BuildWork.data_stands(work: BuildWork) -> bool needs { std.sys.Fs } {
     let read = try ams_spec.data_digests(work.inputs.checkout.root)
-    read is .Ok(digests) && value_named(work.stamps.stage_a, "data") == .Some(data_value(digests))
+    read is .Ok(digests) && work.stamps.data == data_value(digests)
 }
 
 /// Whether every file of the checkout's data is still what the build read, its kern records, the font's data and the allow-list among them.
@@ -309,6 +309,10 @@ priv fn full_build(plan: BuildPlan, work: BuildWork, watch: RunWatch) -> BuildEn
     let named = RunNamed { path: BUILD_NAMED, read: .None, vouches: .Some(record.clone()), followed: true }
     watch.set_grace(request.tables.limits.grace)
     let since = phase_begins(watch, work.lines, "run_total")?
+    if plan.rune_files.is_some() {
+        // What an earlier build of other candidates left here carries the same stamps as this one's.
+        for name in [REPLAY_SUMMARY, KERN_INVENTORY] { let _ = try ams_sweep.unlink_file(work.inputs.checkout.built(name)) }
+    }
     let vouched = stat_there(record).is_some()
     let ran = try run_stages(named, move request, std.bytes.of_str(work.inputs.dump), watch)
     let answer = match move ran {
@@ -321,6 +325,11 @@ priv fn full_build(plan: BuildPlan, work: BuildWork, watch: RunWatch) -> BuildEn
     let ended = BuildEnded { replaced: answer.replaced, lines: answer.lines.clone(), peaks: answer.tables_peaks }
     if answer.red is .Some(red) {
         ended.red = .Some(build_red(if red.class.is_some() { .Found } else { .Failed }, red.part.name(), refusal_text(red.class ?? "", red.message)))
+        // A red of the font's stages says nothing against tables that passed every check of their own.
+        if red.part == .GlyphChain && answer.tables_checked() && work.data_stands() {
+            watch.check()?
+            work.settle_reuse(answer, watch)?
+        }
         return ended
     }
     let .Some(made) = answer.made else { fail run_failure("the run ended with nothing red and no summary") }

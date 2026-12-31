@@ -87,7 +87,7 @@ def _fetch(pin: SdistPin, destination: Path) -> None:
                 out.write(chunk)
     except OSError as error:
         raise HarfBuzzSourceError(
-            f"could not fetch {pin.url} ({error}) — the sweep binary is compiled against the HarfBuzz source in that sdist, so its first build after a {PACKAGE} bump needs the network"
+            f"could not fetch {pin.url} ({error}) — the program is compiled against the HarfBuzz source in that sdist, so its first build after a {PACKAGE} bump needs the network"
         ) from None
     if digest.hexdigest() != pin.sha256:
         raise HarfBuzzSourceError(

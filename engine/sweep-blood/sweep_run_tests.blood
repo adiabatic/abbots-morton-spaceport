@@ -77,7 +77,7 @@ test "a unit that fails ends the others and is named with its lines" {
         defer scratch.close()?
         let at = scratch.path().clone()
         let body = "case \"$$*\" in *--config=ss06+ss07*) while ! [ -s \"$${0%/*}/pids\" ]; do sleep 0.01; done; echo boom >&2; echo again >&2; exit 4;; esac\n$SLEEPER"
-        assert ending_of(write_run(at, body, 3)?, .None)? == "unit 3 of 15 (ss06+ss07, swept whole): the sweep binary exited 4 on sweep-font: boom\nagain"
+        assert ending_of(write_run(at, body, 3)?, .None)? == "unit 3 of 15 (ss06+ss07, swept whole): the program exited 4 on sweep-font: boom\nagain"
         assert all_ended("$at/pids")?
         assert !is_there("$at/summary.json")
     }
@@ -88,7 +88,7 @@ test "a unit that complains, answers too few texts or cannot start fails the run
         let scratch = std.r#test.TempDir.with_prefix("ams-sweep-run")?
         defer scratch.close()?
         let at = scratch.path().clone()
-        assert ending_of(write_run(at, "echo a complaint >&2\n$ANSWERER", 1)?, .None)? == "unit 1 of 15 (ss10, swept whole): the sweep binary wrote to stderr on a clean exit: a complaint"
+        assert ending_of(write_run(at, "echo a complaint >&2\n$ANSWERER", 1)?, .None)? == "unit 1 of 15 (ss10, swept whole): the program wrote to stderr on a clean exit: a complaint"
         assert ending_of(write_run(at, ANSWERER.replace("n=2", "n=1"), 2)?, .None)? == "conformance sweep[ss10]: its units shaped 1 texts, not the 2 of every length it sweeps"
         let missing = write_run(at, ANSWERER, 1)?.replace("$at/unit", "$at/none")
         assert ending_of(missing, .None)? == "unit 1 of 15 (ss10, swept whole): $at/none: No such file or directory (os error 2)"
@@ -248,7 +248,7 @@ test "a unit that a signal kills fails the run with the signal's number" {
         defer scratch.close()?
         let at = scratch.path().clone()
         let body = "case \"$$* \" in *'--config=ss06 '*) while ! [ -s \"$${0%/*}/pids\" ]; do sleep 0.01; done; kill -9 $$$$;; esac\n$SLEEPER"
-        assert ending_of(write_run(at, body, 2)?, .None)? == "unit 2 of 15 (ss06, swept whole): the sweep binary exited -9 on sweep-font: "
+        assert ending_of(write_run(at, body, 2)?, .None)? == "unit 2 of 15 (ss06, swept whole): the program exited -9 on sweep-font: "
         assert all_ended("$at/pids")? && line_count("$at/pids") == 1 && !is_there("$at/summary.json")
     }
 }
@@ -426,7 +426,7 @@ test "a unit that writes without end fails the run with its first and its last w
         let scratch = std.r#test.TempDir.with_prefix("ams-sweep-run")?
         defer scratch.close()?
         let at = scratch.path().clone()
-        let named = "unit 1 of 15 (ss10, swept whole): the sweep binary"
+        let named = "unit 1 of 15 (ss10, swept whole): the program"
         let lines: Vec<str> = []
         for line in ending_of(write_run(at, "yes 'a line of the flood' | head -n 200000 >&2\nexit 1\n", 1)?, .None)?.split("\n") { lines.push(line.clone()) }
         assert lines.len() == 129 && lines[0] == "$named exited 1 on sweep-font: a line of the flood" && lines[64] == "[… 199872 lines left out …]" && lines[128] == "a line of the flood"

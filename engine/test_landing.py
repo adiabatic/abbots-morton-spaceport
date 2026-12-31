@@ -622,7 +622,7 @@ ROUTE_IMPORTS_OUTSIDE_THE_DIGEST = {
     "engine/tools/cycle_paths.py": "the cycle's own paths, read by build and gate functions the routes never call",
     "engine/tools/cycle_timings.py": "the timings journal",
     "engine/tools/green_record.py": "the cycle's green records, read by build and gate functions the routes never call",
-    "engine/tools/harfbuzz_source.py": "the HarfBuzz pin, which the review corpus's fingerprint reads and the sweep binary's build fetches, neither of which the routes run",
+    "engine/tools/harfbuzz_source.py": "the HarfBuzz pin, which the review corpus's fingerprint reads and the program's build fetches, neither of which the routes run",
     "engine/tools/lock_digest.py": "uv.lock's line of the run_build key, which the routes never compute",
     "engine/tools/cores.py": "pool widths",
     "engine/tools/peak_rss.py": "memory telemetry",

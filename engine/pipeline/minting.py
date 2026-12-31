@@ -64,7 +64,7 @@ def _cell_row(cell: CellId) -> list[Any]:
 
 def _refuse(what: str, value: object) -> DrawAnswerError:
     return DrawAnswerError(
-        f"the build binary answered {what} that is not what draw.blood specifies: {value!r:.200}"
+        f"the program answered {what} that is not what draw.blood specifies: {value!r:.200}"
     )
 
 
@@ -200,7 +200,7 @@ def parse_answer(stdout: bytes) -> Any:
     try:
         return json.loads(text, object_pairs_hook=unique_fields)
     except ValueError as error:
-        raise DrawAnswerError(f"the build binary answered draw with text that is not JSON: {error}") from None
+        raise DrawAnswerError(f"the program answered draw with text that is not JSON: {error}") from None
 
 
 def decode_minted(fields: Mapping[str, Any]) -> dict[str, Any]:
@@ -302,7 +302,7 @@ def draw(
     if finished.returncode == 1:
         raise DrawError(errors.strip().removeprefix(build_exec.ERROR_PREFIX))
     if finished.returncode != 0 or errors:
-        raise DrawAnswerError(f"the build binary exited {finished.returncode} on draw: {errors.strip()}")
+        raise DrawAnswerError(f"the program exited {finished.returncode} on draw: {errors.strip()}")
     answer = parse_answer(finished.stdout)
     if not isinstance(answer, dict) or answer.get("format") != ANSWER_FORMAT or "contact" not in answer:
         raise _refuse("an answer", answer)

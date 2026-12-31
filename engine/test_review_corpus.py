@@ -394,7 +394,7 @@ def test_a_binary_that_does_not_build_ends_the_command_line_with_its_failure(mon
 
     monkeypatch.setattr(ams_program, "ensure_built", failing)
     monkeypatch.setattr(build.snapshot, "read_current", lambda: build.snapshot.Current(None, None))
-    with pytest.raises(SystemExit, match="review.build: the sweep binary failed: blood build failed"):
+    with pytest.raises(SystemExit, match="review.build: the program failed: blood build failed"):
         build.main(["--out", str(tmp_path / "out"), "--new", str(new)])
 
 

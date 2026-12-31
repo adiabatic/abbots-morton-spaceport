@@ -207,7 +207,7 @@ def test_the_accept_refuses_while_the_sweep_binary_cannot_answer_its_readiness(
     before = (repo / AUTOSAVE_NAME).read_bytes()
     refusal = (
         "`make verdict-ready`'s blocking checks fail, so the corpus may not show the build the accept would take: "
-        f"{', '.join(status.BLOCKING)}: Not checked: the sweep binary at {ams_program.BINARY} is not the one its "
+        f"{', '.join(status.BLOCKING)}: Not checked: the program at {ams_program.BINARY} is not the one its "
         "sources build. (remedy: make ams)"
     )
     assert _run(repo, built, readiness=readiness) == 1
@@ -234,10 +234,10 @@ def test_the_dry_run_waits_on_a_build_of_the_sweep_binary_only_briefly(
         assert _run(repo, built) == 1
         assert time.monotonic() - started < 10
     out = capsys.readouterr().out
-    assert "the sweep binary that reads the store and plans the writes is being built" in out
+    assert "the program that reads the store and plans the writes is being built" in out
     assert (
-        f"ERROR: the dry run cannot read the store or list the writes: a build of the sweep binary holds {lock}; "
-        "wait for the sweep binary's build to end; a dry run builds nothing."
+        f"ERROR: the dry run cannot read the store or list the writes: a build of the program holds {lock}; "
+        "wait for it to end; a dry run builds nothing."
     ) in out
     _untouched(repo, before)
 
@@ -1286,7 +1286,7 @@ def test_a_remake_whose_binary_fails_says_whether_the_snapshot_is_installed(
     home = tmp_path / "home"
     assert _remake(root, home, built) == 1
     out = capsys.readouterr().out
-    assert f"the sweep binary failed, and {home} is as it was" in out and (root / "work").exists()
+    assert f"the program failed, and {home} is as it was" in out and (root / "work").exists()
     assert snapshot.current(home) is None
 
     def fails_after(directory, home):
@@ -1296,7 +1296,7 @@ def test_a_remake_whose_binary_fails_says_whether_the_snapshot_is_installed(
     monkeypatch.setattr(snapshot, "install", fails_after)
     assert _remake(root, home, built) == 0
     out = capsys.readouterr().out
-    assert f"the sweep binary failed after it installed {taken.digest[:12]}" in out
+    assert f"the program failed after it installed {taken.digest[:12]}" in out
     assert snapshot.current(home) == home / taken.digest[:12] and not (root / "work").exists()
     lines = ct.load_checks(ct.JOURNAL)
     assert [(line["outcome"], line["status"]) for line in lines] == [("red", "FAILED"), ("green", "green")]
@@ -1589,7 +1589,7 @@ def test_a_remake_whose_sweep_binary_does_not_build_records_a_failure_with_its_f
     monkeypatch.setattr(ams_program, "ensure_built", does_not_build)
     assert _remake(root, home, built) == 1
     assert _remake(root, tmp_path / "empty", built) == 1
-    assert capsys.readouterr().out.count("ERROR: the sweep binary failed: the program did not build") == 2
+    assert capsys.readouterr().out.count("ERROR: the program failed: the program did not build") == 2
     lines = ct.load_checks(ct.JOURNAL)
     assert [(line["outcome"], line["status"]) for line in lines] == [
         ("green", "green"),
@@ -2153,9 +2153,7 @@ def test_accept_apply_reads_a_lost_answer_from_disk(tmp_path, monkeypatch):
         if kind == "nothing":
             with pytest.raises(accept.Refused, match="are as the accept found them") as refused:
                 accept.accept_apply(**arguments)
-            assert str(refused.value).endswith(
-                "(the sweep binary ended without its answer: the answer was lost)"
-            )
+            assert str(refused.value).endswith("(the program ended without its answer: the answer was lost)")
         elif kind == "all":
             written = accept.accept_apply(**arguments)
             pointed = snapshot.read_pointer(places["pointer"])
@@ -2431,9 +2429,7 @@ def test_an_accept_written_whole_stays_whole_when_a_save_reaches_the_store_befor
     assert told == [current.name]
     if ending == "answer-lost":
         assert code == 0
-        assert (
-            "(the sweep binary ended without its answer: accept-apply answered other than one line)." in out
-        )
+        assert "(the program ended without its answer: accept-apply answered other than one line)." in out
         assert (
             "verdicts-autosave.json is emptied, and a save has reached it since; the open review tabs reload onto it"
             in out
@@ -2534,7 +2530,7 @@ def test_the_dry_run_builds_nothing_and_with_a_stale_binary_says_so_after_the_re
     lines = capsys.readouterr().out.strip().splitlines()
     assert lines == [
         "--apply would:",
-        "  (not listed: the dry run builds nothing, and the sweep binary that reads the store and plans the writes is stale)",
+        "  (not listed: the dry run builds nothing, and the program that reads the store and plans the writes is stale)",
         f"ERROR: --apply would refuse: {held}.",
         f"ERROR: the dry run cannot read the store or list the writes: the program at {ams_program.BINARY} is not the one its sources build; run `make ams`; a dry run builds nothing.",
         "dry run: nothing written; `make review-accept ARGS=--apply` writes the accept",
@@ -2562,14 +2558,14 @@ def test_a_binary_that_fails_its_first_run_ends_the_apply_on_one_line(repo, buil
     """A binary that builds but fails its first run, as one Gatekeeper stops does, ends `--apply` (here a retake, which runs no sweep before the section) on one line saying the home is as it was, as a binary that does not build does, and nothing is written."""
 
     def first_run_fails() -> None:
-        raise ams_program.RunError("the sweep binary exited -9 on its first run: ")
+        raise ams_program.RunError("the program exited -9 on its first run: ")
 
     monkeypatch.setattr(ams_program, "ensure_built", first_run_fails)
     before = (repo / AUTOSAVE_NAME).read_bytes()
     assert _run(repo, built, apply=True, retake=True, stamped=lambda _tables: True) == 1
     out = capsys.readouterr().out.splitlines()[-1] + "\n"
     assert out == (
-        f"ERROR: the sweep binary failed, and {repo / 'home'} is as it was: the sweep binary exited -9 on its first "
+        f"ERROR: the program failed, and {repo / 'home'} is as it was: the program exited -9 on its first "
         "run:. Nothing was written.\n"
     )
     _untouched(repo, before)
