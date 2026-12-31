@@ -1,5 +1,6 @@
 {
  "new/": "sweep-commands:review-corpus/new/",
  "snapshot/": "sweep-commands:review-corpus/snapshot/",
- "static/": "sweep-commands:review-corpus/static/"
+ "static/": "sweep-commands:review-corpus/static/",
+ "checkout/": "sweep-commands:review-corpus/checkout/"
 }

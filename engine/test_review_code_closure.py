@@ -2,7 +2,7 @@
 
 `fingerprint.review_code_paths` hashes engine/review/ minus `REVIEW_NON_BUILD_MODULES`, and that exclusion list must name exactly the modules the corpus build never imports. An excluded module that the build starts importing would leave the corpus stale after an edit to it. A hashed module that the build never imports forces a corpus rebuild for an edit that cannot change the corpus. These tests walk the import graph from `engine.review.build` and check the list in both directions, at module granularity. The build's units are made by `ams sweep review-corpus`, whose code `review_code_lines` holds by its digest (`ams_program.record`); the Python the walk reaches is the command line, the binary's caller (`engine/review/review_corpus.py`) and what the caller puts in the request.
 
-The build takes the alphabet and the spec through a few modules of engine/pipeline, which `review_code_paths` hashes too (`fingerprint.REVIEW_PIPELINE_MODULES`). No other component holds them, since no build of the tables or the font runs them. A test holds each module of engine/pipeline that the walk reaches to that list or to `PIPELINE_BYSTANDERS`.
+The program loads the alphabet and the spec from the rune files, so no module of engine/pipeline that the walk reaches decides anything of the corpus; a test holds each to `PIPELINE_BYSTANDERS`.
 
 The walk expands engine/review and engine/pipeline, and records, without expanding, the modules the build reaches under engine/tools. Each must be in `WIDTH_AND_TELEMETRY_MODULES`, the set of engine/tools modules that cannot change a unit's output, or in `fingerprint.REVIEW_TOOL_MODULES`, the modules that have the program compiled and start it, which `review_code_paths` hashes. A test checks that, so a new import of a module that could change output fails, and another that the build reaches every module `REVIEW_TOOL_MODULES` names.
 """
@@ -32,15 +32,18 @@ WIDTH_AND_TELEMETRY_MODULES = frozenset(
 )
 
 
-# The modules of engine/pipeline the corpus build reaches that decide nothing of the corpus: `fingerprint` and the list of glyph files it watches, `font_sources`, give the components of the corpus's stamp, which the readiness check works out again; `table`, with `row_delta`, reads the stamp of the tables a snapshot holds; `build_lock` and `output_sink` hold the build directory and put whole files in place; and `spec_exec` starts the loader.
+# The modules of engine/pipeline the corpus build reaches, none of which decides anything of the corpus: `fingerprint` and the list of glyph files it watches, `font_sources`, give the components of the corpus's stamp, which the readiness check works out again; `table`, with `row_delta`, reads the stamp of the tables a snapshot holds; `build_lock` and `output_sink` hold the build directory and put whole files in place; and `spec_load`, with `model`, `kernel_io` and `spec_exec`, which it imports, says whether the alphabet switch refuses the build.
 PIPELINE_BYSTANDERS = frozenset(
     {
         "engine/pipeline/build_lock.py",
         "engine/pipeline/fingerprint.py",
         "engine/pipeline/font_sources.py",
+        "engine/pipeline/kernel_io.py",
+        "engine/pipeline/model.py",
         "engine/pipeline/output_sink.py",
         "engine/pipeline/row_delta.py",
         "engine/pipeline/spec_exec.py",
+        "engine/pipeline/spec_load.py",
         "engine/pipeline/table.py",
     }
 )
@@ -134,14 +137,9 @@ def test_no_stamped_review_module_is_outside_the_builds_reach():
     )
 
 
-def test_every_pipeline_module_the_build_reaches_is_stamped_or_decides_nothing_of_the_corpus():
-    """An edit to one that is on neither list could change the corpus with no component moving, and one that is on a list and out of the build's reach would rebuild the corpus, or be vouched for, for nothing."""
-    reached = set(_relative(_reached_files_under(PIPELINE_DIR)))
-    assert not fingerprint.REVIEW_PIPELINE_MODULES & PIPELINE_BYSTANDERS
-    assert reached == fingerprint.REVIEW_PIPELINE_MODULES | PIPELINE_BYSTANDERS
-    assert {REPO_ROOT / name for name in fingerprint.REVIEW_PIPELINE_MODULES} <= set(
-        fingerprint.review_code_paths(REPO_ROOT)
-    )
+def test_every_pipeline_module_the_build_reaches_decides_nothing_of_the_corpus():
+    """An edit to one off the list could change the corpus with no component moving, and one on the list and out of the build's reach would be vouched for for nothing."""
+    assert set(_relative(_reached_files_under(PIPELINE_DIR))) == PIPELINE_BYSTANDERS
 
 
 def _stamped_tools() -> frozenset[str]:
@@ -201,16 +199,3 @@ def test_every_module_in_width_and_telemetry_is_on_disk():
     assert (
         missing == []
     ), f"WIDTH_AND_TELEMETRY_MODULES names modules that are not on disk: {', '.join(missing)}"
-
-
-LABELS_LEAF_IMPORTS = frozenset({"engine.pipeline.model"})
-
-
-def test_the_labels_leaf_imports_nothing_that_would_regrow_the_closure():
-    """`engine/pipeline/labels.py` gives the corpus build the sweep's vocabulary without importing the sweep, so it may import only `model`. A new import there would add its module to the build's closure. This test pins the import list so the change fails here with that diagnosis."""
-    imports = {
-        name
-        for name in _imports(PIPELINE_DIR / "labels.py")
-        if (path := _module_path(name)) is not None and path.name != "__init__.py"
-    }
-    assert imports == LABELS_LEAF_IMPORTS, sorted(imports ^ LABELS_LEAF_IMPORTS)

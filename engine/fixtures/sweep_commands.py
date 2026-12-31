@@ -2,7 +2,7 @@
 
 A case is a folder of `engine/fixtures/program_runs.py`'s form, and `expect` in each run states what the run is for, as `engine/test_program_runs_commands.py` reads it. A case folder may hold `made.json` as well, the `made` of every run of the case that does not go on in the folder of the run before it, beside the run's own. The corpus runs of `combinations/` read the record of the session build's snapshot of `combinations/a/` in place of the one the case's first run takes: the two are the same snapshot taken at different times, and the corpus's manifest holds the record's sha256, so this keeps it the same from run to run and on both sides of `make blood-compare ARGS=--runs`.
 
-`build_into(directory)` writes the session build: `snapshot/before/` and `snapshot/after/`, the small builds of `make_snapshot.write_build`, with `snapshot/spec.json`, the spec of the mini fixture they name (`engine.pipeline.fixtures.mini_spec`); `taken/before.json` and `taken/after.json`, the records of the snapshots `ams sweep snapshot-take` takes of them, whose digests name the folders a take of either build writes; `combinations/a/` and `combinations/b/`, two builds of ·She, ·Ah, ·Tea and ·It whose tables the kernel builds and whose fonts the emission over them compiles (`write_letters_build`), the second from the spec of the case `combinations/` (`COMBINATIONS_SPEC`) and the first from that spec without ·Tea's refusal to join at the x-height before ·It while ss04 is on (`without_the_refusal`), so the two differ only where ss03 and ss04 are both on; `combinations/unread/`, the first build with the rules of ·Tea with ss05 on and ss03 off left out of its table (`write_without_rules`), so its table does not read as one for every combination of the sets; `taken/combinations-<build>.json` for each of the three, the record of the snapshot it takes of it; and `review-corpus/`, the review corpus build's inputs (`make_review_corpus.write_inputs`), whose `snapshot/` is a snapshot written apart from the program; and `pins/breaking.otf`, the snapshot's font with a `calt` that turns ·B, ·C and ·D after ·A into their copies, so a pin of one at a break gives another glyph whole than split (`make_review_corpus.write_font`), and `pins/digits.otf`, a font of two digits with no cursive lookup (`write_digits_font`). The fonts of the mini builds are those of the session build `sweep-mini` (`engine/fixtures/sweep_cases.py`), which a `made` names as `sweep-mini:<path>`, and the pairs of builds the review corpus runs of `corpus-letters`, `corpus-joins`, `corpus-ligature`, `corpus-rules` and `corpus-tables` compare are those of the session build `sweep-corpora` (`engine/fixtures/sweep_corpora.py`), whose font edits a `made` names as `edit:corpora-<name>:<from>`.
+`build_into(directory)` writes the session build: `snapshot/before/` and `snapshot/after/`, the small builds of `make_snapshot.write_build`, with `snapshot/checkout/`, the rune files of the mini fixture they name (`engine.pipeline.fixtures.mini_spec`, laid by `rune_store.lay`); `taken/before.json` and `taken/after.json`, the records of the snapshots `ams sweep snapshot-take` takes of them, whose digests name the folders a take of either build writes; `combinations/a/` and `combinations/b/`, two builds of ·She, ·Ah, ·Tea and ·It whose tables the kernel builds and whose fonts the emission over them compiles (`write_letters_build`), the second from the spec of the case `combinations/` (`COMBINATIONS_SPEC`) and the first from that spec without ·Tea's refusal to join at the x-height before ·It while ss04 is on (`without_the_refusal`), so the two differ only where ss03 and ss04 are both on, and `combinations/checkout/`, the rune files of that spec; `combinations/unread/`, the first build with the rules of ·Tea with ss05 on and ss03 off left out of its table (`write_without_rules`), so its table does not read as one for every combination of the sets; `taken/combinations-<build>.json` for each of the three, the record of the snapshot it takes of it; and `review-corpus/`, the review corpus build's inputs (`make_review_corpus.write_inputs`), whose `snapshot/` is a snapshot written apart from the program, with `checkout/`, rune files that spell as this checkout's do; and `pins/breaking.otf`, the snapshot's font with a `calt` that turns ·B, ·C and ·D after ·A into their copies, so a pin of one at a break gives another glyph whole than split (`make_review_corpus.write_font`), and `pins/digits.otf`, a font of two digits with no cursive lookup (`write_digits_font`). The fonts of the mini builds are those of the session build `sweep-mini` (`engine/fixtures/sweep_cases.py`), which a `made` names as `sweep-mini:<path>`, and the pairs of builds the review corpus runs of `corpus-letters`, `corpus-joins`, `corpus-ligature`, `corpus-rules` and `corpus-tables` compare are those of the session build `sweep-corpora` (`engine/fixtures/sweep_corpora.py`), whose font edits a `made` names as `edit:corpora-<name>:<from>`.
 
 `runs(root)` gives every run of the case folders over the session builds under `root`, with these written in its arguments, its input, its files, the names of its files and its `expect`, where `<made>` is a `made` string:
 
@@ -24,7 +24,7 @@ import re
 from collections.abc import Callable
 from pathlib import Path
 
-from engine.fixtures import kern_tables, program_runs as runs_module, spec_dumps, table_readings
+from engine.fixtures import kern_tables, program_runs as runs_module, rune_store, spec_dumps, table_readings
 from engine.fixtures import sweep_cases, sweep_corpora
 from engine.fixtures.program_runs import ProgramRun
 from engine.pipeline import fingerprint
@@ -33,7 +33,7 @@ NAME = "sweep-commands"
 CASES = runs_module.ENGINE / "sweep-blood" / "fixtures" / "runs"
 # What `runs` writes in place of a placeholder, by its kind.
 PLACEHOLDER = re.compile(r"@(SHA256|DIGEST|ID):([^@]+)@")
-# The spec of the second build of `combinations/`, which the case lays in each run's folder, and the provenance of the refusal the first build's spec is without.
+# The spec of the second build of `combinations/`, a dump the case holds, and the provenance of the refusal the first build's spec is without.
 COMBINATIONS_SPEC = CASES / "combinations" / "base" / "spec.json"
 COMBINATIONS_REFUSAL = ("glyph_data/runes/qsTea.yaml", "policy.refuse[8]")
 # The stamp of the builds of `combinations/`.
@@ -44,20 +44,26 @@ UNREAD_INPUTS = frozenset({"qsTea@ss05", "qsTea@ss05.noentry"})
 
 def build_into(directory: Path) -> None:
     """Write the session build into `directory`, as the module docstring says."""
+    import warnings
+
     from engine.fixtures import make_review_corpus, make_snapshot
-    from engine.pipeline import fixtures, kernel_io
+    from engine.pipeline import fixtures, spec_load
     from engine.review import snapshot
 
-    spec = fixtures.mini_spec()
-    kernel_io.write_spec(spec, directory / "snapshot" / "spec.json")
+    checkout = rune_store.lay(fixtures.mini_spec(), directory / "snapshot" / "checkout")
     for name, after in (("before", False), ("after", True)):
         make_snapshot.write_build(directory / "snapshot" / name, after=after)
-        taken = snapshot.take(directory / "snapshot" / name, directory / "taken" / f"{name}-home", spec=spec)
+        taken = snapshot.take(
+            directory / "snapshot" / name, directory / "taken" / f"{name}-home", repo_root=checkout
+        )
         (directory / "taken" / f"{name}.json").write_bytes(
             (taken.directory / snapshot.RECORD_NAME).read_bytes()
         )
     write_combinations(directory)
     make_review_corpus.write_inputs(directory / "review-corpus")
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        rune_store.lay(spec_load.load_default_spec(), directory / "review-corpus" / "checkout")
     (directory / "pins").mkdir()
     make_review_corpus.write_font(directory / "pins" / "breaking.otf", taller=False, breaking=True)
     write_digits_font(directory / "pins" / "digits.otf")
@@ -120,7 +126,6 @@ def write_without_rules(source: Path, directory: Path, inputs: frozenset[str]) -
 
 def write_combinations(directory: Path) -> None:
     """Write the builds under `combinations/` and the records of the snapshots `ams sweep snapshot-take` takes of them under `taken/combinations-<build>.json`, as the module docstring says."""
-    from engine.pipeline import kernel_io
     from engine.review import snapshot
 
     out = directory / "combinations"
@@ -128,9 +133,11 @@ def write_combinations(directory: Path) -> None:
     write_letters_build(out / "a", without_the_refusal(second))
     write_letters_build(out / "b", second)
     write_without_rules(out / "a", out / "unread", UNREAD_INPUTS)
-    spec = spec_dumps.spec_of(json.dumps(second))
+    checkout = rune_store.lay(spec_dumps.spec_of(json.dumps(second)), out / "checkout")
     for name in ("a", "b", "unread"):
-        taken = snapshot.take(out / name, directory / "taken" / f"combinations-{name}-home", spec=spec)
+        taken = snapshot.take(
+            out / name, directory / "taken" / f"combinations-{name}-home", repo_root=checkout
+        )
         (directory / "taken" / f"combinations-{name}.json").write_bytes(
             (taken.directory / snapshot.RECORD_NAME).read_bytes()
         )

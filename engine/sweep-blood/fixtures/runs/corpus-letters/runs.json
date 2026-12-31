@@ -4,7 +4,7 @@
   "made": {
    "snapshot/": "sweep-corpora:anchor/snapshot/",
    "new/": "sweep-corpora:anchor/new/",
-   "spec.json": "sweep-corpora:anchor/spec.json"
+   "checkout/": "sweep-corpora:anchor/checkout/"
   },
   "arguments": [
    "review-corpus",
@@ -16,7 +16,7 @@
   "expect": {
    "status": 0,
    "answer": {
-    "format": "ams-review-corpus-answer/1",
+    "format": "ams-review-corpus-answer/2",
     "state": "built",
     "units": 2,
     "batches": 1,
@@ -110,7 +110,7 @@
   "made": {
    "snapshot/": "sweep-corpora:outline/snapshot/",
    "new/": "sweep-corpora:outline/new/",
-   "spec.json": "sweep-corpora:outline/spec.json"
+   "checkout/": "sweep-corpora:outline/checkout/"
   },
   "arguments": [
    "review-corpus",
@@ -122,7 +122,7 @@
   "expect": {
    "status": 0,
    "answer": {
-    "format": "ams-review-corpus-answer/1",
+    "format": "ams-review-corpus-answer/2",
     "state": "built",
     "units": 13,
     "batches": 1,
@@ -216,7 +216,7 @@
   "made": {
    "snapshot/": "sweep-corpora:extension/snapshot/",
    "new/": "sweep-corpora:extension/new/",
-   "spec.json": "sweep-corpora:extension/spec.json"
+   "checkout/": "sweep-corpora:extension/checkout/"
   },
   "arguments": [
    "review-corpus",
@@ -229,7 +229,7 @@
   "expect": {
    "status": 0,
    "answer": {
-    "format": "ams-review-corpus-answer/1",
+    "format": "ams-review-corpus-answer/2",
     "state": "built",
     "units": 11,
     "batches": 5,
@@ -452,7 +452,7 @@
   "made": {
    "snapshot/": "sweep-corpora:extension/snapshot/",
    "new/": "sweep-corpora:extension/new/",
-   "spec.json": "sweep-corpora:extension/spec.json"
+   "checkout/": "sweep-corpora:extension/checkout/"
   },
   "arguments": [
    "review-corpus",
@@ -465,7 +465,7 @@
   "expect": {
    "status": 0,
    "answer": {
-    "format": "ams-review-corpus-answer/1",
+    "format": "ams-review-corpus-answer/2",
     "state": "built",
     "units": 11,
     "batches": 5,
@@ -526,19 +526,19 @@
   ]
  },
  {
-  "name": "the same with no spec",
+  "name": "the same over a checkout with no rune files",
   "made": {
    "snapshot/": "sweep-corpora:extension/snapshot/",
    "new/": "sweep-corpora:extension/new/",
-   "spec.json": "sweep-corpora:extension/spec.json"
+   "checkout/": "sweep-corpora:extension/checkout/"
   },
   "set": [
    {
     "file": "r.json",
     "path": [
-     "spec"
+     "checkout"
     ],
-    "value": null
+    "value": "@AT@/none"
    }
   ],
   "arguments": [
@@ -546,14 +546,8 @@
    "@AT@/r.json"
   ],
   "expect": {
-   "status": 0,
-   "answer": {
-    "format": "ams-review-corpus-answer/1",
-    "state": "unspelled"
-   },
-   "lengths": {
-    "": 2
-   },
+   "status": 1,
+   "refused": "ams sweep: the spec does not load: ",
    "wrote": []
   }
  },
@@ -562,7 +556,7 @@
   "made": {
    "snapshot/": "sweep-corpora:refusal/snapshot/",
    "new/": "sweep-corpora:refusal/new/",
-   "spec.json": "sweep-corpora:refusal/spec.json"
+   "checkout/": "sweep-corpora:refusal/checkout/"
   },
   "arguments": [
    "review-corpus",
@@ -574,7 +568,7 @@
   "expect": {
    "status": 0,
    "answer": {
-    "format": "ams-review-corpus-answer/1",
+    "format": "ams-review-corpus-answer/2",
     "state": "built",
     "units": 4,
     "batches": 1,
@@ -707,7 +701,7 @@
   "made": {
    "snapshot/": "sweep-corpora:unlock/snapshot/",
    "new/": "sweep-corpora:unlock/new/",
-   "spec.json": "sweep-corpora:unlock/spec.json"
+   "checkout/": "sweep-corpora:unlock/checkout/"
   },
   "arguments": [
    "review-corpus",
@@ -719,7 +713,7 @@
   "expect": {
    "status": 0,
    "answer": {
-    "format": "ams-review-corpus-answer/1",
+    "format": "ams-review-corpus-answer/2",
     "state": "built",
     "units": 6,
     "batches": 1,
@@ -790,7 +784,7 @@
   "made": {
    "snapshot/": "sweep-corpora:provenance/snapshot/",
    "new/": "sweep-corpora:provenance/new/",
-   "spec.json": "sweep-corpora:provenance/spec.json"
+   "checkout/": "sweep-corpora:provenance/checkout/"
   },
   "arguments": [
    "review-corpus",
@@ -802,7 +796,7 @@
   "expect": {
    "status": 0,
    "answer": {
-    "format": "ams-review-corpus-answer/1",
+    "format": "ams-review-corpus-answer/2",
     "state": "built",
     "units": 1,
     "batches": 0,
@@ -863,7 +857,7 @@
   "made": {
    "snapshot/": "sweep-corpora:kern/snapshot/",
    "new/": "sweep-corpora:kern/new/",
-   "spec.json": "sweep-corpora:kern/spec.json"
+   "checkout/": "sweep-corpora:kern/checkout/"
   },
   "arguments": [
    "review-corpus",
@@ -875,7 +869,7 @@
   "expect": {
    "status": 0,
    "answer": {
-    "format": "ams-review-corpus-answer/1",
+    "format": "ams-review-corpus-answer/2",
     "state": "built",
     "units": 3,
     "batches": 0,

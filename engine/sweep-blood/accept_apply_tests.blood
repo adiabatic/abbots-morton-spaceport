@@ -36,7 +36,7 @@ test "a store that is not there leaves every unit blank, and one that cannot be 
 
 /// The request of an apply with `retake` and `checked` as these JSON values.
 priv fn apply_request(retake: str, checked: str) -> str {
-    r#"{"format": "ams-accept-apply-request/2", "mode": "apply", "store": "/r/s", "corpus": "/r/c", "tables": "/r/t", "home": "/r/h", "pointer": "/r/p", "retake": RETAKE, "checked": CHECKED, "git": {"commit": null, "digest": null}, "sweep": null, "take": {"spec": "s", "source": "build", "python": "3"}}"#.replace("RETAKE", retake).replace("CHECKED", checked)
+    r#"{"format": "ams-accept-apply-request/3", "mode": "apply", "store": "/r/s", "corpus": "/r/c", "tables": "/r/t", "home": "/r/h", "pointer": "/r/p", "retake": RETAKE, "checked": CHECKED, "git": {"commit": null, "digest": null}, "sweep": null, "take": {"checkout": "s", "source": "build", "python": "3"}}"#.replace("RETAKE", retake).replace("CHECKED", checked)
 }
 
 test "the build that was checked is given for a retake and for nothing else" {

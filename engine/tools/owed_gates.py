@@ -89,7 +89,6 @@ OWED_GATES: tuple[tuple[str, tuple[str, ...]], ...] = (
             "engine/pipeline/kern_inventory.py",
             "engine/pipeline/output_sink.py",
             "engine/review/__init__.py",
-            "engine/review/enrich.py",
             "engine/tools/cycle_stop.py",
             "engine/tools/goldens.py",
             "engine/tools/green_record.py",

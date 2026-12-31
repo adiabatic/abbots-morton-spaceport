@@ -127,7 +127,7 @@ def build_table_diff(
     new_dir: Path = BUILD_OUT,
     *,
     after_font: Path | None = None,
-    spec=None,
+    checkout: Path | None = None,
     repo_root: Path = REPO_ROOT,
     batch_size: int = BATCH_SIZE,
     static_dir: Path = STATIC_DIR,
@@ -136,7 +136,7 @@ def build_table_diff(
     accept_method: str = sweep_record.METHOD,
     scan_threads: int | None = None,
 ) -> dict:
-    """Build the table-diff corpus into `out_dir` with `ams sweep review-corpus` (`review_corpus.build_corpus`) and return its manifest: the accepted build in `snapshot_dir` (a snapshot, `engine/review/snapshot.py`) against the build in `new_dir`, its tables, windows heads, `Senior-Regular.otf` (or `after_font`), `kern.tsv` and kerning inventory, each unit one visible change, found with `context` letters of context around each changed letter by a candidate scan `scan_threads` threads wide (None derives the width, `review_corpus.scan_threads`), the spec `spec`, or the store under `repo_root`, spelling the changed letters. `sweep_path` is where the accept's sweep writes its record (`engine/review/sweep_record.py`; the command passes the checkout's, and None reads none): when the record there is the one for these inputs, swept by `accept_method` beside this `context`, each configuration's texts it found are candidates beside the certificates. An empty diff gives a corpus with no units, and so does a `snapshot_dir` of None, the build of a machine with no snapshot, whose manifest's `baseline` says no snapshot is present and whose before font is the after font. `out_dir` is made first, so a build refused before the binary runs leaves it as a refused build in the binary does. A snapshot or an input the build refuses, and a build the binary cannot finish, end it with `SystemExit` and the message that says why (`review_corpus.CorpusRefusal`). It prints the orphan shards the build deleted, if any, its summary line (`review_corpus.summary_line`) and what differs between the fonts that no unit shows (`review_corpus.unshown_lines`)."""
+    """Build the table-diff corpus into `out_dir` with `ams sweep review-corpus` (`review_corpus.build_corpus`) and return its manifest: the accepted build in `snapshot_dir` (a snapshot, `engine/review/snapshot.py`) against the build in `new_dir`, its tables, windows heads, `Senior-Regular.otf` (or `after_font`), `kern.tsv` and kerning inventory, each unit one visible change, found with `context` letters of context around each changed letter by a candidate scan `scan_threads` threads wide (None derives the width, `review_corpus.scan_threads`), the rune files under `checkout`, or else under `repo_root`, spelling the changed letters. `sweep_path` is where the accept's sweep writes its record (`engine/review/sweep_record.py`; the command passes the checkout's, and None reads none): when the record there is the one for these inputs, swept by `accept_method` beside this `context`, each configuration's texts it found are candidates beside the certificates. An empty diff gives a corpus with no units, and so does a `snapshot_dir` of None, the build of a machine with no snapshot, whose manifest's `baseline` says no snapshot is present and whose before font is the after font. `out_dir` is made first, so a build refused before the binary runs leaves it as a refused build in the binary does. A snapshot or an input the build refuses, and a build the binary cannot finish, end it with `SystemExit` and the message that says why (`review_corpus.CorpusRefusal`). It prints the orphan shards the build deleted, if any, its summary line (`review_corpus.summary_line`) and what differs between the fonts that no unit shows (`review_corpus.unshown_lines`)."""
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     try:
@@ -145,7 +145,7 @@ def build_table_diff(
             snapshot_dir,
             new_dir,
             after_font=after_font,
-            spec=spec,
+            checkout=repo_root if checkout is None else checkout,
             repo_root=repo_root,
             batch_size=batch_size,
             static_dir=static_dir,

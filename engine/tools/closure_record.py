@@ -63,15 +63,23 @@ SPEC_READS = (
     "engine/schema/",
     "engine/ligature-omissions.yaml",
 )
+# The packages whose code the sweeps' commands run, and those of the sweeps' commands that load the rune store of the checkout their request names (`engine/sweep-blood/rune_store.blood`).
+SWEEP_PACKAGES = ("ams-blood", "kernel-blood", "spec-blood", "sweep-blood")
+STORE_COMMANDS = frozenset(("accept-apply", "accept-sweep", "review-corpus", "snapshot-take"))
 
 
-# Every group of commands whose child leaves a test's inputs traced (`program_child`): the kernel's; those of the sweeps and of the review, whose corpus build (`review-corpus`) copies the review app's files from the directory its request names, `engine/review/static/` in the checkout, and whose pin checks (`check-pins`, `check-texts`) read the glyph-name map their argv names, `postscript_glyph_names.yaml` in the checkout, without its caller reading them; the font builder's, whose font compile (`compile`) reads the glyph files and the glyph-name map its request names, the ones `fingerprint.font_data_paths` lists, and for Mono Departure Mono (`reference/DepartureMono-Regular.otf`), which its tests read too, and whose kern inventory (`kern-inventory`, and the last phase of `after-tables`) reads the Manual pages its request names, `kern_inventory.MANUAL_PAGES` in the checkout, and the glyph-name map; the builder's that read a whole checkout, which their argv names by its root or which is the one the program stands in (`CHECKOUT_COMMANDS`); and the spec loader's, which read the rune store their argv names, where `spec_load.load_arguments` names the checkout's own (the rune files under glyph_data/runes/, the registry, the kern glyph file, the schemas under engine/schema/ and the ligature-omission ledger) without their caller reading them, and whose digests (`digests`) are of the data files under the root their argv names: those but the ledger, the other glyph files, the glyph-name map, and the contact allow-list, which is no input of the suite (`cycle_paths.ENGINE_GATE_EXEMPT_PREFIXES`); the texts `read-yaml` reads come on its standard input, read by its parent. The sweeps' commands and the builder's also run a HarfBuzz library compiled from the source `uv.lock` pins.
+# Every group of commands whose child leaves a test's inputs traced (`program_child`): the kernel's; those of the sweeps and of the review, whose corpus build (`review-corpus`) copies the review app's files from the directory its request names, `engine/review/static/` in the checkout, and whose pin checks (`check-pins`, `check-texts`) read the glyph-name map their argv names, `postscript_glyph_names.yaml` in the checkout, without its caller reading them; those of the sweeps' that load the rune store of the checkout their request names, this one's where it names this one (`STORE_COMMANDS`), which read the files under glyph_data/ and engine/schema/ as well; the font builder's, whose font compile (`compile`) reads the glyph files and the glyph-name map its request names, the ones `fingerprint.font_data_paths` lists, and for Mono Departure Mono (`reference/DepartureMono-Regular.otf`), which its tests read too, and whose kern inventory (`kern-inventory`, and the last phase of `after-tables`) reads the Manual pages its request names, `kern_inventory.MANUAL_PAGES` in the checkout, and the glyph-name map; the builder's that read a whole checkout, which their argv names by its root or which is the one the program stands in (`CHECKOUT_COMMANDS`); and the spec loader's, which read the rune store their argv names, where `spec_load.load_arguments` names the checkout's own (the rune files under glyph_data/runes/, the registry, the kern glyph file, the schemas under engine/schema/ and the ligature-omission ledger) without their caller reading them, and whose digests (`digests`) are of the data files under the root their argv names: those but the ledger, the other glyph files, the glyph-name map, and the contact allow-list, which is no input of the suite (`cycle_paths.ENGINE_GATE_EXEMPT_PREFIXES`); the texts `read-yaml` reads come on its standard input, read by its parent. The sweeps' commands and the builder's also run a HarfBuzz library compiled from the source `uv.lock` pins.
 PROGRAMS = (
     Program("kernel", ("ams-blood", "kernel-blood")),
     Program(
         "sweep",
-        ("ams-blood", "kernel-blood", "sweep-blood"),
+        SWEEP_PACKAGES,
         ("uv.lock", "postscript_glyph_names.yaml", "engine/review/static/"),
+    ),
+    Program(
+        "store",
+        SWEEP_PACKAGES,
+        ("uv.lock", "postscript_glyph_names.yaml", "engine/review/static/", "glyph_data/", "engine/schema/"),
     ),
     Program(
         "build",
@@ -124,17 +132,20 @@ def hermetic_child(argv: object) -> bool:
 
 
 def program_child(argv: object) -> Program | None:
-    """The group of commands of `PROGRAMS` that a spawned command is one of, or None for a command that is not `ams`: the group whose name is the first word after the binary's, or the builder's, by the entry of `PROGRAMS` that holds what the command reads. A test that spawns one has traced inputs once the group's inputs (`contracts_closure.program_inputs`) are added to its closure, which `closure_of` does for every group its entry names. The script that has the program compiled, run with no arguments, counts as a command of the builder's: what it leaves is a binary of every package, whether or not it compiles one. With arguments it runs any command, so the test's inputs are untraced."""
+    """The group of commands of `PROGRAMS` that a spawned command is one of, or None for a command that is not `ams`: the group whose name is the first word after the binary's, or the store loaders' for a sweep command of `STORE_COMMANDS`, or the builder's, by the entry of `PROGRAMS` that holds what the command reads. A test that spawns one has traced inputs once the group's inputs (`contracts_closure.program_inputs`) are added to its closure, which `closure_of` does for every group its entry names. The script that has the program compiled, run with no arguments, counts as a command of the builder's: what it leaves is a binary of every package, whether or not it compiles one. With arguments it runs any command, so the test's inputs are untraced."""
     if not isinstance(argv, (list, tuple)) or not argv:
         return None
     try:
         head = os.path.basename(os.fsdecode(argv[0]))  # pyright: ignore[reportArgumentType]
         word = os.fsdecode(argv[1]) if len(argv) > 1 else ""  # pyright: ignore[reportArgumentType]
+        command = os.fsdecode(argv[2]) if len(argv) > 2 else ""  # pyright: ignore[reportArgumentType]
     except TypeError, ValueError:
         return None
     if head != PROGRAM_NAME and (head != SCRIPT_NAME or word):
         return None
     named = {program.group: program for program in PROGRAMS}
+    if word == "sweep" and command in STORE_COMMANDS:
+        return named["store"]
     return named["checkout"] if word in CHECKOUT_COMMANDS else named.get(word, named["build"])
 
 

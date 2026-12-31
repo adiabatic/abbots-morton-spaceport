@@ -218,12 +218,6 @@ def load_default_spec() -> ResolvedSpec:
     )
 
 
-def default_dump() -> bytes:
-    """Return the spec dump of this checkout's store as `kernel_io.spec_bytes` writes it (`ams-spec/1`, newline included), taken from the loader's document without rebuilding the spec, over the whole alphabet whatever the alphabet switch says. It warns and raises as `load_spec` does."""
-    document = _load_document(load_arguments(DEFAULT_RUNES_DIR, DEFAULT_REGISTRY_PATH, DEFAULT_SCHEMA_DIR))
-    return (json.dumps(document["spec"], separators=(",", ":")) + "\n").encode("utf-8")
-
-
 def switch_runes() -> tuple[str, ...] | None:
     """Return the rune names the alphabet switch (`RUNES_ENV`) lists, sorted and without repeats, or None when it is unset. The value is a comma-separated list of rune names, and blanks around a name are dropped. A set value that names nothing gives an empty tuple, which `narrowed` refuses."""
     value = os.environ.get(RUNES_ENV)

@@ -204,10 +204,10 @@ test "the scan's letters are the ones whose settlement changes, with the certifi
 }
 
 test "a sweep's request holds exactly its fields, each of its kind" {
-    let good = r#"{"format":"ams-accept-sweep-request/1","home":"h","tables":"t","record":"r","run":true,"context":2,"spec":null}"#
+    let good = r#"{"format":"ams-accept-sweep-request/2","home":"h","tables":"t","record":"r","run":true,"context":2,"checkout":"c"}"#
     let ask = parse_sweep_ask(good)?
-    assert ask.home == "h" && ask.tables == "t" && ask.record == "r" && ask.run && ask.context == 2 && ask.spec.is_none()
-    let changes = [(r#""run":true"#, r#""run":1"#), (r#""context":2"#, r#""context":2.0"#), (r#""context":2"#, r#""context":-1"#), (r#""spec":null"#, r#""spec":"""#), (r#""home":"h""#, r#""home":"""#), ("/1", "/2"), (r#","spec":null"#, ""), (r#""run""#, r#""extra":0,"run""#)]
+    assert ask.home == "h" && ask.tables == "t" && ask.record == "r" && ask.run && ask.context == 2 && ask.checkout == "c"
+    let changes = [(r#""run":true"#, r#""run":1"#), (r#""context":2"#, r#""context":2.0"#), (r#""context":2"#, r#""context":-1"#), (r#""checkout":"c""#, r#""checkout":"""#), (r#""checkout":"c""#, r#""checkout":null"#), (r#""home":"h""#, r#""home":"""#), ("/2", "/1"), (r#","checkout":"c""#, ""), (r#""run""#, r#""extra":0,"run""#)]
     for (from, to) in changes { assert (try parse_sweep_ask(good.replace(from, to))).is_err() }
 }
 

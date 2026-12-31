@@ -3,8 +3,6 @@
 A process that writes, a take, an install or a sweep, gets the read end of a pipe as its lifeline (`--lifeline`), whose write end this process holds until the binary is reaped and passes to no other child, so however this process ends, by any signal, SIGKILL among them, the kernel closes it and the binary stops: a take or an install leaves the home as it was or with the snapshot wholly installed, and a sweep writes no record. The binary takes SIGINT, SIGTERM and SIGHUP as its lifeline closing too, so a terminal's Ctrl-C, which reaches it beside this process, or a closed terminal window stops it the same way. An exception that ends this process's wait, a `KeyboardInterrupt` among them, closes the lifeline first and gives the binary `STOP_GRACE_SECONDS` to clean up and exit before it is killed, since SIGKILL is the one signal that leaves a take's staging directory behind (a later take removes it); a binary that says it was stopped after its commit and finishes what follows it (`FINISHING_PREFIX`, the accept's pointer and store after its take) is waited for up to `FINISH_WAIT_SECONDS` instead, and this process says so on the terminal. The binary's refusal, an exit of 1, raises `Refused` with its message, which the caller raises as its own error (`snapshot.SnapshotError`, `accept_sweep.SweepError`). An answer of another form, a usage error and any other failure of the binary raise `SnapshotAnswerError`, a `ams_program.RunError`; a binary that does not build raises `ams_program.BuildError`.
 
 A caller that must compile nothing passes `build=False`: the binary must then be the one its sources make (`ams_program.require_current`). `code_moved` says whether the Python this process loaded has changed on disk since, which a long-lived process that meets an answer it does not read names as the reason to restart.
-
-`write_spec` writes the spec's dump a take and a sweep read: the caller's spec, or this checkout's store as the loader dumps it (`spec_load.default_dump`), or another checkout's, loaded with its warnings suppressed. A store that does not load raises `Refused` with the loader's message on one line.
 """
 
 from __future__ import annotations
@@ -16,24 +14,19 @@ import subprocess
 import sys
 import threading
 import time
-import warnings
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from engine.pipeline import kernel_io, spec_load
-from engine.review.enrich import load_spec
 from engine.tools import ams_program, sweep_binary
 
-REPO_ROOT = Path(__file__).resolve().parent.parent.parent
-
 # The `format` values of `snapshot.blood`'s and `accept_sweep.blood`'s requests and answers.
-TAKE_REQUEST_FORMAT = "ams-snapshot-take-request/2"
+TAKE_REQUEST_FORMAT = "ams-snapshot-take-request/3"
 TAKE_ANSWER_FORMAT = "ams-snapshot-take/2"
 LOAD_ANSWER_FORMAT = "ams-snapshot-load/2"
 INSTALL_ANSWER_FORMAT = "ams-snapshot-install/2"
-SWEEP_REQUEST_FORMAT = "ams-accept-sweep-request/1"
-SWEEP_ANSWER_FORMAT = "ams-accept-sweep/1"
+SWEEP_REQUEST_FORMAT = "ams-accept-sweep-request/2"
+SWEEP_ANSWER_FORMAT = "ams-accept-sweep/2"
 ERROR_PREFIX = "ams sweep: "
 # How long a binary whose lifeline this process closed is given to clean up and exit before it is killed.
 STOP_GRACE_SECONDS = 5.0
@@ -70,7 +63,7 @@ class SnapshotAnswerError(ams_program.RunError):
 
 
 class Refused(Exception):
-    """The binary exited 1 with this message, or the spec a request needs does not load."""
+    """The binary exited 1 with this message."""
 
 
 @dataclass(frozen=True)
@@ -202,28 +195,3 @@ def answer(stdout: bytes, command: str, keys: frozenset[str], format_: str) -> d
     if not isinstance(found, dict) or found.keys() != keys or found.get("format") != format_:
         raise SnapshotAnswerError(f"{command} answered {str(found)[:300]}")
     return found
-
-
-def write_spec(spec, repo_root: Path, path: Path) -> Path:
-    """Write the spec's dump at `path` and return `path`, as the module docstring says. Raises `Refused` for a store that does not load."""
-    try:
-        if spec is not None:
-            kernel_io.write_spec(spec, path)
-        elif Path(repo_root).resolve() == REPO_ROOT.resolve():
-            with warnings.catch_warnings():
-                warnings.simplefilter("ignore")
-                path.write_bytes(spec_load.default_dump())
-        else:
-            with warnings.catch_warnings():
-                warnings.simplefilter("ignore")
-                kernel_io.write_spec(load_spec(Path(repo_root)), path)
-    except (
-        spec_load.SpecError,
-        ams_program.BuildError,
-        ams_program.RunError,
-        OSError,
-        ValueError,
-    ) as error:
-        message = "; ".join(part.strip() for part in str(error).splitlines() if part.strip())
-        raise Refused(f"the spec does not load: {message}") from None
-    return path

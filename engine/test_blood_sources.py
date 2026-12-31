@@ -67,8 +67,13 @@ def test_the_groups_are_the_packages_the_manifests_name():
 
     assert [home for home, text in manifests.items() if 'entry: "ams.main"' in text] == [MAIN_PACKAGE]
     assert set(GROUPS["checkout"]) == linked(MAIN_PACKAGE) == set(closure_record.PACKAGES)
-    assert {group: set(packages) for group, packages in GROUPS.items() if group != "checkout"} == {
-        group: {MAIN_PACKAGE} | linked(f"{group}-blood") for group in GROUPS if group != "checkout"
+    assert GROUPS["store"] == GROUPS["sweep"]
+    assert {
+        group: set(packages) for group, packages in GROUPS.items() if group not in {"checkout", "store"}
+    } == {
+        group: {MAIN_PACKAGE} | linked(f"{group}-blood")
+        for group in GROUPS
+        if group not in {"checkout", "store"}
     }
 
 

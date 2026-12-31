@@ -671,7 +671,6 @@ def test_the_code_digest_covers_every_module_the_kerning_routes_run():
 # The modules `status.py`'s imports reach outside the digest's lists and trees, each with why an edit to it cannot change what /status answers. `test_the_code_digest_covers_every_module_the_status_route_runs` walks the imports and keeps this list exact.
 STATUS_IMPORTS_OUTSIDE_THE_DIGEST = {
     "engine/review/__init__.py": "an empty package file",
-    "engine/review/enrich.py": "the spec loader `snapshot_exec.write_spec` uses for a take or a sweep, neither of which /status runs",
     "engine/tools/console.py": "the build's terminal lines",
     "engine/tools/cycle_paths.py": "the cycle's own paths, read by build and gate functions /status never calls",
     "engine/tools/lock_digest.py": "a digest of uv.lock that leaves the project's own version out, which /status never computes",

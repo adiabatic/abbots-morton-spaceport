@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from engine.fixtures import spec_facts, tree_copy
+from engine.fixtures import rune_store, spec_facts, tree_copy
 from engine.pipeline import labels
 from engine.pipeline import table as table_module
 from engine.pipeline.model import Condition, Pairing, PolicyRecord, Provenance, Unlock, When
@@ -73,11 +73,13 @@ def builds(tmp_path_factory):
     accepted = _mini_build(SPEC, root / "accepted", "fp-accepted")
     edited = _mini_build(EDITED, root / "edited", "fp-edited")
     home = root / "home"
-    return accepted, edited, snapshot.take(accepted, home, spec=SPEC), home
+    return accepted, edited, snapshot.take(accepted, home, repo_root=rune_store.checkout(SPEC)), home
 
 
 def _corpus(out: Path, taken: snapshot.Snapshot, new: Path, spec, **keywords) -> tuple[dict, list[dict]]:
-    manifest = build.build_table_diff(out, taken.directory, new, spec=spec, **keywords)
+    manifest = build.build_table_diff(
+        out, taken.directory, new, checkout=rune_store.checkout(spec), **keywords
+    )
     units = [
         unit
         for meta in manifest["classes"]
@@ -101,7 +103,7 @@ def _swept(
         store=root / "autosave.json",
         tables=tables,
         home=home,
-        spec=spec,
+        repo_root=rune_store.checkout(spec),
         say=said.append,
         threads=1,
         ordinary_context=context,
@@ -185,7 +187,7 @@ def test_a_rule_that_stops_applying_under_a_combination_alone_shows_where_its_te
     (unit,) = [unit for unit in units if unit["codepoints"] == TEXT]
     assert unit["configs"] == SS02_CHANGED and cell in unit["row_key"].split("; ")
     home = tmp_path / "home"
-    snapshot.take(_bare(accepted, tmp_path / "a"), home, spec=SPEC)
+    snapshot.take(_bare(accepted, tmp_path / "a"), home, repo_root=rune_store.checkout(SPEC))
     swept, _said = _swept(tmp_path, _bare(new, tmp_path / "e"), home, spec)
     record = swept.record
     assert record is not None
@@ -210,7 +212,7 @@ def test_a_junction_a_set_changes_one_way_and_a_combination_another_is_a_unit_fo
     spec = _with_policy(EDITED, "qsIt", extend=(*EDITED.runes["qsIt"].policy.extend, longer))
     new = _bare(_mini_build(spec, tmp_path / "new", "fp-new"), tmp_path / "e")
     home = tmp_path / "home"
-    taken = snapshot.take(_bare(accepted, tmp_path / "a"), home, spec=SPEC)
+    taken = snapshot.take(_bare(accepted, tmp_path / "a"), home, repo_root=rune_store.checkout(SPEC))
     cell = "settlement qsIt: qsIt.sole.en-y0.ex-y0.ex-ext-1 -> qsIt.sole.en-y0"
     _manifest, units = _corpus(tmp_path / "corpus", taken, new, spec)
     alone, both = [unit for unit in units if unit["codepoints"] == TEXT]
@@ -245,12 +247,12 @@ def test_the_accepts_sweep_finds_a_change_a_settled_configuration_shows_in_anoth
     bare_accepted = _without_certificates(tree_copy.copytree(accepted, tmp_path / "accepted"))
     bare_new = _without_certificates(tree_copy.copytree(new, tmp_path / "edited"))
     home = tmp_path / "home"
-    snapshot.take(bare_accepted, home, spec=SPEC)
+    snapshot.take(bare_accepted, home, repo_root=rune_store.checkout(SPEC))
     found = accept_sweep.ensure(
         store=tmp_path / "store" / "autosave.json",
         tables=bare_new,
         home=home,
-        spec=spec,
+        repo_root=rune_store.checkout(spec),
         say=lambda _line: None,
         threads=1,
         ordinary_context=0,
@@ -277,7 +279,7 @@ def test_the_accepts_sweep_finds_a_change_under_a_combination_the_corpus_does_no
         store=tmp_path / "own" / "autosave.json",
         tables=edited,
         home=home,
-        spec=EDITED,
+        repo_root=rune_store.checkout(EDITED),
         say=lambda _line: None,
         threads=1,
     )
@@ -287,13 +289,13 @@ def test_the_accepts_sweep_finds_a_change_under_a_combination_the_corpus_does_no
     bare_accepted = _without_certificates(tree_copy.copytree(accepted, tmp_path / "accepted"))
     bare_edited = _without_certificates(tree_copy.copytree(edited, tmp_path / "edited"))
     bare_home = tmp_path / "home"
-    bare = snapshot.take(bare_accepted, bare_home, spec=SPEC)
+    bare = snapshot.take(bare_accepted, bare_home, repo_root=rune_store.checkout(SPEC))
     store = tmp_path / "store" / "autosave.json"
     found = accept_sweep.ensure(
         store=store,
         tables=bare_edited,
         home=bare_home,
-        spec=EDITED,
+        repo_root=rune_store.checkout(EDITED),
         say=lambda _line: None,
         threads=1,
         ordinary_context=0,
@@ -339,7 +341,7 @@ def test_a_change_is_found_where_a_letter_gains_or_loses_a_set(tmp_path, which):
     accepted = _without_certificates(_mini_build(before, tmp_path / "a", "fp-a"))
     edited = _without_certificates(_mini_build(after, tmp_path / "e", "fp-e"))
     home = tmp_path / "home"
-    taken = snapshot.take(accepted, home, spec=before)
+    taken = snapshot.take(accepted, home, repo_root=rune_store.checkout(before))
     found, _said = _swept(tmp_path, edited, home, after)
     assert found.record is not None
     assert ("ss03+ss04", "settlement qsIt: qsIt.sole.en-y0.ex-y0.ex-ext-1 -> qsIt.sole.en-y0", TEXT) in [
@@ -355,7 +357,7 @@ def test_a_changed_rule_of_the_table_that_no_unit_shows_is_named(builds, tmp_pat
     """At a context of 0 and with no certificate the corpus holds no text that shows the broken junction, and no settled configuration's rules changed; the manifest names the letter whose rules did, so the corpus is not read as no change. At a context of 1, which the scan widens by a letter for a combination of two groups, the text is among its candidates and nothing is left to name."""
     accepted, edited, _taken, _home = builds
     accepted, edited = _bare(accepted, tmp_path / "a"), _bare(edited, tmp_path / "e")
-    taken = snapshot.take(accepted, tmp_path / "home", spec=SPEC)
+    taken = snapshot.take(accepted, tmp_path / "home", repo_root=rune_store.checkout(SPEC))
     manifest, units = _corpus(tmp_path / "blind", taken, edited, EDITED, context=0)
     assert units == [] and set(manifest["table_rows"]) == {table_module.TABLE}
     (line,) = manifest["font_changes"]["unshown"]
@@ -395,7 +397,9 @@ def test_a_new_glyph_that_no_text_shows_keeps_its_own_unit(builds, tmp_path):
     half = Condition(family=("qsDay",), stance=("half",))
     spec = _extended(half, Condition(family=("qsTea",), then=Condition(family=("qsMay",))))
     edited = _bare(_mini_build(spec, tmp_path / "new", "fp-new"), tmp_path / "e")
-    taken = snapshot.take(_bare(accepted, tmp_path / "a"), tmp_path / "home", spec=SPEC)
+    taken = snapshot.take(
+        _bare(accepted, tmp_path / "a"), tmp_path / "home", repo_root=rune_store.checkout(SPEC)
+    )
     manifest, units = _corpus(tmp_path / "corpus", taken, edited, spec, context=0)
     assert manifest["font_changes"]["glyphs"] == {"added": 1}
     assert [unit["row_key"] for unit in units] == [f"glyph {LONG}: added"]
@@ -405,7 +409,7 @@ def test_a_redrawn_glyph_that_only_a_combination_reaches_shows_a_text_of_its_own
     """No settled configuration's certificate settles to the glyph, so its unit's text is one of the table's certificates, under every combination whose run holds it."""
     spec = _extended()
     accepted = _mini_build(spec, tmp_path / "a", "fp-a")
-    taken = snapshot.take(accepted, tmp_path / "home", spec=spec)
+    taken = snapshot.take(accepted, tmp_path / "home", repo_root=rune_store.checkout(spec))
     edited = tree_copy.copytree(accepted, tmp_path / "e")
     font = _opened(edited / "Senior-Regular.otf")
     drawn = font["CFF "].cff.topDictIndex[0].CharStrings

@@ -5,7 +5,7 @@
    "snapshot-take",
    "-"
   ],
-  "input": "{\"format\": \"ams-snapshot-take-request/2\", \"tables\": \"@AT@/before\", \"home\": \"@AT@/home\", \"spec\": \"@AT@/spec.json\", \"source\": \"before\", \"python\": \"3.15.2\"}",
+  "input": "{\"format\": \"ams-snapshot-take-request/3\", \"tables\": \"@AT@/before\", \"home\": \"@AT@/home\", \"checkout\": \"@AT@/checkout\", \"source\": \"before\", \"python\": \"3.15.2\"}",
   "masks": [
    "taken_at",
    "ran_at",
@@ -86,7 +86,7 @@
    "-",
    "--threads=1"
   ],
-  "input": "{\"format\": \"ams-accept-sweep-request/1\", \"home\": \"@AT@/home\", \"tables\": \"@AT@/after\", \"record\": \"@AT@/var/review/accept-sweep.json\", \"run\": false, \"context\": 0, \"spec\": \"@AT@/spec.json\"}",
+  "input": "{\"format\": \"ams-accept-sweep-request/2\", \"home\": \"@AT@/home\", \"tables\": \"@AT@/after\", \"record\": \"@AT@/var/review/accept-sweep.json\", \"run\": false, \"context\": 0, \"checkout\": \"@AT@/checkout\"}",
   "masks": [
    "taken_at",
    "ran_at",
@@ -100,7 +100,7 @@
   "expect": {
    "status": 0,
    "answer": {
-    "format": "ams-accept-sweep/1",
+    "format": "ams-accept-sweep/2",
     "state": "answered",
     "swept": false,
     "record": null
@@ -116,7 +116,7 @@
    "-",
    "--threads=2"
   ],
-  "input": "{\"format\": \"ams-accept-sweep-request/1\", \"home\": \"@AT@/home\", \"tables\": \"@AT@/after\", \"record\": \"@AT@/var/review/accept-sweep.json\", \"run\": true, \"context\": 1, \"spec\": \"@AT@/spec.json\"}",
+  "input": "{\"format\": \"ams-accept-sweep-request/2\", \"home\": \"@AT@/home\", \"tables\": \"@AT@/after\", \"record\": \"@AT@/var/review/accept-sweep.json\", \"run\": true, \"context\": 1, \"checkout\": \"@AT@/checkout\"}",
   "masks": [
    "taken_at",
    "ran_at",
@@ -164,7 +164,7 @@
    "accept-sweep",
    "-"
   ],
-  "input": "{\"format\": \"ams-accept-sweep-request/1\", \"home\": \"@AT@/home\", \"tables\": \"@AT@/after\", \"record\": \"@AT@/var/review/accept-sweep.json\", \"run\": true, \"context\": 1, \"spec\": \"@AT@/spec.json\"}",
+  "input": "{\"format\": \"ams-accept-sweep-request/2\", \"home\": \"@AT@/home\", \"tables\": \"@AT@/after\", \"record\": \"@AT@/var/review/accept-sweep.json\", \"run\": true, \"context\": 1, \"checkout\": \"@AT@/checkout\"}",
   "masks": [
    "taken_at",
    "ran_at",
@@ -199,7 +199,7 @@
    "-",
    "--now=2026-12-17T12:00:00Z"
   ],
-  "input": "{\"format\": \"ams-accept-apply-request/2\", \"mode\": \"plan\", \"store\": \"@AT@/verdicts-autosave.json\", \"corpus\": \"@AT@/engine/out/review\", \"tables\": \"@AT@/after\", \"home\": \"@AT@/home\", \"pointer\": \"@AT@/engine/review-snapshot.json\", \"retake\": false, \"checked\": null, \"git\": {\"commit\": null, \"digest\": null}, \"sweep\": null, \"take\": null}",
+  "input": "{\"format\": \"ams-accept-apply-request/3\", \"mode\": \"plan\", \"store\": \"@AT@/verdicts-autosave.json\", \"corpus\": \"@AT@/engine/out/review\", \"tables\": \"@AT@/after\", \"home\": \"@AT@/home\", \"pointer\": \"@AT@/engine/review-snapshot.json\", \"retake\": false, \"checked\": null, \"git\": {\"commit\": null, \"digest\": null}, \"sweep\": null, \"take\": null}",
   "masks": [
    "taken_at",
    "ran_at",
@@ -236,7 +236,7 @@
    "-",
    "--now=2026-12-17T12:00:00Z"
   ],
-  "input": "{\"format\": \"ams-accept-apply-request/2\", \"mode\": \"plan\", \"store\": \"@AT@/verdicts-autosave.json\", \"corpus\": \"@AT@/engine/out/review\", \"tables\": \"@AT@/after\", \"home\": \"@AT@/home\", \"pointer\": \"@AT@/engine/review-snapshot.json\", \"retake\": false, \"checked\": null, \"git\": {\"commit\": null, \"digest\": null}, \"sweep\": null, \"take\": {\"spec\": \"@AT@/spec.json\", \"source\": \"after\", \"python\": \"3.15.2\"}}",
+  "input": "{\"format\": \"ams-accept-apply-request/3\", \"mode\": \"plan\", \"store\": \"@AT@/verdicts-autosave.json\", \"corpus\": \"@AT@/engine/out/review\", \"tables\": \"@AT@/after\", \"home\": \"@AT@/home\", \"pointer\": \"@AT@/engine/review-snapshot.json\", \"retake\": false, \"checked\": null, \"git\": {\"commit\": null, \"digest\": null}, \"sweep\": null, \"take\": {\"checkout\": \"@AT@/checkout\", \"source\": \"after\", \"python\": \"3.15.2\"}}",
   "masks": [
    "taken_at",
    "ran_at",
@@ -263,7 +263,7 @@
    "-",
    "--now=2026-12-17T12:00:00Z"
   ],
-  "input": "{\"format\": \"ams-accept-apply-request/2\", \"mode\": \"apply\", \"store\": \"@AT@/verdicts-autosave.json\", \"corpus\": \"@AT@/engine/out/review\", \"tables\": \"@AT@/after\", \"home\": \"@AT@/home\", \"pointer\": \"@AT@/engine/review-snapshot.json\", \"retake\": false, \"checked\": null, \"git\": {\"commit\": null, \"digest\": null}, \"sweep\": null, \"take\": {\"spec\": \"@AT@/spec.json\", \"source\": \"after\", \"python\": \"3.15.2\"}}",
+  "input": "{\"format\": \"ams-accept-apply-request/3\", \"mode\": \"apply\", \"store\": \"@AT@/verdicts-autosave.json\", \"corpus\": \"@AT@/engine/out/review\", \"tables\": \"@AT@/after\", \"home\": \"@AT@/home\", \"pointer\": \"@AT@/engine/review-snapshot.json\", \"retake\": false, \"checked\": null, \"git\": {\"commit\": null, \"digest\": null}, \"sweep\": null, \"take\": {\"checkout\": \"@AT@/checkout\", \"source\": \"after\", \"python\": \"3.15.2\"}}",
   "masks": [
    "taken_at",
    "ran_at",
@@ -293,7 +293,7 @@
    "-",
    "--now=2026-12-17T12:00:00Z"
   ],
-  "input": "{\"format\": \"ams-accept-apply-request/2\", \"mode\": \"apply\", \"store\": \"@AT@/verdicts-autosave.json\", \"corpus\": \"@AT@/engine/out/review\", \"tables\": \"@AT@/after\", \"home\": \"@AT@/home\", \"pointer\": \"@AT@/engine/review-snapshot.json\", \"retake\": false, \"checked\": null, \"git\": {\"commit\": null, \"digest\": null}, \"sweep\": null, \"take\": {\"spec\": \"@AT@/spec.json\", \"source\": \"after\", \"python\": \"3.15.2\"}}",
+  "input": "{\"format\": \"ams-accept-apply-request/3\", \"mode\": \"apply\", \"store\": \"@AT@/verdicts-autosave.json\", \"corpus\": \"@AT@/engine/out/review\", \"tables\": \"@AT@/after\", \"home\": \"@AT@/home\", \"pointer\": \"@AT@/engine/review-snapshot.json\", \"retake\": false, \"checked\": null, \"git\": {\"commit\": null, \"digest\": null}, \"sweep\": null, \"take\": {\"checkout\": \"@AT@/checkout\", \"source\": \"after\", \"python\": \"3.15.2\"}}",
   "masks": [
    "taken_at",
    "ran_at",
@@ -324,7 +324,7 @@
    "-",
    "--now=2026-12-17T12:00:00Z"
   ],
-  "input": "{\"format\": \"ams-accept-apply-request/2\", \"mode\": \"apply\", \"store\": \"@AT@/verdicts-autosave.json\", \"corpus\": \"@AT@/engine/out/review\", \"tables\": \"@AT@/after\", \"home\": \"@AT@/home\", \"pointer\": \"@AT@/engine/review-snapshot.json\", \"retake\": false, \"checked\": null, \"git\": {\"commit\": null, \"digest\": null}, \"sweep\": null, \"take\": {\"spec\": \"@AT@/spec.json\", \"source\": \"after\", \"python\": \"3.15.2\"}}",
+  "input": "{\"format\": \"ams-accept-apply-request/3\", \"mode\": \"apply\", \"store\": \"@AT@/verdicts-autosave.json\", \"corpus\": \"@AT@/engine/out/review\", \"tables\": \"@AT@/after\", \"home\": \"@AT@/home\", \"pointer\": \"@AT@/engine/review-snapshot.json\", \"retake\": false, \"checked\": null, \"git\": {\"commit\": null, \"digest\": null}, \"sweep\": null, \"take\": {\"checkout\": \"@AT@/checkout\", \"source\": \"after\", \"python\": \"3.15.2\"}}",
   "masks": [
    "taken_at",
    "ran_at",
@@ -395,7 +395,7 @@
    "-",
    "--now=2026-12-17T12:00:00Z"
   ],
-  "input": "{\"format\": \"ams-accept-apply-request/2\", \"mode\": \"plan\", \"store\": \"@AT@/verdicts-autosave.json\", \"corpus\": \"@AT@/engine/out/review\", \"tables\": \"@AT@/after\", \"home\": \"@AT@/home\", \"pointer\": \"@AT@/engine/review-snapshot.json\", \"retake\": true, \"checked\": null, \"git\": {\"commit\": null, \"digest\": null}, \"sweep\": null, \"take\": null}",
+  "input": "{\"format\": \"ams-accept-apply-request/3\", \"mode\": \"plan\", \"store\": \"@AT@/verdicts-autosave.json\", \"corpus\": \"@AT@/engine/out/review\", \"tables\": \"@AT@/after\", \"home\": \"@AT@/home\", \"pointer\": \"@AT@/engine/review-snapshot.json\", \"retake\": true, \"checked\": null, \"git\": {\"commit\": null, \"digest\": null}, \"sweep\": null, \"take\": null}",
   "masks": [
    "taken_at",
    "ran_at",
@@ -433,7 +433,7 @@
    "-",
    "--now=2026-12-17T12:00:00Z"
   ],
-  "input": "{\"format\": \"ams-accept-apply-request/2\", \"mode\": \"apply\", \"store\": \"@AT@/verdicts-autosave.json\", \"corpus\": \"@AT@/engine/out/review\", \"tables\": \"@AT@/after\", \"home\": \"@AT@/home\", \"pointer\": \"@AT@/engine/review-snapshot.json\", \"retake\": true, \"checked\": {\"font\": \"@SHA256:sweep-commands:snapshot/after/Senior-Regular.otf@\", \"tables\": \"fp-fixture\"}, \"git\": {\"commit\": null, \"digest\": null}, \"sweep\": null, \"take\": {\"spec\": \"@AT@/spec.json\", \"source\": \"after\", \"python\": \"3.15.2\"}}",
+  "input": "{\"format\": \"ams-accept-apply-request/3\", \"mode\": \"apply\", \"store\": \"@AT@/verdicts-autosave.json\", \"corpus\": \"@AT@/engine/out/review\", \"tables\": \"@AT@/after\", \"home\": \"@AT@/home\", \"pointer\": \"@AT@/engine/review-snapshot.json\", \"retake\": true, \"checked\": {\"font\": \"@SHA256:sweep-commands:snapshot/after/Senior-Regular.otf@\", \"tables\": \"fp-fixture\"}, \"git\": {\"commit\": null, \"digest\": null}, \"sweep\": null, \"take\": {\"checkout\": \"@AT@/checkout\", \"source\": \"after\", \"python\": \"3.15.2\"}}",
   "masks": [
    "taken_at",
    "ran_at",
@@ -469,7 +469,7 @@
    "snapshot-take",
    "-"
   ],
-  "input": "{\"format\": \"ams-snapshot-take-request/2\", \"tables\": \"@AT@/before\", \"home\": \"@AT@/other\", \"spec\": \"@AT@/spec.json\", \"source\": \"before\", \"python\": \"3.15.2\"}",
+  "input": "{\"format\": \"ams-snapshot-take-request/3\", \"tables\": \"@AT@/before\", \"home\": \"@AT@/other\", \"checkout\": \"@AT@/checkout\", \"source\": \"before\", \"python\": \"3.15.2\"}",
   "masks": [
    "taken_at",
    "ran_at",
@@ -558,7 +558,7 @@
    "accept-sweep",
    "-"
   ],
-  "input": "{\"format\": \"ams-accept-sweep-request/1\", \"home\": \"@AT@/home\", \"tables\": \"@AT@/font alone\", \"record\": \"@AT@/var/review/accept-sweep.json\", \"run\": true, \"context\": 0, \"spec\": \"@AT@/spec.json\"}",
+  "input": "{\"format\": \"ams-accept-sweep-request/2\", \"home\": \"@AT@/home\", \"tables\": \"@AT@/font alone\", \"record\": \"@AT@/var/review/accept-sweep.json\", \"run\": true, \"context\": 0, \"checkout\": \"@AT@/checkout\"}",
   "masks": [
    "taken_at",
    "ran_at",
@@ -592,7 +592,7 @@
    "-",
    "--threads=1"
   ],
-  "input": "{\"format\": \"ams-accept-sweep-request/1\", \"home\": \"@AT@/home\", \"tables\": \"@AT@/before\", \"record\": \"@AT@/var/review/accept-sweep.json\", \"run\": true, \"context\": 0, \"spec\": \"@AT@/spec.json\"}",
+  "input": "{\"format\": \"ams-accept-sweep-request/2\", \"home\": \"@AT@/home\", \"tables\": \"@AT@/before\", \"record\": \"@AT@/var/review/accept-sweep.json\", \"run\": true, \"context\": 0, \"checkout\": \"@AT@/checkout\"}",
   "masks": [
    "taken_at",
    "ran_at",

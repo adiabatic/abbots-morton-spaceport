@@ -490,7 +490,7 @@ def test_a_change_that_only_two_sets_together_show_is_swept_reviewed_and_accepte
     first = json.loads((builds / sweep_commands.NAME / "taken" / "combinations-a.json").read_text())["digest"]
     new, old = taken[:12], first[:12]
     accept_request = {
-        "format": "ams-accept-apply-request/2",
+        "format": "ams-accept-apply-request/3",
         "mode": "apply",
         "store": "@AT@/verdicts-autosave.json",
         "corpus": "@AT@/engine/out/review",
@@ -501,7 +501,7 @@ def test_a_change_that_only_two_sets_together_show_is_swept_reviewed_and_accepte
         "checked": None,
         "git": {"commit": None, "digest": None},
         "sweep": None,
-        "take": {"spec": "@AT@/spec.json", "source": "b", "python": "3.15.2"},
+        "take": {"checkout": "@AT@/checkout", "source": "b", "python": "3.15.2"},
     }
     accept = SimpleNamespace(
         program="sweep",

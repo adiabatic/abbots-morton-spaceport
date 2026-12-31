@@ -158,15 +158,15 @@ test "stale staging is removed, and a running take's is left" {
     }
 }
 
-priv const GOOD_REQUEST: str = "{\"format\":\"ams-snapshot-take-request/2\",\"tables\":\"t\",\"home\":\"h\",\"spec\":\"s.json\",\"source\":\"engine/out/build\",\"python\":\"3.15.2\"}"
+priv const GOOD_REQUEST: str = "{\"format\":\"ams-snapshot-take-request/3\",\"tables\":\"t\",\"home\":\"h\",\"checkout\":\"c\",\"source\":\"engine/out/build\",\"python\":\"3.15.2\"}"
 
 test "a take's request is read strictly" {
-    assert parse_take_request(GOOD_REQUEST)? == TakeRequest { tables: "t", home: "h", spec: "s.json", source: "engine/out/build", python: "3.15.2" }
+    assert parse_take_request(GOOD_REQUEST)? == TakeRequest { tables: "t", home: "h", checkout: "c", source: "engine/out/build", python: "3.15.2" }
     let cases: Vec<(str, str, str)> = [
-        (",\"spec\"", ",\"configs\":[\"default\"],\"spec\"", "the request holds \"configs\", which is not one of its fields"),
+        (",\"checkout\"", ",\"configs\":[\"default\"],\"checkout\"", "the request holds \"configs\", which is not one of its fields"),
         ("\"h\"", "\"\"", "home is empty"),
-        ("\"s.json\"", "null", "spec is null, not a string"),
-        ("request/2", "request/1", "not an ams-snapshot-take-request/2 request: its format is \"ams-snapshot-take-request/1\""),
+        ("\"c\"", "null", "checkout is null, not a string"),
+        ("request/3", "request/2", "not an ams-snapshot-take-request/3 request: its format is \"ams-snapshot-take-request/2\""),
         (",\"python\":\"3.15.2\"", "", "the request has no \"python\""),
     ]
     for case in cases {
@@ -200,18 +200,18 @@ test "a table's rows are every line but the comments, the column line and the bl
     assert rows == ["qsIt\t-\tqsIt.a\n", "qsTea@ss03\t-\n", "qsOy"]
 }
 
-/// Writes a build of ·Ah's rule and the ligature's.
+/// Writes a build of ·Ah's rule and the ligature's, with the rune files it is of in `store`.
 priv fn write_build(directory: str) needs { std.sys.Fs, Posix } fails { SweepError } {
     make_directories(directory) catch { std.os.Errno { .. } => { assert false } }
     write_tables(directory, ams_kernel.EVERY_SET, "qsAh|-|-|-|-|-|qsAh.b|-|\nqsBay_qsAh|-|-|-|-|-|lig|-|\n", "a|b|y0|0|f\n", false)?
     write_config_windows(directory, ams_kernel.EVERY_SET, TWO_RULES.replace("\"default\"", "\"${ams_kernel.EVERY_SET}\""), "a|b|c|d|e|f|1\n", "+|b|b|c|d|e|f|2\n")?
-    write_file("$directory/spec.json", std.bytes.of_str(small_spec()))?
+    write_small_store("$directory/store")?
     write_file("$directory/$FONT_NAME", b"a font")?
     write_file("$directory/$KERN_SOURCE", b"kern\n")?
 }
 
 /// The request to take such a build into a home.
-priv fn build_take(build: str, home: str) -> TakeRequest { TakeRequest { tables: build.clone(), home: home.clone(), spec: "$build/spec.json", source: "build", python: "3.15.2" } }
+priv fn build_take(build: str, home: str) -> TakeRequest { TakeRequest { tables: build.clone(), home: home.clone(), checkout: "$build/store", source: "build", python: "3.15.2" } }
 
 test "a take installs a snapshot that loads, a second take of the build keeps it, and a changed file is refused" {
     provide { std.sys.Host, std.tasks.PoolTasks, Posix } {

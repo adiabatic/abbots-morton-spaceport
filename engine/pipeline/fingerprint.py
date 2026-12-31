@@ -160,26 +160,14 @@ REVIEW_TOOL_MODULES = frozenset(
 )
 
 
-# The modules of engine/pipeline that decide something of the corpus, as repo-relative paths: the alphabet the request names (`alphabet.py`, and `labels.py`, by which it reads a narrowed one), and the spec's dump, which `spec_load.py` takes from the loader and `kernel_io.py` writes for a spec in memory, with the fields `model.py` declares. No stamp of a build holds them, since no build runs them. engine/test_review_code_closure.py holds every module of engine/pipeline that the corpus build reaches to this list or to its own of the ones that decide nothing.
-REVIEW_PIPELINE_MODULES = frozenset(
-    {
-        "engine/pipeline/alphabet.py",
-        "engine/pipeline/kernel_io.py",
-        "engine/pipeline/labels.py",
-        "engine/pipeline/model.py",
-        "engine/pipeline/spec_load.py",
-    }
-)
-
-
 def review_code_paths(repo_root: Path) -> list[Path]:
-    """Return the code the corpus build runs that no other component of its fingerprint covers: engine/review/*.py without `REVIEW_NON_BUILD_MODULES`, the modules the corpus build never imports, so an edit the build cannot execute does not make the corpus stale: the command line and the binary's caller; the modules `REVIEW_PIPELINE_MODULES` names, which give the caller the alphabet and the spec; and the engine/tools modules `REVIEW_TOOL_MODULES` names, which have the program compiled and start its sweep commands. The program, which builds the corpus (`ams sweep review-corpus`), is in the component by the digest of its code (`review_code_lines`). serve.py is the dev server and verdict_store.py the store it keeps; status.py is the readiness check, store_lock.py the lock every writer of the verdict store holds, and landing.py writes the command line of the land, which moves a pass's corpus into place and carries the store onto it (`ams sweep land`). accept.py accepts a table-diff corpus's changes by taking a new snapshot of the accepted build, and remakes a missing snapshot, and accept_sweep.py runs the accept's sweep, `ams sweep accept-sweep`, which writes its record, which the build reads through sweep_record.py. kern_routes.py is the server's kerning routes and kern_writer.py the block writer and journal they write through, which read `engine/out/build` and the rune files, write the rune files' `kern:` blocks and `var/kern/`, and touch nothing of the corpus; kern_changes.py reads which kern values differ from the accepted build's and which of those are approved, for those routes, the readiness check and the accept. engine/test_review_code_closure.py checks this set in both directions against the import graph of build.py."""
+    """Return the code the corpus build runs that no other component of its fingerprint covers: engine/review/*.py without `REVIEW_NON_BUILD_MODULES`, the modules the corpus build never imports, so an edit the build cannot execute does not make the corpus stale: the command line and the binary's caller; and the engine/tools modules `REVIEW_TOOL_MODULES` names, which have the program compiled and start its sweep commands. The program, which builds the corpus (`ams sweep review-corpus`), is in the component by the digest of its code (`review_code_lines`). serve.py is the dev server and verdict_store.py the store it keeps; status.py is the readiness check, store_lock.py the lock every writer of the verdict store holds, and landing.py writes the command line of the land, which moves a pass's corpus into place and carries the store onto it (`ams sweep land`). accept.py accepts a table-diff corpus's changes by taking a new snapshot of the accepted build, and remakes a missing snapshot, and accept_sweep.py runs the accept's sweep, `ams sweep accept-sweep`, which writes its record, which the build reads through sweep_record.py. kern_routes.py is the server's kerning routes and kern_writer.py the block writer and journal they write through, which read `engine/out/build` and the rune files, write the rune files' `kern:` blocks and `var/kern/`, and touch nothing of the corpus; kern_changes.py reads which kern values differ from the accepted build's and which of those are approved, for those routes, the readiness check and the accept. engine/test_review_code_closure.py checks this set in both directions against the import graph of build.py."""
     root = Path(repo_root)
     return sorted(
         path
         for path in (root / "engine" / "review").glob("*.py")
         if path.name not in REVIEW_NON_BUILD_MODULES
-    ) + sorted(root / relative for relative in REVIEW_PIPELINE_MODULES | REVIEW_TOOL_MODULES)
+    ) + sorted(root / relative for relative in REVIEW_TOOL_MODULES)
 
 
 def review_code_lines(repo_root: Path) -> list[str]:

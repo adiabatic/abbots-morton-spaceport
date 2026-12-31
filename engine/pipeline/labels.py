@@ -1,7 +1,4 @@
-"""What the modules that read a spec share of its alphabet and its configurations: the spec's alphabet, a configuration's feature set, and the configurations the font is accepted under. The program states the same configurations for its own (`engine/build-blood/build_inputs.blood`), which engine/test_labels.py holds to these.
-
-This module imports only `model` from the repository. `engine/test_review_code_closure.py` checks the import list.
-"""
+"""What the modules that read a spec share of its alphabet and its configurations: the spec's alphabet, a configuration's feature set, and the configurations the font is accepted under. The program states the same configurations for its own (`engine/build-blood/build_inputs.blood`), which engine/test_labels.py holds to these."""
 
 from __future__ import annotations
 

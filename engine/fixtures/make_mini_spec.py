@@ -1,4 +1,4 @@
-"""Write `engine/build-blood/fixtures/mini-spec.json`, the pipeline's mini fixture spec's dump (`kernel_io.spec_bytes` of `fixtures.mini_spec`), which tests of the build package and the accept's tests read. `engine/test_review_accept_sweep.py` holds the file to what `data` makes.
+"""Write `engine/build-blood/fixtures/mini-spec.json`, the pipeline's mini fixture spec's dump (`kernel_io.spec_bytes` of `fixtures.mini_spec`), which tests of the build package read. `engine/test_review_accept_sweep.py` holds the file to what `data` makes.
 
 Run it from the repository root, after a change to the mini fixture spec, with `uv run python -m engine.fixtures.make_mini_spec`.
 """

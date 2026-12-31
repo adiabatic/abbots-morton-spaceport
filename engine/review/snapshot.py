@@ -29,7 +29,6 @@ import platform
 import re
 import subprocess
 import sys
-import tempfile
 from collections.abc import Iterator
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
@@ -175,30 +174,27 @@ def take(
     tables_dir: Path = BUILD_DIR,
     home: Path = DEFAULT_HOME,
     *,
-    spec=None,
     repo_root: Path = REPO_ROOT,
 ) -> Snapshot:
-    """Take a snapshot of the build in `tables_dir` into `home` in the binary (`ams sweep snapshot-take`, with a lifeline) and make it the current one. The table must have its settlement and join files and a windows head that reads, the head's rules must be the settlement table's rules, input for input, and every part of its windows rows must be the one its head records; `Senior-Regular.otf` and `kern.tsv` must be there, and `current` under `home`, when there is one, must name a snapshot directory there. A refusal raises `SnapshotError` and leaves `home` as it was. `spec` spells the certificates out and defaults to the spec of the store under `repo_root` (`snapshot_exec.write_spec`), which must be the one the build was loaded from; one that does not load is a refusal.
+    """Take a snapshot of the build in `tables_dir` into `home` in the binary (`ams sweep snapshot-take`, with a lifeline) and make it the current one. The table must have its settlement and join files and a windows head that reads, the head's rules must be the settlement table's rules, input for input, and every part of its windows rows must be the one its head records; `Senior-Regular.otf` and `kern.tsv` must be there, and `current` under `home`, when there is one, must name a snapshot directory there. A refusal raises `SnapshotError` and leaves `home` as it was. The binary spells the certificates out over the spec of the rune files under `repo_root`, which must be the ones the build was loaded from, and rune files that do not load are a refusal; the record's `source` is `tables_dir` relative to `repo_root`.
 
     The files are written into a staging directory under `home` and renamed into place under the digest's first `DIGEST_NAME_LENGTH` hex digits, so a reader never sees a half-written snapshot; a directory already holding that digest is left as it is. `current` is then pointed at it, and, when `current` named a snapshot that is there, every other snapshot directory but that one is deleted (`Current.prunes`). Two takes into one home at once are kept apart by their staging directories, but two of one build can still refuse one of them, its rename meeting the other's directory: the accept's pass and store locks, not the take, rule that out.
     """
     tables_dir, home = Path(tables_dir), Path(home)
-    with tempfile.TemporaryDirectory(prefix="snapshot-take-spec-") as scratch:
-        try:
-            spec_path = snapshot_exec.write_spec(spec, repo_root, Path(scratch) / "spec.json")
-            request = {
-                "format": snapshot_exec.TAKE_REQUEST_FORMAT,
-                "tables": str(tables_dir),
-                "home": str(home),
-                "spec": str(spec_path),
-                "source": _relative(tables_dir, repo_root),
-                "python": platform.python_version(),
-            }
-            ran = snapshot_exec.run(
-                ["snapshot-take", "-"], json.dumps(request).encode(), lifeline=True, say=_warn
-            )
-        except snapshot_exec.Refused as refusal:
-            raise SnapshotError(str(refusal)) from None
+    request = {
+        "format": snapshot_exec.TAKE_REQUEST_FORMAT,
+        "tables": str(tables_dir),
+        "home": str(home),
+        "checkout": str(Path(repo_root)),
+        "source": _relative(tables_dir, repo_root),
+        "python": platform.python_version(),
+    }
+    try:
+        ran = snapshot_exec.run(
+            ["snapshot-take", "-"], json.dumps(request).encode(), lifeline=True, say=_warn
+        )
+    except snapshot_exec.Refused as refusal:
+        raise SnapshotError(str(refusal)) from None
     return _installed(ran.stdout, "snapshot-take", snapshot_exec.TAKE_ANSWER_FORMAT)
 
 

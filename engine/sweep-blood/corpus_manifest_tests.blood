@@ -19,7 +19,7 @@ priv fn one_unit_corpus(at: str, kind: str) -> str needs { std.sys.Host, std.tas
         ("snapshot", "\"$at/snapshot\""), ("resolved", r#"{"snapshot": "AT/snapshot", "new": "AT/new", "before_font": "AT/new/f.otf", "after_font": "AT/new/f.otf"}"#.replace("AT", at)),
     ]))?
     let digest = file_sha256(request.after_font)?
-    let inputs = CorpusInputs { before_font: request.after_font.clone(), before_digest: digest.clone(), after_digest: digest, tables: .None, sweep: .None, snapshot: .Some(taken), workers: 1 }
+    let inputs = CorpusInputs { before_font: request.after_font.clone(), before_digest: digest.clone(), after_digest: digest, tables: .None, sweep: .None, snapshot: .Some(taken), workers: 1, alphabet: [0x20, 0xE650] }
     let writer = test_writer()?
     let found = CorpusFinds.new()
     found.units.push(test_unit(mut writer.book, .Join, test_join(mut writer.book, "qsTea.full qsPea.full - x-height:0"), ["default"], [], kind))

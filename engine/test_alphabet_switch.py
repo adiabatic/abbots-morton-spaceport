@@ -65,16 +65,14 @@ def test_the_switch_refuses_an_alphabet_other_than_the_one_it_names(whole_spec, 
 
 
 def test_the_alphabet_is_the_narrowed_spec_s_alphabet_when_imported_under_the_switch():
-    """A fresh process under the switch imports `ALPHABET` as the narrowed spec's alphabet, the boundary tokens beside the named letters' code points, and the name the review build's request takes its alphabet from (`review_corpus.ALPHABET`) is that set."""
+    """A fresh process under the switch imports `ALPHABET` as the narrowed spec's alphabet, the boundary tokens beside the named letters' code points."""
     probe = (
         "import json\n"
         "from engine.fixtures import pin_scope\n"
         "from engine.pipeline import alphabet, spec_load\n"
-        "from engine.review import review_corpus\n"
         "print(json.dumps({\n"
         "    'alphabet': sorted(alphabet.ALPHABET),\n"
         "    'spec_codepoints': sorted(pin_scope.spec_codepoints(spec_load.load_default_spec())),\n"
-        "    'imported': review_corpus.ALPHABET is alphabet.ALPHABET,\n"
         "}))\n"
     )
     environment = {**os.environ, spec_load.RUNES_ENV: SMALL}
@@ -89,8 +87,24 @@ def test_the_alphabet_is_the_narrowed_spec_s_alphabet_when_imported_under_the_sw
     seen = json.loads(result.stdout)
     assert seen["alphabet"] == [0x0020, 0x00B7, 0x200C, 0xE652, 0xE653, 0xE67A]
     assert seen["spec_codepoints"] == seen["alphabet"]
-    assert seen["imported"]
     assert alphabet.ALPHABET > frozenset(seen["alphabet"])
+
+
+def test_the_corpus_counts_the_letters_the_switch_names(tmp_path, monkeypatch):
+    """The program loads the corpus's alphabet from the checkout's rune files and narrows it to the runes the switch names, as `ALPHABET` is narrowed, so the manifest counts those letters against every letter of Quikscript."""
+    from engine.test_review_corpus import golden_inputs
+
+    root = golden_inputs(tmp_path.resolve())
+    whole = build.build_table_diff(
+        root / "whole", None, root / "new", repo_root=root, static_dir=root / "static"
+    )
+    monkeypatch.setenv(spec_load.RUNES_ENV, SMALL)
+    small = build.build_table_diff(
+        root / "small", None, root / "new", repo_root=root, static_dir=root / "static"
+    )
+    letters = len([point for point in alphabet.ALPHABET if point > 0xE000])
+    assert whole["alphabet"] == {"built": letters, "total": letters}
+    assert small["alphabet"] == {"built": 3, "total": letters}
 
 
 @pytest.mark.parametrize(

@@ -6,14 +6,14 @@
 //
 // The home's `current` file names the current snapshot. A take writes into a staging directory `.taking-<suffix>` under the home, beside a lock file that it holds locked until it ends, so that a later take can tell what a killed one left. An install checks everything first. Then, where no stop can cut it short, it renames the directory and points `current` at it. Last it deletes every other snapshot but the one that was current; a stop can cut that short, and the next take or install deletes what is left. Where `current` named no snapshot that is there, it deletes none, since nothing says what the lost name kept.
 //
-// A take's request is one JSON object with exactly these fields: `format`; `tables`, the build's directory; `home`, the snapshots' home; `spec`, the dump of the spec that the build was loaded from, over which the certificates are spelled; and `source` and `python`, which the record carries as they are given. Each command answers one line of JSON: `{"format", "directory", "record"}` for a take and an install, and `{"format", "record"}` for a load.
+// A take's request is one JSON object with exactly these fields: `format`; `tables`, the build's directory; `home`, the snapshots' home; `checkout`, the checkout whose rune files the build was loaded from, over whose spec the certificates are spelled (`rune_store.blood`); and `source` and `python`, which the record carries as they are given. Each command answers one line of JSON: `{"format", "directory", "record"}` for a take and an install, and `{"format", "record"}` for a load.
 namespace ams_sweep
 
 /// The format of a snapshot's record, the only one that is read.
 pub const SNAPSHOT_FORMAT: str = "ams-review-snapshot/8"
 
 /// The formats of a take's request, and of the three commands' answers.
-pub const TAKE_REQUEST_FORMAT: str = "ams-snapshot-take-request/2"
+pub const TAKE_REQUEST_FORMAT: str = "ams-snapshot-take-request/3"
 pub const TAKE_ANSWER_FORMAT: str = "ams-snapshot-take/2"
 pub const LOAD_ANSWER_FORMAT: str = "ams-snapshot-load/2"
 pub const INSTALL_ANSWER_FORMAT: str = "ams-snapshot-install/2"
@@ -37,7 +37,7 @@ priv const STAGING_PREFIX: str = ".taking-"
 
 priv const REBUILD: str = "run `make build`"
 
-priv const TAKE_FIELDS: [str; 6] = ["format", "tables", "home", "spec", "source", "python"]
+priv const TAKE_FIELDS: [str; 6] = ["format", "tables", "home", "checkout", "source", "python"]
 
 /// How many bytes at a time a windows part is copied, where it cannot be linked.
 priv const COPY_BYTES: u64 = 1_048_576
@@ -457,8 +457,8 @@ pub struct TakeRequest {
     pub tables: str,
     /// The directory that holds the snapshots.
     pub home: str,
-    /// The spec dump that the certificates are spelled over, or `-` for standard input.
-    pub spec: str,
+    /// The checkout whose rune files the certificates are spelled over.
+    pub checkout: str,
     /// What the record says of the build's place and of the caller's Python.
     pub source: str,
     pub python: str,
@@ -480,7 +480,7 @@ pub fn parse_take_request(text: str) -> TakeRequest fails { SweepError } {
     TakeRequest {
         tables: nonempty_string(doc, field_of(doc, top, "tables"), "tables")?,
         home: nonempty_string(doc, field_of(doc, top, "home"), "home")?,
-        spec: nonempty_string(doc, field_of(doc, top, "spec"), "spec")?,
+        checkout: nonempty_string(doc, field_of(doc, top, "checkout"), "checkout")?,
         source: string_of(doc, field_of(doc, top, "source"), "source")?.to_owned(),
         python: string_of(doc, field_of(doc, top, "python"), "python")?.to_owned(),
     }
@@ -695,7 +695,8 @@ pub fn take_snapshot(life: Lifeline, request: TakeRequest) -> Snapshot needs { P
 /// [`take_snapshot`], with `check` asked of the staged snapshot before it is installed. A refusal leaves the home's snapshots and `current` as they were.
 pub fn take_snapshot_checked(life: Lifeline, request: TakeRequest, check: (Snapshot) -> Result<(), SweepError> from { check }) -> Snapshot needs { Posix, std.sys.Host } fails { SweepError } {
     check_sources(request)?
-    let spelling = read_spelling(request.spec)?
+    let store = RuneStore.at(request.checkout)
+    let spelling = Spelling.of(store.spec()?)
     let home = request.home
     make_directories(home) catch { std.os.Errno { code } => fail errno_failure(home, std.os.Errno { code }) }
     let _ = current_snapshot(home)?
@@ -709,12 +710,6 @@ pub fn take_snapshot_checked(life: Lifeline, request: TakeRequest, check: (Snaps
     }
     std.sys.Fs.close_quiet(move lock)
     taken?
-}
-
-priv fn read_spelling(path: str) -> Spelling needs { std.sys.Host } fails { SweepError } {
-    let text = read_text_input(path)?
-    let spec = ams_kernel.parse_spec(text) catch { ams_kernel.IngestError { message } => fail sweep_failure("$path: $message") }
-    Spelling.of(spec)
 }
 
 /// Checks that the build has every file but the windows output's.

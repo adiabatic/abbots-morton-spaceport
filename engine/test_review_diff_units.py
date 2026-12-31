@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 
-from engine.fixtures import chain_runs, compile_runs, table_runs, unit_ids
+from engine.fixtures import chain_runs, compile_runs, rune_store, table_runs, unit_ids
 from engine.fixtures.contract_stamps import LETTERS
 from engine.pipeline import labels
 from engine.pipeline import table as table_module
@@ -82,7 +82,7 @@ def builds(build_once):
     def make(root: Path) -> None:
         accepted = _mini_build(kernable_spec(), root / "accepted", "fp-accepted")
         _mini_build(_without_tea_extension(kernable_spec()), root / "edited", "fp-edited")
-        snapshot.take(accepted, root / "home", spec=kernable_spec())
+        snapshot.take(accepted, root / "home", repo_root=rune_store.checkout(kernable_spec()))
 
     root = build_once("review-diff-units", make)
     return root / "accepted", root / "edited", _current(root / "home")
@@ -95,7 +95,10 @@ def corpus(builds, build_once):
     out = build_once(
         "review-diff-units-corpus",
         lambda out: build.build_table_diff(
-            out, taken.directory, edited, spec=_without_tea_extension(kernable_spec())
+            out,
+            taken.directory,
+            edited,
+            checkout=rune_store.checkout(_without_tea_extension(kernable_spec())),
         ),
     )
     manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
@@ -232,7 +235,9 @@ def test_rows_that_change_with_nothing_visible_are_a_machine_approved_quiet_unit
     lines[index] = "\t".join(fields)
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     out = tmp_path / "out"
-    manifest = build.build_table_diff(out, taken.directory, new, spec=kernable_spec())
+    manifest = build.build_table_diff(
+        out, taken.directory, new, checkout=rune_store.checkout(kernable_spec())
+    )
     (meta,) = manifest["classes"]
     assert (meta["id"], meta["unit_count"], meta["machine_approved_count"]) == ("settlement", 1, 1)
     (unit,) = json.loads((out / meta["shards"][0]).read_text(encoding="utf-8"))
@@ -247,7 +252,9 @@ def test_a_join_row_no_text_holds_is_a_unit_shown_by_its_notation(builds, tmp_pa
     new = _copy(accepted, tmp_path / "new")
     _append_join(new, "qsTea.full\tqsMay.loop.en-y9\tx-height\t0", ["ss04"])
     out = tmp_path / "out"
-    manifest = build.build_table_diff(out, taken.directory, new, spec=kernable_spec())
+    manifest = build.build_table_diff(
+        out, taken.directory, new, checkout=rune_store.checkout(kernable_spec())
+    )
     (unit,) = json.loads((out / manifest["classes"][0]["shards"][0]).read_text(encoding="utf-8"))
     assert unit["codepoints"] is None and unit["text_entities"] is None and unit["pair"] is None
     assert unit["notation"] == unit["row_key"] == "join qsTea.full + qsMay.loop.en-y9: none -> x-height+0"
@@ -262,7 +269,9 @@ def test_a_join_row_no_text_holds_is_a_unit_shown_by_its_notation(builds, tmp_pa
 def test_an_empty_diff_builds_a_corpus_with_no_units(builds, tmp_path):
     accepted, _edited, taken = builds
     out = tmp_path / "out"
-    manifest = build.build_table_diff(out, taken.directory, accepted, spec=kernable_spec())
+    manifest = build.build_table_diff(
+        out, taken.directory, accepted, checkout=rune_store.checkout(kernable_spec())
+    )
     assert manifest["totals"] == {"units": 0, "rows": 0, "batches": 0}
     assert manifest["classes"] == [] and manifest["human_unit_ids"] == [] and manifest["table_rows"] == {}
     assert manifest["baseline"] == {
@@ -288,7 +297,11 @@ def test_two_builds_of_the_same_inputs_write_the_same_bytes(corpus, builds, tmp_
     _accepted, edited, taken = builds
     again = tmp_path / "again"
     build.build_table_diff(
-        again, taken.directory, edited, spec=_without_tea_extension(kernable_spec()), scan_threads=3
+        again,
+        taken.directory,
+        edited,
+        checkout=rune_store.checkout(_without_tea_extension(kernable_spec())),
+        scan_threads=3,
     )
     first = {path.relative_to(out): path.read_bytes() for path in out.rglob("*") if path.is_file()}
     second = {path.relative_to(again): path.read_bytes() for path in again.rglob("*") if path.is_file()}
@@ -341,7 +354,9 @@ def glyph_corpus(builds, tmp_path_factory):
     new = _copy(accepted, root / "new")
     _edited_font(accepted / "Senior-Regular.otf", new / "Senior-Regular.otf")
     out = root / "out"
-    manifest = build.build_table_diff(out, taken.directory, new, spec=kernable_spec())
+    manifest = build.build_table_diff(
+        out, taken.directory, new, checkout=rune_store.checkout(kernable_spec())
+    )
     (meta,) = manifest["classes"]
     return out, manifest, json.loads((out / meta["shards"][0]).read_text(encoding="utf-8"))
 
@@ -398,7 +413,9 @@ def test_a_moved_kern_value_is_a_unit_drawn_with_kerning_on_that_takes_no_verdic
     }
     (new / "kern-inventory.json").write_text(json.dumps(inventory), encoding="utf-8")
     out = tmp_path / "out"
-    manifest = build.build_table_diff(out, taken.directory, new, spec=kernable_spec())
+    manifest = build.build_table_diff(
+        out, taken.directory, new, checkout=rune_store.checkout(kernable_spec())
+    )
     assert manifest["font_changes"] == {"glyphs": {}, "kern": {"added": 1}, "unshown": []}
     (meta,) = manifest["classes"]
     assert (meta["id"], meta["section"], meta["no_verdict"]) == ("kerning", "no-review-needed", True)

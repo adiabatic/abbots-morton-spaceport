@@ -1,0 +1,76 @@
+// The spec that the review's commands spell over: a checkout's rune files, loaded in this process the first time a command needs them (`ams_spec.load_spec`), with the loader's warnings left unsaid. The rune files are `glyph_data/runes/` under the checkout, held to the registry `glyph_data/script.yaml` and the schemas under `engine/schema/`, with the kern glyphs drawn in `glyph_data/punctuation.yaml`, and not to the ligature-omission ledger, which the build of the tables held them to. The spec is the whole store's whatever the alphabet switch says, and only the alphabet a corpus counts is narrowed by it ([`RuneStore.alphabet`]).
+namespace ams_sweep
+
+/// A checkout's rune files, and the spec once they are loaded.
+pub struct RuneStore {
+    priv checkout: str,
+    /// The spec's `ams-spec/1` dump, once loaded.
+    priv dump: Option<str>,
+    /// The code points of the runes that the alphabet switch leaves and the boundary tokens', ascending, or why the switch names no runes of the store.
+    priv alphabet: Result<Vec<u32>, str>,
+}
+
+/// The rune files of the checkout at `checkout`, not loaded yet.
+pub fn RuneStore.at(checkout: str) -> RuneStore { RuneStore { checkout: checkout.clone(), dump: .None, alphabet: .Ok([]) } }
+
+/// The spec, loaded the first time it is asked for.
+pub fn RuneStore.spec(mut s: RuneStore) -> ams_kernel.Spec needs { std.sys.Fs, std.sys.Env } fails { SweepError } {
+    if s.dump.is_none() { s.load()? }
+    let .Some(dump) = s.dump else { fail sweep_failure("the spec does not load") }
+    ams_kernel.parse_spec(dump) catch { ams_kernel.IngestError { message } => fail sweep_failure("the spec does not load: $message") }
+}
+
+/// The build's alphabet: the code points of the runes and of the boundary tokens, over the runes the alphabet switch (`AMS_RUNES`) names while it is set.
+pub fn RuneStore.alphabet(mut s: RuneStore) -> Vec<u32> needs { std.sys.Fs, std.sys.Env } fails { SweepError } {
+    if s.dump.is_none() { s.load()? }
+    match s.alphabet {
+        .Ok(points) => points.clone(),
+        .Err(problem) => fail sweep_failure(problem),
+    }
+}
+
+priv fn RuneStore.load(mut s: RuneStore) needs { std.sys.Fs, std.sys.Env } fails { SweepError } {
+    let root = s.checkout
+    let inputs = ams_spec.Inputs {
+        runes_dir: path_in(root, "glyph_data/runes"),
+        registry: path_in(root, "glyph_data/script.yaml"),
+        schema_dir: path_in(root, "engine/schema"),
+        glyphs: path_in(root, "glyph_data/punctuation.yaml"),
+        omissions: .None,
+        whole: false,
+        root: root.clone(),
+    }
+    let ams_spec.Loaded { result, .. } = ams_spec.load_spec(inputs)
+    let spec = match move result {
+        .Ok(loaded) => loaded,
+        .Err(error) => fail sweep_failure("the spec does not load: ${one_line(error.message())}"),
+    }
+    let dump = ams_spec.spec_bytes(spec) catch { ams_spec.PyErr { message, .. } => fail sweep_failure("the spec does not load: ${one_line(message)}") }
+    s.alphabet = .Ok(spec_alphabet(spec))
+    if std.sys.Env.var(ams_spec.RUNES_ENV) is .Some(value) {
+        let narrowed = try ams_spec.narrowed(move spec, ams_spec.switch_runes(value))
+        s.alphabet = match move narrowed {
+            .Ok(small) => .Ok(spec_alphabet(small)),
+            .Err(error) => .Err("the spec does not load: ${one_line((ams_spec.LoadError.Spec(error.issues)).message())}"),
+        }
+    }
+    s.dump = .Some(move dump)
+}
+
+/// The code points of a spec's runes and of its boundary tokens, ascending.
+priv fn spec_alphabet(spec: ams_spec.ResolvedSpec) -> Vec<u32> {
+    let values: Vec<i64> = []
+    for rune in spec.runes.values_view() { if rune.codepoint is .Some(point) { values.push(point) } }
+    for token in spec.registry.boundary_tokens.values_view() { values.push(token.codepoint) }
+    values.sort()
+    let out: Vec<u32> = []
+    for value in values { out.push(value.to_u32()) }
+    out
+}
+
+/// A message's lines, each trimmed, joined by semicolons.
+priv fn one_line(message: str) -> str {
+    let parts: Vec<str> = []
+    for line in message.lines() { if !line.trim().is_empty() { parts.push(line.trim()) } }
+    std.text.join(parts, "; ")
+}

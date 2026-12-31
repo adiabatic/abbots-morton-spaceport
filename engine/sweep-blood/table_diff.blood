@@ -8,7 +8,7 @@
 //
 // The join diff: the changed and removed rows in the snapshot's row order, then the added ones in the build's. A row whose mask alone changed is changed.
 //
-// Certificates: the snapshot's are its certificates file's, a line a rule. The build's are read only where a settlement row changed, from its windows head file, and spelled over the spec. Without a spec, a diff that comes to spell them ends there and says so, so a caller loads a spec only when a settlement row changed.
+// Certificates: the snapshot's are its certificates file's, a line a rule. The build's are read only where a settlement row changed, from its windows head file, and spelled over the spec, which the rune store loads then (`rune_store.blood`).
 //
 // A configuration's view of the diff (`table_view.blood`) is what changes for the texts of one combination.
 //
@@ -93,7 +93,7 @@ pub struct RuleCertificate {
 
 /// What a diff finds.
 @derive(Copy, Eq)
-pub enum DiffState { Same, Unchanged, Unspelled, Changed }
+pub enum DiffState { Same, Unchanged, Changed }
 
 /// The diff of the table, or a configuration's view of it. All but its name and state is empty unless it is changed.
 pub struct TableChange {
@@ -198,8 +198,8 @@ priv fn DiffSide.reach_form(mut side: DiffSide, move form: str, mask: u32) {
     side.forms.insert(move form, held | mask)
 }
 
-/// Diffs the table between the snapshot in one directory and the build in another. `spec` is the path of the spec dump that the build's certificates are spelled over.
-pub fn diff_every_set(snapshot: str, build: str, spec: Option<str>) -> TableChange needs { std.sys.Host } fails { SweepError } {
+/// Diffs the table between the snapshot in one directory and the build in another. `store` holds the spec that the build's certificates are spelled over.
+pub fn diff_every_set(snapshot: str, build: str, mut store: RuneStore) -> TableChange needs { std.sys.Host } fails { SweepError } {
     let table = ams_kernel.EVERY_SET
     check_build_tables(build)?
     let windows = path_in(snapshot, WINDOWS_DIRECTORY)
@@ -224,10 +224,7 @@ pub fn diff_every_set(snapshot: str, build: str, spec: Option<str>) -> TableChan
     if settlement.is_empty() && joins.is_empty() { return TableChange.of(table, .Unchanged) }
     let spelling: Option<Spelling> = .None
     if !settlement.is_empty() {
-        let .Some(path) = spec else { return TableChange.of(table, .Unspelled) }
-        let text = read_text_input(path)?
-        let parsed = ams_kernel.parse_spec(text) catch { ams_kernel.IngestError { message } => fail sweep_failure("$path: $message") }
-        spelling = .Some(Spelling.of(parsed))
+        spelling = .Some(Spelling.of(store.spec()?))
     }
     let change = TableChange.of(table, .Changed)
     change.settlement = settlement

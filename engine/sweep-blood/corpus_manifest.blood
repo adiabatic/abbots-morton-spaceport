@@ -84,6 +84,8 @@ pub struct CorpusInputs {
     pub sweep: Option<SweepRecord>,
     pub snapshot: Option<Snapshot>,
     pub workers: u64,
+    /// The build's code points (`RuneStore.alphabet`).
+    pub alphabet: Vec<u32>,
 }
 
 /// Adds an entry to the open mapping.
@@ -462,7 +464,7 @@ pub fn write_corpus(request: CorpusRequest, life: Lifeline, inputs: CorpusInputs
     doc.key("alphabet")
     let _ = doc.begin_map()
     let built: u64 = 0
-    for point in request.alphabet { if family_of(point).is_some() { built += 1 } }
+    for point in inputs.alphabet { if family_of(point).is_some() { built += 1 } }
     doc.put_count("built", built)
     doc.put_count("total", LETTERS.len())
     doc.end_map()

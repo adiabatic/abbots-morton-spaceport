@@ -1,0 +1,66 @@
+namespace ams_sweep
+
+/// A rune file of one stance, Short, with the code point or the sequence it is given.
+priv fn small_rune(name: str, spelled: str) -> str { "rune: $name\n$spelled\nductus: {sole: a stroke}\nstances:\n  sole:\n    motion: sole\n    bitmap: [\"#\", \"#\", \"#\", \"#\", \"#\", \"#\"]\n" }
+
+/// Writes under `at` the checkout's rune files of [`small_spec`]'s ·Ah, ·Bay and their ligature, its registry with the same boundary tokens and the checkout's own schemas, so that it loads to a spec that spells as that dump does.
+priv fn write_small_store(at: str) needs { std.sys.Fs, Posix } fails { SweepError } {
+    try {
+        make_directories("$at/glyph_data/runes")?
+        make_directories("$at/engine/schema")?
+        for name in ["rune.schema.json", "script.schema.json"] { std.sys.Fs.write("$at/engine/schema/$name", std.sys.Fs.read(sweep_package_file("../schema/$name"))?)? }
+        std.sys.write_text("$at/glyph_data/script.yaml", "heights: {baseline: 0, x-height: 5, y6: 6, top: 8}\nboundary_tokens:\n  space: {codepoint: 0x0020, splits_runs: true}\n  zwnj: {codepoint: 0x200C, splits_runs: true}\n  namer-dot: {codepoint: 0x00B7, splits_runs: false}\nfeatures: {}\npredicate_classes: {}\nfamilies:\n  qsAh: {codepoint: 0xE676}\n  qsBay: {codepoint: 0xE677}\n  qsBay_qsAh: {sequence: [qsBay, qsAh]}\n")?
+        std.sys.write_text("$at/glyph_data/runes/qsAh.yaml", small_rune("qsAh", "codepoint: 0xE676"))?
+        std.sys.write_text("$at/glyph_data/runes/qsBay.yaml", small_rune("qsBay", "codepoint: 0xE677"))?
+        std.sys.write_text("$at/glyph_data/runes/qsBay_qsAh.yaml", small_rune("qsBay_qsAh", "sequence: [qsBay, qsAh]"))?
+    } catch {
+        std.sys.IoError { .. } => fail sweep_failure("the small store cannot be written under $at"),
+        std.os.Errno { .. } => fail sweep_failure("the small store cannot be written under $at"),
+    }
+}
+
+/// A store already loaded, as its spec's dump, over the whole alphabet.
+pub fn RuneStore.loaded(dump: str) -> RuneStore fails { SweepError } {
+    let parsed = ams_kernel.parse_spec(dump) catch { ams_kernel.IngestError { message } => fail sweep_failure("the spec does not load: $message") }
+    RuneStore { checkout: "", dump: .Some(dump.clone()), alphabet: .Ok(SpecView.of(parsed).alphabet()?) }
+}
+
+/// Why a checkout's rune files do not load, without the checkout's path, or nothing where they do.
+priv fn store_refusal(at: str) -> str needs { std.sys.Host } {
+    let store = RuneStore.at(at)
+    let read = try store.spec()
+    if read is .Err(error) { error.message.replace("$at/", "") } else { "" }
+}
+
+test "a checkout's rune files load to the spec their dump is of, once" {
+    provide { std.sys.Host, Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-sweep-rune-store")?
+        defer scratch.close()?
+        let at = scratch.path().clone()
+        write_small_store(at)?
+        let store = RuneStore.at(at)
+        let dumped = RuneStore.loaded(small_spec())?
+        assert store.alphabet()? == dumped.alphabet()? && store.alphabet()? == [0x20, 0xB7, 0x200C, 0xE676, 0xE677]
+        let tokens: Vec<str> = ["qsBay_qsAh", "space", "qsAh@ss03", "uni200C"]
+        assert Spelling.of(store.spec()?).spell(tokens)? == Spelling.of(dumped.spec()?).spell(tokens)?
+        // The spec is the one loaded first, whatever becomes of the files after.
+        remove_file_quietly("$at/glyph_data/runes/qsAh.yaml")
+        assert Spelling.of(store.spec()?).spell(["qsAh"])? == [0xE676]
+        assert store_refusal(at).starts_with("the spec does not load: ")
+    }
+}
+
+test "rune files that do not load are refused on one line, by the files' places in the checkout" {
+    provide { std.sys.Host, Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-sweep-rune-store")?
+        defer scratch.close()?
+        let at = scratch.path().clone()
+        assert store_refusal("$at/none").starts_with("the spec does not load: ")
+        write_small_store(at)?
+        assert store_refusal(at) == ""
+        std.sys.write_text("$at/glyph_data/runes/qsAh.yaml", "rune: qsAh\ncodepoint: 0xE676\n")?
+        std.sys.write_text("$at/glyph_data/runes/qsBay.yaml", "rune: qsBay\ncodepoint: 0xE677\n")?
+        let refused = store_refusal(at)
+        assert refused.starts_with("the spec does not load: glyph_data/runes/qsAh.yaml") && refused.contains("; glyph_data/runes/qsBay.yaml") && !refused.contains("\n")
+    }
+}

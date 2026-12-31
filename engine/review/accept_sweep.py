@@ -8,7 +8,6 @@ The corpus build (`engine.review.build`, which runs `ams sweep review-corpus`; i
 from __future__ import annotations
 
 import json
-import tempfile
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -39,13 +38,12 @@ def ensure(
     home: Path,
     record_path: Path | None = None,
     run: bool = True,
-    spec=None,
     repo_root: Path = REPO_ROOT,
     ordinary_context: int = sweep_record.SWEEP_CONTEXT,
     threads: int | None = None,
     say: Callable[[str], None] = print,
 ) -> Outcome:
-    """Find the sweep's record for the current inputs: the current snapshot under `home`, the build in `tables`, the corpus build's context and the sweep's method (`sweep_record.METHOD`), at `record_path`, by default `var/review/accept-sweep.json` beside the store (`sweep_record.RECORD_RELATIVE`). When none is there and `run` is set, run the sweep in one `ams sweep accept-sweep` process, its scan `threads` wide (`review_corpus.scan_threads` when None), and write the record; with no letter whose rules changed it writes a record that found nothing and diffs and shapes nothing. The binary says what each step runs, at the end what it found and what it cost, and a line for each cell change no text shows, and each line goes to `say` as it comes. The spec's dump goes on the first request of a sweep when `spec` is given or the store is this checkout's; for another checkout's store it is loaded only when the binary answers that a rule changed (`snapshot_exec.write_spec`). The binary runs with a lifeline, so a caller that dies leaves no sweep running and no record half written. Raises `SweepError` when the snapshot or a windows output does not read, when the table diff refuses an input, when the scan has no width or cannot run, when the spec does not load, and when the binary does not build or fails."""
+    """Find the sweep's record for the current inputs: the current snapshot under `home`, the build in `tables`, the corpus build's context and the sweep's method (`sweep_record.METHOD`), at `record_path`, by default `var/review/accept-sweep.json` beside the store (`sweep_record.RECORD_RELATIVE`). When none is there and `run` is set, run the sweep in one `ams sweep accept-sweep` process, its scan `threads` wide (`review_corpus.scan_threads` when None), and write the record; with no letter whose rules changed it writes a record that found nothing and diffs and shapes nothing. The binary says what each step runs, at the end what it found and what it cost, and a line for each cell change no text shows, and each line goes to `say` as it comes. The binary loads the spec from the rune files under `repo_root` when a rule changed. The binary runs with a lifeline, so a caller that dies leaves no sweep running and no record half written. Raises `SweepError` when the snapshot or a windows output does not read, when the table diff refuses an input, when the scan has no width or cannot run, when the rune files do not load, and when the binary does not build or fails."""
     path = Path(record_path) if record_path is not None else Path(store).parent / sweep_record.RECORD_RELATIVE
     width = 1
     if run:
@@ -53,40 +51,19 @@ def ensure(
             width = max(1, review_corpus.scan_threads() if threads is None else threads)
         except RuntimeError as error:
             raise SweepError(f"the accept sweep's scan has no width: {error}") from None
-    at_hand = spec is not None or Path(repo_root).resolve() == REPO_ROOT.resolve()
+    request = {
+        "format": snapshot_exec.SWEEP_REQUEST_FORMAT,
+        "home": str(Path(home)),
+        "tables": str(Path(tables)),
+        "record": str(path),
+        "run": run,
+        "context": ordinary_context,
+        "checkout": str(Path(repo_root)),
+    }
     try:
-        with tempfile.TemporaryDirectory(prefix="accept-sweep-spec-") as scratch:
-            spec_path = (
-                snapshot_exec.write_spec(spec, repo_root, Path(scratch) / "spec.json")
-                if run and at_hand
-                else None
-            )
-            while True:
-                request = {
-                    "format": snapshot_exec.SWEEP_REQUEST_FORMAT,
-                    "home": str(Path(home)),
-                    "tables": str(Path(tables)),
-                    "record": str(path),
-                    "run": run,
-                    "context": ordinary_context,
-                    "spec": None if spec_path is None else str(spec_path),
-                }
-                ran = snapshot_exec.run(
-                    ["accept-sweep", "-", f"--threads={width}"],
-                    json.dumps(request).encode(),
-                    lifeline=True,
-                    say=say,
-                )
-                if snapshot_exec.line(ran.stdout, "accept-sweep") != {
-                    "format": snapshot_exec.SWEEP_ANSWER_FORMAT,
-                    "state": "unspelled",
-                }:
-                    break
-                if spec_path is not None:
-                    raise snapshot_exec.SnapshotAnswerError(
-                        "accept-sweep asked for the spec with the spec in hand"
-                    )
-                spec_path = snapshot_exec.write_spec(spec, repo_root, Path(scratch) / "spec.json")
+        ran = snapshot_exec.run(
+            ["accept-sweep", "-", f"--threads={width}"], json.dumps(request).encode(), lifeline=True, say=say
+        )
         answer = snapshot_exec.answer(
             ran.stdout,
             "accept-sweep",

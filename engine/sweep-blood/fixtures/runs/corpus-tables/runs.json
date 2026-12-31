@@ -4,7 +4,7 @@
   "made": {
    "snapshot/": "sweep-corpora:tables/snapshot/",
    "new/": "sweep-corpora:tables/new/",
-   "spec.json": "sweep-corpora:tables/spec.json"
+   "checkout/": "sweep-corpora:tables/checkout/"
   },
   "arguments": [
    "review-corpus",
@@ -16,7 +16,7 @@
   "expect": {
    "status": 0,
    "answer": {
-    "format": "ams-review-corpus-answer/1",
+    "format": "ams-review-corpus-answer/2",
     "state": "built",
     "units": 2,
     "batches": 1,

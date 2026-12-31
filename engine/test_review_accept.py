@@ -25,7 +25,14 @@ from typing import Any, cast
 import pytest
 from fontTools.ttLib import TTFont
 
-from engine.fixtures import make_snapshot, snapshot_pointers, table_readings, table_runs, tree_copy
+from engine.fixtures import (
+    make_snapshot,
+    rune_store,
+    snapshot_pointers,
+    table_readings,
+    table_runs,
+    tree_copy,
+)
 from engine.pipeline import build_lock, fingerprint, fixtures, row_delta, spec_load
 from engine.pipeline import table as table_module
 from engine.review import accept, accept_sweep, snapshot, snapshot_exec, status
@@ -101,7 +108,7 @@ def _store(root: Path, verdicts) -> None:
 def _run(root: Path, built: Path, **kwargs) -> int:
     kwargs.setdefault("readiness", lambda: READY)
     kwargs.setdefault("tell", lambda _store, _digest: False)
-    kwargs.setdefault("spec", SPEC)
+    kwargs.setdefault("repo_root", rune_store.checkout(SPEC))
     return accept.run(
         store=root / AUTOSAVE_NAME,
         corpus=root / "engine" / "out" / "review",
@@ -229,7 +236,7 @@ def test_the_accept_refuses_a_build_that_changed_while_it_ran(
     tables = tmp_path / "moving-build"
     tree_copy.copytree(built, tables)
     home = repo / "home"
-    accepted = snapshot.take(built, home, spec=SPEC)
+    accepted = snapshot.take(built, home, repo_root=rune_store.checkout(SPEC))
     before = (repo / AUTOSAVE_NAME).read_bytes()
     unswept = accept_sweep.Outcome(repo / "var" / "review" / "accept-sweep.json", None, swept=False)
     real = accept.accept_apply
@@ -401,7 +408,7 @@ def test_a_snapshot_is_taken_while_no_run_can_write_the_build(repo, green_build,
 
     def taking(*args, **named):
         held.append(not _a_run_can_write(tables))
-        return real(*args, **({"spec": SPEC} | named))
+        return real(*args, **({"repo_root": rune_store.checkout(SPEC)} | named))
 
     monkeypatch.setattr(where, name, taking)
     if by_hand:
@@ -421,7 +428,7 @@ def test_the_corpus_and_the_build_are_matched_again_after_the_sweep(
     tree_copy.copytree(built, tables)
     path = repo / "engine" / "out" / "review" / "manifest.json"
     unswept = accept_sweep.Outcome(repo / "var" / "review" / "accept-sweep.json", None, swept=False)
-    snapshot.take(built, repo / "home", spec=SPEC)
+    snapshot.take(built, repo / "home", repo_root=rune_store.checkout(SPEC))
 
     def sweep(run=True):
         if moved == "corpus":
@@ -584,7 +591,7 @@ def test_an_accept_that_fails_after_it_installs_the_snapshot_says_what_is_instal
     home = repo / "home"
     pointer = repo / snapshot.POINTER_RELATIVE
     _git(repo, "init", "-q")
-    accepted = snapshot.take(built, home, spec=SPEC)
+    accepted = snapshot.take(built, home, repo_root=rune_store.checkout(SPEC))
     snapshot_pointers.write_pointer(accepted, pointer)
     _git(repo, "add", str(snapshot.POINTER_RELATIVE))
     _git(repo, "commit", "-q", "-m", "accept")
@@ -804,7 +811,7 @@ def pointed(tmp_path, built):
     root = tmp_path / "repo"
     root.mkdir()
     _git(root, "init", "-q")
-    taken = snapshot.take(built, tmp_path / "original", spec=SPEC)
+    taken = snapshot.take(built, tmp_path / "original", repo_root=rune_store.checkout(SPEC))
     (root / "engine").mkdir()
     snapshot_pointers.write_pointer(taken, root / snapshot.POINTER_RELATIVE)
     _git(root, "add", "-A")
@@ -827,7 +834,7 @@ def _remake(
         tree.mkdir(parents=True)
 
     def take(_tree: Path, _out: Path, scratch_home: Path) -> None:
-        snapshot.take(source or built, scratch_home, spec=SPEC)
+        snapshot.take(source or built, scratch_home, repo_root=rune_store.checkout(SPEC))
 
     return accept.remake(
         home=home,
@@ -864,7 +871,7 @@ def test_a_pass_finds_the_accepted_snapshot_missing_only_where_a_remake_can_inst
     other = tmp_path / "other-build"
     tree_copy.copytree(built, other)
     (other / "kern.tsv").write_text("# another kern table\n", encoding="utf-8")
-    another = snapshot.take(other, home, spec=SPEC)
+    another = snapshot.take(other, home, repo_root=rune_store.checkout(SPEC))
     assert ac.missing_accepted_snapshot(root, home) == (taken.digest, commit)
     snapshot_pointers.write_pointer(another, root / snapshot.POINTER_RELATIVE)
     assert ac.missing_accepted_snapshot(root, home) is None
@@ -931,7 +938,7 @@ def test_a_remake_and_a_pass_install_past_a_current_that_dangles_and_delete_noth
             tree.mkdir(parents=True)
 
         def build(_tree: Path, _out: Path, scratch_home: Path) -> None:
-            snapshot.take(built, scratch_home, spec=SPEC)
+            snapshot.take(built, scratch_home, repo_root=rune_store.checkout(SPEC))
 
         return remake(
             home=pass_home,
@@ -993,7 +1000,7 @@ def test_a_dry_run_pass_asks_about_the_accepted_snapshot_without_the_sweep_binar
     other = tmp_path / "other-build"
     tree_copy.copytree(built, other)
     (other / "kern.tsv").write_text("# another kern table\n", encoding="utf-8")
-    another = snapshot.take(other, tmp_path / "another", spec=SPEC)
+    another = snapshot.take(other, tmp_path / "another", repo_root=rune_store.checkout(SPEC))
     capsys.readouterr()
     monkeypatch.setattr(cycle_paths, "SNAPSHOT_INSTALL_ENABLED", True)
     monkeypatch.setattr(ac, "snapshot_route", lambda _digest, _commit, root=None: ac.ROUTE_REMAKE)
@@ -1039,7 +1046,9 @@ def pass_lacking(pointed, built, tmp_path, monkeypatch):
     monkeypatch.setattr(snapshot, "DEFAULT_HOME", home)
     monkeypatch.setattr(accept, "built_refusal", lambda _tables: None)
     monkeypatch.setattr(
-        accept, "install_built", functools.partial(accept.install_built, spec=SPEC, work=tmp_path / "work")
+        accept,
+        "install_built",
+        functools.partial(accept.install_built, repo_root=rune_store.checkout(SPEC), work=tmp_path / "work"),
     )
     monkeypatch.setattr(accept, "remake", lambda **arguments: remakes.append(arguments) or 0)
     return root, taken, tables, home, remakes
@@ -1098,7 +1107,7 @@ def test_a_pass_remakes_the_accepted_snapshot_when_its_build_does_not_give_it(
         base.write_bytes(bytes(part))
     else:
         _with_table_digest(tables, "0" * 64)
-        lying = snapshot.take(tables, tmp_path / "lying", spec=SPEC)
+        lying = snapshot.take(tables, tmp_path / "lying", repo_root=rune_store.checkout(SPEC))
         snapshot_pointers.write_pointer(lying, root / snapshot.POINTER_RELATIVE)
         _git(root, "commit", "-q", "-am", "accept a head the rows do not give")
         taken = lying
@@ -1147,7 +1156,12 @@ def test_a_build_the_sources_on_disk_do_not_stamp_or_no_green_run_left_is_not_ta
     _root, taken = pointed
     home = tmp_path / "home"
     install = functools.partial(
-        accept.install_built, taken.digest, tables=built, home=home, spec=SPEC, work=tmp_path / "work"
+        accept.install_built,
+        taken.digest,
+        tables=built,
+        home=home,
+        repo_root=rune_store.checkout(SPEC),
+        work=tmp_path / "work",
     )
     monkeypatch.setattr(snapshot, "unsettled", lambda _tables: "no green build stands")
     assert install() == "no green build stands"
@@ -1316,7 +1330,7 @@ def test_a_remake_builds_over_links_to_the_live_windows_parts_and_changes_no_fil
         table_runs.build_tables(SPEC, out, inputs="fp-accept")
         for name in (snapshot.FONT_NAME, "kern.tsv"):
             shutil.copyfile(built / name, out / name)
-        snapshot.take(out, scratch_home, spec=SPEC)
+        snapshot.take(out, scratch_home, repo_root=rune_store.checkout(SPEC))
 
     home = tmp_path / "home"
     assert _remake(root, home, built, build=build) == 0
@@ -1361,7 +1375,7 @@ def _build_over(
                 shutil.copyfile(path, out / path.name)
                 if flip and path.name == _windows_base(built).name:
                     _flipped(out / path.name)
-        snapshot.take(out, scratch_home, spec=SPEC)
+        snapshot.take(out, scratch_home, repo_root=rune_store.checkout(SPEC))
 
     return build
 
@@ -1434,7 +1448,7 @@ def test_a_remake_over_the_live_windows_parts_that_misses_the_pointer_s_digest_b
 
     def build(_tree: Path, out: Path, scratch_home: Path) -> None:
         starts.append(out.exists())
-        snapshot.take(other if out.exists() else built, scratch_home, spec=SPEC)
+        snapshot.take(other if out.exists() else built, scratch_home, repo_root=rune_store.checkout(SPEC))
 
     home = tmp_path / "home"
     assert _remake(root, home, built, build=build) == 0
@@ -1461,7 +1475,7 @@ def test_a_remake_whose_build_over_the_links_fails_builds_again_into_an_empty_di
         starts.append(out.exists())
         if out.exists():
             raise accept.Refused("the tree's build exited 1")
-        snapshot.take(built, scratch_home, spec=SPEC)
+        snapshot.take(built, scratch_home, repo_root=rune_store.checkout(SPEC))
 
     home = tmp_path / "home"
     assert _remake(root, home, built, build=build) == 0
@@ -1500,13 +1514,13 @@ def test_a_remake_whose_build_into_an_empty_directory_misses_the_pointer_s_diges
     other = tmp_path / "other-build"
     tree_copy.copytree(built, other)
     (other / "kern.tsv").write_text("# another kern table\n", encoding="utf-8")
-    other_digest = snapshot.take(other, tmp_path / "other-home", spec=SPEC).digest
+    other_digest = snapshot.take(other, tmp_path / "other-home", repo_root=rune_store.checkout(SPEC)).digest
     assert other_digest != taken.digest
     starts: list[bool] = []
 
     def build(_tree: Path, out: Path, scratch_home: Path) -> None:
         starts.append(out.exists())
-        snapshot.take(other, scratch_home, spec=SPEC)
+        snapshot.take(other, scratch_home, repo_root=rune_store.checkout(SPEC))
 
     home = tmp_path / "home"
     assert _remake(root, home, built, build=build) == 1
@@ -1535,7 +1549,7 @@ def test_a_remake_builds_into_an_empty_directory_when_the_live_windows_head_does
 
     def build(_tree: Path, out: Path, scratch_home: Path) -> None:
         seen.append(out.exists())
-        snapshot.take(built, scratch_home, spec=SPEC)
+        snapshot.take(built, scratch_home, repo_root=rune_store.checkout(SPEC))
 
     home = tmp_path / "home"
     assert _remake(root, home, built, build=build) == 0
@@ -1749,8 +1763,6 @@ def _run_binary(argv: list[str], *, timeout: float = 60, **options) -> subproces
     return subprocess.CompletedProcess(argv, process.returncode, out, err)
 
 
-# The mini fixture spec's dump, which `engine/fixtures/make_mini_spec.py` writes.
-SPEC_DUMP = REPO_ROOT / "engine" / "build-blood" / "fixtures" / "mini-spec.json"
 ACCEPT_STORE = (
     b'{"format": "ams-review-verdicts/1", "manifest_generated_at": "S", "exported_at": "S", "verdicts": [\n'
     b'{"unit": "u-1", "verdict": "approve", "note": "", "at": "1"},\n'
@@ -1856,11 +1868,9 @@ def _accept_places(root: Path, *, older_files: int = 0, accepted: bool = False) 
 
 
 def _accept_request(places: dict, root: Path) -> bytes:
-    """The request of an accept over `places`, whose take reads a copy of `SPEC_DUMP` this writes under `root`: the binary reads the spec its request names, and the copy puts the dump among the inputs the test reads."""
-    spec = root / SPEC_DUMP.name
-    shutil.copyfile(SPEC_DUMP, spec)
+    """The request of an accept over `places`, whose take reads the mini fixture spec's rune files."""
     take = {
-        "spec": str(spec),
+        "checkout": str(rune_store.checkout(fixtures.mini_spec())),
         "source": "build",
         "python": "3.15.2",
     }
@@ -2057,7 +2067,7 @@ def test_accept_apply_reads_a_lost_answer_from_disk(tmp_path, monkeypatch):
         home = places["home"]
         monkeypatch.setattr(accept.snapshot_exec, "run", run_then(kind))
         arguments: dict[str, Any] = dict(
-            spec=SPEC, retake=False, swept=None, say=lambda _line: None, **places
+            repo_root=rune_store.checkout(SPEC), retake=False, swept=None, say=lambda _line: None, **places
         )
         if kind == "nothing":
             with pytest.raises(accept.Refused, match="are as the accept found them") as refused:
@@ -2083,6 +2093,7 @@ def test_accept_apply_reads_a_lost_answer_from_disk(tmp_path, monkeypatch):
 _ACCEPT_DRIVER = """
 import os, signal, sys, time
 from pathlib import Path
+from engine.fixtures import rune_store
 from engine.pipeline import fixtures
 from engine.pipeline import table as table_module
 from engine.review import accept, accept_sweep, snapshot
@@ -2128,7 +2139,7 @@ sys.exit(
         readiness=lambda: ({"checks": {"corpus": {"level": "ok", "detail": "present"}}}, True),
         tell=tell,
         sweep=sweep,
-        spec=fixtures.mini_spec(),
+        repo_root=rune_store.checkout(fixtures.mini_spec()),
     )
 )
 """
@@ -2159,7 +2170,7 @@ def _stopped_checkout(root: Path, *, older: int) -> dict:
             readiness=lambda: READY,
             tell=lambda _store, _digest: False,
             sweep=lambda run=True: unswept,
-            spec=SPEC,
+            repo_root=rune_store.checkout(SPEC),
         )
         == 0
     )
@@ -2416,19 +2427,15 @@ def test_the_dry_run_builds_nothing_and_with_a_stale_binary_says_so_after_the_re
     _untouched(repo, before)
 
 
-def test_a_spec_load_that_finds_no_program_that_runs_ends_the_apply_on_one_line(
-    repo, built, capsys, monkeypatch
-):
-    """The command line hands the accept no spec, so the accept loads it, and that load is what first asks for the program."""
-
-    def first_run_fails(*_args, **_named):
-        raise ams_program.RunError("the program exited -9 on its first run: ")
-
-    monkeypatch.setattr(spec_load, "default_dump", first_run_fails)
-    monkeypatch.setattr(snapshot_exec, "load_spec", first_run_fails)
+def test_rune_files_that_do_not_load_end_the_apply_on_one_line(repo, built, capsys, tmp_path):
+    """The take spells its certificates over the checkout's rune files, and rune files that do not load end `--apply` on one line with nothing written."""
     before = (repo / AUTOSAVE_NAME).read_bytes()
-    assert _run(repo, built, apply=True, retake=True, stamped=lambda _tables: True, spec=None) == 1
-    assert "the spec does not load: the program exited -9 on its first run" in capsys.readouterr().out
+    assert (
+        _run(repo, built, apply=True, retake=True, stamped=lambda _tables: True, repo_root=tmp_path / "none")
+        == 1
+    )
+    said = [line for line in capsys.readouterr().out.splitlines() if "the spec does not load: " in line]
+    assert len(said) == 1
     _untouched(repo, before)
 
 

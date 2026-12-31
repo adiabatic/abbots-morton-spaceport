@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 from fontTools.ttLib import TTFont
 
+from engine.fixtures import rune_store
 from engine.pipeline.model import Bitmap
 from engine.pipeline import table as table_module
 from engine.review import build, landing, snapshot, verdict_store
@@ -63,7 +64,7 @@ def world(build_once):
 
     def make(root: Path) -> None:
         accepted = _mini_build(kernable_spec(), root / "accepted", "fp-accepted")
-        taken = snapshot.take(accepted, root / "home", spec=kernable_spec())
+        taken = snapshot.take(accepted, root / "home", repo_root=rune_store.checkout(kernable_spec()))
         _corpus(root, taken, _mini_build(spec, root / "judged", "fp-judged"), spec)
 
     root = build_once("review-identity", make)
@@ -74,7 +75,7 @@ def world(build_once):
 def _corpus(root: Path, taken, new: Path, spec) -> Corpus:
     """Build the corpus of `new` against `taken` into `out-<name of new>` under `root`, and read it."""
     out = root / f"out-{new.name}"
-    build.build_table_diff(out, taken.directory, new, spec=spec)
+    build.build_table_diff(out, taken.directory, new, checkout=rune_store.checkout(spec))
     return _read(out)
 
 

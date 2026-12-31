@@ -19,10 +19,10 @@ from typing import Any
 
 import pytest
 
-from engine.fixtures import table_readings, table_runs, tree_copy
+from engine.fixtures import rune_store, table_readings, table_runs, tree_copy
 from engine.pipeline import fingerprint, fixtures
 from engine.pipeline import table as table_module
-from engine.review import accept, snapshot, snapshot_exec
+from engine.review import accept, snapshot
 from engine.review.verdict_store import AUTOSAVE_NAME
 from engine.tools import ams_program, sweep_binary
 
@@ -55,7 +55,7 @@ def built(tmp_path_factory) -> Path:
     table_runs.build_tables(SPEC, out, inputs="fp-cli")
     shutil.copyfile(MINI_FONT, out / "Senior-Regular.otf")
     (out / "kern.tsv").write_text("# kern table\nleading\tleading_side\n", encoding="utf-8")
-    snapshot_exec.write_spec(SPEC, REPO_ROOT, out / "spec.json")
+    rune_store.lay(SPEC, out / "checkout")
     return out
 
 
@@ -253,10 +253,10 @@ def test_a_stop_signal_inside_the_lands_section_waits_for_its_end(started, tmp_p
 def _take_request(build: Path, home: Path) -> bytes:
     return json.dumps(
         {
-            "format": "ams-snapshot-take-request/2",
+            "format": "ams-snapshot-take-request/3",
             "tables": str(build),
             "home": str(home),
-            "spec": str(build / "spec.json"),
+            "checkout": str(build / "checkout"),
             "source": "build",
             "python": "3.15.2",
         }
@@ -488,7 +488,7 @@ def _accept_places(root: Path, built: Path, store: bytes = ACCEPT_STORE) -> dict
 def _accept_request(places: dict[str, Path], mode: str = "apply", checked: dict | None = None) -> Path:
     """Write the request of an accept, or of a retake where `checked` is the build its caller checked."""
     take = {
-        "spec": str(places["tables"] / "spec.json"),
+        "checkout": str(places["tables"] / "checkout"),
         "source": "build",
         "python": "3.15.2",
     }

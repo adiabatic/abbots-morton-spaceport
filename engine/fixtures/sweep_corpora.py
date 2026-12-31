@@ -1,6 +1,6 @@
 """The session build `sweep-corpora`: pairs of small builds that the review corpus runs of `engine/sweep-blood/fixtures/runs/corpus-{letters,joins,ligature,rules,tables}/` compare, one change apart, and the font edits those runs name, for `engine/test_program_runs_commands.py` and for `make blood-compare ARGS=--runs` (`engine/tools/blood_compare.py`, through `engine/fixtures/sweep_commands.py`).
 
-`build_into(directory)` writes one folder for each pair of `PAIRS`, each holding `snapshot/`, the snapshot `ams sweep snapshot-take` takes of the build before (`snapshot.take`); `new/`, the build after, as a build leaves it: its font, its settlement, join and windows tables, its kern table and its kern inventory; and `spec.json`, the spec of the build after (`kernel_io.write_spec`). It writes `static/` as well, the app's files: two, one in a subdirectory, and a dot file the copy leaves out.
+`build_into(directory)` writes one folder for each pair of `PAIRS`, each holding `snapshot/`, the snapshot `ams sweep snapshot-take` takes of the build before (`snapshot.take`); `new/`, the build after, as a build leaves it: its font, its settlement, join and windows tables, its kern table and its kern inventory; and `checkout/`, the rune files of the build after (`rune_store.lay`). It writes `static/` as well, the app's files: two, one in a subdirectory, and a dot file the copy leaves out.
 
 A build is made from the spec of `engine/test_sweep_boundary.py`'s `build_mini_spec` with only the runes a pair names (`LETTERS`, `LIGATURE`): the kernel builds its table (`table_runs.build_tables`), the font builder emits its features (`chain_runs.emission`) and the compile makes its font (`compile_runs.build_font`), to which `_four_heights` adds a fourth `curs` lookup that places no text otherwise, so the review reads the junctions of its runs. The build after differs from the one before in one thing, which `PAIRS` names and its function makes; what its corpus shows follows, and the runs of the case folders state it:
 
@@ -35,6 +35,7 @@ from pathlib import Path
 from typing import Any
 
 from engine.fixtures import program_runs as runs_module
+from engine.fixtures import rune_store
 from engine.fixtures import tree_copy
 
 NAME = "sweep-corpora"
@@ -204,17 +205,18 @@ def _kern_inventory() -> dict:
 
 
 def _take(before: Path, spec, out: Path, scratch: Path) -> None:
-    """Take the snapshot of the build `before` and copy it to `out`."""
+    """Take the snapshot of the build `before`, of the rune files of `spec`, and copy it to `out`."""
     from engine.review import snapshot
 
-    taken = snapshot.take(before, scratch / f"home-{out.parent.name}", spec=spec)
+    checkout = rune_store.lay(spec, scratch / f"checkout-{out.parent.name}")
+    taken = snapshot.take(before, scratch / f"home-{out.parent.name}", repo_root=checkout)
     tree_copy.copytree(taken.directory, out)
 
 
 def build_into(directory: Path) -> None:
     """Write the session build into `directory`, as the module docstring says."""
     from engine.fixtures import make_snapshot
-    from engine.pipeline import fixtures, kernel_io
+    from engine.pipeline import fixtures
     from engine.test_sweep_boundary import build_mini_spec
 
     whole = build_mini_spec()
@@ -242,7 +244,7 @@ def build_into(directory: Path) -> None:
             inventory = _kern_inventory() if name == "kern" else _empty_inventory()
             (new / "kern-inventory.json").write_text(json.dumps(inventory, indent=1) + "\n", encoding="utf-8")
             _take(before, base, pair / "snapshot", scratch)
-            kernel_io.write_spec(after, pair / "spec.json")
+            rune_store.lay(after, pair / "checkout")
         spec = fixtures.mini_spec()
         font = directory / "same" / "new" / "Senior-Regular.otf"
         for side, after in (("before", False), ("after", True)):
@@ -256,7 +258,7 @@ def build_into(directory: Path) -> None:
         (directory / "tables" / "new" / "kern-inventory.json").write_text(
             json.dumps(_empty_inventory(), indent=1) + "\n", encoding="utf-8"
         )
-        kernel_io.write_spec(spec, directory / "tables" / "spec.json")
+        rune_store.lay(spec, directory / "tables" / "checkout")
     static = directory / "static"
     (static / "sub").mkdir(parents=True)
     (static / "app.js").write_text("// the app\n", encoding="utf-8")

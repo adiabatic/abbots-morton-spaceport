@@ -4,7 +4,7 @@
   "made": {
    "snapshot/": "sweep-corpora:joins/snapshot/",
    "new/": "sweep-corpora:joins/new/",
-   "spec.json": "sweep-corpora:joins/spec.json"
+   "checkout/": "sweep-corpora:joins/checkout/"
   },
   "arguments": [
    "review-corpus",
@@ -16,7 +16,7 @@
   "expect": {
    "status": 0,
    "answer": {
-    "format": "ams-review-corpus-answer/1",
+    "format": "ams-review-corpus-answer/2",
     "state": "built",
     "units": 5,
     "batches": 1,
@@ -149,19 +149,19 @@
   }
  },
  {
-  "name": "the same with no spec, which its units need",
+  "name": "the same over a checkout with no rune files, which its units need",
   "made": {
    "snapshot/": "sweep-corpora:joins/snapshot/",
    "new/": "sweep-corpora:joins/new/",
-   "spec.json": "sweep-corpora:joins/spec.json"
+   "checkout/": "sweep-corpora:joins/checkout/"
   },
   "set": [
    {
     "file": "r.json",
     "path": [
-     "spec"
+     "checkout"
     ],
-    "value": null
+    "value": "@AT@/none"
    }
   ],
   "arguments": [
@@ -169,14 +169,8 @@
    "@AT@/r.json"
   ],
   "expect": {
-   "status": 0,
-   "answer": {
-    "format": "ams-review-corpus-answer/1",
-    "state": "unspelled"
-   },
-   "lengths": {
-    "": 2
-   },
+   "status": 1,
+   "refused": "ams sweep: the spec does not load: ",
    "wrote": []
   }
  }

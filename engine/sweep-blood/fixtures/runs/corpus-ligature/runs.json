@@ -4,7 +4,7 @@
   "made": {
    "snapshot/": "sweep-corpora:ligature/snapshot/",
    "new/": "sweep-corpora:ligature/new/",
-   "spec.json": "sweep-corpora:ligature/spec.json"
+   "checkout/": "sweep-corpora:ligature/checkout/"
   },
   "arguments": [
    "review-corpus",
@@ -16,7 +16,7 @@
   "expect": {
    "status": 0,
    "answer": {
-    "format": "ams-review-corpus-answer/1",
+    "format": "ams-review-corpus-answer/2",
     "state": "built",
     "units": 6,
     "batches": 1,
@@ -158,74 +158,29 @@
   }
  },
  {
-  "name": "the same with no spec, which a corpus whose tables are the same does not need",
+  "name": "the same over a checkout with no rune files, which a corpus whose tables are the same needs for its alphabet",
   "made": {
    "snapshot/": "sweep-corpora:ligature/snapshot/",
    "new/": "sweep-corpora:ligature/new/",
-   "spec.json": "sweep-corpora:ligature/spec.json"
-  },
-  "arguments": [
-   "review-corpus",
-   "@AT@/r.json"
-  ],
-  "masks": [
-   "scan_ms"
-  ],
-  "expect": {
-   "status": 0,
-   "answer": {
-    "format": "ams-review-corpus-answer/1",
-    "state": "built",
-    "units": 6,
-    "batches": 1,
-    "snapshot": "@DIGEST:sweep-corpora:ligature/snapshot/snapshot.json@",
-    "pruned": [],
-    "unshown": [],
-    "threads": 1,
-    "sweep_texts": 0,
-    "rows": 6,
-    "texts": 0
-   },
-   "wrote": [
-    "out/manifest.json",
-    "out/index.html",
-    "out/app.js",
-    "out/sub/style.css",
-    "out/fonts/after.otf",
-    "out/fonts/before.otf",
-    "out/units/glyphs.json"
-   ],
-   "same": {
-    "out/fonts/after.otf": "new/Senior-Regular.otf",
-    "out/fonts/before.otf": "snapshot/Senior-Regular.otf",
-    "out/app.js": "static/app.js",
-    "out/sub/style.css": "static/sub/style.css"
-   },
-   "units": {
-    "out/units/glyphs.json": {
-     "glyph qsDay_qsUtter.full.*: anchors": {
-      "@count": 6,
-      "kinds": [
-       "anchors"
-      ]
-     }
-    }
-   },
-   "files": {
-    "out/manifest.json": {
-     "totals/units": 6,
-     "table_rows": {}
-    }
-   }
+   "checkout/": "sweep-corpora:ligature/checkout/"
   },
   "set": [
    {
     "file": "r.json",
     "path": [
-     "spec"
+     "checkout"
     ],
-    "value": null
+    "value": "@AT@/none"
    }
-  ]
+  ],
+  "arguments": [
+   "review-corpus",
+   "@AT@/r.json"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "ams sweep: the spec does not load: ",
+   "wrote": []
+  }
  }
 ]

@@ -21,7 +21,7 @@
    "review-corpus",
    "-"
   ],
-  "input": "{\"format\": \"ams-review-corpus-request/1\", \"out\": \"@AT@/out\", \"snapshot\": \"@AT@/snapshot\", \"new\": \"@AT@/new\", \"after_font\": \"@AT@/new/Senior-Regular.otf\", \"spec\": null, \"repo_root\": \"@AT@\", \"static_dir\": \"@AT@/static\", \"sweep_record\": null, \"accept_method\": \"window-diff/2\", \"context\": 2, \"alphabet\": [32, 183, 8204, 58960, 58961, 58962, 58963, 58964, 58965, 58966, 58967, 58968, 58969, 58970, 58971, 58972, 58973, 58974, 58975, 58976, 58977, 58978, 58979, 58980, 58981, 58982, 58983, 58984, 58985, 58986, 58987, 58988, 58992, 58993, 58994, 58995, 58996, 58997, 58998, 58999, 59000, 59001, 59002, 59003, 59004, 59005, 59006], \"repo_head\": \"unknown\", \"commit\": null, \"inputs_fingerprint\": {\"font_inputs\": \"font-inputs\", \"review_code\": \"review-code\", \"static\": \"static\"}, \"resolved\": {\"snapshot\": \"@AT@/snapshot\", \"new\": \"@AT@/new\", \"before_font\": \"@AT@/snapshot/Senior-Regular.otf\", \"after_font\": \"@AT@/new/Senior-Regular.otf\"}}",
+  "input": "{\"format\": \"ams-review-corpus-request/2\", \"out\": \"@AT@/out\", \"snapshot\": \"@AT@/snapshot\", \"new\": \"@AT@/new\", \"after_font\": \"@AT@/new/Senior-Regular.otf\", \"checkout\": \"@AT@/checkout\", \"repo_root\": \"@AT@\", \"static_dir\": \"@AT@/static\", \"sweep_record\": null, \"accept_method\": \"window-diff/2\", \"context\": 2, \"repo_head\": \"unknown\", \"commit\": null, \"inputs_fingerprint\": {\"font_inputs\": \"font-inputs\", \"review_code\": \"review-code\", \"static\": \"static\"}, \"resolved\": {\"snapshot\": \"@AT@/snapshot\", \"new\": \"@AT@/new\", \"before_font\": \"@AT@/snapshot/Senior-Regular.otf\", \"after_font\": \"@AT@/new/Senior-Regular.otf\"}}",
   "masks": [
    "scan_ms"
   ],
@@ -37,7 +37,7 @@
    "review-corpus",
    "-"
   ],
-  "input": "{\"format\": \"ams-review-corpus-request/1\", \"out\": \"@AT@/out\", \"snapshot\": \"@AT@/no-snapshot\", \"new\": \"@AT@/new\", \"after_font\": \"@AT@/new/Senior-Regular.otf\", \"spec\": null, \"repo_root\": \"@AT@\", \"static_dir\": \"@AT@/static\", \"sweep_record\": null, \"accept_method\": \"window-diff/2\", \"context\": 2, \"batch_size\": 300, \"alphabet\": [32, 183, 8204, 58960, 58961, 58962, 58963, 58964, 58965, 58966, 58967, 58968, 58969, 58970, 58971, 58972, 58973, 58974, 58975, 58976, 58977, 58978, 58979, 58980, 58981, 58982, 58983, 58984, 58985, 58986, 58987, 58988, 58992, 58993, 58994, 58995, 58996, 58997, 58998, 58999, 59000, 59001, 59002, 59003, 59004, 59005, 59006], \"repo_head\": \"unknown\", \"commit\": null, \"inputs_fingerprint\": {\"font_inputs\": \"font-inputs\", \"review_code\": \"review-code\", \"static\": \"static\"}, \"resolved\": {\"snapshot\": \"@AT@/no-snapshot\", \"new\": \"@AT@/new\", \"before_font\": \"@AT@/snapshot/Senior-Regular.otf\", \"after_font\": \"@AT@/new/Senior-Regular.otf\"}}",
+  "input": "{\"format\": \"ams-review-corpus-request/2\", \"out\": \"@AT@/out\", \"snapshot\": \"@AT@/no-snapshot\", \"new\": \"@AT@/new\", \"after_font\": \"@AT@/new/Senior-Regular.otf\", \"checkout\": \"@AT@/checkout\", \"repo_root\": \"@AT@\", \"static_dir\": \"@AT@/static\", \"sweep_record\": null, \"accept_method\": \"window-diff/2\", \"context\": 2, \"batch_size\": 300, \"repo_head\": \"unknown\", \"commit\": null, \"inputs_fingerprint\": {\"font_inputs\": \"font-inputs\", \"review_code\": \"review-code\", \"static\": \"static\"}, \"resolved\": {\"snapshot\": \"@AT@/no-snapshot\", \"new\": \"@AT@/new\", \"before_font\": \"@AT@/snapshot/Senior-Regular.otf\", \"after_font\": \"@AT@/new/Senior-Regular.otf\"}}",
   "masks": [
    "scan_ms"
   ],
@@ -58,14 +58,14 @@
    "review-corpus",
    "-"
   ],
-  "input": "{\"format\": \"ams-review-corpus-request/1\", \"out\": \"@AT@/out\", \"snapshot\": \"@AT@/snapshot\", \"new\": \"@AT@/new\", \"after_font\": \"@AT@/new/Senior-Regular.otf\", \"spec\": null, \"repo_root\": \"@AT@\", \"static_dir\": \"@AT@/static\", \"sweep_record\": null, \"accept_method\": \"window-diff/2\", \"context\": 2, \"batch_size\": 300, \"alphabet\": [32, 183, 8204, 58960, 58961, 58962, 58963, 58964, 58965, 58966, 58967, 58968, 58969, 58970, 58971, 58972, 58973, 58974, 58975, 58976, 58977, 58978, 58979, 58980, 58981, 58982, 58983, 58984, 58985, 58986, 58987, 58988, 58992, 58993, 58994, 58995, 58996, 58997, 58998, 58999, 59000, 59001, 59002, 59003, 59004, 59005, 59006], \"repo_head\": \"unknown\", \"commit\": \"a46962322a6d2a671b17ccb26832af47389fd4c0\", \"inputs_fingerprint\": {\"font_inputs\": \"font-inputs\", \"review_code\": \"review-code\", \"static\": \"static\"}, \"resolved\": {\"snapshot\": \"@AT@/snapshot\", \"new\": \"@AT@/new\", \"before_font\": \"@AT@/snapshot/Senior-Regular.otf\", \"after_font\": \"@AT@/new/Senior-Regular.otf\"}}",
+  "input": "{\"format\": \"ams-review-corpus-request/2\", \"out\": \"@AT@/out\", \"snapshot\": \"@AT@/snapshot\", \"new\": \"@AT@/new\", \"after_font\": \"@AT@/new/Senior-Regular.otf\", \"checkout\": \"@AT@/checkout\", \"repo_root\": \"@AT@\", \"static_dir\": \"@AT@/static\", \"sweep_record\": null, \"accept_method\": \"window-diff/2\", \"context\": 2, \"batch_size\": 300, \"repo_head\": \"unknown\", \"commit\": \"a46962322a6d2a671b17ccb26832af47389fd4c0\", \"inputs_fingerprint\": {\"font_inputs\": \"font-inputs\", \"review_code\": \"review-code\", \"static\": \"static\"}, \"resolved\": {\"snapshot\": \"@AT@/snapshot\", \"new\": \"@AT@/new\", \"before_font\": \"@AT@/snapshot/Senior-Regular.otf\", \"after_font\": \"@AT@/new/Senior-Regular.otf\"}}",
   "masks": [
    "scan_ms"
   ],
   "expect": {
    "status": 0,
    "answer": {
-    "format": "ams-review-corpus-answer/1",
+    "format": "ams-review-corpus-answer/2",
     "state": "built",
     "units": 7,
     "rows": 7,
@@ -125,7 +125,7 @@
    "review-corpus",
    "-"
   ],
-  "input": "{\"format\": \"ams-review-corpus-request/1\", \"out\": \"@AT@/out\", \"snapshot\": \"@AT@/snapshot\", \"new\": \"@AT@/new\", \"after_font\": \"@AT@/new/Senior-Regular.otf\", \"spec\": null, \"repo_root\": \"@AT@\", \"static_dir\": \"@AT@/static\", \"sweep_record\": null, \"accept_method\": \"window-diff/2\", \"context\": 2, \"batch_size\": 300, \"alphabet\": [32, 183, 8204, 58960, 58961, 58962, 58963, 58964, 58965, 58966, 58967, 58968, 58969, 58970, 58971, 58972, 58973, 58974, 58975, 58976, 58977, 58978, 58979, 58980, 58981, 58982, 58983, 58984, 58985, 58986, 58987, 58988, 58992, 58993, 58994, 58995, 58996, 58997, 58998, 58999, 59000, 59001, 59002, 59003, 59004, 59005, 59006], \"repo_head\": \"unknown\", \"commit\": null, \"inputs_fingerprint\": {\"font_inputs\": \"font-inputs\", \"review_code\": \"review-code\", \"static\": \"static\"}, \"resolved\": {\"snapshot\": \"@AT@/snapshot\", \"new\": \"@AT@/new\", \"before_font\": \"@AT@/snapshot/Senior-Regular.otf\", \"after_font\": \"@AT@/new/Senior-Regular.otf\"}}",
+  "input": "{\"format\": \"ams-review-corpus-request/2\", \"out\": \"@AT@/out\", \"snapshot\": \"@AT@/snapshot\", \"new\": \"@AT@/new\", \"after_font\": \"@AT@/new/Senior-Regular.otf\", \"checkout\": \"@AT@/checkout\", \"repo_root\": \"@AT@\", \"static_dir\": \"@AT@/static\", \"sweep_record\": null, \"accept_method\": \"window-diff/2\", \"context\": 2, \"batch_size\": 300, \"repo_head\": \"unknown\", \"commit\": null, \"inputs_fingerprint\": {\"font_inputs\": \"font-inputs\", \"review_code\": \"review-code\", \"static\": \"static\"}, \"resolved\": {\"snapshot\": \"@AT@/snapshot\", \"new\": \"@AT@/new\", \"before_font\": \"@AT@/snapshot/Senior-Regular.otf\", \"after_font\": \"@AT@/new/Senior-Regular.otf\"}}",
   "masks": [
    "scan_ms"
   ],

@@ -18,7 +18,7 @@ from pathlib import Path
 
 import pytest
 
-from engine.fixtures import snapshot_pointers, table_runs, tree_copy
+from engine.fixtures import rune_store, snapshot_pointers, table_runs, tree_copy
 from engine.pipeline import fixtures
 from engine.pipeline import table as table_module
 from engine.pipeline.model import ResolvedSpec
@@ -97,7 +97,7 @@ def built(build_once):
 
 @pytest.fixture
 def taken(built, tmp_path):
-    return snapshot.take(built, tmp_path / "home", spec=SPEC)
+    return snapshot.take(built, tmp_path / "home", repo_root=rune_store.checkout(SPEC))
 
 
 def test_take_writes_the_tables_and_certificates_and_the_record_checks_them(taken, built):
@@ -141,7 +141,7 @@ def test_a_later_build_leaves_the_snapshots_windows_rows_as_they_were_taken(buil
     """A build replaces its windows parts and head by renaming new files into place, so a snapshot linked to the old ones keeps reading them."""
     moving = tmp_path / "moving"
     tree_copy.copytree(built, moving)
-    taken = snapshot.take(moving, tmp_path / "home", spec=SPEC)
+    taken = snapshot.take(moving, tmp_path / "home", repo_root=rune_store.checkout(SPEC))
     rows = list(table_module.materialized_windows(taken.windows))
     table_runs.build_tables(fixtures.mini_spec(), moving, inputs="fp-later")
     assert table_module.windows_head(moving).stamps[table_module.INPUTS_STAMP] == "fp-later"
@@ -208,28 +208,28 @@ def test_a_certificate_spells_boundaries_and_ligatures_as_the_witness_stage_does
         held[0], held[1] = tokens, []
 
     _rewrite_certificates(build, crafted)
-    taken = snapshot.take(build, tmp_path / "home", spec=SPEC)
+    taken = snapshot.take(build, tmp_path / "home", repo_root=rune_store.checkout(SPEC))
     first, second = certificates(taken.directory)[:2]
     assert first == {"rule": 0, "text": [ord(point) for point in token_text(SPEC, tokens)]}
     assert second == {"rule": 1, "text": None}
     _rewrite_certificates(build, lambda held: held.__setitem__(0, ["qsNowhere"]))
     before = sorted(path.name for path in (tmp_path / "home").iterdir())
     with pytest.raises(snapshot.SnapshotError, match="rule 0's certificate .*qsNowhere.* does not spell out"):
-        snapshot.take(build, tmp_path / "home", spec=SPEC)
+        snapshot.take(build, tmp_path / "home", repo_root=rune_store.checkout(SPEC))
     assert sorted(path.name for path in (tmp_path / "home").iterdir()) == before
 
 
 def test_a_build_taken_again_names_the_same_directory_and_a_new_one_keeps_the_previous(built, tmp_path):
     home = tmp_path / "home"
-    first = snapshot.take(built, home, spec=SPEC)
-    again = snapshot.take(built, home, spec=SPEC)
+    first = snapshot.take(built, home, repo_root=rune_store.checkout(SPEC))
+    again = snapshot.take(built, home, repo_root=rune_store.checkout(SPEC))
     assert again.directory == first.directory and again.digest == first.digest
     names = []
     for number in range(3):
         moved = tmp_path / f"build-{number}"
         tree_copy.copytree(built, moved)
         (moved / "kern.tsv").write_text(f"# kern table {number}\n", encoding="utf-8")
-        names.append(snapshot.take(moved, home, spec=SPEC).directory.name)
+        names.append(snapshot.take(moved, home, repo_root=rune_store.checkout(SPEC)).directory.name)
     assert len(set(names) | {first.directory.name}) == 4
     kept = sorted(path.name for path in home.iterdir() if path.is_dir())
     assert kept == sorted(names[1:])
@@ -248,34 +248,34 @@ def test_take_refuses_a_build_missing_its_head_or_a_home_whose_current_names_not
     tree_copy.copytree(built, missing)
     table_module.windows_head_file(missing).unlink()
     with pytest.raises(snapshot.SnapshotError, match="missing's windows head does not read"):
-        snapshot.take(missing, home, spec=SPEC)
+        snapshot.take(missing, home, repo_root=rune_store.checkout(SPEC))
     assert _tree(home) == []
     bare = tmp_path / "bare"
     tree_copy.copytree(built, bare)
     for path in bare.glob(f"*{TABLE}*"):
         path.unlink()
     with pytest.raises(snapshot.SnapshotError, match=TABLE):
-        snapshot.take(bare, home, spec=SPEC)
+        snapshot.take(bare, home, repo_root=rune_store.checkout(SPEC))
     assert _tree(home) == []
     unnamed = tmp_path / "unnamed"
     tree_copy.copytree(built, unnamed)
     table_runs.build_tables(SPEC, unnamed)
     with pytest.raises(snapshot.SnapshotError, match="sources no fingerprint names"):
-        snapshot.take(unnamed, home, spec=SPEC)
+        snapshot.take(unnamed, home, repo_root=rune_store.checkout(SPEC))
     no_font = tmp_path / "no-font"
     tree_copy.copytree(built, no_font)
     (no_font / "Senior-Regular.otf").unlink()
     with pytest.raises(snapshot.SnapshotError, match="has no Senior-Regular.otf"):
-        snapshot.take(no_font, home, spec=SPEC)
+        snapshot.take(no_font, home, repo_root=rune_store.checkout(SPEC))
     assert _tree(home) == []
-    accepted = snapshot.take(built, home, spec=SPEC)
+    accepted = snapshot.take(built, home, repo_root=rune_store.checkout(SPEC))
     for garbage in (b"not a name\n", b"0123456789ab\xff\n", b"../0123456789ab\n"):
         (home / snapshot.CURRENT_NAME).write_bytes(garbage)
         before = _tree(home)
         with pytest.raises(
             snapshot.SnapshotError, match="point it at a snapshot directory under .* or delete it$"
         ):
-            snapshot.take(built, home, spec=SPEC)
+            snapshot.take(built, home, repo_root=rune_store.checkout(SPEC))
         assert _tree(home) == before and accepted.directory.is_dir()
         with pytest.raises(snapshot.SnapshotError):
             snapshot.current(home)
@@ -285,7 +285,7 @@ def test_take_refuses_a_build_missing_its_head_or_a_home_whose_current_names_not
     other = tmp_path / "other"
     tree_copy.copytree(built, other)
     (other / "kern.tsv").write_text("# another kern table\n", encoding="utf-8")
-    second = snapshot.take(other, home, spec=SPEC)
+    second = snapshot.take(other, home, repo_root=rune_store.checkout(SPEC))
     assert snapshot.current(home) == second.directory
     assert accepted.directory.is_dir() and (home / "0123456789ab").is_dir()
 
@@ -346,7 +346,7 @@ def test_a_head_read_windows_head_refuses_is_one_the_take_refuses(built, tmp_pat
         table_module.read_windows_head(build)
     assert check in str(python.value).replace("'", ""), str(python.value)
     with pytest.raises(snapshot.SnapshotError) as refused:
-        snapshot.take(build, tmp_path / "home", spec=SPEC)
+        snapshot.take(build, tmp_path / "home", repo_root=rune_store.checkout(SPEC))
     message = str(refused.value)
     assert message.startswith(f"{build}'s windows head does not read (")
     assert check in message.replace('"', ""), message
@@ -472,22 +472,22 @@ def test_the_tracked_pointer_names_a_snapshot_in_the_readers_format():
 
 def test_the_digest_leaves_out_where_and_when_a_build_was_taken_and_under_which_python(built, tmp_path):
     """A build taken in another directory, as the remake takes one in an exported tree, at another time, names the same digest, and so does a record naming another Python that took it."""
-    first = snapshot.take(built, tmp_path / "one", spec=SPEC)
+    first = snapshot.take(built, tmp_path / "one", repo_root=rune_store.checkout(SPEC))
     moved = tmp_path / "elsewhere"
     tree_copy.copytree(built, moved)
-    second = snapshot.take(moved, tmp_path / "two", spec=SPEC)
+    second = snapshot.take(moved, tmp_path / "two", repo_root=rune_store.checkout(SPEC))
     assert first.digest == second.digest and first.record["source"] != second.record["source"]
     assert "commit" not in first.record
     assert record_digest({**first.record, "python": "3.0.0"}) == first.digest
 
 
 def test_install_find_and_make_current_move_a_snapshot_taken_elsewhere_into_the_home(built, tmp_path):
-    scratch = snapshot.take(built, tmp_path / "scratch", spec=SPEC)
+    scratch = snapshot.take(built, tmp_path / "scratch", repo_root=rune_store.checkout(SPEC))
     home = tmp_path / "home"
     other = tmp_path / "build-other"
     tree_copy.copytree(built, other)
     (other / "kern.tsv").write_text("# another kern table\n", encoding="utf-8")
-    earlier = snapshot.take(other, home, spec=SPEC)
+    earlier = snapshot.take(other, home, repo_root=rune_store.checkout(SPEC))
     installed = snapshot.install(scratch.directory, home)
     assert installed.digest == scratch.digest and not scratch.directory.exists()
     assert installed.directory == home / scratch.directory.name and installed.record == scratch.record
@@ -513,7 +513,7 @@ def test_make_current_keeps_the_previous_snapshot_and_deletes_nothing_without_a_
         moved = tmp_path / f"build-{number}"
         tree_copy.copytree(built, moved)
         (moved / "kern.tsv").write_text(f"# kern table {number}\n", encoding="utf-8")
-        takes.append(snapshot.take(moved, home, spec=SPEC))
+        takes.append(snapshot.take(moved, home, repo_root=rune_store.checkout(SPEC)))
     assert not takes[0].directory.exists()
     (home / "0123456789ab").mkdir()
     first = snapshot.find(home, takes[1].digest)
@@ -608,19 +608,16 @@ def test_the_commit_a_snapshot_stands_for_is_the_last_one_that_changed_the_point
 # --- the boundary with the binary ------------------------------------------------------
 
 
-def test_a_spec_that_does_not_load_is_a_refusal_on_one_line(built, tmp_path, monkeypatch):
-    """A take spells its certificates over the store's spec; a store the loader refuses ends the take with `SnapshotError`, the loader's message on one line, before the binary runs, and leaves no home behind."""
-
-    def refuse(*_arguments, **_keywords):
-        raise ValueError("glyph_data/runes/qsPea.yaml: a bad rune\n  and its detail")
-
-    monkeypatch.setattr(snapshot_exec, "load_spec", refuse)
+def test_a_spec_that_does_not_load_is_a_refusal_on_one_line(built, tmp_path):
+    """A take spells its certificates over the spec of the checkout's rune files; rune files the loader refuses end the take with `SnapshotError`, the loader's message on one line, each file named by its place in the checkout, and leave no home behind."""
+    checkout = rune_store.lay(SPEC, tmp_path / "checkout")
+    (checkout / "glyph_data" / "runes" / "qsPea.yaml").write_text("rune: qsPea\n", encoding="utf-8")
+    (checkout / "glyph_data" / "runes" / "qsTea.yaml").write_text("rune: qsTea\n", encoding="utf-8")
     with pytest.raises(snapshot.SnapshotError) as refused:
-        snapshot.take(built, tmp_path / "home", repo_root=tmp_path)
-    assert (
-        str(refused.value)
-        == "the spec does not load: glyph_data/runes/qsPea.yaml: a bad rune; and its detail"
-    )
+        snapshot.take(built, tmp_path / "home", repo_root=checkout)
+    message = str(refused.value)
+    assert message.startswith("the spec does not load: glyph_data/runes/qsPea.yaml")
+    assert "; glyph_data/runes/qsTea.yaml" in message and "\n" not in message
     assert not (tmp_path / "home").exists()
 
 
@@ -667,7 +664,7 @@ def test_an_answer_the_binary_does_not_write_and_a_failure_of_the_binary_are_its
         raise ams_program.BuildError("the program did not build (blood exited 1):\nerror[E0308]")
 
     monkeypatch.setattr(ams_program, "ensure_built", no_build)
-    with pytest.raises(SystemExit, match="^the spec does not load: the program did not build"):
+    with pytest.raises(SystemExit, match="^the program failed: the program did not build"):
         snapshot.main(["take", "--tables", str(built), "--home", str(tmp_path / "taken")])
     assert not (tmp_path / "taken").exists() or _tree(tmp_path / "taken") == []
 
@@ -677,6 +674,7 @@ _CALLER = """
 import signal
 import sys
 from pathlib import Path
+from engine.fixtures import rune_store
 from engine.pipeline import fixtures
 from engine.review import snapshot
 signal.signal(signal.SIGTERM, signal.SIG_DFL)
@@ -684,7 +682,7 @@ signal.signal(signal.SIGHUP, signal.SIG_DFL)
 signal.signal(signal.SIGINT, signal.default_int_handler)
 what, source, home = sys.argv[1], Path(sys.argv[2]), Path(sys.argv[3])
 if what == "take":
-    snapshot.take(source, home, spec=fixtures.mini_spec())
+    snapshot.take(source, home, repo_root=rune_store.checkout(fixtures.mini_spec()))
 else:
     snapshot.install(source, home)
 """
@@ -707,7 +705,7 @@ def _running(pid: int) -> bool:
 def test_a_caller_that_dies_leaves_no_writer_in_the_home(built, tmp_path, what, stop):
     """A caller stopped by SIGTERM, SIGHUP or SIGKILL, as a stopped pass or remake stops it, takes the binary down with it: the binary's lifeline closes with the caller (`snapshot_exec.run`), and it exits within seconds, a take deleting its staging directory and the lock file beside it, so the home holds what it held before and nothing half written, and no writer is left in it. A SIGINT to the caller alone raises `KeyboardInterrupt` in it, which closes the lifeline and waits for the binary to clean up before the caller ends; a terminal's Ctrl-C, a SIGINT to the whole group, reaches the binary too, which takes it as its lifeline closing."""
     home = tmp_path / "home"
-    accepted = snapshot.take(built, home, spec=SPEC)
+    accepted = snapshot.take(built, home, repo_root=rune_store.checkout(SPEC))
     before = _tree(home)
     if what == "take":
         source = tmp_path / "build"

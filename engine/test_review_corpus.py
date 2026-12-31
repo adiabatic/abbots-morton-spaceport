@@ -1,4 +1,4 @@
-"""Tests for the Python side of the review corpus build (`engine/review/review_corpus.py`) at its boundary with `ams sweep review-corpus`, whose own tests cover what the build writes. Here: the request the caller writes, held through the inputs `engine/fixtures/make_review_corpus.py` writes to the golden corpus checked in beside that module (`review-corpus/golden/`); the manifest's paths for a checkout named in another case than the disk's; when the spec goes on the request; what reaches the cycle's log and counts file; how each failure ends the build; the caller's strict reading of the answer; and the candidate scan's width, which the corpus build and the accept's sweep share (`review_corpus.scan_threads`). The units an edit makes, built through the binary, are `engine/test_review_diff_units.py`'s.
+"""Tests for the Python side of the review corpus build (`engine/review/review_corpus.py`) at its boundary with `ams sweep review-corpus`, whose own tests cover what the build writes. Here: the request the caller writes, held through the inputs `engine/fixtures/make_review_corpus.py` writes to the golden corpus checked in beside that module (`review-corpus/golden/`); the manifest's paths for a checkout named in another case than the disk's; the checkout the request names, whose rune files give the spec and the alphabet; what reaches the cycle's log and counts file; how each failure ends the build; the caller's strict reading of the answer; and the candidate scan's width, which the corpus build and the accept's sweep share (`review_corpus.scan_threads`). The units an edit makes, built through the binary, are `engine/test_review_diff_units.py`'s.
 
 The mini builds are made once a run (`build_once`): the accepted mini build, the edit that removes ·Tea's x-height entry extension, and a snapshot of the accepted build. Each case copies what it edits.
 """
@@ -12,13 +12,13 @@ import signal
 import subprocess
 import sys
 import time
-import warnings
 from pathlib import Path
 from unittest import mock
 
 import pytest
 
-from engine.pipeline import output_sink, spec_load
+from engine.fixtures import rune_store
+from engine.pipeline import output_sink
 from engine.review import build, review_corpus, snapshot
 from engine.test_glyph_chain_exec import kernable_spec
 from engine.test_review_diff_units import _mini_build, _without_tea_extension
@@ -35,7 +35,7 @@ def builds(build_once):
     def make(directory: Path) -> None:
         accepted = _mini_build(kernable_spec(), directory / "accepted", "fp-accepted")
         _mini_build(_without_tea_extension(kernable_spec()), directory / "edited", "fp-edited")
-        snapshot.take(accepted, directory / "home", spec=kernable_spec())
+        snapshot.take(accepted, directory / "home", repo_root=rune_store.checkout(kernable_spec()))
 
     root = build_once("review-corpus-mini", make)
     taken = snapshot.current(root / "home")
@@ -49,10 +49,15 @@ def _copy(source: Path, target: Path) -> Path:
 
 
 def golden_inputs(root: Path) -> Path:
-    """The golden inputs written under `root` (`make_review_corpus.write_inputs`), each modification time set to the start of 2026, so the manifest's `generated_at` is the golden's."""
+    """The golden inputs written under `root` (`make_review_corpus.write_inputs`), each modification time set to the start of 2026, so the manifest's `generated_at` is the golden's, beside links to this checkout's rune files and schemas, which spell the corpus."""
     from engine.fixtures import make_review_corpus
 
     make_review_corpus.write_inputs(root)
+    (root / "engine").mkdir(exist_ok=True)
+    (root / "glyph_data").symlink_to(review_corpus.REPO_ROOT / "glyph_data", target_is_directory=True)
+    (root / "engine" / "schema").symlink_to(
+        review_corpus.REPO_ROOT / "engine" / "schema", target_is_directory=True
+    )
     when = 1_767_225_600
     for part in ("snapshot", "new"):
         for path in (root / part).rglob("*"):
@@ -132,69 +137,34 @@ def test_a_checkout_named_in_another_case_names_its_paths_as_python_resolves_the
     ]
 
 
-def test_the_spec_goes_on_the_first_request_when_it_is_at_hand(builds, tmp_path, monkeypatch):
-    """The spec's dump goes on the first request of a build with a snapshot when the caller holds the spec, so the table diff runs once. For another checkout's store the first request names none, and the caller loads the spec and asks again only when the binary answers that a configuration changed; an empty diff asks once and loads nothing. A build with no snapshot names no spec."""
+def test_a_build_asks_the_binary_once_naming_the_checkout(builds, tmp_path, monkeypatch):
+    """A build asks the binary once, with a request that names the checkout whose rune files it loads the spec and the alphabet from, this checkout's unless the caller names another, and that carries neither."""
     accepted, edited, taken = builds
-    asked: list[bool] = []
-    loaded: list[Path] = []
+    asked: list[dict] = []
     ask = review_corpus._ask
 
     def recording(document, width):
-        asked.append(document["spec"] is not None)
+        asked.append(document)
         return ask(document, width)
 
-    def load(root):
-        loaded.append(Path(root))
-        return _without_tea_extension(kernable_spec())
-
     monkeypatch.setattr(review_corpus, "_ask", recording)
-    monkeypatch.setattr(review_corpus, "quiet_spec", load)
-    held = build.build_table_diff(
-        tmp_path / "held", taken, edited, spec=_without_tea_extension(kernable_spec())
-    )
-    assert asked == [True] and loaded == []
-    asked.clear()
-    elsewhere = build.build_table_diff(tmp_path / "elsewhere", taken, edited, repo_root=tmp_path)
-    assert asked == [False, True] and loaded == [tmp_path]
-    assert held["totals"] == elsewhere["totals"] and held["totals"]["units"] > 0
-    asked.clear()
-    build.build_table_diff(tmp_path / "empty", taken, accepted, repo_root=tmp_path)
-    assert asked == [False] and loaded == [tmp_path]
-    asked.clear()
+    checkout = rune_store.checkout(_without_tea_extension(kernable_spec()))
+    held = build.build_table_diff(tmp_path / "held", taken, edited, checkout=checkout)
+    assert [document["checkout"] for document in asked] == [str(checkout)] and held["totals"]["units"] > 0
     build.build_table_diff(tmp_path / "none", None, edited)
-    assert asked == [False]
+    assert len(asked) == 2 and asked[1]["checkout"] == str(review_corpus.REPO_ROOT)
+    assert all("spec" not in document and "alphabet" not in document for document in asked)
 
 
-def test_this_checkouts_store_goes_on_the_first_request_as_the_loader_dumps_it(builds, tmp_path, monkeypatch):
-    """With no spec given and this checkout's own store, the first request names the loader's dump of it (`spec_load.default_dump`), with no spec rebuilt from it."""
-    _accepted, edited, taken = builds
-    seen: list[bytes] = []
-
-    def answered(document, width):
-        seen.append(Path(document["spec"]).read_bytes())
-        return review_corpus.CorpusAnswer(
-            0, 0, 0, None, 0, 0, width, width, 0, (), (), ReapedPeaks(None, None)
-        )
-
-    monkeypatch.setattr(review_corpus, "_ask", answered)
-    review_corpus.build_corpus(
-        tmp_path / "out",
-        taken,
-        edited,
-        after_font=None,
-        spec=None,
-        repo_root=review_corpus.REPO_ROOT,
-        batch_size=300,
-        static_dir=build.STATIC_DIR,
-        sweep_path=None,
-        context=2,
-        accept_method="window-diff/3",
-        threads=1,
-    )
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        dump = spec_load.default_dump()
-    assert seen == [dump]
+def test_the_manifest_counts_the_letters_of_the_checkouts_alphabet(builds, tmp_path):
+    """The manifest's `alphabet` counts the letters with a code point among the checkout's runes, here the mini fixture's, against every letter of Quikscript."""
+    _accepted, edited, _taken = builds
+    spec = _without_tea_extension(kernable_spec())
+    manifest = build.build_table_diff(tmp_path / "out", None, edited, checkout=rune_store.checkout(spec))
+    letters = [rune for rune in spec.runes.values() if rune.codepoint is not None]
+    whole = build.build_table_diff(tmp_path / "whole", None, edited)
+    assert manifest["alphabet"] == {"built": len(letters), "total": whole["alphabet"]["total"]}
+    assert whole["alphabet"]["built"] == whole["alphabet"]["total"] > len(letters)
 
 
 def test_the_log_shows_the_pruned_shards_and_the_summary_and_the_counts_file_each_copy(
@@ -229,34 +199,30 @@ def test_a_refused_input_ends_the_build_with_the_message_that_mends_it(builds, t
     with open(new / "joins-every-set.tsv", "a", encoding="utf-8") as handle:
         handle.write("\n")
     with pytest.raises(SystemExit, match=r"joins-every-set\.tsv.*rebuild it with"):
-        build.build_table_diff(tmp_path / "blank", taken, new, spec=kernable_spec())
+        build.build_table_diff(tmp_path / "blank", taken, new, checkout=rune_store.checkout(kernable_spec()))
     assert (tmp_path / "blank").is_dir() and not (tmp_path / "blank" / "manifest.json").exists()
     broken = _copy(taken, tmp_path / "snapshot")
     (broken / "kern.tsv.gz").write_bytes(b"")
     with pytest.raises(SystemExit, match="kern.tsv.gz"):
-        build.build_table_diff(tmp_path / "broken", broken, edited, spec=kernable_spec())
+        build.build_table_diff(
+            tmp_path / "broken", broken, edited, checkout=rune_store.checkout(kernable_spec())
+        )
     assert (tmp_path / "broken").is_dir() and not (tmp_path / "broken" / "manifest.json").exists()
 
 
-def test_a_store_that_does_not_load_ends_the_build_on_one_line(builds, tmp_path, monkeypatch):
-    """The spec goes on the first request of a build with a snapshot, so a rune store the loader refuses ends that build: with one line, `review.build:` and the loader's message, its issues joined, rather than a traceback, before the binary runs."""
+def test_a_store_that_does_not_load_ends_the_build_on_one_line(builds, tmp_path):
+    """Every build loads the checkout's rune files, a build with no snapshot too, for the alphabet it counts, so rune files the loader refuses end it with one line, the loader's message with its issues joined and each file named by its place in the checkout, rather than a traceback."""
     _accepted, edited, taken = builds
-
-    def refused():
-        raise spec_load.SpecError.from_issues(
-            [
-                spec_load.SpecIssue("qsPea.yaml", "records[0]", "a bad record"),
-                spec_load.SpecIssue("qsTea.yaml", "records[1]", "a worse one"),
-            ]
-        )
-
-    monkeypatch.setattr(review_corpus.spec_load, "default_dump", refused)
-    with pytest.raises(SystemExit) as ended:
-        build.build_table_diff(tmp_path / "out", taken, edited)
-    assert (
-        str(ended.value)
-        == "review.build: the spec does not load: qsPea.yaml at records[0]: a bad record; qsTea.yaml at records[1]: a worse one"
-    )
+    checkout = rune_store.lay(kernable_spec(), tmp_path / "checkout")
+    (checkout / "glyph_data" / "runes" / "qsPea.yaml").write_text("rune: qsPea\n", encoding="utf-8")
+    (checkout / "glyph_data" / "runes" / "qsTea.yaml").write_text("rune: qsTea\n", encoding="utf-8")
+    for snapshot_dir in (taken, None):
+        with pytest.raises(SystemExit) as ended:
+            build.build_table_diff(tmp_path / "out", snapshot_dir, edited, checkout=checkout)
+        message = str(ended.value)
+        assert message.startswith("the spec does not load: glyph_data/runes/qsPea.yaml")
+        assert "; glyph_data/runes/qsTea.yaml" in message and "\n" not in message
+    assert not (tmp_path / "out" / "manifest.json").exists()
 
 
 def test_a_file_the_binary_cannot_write_ends_the_build_with_its_message(tmp_path):
@@ -300,7 +266,7 @@ def test_each_way_the_binary_ends_is_read_as_its_failure(monkeypatch):
         [
             ("", "ams sweep: contract check failed:\nunit u-1: a\nunit u-2: b\n", 1),
             ("", "thread 'main' panicked\n", 101),
-            ('{"format": "ams-review-corpus-answer/1", "state": "unspelled"}\n', "a warning\n", 0),
+            ('{"format": "ams-review-corpus-answer/2", "state": "built"}\n', "a warning\n", 0),
         ],
     )
     with pytest.raises(review_corpus.CorpusRefusal) as refused:
@@ -421,9 +387,7 @@ def test_the_answer_is_read_strictly():
         "unshown": ["the gasp table is gone"],
     }
     answer = review_corpus.read_answer(_line(built), _PEAKS, 4)
-    assert answer is not None and (answer.units, answer.threads, answer.threads_asked) == (3, 2, 4)
-    unspelled = {"format": review_corpus.ANSWER_FORMAT, "state": "unspelled"}
-    assert review_corpus.read_answer(_line(unspelled), _PEAKS, 1) is None
+    assert (answer.units, answer.threads, answer.threads_asked) == (3, 2, 4)
     for wrong in (
         _line({**built, "units": -1}),
         _line({**built, "pruned": ["b.json", "a.json"]}),
@@ -431,7 +395,7 @@ def test_the_answer_is_read_strictly():
         _line({**built, "unshown": [""]}),
         _line({key: value for key, value in built.items() if key != "unshown"}),
         _line({**built, "extra": 1}),
-        _line({**unspelled, "units": 0}),
+        _line({"format": review_corpus.ANSWER_FORMAT, "state": "unspelled"}),
         _line({**built, "format": "ams-review-corpus-answer/0"}),
         _line(built) * 2,
         json.dumps(built).encode(),

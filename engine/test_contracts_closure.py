@@ -110,6 +110,7 @@ class TestHermeticChildren:
                 "kernel",
             ),
             ([*sweep_binary.COMMAND, "snapshot-load", "/scratch/snapshot"], "sweep"),
+            ([*sweep_binary.COMMAND, "review-corpus", "/scratch/request.json"], "store"),
             ([*build_exec.COMMAND, "build-tables", "/scratch/request.json"], "build"),
             ([str(ams_program.BINARY)], "build"),
             ([*build_exec.COMMAND, "build", "--root=/repo", "--stamps"], "checkout"),
@@ -149,7 +150,14 @@ class TestHermeticChildren:
 
     def test_every_group_is_listed(self):
         """The packages of each group are held to the packages' manifests in engine/test_blood_sources.py."""
-        assert [program.group for program in cc.PROGRAMS] == ["kernel", "sweep", "build", "checkout", "spec"]
+        assert [program.group for program in cc.PROGRAMS] == [
+            "kernel",
+            "sweep",
+            "store",
+            "build",
+            "checkout",
+            "spec",
+        ]
         assert closure_record.PROGRAM_NAME == ams_program.BINARY.name
         assert closure_record.SCRIPT_NAME == ams_program.BOOTSTRAP.name
         assert closure_record.WORKSPACE_FILES[1:] == (
@@ -179,7 +187,7 @@ class TestHermeticChildren:
         assert rooted == closure_record.CHECKOUT_COMMANDS
 
     def test_a_programs_inputs_are_its_own_packages_and_what_it_reads(self):
-        """Every group's inputs hold the workspace's own files, the script that compiles the program and every file of the group's packages, a fixture among them, and no `*_tests.blood` file and no file of another package: beside `ams-blood`, which all of them hold, the kernel's hold its own package, the sweeps' and the spec loader's theirs and the kernel's, and the font builder's every package. The sweeps' hold `uv.lock` too, which pins the source of the HarfBuzz library they shape with, the glyph-name map its pin checks read, and the review app's files, which its corpus build copies from the directory its request names; the font builder's those two and the glyph files its font compile reads (glyph_data/latin_letters.yaml and glyph_data/punctuation.yaml among them, and no rune file or registry), but for its commands that read a checkout by its root, whose inputs hold everything a build reads there; the spec loader's the checkout's rune store, registry, kern glyph file, schemas and ledger, which `spec_load.load_arguments` names, and every other file its digests are of."""
+        """Every group's inputs hold the workspace's own files, the script that compiles the program and every file of the group's packages, a fixture among them, and no `*_tests.blood` file and no file of another package: beside `ams-blood`, which all of them hold, the kernel's hold its own package, the spec loader's its own and the kernel's, the sweeps' theirs, the kernel's and the spec loader's, and the font builder's every package. The sweeps' hold `uv.lock` too, which pins the source of the HarfBuzz library they shape with, the glyph-name map its pin checks read and the review app's files, which its corpus build copies from the directory its request names, and those of its commands that load the checkout's rune store hold the files under glyph_data/ and engine/schema/ as well; the font builder's those two and the glyph files its font compile reads (glyph_data/latin_letters.yaml and glyph_data/punctuation.yaml among them, and no rune file or registry), but for its commands that read a checkout by its root, whose inputs hold everything a build reads there; the spec loader's the checkout's rune store, registry, kern glyph file, schemas and ledger, which `spec_load.load_arguments` names, and every other file its digests are of."""
         workspace = set(closure_record.WORKSPACE_FILES)
         kernel = {"engine/kernel-blood/engine.blood", "engine/kernel-blood/fixtures/walk.json"}
         sweep = {"engine/sweep-blood/review_scan.blood", "engine/sweep-blood/fixtures/current-cases.json"}
@@ -208,8 +216,18 @@ class TestHermeticChildren:
                 *workspace,
                 *kernel,
                 *sweep,
+                *spec,
                 "uv.lock",
                 "postscript_glyph_names.yaml",
+                "engine/review/static/app.js",
+            },
+            "store": {
+                *workspace,
+                *kernel,
+                *sweep,
+                *spec,
+                *stored - {"engine/ligature-omissions.yaml"},
+                "uv.lock",
                 "engine/review/static/app.js",
             },
             "build": {

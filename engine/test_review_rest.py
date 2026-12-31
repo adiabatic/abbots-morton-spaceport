@@ -16,6 +16,7 @@ from fontTools.pens.t2CharStringPen import T2CharStringPen
 from fontTools.ttLib import TTFont, newTable
 from fontTools.ttLib.tables._c_m_a_p import CmapSubtable
 
+from engine.fixtures import rune_store
 from engine.pipeline.model import Bitmap, Condition, GlyphRecord, PolicyRecord, When
 from engine.review import build, snapshot
 from engine.test_glyph_chain_exec import kernable_spec
@@ -214,7 +215,7 @@ def _accepted_world(build_once, name: str, font: Font = Font()) -> tuple[Path, P
 
     def make(root: Path) -> None:
         accepted = _built(root / "accepted", "fp-accepted", font=font)
-        snapshot.take(accepted, root / "home", spec=kernable_spec())
+        snapshot.take(accepted, root / "home", repo_root=rune_store.checkout(kernable_spec()))
 
     root = build_once(name, make)
     return root, root / "accepted", _current(root / "home")
@@ -247,7 +248,9 @@ class Corpus:
 def _against(world, new: Path, spec=None) -> Corpus:
     _root, _accepted, taken = world
     out = new.parent / f"out-{new.name}"
-    manifest = build.build_table_diff(out, taken.directory, new, spec=spec or kernable_spec())
+    manifest = build.build_table_diff(
+        out, taken.directory, new, checkout=rune_store.checkout(spec or kernable_spec())
+    )
     return Corpus(out, manifest)
 
 
@@ -673,7 +676,7 @@ def test_a_character_gone_is_judged_though_its_parts_draw_the_same_picture(world
     """The runs draw alike, as the added character's do in the other direction, and the font has a character less."""
     _root, without, _taken = world
     accepted = _built(tmp_path / "accepted", "fp-accepted", font=_with_a_acute())
-    taken = snapshot.take(accepted, tmp_path / "home", spec=kernable_spec())
+    taken = snapshot.take(accepted, tmp_path / "home", repo_root=rune_store.checkout(kernable_spec()))
     corpus = _against((tmp_path, accepted, taken), _copy(without, tmp_path / "new"))
     unit = corpus.one("glyph at U+00E1: aacute -> none")
     assert unit["row_key"].startswith("glyph aacute: removed; ")
@@ -931,7 +934,7 @@ def test_an_accent_attached_where_a_glyph_was_composed_is_units_and_no_line(tmp_
     taken = snapshot.take(
         _built(tmp_path / "accepted", "fp-accepted", font=accepted),
         tmp_path / "home",
-        spec=kernable_spec(),
+        repo_root=rune_store.checkout(kernable_spec()),
     )
     corpus = _against((tmp_path, None, taken), _built(tmp_path / "new", "fp-new", font=attached))
     assert corpus.one("glyph eacute: ")["codepoints"] == "00E9"
@@ -957,7 +960,7 @@ def test_a_pair_kerned_otherwise_in_the_texts_of_a_changed_dot_rule_is_a_line(tm
     taken = snapshot.take(
         _built(tmp_path / "accepted", "fp-accepted", font=_font(more=kern(-50))),
         tmp_path / "home",
-        spec=kernable_spec(),
+        repo_root=rune_store.checkout(kernable_spec()),
     )
     midword = tuple(name for name in ACCEPTED.midword if name != "five")
     font = _font(midword=midword, more=kern(-100))
@@ -1056,7 +1059,7 @@ def test_a_unit_drawn_otherwise_under_one_of_its_configurations_alone_is_judged_
     taken = snapshot.take(
         _built(tmp_path / "accepted", "fp-accepted", font=accepted),
         tmp_path / "home",
-        spec=kernable_spec(),
+        repo_root=rune_store.checkout(kernable_spec()),
     )
     kerned = dataclasses.replace(accepted, against_f=("a", "b"))
     alternate = _glyph("b.alt", "#  ", "###", "# #")

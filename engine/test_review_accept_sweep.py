@@ -1,4 +1,4 @@
-"""Tests for the accept's sweep (`engine/review/accept_sweep.py`), which the program runs (`ams sweep accept-sweep`, through `engine/review/snapshot_exec.py`), its record (`engine/review/sweep_record.py`) and what the corpus build, the readiness check, the cycle's corpus skip and the accept do with it: the corpus build's context as a parameter, which leaves its units as they were; a whole sweep with finds, held to its golden record, and the same sweep at the corpus build's own context, which finds nothing; the binary's spec request, its refusals and its failures; a caller that dies under each signal; the record's key and its unwitnessed changes; the build taking the record's texts as candidates and making units of them; the `accept_sweep` fingerprint component; and the accept's flow around the sweep. The sweep package's own tests (`engine/sweep-blood/accept_sweep_tests.blood`, `window_diff_tests.blood` and `review_scan_tests.blood`) cover the window diff, the scan's letters and witnesses, the merge and the record's form.
+"""Tests for the accept's sweep (`engine/review/accept_sweep.py`), which the program runs (`ams sweep accept-sweep`, through `engine/review/snapshot_exec.py`), its record (`engine/review/sweep_record.py`) and what the corpus build, the readiness check, the cycle's corpus skip and the accept do with it: the corpus build's context as a parameter, which leaves its units as they were; a whole sweep with finds, held to its golden record, and the same sweep at the corpus build's own context, which finds nothing; its loading of the rune files only when a rule changed, its refusals and its failures; a caller that dies under each signal; the record's key and its unwitnessed changes; the build taking the record's texts as candidates and making units of them; the `accept_sweep` fingerprint component; and the accept's flow around the sweep. The sweep package's own tests (`engine/sweep-blood/accept_sweep_tests.blood`, `window_diff_tests.blood` and `review_scan_tests.blood`) cover the window diff, the scan's letters and witnesses, the merge and the record's form.
 
 The fonts and tables are real builds of the pipeline's mini fixture spec, as `engine/test_review_diff_units.py` builds them: the edit removes ·Tea's x-height entry extension, so ·Day+Utter ~x~ ·Tea loses a pixel. Its cell change shows in `·Day·Utter·Tea`, two letters of context from ·Tea, which a certificate of ·Tea's rules shows too. The bare builds are copies of the two whose windows heads hold no certificates (`_without_certificates`), so the corpus build's candidates at a context of 0 or 1 are ·Tea alone and miss the change, which only the window diff's witness `·Day·Utter·Tea` shows: they stand for a change only a longer context shows, and the sweep finds it.
 """
@@ -18,7 +18,7 @@ from pathlib import Path
 
 import pytest
 
-from engine.fixtures import make_mini_spec, spec_facts, tree_copy
+from engine.fixtures import make_mini_spec, rune_store, spec_facts, tree_copy
 from engine.pipeline import fingerprint
 from engine.pipeline import table as table_module
 from engine.review import accept, accept_sweep, build, snapshot, snapshot_exec, status, sweep_record
@@ -68,7 +68,7 @@ def builds(build_once):
     def make(root: Path) -> None:
         accepted = _mini_build(SPEC, root / "accepted", "fp-accepted")
         _mini_build(EDITED_SPEC, root / "edited", "fp-edited")
-        snapshot.take(accepted, root / "home", spec=SPEC)
+        snapshot.take(accepted, root / "home", repo_root=rune_store.checkout(SPEC))
 
     root = build_once("review-accept-sweep", make)
     return root / "accepted", root / "edited", _current(root / "home"), root / "home"
@@ -82,7 +82,7 @@ def bare(builds, build_once):
     def make(root: Path) -> None:
         bare_accepted = _without_certificates(tree_copy.copytree(accepted, root / "accepted"))
         _without_certificates(tree_copy.copytree(edited, root / "edited"))
-        snapshot.take(bare_accepted, root / "home", spec=SPEC)
+        snapshot.take(bare_accepted, root / "home", repo_root=rune_store.checkout(SPEC))
 
     root = build_once("review-accept-sweep-bare", make)
     return root / "accepted", root / "edited", _current(root / "home"), root / "home"
@@ -144,7 +144,9 @@ def _quiet(**keywords):
 def test_the_corpus_build_at_its_own_context_with_no_record_is_the_build_it_was(builds, tmp_path):
     """The context is a parameter, and the corpus build's default is `SWEEP_CONTEXT`: a build that names it, beside a record for other inputs, writes the corpus a build that names neither writes, byte for byte, with the fixed `accept_sweep` component."""
     _accepted, edited, taken, _home = builds
-    plain = build.build_table_diff(tmp_path / "plain", taken.directory, edited, spec=EDITED_SPEC)
+    plain = build.build_table_diff(
+        tmp_path / "plain", taken.directory, edited, checkout=rune_store.checkout(EDITED_SPEC)
+    )
     stray = tmp_path / "stray.json"
     write_record(
         stray,
@@ -160,7 +162,7 @@ def test_the_corpus_build_at_its_own_context_with_no_record_is_the_build_it_was(
         tmp_path / "named",
         taken.directory,
         edited,
-        spec=EDITED_SPEC,
+        checkout=rune_store.checkout(EDITED_SPEC),
         context=sweep_record.SWEEP_CONTEXT,
         sweep_path=stray,
     )
@@ -169,7 +171,7 @@ def test_the_corpus_build_at_its_own_context_with_no_record_is_the_build_it_was(
 
 
 def test_the_mini_specs_dump_is_what_its_writer_writes():
-    """The mini spec's dump that the accept's tests hand the binary by path, and the build package's tests read, is what `engine/fixtures/make_mini_spec.py` writes: `fixtures.mini_spec()`'s."""
+    """The mini spec's dump that the build package's tests read is what `engine/fixtures/make_mini_spec.py` writes: `fixtures.mini_spec()`'s."""
     assert make_mini_spec.OUT.read_bytes() == make_mini_spec.data()
 
 
@@ -194,7 +196,7 @@ def test_a_sweep_finds_a_change_only_a_witness_shows_and_writes_its_golden_recor
         store=tmp_path / "store.json",
         tables=edited,
         home=home,
-        spec=EDITED_SPEC,
+        repo_root=rune_store.checkout(EDITED_SPEC),
         ordinary_context=0,
         threads=2,
         say=said.append,
@@ -212,10 +214,16 @@ def test_a_sweep_finds_a_change_only_a_witness_shows_and_writes_its_golden_recor
     assert all(line.startswith("accept sweep: ") for line in said) and len(said) == 3
     assert "found 1 change the corpus build's candidates do not show" in said[-1]
     again = _quiet(
-        store=tmp_path / "store.json", tables=edited, home=home, spec=EDITED_SPEC, ordinary_context=0
+        store=tmp_path / "store.json",
+        tables=edited,
+        home=home,
+        repo_root=rune_store.checkout(EDITED_SPEC),
+        ordinary_context=0,
     )
     assert (again.swept, again.record) == (False, record)
-    wide = _quiet(store=tmp_path / "wide.json", tables=edited, home=home, spec=EDITED_SPEC)
+    wide = _quiet(
+        store=tmp_path / "wide.json", tables=edited, home=home, repo_root=rune_store.checkout(EDITED_SPEC)
+    )
     assert wide.swept and wide.record is not None and not sweep_record.has_finds(wide.record)
     assert wide.record["cost"]["letters"] == len(SCANNED)
 
@@ -223,36 +231,34 @@ def test_a_sweep_finds_a_change_only_a_witness_shows_and_writes_its_golden_recor
 def test_a_certificate_that_shows_the_change_makes_it_no_find(builds, tmp_path):
     """The corpus build shapes each changed letter's certificates too, and a certificate of ·Tea's rules in the builds that keep theirs holds `·Day·Utter·Tea`, so at a context of 0 the change is shown already and the sweep, whose witnesses show it too, finds nothing."""
     _accepted, edited, _taken, home = builds
-    found = _quiet(store=tmp_path / "s.json", tables=edited, home=home, spec=EDITED_SPEC, ordinary_context=0)
+    found = _quiet(
+        store=tmp_path / "s.json",
+        tables=edited,
+        home=home,
+        repo_root=rune_store.checkout(EDITED_SPEC),
+        ordinary_context=0,
+    )
     assert found.swept and found.record is not None and not sweep_record.has_finds(found.record)
     assert found.record["cost"]["letters"] == len(SCANNED) and found.record["cost"]["witnesses"] > 0
     assert found.record["unwitnessed"] == []
 
 
-def test_a_sweep_of_another_checkouts_store_asks_for_the_spec_only_when_a_rule_changed(
-    bare, tmp_path, monkeypatch
-):
-    """With no spec at hand, for a store outside this checkout, the binary answers that it needs one when a settlement row changed, and `ensure` dumps the store's spec once and asks again; with no rule changed it never asks."""
+def test_a_sweep_loads_the_rune_files_only_when_a_rule_changed(bare, tmp_path):
+    """The binary loads the spec from the checkout's rune files when a settlement row changed, and with no rule changed it never loads them: a checkout with none sweeps the accepted build itself and is refused for the edited one."""
     accepted, edited, _taken, home = bare
-    dumped: list[Path] = []
-    real = snapshot_exec.write_spec
-
-    def write_spec(spec, repo_root, path):
-        dumped.append(path)
-        return real(EDITED_SPEC, repo_root, path)
-
-    monkeypatch.setattr(snapshot_exec, "write_spec", write_spec)
+    elsewhere = tmp_path / "elsewhere"
+    same = _quiet(store=tmp_path / "same.json", tables=accepted, home=home, repo_root=elsewhere)
+    assert same.swept and same.record is not None and same.record["cost"]["letters"] == 0
+    with pytest.raises(accept_sweep.SweepError, match="^the spec does not load: "):
+        _quiet(store=tmp_path / "s.json", tables=edited, home=home, repo_root=elsewhere, ordinary_context=0)
     found = _quiet(
         store=tmp_path / "s.json",
         tables=edited,
         home=home,
-        repo_root=tmp_path / "elsewhere",
+        repo_root=rune_store.checkout(EDITED_SPEC),
         ordinary_context=0,
     )
-    assert len(dumped) == 1 and found.swept and sweep_record.has_finds(found.record)
-    dumped.clear()
-    same = _quiet(store=tmp_path / "same.json", tables=accepted, home=home, repo_root=tmp_path / "elsewhere")
-    assert dumped == [] and same.swept and same.record is not None and same.record["cost"]["letters"] == 0
+    assert found.swept and sweep_record.has_finds(found.record)
 
 
 def test_a_sweep_with_nothing_to_sweep_answers_none_or_a_record_that_found_nothing(builds, tmp_path):
@@ -262,21 +268,33 @@ def test_a_sweep_with_nothing_to_sweep_answers_none_or_a_record_that_found_nothi
     empty.mkdir()
     said: list[str] = []
     none = accept_sweep.ensure(
-        store=tmp_path / "a.json", tables=edited, home=empty, spec=EDITED_SPEC, say=said.append
+        store=tmp_path / "a.json",
+        tables=edited,
+        home=empty,
+        repo_root=rune_store.checkout(EDITED_SPEC),
+        say=said.append,
     )
     assert (none.record, none.swept) == (None, False) and "no snapshot is current under" in said[0]
     fontless = tree_copy.copytree(accepted, tmp_path / "fontless")
     (fontless / snapshot.FONT_NAME).unlink()
-    missing = _quiet(store=tmp_path / "b.json", tables=fontless, home=home, spec=SPEC)
+    missing = _quiet(
+        store=tmp_path / "b.json", tables=fontless, home=home, repo_root=rune_store.checkout(SPEC)
+    )
     assert (missing.record, missing.swept) == (None, False)
-    same = _quiet(store=tmp_path / "c.json", tables=accepted, home=home, spec=SPEC)
+    same = _quiet(store=tmp_path / "c.json", tables=accepted, home=home, repo_root=rune_store.checkout(SPEC))
     assert same.swept and same.record is not None and same.record["cost"]["letters"] == 0
-    idle = _quiet(store=tmp_path / "idle" / "d.json", tables=edited, home=home, spec=EDITED_SPEC, run=False)
+    idle = _quiet(
+        store=tmp_path / "idle" / "d.json",
+        tables=edited,
+        home=home,
+        repo_root=rune_store.checkout(EDITED_SPEC),
+        run=False,
+    )
     assert (idle.record, idle.swept) == (None, False) and not (tmp_path / "idle").exists()
 
 
 def test_a_refused_or_failed_sweep_is_the_sweeps_error_on_one_line(builds, tmp_path, monkeypatch):
-    """A current snapshot that does not read ends the sweep with `SweepError` and the binary's message; a scan width that is no count, a spec that does not load once the binary asks for it, and a binary that does not build or crashes are `SweepError`s too, which the accept prints as one refusal."""
+    """A current snapshot that does not read ends the sweep with `SweepError` and the binary's message; a scan width that is no count, rune files that do not load once a rule changed, and a binary that does not build or crashes are `SweepError`s too, which the accept prints as one refusal."""
     accepted, edited, taken, good = builds
     home = tmp_path / "home"
     tree_copy.copytree(taken.directory, home / taken.directory.name)
@@ -285,23 +303,23 @@ def test_a_refused_or_failed_sweep_is_the_sweeps_error_on_one_line(builds, tmp_p
     with pytest.raises(
         accept_sweep.SweepError, match="Senior-Regular.otf is not the file snapshot.json records"
     ):
-        _quiet(store=tmp_path / "s.json", tables=edited, home=home, spec=EDITED_SPEC)
+        _quiet(
+            store=tmp_path / "s.json", tables=edited, home=home, repo_root=rune_store.checkout(EDITED_SPEC)
+        )
     monkeypatch.setenv("AMS_REVIEW_SCAN_THREADS", "4 GB")
     with pytest.raises(
         accept_sweep.SweepError, match="the accept sweep's scan has no width: AMS_REVIEW_SCAN_THREADS"
     ):
         accept_sweep.ensure(
-            store=tmp_path / "s.json", tables=edited, home=home, spec=EDITED_SPEC, say=lambda _line: None
+            store=tmp_path / "s.json",
+            tables=edited,
+            home=home,
+            repo_root=rune_store.checkout(EDITED_SPEC),
+            say=lambda _line: None,
         )
     monkeypatch.delenv("AMS_REVIEW_SCAN_THREADS")
 
-    def refuse(*_arguments, **_keywords):
-        raise ValueError("a rune file that does not read")
-
-    monkeypatch.setattr(snapshot_exec, "load_spec", refuse)
-    with pytest.raises(
-        accept_sweep.SweepError, match="^the spec does not load: a rune file that does not read$"
-    ):
+    with pytest.raises(accept_sweep.SweepError, match="^the spec does not load: [^\n]*$"):
         _quiet(store=tmp_path / "s.json", tables=edited, home=good, repo_root=tmp_path)
     assert not (tmp_path / sweep_record.RECORD_RELATIVE).exists()
 
@@ -312,7 +330,9 @@ def test_a_refused_or_failed_sweep_is_the_sweeps_error_on_one_line(builds, tmp_p
     with pytest.raises(
         accept_sweep.SweepError, match="^the accept sweep cannot run: the program did not build"
     ):
-        _quiet(store=tmp_path / "s.json", tables=edited, home=home, spec=EDITED_SPEC)
+        _quiet(
+            store=tmp_path / "s.json", tables=edited, home=home, repo_root=rune_store.checkout(EDITED_SPEC)
+        )
     stand_in = tmp_path / "ams sweep"
     stand_in.write_text("#!/bin/sh\nkill -KILL $$\n")
     stand_in.chmod(0o755)
@@ -323,7 +343,9 @@ def test_a_refused_or_failed_sweep_is_the_sweeps_error_on_one_line(builds, tmp_p
         accept_sweep.SweepError,
         match="^the accept sweep cannot run: the program exited -9 on accept-sweep",
     ):
-        _quiet(store=tmp_path / "s.json", tables=edited, home=home, spec=EDITED_SPEC)
+        _quiet(
+            store=tmp_path / "s.json", tables=edited, home=home, repo_root=rune_store.checkout(EDITED_SPEC)
+        )
 
 
 # A caller of the sweep, a process of its own, held as the binary reads the build's font to key the record: the font is a FIFO no one writes. It starts from the dispositions a run started from a terminal inherits, because a suite run inside a detached pass inherits SIGHUP ignored from its `nohup`, and a caller that ignored the test's SIGHUP would never die.
@@ -331,13 +353,14 @@ _CALLER = """
 import signal
 import sys
 from pathlib import Path
+from engine.fixtures import rune_store
 from engine.review import accept_sweep
 from engine.test_review_diff_units import _without_tea_extension
 from engine.test_glyph_chain_exec import kernable_spec
 signal.signal(signal.SIGTERM, signal.SIG_DFL)
 signal.signal(signal.SIGHUP, signal.SIG_DFL)
 tables, home, record = (Path(argument) for argument in sys.argv[1:])
-accept_sweep.ensure(store=record, tables=tables, home=home, record_path=record, spec=_without_tea_extension(kernable_spec()), threads=1)
+accept_sweep.ensure(store=record, tables=tables, home=home, record_path=record, repo_root=rune_store.checkout(_without_tea_extension(kernable_spec())), threads=1)
 """
 
 
@@ -476,7 +499,12 @@ def test_a_record_whose_texts_no_scan_can_carry_reads_as_no_record(builds, tmp_p
         path.write_text(json.dumps({**good, "configs": {**good["configs"], "default": [bad]}}))
         assert sweep_record.read(path) is None, bad
     manifest = build.build_table_diff(
-        tmp_path / "out", taken.directory, edited, spec=EDITED_SPEC, context=0, sweep_path=path
+        tmp_path / "out",
+        taken.directory,
+        edited,
+        checkout=rune_store.checkout(EDITED_SPEC),
+        context=0,
+        sweep_path=path,
     )
     assert manifest["inputs_fingerprint"]["accept_sweep"] == sweep_record.NO_FINDS
 
@@ -512,14 +540,16 @@ def _record_for(path: Path, taken, edited, finds, ordinary=0, method=sweep_recor
 def test_the_build_takes_an_applicable_records_texts_as_candidates_and_makes_units_of_them(builds, tmp_path):
     """A record that names `·Day·Utter·Tea` under every configuration the change holds under gives a build at a context of 0 that text as a candidate, and the change is one unit with the join rows there, the unit a build at context 2 makes; the unit has one id in all three builds, since it shows the same pictures whatever changes it stands for; a second build over the same record writes the same bytes."""
     _accepted, edited, taken, _home = builds
-    wide = build.build_table_diff(tmp_path / "wide", taken.directory, edited, spec=EDITED_SPEC, context=2)
+    wide = build.build_table_diff(
+        tmp_path / "wide", taken.directory, edited, checkout=rune_store.checkout(EDITED_SPEC), context=2
+    )
     junction = {
         unit["id"]: unit for unit in _units(tmp_path / "wide", wide) if unit["codepoints"] == "E653:E67A:E652"
     }
     (junction_id,) = junction
     path = tmp_path / "accept-sweep.json"
     record = _record_for(path, taken, edited, {config: [(JUNCTION_TEXT, CHANGE)] for config in CHANGED})
-    kwargs = {"spec": EDITED_SPEC, "context": 0, "sweep_path": path}
+    kwargs = {"checkout": rune_store.checkout(EDITED_SPEC), "context": 0, "sweep_path": path}
     found = build.build_table_diff(tmp_path / "found", taken.directory, edited, **kwargs)
     units = {unit["id"]: unit for unit in _units(tmp_path / "found", found)}
     assert junction_id in units and units[junction_id]["row_key"] == junction[junction_id]["row_key"]
@@ -533,7 +563,7 @@ def test_the_build_takes_an_applicable_records_texts_as_candidates_and_makes_uni
         tmp_path / "elsewhere",
         taken.directory,
         edited,
-        spec=EDITED_SPEC,
+        checkout=rune_store.checkout(EDITED_SPEC),
         context=0,
         accept_method="another-method",
         sweep_path=path,
@@ -551,7 +581,7 @@ def test_a_record_with_finds_is_an_input_whose_time_stamps_the_corpus(builds, tm
         tmp_path / "out",
         taken.directory,
         edited,
-        spec=EDITED_SPEC,
+        checkout=rune_store.checkout(EDITED_SPEC),
         context=0,
         sweep_path=path,
     )
@@ -606,7 +636,7 @@ def test_the_cycle_rebuilds_a_corpus_once_a_record_with_finds_applies(builds, tm
     corpus = root / "engine" / "out" / "review"
     current = snapshot.current(root / status.SNAPSHOT_HOME)
     path = root / sweep_record.RECORD_RELATIVE
-    kwargs = {"spec": EDITED_SPEC, "repo_root": root, "sweep_path": path}
+    kwargs = {"checkout": rune_store.checkout(EDITED_SPEC), "repo_root": root, "sweep_path": path}
     build.build_table_diff(corpus, current, build_out, **kwargs)
     assert corpus_build_skippable(root, corpus)
     _record_for(path, taken, build_out, {}, sweep_record.SWEEP_CONTEXT)
@@ -668,7 +698,7 @@ def _accept(root: Path, tables: Path, *, context: int = 0, **kwargs) -> int:
             tables=tables,
             home=root / "home",
             run=run,
-            spec=EDITED_SPEC,
+            repo_root=rune_store.checkout(EDITED_SPEC),
             ordinary_context=context,
             threads=1,
         ),
@@ -681,7 +711,7 @@ def _accept(root: Path, tables: Path, *, context: int = 0, **kwargs) -> int:
         pointer=root / snapshot.POINTER_RELATIVE,
         readiness=lambda: ({"checks": {}}, True),
         tell=lambda _store, _digest: False,
-        spec=EDITED_SPEC,
+        repo_root=rune_store.checkout(EDITED_SPEC),
         **kwargs,
     )
 
@@ -804,7 +834,7 @@ def test_the_dry_run_only_reads_the_record_while_a_refusal_stands(repo, bare, ca
             tables=edited,
             home=repo / "home",
             run=run,
-            spec=EDITED_SPEC,
+            repo_root=rune_store.checkout(EDITED_SPEC),
             ordinary_context=0,
             threads=1,
         )

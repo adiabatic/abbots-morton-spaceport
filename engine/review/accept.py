@@ -44,7 +44,6 @@ import platform
 import shutil
 import subprocess
 import sys
-import tempfile
 import time
 import zlib
 from collections.abc import Callable, Mapping
@@ -88,7 +87,7 @@ REMAKE_CHECK = "snapshot-remake"
 # The name of the check lines of the install of a build's own snapshot that a pass runs in the remake's place (`record_install`).
 INSTALL_CHECK = "snapshot-install"
 # The `format` values of the `ams sweep accept-apply` request and its two answers (`engine/sweep-blood/accept_apply.blood`).
-ACCEPT_REQUEST_FORMAT = "ams-accept-apply-request/2"
+ACCEPT_REQUEST_FORMAT = "ams-accept-apply-request/3"
 ACCEPT_PLAN_FORMAT = "ams-accept-plan/1"
 ACCEPT_APPLY_FORMAT = "ams-accept-apply/1"
 # The line a whole accept ends with.
@@ -431,7 +430,6 @@ def _cause_of(error: Exception) -> str:
 
 def accept_apply(
     *,
-    spec=None,
     repo_root: Path = snapshot.REPO_ROOT,
     say: Callable[[str], None] = print,
     now: str | None = None,
@@ -444,65 +442,58 @@ def accept_apply(
     swept: Outcome | None,
     checked: Mapping[str, str | None] | None = None,
 ) -> Written:
-    """Run the accept's section (`ams sweep accept-apply`, `accept_request`'s arguments) with a lifeline, saying its lines through `say` as they come, and return the whole accept once everything is written (`Written` in state `all`, its `digest` the snapshot's, its message empty when the binary answered). The take reads `spec`'s dump, this checkout's store when None, as `snapshot_exec.write_spec` writes it; `now`, for the tests, fixes the time the empty store is stamped. Raises `Refused` with the binary's refusal, nothing written, and `PartlyWritten` with its message when a step after the take's install failed. A binary that does not build, or fails its first run, raises `Refused`, nothing having run. One that ends without its answer, by a stop before the take's install (exit 3), a crash or SIGKILL, is judged by what is on disk against what was there before it (`accept_written`): nothing written raises `Refused`, everything written returns that judgment, and part of it raises `PartlyWritten` naming what is written. A Ctrl-C to this process, which reaches the binary beside it, is waited out as `snapshot_exec.run` waits for a binary that finishes after its commit, and `Interrupted` is raised with the state on disk."""
+    """Run the accept's section (`ams sweep accept-apply`, `accept_request`'s arguments) with a lifeline, saying its lines through `say` as they come, and return the whole accept once everything is written (`Written` in state `all`, its `digest` the snapshot's, its message empty when the binary answered). The take spells the certificates over the rune files under `repo_root`; `now`, for the tests, fixes the time the empty store is stamped. Raises `Refused` with the binary's refusal, nothing written, and `PartlyWritten` with its message when a step after the take's install failed. A binary that does not build, or fails its first run, raises `Refused`, nothing having run. One that ends without its answer, by a stop before the take's install (exit 3), a crash or SIGKILL, is judged by what is on disk against what was there before it (`accept_written`): nothing written raises `Refused`, everything written returns that judgment, and part of it raises `PartlyWritten` naming what is written. A Ctrl-C to this process, which reaches the binary beside it, is waited out as `snapshot_exec.run` waits for a binary that finishes after its commit, and `Interrupted` is raised with the state on disk."""
     places = dict(store=store, home=home, pointer=pointer)
-    with tempfile.TemporaryDirectory(prefix="accept-apply-spec-") as scratch:
-        try:
-            spec_path = snapshot_exec.write_spec(spec, Path(repo_root), Path(scratch) / "spec.json")
-        except snapshot_exec.Refused as refusal:
-            raise Refused(str(refusal)) from None
-        take = {
-            "spec": str(spec_path),
-            "source": snapshot._relative(Path(tables), Path(repo_root)),
-            "python": platform.python_version(),
-        }
-        request = accept_request(
-            "apply",
-            store=store,
-            corpus=corpus,
-            tables=tables,
-            home=home,
-            pointer=pointer,
-            retake=retake,
-            swept=swept,
-            checked=checked,
-            take=take,
+    take = {
+        "checkout": str(Path(repo_root)),
+        "source": snapshot._relative(Path(tables), Path(repo_root)),
+        "python": platform.python_version(),
+    }
+    request = accept_request(
+        "apply",
+        store=store,
+        corpus=corpus,
+        tables=tables,
+        home=home,
+        pointer=pointer,
+        retake=retake,
+        swept=swept,
+        checked=checked,
+        take=take,
+    )
+    try:
+        ams_program.ensure_built()
+    except (ams_program.BuildError, ams_program.RunError) as error:
+        said = "; ".join(line.strip() for line in str(error).splitlines() if line.strip())
+        raise Refused(f"the program failed, and {home} is as it was: {said}") from None
+    try:
+        stamp = read_corpus(corpus).get("generated_at")
+    except Refused:
+        stamp = None
+    before = held_now(**places)
+
+    def judged(cause: str) -> Written:
+        return accept_written(before, held_now(**places), stamp=stamp, retake=retake, cause=cause, **places)
+
+    try:
+        ran = snapshot_exec.run(
+            ["accept-apply", "-", *([f"--now={now}"] if now else [])],
+            json.dumps(request).encode(),
+            lifeline=True,
+            say=_say_to(say),
         )
-        try:
-            ams_program.ensure_built()
-        except (ams_program.BuildError, ams_program.RunError) as error:
-            said = "; ".join(line.strip() for line in str(error).splitlines() if line.strip())
-            raise Refused(f"the program failed, and {home} is as it was: {said}") from None
-        try:
-            stamp = read_corpus(corpus).get("generated_at")
-        except Refused:
-            stamp = None
-        before = held_now(**places)
-
-        def judged(cause: str) -> Written:
-            return accept_written(
-                before, held_now(**places), stamp=stamp, retake=retake, cause=cause, **places
-            )
-
-        try:
-            ran = snapshot_exec.run(
-                ["accept-apply", "-", *([f"--now={now}"] if now else [])],
-                json.dumps(request).encode(),
-                lifeline=True,
-                say=_say_to(say),
-            )
-            found = snapshot_exec.answer(
-                ran.stdout,
-                "accept-apply",
-                frozenset({"format", "state", "digest", "message"}),
-                ACCEPT_APPLY_FORMAT,
-            )
-        except snapshot_exec.Refused as refusal:
-            raise Refused(str(refusal)) from None
-        except ams_program.RunError as error:
-            return _whole(judged(f"the program ended without its answer: {_cause_of(error)}"))
-        except KeyboardInterrupt:
-            raise Interrupted(judged("interrupted")) from None
+        found = snapshot_exec.answer(
+            ran.stdout,
+            "accept-apply",
+            frozenset({"format", "state", "digest", "message"}),
+            ACCEPT_APPLY_FORMAT,
+        )
+    except snapshot_exec.Refused as refusal:
+        raise Refused(str(refusal)) from None
+    except ams_program.RunError as error:
+        return _whole(judged(f"the program ended without its answer: {_cause_of(error)}"))
+    except KeyboardInterrupt:
+        raise Interrupted(judged("interrupted")) from None
     if found["state"] == "accepted" and isinstance(found["digest"], str):
         return Written("all", found["digest"], "")
     if found["state"] == "partly-written" and isinstance(found["message"], str):
@@ -534,9 +525,9 @@ def run(
     settled: Callable[[Path], str | None] = snapshot.unsettled,
     tell: Callable[[Path, str], bool] = tell_open_tabs,
     sweep: Callable[..., Outcome] | None = None,
-    spec=None,
+    repo_root: Path = ROOT,
 ) -> int:
-    """Run the accept of the corpus at `corpus` into `home` and `pointer` from the build in `tables`, clearing `store`: the dry run, or with `apply` the accept. `readiness` is `make verdict-ready`'s answer without the server row, `stamped` whether the build's tables carry the sources' stamp and `settled` why it is no green build of them (the retake's checks), `tell` tells the open review tabs to reload onto the emptied store (`tell_open_tabs`), `sweep(run=…)` is the accept's sweep (`default_sweep`), which returns an `accept_sweep.Outcome` and with `run=False` only reads the record for the current inputs, and `spec` is the spec the take reads, this checkout's store when None. The store's reading and the section that holds its lock run in the program (`accept_plan`, `accept_apply`). A Ctrl-C during `--apply` ends it with exit status 130 and a line saying what is written."""
+    """Run the accept of the corpus at `corpus` into `home` and `pointer` from the build in `tables`, clearing `store`: the dry run, or with `apply` the accept. `readiness` is `make verdict-ready`'s answer without the server row, `stamped` whether the build's tables carry the sources' stamp and `settled` why it is no green build of them (the retake's checks), `tell` tells the open review tabs to reload onto the emptied store (`tell_open_tabs`), `sweep(run=…)` is the accept's sweep (`default_sweep`), which returns an `accept_sweep.Outcome` and with `run=False` only reads the record for the current inputs, and `repo_root` is the checkout whose rune files the take reads. The store's reading and the section that holds its lock run in the program (`accept_plan`, `accept_apply`). A Ctrl-C during `--apply` ends it with exit status 130 and a line saying what is written."""
     if sweep is None:
         sweep = functools.partial(default_sweep, store=store, tables=tables, home=home)
     if readiness is None:
@@ -672,7 +663,7 @@ def run(
             # No run replaces a file of the build while the take reads it; the binary compares the build with the one checked above once more.
             with snapshot.reading(tables):
                 written = accept_apply(
-                    spec=spec,
+                    repo_root=repo_root,
                     store=store,
                     corpus=corpus,
                     tables=tables,
@@ -1121,19 +1112,18 @@ def install_built(
     tables: Path = snapshot.BUILD_DIR,
     home: Path = snapshot.DEFAULT_HOME,
     work: Path = BUILT_WORK,
-    spec=None,
     repo_root: Path = ROOT,
 ) -> str | None:
-    """Install the snapshot of the build in `tables` as the current one under `home` when it is the snapshot with `digest`, for a cycle pass that holds the pass lock and lacks the accepted snapshot (`artifact_cycle.install_accepted_snapshot`), in place of the remake, which builds the same snapshot again in an exported tree. Returns None once that snapshot is installed and current, and otherwise why it is not, for the caller to remake it. In order: `home` must not hold a directory under the digest's name (`held_refusal`), since the install would keep that directory and delete the one this checks; `work` must share a file system with `home`, since the install moves the snapshot in by one rename (`_apart`); holding the lock on `tables` as one of its readers (`snapshot.reading`), the build must be one whose snapshot this takes (`built_refusal`), and a take of it into a scratch home under `work` must not refuse (`snapshot.take`, which refuses a build with a file missing or a windows part that is not the size its head records); the snapshot's digest must be `digest`; and its windows rows must give the table digest its record holds (`windows_refusal`). Only then does `snapshot.install` move it into `home`. A refusal leaves `home` as it was, but for the one `snapshot.install` names, a `current` that cannot be written once the snapshot is moved in. The snapshot's windows parts are hard links to the build's, as an accept's are. `spec` is the take's. `work` is deleted before and after. Each call that ends without an exception it does not catch appends a `snapshot-install` check line to the cycle-timings journal (`record_install`)."""
+    """Install the snapshot of the build in `tables` as the current one under `home` when it is the snapshot with `digest`, for a cycle pass that holds the pass lock and lacks the accepted snapshot (`artifact_cycle.install_accepted_snapshot`), in place of the remake, which builds the same snapshot again in an exported tree. Returns None once that snapshot is installed and current, and otherwise why it is not, for the caller to remake it. In order: `home` must not hold a directory under the digest's name (`held_refusal`), since the install would keep that directory and delete the one this checks; `work` must share a file system with `home`, since the install moves the snapshot in by one rename (`_apart`); holding the lock on `tables` as one of its readers (`snapshot.reading`), the build must be one whose snapshot this takes (`built_refusal`), and a take of it into a scratch home under `work` must not refuse (`snapshot.take`, which refuses a build with a file missing or a windows part that is not the size its head records); the snapshot's digest must be `digest`; and its windows rows must give the table digest its record holds (`windows_refusal`). Only then does `snapshot.install` move it into `home`. A refusal leaves `home` as it was, but for the one `snapshot.install` names, a `current` that cannot be written once the snapshot is moved in. The snapshot's windows parts are hard links to the build's, as an accept's are. The take reads the rune files under `repo_root`. `work` is deleted before and after. Each call that ends without an exception it does not catch appends a `snapshot-install` check line to the cycle-timings journal (`record_install`)."""
     started = time.perf_counter()
     tally = write_meter.Tally()
-    why, took = _install_built(digest, tables=tables, home=home, work=work, spec=spec, repo_root=repo_root)
+    why, took = _install_built(digest, tables=tables, home=home, work=work, repo_root=repo_root)
     record_install(why, took=took, started=started, tally=tally)
     return why
 
 
 def _install_built(
-    digest: str, *, tables: Path, home: Path, work: Path, spec, repo_root: Path
+    digest: str, *, tables: Path, home: Path, work: Path, repo_root: Path
 ) -> tuple[str | None, bool]:
     """`install_built`'s steps: why the snapshot is not installed, None once it is, and whether a snapshot of `tables` was taken."""
     if (why := held_refusal(digest, home)) is not None or (why := _apart(work, home)) is not None:
@@ -1146,7 +1136,7 @@ def _install_built(
             if (why := built_refusal(tables)) is not None:
                 return why, took
             took = True
-            taken = snapshot.take(tables, work / "home", spec=spec, repo_root=repo_root)
+            taken = snapshot.take(tables, work / "home", repo_root=repo_root)
         if taken.digest != digest:
             return f"the snapshot of {tables} is {taken.digest[:12]}, not {digest[:12]}", took
         if (why := windows_refusal(taken, work)) is not None:

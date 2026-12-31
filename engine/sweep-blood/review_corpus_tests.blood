@@ -13,8 +13,8 @@ test "the command takes one request, and one width and one lifeline at most" {
 /// A request for a build in `at` with no snapshot, with some fields given another value, as JSON, or left out for an empty one.
 priv fn request_json(at: str, changes: [(str, str)]) -> str {
     let fields: Vec<(str, str)> = [
-        ("format", "\"ams-review-corpus-request/1\""), ("out", "\"$at/out\""), ("snapshot", "null"), ("new", "\"$at/new\""), ("after_font", "\"$at/new/f.otf\""), ("spec", "null"), ("repo_root", "\"$at\""), ("static_dir", "\"$at/static\""), ("sweep_record", "null"),
-        ("accept_method", "\"window-diff/2\""), ("context", "2"), ("batch_size", "300"), ("alphabet", "[32, 58960]"), ("repo_head", "\"abc\""), ("commit", "null"), ("inputs_fingerprint", r#"{"font_inputs": "f", "review_code": "c", "static": "s"}"#),
+        ("format", "\"ams-review-corpus-request/2\""), ("out", "\"$at/out\""), ("snapshot", "null"), ("new", "\"$at/new\""), ("after_font", "\"$at/new/f.otf\""), ("checkout", "\"$at/store\""), ("repo_root", "\"$at\""), ("static_dir", "\"$at/static\""), ("sweep_record", "null"),
+        ("accept_method", "\"window-diff/2\""), ("context", "2"), ("batch_size", "300"), ("repo_head", "\"abc\""), ("commit", "null"), ("inputs_fingerprint", r#"{"font_inputs": "f", "review_code": "c", "static": "s"}"#),
         ("resolved", r#"{"snapshot": null, "new": "AT/new", "before_font": "AT/new/f.otf", "after_font": "AT/new/f.otf"}"#.replace("AT", at)),
     ]
     let out: str = ""
@@ -37,12 +37,12 @@ priv fn request_refusal(changes: [(str, str)]) -> str {
 
 test "a request holds its fields and nothing else" {
     let request = parse_corpus_request(request_json("/r", []))?
-    assert request.context == 2 && request.batch_size == 300 && request.alphabet == [0x20, 0xE650] && request.snapshot.is_none() && request.static_digest == "s" && request.resolved_before == "/r/new/f.otf"
+    assert request.context == 2 && request.batch_size == 300 && request.checkout == "/r/store" && request.snapshot.is_none() && request.static_digest == "s" && request.resolved_before == "/r/new/f.otf"
     let taken = parse_corpus_request(request_json("/r", [("snapshot", "\"s\""), ("resolved", r#"{"snapshot": "/r/s", "new": "n", "before_font": "b", "after_font": "a"}"#), ("commit", "\"a469\"")]))?
     assert taken.snapshot == .Some("s") && taken.resolved_snapshot == .Some("/r/s") && taken.commit == .Some("a469")
     for (field, value, refusal) in [
-        ("format", "1", "the request is not an ams-review-corpus-request/1 document"), ("out", "", "the request has no \"out\""), ("out", "\"\"", "out is not a non-empty string"),
-        ("batch_size", "0", "batch_size is not a positive count"), ("context", "-1", "context is not a count"), ("alphabet", "[32, 32]", "alphabet lists U+0020 twice"), ("alphabet", "[55296]", "alphabet holds something other than a code point"), ("alphabet", "1", "alphabet is not a list"),
+        ("format", "1", "the request is not an ams-review-corpus-request/2 document"), ("out", "", "the request has no \"out\""), ("out", "\"\"", "out is not a non-empty string"),
+        ("batch_size", "0", "batch_size is not a positive count"), ("context", "-1", "context is not a count"), ("checkout", "null", "checkout is not a non-empty string"), ("repo_head", "\"abc\", \"alphabet\": [32]", "the request holds \"alphabet\", which is not one of its fields"),
         ("snapshot", "\"s\"", "resolved.snapshot is not null exactly when snapshot is"), ("commit", "\"a469\"", "commit names a commit for no snapshot"), ("commit", "\"\"", "commit names a commit for no snapshot"),
         ("inputs_fingerprint", r#"{"font_inputs": "f"}"#, "inputs_fingerprint has no \"review_code\""), ("resolved", "[]", "resolved is not an object"), ("resolved", r#"{"other": 1}"#, "resolved holds \"other\", which is not one of its fields"),
     ] { assert request_refusal([(field.clone(), value.clone())]) == refusal }
@@ -156,10 +156,11 @@ test "a build with no snapshot has no units, and deletes the shards of the class
         make_directories("$at/out/units")?
         std.sys.Fs.write("$at/new/f.otf", font_bytes(metric_tables(550)))?
         for name in ["joins.json", "glyphs.json", "notes.txt"] { std.sys.write_text("$at/out/units/$name", "[]\n")? }
+        write_small_store("$at/store")?
         let life = Lifeline.unwatched()
         defer life.close()
         let answer = build_corpus(parse_corpus_request(request_json(at, []))?, life, 1)?
-        assert answer.dumps(COMPACT) == r#"{"format":"ams-review-corpus-answer/1","state":"built","units":0,"rows":0,"batches":0,"snapshot":null,"texts":0,"scan_ms":0,"threads":1,"sweep_texts":0,"pruned":["glyphs.json","joins.json"],"unshown":[]}"#
+        assert answer.dumps(COMPACT) == r#"{"format":"ams-review-corpus-answer/2","state":"built","units":0,"rows":0,"batches":0,"snapshot":null,"texts":0,"scan_ms":0,"threads":1,"sweep_texts":0,"pruned":["glyphs.json","joins.json"],"unshown":[]}"#
         let manifest = parse_py(std.sys.Fs.read("$at/out/manifest.json")?, .Refuse)?
         let .Some(fonts) = manifest.get(0, "fonts") else { fail sweep_failure("no fonts") }
         let .Some(after) = manifest.get(fonts, "after") else { fail sweep_failure("no font") }
@@ -168,7 +169,7 @@ test "a build with no snapshot has no units, and deletes the shards of the class
     }
 }
 
-test "without a spec there is no corpus where only a join table changed, nor a corpus where a side lacks the table for every combination" {
+test "a corpus is refused where a side lacks the table for every combination, the build's looked at first" {
     provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz, Posix } {
         let scratch = std.r#test.TempDir.with_prefix("ams-sweep-corpus")?
         defer scratch.close()?
@@ -186,23 +187,22 @@ test "without a spec there is no corpus where only a join table changed, nor a c
         write_config_windows("$at/old/$WINDOWS_DIRECTORY", config, line, "a|b|c|d|e|f|1\n", "")?
         write_tables("$at/new", config, rule, "a|b|break|0|f\n", false)?
         write_config_windows("$at/new", config, line, "a|b|c|d|e|f|1\n", "")?
+        let store = RuneStore.loaded(small_spec())?
         let snapshot = Snapshot { directory: "$at/old", record: ams_kernel.parse_json("{}")? }
-        let found = try find_units(parse_corpus_request(request_json(at, []))?, snapshot, .None, 1)
-        assert (if found is .Err(error) { error.message.clone() } else if found is .Ok(none) { if none.is_none() { "no spec" } else { "a corpus" } } else { "" }) == "no spec"
         // A build without the table is refused by its name, and a snapshot without it by the file it lacks; a build is looked at first.
         let of_build = "the build $at/new has no `every-set` table; rebuild it with `make build`"
-        let of_snapshot = "$at/bare/${settlement_name(ams_kernel.EVERY_SET)}: No such file or directory (os error 2); take the snapshot again"
+        let of_snapshot = "$at/bare/${settlement_name(ams_kernel.EVERY_SET)}: No such file or directory (os error 2)"
         make_directories("$at/bare")?
         let without = Snapshot { directory: "$at/bare", record: ams_kernel.parse_json("{}")? }
-        let refused = try find_units(parse_corpus_request(request_json(at, []))?, without, .None, 1)
+        let refused = try find_units(parse_corpus_request(request_json(at, []))?, without, .None, 1, mut store)
         assert (if refused is .Err(error) { error.message.clone() } else { "" }) == of_snapshot
         remove_file_quietly("$at/new/joins-every-set.tsv")
-        let part = try find_units(parse_corpus_request(request_json(at, []))?, snapshot, .None, 1)
+        let part = try find_units(parse_corpus_request(request_json(at, []))?, snapshot, .None, 1, mut store)
         assert (if part is .Err(error) { error.message.clone() } else { "" }) == of_build
         remove_file_quietly("$at/new/settlement-every-set.tsv")
-        let gone = try find_units(parse_corpus_request(request_json(at, []))?, snapshot, .None, 1)
+        let gone = try find_units(parse_corpus_request(request_json(at, []))?, snapshot, .None, 1, mut store)
         assert gone is .Err(error) && error.message == of_build
-        let neither = try find_units(parse_corpus_request(request_json(at, []))?, without, .None, 1)
+        let neither = try find_units(parse_corpus_request(request_json(at, []))?, without, .None, 1, mut store)
         assert (if neither is .Err(error) { error.message.clone() } else { "" }) == of_build
     }
 }
