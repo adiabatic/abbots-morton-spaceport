@@ -17,7 +17,7 @@ import yaml
 from engine.tools import sweep_binary
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-# The map from each glyph name to its code point that the checker's grammar embeds for an escaped character (`glyph_characters`).
+# The map from each glyph name to its code point that the checker's grammar reads an escaped character by, which `check_pins` and `check_texts` name to it (`--glyph-names=`), and `glyph_characters` reads.
 GLYPH_NAMES = REPO_ROOT / "postscript_glyph_names.yaml"
 PIN_ANSWER_FORMAT = "ams-pin-answer/1"
 GLYPH_NAME_ANSWER_FORMAT = "ams-glyph-name-answer/1"
@@ -220,7 +220,7 @@ def check_pins(
     if pages is not None and not pages:
         return []
     sweep_binary.ensure_built()
-    arguments = ["check-pins", str(root)]
+    arguments = ["check-pins", str(root), f"--glyph-names={GLYPH_NAMES}"]
     if pages is not None:
         arguments.append(f"--pages={','.join(pages)}")
     if senior is not None:
@@ -242,7 +242,7 @@ def check_pins(
 
 
 def glyph_characters(path: Path = GLYPH_NAMES) -> dict[str, str]:
-    """Return each glyph name of `postscript_glyph_names.yaml` (`GLYPH_NAMES`), the map the checker's grammar embeds, and the character it names."""
+    """Return each glyph name of `postscript_glyph_names.yaml` (`GLYPH_NAMES`), the map the checker's grammar reads, and the character it names."""
     names = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
     return {name: chr(codepoint) for name, codepoint in names.items()}
 
@@ -473,7 +473,7 @@ def check_texts(
     if not requests:
         return TextAnswer((), {})
     sweep_binary.ensure_built()
-    arguments = ["check-texts", str(font), "-"]
+    arguments = ["check-texts", str(font), "-", f"--glyph-names={GLYPH_NAMES}"]
     if glyph_facts is not None:
         arguments.append(f"--glyph-facts={glyph_facts}")
     if glyphs_only:

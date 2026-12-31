@@ -125,6 +125,7 @@ class TestTheArguments:
             [
                 "check-pins",
                 "/repo",
+                f"--glyph-names={pins_exec.GLYPH_NAMES}",
                 "--pages=a.html,b.html",
                 "--senior=S.otf",
                 "--glyph-facts=f.json",
@@ -238,7 +239,15 @@ class TestTheTextDecoder:
         tea, utter = answer.glyphs.values()
         assert tea.facts == pins_exec.GlyphFacts(frozenset({"alt", "half"}), None, False)
         assert isinstance(tea.parse, pins_exec.GlyphName) and utter.parse == "a message"
-        assert binary.calls == [["check-texts", "Senior.otf", "-", "--glyph-facts=facts.json"]]
+        assert binary.calls == [
+            [
+                "check-texts",
+                "Senior.otf",
+                "-",
+                f"--glyph-names={pins_exec.GLYPH_NAMES}",
+                "--glyph-facts=facts.json",
+            ]
+        ]
         assert json.loads(binary.stdins[0] or b"") == {
             "text": REQUEST.text,
             "features": ["ss03"],

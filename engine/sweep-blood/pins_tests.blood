@@ -24,23 +24,27 @@ test "a nested run keeps the stylistic sets of the elements open around it" {
 }
 
 test "a pin carries its line, its pending reason and its own stylistic set, and an empty expect is no pin" {
-    let pins = collect_pins("page.html", "\n<td data-expect=\"·May | ·Tea\" data-stylistic-set=\"03\" data-expect-pending=\"why\">\u{e665}\u{e652}</td><dd data-expect=\"\">x</dd>")?
-    assert pins.len() == 1 && pins[0].source() == "page.html:2" && pins[0].features == ["ss03"]
-    assert pins[0].pending is .Some(reason) && reason == "why"
-    let runs = pins[0].runs_with_tokens(Grammar.embedded()?)?
-    assert runs.len() == 1 && runs[0].run.features == ["ss03"] && runs[0].connections == [Connection.Break]
-    assert runs[0].tokens.len() == 2 && runs[0].tokens[0].base == "qsMay" && runs[0].tokens[1].base == "qsTea"
+    provide { std.sys.Host } {
+        let pins = collect_pins("page.html", "\n<td data-expect=\"·May | ·Tea\" data-stylistic-set=\"03\" data-expect-pending=\"why\">\u{e665}\u{e652}</td><dd data-expect=\"\">x</dd>")?
+        assert pins.len() == 1 && pins[0].source() == "page.html:2" && pins[0].features == ["ss03"]
+        assert pins[0].pending is .Some(reason) && reason == "why"
+        let runs = pins[0].runs_with_tokens(checkout_grammar()?)?
+        assert runs.len() == 1 && runs[0].run.features == ["ss03"] && runs[0].connections == [Connection.Break]
+        assert runs[0].tokens.len() == 2 && runs[0].tokens[0].base == "qsMay" && runs[0].tokens[1].base == "qsTea"
+    }
 }
 
 test "each run takes its own tokens and the connections between them, and a token across two runs is refused" {
-    let grammar = Grammar.embedded()?
-    let split = collect_pins("page.html", "<span data-expect=\"·Pea ~x~ ·Tea | ·Day\">\u{e650}\u{e652}<span class=\"force-junior\">\u{e653}</span></span>")?
-    let runs = split[0].runs_with_tokens(grammar)?
-    assert runs.len() == 2 && runs[0].tokens.len() == 2 && runs[0].connections == [Connection.Height { y: 5 }]
-    assert runs[1].tokens.len() == 1 && runs[1].connections.is_empty() && runs[1].run.font == .Junior
-    let across = collect_pins("page.html", "<span data-expect=\"·Day+Utter\">\u{e653}<span class=\"force-junior\">\u{e67a}</span></span>")?
-    let refused = try across[0].runs_with_tokens(grammar)
-    assert refusal_of(refused).contains("straddles run boundary at char 1")
+    provide { std.sys.Host } {
+        let grammar = checkout_grammar()?
+        let split = collect_pins("page.html", "<span data-expect=\"·Pea ~x~ ·Tea | ·Day\">\u{e650}\u{e652}<span class=\"force-junior\">\u{e653}</span></span>")?
+        let runs = split[0].runs_with_tokens(grammar)?
+        assert runs.len() == 2 && runs[0].tokens.len() == 2 && runs[0].connections == [Connection.Height { y: 5 }]
+        assert runs[1].tokens.len() == 1 && runs[1].connections.is_empty() && runs[1].run.font == .Junior
+        let across = collect_pins("page.html", "<span data-expect=\"·Day+Utter\">\u{e653}<span class=\"force-junior\">\u{e67a}</span></span>")?
+        let refused = try across[0].runs_with_tokens(grammar)
+        assert refusal_of(refused).contains("straddles run boundary at char 1")
+    }
 }
 
 test "a pin that would go unread refuses the page at the line of its element" {

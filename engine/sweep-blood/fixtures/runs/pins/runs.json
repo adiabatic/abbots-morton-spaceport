@@ -4,6 +4,7 @@
   "arguments": [
    "check-pins",
    "@AT@",
+   "--glyph-names=@AT@/glyph-names.yaml",
    "--pages=small.html",
    "--senior=@AT@/f.otf"
   ],
@@ -119,6 +120,7 @@
   "arguments": [
    "check-pins",
    "@AT@",
+   "--glyph-names=@AT@/glyph-names.yaml",
    "--pages=small.html",
    "--senior=@AT@/f.otf",
    "--glyph-facts=@AT@/few.json"
@@ -150,6 +152,7 @@
   "arguments": [
    "check-pins",
    "@AT@",
+   "--glyph-names=@AT@/glyph-names.yaml",
    "--pages=small.html",
    "--senior=@AT@/f.otf",
    "--glyph-facts=@AT@/old.json"
@@ -165,6 +168,7 @@
   "arguments": [
    "check-pins",
    "@AT@",
+   "--glyph-names=@AT@/glyph-names.yaml",
    "--pages=digits.html",
    "--senior=@AT@/plain.otf"
   ],
@@ -179,6 +183,7 @@
   "arguments": [
    "check-pins",
    "@AT@",
+   "--glyph-names=@AT@/glyph-names.yaml",
    "--pages=digits.html",
    "--senior=@AT@/plain.otf",
    "--glyphs-only"
@@ -201,6 +206,7 @@
   "arguments": [
    "check-pins",
    "@AT@",
+   "--glyph-names=@AT@/glyph-names.yaml",
    "--pages=absent.html"
   ],
   "expect": {
@@ -214,6 +220,7 @@
   "arguments": [
    "check-pins",
    "@AT@",
+   "--glyph-names=@AT@/glyph-names.yaml",
    "--pages=digits.html",
    "--senior=@AT@/none.otf"
   ],
@@ -223,11 +230,44 @@
   }
  },
  {
+  "name": "a glyph-name map that is not there",
+  "goes_on": true,
+  "arguments": [
+   "check-pins",
+   "@AT@",
+   "--glyph-names=@AT@/none.yaml",
+   "--pages=digits.html"
+  ],
+  "expect": {
+   "status": 1,
+   "refused": "ams-sweep: @AT@/none.yaml: No such file or directory"
+  }
+ },
+ {
+  "name": "a glyph-name map that does not read as one",
+  "goes_on": true,
+  "files": {
+   "names.yaml": "a: 32\n"
+  },
+  "arguments": [
+   "check-texts",
+   "--glyph-names=@AT@/names.yaml",
+   "@AT@/f.otf",
+   "-"
+  ],
+  "input": "{\"text\": \"\", \"features\": [], \"kern\": true, \"expects\": []}\n",
+  "expect": {
+   "status": 1,
+   "refused": "ams-sweep: @AT@/names.yaml line 1: \"a: 32\" is not a blank line, a comment, or a glyph name"
+  }
+ },
+ {
   "name": "a character reference that is none",
   "goes_on": true,
   "arguments": [
    "check-pins",
    "@AT@",
+   "--glyph-names=@AT@/glyph-names.yaml",
    "--pages=bogus.html"
   ],
   "expect": {
@@ -240,6 +280,7 @@
   "goes_on": true,
   "arguments": [
    "check-texts",
+   "--glyph-names=@AT@/glyph-names.yaml",
    "@AT@/f.otf",
    "-",
    "--glyph-facts=@AT@/few.json"
@@ -289,6 +330,7 @@
   "goes_on": true,
   "arguments": [
    "check-texts",
+   "--glyph-names=@AT@/glyph-names.yaml",
    "@AT@/f.otf",
    "-",
    "--glyph-facts=@AT@/few.json"
@@ -352,6 +394,7 @@
   "goes_on": true,
   "arguments": [
    "check-texts",
+   "--glyph-names=@AT@/glyph-names.yaml",
    "@AT@/f.otf",
    "-",
    "--glyphs-only"
@@ -372,6 +415,7 @@
   "goes_on": true,
   "arguments": [
    "check-texts",
+   "--glyph-names=@AT@/glyph-names.yaml",
    "@AT@/f.otf",
    "-"
   ],
@@ -386,6 +430,7 @@
   "goes_on": true,
   "arguments": [
    "check-texts",
+   "--glyph-names=@AT@/glyph-names.yaml",
    "@AT@/f.otf",
    "-"
   ],
@@ -400,6 +445,7 @@
   "goes_on": true,
   "arguments": [
    "check-texts",
+   "--glyph-names=@AT@/glyph-names.yaml",
    "@AT@/f.otf",
    "-"
   ],
@@ -414,6 +460,7 @@
   "goes_on": true,
   "arguments": [
    "check-texts",
+   "--glyph-names=@AT@/glyph-names.yaml",
    "@AT@/f.otf",
    "-"
   ],

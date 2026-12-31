@@ -257,10 +257,12 @@ def runs(build: Path) -> list[ProgramRun]:
 
 
 def made_by(root: Path) -> Callable[[str], bytes]:
-    """What resolves a `made` string of `runs` over the session builds under `root`: `<build>:<path>` as a file of the build, and `edit:<function>:<from>` through the edit registered under that name."""
+    """What resolves a `made` string of `runs` over the session builds under `root`: `<build>:<path>` as a file of the build, `checkout:<path>` as a file of the checkout (`program_runs.checkout_file`), and `edit:<function>:<from>` through the edit registered under that name."""
 
     def resolve(made: str) -> bytes:
         kind, _, rest = made.partition(":")
+        if kind == "checkout":
+            return runs_module.checkout_file(rest)
         if kind == "edit":
             name, _, source = rest.partition(":")
             return runs_module.EDITS[name](resolve(source))

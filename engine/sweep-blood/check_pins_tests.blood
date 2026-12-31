@@ -1,21 +1,23 @@
 // The arguments of `check-pins`, its answer over a small page, and the lines of `parse-glyph-names`.
 namespace ams_sweep
 
-test "a check names its root and its fonts, and the pin pages where it names none" {
-    let .Some(plan) = plan_pins(["--senior=Senior.otf", "--glyph-facts=facts.json", "/repo", "--junior=Junior.otf", "--skip-reason=junior:not built here", "--pages=a.html,b.html"]) else {
+test "a check names its root, its glyph-name map and its fonts, and the pin pages where it names none" {
+    let .Some(plan) = plan_pins(["--glyph-names=names.yaml", "--senior=Senior.otf", "--glyph-facts=facts.json", "/repo", "--junior=Junior.otf", "--skip-reason=junior:not built here", "--pages=a.html,b.html"]) else {
         assert false
         return
     }
-    assert plan == PinPlan { root: "/repo", pages: ["a.html", "b.html"], senior: .Some("Senior.otf"), glyph_facts: .Some("facts.json"), glyphs_only: false, junior: .Some("Junior.otf"), senior_reason: .None, junior_reason: .Some("not built here") }
-    assert plan_pins(["/repo"]) is .Some(bare) && bare.pages == [PIN_PAGES[0], PIN_PAGES[1]] && bare.senior.is_none() && !bare.glyphs_only
+    assert plan == PinPlan { root: "/repo", glyph_names: "names.yaml", pages: ["a.html", "b.html"], senior: .Some("Senior.otf"), glyph_facts: .Some("facts.json"), glyphs_only: false, junior: .Some("Junior.otf"), senior_reason: .None, junior_reason: .Some("not built here") }
+    assert plan_pins(["/repo", "--glyph-names=n.yaml"]) is .Some(bare) && bare.pages == [PIN_PAGES[0], PIN_PAGES[1]] && bare.senior.is_none() && !bare.glyphs_only
 }
 
 test "a malformed line of check-pins is a usage error" {
-    assert plan_pins(["/repo", "--senior=S.otf", "--glyphs-only"]).is_some() && plan_pins(["--senior=S.otf"]).is_none()
-    for stray in ["/other", "--senior=T.otf", "--pages=", "--pages=a.html,,b.html", "--junior=", "--skip-reason=mono:why", "--skip-reason=junior:", "--skip-reason=junior", "--no-kern"] { assert plan_pins(["/repo", "--senior=S.otf", stray.clone()]).is_none() }
-    assert plan_pins(["/repo", "--senior=S.otf", "--glyphs-only", "--glyphs-only"]).is_none()
-    assert plan_pins(["/repo", "--glyph-facts=f.json"]).is_none() && plan_pins(["/repo", "--glyphs-only"]).is_none()
-    assert plan_pins(["/repo", "--skip-reason=junior:a", "--skip-reason=junior:b"]).is_none()
+    assert plan_pins(["/repo", "--glyph-names=n.yaml", "--senior=S.otf", "--glyphs-only"]).is_some() && plan_pins(["--glyph-names=n.yaml", "--senior=S.otf"]).is_none()
+    assert plan_pins(["/repo", "--senior=S.otf"]).is_none()
+    for stray in ["/other", "--senior=T.otf", "--pages=", "--pages=a.html,,b.html", "--junior=", "--skip-reason=mono:why", "--skip-reason=junior:", "--skip-reason=junior", "--no-kern", "--glyph-names=m.yaml"] { assert plan_pins(["/repo", "--glyph-names=n.yaml", "--senior=S.otf", stray.clone()]).is_none() }
+    assert plan_pins(["/repo", "--glyph-names=", "--senior=S.otf"]).is_none()
+    assert plan_pins(["/repo", "--glyph-names=n.yaml", "--senior=S.otf", "--glyphs-only", "--glyphs-only"]).is_none()
+    assert plan_pins(["/repo", "--glyph-names=n.yaml", "--glyph-facts=f.json"]).is_none() && plan_pins(["/repo", "--glyph-names=n.yaml", "--glyphs-only"]).is_none()
+    assert plan_pins(["/repo", "--glyph-names=n.yaml", "--skip-reason=junior:a", "--skip-reason=junior:b"]).is_none()
 }
 
 test "the answer has each pin with its status, and the runs of a font not given are skipped" {
@@ -25,7 +27,7 @@ test "the answer has each pin with its status, and the runs of a font not given 
         let root = dir.path().clone()
         let font = write_pin_font(root)?
         std.sys.write_text("$root/p.html", "<td data-expect=\"·Pea ~x~ ·Tea\">\u{e650}\u{e652}</td>\n<td data-expect=\"·Tea\">\u{e650}</td><td data-expect=\"·Pea\"><span class=\"force-junior\">\u{e650}</span></td>")?
-        let .Some(plan) = plan_pins([root, "--pages=p.html", "--senior=$font", "--skip-reason=junior:not built here"]) else {
+        let .Some(plan) = plan_pins([root, "--glyph-names=${checkout_glyph_names()}", "--pages=p.html", "--senior=$font", "--skip-reason=junior:not built here"]) else {
             assert false
             return
         }
@@ -124,7 +126,7 @@ test "the pins of the pin pages, as they are and with each expect string changed
     provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz, Posix } {
         let root = sweep_package_file("fixtures/pins")
         let font = sweep_package_file("../review/fixtures/mini/Senior-Regular.otf")
-        let (status, printed, told) = provide { std.sys.Stdio.Capture } { captured_run(["check-pins", root.clone(), "--pages=pins.html,pins-mutated.html", "--senior=$font", "--glyph-facts=$root/mini.glyph-facts.json", "--junior=$font"], []) }
+        let (status, printed, told) = provide { std.sys.Stdio.Capture } { captured_run(["check-pins", root.clone(), "--glyph-names=${checkout_glyph_names()}", "--pages=pins.html,pins-mutated.html", "--senior=$font", "--glyph-facts=$root/mini.glyph-facts.json", "--junior=$font"], []) }
         assert status == 0 && told.is_empty()
         let answer = std.text.from_utf8(printed)?
         let apart = verdicts_apart(answer, std.sys.Fs.read_text("$root/verdicts.txt")?)?
@@ -150,8 +152,8 @@ test "the pins of the pin pages, as they are and with each expect string changed
 test "a usage mistake of a check or of a corpus build ends with 2, the usage and no answer" {
     provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz, Posix } {
         for line in [
-            "check-pins", "check-pins a b", "check-pins . --glyphs-only", "check-pins . --glyph-facts=f.json", "check-pins . --skip-reason=mono:why",
-            "check-texts", "check-texts font.otf", "check-texts font.otf - --glyph-facts=",
+            "check-pins", "check-pins .", "check-pins a b --glyph-names=n.yaml", "check-pins . --glyph-names=n.yaml --glyphs-only", "check-pins . --glyph-facts=f.json", "check-pins . --skip-reason=mono:why",
+            "check-texts", "check-texts font.otf -", "check-texts font.otf --glyph-names=n.yaml", "check-texts font.otf - --glyph-names=n.yaml --glyph-facts=",
             "parse-glyph-names", "parse-glyph-names a b",
             "check-inventory", "check-inventory font.otf", "check-inventory font.otf i.json --overlay=",
             "review-corpus", "review-corpus a.json b.json", "review-corpus - --threads=0", "review-corpus - --threads=2 --threads=3", "review-corpus - --spec=spec.json", "review-corpus - --lifeline=",

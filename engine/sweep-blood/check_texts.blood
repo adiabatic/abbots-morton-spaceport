@@ -1,6 +1,6 @@
 // `check-texts`: the pin checker's shaping of texts that no pin page holds, and its check of each against candidate expect strings, which `engine/tools/pins_exec.py` runs and decodes.
 //
-// Each line of the requests is a JSON object of exactly `text`, a string that is not empty; `features`, the feature tags to turn on, none twice; `kern`, whether `kern` stays on; and `expects`, the candidate expect strings, which `kern` must be on for.
+// Each line of the requests is a JSON object of exactly `text`, a string that is not empty; `features`, the feature tags to turn on, none twice; `kern`, whether `kern` stays on; and `expects`, the candidate expect strings, which `kern` must be on for. The candidates' escaped characters are read by the glyph-name map `--glyph-names=` names ([`Grammar.read`]).
 //
 // The answer is one line, `{"format": …, "texts": [text, …], "glyphs": {name: glyph, …}}`. A text gives each slot's glyph name, cluster and `[x_offset, y_offset, x_advance]` in shaping order, the junction between each two adjacent characters, the index of the first candidate that matches as `match`, or null, and the failure of each candidate tried before it. A candidate is checked as the one Senior run of a pin. `glyphs` has an entry for each glyph name, in the order the texts first give them: its parse, the sidecar's facts of it, or null with no sidecar, and an `outline` number that two glyphs share exactly when they draw the same.
 namespace ams_sweep
@@ -12,17 +12,21 @@ priv const TEXT_ANSWER_FORMAT: str = "ams-text-answer/1"
 pub struct TextPlan {
     pub font: str,
     pub requests: str,
+    pub glyph_names: str,
     pub glyph_facts: Option<str>,
     pub glyphs_only: bool,
 }
 
-/// Reads the arguments of `check-texts`, or answers None for a usage error: two paths, and each flag at most once.
+/// Reads the arguments of `check-texts`, or answers None for a usage error: two paths, a glyph-name map, and each flag at most once.
 pub fn plan_texts(rest: [str]) -> Option<TextPlan> {
     let paths: Vec<str> = []
     let glyph_facts: Option<str> = .None
+    let names: Option<str> = .None
     let glyphs_only = false
     for argument in rest {
-        if flag_value(argument, "--glyph-facts=") is .Some(path) {
+        if flag_value(argument, "--glyph-names=") is .Some(path) {
+            if !set_once(mut names, path) { return .None }
+        } else if flag_value(argument, "--glyph-facts=") is .Some(path) {
             if !set_once(mut glyph_facts, path) { return .None }
         } else if argument == "--glyphs-only" && !glyphs_only {
             glyphs_only = true
@@ -32,8 +36,9 @@ pub fn plan_texts(rest: [str]) -> Option<TextPlan> {
             paths.push(argument.clone())
         }
     }
+    let .Some(glyph_names) = names else { return .None }
     if paths.len() != 2 { return .None }
-    .Some(TextPlan { font: paths[0].clone(), requests: paths[1].clone(), glyph_facts, glyphs_only })
+    .Some(TextPlan { font: paths[0].clone(), requests: paths[1].clone(), glyph_names, glyph_facts, glyphs_only })
 }
 
 /// One request.
@@ -133,7 +138,7 @@ priv fn push_glyph_facts(mut out: str, font: CheckFont, name: str) {
 
 /// Shapes and checks every request, and answers the document.
 pub fn check_texts(plan: TextPlan, input: str) -> str needs { std.sys.Fs, Harfbuzz } fails { SweepError } {
-    let grammar = Grammar.embedded()?
+    let grammar = Grammar.read(plan.glyph_names)?
     let font = CheckFont.open(plan.font, plan.glyph_facts, !plan.glyphs_only)?
     let out: str = "{\"format\":\"$TEXT_ANSWER_FORMAT\",\"texts\":["
     // The first glyph of each name.

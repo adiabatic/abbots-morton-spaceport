@@ -21,6 +21,7 @@ from engine.fixtures.program_runs import AT, ENGINE, ProgramRun
 BUILD = ENGINE / "build-blood" / "fixtures"
 PINS = ENGINE / "sweep-blood" / "fixtures" / "pins"
 PIN_FONT = ENGINE / "review" / "fixtures" / "mini" / "Senior-Regular.otf"
+GLYPH_NAMES = ENGINE.parent / "postscript_glyph_names.yaml"
 SPEC_CASES = ENGINE / "spec-blood" / "fixtures" / "cases"
 SCHEMA = ENGINE / "schema"
 # The marker that starts the head line of a windows file (`WINDOWS_LINE_MARKER` in `engine/build-blood/tables.blood`).
@@ -263,15 +264,17 @@ def explain_runs() -> list[ProgramRun]:
 
 
 def pin_runs() -> list[ProgramRun]:
-    """`check-pins` over both pin pages of `fixtures/pins/`, with the mini font as the Senior and the Junior."""
+    """`check-pins` over both pin pages of `fixtures/pins/` and the checkout's glyph-name map, with the mini font as the Senior and the Junior."""
     files = {
         name: (PINS / name).read_bytes()
         for name in ("pins.html", "pins-mutated.html", "mini.glyph-facts.json")
     }
     files["Senior-Regular.otf"] = PIN_FONT.read_bytes()
+    files["glyph-names.yaml"] = GLYPH_NAMES.read_bytes()
     arguments = [
         "check-pins",
         AT,
+        f"--glyph-names={AT}/glyph-names.yaml",
         "--pages=pins.html,pins-mutated.html",
         f"--senior={AT}/Senior-Regular.otf",
         f"--glyph-facts={AT}/mini.glyph-facts.json",

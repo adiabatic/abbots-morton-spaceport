@@ -7,6 +7,12 @@ priv fn sweep_package_file(path: str) -> str needs { std.sys.Fs } {
     path.clone()
 }
 
+/// The checkout's glyph-name map, which the commands that read pins are given.
+priv fn checkout_glyph_names() -> str needs { std.sys.Fs } { sweep_package_file("../../postscript_glyph_names.yaml") }
+
+/// The pin grammar over the checkout's glyph-name map.
+priv fn checkout_grammar() -> Grammar needs { std.sys.Fs } fails { SweepError } { Grammar.read(checkout_glyph_names())? }
+
 /// The texts of a JSON list.
 priv fn json_texts(doc: ams_kernel.Json, list: u32) -> Vec<str> {
     let out: Vec<str> = []

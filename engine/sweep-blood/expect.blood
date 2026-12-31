@@ -4,7 +4,7 @@
 //
 // A token is the first of these that matches:
 //
-// - `\X`: a plain token for the character X, which is neither whitespace nor a control character: a backslash before one of those escapes nothing. Its base is X's name in `postscript_glyph_names.yaml`, or `uniXXXX`, with at least four uppercase hexadecimal digits, for a character the map lacks.
+// - `\X`: a plain token for the character X, which is neither whitespace nor a control character: a backslash before one of those escapes nothing. Its base is X's name in the glyph-name map the grammar reads ([`Grammar.read`], `postscript_glyph_names.yaml` in the checkout), or `uniXXXX`, with at least four uppercase hexadecimal digits, for a character the map lacks.
 // - `◊space` or `◊ZWNJ`: a plain token with the base `space`. `◊` before any other ASCII letters is an error.
 // - `·` (U+00B7) and a letter's name, then an optional ligature partner, then any number of assertions.
 //   - The name is the first of these that matches: `-ing`; `J`, an optional `'` or `’`, and `ai`; an ASCII capital and any ASCII lowercase letters. The base is `qsIng` for `-ing`, and for any other name `qs` and the name without its apostrophe.
@@ -197,9 +197,13 @@ priv fn letter_to_qs(name: [u32]) -> str {
     out
 }
 
-/// The grammar over the map of `postscript_glyph_names.yaml`.
-pub fn Grammar.embedded() -> Grammar fails { SweepError } {
-    let names = read_glyph_names(GLYPH_NAMES_YAML) catch { SweepError { message } => fail sweep_failure("postscript_glyph_names.yaml $message") }
+/// The grammar over the glyph-name map at a path, a file of the form of `postscript_glyph_names.yaml` ([`read_glyph_names`]). A file that does not read, or that the reader refuses, is refused by its path.
+pub fn Grammar.read(path: str) -> Grammar needs { std.sys.Fs } fails { SweepError } {
+    let text = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { kind, .. } => fail sweep_failure("$path: ${ams_kernel.io_text(kind)}"),
+        std.Malformed { .. } => fail sweep_failure("$path: not UTF-8"),
+    }
+    let names = read_glyph_names(text) catch { SweepError { message } => fail sweep_failure("$path $message") }
     Grammar { names }
 }
 

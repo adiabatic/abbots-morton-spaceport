@@ -1,11 +1,12 @@
 // The arguments and the requests of `check-texts`, and its answer over a small font.
 namespace ams_sweep
 
-test "a check names its font and its requests" {
-    assert plan_texts(["Senior.otf", "-", "--glyph-facts=facts.json", "--glyphs-only"]) == .Some(TextPlan { font: "Senior.otf", requests: "-", glyph_facts: .Some("facts.json"), glyphs_only: true })
-    assert plan_texts(["Senior.otf"]).is_none()
-    for stray in ["extra", "--glyph-facts=", "--junior=J.otf"] { assert plan_texts(["Senior.otf", "-", stray.clone()]).is_none() }
-    assert plan_texts(["Senior.otf", "-", "--glyph-facts=a", "--glyph-facts=b"]).is_none() && plan_texts(["Senior.otf", "-", "--glyphs-only", "--glyphs-only"]).is_none()
+test "a check names its font, its requests and its glyph-name map" {
+    assert plan_texts(["Senior.otf", "-", "--glyph-names=names.yaml", "--glyph-facts=facts.json", "--glyphs-only"]) == .Some(TextPlan { font: "Senior.otf", requests: "-", glyph_names: "names.yaml", glyph_facts: .Some("facts.json"), glyphs_only: true })
+    assert plan_texts(["Senior.otf", "--glyph-names=n.yaml"]).is_none() && plan_texts(["Senior.otf", "-"]).is_none()
+    for stray in ["extra", "--glyph-facts=", "--junior=J.otf", "--glyph-names=m.yaml"] { assert plan_texts(["Senior.otf", "-", "--glyph-names=n.yaml", stray.clone()]).is_none() }
+    assert plan_texts(["Senior.otf", "-", "--glyph-names="]).is_none()
+    assert plan_texts(["Senior.otf", "-", "--glyph-names=n.yaml", "--glyph-facts=a", "--glyph-facts=b"]).is_none() && plan_texts(["Senior.otf", "-", "--glyph-names=n.yaml", "--glyphs-only", "--glyphs-only"]).is_none()
 }
 
 test "a request has exactly its four keys, each once and of its own kind" {
@@ -41,7 +42,7 @@ test "the answer names each text's glyphs, and the first candidate that holds" {
     provide { std.sys.Host, Harfbuzz } {
         let dir = std.r#test.TempDir.with_prefix("ams-texts")?
         defer std.r#test.TempDir.close_quiet(move dir)
-        let plan = TextPlan { font: write_pin_font(dir.path())?, requests: "-", glyph_facts: .None, glyphs_only: false }
+        let plan = TextPlan { font: write_pin_font(dir.path())?, requests: "-", glyph_names: checkout_glyph_names(), glyph_facts: .None, glyphs_only: false }
         let answer = check_texts(plan, "{\"text\": \"\u{e650}\u{e652}\", \"features\": [], \"kern\": true, \"expects\": [\"·Pea | ·Tea\", \"·Pea ~x~ ·Tea\"]}\n")?
         let doc = ams_kernel.parse_json(answer)?
         let .Some(texts) = doc.field(doc.root, "texts") else {

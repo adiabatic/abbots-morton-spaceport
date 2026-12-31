@@ -731,7 +731,7 @@ def test_the_sweeps_keys_move_with_the_blood_code_that_makes_and_sweeps_the_font
     monkeypatch.setattr(blood_build, "_ask_reach", checkout_answers())
     for path in {
         source for name in blood_build.PROGRAMS for source in blood_build.source_paths(REPO_ROOT, name)
-    } | {REPO_ROOT / "uv.lock"}:
+    } | {REPO_ROOT / "uv.lock", REPO_ROOT / "postscript_glyph_names.yaml"}:
         target = tmp_path / path.relative_to(REPO_ROOT)
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(path, target)
@@ -753,10 +753,10 @@ def test_the_sweeps_keys_move_with_the_blood_code_that_makes_and_sweeps_the_font
         return {key for key in before if before[key] != after[key]}
 
     before = keys()
-    for path in (tmp_path / blood_build.GLYPH_NAMES, tmp_path / blood_build.GLYPH_NAMES_SOURCE):
-        text = path.read_text(encoding="utf-8")
-        assert text.count("periodcentered: 0x00B7") == 1, path
-        path.write_text(text.replace("periodcentered: 0x00B7", "periodcentered: 0x2027"), encoding="utf-8")
+    names = tmp_path / "postscript_glyph_names.yaml"
+    text = names.read_text(encoding="utf-8")
+    assert text.count("periodcentered: 0x00B7") == 1
+    names.write_text(text.replace("periodcentered: 0x00B7", "periodcentered: 0x2027"), encoding="utf-8")
     after = keys()
     assert None not in before.values() and all(before[key] != after[key] for key in before)
 

@@ -1,6 +1,6 @@
 // The pin checker's commands over the pin pages and the glyph names, which `engine/tools/pins_exec.py` runs and decodes. Each answers one JSON document on one line.
 //
-// `check-pins` answers `{"format": …, "pins": [pin, …]}`, one entry a pin in page order and document order: `page`, `line`, `text` and `expect`; `features`, those of its own `data-stylistic-set`; `runs`, each with its `font`, `text` and further `features`; `pending`, its reason or null; `status` ([`PinOutcome.status`]); `errors` and `vocabulary`, its failures and its faults; and `checked_runs` and `skipped_runs`. A page is named as the command line names it. A Senior run's joins are checked unless `--glyphs-only` holds it to glyph identity, and a Junior run's never are.
+// `check-pins` answers `{"format": …, "pins": [pin, …]}`, one entry a pin in page order and document order: `page`, `line`, `text` and `expect`; `features`, those of its own `data-stylistic-set`; `runs`, each with its `font`, `text` and further `features`; `pending`, its reason or null; `status` ([`PinOutcome.status`]); `errors` and `vocabulary`, its failures and its faults; and `checked_runs` and `skipped_runs`. A page is named as the command line names it, and the escaped characters of its expect strings are read by the glyph-name map `--glyph-names=` names ([`Grammar.read`]). A Senior run's joins are checked unless `--glyphs-only` holds it to glyph identity, and a Junior run's never are.
 //
 // `parse-glyph-names` reads a glyph name a line, as a JSON string, and answers `{"format": …, "names": [name, …]}`, one entry a line ([`push_glyph_name`]).
 namespace ams_sweep
@@ -13,6 +13,7 @@ priv const GLYPH_NAME_ANSWER_FORMAT: str = "ams-glyph-name-answer/1"
 @derive(Eq)
 pub struct PinPlan {
     pub root: str,
+    pub glyph_names: str,
     pub pages: Vec<str>,
     pub senior: Option<str>,
     pub glyph_facts: Option<str>,
@@ -33,12 +34,15 @@ pub fn set_once(mut slot: Option<str>, value: str) -> bool {
     true
 }
 
-/// Reads the arguments of `check-pins`, or answers None for a usage error: one root, each flag at most once, a skip reason once a font, no empty value or page name, and a sidecar or `--glyphs-only` only beside `--senior=`.
+/// Reads the arguments of `check-pins`, or answers None for a usage error: one root, one glyph-name map, each flag at most once, a skip reason once a font, no empty value or page name, and a sidecar or `--glyphs-only` only beside `--senior=`.
 pub fn plan_pins(rest: [str]) -> Option<PinPlan> {
-    let out = PinPlan { root: "", pages: [], senior: .None, glyph_facts: .None, glyphs_only: false, junior: .None, senior_reason: .None, junior_reason: .None }
+    let out = PinPlan { root: "", glyph_names: "", pages: [], senior: .None, glyph_facts: .None, glyphs_only: false, junior: .None, senior_reason: .None, junior_reason: .None }
     let roots: u64 = 0
+    let names: Option<str> = .None
     for argument in rest {
-        if flag_value(argument, "--pages=") is .Some(list) {
+        if flag_value(argument, "--glyph-names=") is .Some(path) {
+            if !set_once(mut names, path) { return .None }
+        } else if flag_value(argument, "--pages=") is .Some(list) {
             if !out.pages.is_empty() { return .None }
             let .Some(names) = name_list(list) else { return .None }
             out.pages = names.clone()
@@ -62,6 +66,8 @@ pub fn plan_pins(rest: [str]) -> Option<PinPlan> {
         }
     }
     if roots != 1 || out.senior.is_none() && (out.glyph_facts.is_some() || out.glyphs_only) { return .None }
+    let .Some(map) = names else { return .None }
+    out.glyph_names = map
     if out.pages.is_empty() { for page in PIN_PAGES { out.pages.push(page.clone()) } }
     .Some(out)
 }
@@ -99,7 +105,7 @@ priv fn push_pin(mut out: str, pin: Pin, found: PinOutcome) {
 
 /// Checks every pin and answers the document.
 pub fn check_pins(plan: PinPlan) -> str needs { std.sys.Fs, Harfbuzz } fails { SweepError } {
-    let grammar = Grammar.embedded()?
+    let grammar = Grammar.read(plan.glyph_names)?
     let fonts = PinFonts { held: [], senior: .None, junior: .None, senior_reason: "no senior font", junior_reason: "no junior font" }
     if plan.senior_reason is .Some(reason) { fonts.senior_reason = reason.clone() }
     if plan.junior_reason is .Some(reason) { fonts.junior_reason = reason.clone() }

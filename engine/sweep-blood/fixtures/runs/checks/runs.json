@@ -4,6 +4,7 @@
   "arguments": [
    "check-pins",
    "@AT@",
+   "--glyph-names=@AT@/glyph-names.yaml",
    "--pages=plain.html",
    "--senior=@AT@/f.otf"
   ],
@@ -42,6 +43,7 @@
   "arguments": [
    "check-pins",
    "@AT@",
+   "--glyph-names=@AT@/glyph-names.yaml",
    "--pages=page.html,iso.html",
    "--senior=@AT@/f.otf",
    "--glyph-facts=@AT@/facts.json",
@@ -85,6 +87,7 @@
   "arguments": [
    "check-pins",
    "@AT@",
+   "--glyph-names=@AT@/glyph-names.yaml",
    "--pages=iso.html",
    "--senior=@AT@/iso.otf",
    "--skip-reason=junior:not built"
@@ -131,6 +134,7 @@
   "arguments": [
    "check-pins",
    "@AT@",
+   "--glyph-names=@AT@/glyph-names.yaml",
    "--pages=wrong.html",
    "--senior=@AT@/f.otf"
   ],
@@ -145,6 +149,7 @@
   "arguments": [
    "check-pins",
    "@AT@",
+   "--glyph-names=@AT@/glyph-names.yaml",
    "--pages=plain.html",
    "--senior=@AT@/f.otf",
    "--glyphs-only"
@@ -170,6 +175,7 @@
   "goes_on": true,
   "arguments": [
    "check-texts",
+   "--glyph-names=@AT@/glyph-names.yaml",
    "@AT@/f.otf",
    "@AT@/t.txt",
    "--glyph-facts=@AT@/facts.json"
@@ -228,6 +234,7 @@
   "goes_on": true,
   "arguments": [
    "check-texts",
+   "--glyph-names=@AT@/glyph-names.yaml",
    "@AT@/f.otf",
    "-",
    "--glyphs-only"

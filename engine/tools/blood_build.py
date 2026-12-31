@@ -57,14 +57,10 @@ _BYTES_PREFIX = re.compile(r"(?<![\w.#])[bc]")
 _IN_BYTES = re.compile(r'\\.|"', re.DOTALL)
 _IN_STRING = re.compile(r'\\.|\$\$|\$\{|"', re.DOTALL)
 _IN_BLOCK_STRING = re.compile(r'\\.|\$\$|\$\{|"{3}', re.DOTALL)
-# The glyph-name map that the pin grammar reads, and the package's source that holds its text: a Blood program embeds no file, so the text is there by hand.
-GLYPH_NAMES = Path("postscript_glyph_names.yaml")
-GLYPH_NAMES_HOME = "sweep-blood"
-GLYPH_NAMES_SOURCE = WORKSPACE / GLYPH_NAMES_HOME / "glyph_names.blood"
 
 
 class BloodError(RuntimeError):
-    """A Blood program cannot be built here: the compiler is missing or of another version, the packages the lock pins or the HarfBuzz library are not at hand, or the glyph-name map the package holds is not the repository's. The message is one line."""
+    """A Blood program cannot be built here: the compiler is missing or of another version, or the packages the lock pins or the HarfBuzz library are not at hand. The message is one line."""
 
 
 @dataclass(frozen=True)
@@ -130,9 +126,8 @@ def _harfbuzz_line(root: Path) -> str:
 
 
 def source_paths(root: Path, name: str) -> list[Path]:
-    """The files under `root` that the program `name` is built from: the workspace's manifest and lock, which pins the compiler, its packages' manifests and sources, tests aside, and the glyph-name map where a package holds its text (`_check_glyph_names`)."""
-    packages = PROGRAMS[name].packages
-    return _sources_of(root, packages) + ([root / GLYPH_NAMES] if GLYPH_NAMES_HOME in packages else [])
+    """The files under `root` that the program `name` is built from: the workspace's manifest and lock, which pins the compiler, its packages' manifests and sources, tests aside."""
+    return _sources_of(root, PROGRAMS[name].packages)
 
 
 def _string_end(text: str, at: int, tokens: re.Pattern[str]) -> int | None:
@@ -595,19 +590,6 @@ def _ensure_packages(command: str, root: Path) -> None:
         )
 
 
-def _check_glyph_names(root: Path) -> None:
-    """Raise `BloodError` unless the package holds the text of the repository's glyph-name map."""
-    try:
-        held = (root / GLYPH_NAMES_SOURCE).read_text(encoding="utf-8")
-        text = (root / GLYPH_NAMES).read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError) as error:
-        raise BloodError(f"the glyph-name map does not read: {error}") from None
-    if f'r#"{text}"#' not in held:
-        raise BloodError(
-            f"{GLYPH_NAMES_SOURCE} does not hold the text of {GLYPH_NAMES}: copy the file's text into its GLYPH_NAMES_YAML"
-        )
-
-
 @contextlib.contextmanager
 def store_lock(root: Path) -> Iterator[None]:
     """Hold the lock of `root`'s workspace store: one compile at a time, and none while the HarfBuzz tree and library are put in place."""
@@ -642,8 +624,6 @@ def build(
             return subprocess.CompletedProcess([], 0, b"", b"")
         built_code = None if code is None else code()
         command = find_compiler(REPO_ROOT)
-        if GLYPH_NAMES_HOME in program.packages:
-            _check_glyph_names(REPO_ROOT)
         binary.parent.mkdir(parents=True, exist_ok=True)
         record.unlink(missing_ok=True)
         for left in binary.parent.glob(f".{binary.name}.*new"):

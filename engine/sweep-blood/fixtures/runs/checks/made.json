@@ -1,4 +1,5 @@
 {
  "f.otf": "sweep-mini:mini/built.otf",
- "iso.otf": "sweep-commands:pins/breaking.otf"
+ "iso.otf": "sweep-commands:pins/breaking.otf",
+ "glyph-names.yaml": "checkout:postscript_glyph_names.yaml"
 }

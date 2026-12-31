@@ -1,4 +1,5 @@
 {
  "f.otf": "sweep-mini:mini/built.otf",
- "plain.otf": "sweep-commands:pins/digits.otf"
+ "plain.otf": "sweep-commands:pins/digits.otf",
+ "glyph-names.yaml": "checkout:postscript_glyph_names.yaml"
 }

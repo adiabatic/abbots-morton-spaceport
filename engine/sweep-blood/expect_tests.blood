@@ -4,8 +4,8 @@
 namespace ams_sweep
 
 /// The parse of an expect string in short form, or the refusal: each token's glyph, then its ligature partner after `+`, `+?` or `+|`, its modifiers, and `∅`, with a connection between each two.
-priv fn parsed_text(expect: str) -> str {
-    let grammar = Grammar.embedded() catch { SweepError { message } => { return message.clone() } }
+priv fn parsed_text(expect: str) -> str needs { std.sys.Fs } {
+    let grammar = checkout_grammar() catch { SweepError { message } => { return message.clone() } }
     let read = try grammar.parse(expect)
     match read {
         .Ok(parse) => reading_text(parse),
@@ -40,77 +40,89 @@ priv fn reading_text(parse: ExpectParse) -> str {
 }
 
 test "an expect string parses to its tokens and the connections between them" {
-    let strings: Vec<(str, str)> = [
-        ("", ""),
-        (" \t\u{3000}", ""),
-        ("\u{3000}·Pea\u{3000}", "qsPea"),
-        ("·Pea   ·Tea", "qsPea qsTea"),
-        ("·Pea ~b~ ·Tea ~x~ ·Day ~6~ ·Low ~t~ ·It", "qsPea 0 qsTea 5 qsDay 6 qsLow 8 qsIt"),
-        ("·Pea|·Tea | ·Day", "qsPea | qsTea | qsDay"),
-        ("·Pea ? ·Tea |?| ·Day", "qsPea ? qsTea |?| qsDay"),
-        ("·Day+Utter.half", "qsDay+qsUtter.half"),
-        ("·Day+?Utter ·Low+|Utter", "qsDay+?qsUtter qsLow+|qsUtter"),
-        ("·Roe.!ex-y0.exit.en-ext-1", "qsRoe.exit.en-ext-1.!ex-y0"),
-        ("·May.∅", "qsMay.∅"),
-        ("·-ing ~b~ ·J'ai ~x~ ·J’ai | ·Jai", "qsIng 0 qsJai 5 qsJai | qsJai"),
-        ("◊space ·Pea ◊ZWNJ", "space qsPea space"),
-        (" ·J’ai+?Utter.half.!ex-y0 ·-ing|?|·Day+|Utter ? ·Pea.∅ ", "qsJai+?qsUtter.half.!ex-y0 qsIng |?| qsDay+|qsUtter ? qsPea.∅"),
-        ("\\. ·Pea \\\\", "period qsPea backslash"),
-        ("\\= ~x~ \\·", "equal 5 periodcentered"),
-        ("\\\u{e650} \\A", "qsPea uni0041"),
-    ]
-    for string in strings { assert parsed_text(string.0) == string.1 }
+    provide { std.sys.Host } {
+        let strings: Vec<(str, str)> = [
+            ("", ""),
+            (" \t\u{3000}", ""),
+            ("\u{3000}·Pea\u{3000}", "qsPea"),
+            ("·Pea   ·Tea", "qsPea qsTea"),
+            ("·Pea ~b~ ·Tea ~x~ ·Day ~6~ ·Low ~t~ ·It", "qsPea 0 qsTea 5 qsDay 6 qsLow 8 qsIt"),
+            ("·Pea|·Tea | ·Day", "qsPea | qsTea | qsDay"),
+            ("·Pea ? ·Tea |?| ·Day", "qsPea ? qsTea |?| qsDay"),
+            ("·Day+Utter.half", "qsDay+qsUtter.half"),
+            ("·Day+?Utter ·Low+|Utter", "qsDay+?qsUtter qsLow+|qsUtter"),
+            ("·Roe.!ex-y0.exit.en-ext-1", "qsRoe.exit.en-ext-1.!ex-y0"),
+            ("·May.∅", "qsMay.∅"),
+            ("·-ing ~b~ ·J'ai ~x~ ·J’ai | ·Jai", "qsIng 0 qsJai 5 qsJai | qsJai"),
+            ("◊space ·Pea ◊ZWNJ", "space qsPea space"),
+            (" ·J’ai+?Utter.half.!ex-y0 ·-ing|?|·Day+|Utter ? ·Pea.∅ ", "qsJai+?qsUtter.half.!ex-y0 qsIng |?| qsDay+|qsUtter ? qsPea.∅"),
+            ("\\. ·Pea \\\\", "period qsPea backslash"),
+            ("\\= ~x~ \\·", "equal 5 periodcentered"),
+            ("\\\u{e650} \\A", "qsPea uni0041"),
+        ]
+        for string in strings { assert parsed_text(string.0) == string.1 }
+    }
 }
 
 test "a refusal names where the reading stands in characters, and quotes the rest" {
-    let strings: Vec<(str, str)> = [
-        ("·Pea·Tea", "Expected connection operator at pos 4: '·Tea'"),
-        ("·Pea |", "Expected glyph token at pos 6: ''"),
-        ("◊tab", "Unknown lozenge name: ◊tab"),
-        ("| ·Pea", "Expected glyph token at pos 0: '| ·Pea'"),
-        ("·Pea.∅.∅", "Exact glyph assertion .∅ appears more than once in '·Pea.∅.∅'"),
-        ("·Pea.∅.half", "Exact glyph assertion .∅ cannot be combined with other variant assertions in '·Pea.∅.half'"),
-        ("·Jaix", "Expected connection operator at pos 4: 'x'"),
-        ("·Pea.X", "Expected connection operator at pos 4: '.X'"),
-        ("·Pea+x", "Expected connection operator at pos 4: '+x'"),
-        ("\\ ·Pea", "Expected glyph token at pos 0: '\\\\ ·Pea'"),
-        ("·Pea | \\\u{1} ·Tea", "Expected glyph token at pos 7: '\\\\\\x01 ·Tea'"),
-        ("·Pea | \\\u{a0} ·Tea", "Expected glyph token at pos 7: '\\\\\\xa0 ·Tea'"),
-    ]
-    for string in strings { assert parsed_text(string.0) == string.1 }
+    provide { std.sys.Host } {
+        let strings: Vec<(str, str)> = [
+            ("·Pea·Tea", "Expected connection operator at pos 4: '·Tea'"),
+            ("·Pea |", "Expected glyph token at pos 6: ''"),
+            ("◊tab", "Unknown lozenge name: ◊tab"),
+            ("| ·Pea", "Expected glyph token at pos 0: '| ·Pea'"),
+            ("·Pea.∅.∅", "Exact glyph assertion .∅ appears more than once in '·Pea.∅.∅'"),
+            ("·Pea.∅.half", "Exact glyph assertion .∅ cannot be combined with other variant assertions in '·Pea.∅.half'"),
+            ("·Jaix", "Expected connection operator at pos 4: 'x'"),
+            ("·Pea.X", "Expected connection operator at pos 4: '.X'"),
+            ("·Pea+x", "Expected connection operator at pos 4: '+x'"),
+            ("\\ ·Pea", "Expected glyph token at pos 0: '\\\\ ·Pea'"),
+            ("·Pea | \\\u{1} ·Tea", "Expected glyph token at pos 7: '\\\\\\x01 ·Tea'"),
+            ("·Pea | \\\u{a0} ·Tea", "Expected glyph token at pos 7: '\\\\\\xa0 ·Tea'"),
+        ]
+        for string in strings { assert parsed_text(string.0) == string.1 }
+    }
 }
 
 test "an escaped character outside the map is named by its code point" {
-    let grammar = Grammar.embedded()?
-    assert grammar.escaped_glyph(0xE650) == "qsPea" && grammar.escaped_glyph(' ') == "space"
-    assert grammar.escaped_glyph(0x2603) == "uni2603" && grammar.escaped_glyph(0x1F600) == "uni1F600"
+    provide { std.sys.Host } {
+        let grammar = checkout_grammar()?
+        assert grammar.escaped_glyph(0xE650) == "qsPea" && grammar.escaped_glyph(' ') == "space"
+        assert grammar.escaped_glyph(0x2603) == "uni2603" && grammar.escaped_glyph(0x1F600) == "uni1F600"
+    }
 }
 
 test "the readings of maybe-ligatures keep each one before they split it, the last varying first" {
-    let parse = Grammar.embedded()?.parse("·Day+?Utter ·Low+|Utter")?
-    let maybe = maybe_ligatures(parse.tokens)?
-    assert maybe == [0, 1]
-    let told: Vec<str> = []
-    for combination in 0..4 { told.push(reading_text(reading_at(parse.tokens, parse.connections, maybe, combination))) }
-    assert told == ["qsDay+qsUtter qsLow+qsUtter", "qsDay+qsUtter qsLow | qsUtter", "qsDay ? qsUtter qsLow+qsUtter", "qsDay ? qsUtter qsLow | qsUtter"]
+    provide { std.sys.Host } {
+        let parse = checkout_grammar()?.parse("·Day+?Utter ·Low+|Utter")?
+        let maybe = maybe_ligatures(parse.tokens)?
+        assert maybe == [0, 1]
+        let told: Vec<str> = []
+        for combination in 0..4 { told.push(reading_text(reading_at(parse.tokens, parse.connections, maybe, combination))) }
+        assert told == ["qsDay+qsUtter qsLow+qsUtter", "qsDay+qsUtter qsLow | qsUtter", "qsDay ? qsUtter qsLow+qsUtter", "qsDay ? qsUtter qsLow | qsUtter"]
+    }
 }
 
 test "a run holds maybe-ligatures up to the bound" {
-    let grammar = Grammar.embedded()?
-    let string = std.text.repeat("·Day+?Utter ", MAX_MAYBE_LIGATURES)
-    let parse = grammar.parse(string)?
-    let maybe = maybe_ligatures(parse.tokens)?
-    assert reading_at(parse.tokens, parse.connections, maybe, (1 << MAX_MAYBE_LIGATURES) - 1).tokens.len() == 2 * MAX_MAYBE_LIGATURES
-    string.push("·Day+|Utter")
-    let refused = try maybe_ligatures(grammar.parse(string)?.tokens)
-    assert refusal_of(refused) == "the run holds 17 maybe-ligatures, and the checker reads at most 16 in one run"
+    provide { std.sys.Host } {
+        let grammar = checkout_grammar()?
+        let string = std.text.repeat("·Day+?Utter ", MAX_MAYBE_LIGATURES)
+        let parse = grammar.parse(string)?
+        let maybe = maybe_ligatures(parse.tokens)?
+        assert reading_at(parse.tokens, parse.connections, maybe, (1 << MAX_MAYBE_LIGATURES) - 1).tokens.len() == 2 * MAX_MAYBE_LIGATURES
+        string.push("·Day+|Utter")
+        let refused = try maybe_ligatures(grammar.parse(string)?.tokens)
+        assert refusal_of(refused) == "the run holds 17 maybe-ligatures, and the checker reads at most 16 in one run"
+    }
 }
 
 test "a token's span takes the variation selectors after its characters" {
-    let parse = Grammar.embedded()?.parse("·Day+Utter ·Pea")?
-    assert token_char_spans([0xE653, 0xE67A, 0xFE00, 0xE650, 0xFE0F], parse.tokens)? == [(0, 3), (3, 5)]
-    let short = try token_char_spans([0xE653], parse.tokens)
-    assert refusal_of(short) == "Token {'base': 'qsDay', 'lig_base': 'qsUtter', 'lig_mode': None, 'variants': [], 'neg_variants': [], 'exact_glyph': False} overruns text at char 1"
+    provide { std.sys.Host } {
+        let parse = checkout_grammar()?.parse("·Day+Utter ·Pea")?
+        assert token_char_spans([0xE653, 0xE67A, 0xFE00, 0xE650, 0xFE0F], parse.tokens)? == [(0, 3), (3, 5)]
+        let short = try token_char_spans([0xE653], parse.tokens)
+        assert refusal_of(short) == "Token {'base': 'qsDay', 'lig_base': 'qsUtter', 'lig_mode': None, 'variants': [], 'neg_variants': [], 'exact_glyph': False} overruns text at char 1"
+    }
 }
 
 test "the glyph-name reader reads blank lines, comments and entries" {
@@ -135,8 +147,20 @@ test "the glyph-name reader refuses a line that YAML reads otherwise, by its num
     assert refusal_of(point_again).starts_with("line 2: ")
 }
 
-test "the held glyph name map is the repository's" {
-    provide { std.sys.Host } { assert std.sys.Fs.read_text("../../postscript_glyph_names.yaml")? == GLYPH_NAMES_YAML }
+test "a glyph-name map that does not read or that the reader refuses is refused by its path" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("ams-names")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let path = "${dir.path()}/names.yaml"
+        let missing = try Grammar.read(path)
+        assert refusal_of(missing).starts_with("$path: No such file or directory")
+        std.sys.write_text(path, "space: 0x0020\nspace: 0x0021\n")?
+        let twice = try Grammar.read(path)
+        assert refusal_of(twice) == "$path line 2: \"space: 0x0021\" names space a second time"
+        std.sys.Fs.write(path, [0x61, 0x3A, 0x20, 0xFF])?
+        let binary = try Grammar.read(path)
+        assert refusal_of(binary) == "$path: not UTF-8"
+    }
 }
 
 /// How a parse is written in `fixtures/expect-strings.txt`: its refusal, or its tokens and its connections.
@@ -165,7 +189,7 @@ priv fn recorded_parse(parsed: Result<ExpectParse, SweepError>) -> str {
 @tag("golden", "golden-expect-strings")
 test "each expect string of the fixture parses as it is recorded" {
     provide { std.sys.Host } {
-        let grammar = Grammar.embedded()?
+        let grammar = checkout_grammar()?
         let checked: u64 = 0
         let written = ""
         for line in std.sys.Fs.read_text(sweep_package_file("fixtures/expect-strings.txt"))?.split("\n") {

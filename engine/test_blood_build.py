@@ -483,13 +483,6 @@ def test_an_edit_during_a_build_never_passes_for_what_was_compiled(built, checko
     assert kernel_exec.runs_other_code() is built
 
 
-def write_glyph_names(root: Path, text: str, held: str | None = None) -> None:
-    """Write the glyph-name map as `text`, and the package's copy as `held`, the same text by default."""
-    (root / blood_build.GLYPH_NAMES).write_text(text, encoding="utf-8")
-    source = f'pub const GLYPH_NAMES_YAML: str = r#"{text if held is None else held}"#\n'
-    (root / blood_build.GLYPH_NAMES_SOURCE).write_text(source, encoding="utf-8")
-
-
 @pytest.fixture
 def checkout(tmp_path, monkeypatch) -> Path:
     """A checkout with the packages and a compiler of the pinned version on the PATH."""
@@ -499,7 +492,6 @@ def checkout(tmp_path, monkeypatch) -> Path:
         (engine / package / "main.blood").write_text(f"{package}\n", encoding="utf-8")
     (engine / "workspace.blood").write_text("Workspace {}\n", encoding="utf-8")
     (engine / "package.lock").write_text(LOCK_TEXT, encoding="utf-8")
-    write_glyph_names(tmp_path, "space: 0x0020\n")
     monkeypatch.setattr(blood_build, "REPO_ROOT", tmp_path)
     monkeypatch.setattr(blood_harfbuzz, "ensure_package_source", lambda _root: None)
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
@@ -1054,28 +1046,13 @@ def test_the_harfbuzz_line_names_the_pin_and_the_command_that_compiles_the_libra
 
 
 @pytest.mark.parametrize("name", MODULES)
-def test_a_glyph_name_map_the_package_does_not_hold_stops_the_build_in_one_line(name, checkout):
-    """The sweep package holds the map's text by hand, so an edit to the file alone stops every program built from it, one already built too, and copying the text lets it build."""
+def test_an_edit_to_the_glyph_name_map_compiles_no_program(name, checkout):
+    """The programs read the glyph-name map their command line or request names when they run, so an edit to it leaves every program built."""
     module = MODULES[name]
     module.build_binary()
-    write_glyph_names(checkout, "space: 0x0020\na: 0x0061\n", held="space: 0x0020\n")
-    if "sweep-blood" not in blood_build.PROGRAMS[name].packages:
-        module.build_binary()
-        assert len(compiles(checkout)) == 1
-        return
-    with pytest.raises(RuntimeError) as refused:
-        module.build_binary()
-    message = str(refused.value)
-    assert "\n" not in message
-    assert (
-        "engine/sweep-blood/glyph_names.blood does not hold the text of postscript_glyph_names.yaml"
-        in message
-    )
-    assert "copy the file's text" in message
-    assert len(compiles(checkout)) == 1
-    write_glyph_names(checkout, "space: 0x0020\na: 0x0061\n")
+    (checkout / "postscript_glyph_names.yaml").write_text("space: 0x0020\na: 0x0061\n", encoding="utf-8")
     module.build_binary()
-    assert len(compiles(checkout)) == 2
+    assert len(compiles(checkout)) == 1
 
 
 def test_the_environments_worker_counts_stand():
