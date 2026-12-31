@@ -52,7 +52,8 @@ jobs:
       - name: Install dependencies
         run: |
           uv sync
-          uv pip install brotli  # for woff2 conversion
+          sudo apt-get update
+          sudo apt-get install --yes woff2
 
       - name: Type check
         run: make typecheck
@@ -164,25 +165,14 @@ jobs:
 
       - name: Convert to woff2
         run: |
-          uv run python -c "
-          from fontTools.ttLib import TTFont
-          from pathlib import Path
-          for otf in Path('fonts').glob('*.otf'):
-              font = TTFont(otf)
-              font.flavor = 'woff2'
-              font.save(otf.with_suffix('.woff2'))
-          "
+          for otf in fonts/*.otf; do
+            woff2_compress "$otf"
+          done
 
       - name: Prepare site
         run: |
-          cp fonts/*.otf fonts/*.woff2 site/
-          cp reference/DepartureMono-Regular.otf site/
-          uv run python -c "
-          from fontTools.ttLib import TTFont
-          font = TTFont('reference/DepartureMono-Regular.otf')
-          font.flavor = 'woff2'
-          font.save('site/DepartureMono-Regular.woff2')
-          "
+          cp fonts/*.otf fonts/*.woff2 reference/DepartureMono-Regular.otf site/
+          woff2_compress site/DepartureMono-Regular.otf
 
       # In a rehearsal the artifact is the run's own, which no job deploys.
       - name: Upload Pages artifact
