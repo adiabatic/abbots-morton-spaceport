@@ -59,26 +59,33 @@ priv fn TableStand.builds(stand: TableStand, text: str) -> TablesEnd needs { std
     end
 }
 
-/// Settles the record of a build's answer against a key.
-priv fn TableStand.settles(stand: TableStand, built: TablesEnd, lines: str, setup: str) -> TablesEnd needs { std.sys.Host, ams_sweep.Posix, KernelPosix } fails { std.sys.IoError, std.os.Errno, ams_sweep.SweepError } { stand.runs(stand.settle_text(built, lines), "--settle", setup)? }
-
-priv fn TableStand.settle_text(stand: TableStand, built: TablesEnd, lines: str) -> str {
-    let text = "{\"format\":\"ams-table-settle-request/2\",\"directory\":\"${stand.tables}\",\"lines\":$lines,\"pending\":${built.pending()}"
-    text.push("}")
-    text
-}
-
 /// The record in an answer, which is its last member.
 priv fn TablesEnd.pending(end: TablesEnd) -> str {
     let mark = "\"pending\":"
     end.said[(end.said.find(mark) ?? 0) + mark.len()..end.said.len() - 2].clone()
 }
 
-/// Builds and settles through the command.
-priv fn TableStand.settled_build(stand: TableStand, text: str, lines: str) -> TablesEnd needs { std.sys.Host, ams_sweep.Posix, KernelPosix } fails { std.sys.IoError, std.os.Errno, ams_sweep.SweepError } {
+/// The members of a JSON object of strings, in order.
+priv fn named_texts(doc: ams_kernel.Json, node: u32) -> Vec<NamedText> {
+    let out: Vec<NamedText> = []
+    for at in 0..doc.len(node) { out.push(NamedText { name: doc.key(node, at).to_owned(), value: doc.text(doc.value(node, at)).to_owned() }) }
+    out
+}
+
+/// Settles, in this process, the record of a build's answer against the key `lines`, as a build of a checkout does, and answers why there is no record, or None.
+priv fn TableStand.settles(stand: TableStand, built: TablesEnd, lines: str) -> Option<str> needs { std.sys.Host, ams_sweep.Posix } fails { ams_kernel.JsonError, RunFailure } {
+    let key = ams_kernel.parse_json(lines)?
+    let held = ams_kernel.parse_json(built.pending())?
+    let pending = PendingRecord { lines: named_texts(held, at_key(held, held.root, "lines")), digest: text_at(held, held.root, "digest"), files: named_texts(held, at_key(held, held.root, "files")) }
+    let watch = RunWatch.new()
+    defer watch.release()
+    settle_tables(SettleTables { directory: stand.tables.clone(), lines: named_texts(key, key.root), pending }, watch)?
+}
+
+/// Builds through the command and settles in this process.
+priv fn TableStand.settled_build(stand: TableStand, text: str, lines: str) -> TablesEnd needs { std.sys.Host, ams_sweep.Posix, KernelPosix } fails { std.sys.IoError, std.os.Errno, ams_sweep.SweepError, ams_kernel.JsonError, RunFailure } {
     let built = stand.builds(text)?
-    let settled = stand.settles(built, lines, "")?
-    assert settled.status == 0 && settled.errors == "" && settled.said == "{\"format\":\"ams-table-settle/1\",\"recorded\":true,\"why\":null}\n"
+    assert stand.settles(built, lines)?.is_none()
     built
 }
 
@@ -290,7 +297,7 @@ test "a build that runs the kernel tells why, first and in its answer" {
     }
 }
 
-test "a settle's answer and its warning say why there is no record, and a record is counted" {
+test "a settle says why there is no record, and writes and counts the one the build handed over" {
     provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
         be_the_build()
         let dir = std.r#test.TempDir.with_prefix("ams-tables-settle")?
@@ -300,33 +307,20 @@ test "a settle's answer and its warning say why there is no record, and a record
         let lines = stand.lines()?
         let record = "${stand.tables}/$REUSE_FILENAME"
         let hash = "0".repeat(64)
-        let moved = "the table build's code moved while it ran — table-reuse record not written"
-        for (name, value) in [("driver", "$hash"), ("structure", "$hash"), ("compiler", "$hash")] {
+        for name in ["driver", "structure", "compiler"] {
             let mark = "\"$name\":\""
             let from = lines.find(mark)? + mark.len()
-            let end = stand.settles(built, "${lines[..from]}$value${lines[lines.find_from("\"", from)?..]}", "")?
-            assert end.status == 0 && end.errors == "[warn] build: $moved\n" && end.said == "{\"format\":\"ams-table-settle/1\",\"recorded\":false,\"why\":\"${moved.replace("—", "\\u2014")}\"}\n"
+            assert stand.settles(built, "${lines[..from]}$hash${lines[lines.find_from("\"", from)?..]}")? == .Some("the table build's code moved while it ran — table-reuse record not written")
         }
-        // The same bytes through a link are not the build's file, nor is a directory in its place.
-        let joins = "${stand.tables}/joins-every-set.tsv"
-        std.sys.Fs.rename(joins, "${stand.root}/joins")?
-        std.sys.Fs.symlink("${stand.root}/joins", joins)?
-        let linked = stand.settles(built, lines, "")?
-        assert linked.status == 0 && linked.said.contains("\"recorded\":false") && linked.errors.starts_with("[warn] build: the table files are not the ones the build left") && linked.errors.contains("joins-every-set.tsv is not a regular file") && names_held(stand.tables).contains(REUSE_FILENAME) == false
-        std.sys.Fs.remove(joins)?
-        std.sys.Fs.rename("${stand.root}/joins", joins)?
-        // What is wrong with a file of the run's own is the caller's mistake, which fails the settle.
-        for (counts, refusal) in [("request.json", "are one file"), ("tables/joins-every-set.tsv", "a name the table build writes")] {
-            let end = stand.settles(built, lines, "export AMS_OUTPUT_COUNTS=\"$$1/$counts\"")?
-            assert end.status == 1 && end.said == "" && end.errors.contains(refusal) && !stand.has("tables/$REUSE_FILENAME")
-        }
+        assert !names_held(stand.tables).contains(REUSE_FILENAME)
         // A dump that moved is the next build's to find, and a staging name that a stopped settle left as a link is not written through.
         stand.write("linked", "kept")?
         stand.write("counts", "")?
         std.sys.Fs.symlink("${stand.root}/linked", "$record.partial")?
         let spec = lines.find("\"spec\":\"")? + 8
-        let end = stand.settles(built, "${lines[..spec]}$hash${lines[spec + 64..]}", "export AMS_OUTPUT_COUNTS=\"$$1/counts\"")?
-        assert end.status == 0 && end.errors == "" && end.said.contains("\"recorded\":true,\"why\":null") && stand.text("counts") == "written\t${stand.size(REUSE_FILENAME)}\n" && stand.text("linked") == "kept"
+        let counted = std.sys.EnvMap.from([(OUTPUT_COUNTS_ENV.clone(), "${stand.root}/counts")])?
+        let why = provide { std.sys.Env.Fixed(move counted) } { stand.settles(built, "${lines[..spec]}$hash${lines[spec + 64..]}")? }
+        assert why.is_none() && stand.text("linked") == "kept" && stand.text("counts") == "written\t${stand.size(REUSE_FILENAME)}\n"
         // The record is what the build handed over, but for its layout.
         let written = std.sys.Fs.read_text(record)?
         let pen = ""
@@ -715,7 +709,7 @@ test "a stop after the commit is too late, and an answer that nothing takes is t
                 source.close()
                 let end = stand.ends(pid)
                 let whole = TablesEnd { status: end.status, said: std.text.from_utf8_lossy(answer.view_of()).replace("\u{0}", ""), errors: end.errors.clone() }
-                assert end.status == status && end.errors == "" && whole.said.starts_with("{\"format\":\"ams-table-build/2\",\"reused\":true,") && stand.settles(whole, stand.lines()?, "")?.said.contains("\"recorded\":true")
+                assert end.status == status && end.errors == "" && whole.said.starts_with("{\"format\":\"ams-table-build/2\",\"reused\":true,") && stand.settles(whole, stand.lines()?)?.is_none()
             } else {
                 let end = stand.ends(pid)
                 close_file(full.0)

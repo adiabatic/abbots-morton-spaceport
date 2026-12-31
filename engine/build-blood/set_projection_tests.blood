@@ -128,6 +128,19 @@ priv fn check_altered(name: str, expected: [(u64, str)]) needs { std.sys.Env, st
     }
 }
 
+test "the specs and the table of the fixtures pass with a line each, and a spec held to itself is refused for every copy it lacks" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix } {
+        let original = read_spec_index(package_file("$SETS_FIXTURES/original.json"))?
+        assert check_projection(original, read_spec_index(package_file("$SETS_FIXTURES/derived.json"))?)?.text() == "all 16 combinations of ss03, ss04, ss05 and ss07 give back the original spec; the sets change ·It, ·Owe and ·Tea"
+        let refused = try check_projection(original, original)
+        assert refused is .Err(error) && error.message.starts_with("the spec derived for every combination of the sets does not say what the rune files say (") && error.message.contains("\n  ·Owe: the copy with ss07 on is missing, so no text with those sets can be spelled\n")
+        let table = read_spec_index(package_file("$SETS_FIXTURES/table/original.json"))?
+        assert check_projection(table, read_spec_index(package_file("$SETS_FIXTURES/table/derived.json"))?)?.text() == "all 4 combinations of ss03 and ss05 give back the original spec; the sets change ·Tea"
+        let stop = std.sync.Atomic.new(false)
+        assert check_set_table(table, package_file("$SETS_FIXTURES/table"), 2, stop)?.text() == "the table answers every window a text reaches: 1496 windows, 36 rules, each with its certificate; 0 windows no text reaches have a row, and the kernel passed over 0"
+    }
+}
+
 @tag("golden", "golden-check-sets")
 test "each entry of altered specs has its test" {
     provide { std.sys.Host } {

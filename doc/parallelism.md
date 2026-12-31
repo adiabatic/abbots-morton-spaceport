@@ -10,7 +10,6 @@ For a one-off run, set an environment variable or pass the command's flag. Never
 | ---------------------------------------------------------- | ------------------------------- | --------------------------------- |
 | The table build's re-settle                                | `AMS_KERNEL_THREADS`            | `ams build --kernel-threads`      |
 | The string replay and the set-table check beside it        | `AMS_REPLAY_THREADS`            | `ams build --replay-threads`      |
-| The set-table check by hand (`ams check-sets`)             |                                 | `--threads`                       |
 | The ligature outgoing check                                | `AMS_LIGATURE_OUTGOING_THREADS` |                                   |
 | The candidate scan of the review corpus and of the accept  | `AMS_REVIEW_SCAN_THREADS`       | `review.build --scan-threads`     |
 | `make conform`                                             |                                 | `--jobs`                          |

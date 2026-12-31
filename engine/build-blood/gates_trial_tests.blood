@@ -1,5 +1,8 @@
-// The tests of `ams table-gates` as a process, over a table that `ams build-tables` wrote and the stand-in kernel `fixtures/table-gates/kernel.sh`: what it writes, what it answers, and what it finds.
+// The tests of the table gates over a table that `ams build-tables` wrote and the stand-in kernel `fixtures/table-gates/kernel.sh`, run as a build runs them, in the test's own process or, for what only a process shows, in one of their own ([`be_the_gates`]): what they write, what they answer, and what they find.
 namespace ams_build
+
+/// What a process of the gates' own runs: `gates <root>` for the request in `gates.json` of the trial at `root`, or `outgoing <root> <grace>` for the outgoing check of the bench there, whose waits are of `grace` nanoseconds.
+priv const GATES_VARIABLE: str = "AMS_BUILD_TEST_GATES"
 
 /// A build's table, and the request of the gates over it.
 pub struct GatesTrial {
@@ -31,7 +34,7 @@ priv fn trial_runes(request: str, index: ams_kernel.Index) -> str {
 pub fn GatesTrial.new(root: str, segment: bool) -> GatesTrial needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix, KernelPosix } fails { std.sys.IoError, BuildError, ams_kernel.JsonError, ams_kernel.IngestError, std.os.Errno, ams_sweep.SweepError, std.Malformed } {
     let bench = WholeBench.new(root)?
     let table = ams_kernel.EVERY_SET
-    let gates = run_section_text(bench.request, "gates", "after_tables").replace("\"shipped\":null", "\"shipped\":\"$root/shipped\"")
+    let gates = run_section_text(bench.request, "gates", "after_tables")
     let asked = parse_gates_request(std.bytes.of_str(gates))?
     let earlier = ams_kernel.sha256_hex(std.bytes.of_str(bench.read("spec.json")))
     bench.write("spec.json", whole_text("$GATES_TABLE/original.json"))?
@@ -63,16 +66,24 @@ pub fn GatesTrial.new(root: str, segment: bool) -> GatesTrial needs { std.sys.Ho
     trial
 }
 
-/// Writes a shipped order as the glyph chain does, with a context for each of `configs`.
+/// Has the glyph chain hand the gates `order`, with a context for each of `configs`.
 pub fn GatesTrial.ship(trial: GatesTrial, order: str, configs: [str]) needs { std.sys.Fs } fails { std.sys.IoError } {
-    let listed: Vec<str> = []
-    let texts = ""
-    for config in configs {
-        let context = "rename\t$config\t$config.copy\n"
-        listed.push("[\"$config\",${context.len()}]")
-        texts.push(context)
-    }
-    trial.bench.write("shipped", "{\"format\":\"ams-shipped-order/1\",\"order\":${order.len()},\"contexts\":[${std.text.join(listed, ",")}]}\n$order$texts")?
+    let listed = ""
+    for config in configs { listed.push("$config\n") }
+    trial.bench.write("shipped.configs", listed)?
+    trial.bench.write("shipped.order", order)?
+}
+
+/// Has the glyph chain stop before its emission, so that it hands the gates no order.
+pub fn GatesTrial.unship(trial: GatesTrial) needs { std.sys.Fs } fails { std.sys.IoError } { for name in ["shipped.order", "shipped.configs"] { if trial.bench.there(name) { std.sys.Fs.remove("${trial.bench.root}/$name")? } } }
+
+/// The order that [`GatesTrial.ship`] has the glyph chain of the trial at `root` hand over.
+priv fn shipped_in(root: str) -> Option<ShippedOrder> needs { std.sys.Fs } {
+    let read: Option<str> = try std.sys.Fs.read_text("$root/shipped.order")
+    let .Some(order) = move read else { return .None }
+    let contexts: Vec<NamedText> = []
+    for config in ((try std.sys.Fs.read_text("$root/shipped.configs")).ok() ?? "").lines() { contexts.push(NamedText { name: config.clone(), value: "rename\t$config\t$config.copy\n" }) }
+    .Some(ShippedOrder { order, contexts })
 }
 
 /// The request with `from`, which it holds, changed to `to`.
@@ -89,12 +100,111 @@ pub fn GatesTrial.moved(trial: GatesTrial, rune: str) -> str {
     "${trial.request[0..from]}${"b".repeat(64)}${trial.request[from + 64..]}"
 }
 
-pub fn GatesTrial.words(trial: GatesTrial, request: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
-    trial.bench.write("gates.json", request)?
-    ["table-gates", "--timings", "${trial.bench.root}/gates.json"]
+/// What gates came to: how they ended, the decision, the `[t]` lines they kept, and what they wrote on standard error.
+pub struct TrialEnd {
+    ended: GatesEnded,
+    decided: Result<Option<GateFinding>, RunFailure>,
+    lines: Vec<str>,
+    told: str,
 }
 
-pub fn GatesTrial.run(trial: GatesTrial, request: str) -> WholeEnd needs { std.sys.Host, ams_sweep.Posix, KernelPosix } fails { std.sys.IoError, std.os.Errno, ams_sweep.SweepError } { trial.bench.command(trial.words(request)?)? }
+/// Gates over `request` that have begun as a build begins them, for the trial at `root`, and how long their waits last.
+priv fn trial_begun(root: str, request: str, watch: RunWatch) -> (TableGates, u64) needs { std.sys.Host, ams_sweep.Posix } fails { RunFailure } {
+    let asked = parse_gates_request(std.bytes.of_str(request)) catch { BuildError { message } => fail run_failure(message) }
+    let grace = asked.seconds.grace
+    watch.set_grace(grace)
+    let (spec, _) = read_input("the spec dump", asked.spec, grace) catch { BuildError { message } => fail run_failure(message) }
+    own_gate_outputs("$root/gates.json", asked) catch { BuildError { message } => fail run_failure(message) }
+    let gates = TableGates.read(move asked, move spec)?
+    watch.begin()?
+    (gates, grace)
+}
+
+/// Runs the gates over `request` for the trial at `root` as a build does, with their lines on standard error and the order the glyph chain hands them where there is one.
+priv fn trial_gates(root: str, request: str, watch: RunWatch) -> TrialEnd needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix, KernelPosix } {
+    let begun = try trial_begun(root, request, watch)
+    match move begun {
+        .Err(failure) => TrialEnd { ended: GatesEnded.none(), decided: .Err(failure), lines: [], told: "" },
+        .Ok((gates, grace)) => {
+            let log = GateLog.new(true, grace)
+            defer log.release()
+            let placed = PlacedSummaries.new()
+            defer placed.release()
+            let handed = Mutex.new(shipped_in(root))
+            let ended = gates.run(watch, log, placed, { => true }, { => handed.with { mut held => std.mem.replace(mut held, .None) } })
+            let _ = Mutex.into_inner(move handed)
+            let decided = try gates_decided(mut ended, watch)
+            TrialEnd { ended, decided, lines: log.kept_lines(), told: "" }
+        },
+    }
+}
+
+/// Runs the gates over `request` in this process, with nothing left of the last run's notes, and holds that every kernel ended with them.
+pub fn GatesTrial.run(trial: GatesTrial, request: str) -> TrialEnd needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix, KernelPosix } fails { std.sys.IoError } {
+    let bench = trial.bench
+    bench.forget_notes()?
+    // A kernel that closed its pipes is the run's to tell, as in the program itself.
+    std.sys.Process.ignore_sigpipe()
+    let watch = RunWatch.new()
+    defer watch.release()
+    let end = errors_into("${bench.root}/told") { => trial_gates(bench.root, request, watch) }
+    for pid in bench.kernels() { whole_until { => !process_there(pid) } }
+    end.told = bench.read("told")
+    end
+}
+
+/// Writes `request` where a process of the gates' own reads it, and answers what that process is to run.
+pub fn GatesTrial.asking(trial: GatesTrial, request: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    trial.bench.write("gates.json", request)?
+    "gates ${trial.bench.root}"
+}
+
+/// What a process of the gates' own runs for the outgoing check of the bench, whose waits are of `grace` nanoseconds.
+pub fn WholeBench.outgoing_ask(bench: WholeBench, grace: u64) -> str { "outgoing ${bench.root} $grace" }
+
+/// Starts the gates over `request` in a process of their own, after the shell has run `before`. The process inherits `inherited`.
+pub fn GatesTrial.start(trial: GatesTrial, request: str, before: str, inherited: [i32]) -> i32 needs { std.sys.Host, ams_sweep.Posix, KernelPosix } fails { std.sys.IoError, std.os.Errno, ams_sweep.SweepError } { trial.bench.start_as(GATES_VARIABLE, trial.asking(request)?, before, inherited)? }
+
+/// Runs what [`GATES_VARIABLE`] holds in place of the test, in a process that a test started for it.
+priv fn be_the_gates() needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix, KernelPosix } {
+    let .Some(asked) = std.sys.Env.var(GATES_VARIABLE) else { return }
+    std.sys.Process.ignore_sigpipe()
+    ams_sweep.Posix.exit_now(gates_status(asked.split(" ")).to_i32())
+}
+
+/// Runs the gates or the outgoing check as a build does, under a guard that holds the stop signals back, with their lines on standard error, and answers the exit status the guard gives. Gates that end answer their finding, `-` for none, on standard output.
+priv fn gates_status(asked: [str]) -> u8 needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix, KernelPosix } {
+    let guard = RunGuard.open()
+    defer guard.close()
+    if guard.refusal is .Some(message) { return guard.ended(.Err(run_failure(message))) }
+    scope {
+        let listener = fork { guard.keep_listening() }
+        defer std.tasks.Task.cancel(move listener)
+        guard.wait_for_listener()
+        guard.ended(try gates_process(asked, guard.watch))
+    }
+}
+
+priv fn gates_process(asked: [str], watch: RunWatch) needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix, KernelPosix } fails { RunFailure } {
+    let root = asked[1].clone()
+    if asked[0] == "outgoing" {
+        let request = outgoing_request(WholeBench { root: root.clone(), tables: "$root/tables", request: "" })
+        // The configurations of the whole run's request.
+        request.configs = ["default", "ss10", "ss03"]
+        request.limits.grace = std.num.parse_u64(asked[2]) ?? 0
+        watch.set_grace(request.limits.grace)
+        let (spec, _) = read_input("the spec dump", request.spec, request.limits.grace) catch { BuildError { message } => fail run_failure(message) }
+        watch.begin()?
+        let _ = check_outgoing(request, spec, .None, RunLines { timings: true, limit: request.limits.grace }, watch)?
+        watch.proceed(true)?
+        return
+    }
+    let text = std.sys.Fs.read_text("$root/gates.json") catch { std.sys.IoError { .. } => fail run_failure("no request"), std.Malformed { .. } => fail run_failure("no request") }
+    let end = trial_gates(root, text, watch)
+    let found = end.verdict().0
+    if move end.decided is .Err(failure) { fail failure }
+    let _ = try ams_sweep.write_whole(1, std.bytes.of_str("$found\n"))
+}
 
 /// Which of the three summaries there are, in the order replay, witnesses, shipped order.
 pub fn GatesTrial.summaries(trial: GatesTrial) -> str needs { std.sys.Fs } {
@@ -109,16 +219,22 @@ pub fn GatesTrial.summary(trial: GatesTrial, name: str) -> str needs { std.sys.F
 
 pub fn GatesTrial.forget(trial: GatesTrial) needs { std.sys.Fs } { for name in [REPLAY_SUMMARY, WITNESS_SUMMARY, EMITTED_SUMMARY] { let _ = try std.sys.Fs.remove(trial.at(name)) } }
 
-/// What the gates answered: the finding, `-` for none, as its class and message, and what the stages came to, in the order replay, witnesses, set table, shipped order.
-pub fn WholeEnd.verdict(end: WholeEnd) -> (str, str) {
-    let read = try { ams_kernel.parse_json(end.answer)? }
-    let .Ok(doc) = move read else { return ("no answer: ${end.errors}", "") }
-    assert end.status == 0 && text_at(doc, doc.root, "format") == "ams-table-gates/2"
-    let refused = at_key(doc, doc.root, "refused")
-    let stages = at_key(doc, doc.root, "stages")
-    let told: Vec<str> = []
-    for name in ["replay", "witnesses", "set_table", "shipped_order"] { told.push(text_at(doc, stages, name)) }
-    (if doc.kind(refused) == .Null { "-" } else { "${text_at(doc, refused, "class")}: ${text_at(doc, refused, "message")}" }, std.text.join(told, ", "))
+/// What the gates came to: the finding, `-` for none, as its class and message, or the failure, and what the stages came to, in the order replay, witnesses, set table, shipped order.
+pub fn TrialEnd.verdict(end: TrialEnd) -> (str, str) {
+    let stages = end.ended.stages
+    let told: Vec<str> = [stages.replay.name(), stages.witnesses.name(), stages.set_table.name(), stages.shipped_order.name()]
+    let found = match end.decided {
+        .Ok(.None) => "-",
+        .Ok(.Some(finding)) => "${finding.class}: ${finding.message}",
+        .Err(_) => "failed: ${gates_failure(end.decided)}",
+    }
+    (found, std.text.join(told, ", "))
+}
+
+/// The message of gates that failed.
+pub fn TrialEnd.failure(end: TrialEnd) -> str {
+    assert end.decided.is_err()
+    gates_failure(end.decided)
 }
 
 test "the gates' summaries, lines and arguments are the ones they document" {
@@ -141,7 +257,7 @@ test "the gates' summaries, lines and arguments are the ones they document" {
         let lines: Vec<str> = []
         let told = ""
         let checked = ""
-        for line in end.errors.trim().split("\n") {
+        for line in end.told.trim().split("\n") {
             let masked = masked_line(line)
             if masked.starts_with("[t] rule_witnesses ") { told = masked } else if masked.starts_with("[t] check_set_table ") { checked = masked } else { lines.push(masked) }
         }
@@ -155,10 +271,7 @@ test "the gates' summaries, lines and arguments are the ones they document" {
         assert rules > 2 && told == "[t] rule_witnesses rules=$rules witnessed=$rules"
         // The set-table check settles the table over the spec, on the threads the request gives it.
         assert checked.starts_with("[t] check_set_table rows=") && checked.contains(" rules=$rules ") && checked.ends_with(" workers=3")
-        let answered = ams_kernel.parse_json(end.answer)?
-        assert answered.len(at_key(answered, answered.root, "lines")) == 8 && number_at(answered, at_key(answered, answered.root, "replay"), "walks") == 4
-        assert text_at(answered, at_key(answered, answered.root, "stages"), "set_table") == "passed"
-        for one in ["replay", "witnesses", "driver"] { assert number_at(answered, at_key(answered, answered.root, one), "resident") > 0 }
+        assert end.lines.len() == 8 && end.ended.replay is .Some(replay) && replay.walks == 4 && (replay.peaks.resident ?? 0) > 0 && end.ended.witnesses is .Some(peaks) && (peaks.resident ?? 0) > 0
         // Each kernel is told the hash of the settlement table it reads.
         let held = "--settlement-sha256=${ams_kernel.sha256_hex(std.sys.Fs.read(trial.at("settlement-every-set.tsv"))?)}"
         let words = bench.read("arguments.replay-strings").trim().split("\n")
@@ -187,8 +300,9 @@ test "gates over a table that has not moved walk no text, record that anew, chec
         let before: Vec<Option<std.sys.Stat>> = []
         for name in names { before.push(stat_there(trial.at(name))) }
         trial.bench.write("counts", "")?
-        let end = trial.bench.command_after(["table-gates", trial.words(trial.request)?[2].clone()], "export AMS_OUTPUT_COUNTS=\"$$1/counts\"")?
-        assert end.errors == "" && end.verdict() == ("-", "passed, passed, passed, passed") && end.member("replay") == "null"
+        let counted = std.sys.EnvMap.from([(OUTPUT_COUNTS_ENV.clone(), "${trial.bench.root}/counts")])?
+        let end = provide { std.sys.Env.Fixed(move counted) } { trial.run(trial.request)? }
+        assert end.verdict() == ("-", "passed, passed, passed, passed") && end.ended.replay.is_none()
         assert trial.bench.begun_kernels() == "replay-emitted witness-rules"
         for at in 0..3 {
             let (.Some(was), .Some(now)) = (before[at], stat_there(trial.at(names[at]))) else { assert false }

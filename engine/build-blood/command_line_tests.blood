@@ -1,4 +1,4 @@
-// Runs of the program's commands in this process, each held to its exit status and to what it writes to standard output and standard error: `explain` and `probe`, and `check-sets`.
+// Runs of the program's commands in this process, each held to its exit status and to what it writes to standard output and standard error: `explain` and `probe`.
 //
 // `explain` and `probe` run over a small checkout, or over a spec's dump from the step below the command ([`spec_run`]), where a test needs a spec that no rune files give. `fixtures/explain/` holds both. `sets/` is the checkout, of four letters and every set that the probe walks. `mini.json` has the same letters and registers no set. `ambiguous.json` has two letters whose prefers disagree, and `guarded.json` adds the ligature that makes the formation ask about them. `incomparable.json` has three letters, two of which demand different outcomes of one junction. The specs are edited by hand. Every text of one or two symbols of `sets/` is explained and probed under each configuration, and held to what the sets of the spec say of it; the whole reports written here are of a handful of texts, each checked by eye.
 namespace ams_build
@@ -435,25 +435,6 @@ test "bad input exits 1 with one line" {
         assert_refused("explain", ambiguous, ["E670:E665"], ambiguous_message("qsIt qsMay"))
         // No letter settles under the set here.
         assert command_answer("explain", mini, ["space:zwnj", "--features=ss99"]) == "sequence 0020:200C   config ss99\nsettled: space uni200C\n\nposition 0: space\n  boundary token; splits run\n\nposition 1: zwnj\n  boundary token; splits run\n"
-    }
-}
-
-test "`check-sets` answers a line for each check, or lists every fault" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
-        let folder = package_file("fixtures/check-sets")
-        let original = "$folder/original.json"
-        let derived = "$folder/derived.json"
-        assert command_answer("check-sets", original, [derived.clone()]) == "all 16 combinations of ss03, ss04, ss05 and ss07 give back the original spec; the sets change ·It, ·Owe and ·Tea\n"
-        let ran = spec_run("check-sets", original, [original.clone()])
-        assert ran.status == 1 && ran.out == "" && ran.err.starts_with("ams: the spec derived for every combination of the sets does not say what the rune files say (")
-        assert ran.err.contains("\n  ·Owe: the copy with ss07 on is missing, so no text with those sets can be spelled\n")
-        assert command_answer("check-sets", "$folder/table/original.json", ["$folder/table/derived.json", "$folder/table"]) == "all 4 combinations of ss03 and ss05 give back the original spec; the sets change ·Tea\nthe table answers every window a text reaches: 1496 windows, 36 rules, each with its certificate; 0 windows no text reaches have a row, and the kernel passed over 0\n"
-        assert_misused(spec_run("check-sets", original, []), "")
-        assert_misused(spec_run("check-sets", original, [derived.clone(), "tables", "more"]), "")
-        assert_misused(spec_run("check-sets", original, [derived.clone(), "--timings"]), "unknown flag --timings")
-        assert_refused("check-sets", original, ["missing.json"], "missing.json: No such file or directory (os error 2)")
-        let missing = spec_run("check-sets", original, [derived.clone(), "missing"])
-        assert missing.status == 1 && missing.out == "" && missing.err.starts_with("ams: ")
     }
 }
 

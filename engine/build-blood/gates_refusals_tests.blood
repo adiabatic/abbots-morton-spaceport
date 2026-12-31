@@ -1,28 +1,10 @@
-// The tests of what `ams table-gates` refuses before a kernel starts, of what a plan answers, and of what a stop, a limit and a low limit on descriptors come to. Each runs the command over the table of `gates_trial_tests.blood`.
+// The tests of what the table gates refuse before a kernel starts, and of what a stop, a limit and a low limit on descriptors come to. Each runs the gates over the table of `gates_trial_tests.blood`.
 namespace ams_build
 
 /// Holds that gates over `request` are refused with `said` before a kernel starts and before a summary is there.
-pub fn GatesTrial.refused(trial: GatesTrial, request: str, said: str) needs { std.sys.Host, ams_sweep.Posix, KernelPosix } fails { std.sys.IoError, std.os.Errno, ams_sweep.SweepError } {
+pub fn GatesTrial.refused(trial: GatesTrial, request: str, said: str) needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix, KernelPosix } fails { std.sys.IoError } {
     let told = trial.run(request)?.failure()
     assert told.contains(said) && trial.bench.begun_kernels() == "" && trial.summaries() == "no no no"
-}
-
-test "a plan names the runes whose texts a replay would walk, starts nothing and writes nothing" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
-        be_the_command()
-        let dir = std.r#test.TempDir.with_prefix("ams-trial-plan")?
-        defer std.r#test.TempDir.close_quiet(move dir)
-        let trial = GatesTrial.new(dir.path(), false)?
-        let first = trial.bench.command(["table-gates", "--plan", trial.words(trial.request)?[2].clone()])?
-        assert first.status == 0 && first.member("format") == "\"ams-table-gates-plan/2\"" && first.member("families") == "null" && !first.answer.contains("imports")
-        assert first.member("closure").contains("\"qsTea_qsOy\":[") && trial.bench.begun_kernels() == "" && trial.summaries() == "no no no"
-        assert trial.run(trial.request)?.verdict().0 == "-"
-        let reading: Vec<str> = []
-        for entry in rune_closure(gates_index()?) { if entry.reads.contains("qsOy") { reading.push("\"${entry.rune}\"") } }
-        for (request, families) in [(trial.request.clone(), "[]"), (trial.moved("qsOy"), "[${std.text.join(reading, ",")}]")] {
-            assert trial.bench.command(["table-gates", "--plan", trial.words(request)?[2].clone()])?.member("families") == families
-        }
-    }
 }
 
 test "gates that cannot check what they are asked to are refused before anything starts" {
@@ -46,11 +28,6 @@ test "gates that cannot check what they are asked to are refused before anything
         // A head file that is not the one its head records is a table no build committed.
         put_text(trial.at("windows-every-set.head.json.gz"), "other")?
         trial.refused(trial.request, "never committed")?
-        let mistaken: Vec<Vec<str>> = [["a", "b"], ["--wrong", "a"], ["--plan", "--timings", "a"], []]
-        for words in mistaken {
-            let end = trial.bench.command(joined_words(["table-gates"], words))?
-            assert end.status == 2 && end.answer == "" && end.errors.contains("table-gates <request>")
-        }
     }
 }
 
@@ -62,7 +39,7 @@ test "a summary that is a file the gates read, or no file, is refused before any
         let trial = GatesTrial.new(dir.path(), false)?
         let bench = trial.bench
         let spec = bench.read("spec.json")
-        let shipped = bench.read("shipped")
+        let shipped = bench.read("shipped.order")
         for name in [REPLAY_SUMMARY, WITNESS_SUMMARY, EMITTED_SUMMARY] {
             let path = trial.at(name)
             for (made, said) in [
@@ -77,15 +54,17 @@ test "a summary that is a file the gates read, or no file, is refused before any
             put_text(path, spec)?
             assert trial.run(trial.but("${bench.root}/spec.json", "${bench.tables}/../tables/$name"))?.failure().contains("are one file") && std.sys.Fs.read_text(path)? == spec
             // The counts file, and one that is a link to the summary before there is one.
-            let words = ["table-gates", trial.words(trial.request)?[2].clone()]
-            assert bench.command_after(words, "export AMS_OUTPUT_COUNTS='$path'")?.failure().contains("are one file")
+            let summary = std.sys.EnvMap.from([(OUTPUT_COUNTS_ENV.clone(), path.clone())])?
+            let one = provide { std.sys.Env.Fixed(move summary) } { trial.run(trial.request)? }
+            assert one.failure().contains("are one file")
             std.sys.Fs.remove(path)?
             std.sys.Fs.symlink(path, "${bench.root}/counts")?
-            let told = bench.command_after(words, "export AMS_OUTPUT_COUNTS=\"$$1/counts\"")?.failure()
+            let linked = std.sys.EnvMap.from([(OUTPUT_COUNTS_ENV.clone(), "${bench.root}/counts")])?
+            let told = provide { std.sys.Env.Fixed(move linked) } { trial.run(trial.request)? }.failure()
             assert told.contains("AMS_OUTPUT_COUNTS names") && told.contains("link to no file") && trial.summaries() == "no no no" && bench.begun_kernels() == ""
             std.sys.Fs.remove("${bench.root}/counts")?
         }
-        assert bench.read("spec.json") == spec && bench.read("shipped") == shipped
+        assert bench.read("spec.json") == spec && bench.read("shipped.order") == shipped
     }
 }
 
@@ -113,11 +92,14 @@ test "a pipe in place of a file the gates read is refused and not waited on" {
 test "the walk's kernel starts with a raised limit on open descriptors" {
     provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
         be_the_command()
+        be_the_gates()
         let dir = std.r#test.TempDir.with_prefix("ams-trial-descriptors")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let trial = GatesTrial.new(dir.path(), false)?
         trial.bench.hook("replay-emitted", "ulimit -Sn >\"$$here/limit\"\n")?
-        assert trial.bench.command_after(trial.words(trial.request)?, "ulimit -Sn 128")?.verdict().0 == "-"
+        let end = trial.bench.ended(trial.start(trial.request, "ulimit -Sn 128", [])?)
+        for pid in trial.bench.kernels() { whole_until { => !process_there(pid) } }
+        assert end.status == 0 && end.answer == "-\n"
         let limit = trial.bench.read("limit").trim().clone()
         assert limit == "unlimited" || (std.num.parse_i64(limit) ?? 0) > 128
     }
@@ -148,17 +130,17 @@ test "each kernel of the gates has its stage's limit, one that closed its pipes 
 test "a stop kills every kernel of the gates and stops the set-table check, and nothing is written or answered" {
     provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
         be_the_command()
+        be_the_gates()
         let dir = std.r#test.TempDir.with_prefix("ams-trial-stop")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let trial = GatesTrial.new(dir.path(), false)?
         let bench = trial.bench
         let names: [str; 2] = ["replay-strings", "replay-emitted"]
         for name in names { bench.hook(name, WHOLE_HANGS)? }
-        let words = trial.words(trial.request)?
         for signal in [std.os.SIGTERM, std.os.SIGINT, std.os.SIGHUP] {
             // A signal that whoever runs the tests has ignored stops nothing.
             if shell_says("kill -$signal $$$$", -1, [], false)?.2 == 0 { continue }
-            let pid = bench.start_command(words, "", [])?
+            let pid = trial.start(trial.request, "", [])?
             for name in names { whole_until { => bench.there("ready.$name") } }
             let began = std.sys.Clock.now()
             let _ = ams_sweep.Posix.kill(pid, signal)
@@ -170,12 +152,12 @@ test "a stop kills every kernel of the gates and stops the set-table check, and 
     }
 }
 
-/// Runs a command whose standard error is a pipe that is full by the time the kernel `asked` answers, so that the command waits to write the line after it, and stops it there. Answers how it ended and what it had written there. With `drained` the line is taken once the stop is told, and the command goes on to its next step.
-pub fn WholeBench.stopped_at_a_line(bench: WholeBench, words: [str], asked: str, drained: bool) -> (WholeEnd, str) needs { std.sys.Host, ams_sweep.Posix, KernelPosix } fails { std.sys.IoError, std.os.Errno, ams_sweep.SweepError, BuildError } {
+/// Runs `ask` in a process of the gates' own ([`GATES_VARIABLE`]) whose standard error is a pipe that is full by the time the kernel `asked` answers, so that the process waits to write the line after it, and stops it there. Answers how it ended and what it had written there. With `drained` the line is taken once the stop is told, and the process goes on to its next step.
+pub fn WholeBench.stopped_at_a_line(bench: WholeBench, ask: str, asked: str, drained: bool) -> (WholeEnd, str) needs { std.sys.Host, ams_sweep.Posix, KernelPosix } fails { std.sys.IoError, std.os.Errno, ams_sweep.SweepError, BuildError } {
     let _ = try std.sys.Fs.remove("${bench.root}/go")
     bench.hook(asked, bench.after("go"))?
     let (reader, writer) = open_pipe()?
-    let pid = bench.start_command(words, "exec 2>/dev/fd/$writer", [writer])?
+    let pid = bench.start_as(GATES_VARIABLE, ask, "exec 2>/dev/fd/$writer", [writer])?
     whole_until { => bench.read("started").contains("$asked\n") }
     // The walk's own lines come once the other stages have written theirs.
     if asked.starts_with("replay-emitted") {
@@ -209,22 +191,18 @@ pub fn WholeBench.stopped_at_a_line(bench: WholeBench, words: [str], asked: str,
     (end ?? bench.ended(pid), std.text.from_utf8_lossy(kept))
 }
 
-/// The request of the outgoing check alone, whose waits are of `grace` seconds.
-pub fn WholeBench.outgoing_words(bench: WholeBench, grace: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
-    bench.write("outgoing.json", run_section_text(bench.request, "outgoing", "tables").replace("\"grace\":20", "\"grace\":$grace"))?
-    ["ligature-outgoing", "--timings", "${bench.root}/outgoing.json"]
-}
-
 test "a stop while a line waits for its reader is told as the stop" {
     provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
         be_the_command()
+        be_the_gates()
         let dir = std.r#test.TempDir.with_prefix("ams-trial-full")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let trial = GatesTrial.new(dir.path(), false)?
         // No walk, whose lines would come beside the replay's, and a line's wait that ends before the stop's own.
-        let gates = trial.words(trial.but("\"shipped\":\"${trial.bench.root}/shipped\"", "\"shipped\":null").replace("\"grace\":20", "\"grace\":3"))?
-        for (words, asked) in [(gates, "replay-strings"), (trial.bench.outgoing_words("3")?, "ligature-outgoing")] {
-            let (end, lines) = trial.bench.stopped_at_a_line(words, asked, false)?
+        trial.unship()?
+        let gates = trial.asking(trial.but("\"grace\":20", "\"grace\":3"))?
+        for (ask, asked) in [(gates, "replay-strings"), (trial.bench.outgoing_ask(3_000_000_000), "ligature-outgoing")] {
+            let (end, lines) = trial.bench.stopped_at_a_line(ask, asked, false)?
             assert end.status == 143 && end.answer == "" && lines.starts_with("[phase] ") && stat_there(trial.at(WITNESS_SUMMARY)).is_none()
         }
     }
@@ -233,13 +211,14 @@ test "a stop while a line waits for its reader is told as the stop" {
 test "a stop after a kernel's answer records nothing of it" {
     provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
         be_the_command()
+        be_the_gates()
         let dir = std.r#test.TempDir.with_prefix("ams-trial-unrecorded")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let trial = GatesTrial.new(dir.path(), false)?
-        let none = trial.but("\"shipped\":\"${trial.bench.root}/shipped\"", "\"shipped\":null")
-        for (asked, request, written) in [("replay-strings", none.clone(), "no no no"), ("witness-rules", none.clone(), "yes no no"), ("replay-emitted", trial.request.clone(), "yes yes no")] {
+        for (asked, shipped, written) in [("replay-strings", false, "no no no"), ("witness-rules", false, "yes no no"), ("replay-emitted", true, "yes yes no")] {
             trial.forget()
-            let (end, lines) = trial.bench.stopped_at_a_line(trial.words(request)?, asked, true)?
+            if shipped { trial.ship(TRIAL_ORDER, [ams_kernel.EVERY_SET.clone()])? } else { trial.unship()? }
+            let (end, lines) = trial.bench.stopped_at_a_line(trial.asking(trial.request)?, asked, true)?
             // The line that the stop found waiting is written.
             assert end.status == 143 && end.answer == "" && lines.contains("[t] stand_in[$asked]") && lines.ends_with("ams: stopped by SIGTERM\n")
             assert trial.summaries() == written
@@ -251,10 +230,11 @@ test "a stop after a kernel's answer records nothing of it" {
 test "a stop after the outgoing check's line answers nothing" {
     provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
         be_the_command()
+        be_the_gates()
         let dir = std.r#test.TempDir.with_prefix("ams-trial-unanswered")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let bench = WholeBench.new(dir.path())?
-        let (end, lines) = bench.stopped_at_a_line(bench.outgoing_words("20")?, "ligature-outgoing", true)?
+        let (end, lines) = bench.stopped_at_a_line(bench.outgoing_ask(20_000_000_000), "ligature-outgoing", true)?
         assert end.status == 143 && end.answer == "" && lines.contains("[t] ligature_outgoing ")
     }
 }

@@ -13,10 +13,13 @@ priv fn be_the_command() needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix,
 }
 
 /// Starts the command `words` with nothing left of the last one's notes, after the shell has run `before`, which may set the variables that a build's caller sets. Its streams go to the files `said` and `errors` of the bench, or where `before` puts them.
-pub fn WholeBench.start_command(bench: WholeBench, words: [str], before: str, inherited: [i32]) -> i32 needs { std.sys.Host, ams_sweep.Posix, KernelPosix } fails { std.sys.IoError, std.os.Errno, ams_sweep.SweepError } {
-    for name in names_held(bench.root) { if name == "pids" || name == "started" || name.starts_with("ready.") { std.sys.Fs.remove("${bench.root}/$name")? } }
-    let script = "exec >\"$$1/said\" 2>\"$$1/errors\"\nunset AMS_CYCLE_RUN AMS_OUTPUT_COUNTS\n$before\nexec env \"$COMMAND_VARIABLE=$$4\" \"$$2\" \"$$3\""
-    let started = start_kernel("/bin/sh", ["-c", script, "sh", bench.root.clone(), ams_sweep.own_program()?, std.sys.Env.arg(0) ?? "", std.text.join(words.to_vec(), "\n")], -1, inherited, false, -1)?
+pub fn WholeBench.start_command(bench: WholeBench, words: [str], before: str, inherited: [i32]) -> i32 needs { std.sys.Host, ams_sweep.Posix, KernelPosix } fails { std.sys.IoError, std.os.Errno, ams_sweep.SweepError } { bench.start_as(COMMAND_VARIABLE, std.text.join(words.to_vec(), "\n"), before, inherited)? }
+
+/// Starts the tests' binary again as [`WholeBench.start_command`] does, with `value` in the variable `variable`, which the test's own entry reads.
+pub fn WholeBench.start_as(bench: WholeBench, variable: str, value: str, before: str, inherited: [i32]) -> i32 needs { std.sys.Host, ams_sweep.Posix, KernelPosix } fails { std.sys.IoError, std.os.Errno, ams_sweep.SweepError } {
+    bench.forget_notes()?
+    let script = "exec >\"$$1/said\" 2>\"$$1/errors\"\nunset AMS_CYCLE_RUN AMS_OUTPUT_COUNTS\n$before\nexec env \"$variable=$$4\" \"$$2\" \"$$3\""
+    let started = start_kernel("/bin/sh", ["-c", script, "sh", bench.root.clone(), ams_sweep.own_program()?, std.sys.Env.arg(0) ?? "", value.clone()], -1, inherited, false, -1)?
     close_file(started.stdout)
     close_file(started.stderr)
     started.pid
@@ -30,6 +33,9 @@ pub fn WholeBench.command_after(bench: WholeBench, words: [str], before: str) ->
 }
 
 pub fn WholeBench.command(bench: WholeBench, words: [str]) -> WholeEnd needs { std.sys.Host, ams_sweep.Posix, KernelPosix } fails { std.sys.IoError, std.os.Errno, ams_sweep.SweepError } { bench.command_after(words, "")? }
+
+/// Removes the notes of the kernels the last run started.
+pub fn WholeBench.forget_notes(bench: WholeBench) needs { std.sys.Fs } fails { std.sys.IoError } { for name in names_held(bench.root) { if name == "pids" || name == "started" || name.starts_with("ready.") { std.sys.Fs.remove("${bench.root}/$name")? } } }
 
 /// The names of the kernels that started, sorted.
 pub fn WholeBench.begun_kernels(bench: WholeBench) -> str needs { std.sys.Fs } {

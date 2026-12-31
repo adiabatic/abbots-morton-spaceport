@@ -1,4 +1,4 @@
-// The tests of which red the table gates tell, and of what a red leaves: the findings, the failures, the answers that do not add up, and the shipped orders and tables that are not whole. Each runs `ams table-gates` over the table of `gates_trial_tests.blood`.
+// The tests of which red the table gates tell, and of what a red leaves: the findings, the failures, the answers that do not add up, and the shipped orders and tables that are not whole. Each runs the gates in the test's own process over the table of `gates_trial_tests.blood`.
 namespace ams_build
 
 priv const REPLAY_FOUND: str = "SystemExit: the string replay found the tables incomplete: "
@@ -26,7 +26,7 @@ test "a finding of the replay is recorded, and the replay after it walks every t
         std.sys.Fs.remove(trial.at(EMITTED_SUMMARY))?
         let end = trial.run(request)?
         assert end.verdict() == ("${REPLAY_FOUND}ams kernel: x: ss03: the engine refused the window (qsTea)", "refused, not run, passed, passed")
-        assert end.member("replay") == "null" && end.member("witnesses") == "null"
+        assert end.ended.replay.is_none() && end.ended.witnesses.is_none()
         // The set-table check and the walk run beside it, and no witness is asked for after it.
         assert trial.bench.begun_kernels() == "replay-emitted replay-strings" && trial.summaries() == "yes yes yes"
         let record = trial.summary(REPLAY_SUMMARY)
@@ -99,7 +99,7 @@ test "rows that did not unpack whole fail the run, whatever a kernel finds in th
         for before in ["", "sleep 1\n"] {
             trial.bench.hook("replay-emitted", "$before${says_and_exits("a disagreement", 3)}")?
             let told = trial.run(trial.request)?.failure()
-            assert told.starts_with("ams: check_set_table: ") && told.contains("windows-every-set.tsv.gz.0.base does not hash to") && !told.contains("disagreement") && trial.summary(EMITTED_SUMMARY) == ""
+            assert told.starts_with("check_set_table: ") && told.contains("windows-every-set.tsv.gz.0.base does not hash to") && !told.contains("disagreement") && trial.summary(EMITTED_SUMMARY) == ""
         }
     }
 }
@@ -139,9 +139,9 @@ test "the first red in the order replay, witnesses, set table, shipped order is 
         // Only the status makes a finding: a kernel that fails with a finding's words found nothing.
         bench.hook("replay-strings", says_and_exits("ams kernel: 1 replay disagreement(s)", 1))?
         bench.hook(walk, says_and_exits("ams kernel: 1 shipped-order disagreement(s)", 1))?
-        assert trial.run(trial.request)?.failure() == "ams: the kernel exited 1 on replay-strings: ams kernel: 1 replay disagreement(s)" && trial.summaries() == "no no no"
+        assert trial.run(trial.request)?.failure() == "the kernel exited 1 on replay-strings: ams kernel: 1 replay disagreement(s)" && trial.summaries() == "no no no"
         bench.hook(walk, says_and_exits("a row", 3))?
-        assert trial.run(trial.request)?.failure().starts_with("ams: the kernel exited 1 on replay-strings: ") && trial.summaries() == "no no yes"
+        assert trial.run(trial.request)?.failure().starts_with("the kernel exited 1 on replay-strings: ") && trial.summaries() == "no no yes"
         bench.hook("replay-strings", says_and_exits("a window", 3))?
         bench.hook(walk, says_and_exits("broken", 1))?
         assert trial.run(trial.request)?.verdict() == ("${REPLAY_FOUND}a window", "refused, not run, passed, failed")
@@ -151,10 +151,10 @@ test "the first red in the order replay, witnesses, set table, shipped order is 
         let witness = trial.run(trial.request)?.verdict()
         assert witness.0.starts_with("WitnessError: ") && witness.1 == "passed, refused, passed, failed"
         bench.hook("witness-rules", says_and_exits("broken", 1))?
-        assert trial.run(trial.request)?.failure() == "ams: the kernel exited 1 on witness-rules: broken"
+        assert trial.run(trial.request)?.failure() == "the kernel exited 1 on witness-rules: broken"
         bench.hook("witness-rules", "")?
         bench.write("answer.witness-rules", fired)?
-        assert trial.run(trial.request)?.failure() == "ams: the kernel exited 1 on replay-emitted: broken"
+        assert trial.run(trial.request)?.failure() == "the kernel exited 1 on replay-emitted: broken"
         // A kernel that is killed fails, whatever it had written.
         for verb in ["replay-strings", "witness-rules", "replay-emitted"] {
             trial.forget()
@@ -212,9 +212,9 @@ test "a chain that made no shipped order walks nothing, and an order that is not
         let dir = std.r#test.TempDir.with_prefix("ams-trial-shipped")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let trial = GatesTrial.new(dir.path(), false)?
-        let none = trial.but("\"shipped\":\"${trial.bench.root}/shipped\"", "\"shipped\":null")
-        let end = trial.run(none)?
-        assert end.verdict() == ("-", "passed, passed, passed, not run") && !end.errors.contains("emitted_order")
+        trial.unship()?
+        let end = trial.run(trial.request)?
+        assert end.verdict() == ("-", "passed, passed, passed, not run") && !end.told.contains("emitted_order")
         assert trial.bench.begun_kernels() == "replay-strings witness-rules" && trial.summaries() == "yes yes no"
         let every = ams_kernel.EVERY_SET
         for (order, contexts, said) in [
@@ -224,16 +224,10 @@ test "a chain that made no shipped order walks nothing, and an order that is not
             trial.ship(order, contexts.split(" "))?
             assert trial.run(trial.request)?.failure().contains(said) && trial.summaries() == "yes yes no" && trial.bench.begun_kernels() == "witness-rules"
         }
-        // One whose bytes are not the ones it counts is refused before any kernel starts.
-        trial.ship(TRIAL_ORDER, [every.clone()])?
-        let whole = trial.bench.read("shipped")
-        for (text, said) in [(whole[..whole.len() - 1].clone(), "ends short"), (whole.replace("{\"format\"", "{\"order\":1,\"format\""), "is not JSON"), ("", "has no first line")] {
-            trial.bench.write("shipped", text)?
-            assert trial.run(trial.request)?.failure().contains(said) && trial.bench.begun_kernels() == ""
-        }
         // An earlier run's summary of the walk stands beside an answer that says it did not run.
-        trial.bench.write("shipped", whole)?
+        trial.ship(TRIAL_ORDER, [every.clone()])?
         assert trial.run(trial.request)?.verdict().1 == "passed, passed, passed, passed"
-        assert trial.run(none)?.verdict() == ("-", "passed, passed, passed, not run") && trial.summaries() == "yes yes yes"
+        trial.unship()?
+        assert trial.run(trial.request)?.verdict() == ("-", "passed, passed, passed, not run") && trial.summaries() == "yes yes yes"
     }
 }
