@@ -352,14 +352,11 @@ _CALLER = """
 import signal
 import sys
 from pathlib import Path
-from engine.fixtures import rune_store
 from engine.review import accept_sweep
-from engine.test_review_diff_units import _without_tea_extension
-from engine.test_glyph_chain_exec import kernable_spec
 signal.signal(signal.SIGTERM, signal.SIG_DFL)
 signal.signal(signal.SIGHUP, signal.SIG_DFL)
-tables, home, record = (Path(argument) for argument in sys.argv[1:])
-accept_sweep.ensure(store=record, tables=tables, home=home, record_path=record, repo_root=rune_store.checkout(_without_tea_extension(kernable_spec())), threads=1)
+tables, home, record, checkout = (Path(argument) for argument in sys.argv[1:])
+accept_sweep.ensure(store=record, tables=tables, home=home, record_path=record, repo_root=checkout, threads=1)
 """
 
 
@@ -381,8 +378,9 @@ def test_a_caller_that_dies_stops_the_sweep_before_its_record(builds, tmp_path, 
     held.unlink()
     os.mkfifo(held)
     record = tmp_path / "accept-sweep.json"
+    checkout = rune_store.lay(EDITED_SPEC, tmp_path / "checkout")
     caller = subprocess.Popen(
-        [sys.executable, "-c", _CALLER, str(tables), str(home), str(record)],
+        [sys.executable, "-c", _CALLER, str(tables), str(home), str(record), str(checkout)],
         cwd=REPO_ROOT,
         env={**os.environ, "PYTHONPATH": str(REPO_ROOT)},
         stdout=subprocess.DEVNULL,

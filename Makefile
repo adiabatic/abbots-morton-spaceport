@@ -184,7 +184,7 @@ bump-major:
 draft-release:
 	uv run python -m engine.tools.release_fonts $(ARGS)
 
-# Compresses the built OTFs in site/ into WOFF2 files beside them, in parallel, one per usable core. On Linux `nproc` counts the cores in the affinity mask, capped by OMP_NUM_THREADS or OMP_THREAD_LIMIT when either is set; macOS has no `nproc` and no affinity mask, and `sysctl` counts its cores.
+# Compresses the built OTFs in site/ into WOFF2 files beside them, in parallel, one per usable core. On Linux `nproc` counts the cores in the affinity mask, or gives OMP_NUM_THREADS in their place when it is set, and no more than OMP_THREAD_LIMIT when that is set; macOS has no `nproc` and no affinity mask, and `sysctl` counts its cores.
 woff2: all
 	find site -maxdepth 1 -name '*.otf' -print0 | xargs -0 -n1 -P "$$(nproc 2>/dev/null || sysctl -n hw.logicalcpu)" woff2_compress
 

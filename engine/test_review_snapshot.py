@@ -673,15 +673,13 @@ _CALLER = """
 import signal
 import sys
 from pathlib import Path
-from engine.fixtures import rune_store
-from engine.pipeline import fixtures
 from engine.review import snapshot
 signal.signal(signal.SIGTERM, signal.SIG_DFL)
 signal.signal(signal.SIGHUP, signal.SIG_DFL)
 signal.signal(signal.SIGINT, signal.default_int_handler)
-what, source, home = sys.argv[1], Path(sys.argv[2]), Path(sys.argv[3])
+what, source, home, checkout = sys.argv[1], Path(sys.argv[2]), Path(sys.argv[3]), Path(sys.argv[4])
 if what == "take":
-    snapshot.take(source, home, repo_root=rune_store.checkout(fixtures.mini_spec()))
+    snapshot.take(source, home, repo_root=checkout)
 else:
     snapshot.install(source, home)
 """
@@ -704,7 +702,8 @@ def _running(pid: int) -> bool:
 def test_a_caller_that_dies_leaves_no_writer_in_the_home(built, tmp_path, what, stop):
     """A caller stopped by SIGTERM, SIGHUP or SIGKILL, as a stopped pass or remake stops it, takes the binary down with it: the binary's lifeline closes with the caller (`snapshot_exec.run`), and it exits within seconds, a take deleting its staging directory and the lock file beside it, so the home holds what it held before and nothing half written, and no writer is left in it. A SIGINT to the caller alone raises `KeyboardInterrupt` in it, which closes the lifeline and waits for the binary to clean up before the caller ends; a terminal's Ctrl-C, a SIGINT to the whole group, reaches the binary too, which takes it as its lifeline closing."""
     home = tmp_path / "home"
-    accepted = snapshot.take(built, home, repo_root=rune_store.checkout(SPEC))
+    checkout = rune_store.lay(SPEC, tmp_path / "checkout")
+    accepted = snapshot.take(built, home, repo_root=checkout)
     before = _tree(home)
     if what == "take":
         source = tmp_path / "build"
@@ -719,7 +718,7 @@ def test_a_caller_that_dies_leaves_no_writer_in_the_home(built, tmp_path, what, 
         os.mkfifo(source / snapshot.RECORD_NAME)
         reached = lambda: True  # noqa: E731
     caller = subprocess.Popen(
-        [sys.executable, "-c", _CALLER, what, str(source), str(home)],
+        [sys.executable, "-c", _CALLER, what, str(source), str(home), str(checkout)],
         cwd=REPO_ROOT,
         env={**os.environ, "PYTHONPATH": str(REPO_ROOT)},
         stdout=subprocess.DEVNULL,
