@@ -119,7 +119,7 @@ def test_the_alphabet_token_joins_every_stamp_only_while_the_switch_is_set(monke
 
 @pytest.mark.parametrize("switch", [None, SMALL])
 def test_every_run_of_the_program_over_a_checkout_is_told_the_alphabet(monkeypatch, tmp_path, switch):
-    """The program reads no switch of its own, so a run that left the names out would build or sweep the whole alphabet under a small one's stamp."""
+    """A build and a sweep read no switch of their own, so a run that left the names out would build or sweep the whole alphabet under a small one's stamp."""
     if switch is None:
         monkeypatch.delenv(spec_load.RUNES_ENV, raising=False)
     else:

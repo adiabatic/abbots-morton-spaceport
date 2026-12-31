@@ -270,6 +270,19 @@ pub fn CommandEnd.doc(end: CommandEnd) -> ams_kernel.Json {
 pub fn CommandEnd.red(end: CommandEnd) -> str {
     if end.answer.is_empty() { return "exit ${end.status}: ${end.errors}" }
     assert end.status == 0
+    end.answered_red()
+}
+
+/// The same of a build of candidates, which exits 1 by its red and tells the message on standard error.
+pub fn CommandEnd.candidates_red(end: CommandEnd) -> str {
+    if end.answer.is_empty() { return "exit ${end.status}: ${end.errors}" }
+    let red = end.answered_red()
+    let message: view str = red[red.find(": ") ?? 0..]
+    assert if red == "-" { end.status == 0 && !end.errors.contains("ams: ") } else { end.status == 1 && end.errors.ends_with("\nams$message\n") }
+    red
+}
+
+priv fn CommandEnd.answered_red(end: CommandEnd) -> str {
     let doc = end.doc()
     assert text_at(doc, doc.root, "format") == BUILD_ANSWER_FORMAT
     let red = at_key(doc, doc.root, "red")

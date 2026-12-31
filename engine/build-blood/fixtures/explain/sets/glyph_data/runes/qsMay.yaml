@@ -1,0 +1,22 @@
+rune: qsMay
+codepoint: 0xE665
+ductus:
+  bare: A stroke down to the baseline.
+  alt: The same, entered from its top.
+stances:
+  bare:
+    motion: bare
+    bitmap: ["#", "#", "#", "#", "#", "#"]
+    surface:
+      exits:
+        baseline: {x: 1, unjoined: safe}
+  alt:
+    motion: alt
+    bitmap: ["#", "#", "#", "#", "#", "#"]
+    surface:
+      entries:
+        x-height: {x: 0, selectable: false}
+      unlocks:
+      - {feature: ss03, entry: x-height}
+policy:
+  order: [bare, alt]

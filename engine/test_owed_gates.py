@@ -74,7 +74,7 @@ def test_the_owed_gates_follow_the_changed_paths():
         "engine/tools/cycle_paths.py",
         "engine/tools/skip_keys.py",
     ]
-    assert owed_gates.owed([*started, "engine/pipeline/explain.py", "engine/test_compile_cli.py"]) == [
+    assert owed_gates.owed([*started, "engine/tools/doc_refs.py", "engine/test_compile_cli.py"]) == [
         ("make blood-check", started)
     ]
     for source in ("accept_apply", "accept_sweep", "changed_windows", "window_diff"):

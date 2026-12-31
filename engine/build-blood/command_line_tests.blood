@@ -1,6 +1,6 @@
-// Runs of the program's commands in this process, each held to its exit status and to what it writes to standard output and standard error: `explain` and `probe` over small specs, and `check-sets`.
+// Runs of the program's commands in this process, each held to its exit status and to what it writes to standard output and standard error: `explain` and `probe`, and `check-sets`.
 //
-// `fixtures/explain/` holds the specs. `mini.json` has four letters and registers no set, and `sets.json` is the same with every set that the probe walks. `ambiguous.json` has two letters whose prefers disagree, and `guarded.json` adds the ligature that makes the formation ask about them. `incomparable.json` has three letters, two of which demand different outcomes of one junction. The specs are edited by hand. Every text of one or two symbols of `sets.json` is explained and probed under each configuration, and held to what the sets of the spec say of it; the whole reports written here are of a handful of texts, each checked by eye.
+// `explain` and `probe` run over a small checkout, or over a spec's dump from the step below the command ([`spec_run`]), where a test needs a spec that no rune files give. `fixtures/explain/` holds both. `sets/` is the checkout, of four letters and every set that the probe walks. `mini.json` has the same letters and registers no set. `ambiguous.json` has two letters whose prefers disagree, and `guarded.json` adds the ligature that makes the formation ask about them. `incomparable.json` has three letters, two of which demand different outcomes of one junction. The specs are edited by hand. Every text of one or two symbols of `sets/` is explained and probed under each configuration, and held to what the sets of the spec say of it; the whole reports written here are of a handful of texts, each checked by eye.
 namespace ams_build
 
 /// `F_DUPFD`, on macOS and Linux alike.
@@ -47,8 +47,21 @@ priv fn command_run(arguments: [str]) -> CommandRun needs { std.sys.Host, std.ta
     CommandRun { status, out, err }
 }
 
-/// Runs a command over a spec, with these arguments after it.
-priv fn spec_run(command: str, spec: str, more: [str]) -> CommandRun needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } { command_run(words([command.clone(), spec.clone()], more)) }
+/// Runs a command over a spec, with these arguments after it. `explain` and `probe` take a checkout, as `--root=<checkout>`; over a dump they run from where they have loaded one, and what they come to is told as a command's is.
+priv fn spec_run(command: str, spec: str, more: [str]) -> CommandRun needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
+    if spec.starts_with("--root=") || (command != "explain" && command != "probe") { return command_run(words([command.clone(), spec.clone()], more)) }
+    let told = try {
+        let line = settle_line(more)?
+        if command == "explain" { explain_answer(read_spec_index(spec)?, spec, line)? } else {
+            let plan = probe_plan(line)?
+            probe_answer(read_spec_index(spec)?, spec, plan)?
+        }
+    } catch {
+        BuildError { message } => { return CommandRun { status: 1, out: "", err: "ams: $message\n" } },
+        BadUsage { line } => { return CommandRun { status: 2, out: "", err: "ams: ${line ?? ""}\n${usage_of(command)}\n" } },
+    }
+    CommandRun { status: 0, out: told, err: "" }
+}
 
 /// The answer of such a run, which ends well and writes nothing to standard error.
 priv fn command_answer(command: str, spec: str, more: [str]) -> str needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
@@ -66,14 +79,24 @@ priv fn assert_refused(command: str, spec: str, more: [str], message: str) needs
 }
 
 /// Holds a run to exit status 2 and no answer, with the usage after the line that names the mistake, or alone where `line` is empty.
-priv fn assert_misused(ran: CommandRun, line: str) needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix, KernelPosix } {
+priv fn assert_misused(ran: CommandRun, line: str) { assert_misused_as(ran, line, USAGE) }
+
+priv fn assert_misused_as(ran: CommandRun, line: str, usage: str) {
     let before = if line.is_empty() { "" } else { "ams: $line\n" }
-    assert ran.err == "$before$USAGE\n"
+    assert ran.err == "$before$usage\n"
     assert ran.status == 2 && ran.out == ""
 }
 
 /// The path of a spec among the fixtures.
 priv fn explain_spec(name: str) -> str needs { std.sys.Fs } { package_file("fixtures/explain/$name.json") }
+
+/// Lays the checkout of `fixtures/explain/sets/` with the schemas in a folder, and answers it as a command line names it.
+priv fn sets_checkout(root: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    for folder in ["glyph_data/runes", "engine/schema"] { std.sys.Fs.make_dir_all("$root/$folder")? }
+    for name in ["script", "runes/qsPea", "runes/qsTea", "runes/qsMay", "runes/qsIt"] { put_text("$root/glyph_data/$name.yaml", whole_text(package_file("fixtures/explain/sets/glyph_data/$name.yaml")))? }
+    for name in ["rune", "script"] { put_text("$root/engine/schema/$name.schema.json", whole_text(package_file("../schema/$name.schema.json")))? }
+    "--root=$root"
+}
 
 /// These lists of words as one.
 priv fn words(first: [str], more: [str]) -> Vec<str> {
@@ -111,7 +134,9 @@ position 1: qsTea
 
 test "a run of several texts writes what a run of each writes" {
     provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
-        let spec = explain_spec("sets")
+        let dir = std.r#test.TempDir.with_prefix("ams-build-sets")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let spec = sets_checkout(dir.path())?
         let texts: [str; 4] = ["E650:E652:E665:E670", "zwnj:qsTea", "qsMay:space:qsMay:qsTea", ""]
         for features in ["", "--features=ss03", "--features=ss10"] {
             let flags: Vec<str> = if features.is_empty() { [] } else { [features.clone()] }
@@ -130,13 +155,15 @@ priv const PROBED_CONFIGS: [str; 7] = ["default", "ss03", "ss05", "ss03+ss05", "
 
 test "`probe` writes a block for a window, with each configuration's cells and junctions" {
     provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
+        let dir = std.r#test.TempDir.with_prefix("ams-build-sets")?
+        defer std.r#test.TempDir.close_quiet(move dir)
         let expected = "=== window E665:E652 ===\n"
         for config in PROBED_CONFIGS {
             if config != "ss10" { expected.push("\n[$config]\n  cells : qsMay.bare/en=None/ex=baseline/ | qsTea.half/en=baseline/ex=None/\n  junctions : y0\n") }
         }
-        // ·Tea's default stance is the first name of its order, though no stance has it.
-        expected.push("\n[ss10]\n  cells : qsMay.bare/en=None/ex=None/ | qsTea.ghost/en=None/ex=None/\n  junctions : break\n")
-        assert command_answer("probe", explain_spec("sets"), ["e665:e652"]) == expected
+        // A letter's default stance is the first of its order.
+        expected.push("\n[ss10]\n  cells : qsMay.bare/en=None/ex=None/ | qsTea.full/en=None/ex=None/\n  junctions : break\n")
+        assert command_answer("probe", sets_checkout(dir.path())?, ["e665:e652"]) == expected
     }
 }
 
@@ -158,8 +185,7 @@ test "`probe --features` settles any combination of the sets" {
     provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
         let dir = std.r#test.TempDir.with_prefix("ams-build-probe")?
         defer std.r#test.TempDir.close_quiet(move dir)
-        let spec = "${dir.path()}/spec.json"
-        put_text(spec, edited_once(whole_text(explain_spec("sets")), "\"features\":{", "\"features\":{\"ss06\":{\"kind\":\"taste\",\"description\":\"\",\"overlay\":\"cosmetic\"},"))?
+        let spec = sets_checkout(dir.path())?
         let window = "E670:E665:E652"
         let whole = command_answer("probe", spec, [window.clone()])
         for config in PROBED_CONFIGS {
@@ -177,9 +203,11 @@ test "`probe --features` settles any combination of the sets" {
 
 test "`probe` writes the adjustments of a settled cell after its exit, and a letter after a ZWNJ is locked but under the isolated overlay" {
     provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
-        let spec = explain_spec("sets")
-        assert probed_block(spec, "200C:E650", ["--features="]) == "\n[default]\n  cells : zwnj.boundary/en=None/ex=None/ | qsPea.half/en=None/ex=None/locked\n  junctions : break\n"
-        assert probed_block(spec, "200C:E650", ["--features=ss10"]) == "\n[ss10]\n  cells : zwnj.boundary/en=None/ex=None/ | qsPea.half/en=None/ex=None/\n  junctions : break\n"
+        let dir = std.r#test.TempDir.with_prefix("ams-build-sets")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let spec = sets_checkout(dir.path())?
+        assert probed_block(spec, "200C:E650", ["--features="]) == "\n[default]\n  cells : zwnj.boundary/en=None/ex=None/ | qsPea.sole/en=None/ex=None/locked\n  junctions : break\n"
+        assert probed_block(spec, "200C:E650", ["--features=ss10"]) == "\n[ss10]\n  cells : zwnj.boundary/en=None/ex=None/ | qsPea.sole/en=None/ex=None/\n  junctions : break\n"
     }
 }
 
@@ -222,10 +250,12 @@ priv fn letters_and_boundaries(text: str) -> (u64, u64) {
     (letters, boundaries)
 }
 
-/// `sets.json` registers ss03, ss04, ss05, ss07 and ss10, and the one record a set gates is the unlock of ·May.alt's x-height entry by ss03. So every text of one or two symbols reads under ss04, ss05 and ss07 as it does with no set on, and under ss03+ss05 as under ss03, which changes only what a letter before ·May settles as: ·Pea joins ·May at the x-height, and ·Tea, whose x-height exit a record refuses, does not, though its report names the refusal. Under the isolated overlay of ss10 no letter joins.
+/// The checkout registers ss03, ss04, ss05, ss07 and ss10, and the one record a set gates is the unlock of ·May.alt's x-height entry by ss03. So every text of one or two symbols reads under ss04, ss05 and ss07 as it does with no set on, and under ss03+ss05 as under ss03, which changes only what a letter before ·May settles as: ·Pea joins ·May at the x-height, and ·Tea, whose x-height exit a record refuses, does not, though its report names the refusal. Under the isolated overlay of ss10 no letter joins.
 test "every text of one or two symbols reads as the sets of its spec say" {
     provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
-        let spec = explain_spec("sets")
+        let dir = std.r#test.TempDir.with_prefix("ams-build-sets")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let spec = sets_checkout(dir.path())?
         let symbols: [str; 6] = ["0020", "200C", "E650", "E652", "E665", "E670"]
         let texts = symbols.to_vec()
         for first in symbols { for second in symbols { texts.push("$first:$second") } }
@@ -237,7 +267,7 @@ test "every text of one or two symbols reads as the sets of its spec say" {
         for at in 0..texts.len() {
             let text = texts[at]
             if text == "E650:E665" {
-                assert plain[at].starts_with("settled: qsPea.half qsMay.bare\n") && unlocked[at].starts_with("settled: qsPea.half.ex-y5 qsMay.alt.en-y5\n") && unlocked[at].contains("  note: unlocked by ss03\n")
+                assert plain[at].starts_with("settled: qsPea.sole qsMay.bare\n") && unlocked[at].starts_with("settled: qsPea.sole.ex-y5 qsMay.alt.en-y5\n") && unlocked[at].contains("  note: unlocked by ss03\n")
             } else if text == "E652:E665" {
                 assert plain[at].starts_with("settled: qsTea.full qsMay.bare\n") && unlocked[at].starts_with("settled: qsTea.full qsMay.bare\n") && unlocked[at].contains("(refuse) qsTea.half: exit x-height refused")
             } else { assert unlocked[at] == plain[at] }
@@ -294,27 +324,101 @@ test "a guard that cannot answer fails only the texts whose formation asks it" {
 
 test "a usage mistake exits 2 with the usage" {
     provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
-        let spec = explain_spec("sets")
         let list = "--features takes a list of feature names after it"
         assert USAGE.starts_with("usage: ams build ")
         assert_misused(command_run([]), "")
-        for word in ["settle", "--help", "explain", "probe"] { assert_misused(command_run([word.clone()]), "") }
-        for command in ["explain", "probe"] {
-            assert_misused(spec_run(command, spec, []), "")
-            assert_misused(spec_run(command, spec, ["--help"]), "unknown flag --help")
-            assert_misused(spec_run(command, spec, ["E650", "--features"]), list)
+        for word in ["settle", "--help"] { assert_misused(command_run([word.clone()]), "") }
+        // The mistake is told before a checkout is looked for, and none is at this root.
+        for (command, usage) in [("explain", EXPLAIN_USAGE), ("probe", PROBE_USAGE)] {
+            assert USAGE.contains("\n       ${usage["usage: ".len()..]}\n")
+            for root in ["", "--root=missing"] {
+                let given: Vec<str> = if root.is_empty() { [command.clone()] } else { [command.clone(), root.clone()] }
+                assert_misused_as(command_run(given), "", usage)
+                assert_misused_as(command_run(words(given, ["E650", "--features"])), list, usage)
+                assert_misused_as(command_run(words(given, ["E650", "--features", "--bogus"])), list, usage)
+                for stray in ["--bogus", "-E650", "-1x"] { assert_misused_as(command_run(words(given, ["E650", stray.clone()])), "unknown flag $stray", usage) }
+            }
         }
-        assert_misused(spec_run("explain", spec, ["E650", "--bogus"]), "unknown flag --bogus")
-        assert_misused(spec_run("explain", spec, ["-E650"]), "unknown flag -E650")
-        assert_misused(spec_run("explain", spec, ["E650", "-h"]), "unknown flag -h")
-        assert_misused(spec_run("explain", spec, ["E650", "--features", "--bogus"]), list)
-        assert_misused(spec_run("probe", spec, ["E665:E652", "qsMay"]), "not a codepoint window: QSMAY")
-        let places = "fonts takes a checkout after --root= and a directory after --out="
-        for given in [["--root=.", "--root="], ["--out=o", "--out=o"], ["--root=", "--out=o"], ["--root=.", "--out="]] { assert_misused(command_run(words(["fonts"], given)), places) }
+        assert_misused_as(command_run(["probe", "E665:E652", "qsMay"]), "not a codepoint window: QSMAY", PROBE_USAGE)
+        let places = "fonts takes a directory after --out="
+        for given in [["--root=.", "--root=."], ["--root=.", "--out="]] { assert_misused(command_run(words(["fonts"], given)), places) }
         assert_misused(command_run(["fonts"]), places)
         assert_misused(command_run(["fonts", "--root=.", "--out=o", "mono"]), "")
         assert_misused(command_run(["fonts", "--root=.", "--out=o", "--timings"]), "unknown flag --timings")
         for (only, named) in [("senior", "senior"), ("", ""), ("mono,", ""), ("junior, mono", " mono")] { assert_misused(command_run(["fonts", "--root=.", "--out=o", "--only=$only"]), "--only= takes mono, junior or both with a comma between them, not \"$named\"") }
+    }
+}
+
+test "`explain` and `probe` print their usage and what their arguments are for a help flag anywhere, and load nothing" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
+        for (command, usage, help) in [("explain", EXPLAIN_USAGE, EXPLAIN_HELP), ("probe", PROBE_USAGE, PROBE_HELP)] {
+            for given in ["-h", "--help", "--root=missing E650 -h --bogus"] {
+                let ran = command_run(words([command.clone()], given.split(" ")))
+                assert ran.status == 0 && ran.err == "" && ran.out == "$usage\n$help"
+            }
+        }
+        assert EXPLAIN_HELP.starts_with("<sequence>  colon-separated positions") && PROBE_HELP.starts_with("<window>    colon-separated") && PROBE_HELP.ends_with("own\n")
+    }
+}
+
+/// Runs `explain` or `probe` over a small checkout.
+priv fn BuildBench.settles(bench: BuildBench, command: str, more: [str]) -> CommandRun needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } { command_run(words([command.clone(), "--root=${bench.root}"], more)) }
+
+test "`explain` and `probe` settle over the rune files of a checkout, and `probe` over the runes the alphabet switch names" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
+        let dir = std.r#test.TempDir.with_prefix("ams-settle-checkout")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let bench = BuildBench.new(dir.path())?
+        let report = bench.settles("explain", ["qsPea:qsTea", "E665"])
+        assert report.err == "" && report.status == 0
+        assert report.out.starts_with("sequence E650:E652   config default\nsettled: qsPea.sole.ex-y0 qsTea.sole.en-y0\n") && report.out.contains("\n\nsequence E665   config default\nsettled: qsMay.sole\n")
+        let window = bench.settles("probe", ["e650:e665", "--features=ss03"])
+        assert window.err == "" && window.status == 0
+        assert window.out == "=== window E650:E665 ===\n\n[ss03]\n  cells : qsPea.sole/en=None/ex=y6/ | qsMay.sole/en=y6/ex=None/\n  junctions : y6\n"
+        let unknown = bench.settles("explain", ["E650", "--features=ss99"])
+        assert unknown.status == 1 && unknown.out == "" && unknown.err == "ams: ${bench.root}/glyph_data/runes: ss99 is a feature this spec never mentions\n"
+        provide { std.sys.Env.Fixed(std.sys.Env.snapshot().set(ams_spec.RUNES_ENV, " qsTea, qsPea,")?) } {
+            assert bench.settles("explain", ["qsPea:qsTea", "E665"]).out == report.out
+            assert bench.settles("probe", ["E650:E652"]).out.starts_with("=== window E650:E652 ===\n\n[default]\n  cells : qsPea.sole/en=None/ex=baseline/ | ")
+            assert bench.settles("probe", ["E650:E665"]).err == "ams: U+E665 (qsMay) is registered but not modeled in this spec\n"
+        }
+        for (runes, why) in [("", "names no runes"), ("qsNope", "names runes the store does not hold: qsNope"), ("qsTea_qsOy", "names ligatures without every component they name: qsTea_qsOy")] {
+            provide { std.sys.Env.Fixed(std.sys.Env.snapshot().set(ams_spec.RUNES_ENV, runes)?) } {
+                let refused = bench.settles("probe", ["E650"])
+                assert refused.status == 1 && refused.out == "" && refused.err == "ams: the rune files do not load: AMS_RUNES: $why\n"
+            }
+        }
+        // What the loader warns of comes with the answer.
+        bench.edit("glyph_data/runes/qsTea.yaml", "        baseline: {x: 0}\n", "        baseline: {x: 0}\n      pairings: {never: [{entry: top, exit: none}]}\n")?
+        let warned = bench.settles("explain", ["qsPea:qsTea", "E665"])
+        assert warned.status == 0 && warned.out == report.out
+        assert warned.err == "[warn] glyph_data/runes/qsTea.yaml: stances.sole.surface.pairings.never[0] names entry 'top', which 'sole' never declares; the pairing is vacuous\n"
+        bench.edit("glyph_data/runes/qsPea.yaml", "motion: sole", "motion: none")?
+        for command in ["explain", "probe"] {
+            let unread = bench.settles(command, ["E650"])
+            assert unread.status == 1 && unread.out == "" && unread.err.starts_with("ams: the rune files do not load: glyph_data/runes/qsPea.yaml:")
+            // The program of the tests stands in no checkout.
+            let homeless = command_run([command.clone(), "E650"])
+            assert homeless.status == 1 && homeless.out == "" && homeless.err.ends_with(" stands in no checkout: name one with --root=<checkout>\n")
+        }
+    }
+}
+
+/// The small alphabet's words of ·It's refusal of a second vertical beside it, and other words for them.
+priv const REFUSAL_WORDS: str = "Two adjacent verticals"
+priv const OTHER_WORDS: str = "Two uprights that touch"
+
+test "a report of a refusal tells the reason its record gives" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
+        let dir = std.r#test.TempDir.with_prefix("ams-build-explain")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let reworded = "${dir.path()}/spec.json"
+        let dump = whole_text(alphabet_spec())
+        assert dump.contains("\"why\":\"$REFUSAL_WORDS")
+        put_text(reworded, dump.replace("\"why\":\"$REFUSAL_WORDS", "\"why\":\"$OTHER_WORDS"))?
+        let before = alphabet_answer("explain", ["qsSee:qsIt:qsIt"])
+        assert before.contains("    - (refuse) ") && before.contains(REFUSAL_WORDS)
+        assert command_answer("explain", reworded, ["qsSee:qsIt:qsIt"]) == before.replace(REFUSAL_WORDS, OTHER_WORDS)
     }
 }
 
@@ -433,10 +537,7 @@ test "each position, window and list of features that reads oddly is refused or 
         assert alphabet_answer("explain", ["qsMay:qsTea", "--features", "ss03"]) == alphabet_answer("explain", ["qsMay:qsTea", "--features=ss03"])
         assert alphabet_answer("explain", ["E650:E652", "--features", "ss03,ss05", "--features=ss04"]) == alphabet_answer("explain", ["E650:E652", "--features=ss03,ss04,ss05"])
         assert alphabet_answer("explain", ["E650", "--features", ""]) == alphabet_answer("explain", ["E650"])
-        assert_misused(spec_run("explain", spec, ["E650", "--features", "-1x"]), "--features takes a list of feature names after it")
-        assert_misused(spec_run("explain", spec, ["-1"]), "unknown flag -1")
-        assert_misused(spec_run("probe", spec, ["--bogus"]), "unknown flag --bogus")
-        for (window, named) in [("E665:zz", "E665:ZZ"), ("E665:", "E665:"), ("qsMay", "QSMAY"), ("", ""), ("E665:-1", "E665:-1"), (" E650", " E650")] { assert_misused(spec_run("probe", spec, [window.clone()]), "not a codepoint window: $named") }
+        for (window, named) in [("E665:zz", "E665:ZZ"), ("E665:", "E665:"), ("qsMay", "QSMAY"), ("", ""), ("E665:-1", "E665:-1"), (" E650", " E650")] { assert_misused_as(command_run(["probe", window.clone()]), "not a codepoint window: $named", PROBE_USAGE) }
         // A window is named as it is given, in capitals.
         for (window, named, plain) in [("e665:e670", "E665:E670", "E665:E670"), ("0xE650:u+e652", "0XE650:U+E652", "E650:E652")] { assert alphabet_answer("probe", [window.clone()]) == edited_once(alphabet_answer("probe", [plain.clone()]), "=== window $plain ===", "=== window $named ===") }
     }

@@ -28,7 +28,7 @@ Do not add `self:` / `then:` / `feature:` guards unless the user scoped the chan
 
 ## 3 — probe
 
-`uv run python engine/tools/probe.py E6XX:E6XX E6XX:E6XX …` takes every window in one call. Before the edit, capture the pair and the neighbors that must not change in one invocation, written to a file. After the edit, run the same invocation and diff:
+`make probe ARGS='E6XX:E6XX E6XX:E6XX …'` takes every window in one call. Before the edit, capture the pair and the neighbors that must not change in one invocation, written to a file. After the edit, run the same invocation and diff:
 
 - The pair itself: in the `cells` line, the adjusted cell gains or drops `en-ext-N` / `ex-ext-N` / `en-con-N` / `ex-con-N`, and the `junctions` line is unchanged. When the contraction is made by dropping an extend of N, the cell loses `ex-ext-N` / `en-ext-N` and does not gain a contract token.
 - A neighbor that must not change, on each side (a different left into Y, a different right out of X), stays byte-identical to the pre-edit probe.

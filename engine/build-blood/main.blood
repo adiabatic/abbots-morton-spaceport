@@ -1,8 +1,8 @@
-// The font builder's commands, which are those of the program `ams` that no group of it names (`engine/ams-blood/main.blood`). An answer goes to standard output and nothing else does; a usage mistake exits 2 with the usage on standard error, and a run that fails exits 1 with its message there.
+// The font builder's commands, which are those of the program `ams` that no group of it names (`engine/ams-blood/main.blood`). An answer goes to standard output and nothing else does; a usage mistake exits 2 with the usage on standard error, that of the command alone for `explain` and `probe`, and a run that fails exits 1 with its message there.
 //
 // **The commands**, each with the file whose opening comment gives its request and its answer:
 // - `build` (`build_command.blood`): a checkout's tables and fonts, checked and recorded. `conform` (`conform_command.blood`): the conformance sweep of the font it left.
-// - `explain` (`explain.blood`) and `probe` (`probe.blood`): how sequences and windows settle. Both read a spec dump (`ams-spec/1`) and settle in this process, with no table.
+// - `explain` (`explain.blood`) and `probe` (`probe.blood`): how sequences and windows settle. Both load a checkout's rune files and settle in this process, with no table.
 // - `check-sets` (`check_sets.blood`), `ligature-outgoing` (`outgoing.blood`): checks of the spec before any table is built. Given a directory, `check-sets` checks the `every-set` table in it too.
 // - `build-tables` and `build-tables --settle` (`table_build.blood`), `table-gates` and `table-gates --plan` (`table_gates.blood`): the settlement tables and the checks of them.
 // - `glyph-chain` (`glyph_chain.blood`), `compile` (`compile.blood`, and `kern_compile.blood` for a kern request), `readback` (`readback.blood`), `kern-inventory` (`kern_inventory.blood`): one phase each of what follows the tables.
@@ -13,10 +13,10 @@
 //
 // **Texts on the command line.** A sequence of `explain` is positions between colons, each a family's name, a boundary token's name or a code point in hexadecimal, with or without `U+` or `0x`. A window of `probe` is code points between colons. Every text settles before anything is written, so an answer is whole or there is none.
 //
-// **Flags.** Every argument that starts with `-` is a flag, and no command has one for help.
+// **Flags.** Every argument that starts with `-` is a flag. `explain` and `probe`, which people type, take `-h` and `--help`, and no other command does. A command that works on a checkout takes its root as `--root=`, and without it works on the one the program stands in (`checkout_of` in `build_inputs.blood`).
 namespace ams_build
 
-priv const USAGE: str = "usage: ams build --root=<checkout> [--directory=<directory>] [--rune-files=<directory>] [--runes=a,b] [--commit=<commit>] [--fresh-tables] [--kern-only] [--stamps] [--kernel-threads=N] [--replay-threads=N] [--outgoing-threads=N]\n       ams conform --root=<checkout> [--directory=<directory>] [--runes=a,b] [--max-length=N] [--jobs=N] [--lifeline=<path>]\n       ams explain <spec> <sequence>... [--features a,b | --features=a,b]...\n       ams probe <spec> <window>... [--features a,b | --features=a,b]...\n       ams glyph-chain <spec> <request> [--timings]\n       ams draw <spec> <request>\n       ams readback <request>\n       ams compile <request> [--timings]\n       ams fonts --root=<checkout> --out=<directory> [--only=mono,junior]\n       ams kern-inventory <spec> <request> [--settle-answers=<path>] [--timings] [--kern-request]\n       ams after-tables <spec> <request> [--timings]\n       ams build-tables <request> [--timings]\n       ams build-tables --settle <request>\n       ams table-gates <request> [--timings]\n       ams table-gates --plan <request>\n       ams ligature-outgoing <request> [--settle-answers=<path>] [--timings]\n       ams run <request>\n       ams check-sets <spec> <derived spec> [<table directory>]"
+priv const USAGE: str = "usage: ams build [--root=<checkout>] [--directory=<directory>] [--rune-files=<directory>] [--runes=a,b] [--commit=<commit>] [--fresh-tables] [--kern-only] [--stamps] [--kernel-threads=N] [--replay-threads=N] [--outgoing-threads=N]\n       ams conform [--root=<checkout>] [--directory=<directory>] [--runes=a,b] [--max-length=N] [--jobs=N] [--lifeline=<path>]\n       ams explain [--root=<checkout>] <sequence>... [--features a,b | --features=a,b]...\n       ams probe [--root=<checkout>] <window>... [--features a,b | --features=a,b]...\n       ams glyph-chain <spec> <request> [--timings]\n       ams draw <spec> <request>\n       ams readback <request>\n       ams compile <request> [--timings]\n       ams fonts [--root=<checkout>] --out=<directory> [--only=mono,junior]\n       ams kern-inventory <spec> <request> [--settle-answers=<path>] [--timings] [--kern-request]\n       ams after-tables <spec> <request> [--timings]\n       ams build-tables <request> [--timings]\n       ams build-tables --settle <request>\n       ams table-gates <request> [--timings]\n       ams table-gates --plan <request>\n       ams ligature-outgoing <request> [--settle-answers=<path>] [--timings]\n       ams run <request>\n       ams check-sets <spec> <derived spec> [<table directory>]"
 
 /// A run that cannot go on, with the message it ends with.
 pub struct BuildError { pub message: str }
@@ -34,6 +34,15 @@ pub fn unknown_flag(argument: str) -> BadUsage { BadUsage { line: .Some("unknown
 /// Writes an answer to standard output.
 pub fn write_answer(text: str) needs { std.sys.Stdio } fails { BuildError } {
     ams_kernel.write_out(text) catch { ams_kernel.RunError { message, .. } => fail build_failure(message) }
+}
+
+/// The usage that a mistake in a command line of `command` is told with.
+priv fn usage_of(command: str) -> str {
+    match command {
+        "explain" => EXPLAIN_USAGE,
+        "probe" => PROBE_USAGE,
+        _ => USAGE,
+    }
 }
 
 /// Runs a command, and answers its exit status.
@@ -76,7 +85,7 @@ pub fn run(arguments: [str]) -> u8 needs { std.sys.Host, std.tasks.Tasks, ams_sw
         },
         BadUsage { line } => {
             if line is .Some(told) { ams_sweep.write_err("ams: $told\n") }
-            ams_sweep.write_err("$USAGE\n")
+            ams_sweep.write_err("${usage_of(arguments[0])}\n")
             2
         },
     }

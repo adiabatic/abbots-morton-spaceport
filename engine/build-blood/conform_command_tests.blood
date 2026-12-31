@@ -13,10 +13,9 @@ priv fn refused_sweep(arguments: [str]) -> str {
 test "a sweep's command line names the checkout, and each option once it is spelled whole" {
     let plan = try plan_conform(["--root=/checkout", "--directory=/out", "--runes=qsPea", "--max-length=5", "--jobs=3"])
     let .Ok(read) = move plan else { assert false }
-    assert read.root == "/checkout" && read.directory == .Some("/out") && read.runes == .Some("qsPea") && read.max_length == 5 && read.jobs == .Some(3)
-    let bare = try plan_conform(["--root=/checkout"])
-    assert bare is .Ok(own) && own.max_length == REPLAY_MAX_LENGTH && own.jobs == .None && own.directory == .None
-    assert refused_sweep([]) == "conform takes --root=<checkout>"
+    assert read.root == .Some("/checkout") && read.directory == .Some("/out") && read.runes == .Some("qsPea") && read.max_length == 5 && read.jobs == .Some(3)
+    let bare = try plan_conform([])
+    assert bare is .Ok(own) && own.root == .None && own.max_length == REPLAY_MAX_LENGTH && own.jobs == .None && own.directory == .None
     assert refused_sweep(["--root=/c", "--max-length=0"]) == "--max-length takes a count of at least one, not 0"
     assert refused_sweep(["--root=/c", "--jobs=many"]) == "--jobs takes a count of at least one, not many"
     assert refused_sweep(["--root=/c", "--jobs"]) == "unknown flag --jobs"

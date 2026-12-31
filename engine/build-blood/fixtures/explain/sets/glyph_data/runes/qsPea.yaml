@@ -1,0 +1,13 @@
+rune: qsPea
+codepoint: 0xE650
+ductus:
+  sole: A stroke down to the baseline.
+stances:
+  sole:
+    motion: sole
+    bitmap: ["#", "#", "#", "#", "#", "#"]
+    surface:
+      entries:
+        baseline: {x: 0}
+      exits:
+        x-height: {x: 1, unjoined: safe}

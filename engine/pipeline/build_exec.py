@@ -1,6 +1,6 @@
 """Run the font builder's commands, `ams <command>`, which make a build and settle in process: the Blood package `engine/build-blood`. The opening comment of `engine/build-blood/main.blood` lists the subcommands, each with the file whose opening comment gives its request and its answer. `engine/tools/ams_program.py` builds the program and holds the lock its starts take.
 
-`spawn` waits for a build that is replacing the binary, or, for a caller that must not (the review app's live kern preview), refuses at once while a build holds the lock (`ams_program.BusyError`), or when the binary does not run the code on disk (`ams_program.StaleError`). `invoke` returns the exit status, stdout and stderr whatever they are. `run_command_line` is the command lines' path: `python -m engine.pipeline.explain` and `engine/tools/probe.py` are the program's subcommands over the rune files' dump. `follow` runs the commands that start kernels and replace a build's files.
+`spawn` waits for a build that is replacing the binary, or, for a caller that must not (the review app's live kern preview), refuses at once while a build holds the lock (`ams_program.BusyError`), or when the binary does not run the code on disk (`ams_program.StaleError`). `invoke` returns the exit status, stdout and stderr whatever they are. `follow` runs the commands that start kernels and replace a build's files.
 
 No build key holds this module, since the program it starts decides what a build makes.
 """
@@ -10,13 +10,10 @@ from __future__ import annotations
 import math
 import os
 import subprocess
-import sys
-import tempfile
 import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from pathlib import Path
 from typing import IO
 
 from engine.pipeline import kernel_exec
@@ -202,50 +199,3 @@ def follow(
     return Followed(
         process.returncode, answered[0], "\n".join(held).strip().removeprefix(ERROR_PREFIX), peaks
     )
-
-
-HELP_FLAGS = frozenset(("-h", "--help"))
-
-
-def run_command_line(
-    subcommand: str,
-    arguments: Sequence[str] | None,
-    spec_dump: Callable[[], bytes],
-    usage: str,
-    help_text: str,
-) -> int:
-    """A command line over `ams <subcommand>`: run it on the spec dump `spec_dump` returns (`kernel_io.spec_bytes`'s bytes, which `spec_load.default_dump` takes from the spec loader) and return the exit status the command line exits with. `arguments` default to this process's command line.
-
-    - With `-h` or `--help` among the arguments, `usage` and `help_text` go to stdout, and nothing is loaded or run; the status is 0.
-    - Otherwise the binary runs as `ams <subcommand> <dump> <arguments>`. The dump is written to a file in a scratch directory removed when the run ends.
-    - A usage mistake, the binary's exit 2, writes the line the binary names it with, if it gave one, and then `usage`, in place of the binary's usage, which names a binary and a `<spec>` the person did not type.
-    - A binary killed by a signal writes `ams: killed by signal <N>` and no stdout; the status is 128 plus the signal's number, as a shell gives it.
-    - Any other run writes the binary's stdout and stderr as they are and exits as it exited.
-    """
-    given = list(sys.argv[1:] if arguments is None else arguments)
-    if HELP_FLAGS & set(given):
-        sys.stdout.write(f"{usage}\n{help_text}")
-        sys.stdout.flush()
-        return 0
-    dump_bytes = spec_dump()
-    ams_program.ensure_built()
-    with tempfile.TemporaryDirectory() as scratch:
-        dump = Path(scratch) / "spec.json"
-        dump.write_bytes(dump_bytes)
-        finished = invoke([subcommand, str(dump), *given])
-    if finished.returncode < 0:
-        signal = -finished.returncode
-        sys.stderr.write(f"ams: killed by signal {signal}\n")
-        sys.stderr.flush()
-        return 128 + signal
-    if finished.returncode == 2:
-        first = finished.stderr.decode().split("\n", 1)[0]
-        reason = f"{first}\n" if first.startswith("ams: ") else ""
-        sys.stderr.write(f"{reason}{usage}\n")
-        sys.stderr.flush()
-        return 2
-    sys.stdout.write(finished.stdout.decode())
-    sys.stdout.flush()
-    sys.stderr.write(finished.stderr.decode())
-    sys.stderr.flush()
-    return finished.returncode

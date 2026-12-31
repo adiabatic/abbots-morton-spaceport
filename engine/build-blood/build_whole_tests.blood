@@ -293,24 +293,31 @@ test "candidate rune files are built beside the checkout's build, held to every 
         bench.write("checkout/engine/ligature-omissions.yaml", "- not an omission\n")?
         assert bench.run("build", [])?.red().starts_with("found load: ")
         let clean = bench.run("build", asked)?
-        assert clean.red() == "-"
+        assert clean.candidates_red() == "-"
         assert clean.replaced() && !clean.settled()
         assert std.sys.Fs.read("$out/Senior-Regular.otf")? == std.sys.Fs.read("${bench.out}/Senior-Regular.otf")?
         assert bench.is_stamped(out, "unnamed-sources")
         put_text("$out/runes/qsPea.yaml", bench.read("checkout/glyph_data/runes/qsPea.yaml").replace(SMALL_KERN, CLASHING_KERN))?
         let red = bench.run("build", asked)?
-        assert red.red().starts_with("found defects: ") && red.red().contains(" defect-gate error(s): E-CONTACT ") && red.replaced() && !red.settled()
+        assert red.candidates_red().starts_with("found defects: ") && red.candidates_red().contains(" defect-gate error(s): E-CONTACT ") && red.replaced() && !red.settled()
         put_text("$out/runes/qsPea.yaml", bench.read("checkout/glyph_data/runes/qsPea.yaml"))?
         // Nothing an earlier build of other candidates left is taken for this one's, though its stamps are the same.
         put_text("$out/runes/qsNo.yaml", small_rune("qsNo", "0xE666", armed_stroke(6, 4), ""))?
         let wider = bench.run("build", asked)?
-        assert wider.red() == "-" && wider.errors.contains("scope=full") && !wider.errors.contains("kept=true")
+        assert wider.candidates_red() == "-" && wider.errors.contains("scope=full") && !wider.errors.contains("kept=true")
         // A rune that the checkout has none of is a candidate like any other.
         std.sys.Fs.remove("${bench.root}/glyph_data/runes/qsTea_qsOy.yaml")?
-        assert bench.run("build", asked)?.red() == "-"
+        assert bench.run("build", asked)?.candidates_red() == "-"
         bench.edit("site/the-manual.html", "·Tea | ·Pea", "·Tea ~b~ ·Pea")?
-        assert bench.run("build", asked)?.red().starts_with("found pins: ")
+        assert bench.run("build", asked)?.candidates_red().starts_with("found pins: ")
         for name in [STAGE_A_RECORD, REUSE_FILENAME] { assert !std.sys.Fs.exists("$out/$name")? }
+        put_text("$out/runes/qsNo.yaml", "rune: qsNo\n")?
+        assert bench.run("build", asked)?.candidates_red().starts_with("found load: the rune files do not load: ")
+        // The live build's directory and any under it are refused before anything is built or made.
+        for (directory, why) in [(bench.out.clone(), "overwrites the live table"), ("$out/../checkout/engine/out/build/candidates", "in the directory that holds the live build")] {
+            let refused = bench.run("build", ["--rune-files=$out/runes", "--directory=$directory"])?
+            assert refused.status == 1 && refused.answer == "" && refused.errors.starts_with("ams: refusing --directory=$directory: ") && refused.errors.contains(why)
+        }
         assert files_moved(before, bench.files()?) == ""
     }
 }

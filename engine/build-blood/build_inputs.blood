@@ -16,6 +16,21 @@ pub const REPLAY_MAX_LENGTH: u64 = 4
 /// The pages whose words the kern inventory shows, by their names under the root.
 priv const MANUAL_PAGES: [str; 2] = ["site/the-manual.html", "site/index.html"]
 
+/// The package that tells a checkout of this project from another folder that holds the program.
+priv const PROGRAM_PACKAGE: str = "engine/ams-blood"
+
+/// The root of the checkout a command works on: the one its `--root=` names, or else the one that `program`, the program it runs by, stands in as `engine/blood-target/ams`.
+pub fn checkout_of(given: Option<str>, program: str) -> str needs { std.sys.Fs } fails { BuildError } {
+    if given is .Some(root) {
+        if root.is_empty() { fail build_failure("--root= names no checkout") }
+        return root.clone()
+    }
+    let root = resolved_path(program)
+    for _ in 0..3 { root = ams_sweep.parent_path(root) ?? "" }
+    if root.is_empty() || !ams_sweep.is_directory(ams_sweep.path_in(root, PROGRAM_PACKAGE)) { fail build_failure("$program stands in no checkout: name one with --root=<checkout>") }
+    root
+}
+
 /// The places a build reads and writes, under the root of a checkout.
 pub struct Checkout {
     pub root: str,
@@ -25,9 +40,21 @@ pub struct Checkout {
     pub rune_files: Option<str> = .None,
 }
 
+/// Where a checkout's own build is, under its root.
+priv const OWN_BUILD: str = "engine/out/build"
+
 pub fn Checkout.at(root: str, directory: Option<str>) -> Checkout {
-    let own = if directory is .Some(named) { named.clone() } else { ams_sweep.path_in(root, "engine/out/build") }
+    let own = if directory is .Some(named) { named.clone() } else { ams_sweep.path_in(root, OWN_BUILD) }
     Checkout { root: root.clone(), directory: own }
+}
+
+/// Makes the directory a build of candidate rune files goes to. It refuses the one that holds the checkout's own build, whose table, fonts and summaries the candidates' would replace, and any under it.
+pub fn make_candidate_home(root: str, directory: str) needs { std.sys.Fs } fails { BuildError } {
+    let own = resolved_path(ams_sweep.path_in(root, OWN_BUILD))
+    let asked = std.sys.Fs.resolve(directory) catch { std.sys.IoError { kind, .. } => fail build_failure("--directory=$directory: ${ams_kernel.io_text(kind)}") }
+    if asked == own { fail build_failure("refusing --directory=$directory: a build of candidates into $own overwrites the live table, both Senior fonts and the summaries with the candidates', which only a full build repairs, and an artifact cycle that is running can read the candidates' files") }
+    if std.path.is_under_in(.Posix, asked, own) { fail build_failure("refusing --directory=$directory: a build of candidates under $own puts their output in the directory that holds the live build") }
+    std.sys.Fs.make_dir_all(asked) catch { std.sys.IoError { kind, .. } => fail build_failure("--directory=$directory: ${ams_kernel.io_text(kind)}") }
 }
 
 pub fn Checkout.path(checkout: Checkout, name: str) -> str { ams_sweep.path_in(checkout.root, name) }
@@ -88,8 +115,19 @@ pub struct BuildInputs {
     pub warnings: Vec<str>,
 }
 
-/// Loads a checkout, over the runes `alphabet` names where it is given, a list with commas between.
-pub fn BuildInputs.load(move checkout: Checkout, alphabet: Option<str>) -> BuildInputs needs { std.sys.Fs } fails { BuildError } {
+/// The spec of a checkout's rune files, with its dump.
+pub struct LoadedRunes {
+    pub spec: ams_spec.ResolvedSpec,
+    /// The names the alphabet is narrowed to, joined by commas, for a small alphabet.
+    pub alphabet: Option<str>,
+    /// The spec's `ams-spec/1` dump.
+    pub dump: str,
+    /// What the loader warns of.
+    pub warnings: Vec<str>,
+}
+
+/// Loads a checkout's rune files, over the runes `alphabet` names where it is given, a list with commas between.
+pub fn Checkout.load_runes(checkout: Checkout, alphabet: Option<str>) -> LoadedRunes needs { std.sys.Fs } fails { BuildError } {
     let ams_spec.Loaded { result, warnings } = ams_spec.load_spec(checkout.loader_inputs())
     let loaded = match move result {
         .Ok(spec) => spec,
@@ -103,6 +141,12 @@ pub fn BuildInputs.load(move checkout: Checkout, alphabet: Option<str>) -> Build
     }
     let spec = loaded
     let dump = ams_spec.spec_bytes(spec) catch { ams_spec.PyErr { message, .. } => fail build_failure("the rune files do not load: $message") }
+    LoadedRunes { spec, alphabet: token, dump, warnings }
+}
+
+/// Loads a checkout, over the runes `alphabet` names where it is given, a list with commas between.
+pub fn BuildInputs.load(move checkout: Checkout, alphabet: Option<str>) -> BuildInputs needs { std.sys.Fs } fails { BuildError } {
+    let LoadedRunes { spec, alphabet: token, dump, warnings } = checkout.load_runes(alphabet)?
     let kern = ams_spec.kern_payload_json(spec) catch { ams_spec.PyErr { message, .. } => fail build_failure("the rune files do not load: $message") }
     let (table_sets, capabilities) = sets_and_capabilities(dump)?
     let extras = RequestExtras { cosmetic: cosmetic_records(spec), variation_sequences: selectors(spec), namer_dots: namer_dots(checkout.kern_glyphs())? }

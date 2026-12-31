@@ -11,9 +11,9 @@ priv fn refused_plan(arguments: [str]) -> str {
 test "a build's command line names the checkout, and each option once it is spelled whole" {
     let plan = try plan_build(["--root=/checkout", "--directory=/out", "--runes=qsPea,qsTea", "--commit=abc", "--kernel-threads=3", "--fresh-tables"])
     let .Ok(read) = move plan else { assert false }
-    assert read.root == "/checkout" && read.directory == .Some("/out") && read.runes == .Some("qsPea,qsTea") && read.commit == .Some("abc")
+    assert read.root == .Some("/checkout") && read.directory == .Some("/out") && read.runes == .Some("qsPea,qsTea") && read.commit == .Some("abc")
     assert read.kernel_threads == .Some(3) && read.replay_threads == .None && read.fresh_tables && !read.kern_only
-    assert refused_plan([]) == "build takes --root=<checkout>"
+    assert refused_plan([]) == "taken"
     assert refused_plan(["--root=/c", "--kernel-threads=0"]) == "--kernel-threads takes a count of at least one, not 0"
     assert refused_plan(["--root=/c", "--replay-threads=many"]) == "--replay-threads takes a count of at least one, not many"
     assert refused_plan(["--root=/c", "--verbose"]) == "unknown flag --verbose"

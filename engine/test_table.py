@@ -9,12 +9,11 @@ import dataclasses
 
 import pytest
 
-from engine.fixtures import builder_runs, table_readings, table_runs
+from engine.fixtures import table_readings, table_runs
 from engine.fixtures.table_readings import BOUNDARYISH, BOUNDARY_LOOKAHEAD_CLASS, NA_LABEL
-from engine.pipeline import fixtures, kernel_io, model, table
+from engine.pipeline import fixtures, model, table
 from engine.pipeline.model import feature_config_token
 from engine.pipeline.table import JoinRow
-from engine.tools import ams_program
 
 SPEC = fixtures.mini_spec()
 
@@ -471,11 +470,10 @@ class TestDeepClasses:
 
 REFUSE_WHY_MARKER = "Two adjacent verticals"
 REWORDED_WHY = "Two adjacent verticals joined at the baseline blot into one fat stroke."
-REFUSAL_WINDOW = "qsSee:qsIt:qsIt"
 
 
 def refuse_reworded_spec(spec, rune_name, marker):
-    """Returns `spec` with `REWORDED_WHY` as the `why` of each of `rune_name`'s refuse records whose `why` starts with `marker`, and nothing else changed. The test uses ·It's "Two adjacent verticals" refusal because it fires on `REFUSAL_WINDOW`."""
+    """Returns `spec` with `REWORDED_WHY` as the `why` of each of `rune_name`'s refuse records whose `why` starts with `marker`, and nothing else changed. The test uses ·It's "Two adjacent verticals" refusal because it fires in the mini fixture, on `qsSee:qsIt:qsIt`."""
     rune = spec.runes[rune_name]
     refuse = tuple(
         dataclasses.replace(record, why=REWORDED_WHY) if (record.why or "").startswith(marker) else record
@@ -487,19 +485,8 @@ def refuse_reworded_spec(spec, rune_name, marker):
     return dataclasses.replace(spec, runes=runes)
 
 
-def refusal_sentences(spec, window, scratch):
-    """The refusal lines of `ams explain`'s report for `window` over `spec`'s dump, each the text after its `(refuse)` stage: the elimination's description and the pointer to the record."""
-    dump = scratch / f"{len(list(scratch.iterdir()))}.json"
-    kernel_io.write_spec(spec, dump)
-    ams_program.ensure_built()
-    report = builder_runs.run(["explain", str(dump), window]).decode()
-    return [
-        line.split("(refuse) ", 1)[1] for line in report.splitlines() if line.startswith("    - (refuse) ")
-    ]
-
-
-def test_a_refuse_why_rewording_leaves_the_tables_byte_identical_and_reaches_the_explain(tmp_path):
-    """Checks the assumption behind a rune's data digest (`engine/spec-blood/digests.blood`) leaving out the text of a refusal's `why`: the kernel reads that text only when it builds a ranking. Rewording it leaves the decision TSV, the join TSV, and `table.table_digest` unchanged, while the explain output's refusal message shows the new words and not the old ones. The test compares the TSV bytes as well as the digest, because the artifacts are what a stamp describes."""
+def test_a_refuse_why_rewording_leaves_the_tables_byte_identical(tmp_path):
+    """Checks the assumption behind a rune's data digest (`engine/spec-blood/digests.blood`) leaving out the text of a refusal's `why`: the kernel reads that text only when it builds a ranking. Rewording it leaves the decision TSV, the join TSV, and `table.table_digest` unchanged, while `ams explain` tells the new words (`engine/build-blood/command_line_tests.blood`). The test compares the TSV bytes as well as the digest, because the artifacts are what a stamp describes."""
     spec = fixtures.mini_spec()
     reworded = refuse_reworded_spec(spec, "qsIt", REFUSE_WHY_MARKER)
     tables = {"before": table_runs.build_every_set(spec), "after": table_runs.build_every_set(reworded)}
@@ -511,12 +498,3 @@ def test_a_refuse_why_rewording_leaves_the_tables_byte_identical_and_reaches_the
             tmp_path / f"after-{artifact}.tsv"
         ).read_bytes()
     assert table.table_digest(*tables["before"]) == table.table_digest(*tables["after"])
-
-    scratch = tmp_path / "dumps"
-    scratch.mkdir()
-    original = refusal_sentences(spec, REFUSAL_WINDOW, scratch)
-    assert any("extra-thick stroke" in sentence for sentence in original)
-    assert not any(REWORDED_WHY in sentence for sentence in original)
-    after = refusal_sentences(reworded, REFUSAL_WINDOW, scratch)
-    assert any(REWORDED_WHY in sentence for sentence in after)
-    assert not any("extra-thick stroke" in sentence for sentence in after)

@@ -124,6 +124,19 @@ cycle-timings:
 ams:
 	uv run python -m engine.tools.ams_program
 
+.PHONY: explain probe scratch-build
+# Settles sequences under one combination of the stylistic sets and prints, for each position, the candidate table, every elimination with the file and record that caused it, and the ranking stage that chose the winner: ARGS='E665:E670:E665 --features ss03'. ARGS=--help says what a sequence may be, and the head of engine/build-blood/explain.blood describes the report.
+explain: ams
+	@engine/blood-target/ams explain $(ARGS)
+
+# Prints each window's settled cells and the junctions between them in every settlement configuration, or under any one combination of the stylistic sets, from the rune files as they stand: ARGS='E653:E666:E652 E652:E67A', with `--features ss03,ss07` for one combination. Each window's block is what it prints when probed alone. ARGS=--help gives the arguments, and the head of engine/build-blood/probe.blood describes the output. AMS_RUNES narrows the alphabet it settles over.
+probe: ams
+	@engine/blood-target/ams probe $(ARGS)
+
+# Builds the font from the rune files in another folder, with every stage and gate of a build, so that candidate policy records can be tested without touching glyph_data/runes/ or the build under engine/out/build/: RUNES=tmp/candidates OUT=tmp/candidate-build. The tables, both Senior fonts and the summaries go to OUT, which it makes and which may be neither engine/out/build nor a folder under it, and nothing vouches for them. It ends by the first thing that kept the build from passing, which may be a pin of the Manual's that the candidates change; `defect_errors` in OUT/pipeline_summary.json lists every defect the gate found. AMS_RUNES narrows the alphabet.
+scratch-build: ams
+	@$(if $(and $(RUNES),$(OUT)),,echo "usage: make scratch-build RUNES=<runes folder> OUT=<out folder>" >&2; exit 2;) engine/blood-target/ams build --rune-files='$(RUNES)' --directory='$(OUT)' $(if $(AMS_RUNES),--runes='$(AMS_RUNES)')
+
 # Makes a whole build of the current sources with the Blood version ARGS names and another with the one engine/package.lock pins, one after the other, into tmp/blood-compare/, and names every file that differs between them (engine/tools/blood_compare.py, whose module docstring gives the exit statuses). ARGS=0.0.21 takes a version, which has to be installed too: run it when the lock moves to another version. ARGS=<commit> takes that commit's Blood packages with the version its own lock pins, for packages that only one of the versions compiles, where it names the commit before the one that moved the lock, and for a change to the packages that is meant to change no output. ARGS=--runs, or ARGS='--runs <version|commit>' (HEAD when it names none), makes the program twice in the same way and runs both over the test inputs in place of two whole builds, in minutes, and names every output of those runs that differs, a font by the tables that differ; the comment above `RUN_SOURCES` in blood_compare.py says which runs they are, and an output no run makes has no byte check. It leaves the current build under engine/out/ alone.
 blood-compare:
 	uv run python -m engine.tools.blood_compare $(ARGS)

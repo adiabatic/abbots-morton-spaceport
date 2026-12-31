@@ -110,11 +110,12 @@ class TestHermeticChildren:
                 "kernel",
             ),
             ([*sweep_binary.COMMAND, "snapshot-load", "/scratch/snapshot"], "sweep"),
-            ([*build_exec.COMMAND, "explain", "/scratch/spec.json", "E650"], "build"),
             ([*build_exec.COMMAND, "build-tables", "/scratch/request.json"], "build"),
             ([str(ams_program.BINARY)], "build"),
             ([*build_exec.COMMAND, "build", "--root=/repo", "--stamps"], "checkout"),
             ([*build_exec.COMMAND, "conform", "--root=/repo"], "checkout"),
+            ([*build_exec.COMMAND, "explain", "E650"], "checkout"),
+            ([*build_exec.COMMAND, "probe", "--root=/repo", "E650"], "checkout"),
             ([*build_exec.COMMAND, "fonts", "--root=/repo", "--out=/scratch"], "checkout"),
             (
                 [
@@ -148,7 +149,7 @@ class TestHermeticChildren:
         assert closure_record.PROGRAM_NAME == blood_build.PROGRAM
 
     def test_the_commands_that_read_a_checkout_are_the_builder_s_that_take_its_root(self):
-        """A command of the builder that takes `--root=` reads the checkout's files by paths of its own, which its parent names no other way, so a test that starts one depends on all of them (`closure_record.CHECKOUT_COMMANDS`)."""
+        """A command of the builder that works on a checkout (`checkout_of`) reads its files by paths of its own, which its parent names by the root alone or not at all, so a test that starts one depends on all of them (`closure_record.CHECKOUT_COMMANDS`)."""
         package = blood_build.REPO_ROOT / "engine" / "build-blood"
         sources = {
             path: path.read_text(encoding="utf-8")
@@ -163,7 +164,9 @@ class TestHermeticChildren:
             command: next(text for text in sources.values() if f"pub fn {function}(" in text)
             for command, function in dispatched
         }
-        rooted = {command for command, text in homes.items() if '"--root' in text}
+        rooted = {
+            command for command, text in homes.items() if "checkout_of(" in text or "settling_spec(" in text
+        }
         assert rooted == closure_record.CHECKOUT_COMMANDS
 
     def test_a_programs_inputs_are_its_own_packages_and_what_it_reads(self):

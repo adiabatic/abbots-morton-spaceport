@@ -2,7 +2,7 @@
 
 A rune's `kern:` block becomes its `Rune.kern` (`model.KernBlock`), which the kernel's spec dump leaves out; the kern payload carries it, and the extras carry the other fields the dump leaves out, each rune's `cosmetic:` records and the registry's variation sequences and kern glyphs. Ligature outgoing inheritance records which trailing stance each ligature stance takes its kern records from (`KernBlock.inherits`); the kern stage applies them (`engine/kernel-blood/kern_records.blood`, **Tiers.**).
 
-The alphabet switch, `AMS_RUNES` (`RUNES_ENV`), narrows `load_default_spec` to a small alphabet for the fault kit: the whole store loads and resolves first, and the loader narrows it to the runes the switch names (`--runes=`, `narrowed` in `engine/spec-blood/load.blood`, which `narrowed` here restates for a spec already in memory). Everything that reads the alphabet reads it from the spec, `alphabet.ALPHABET` included, every stamp over a build carries the switch's token while it is set (`alphabet_token`), and the entry points that write the live tree refuse it outside the kit (`small_alphabet_refusal`). A spec the switch narrows to fewer runes than the store holds carries `model.ResolvedSpec.narrowed`, which the kern stage reads and no dump or stamp does, so the kern stage leaves stale records to the whole alphabet's build (`engine/kernel-blood/kern_records.blood`, **Precedence.**).
+The alphabet switch, `AMS_RUNES` (`RUNES_ENV`), narrows `load_default_spec` to a small alphabet for the fault kit: the whole store loads and resolves first, and the loader narrows it to the runes the switch names (`--runes=`, `narrowed` in `engine/spec-blood/load.blood`, which `narrowed` here restates for a spec already in memory). `ams probe` reads the switch for itself and narrows what it loads in the same way. Everything else that reads the alphabet reads it from the spec, `alphabet.ALPHABET` included, every stamp over a build carries the switch's token while it is set (`alphabet_token`), and the entry points that write the live tree refuse it outside the kit (`small_alphabet_refusal`). A spec the switch narrows to fewer runes than the store holds carries `model.ResolvedSpec.narrowed`, which the kern stage reads and no dump or stamp does, so the kern stage leaves stale records to the whole alphabet's build (`engine/kernel-blood/kern_records.blood`, **Precedence.**).
 
 `read_yaml` reads texts with the loader's own YAML reader (`ams spec read-yaml`), so the review server's kern block writer and routes (`engine/review/kern_writer.py`, `engine/review/kern_routes.py`) read a `kern:` block as the loader does.
 """
@@ -220,12 +220,9 @@ def load_default_spec() -> ResolvedSpec:
     )
 
 
-def default_dump(*, switch: bool) -> bytes:
-    """Return the spec dump of this checkout's store as `kernel_io.spec_bytes` writes it (`ams-spec/1`, newline included), taken from the loader's document without rebuilding the spec, narrowed to the alphabet switch's runes when `switch` is true and the switch is set. It warns and raises as `load_spec` does. The explain and probe command lines hand it to `ams explain` and `ams probe` (`build_exec.run_command_line`)."""
-    runes = os.environ.get(RUNES_ENV) if switch else None
-    document = _load_document(
-        load_arguments(DEFAULT_RUNES_DIR, DEFAULT_REGISTRY_PATH, DEFAULT_SCHEMA_DIR, runes=runes)
-    )
+def default_dump() -> bytes:
+    """Return the spec dump of this checkout's store as `kernel_io.spec_bytes` writes it (`ams-spec/1`, newline included), taken from the loader's document without rebuilding the spec, over the whole alphabet whatever the alphabet switch says. It warns and raises as `load_spec` does."""
+    document = _load_document(load_arguments(DEFAULT_RUNES_DIR, DEFAULT_REGISTRY_PATH, DEFAULT_SCHEMA_DIR))
     return (json.dumps(document["spec"], separators=(",", ":")) + "\n").encode("utf-8")
 
 

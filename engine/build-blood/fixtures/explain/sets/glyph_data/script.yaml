@@ -1,0 +1,17 @@
+heights: {baseline: 0, x-height: 5, y6: 6, top: 8}
+boundary_tokens:
+  space: {codepoint: 0x0020, splits_runs: true}
+  zwnj: {codepoint: 0x200C, splits_runs: true}
+features:
+  ss03: {kind: capability, description: "opens ·May's x-height entry"}
+  ss04: {kind: capability, description: "read by no record"}
+  ss05: {kind: capability, description: "read by no record"}
+  ss06: {kind: taste, description: "draws no letter", overlay: cosmetic}
+  ss07: {kind: capability, description: "read by no record"}
+  ss10: {kind: taste, description: "isolated forms", overlay: isolated}
+predicate_classes: {}
+families:
+  qsPea: {codepoint: 0xE650}
+  qsTea: {codepoint: 0xE652}
+  qsMay: {codepoint: 0xE665}
+  qsIt: {codepoint: 0xE670}

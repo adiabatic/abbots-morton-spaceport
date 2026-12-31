@@ -204,19 +204,21 @@ priv fn settle_position(mut e: ams_kernel.Engine, index: ams_kernel.Index, token
 /// A text's token at a position, and the edge past its end.
 priv fn token_at(tokens: [ams_kernel.Token], at: u64) -> ams_kernel.Token { if at < tokens.len() { tokens[at] } else { ams_kernel.EDGE } }
 
-/// The command line of `explain` and of `probe`: the spec, the texts, and the features its lists name together, or None where it has no list.
+/// The command line of `explain` and of `probe`: the checkout `--root=` names, or None for the one the program stands in ([`checkout_of`]), the texts, and the features its lists name together, or None where it has no list.
 pub struct SettleLine {
-    pub spec: str,
-    pub texts: Vec<str>,
-    pub features: Option<Vec<str>>,
+    pub root: Option<str> = .None,
+    pub texts: Vec<str> = [],
+    pub features: Option<Vec<str>> = .None,
 }
 
-/// Reads a command line of a spec, texts and feature lists. Every argument that starts with `-` is a flag. `--features <list>` takes the next argument as its list and `--features=<list>` holds it, a list is feature names between commas with an empty one skipped, and several lists are one. The spec is empty where the line has none.
+/// Whether a command line of `explain` or of `probe` asks for help, wherever the flag stands.
+pub fn asks_help(rest: [str]) -> bool { has_text(rest, "-h") || has_text(rest, "--help") }
+
+/// Reads a command line of texts, feature lists and a checkout. Every argument that starts with `-` is a flag. `--features <list>` takes the next argument as its list and `--features=<list>` holds it, a list is feature names between commas with an empty one skipped, and several lists are one.
 pub fn settle_line(rest: [str]) -> SettleLine fails { BadUsage } {
-    let line = SettleLine { spec: "", texts: [], features: .None }
+    let line = SettleLine {}
     let features: Vec<str> = []
     let listed = false
-    let named = false
     let at: u64 = 0
     while at < rest.len() {
         let argument: view str = rest[at]
@@ -234,9 +236,12 @@ pub fn settle_line(rest: [str]) -> SettleLine fails { BadUsage } {
             for name in names.split(",") { if !name.is_empty() { features.push(name.clone()) } }
             continue
         }
+        if argument.starts_with("--root=") {
+            line.root = .Some(argument["--root=".len()..].clone())
+            continue
+        }
         if argument.starts_with("-") { fail unknown_flag(argument) }
-        if named { line.texts.push(argument.to_owned()) } else { line.spec = argument.to_owned() }
-        named = true
+        line.texts.push(argument.to_owned())
     }
     if listed { line.features = .Some(features) }
     line

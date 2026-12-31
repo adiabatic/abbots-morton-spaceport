@@ -1,0 +1,24 @@
+rune: qsTea
+codepoint: 0xE652
+ductus:
+  half: A stroke down to the baseline.
+  full: The same from the top.
+stances:
+  half:
+    motion: half
+    bitmap: ["# ", "# ", "# ", "# ", "# ", "##"]
+    bitmaps:
+      pulled-back: {bitmap: ["#", "#", "#", "#", "#", "#"]}
+    surface:
+      entries:
+        baseline: {x: 0}
+      exits:
+        x-height: {x: 1, unjoined: safe}
+        baseline: {x: 2, unjoined: pulled-back}
+  full:
+    motion: full
+    bitmap: ["#", "#", "#", "#", "#", "#", "#", "#", "#"]
+policy:
+  order: [full, half]
+  refuse:
+  - {exit: x-height, when: {right: {family: qsMay}}}

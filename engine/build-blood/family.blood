@@ -9,7 +9,7 @@
 //
 // **Junior's kerning** ([`junior_kern`]) resolves the spec's kern records, as narrowed since most are for the joined forms and ligatures Junior lacks, over a table with no join row that lists every Junior letter beside every boundary, so every two of them meet at a break. No letter joins in Junior, so each stands as Senior sets its unjoined copy under ss10. A cosmetic copy is kerned as its letter, and a glyph that only a variation selector picks leads on a side of its own, so it is kerned before the word space alone, as in Senior. Where two records match the same pairs of Junior's and neither is written as the narrower, the first listed decides, which could be another than Senior's choice; test/test_latin_letter_spacing.py holds Junior's spacing to Senior's.
 //
-// **The command.** `ams fonts --root=<checkout> --out=<directory> [--only=mono,junior]` loads the checkout (`build_inputs.blood`) and makes Mono, Junior or, with no `--only=`, both, each in Regular and Bold, under their shipped file names ([`Variant.file_name`]) in the directory, which it makes where there is none. It reads the glyph files, the schemas, the ledger of ligature omissions and the glyph-name map, and for Mono Departure Mono, whose glyphs Mono bundles and whose layout tables it takes (`departure.blood`). Junior compiles its Latin features and then its Quikscript code (`junior.blood`) from the glyphs and the kerning above. While the alphabet switch, `AMS_RUNES`, is set, the command refuses, since the shipped fonts hold every rune.
+// **The command.** `ams fonts [--root=<checkout>] --out=<directory> [--only=mono,junior]` loads the checkout, the one the program stands in unless `--root` names another (`build_inputs.blood`), and makes Mono, Junior or, with no `--only=`, both, each in Regular and Bold, under their shipped file names ([`Variant.file_name`]) in the directory, which it makes where there is none. It reads the glyph files, the schemas, the ledger of ligature omissions and the glyph-name map, and for Mono Departure Mono, whose glyphs Mono bundles and whose layout tables it takes (`departure.blood`). Junior compiles its Latin features and then its Quikscript code (`junior.blood`) from the glyphs and the kerning above. While the alphabet switch, `AMS_RUNES`, is set, the command refuses, since the shipped fonts hold every rune.
 //
 // Every font is made before a file is written, and the fonts are replaced all together or not at all (`write_files`). The answer is a compile's (`compile.blood`), Mono's fonts first. Each warning the loader gives is a `[warn]` line on standard error. Everything this file or the loader refuses ends the run with exit status 1, a checkout that does not load with each of its issues on a line of its own.
 namespace ams_build
@@ -236,13 +236,13 @@ priv fn junior_code(inputs: BuildInputs, index: ams_kernel.Index, mut pool: ams_
 }
 
 /// What a command line asks for: the checkout, the directory and the fonts.
-priv struct FontsLine { root: str, out: str, fonts: Vec<Variant> }
+priv struct FontsLine { root: Option<str>, out: str, fonts: Vec<Variant> }
 
 priv fn fonts_line(rest: [str]) -> FontsLine fails { BadUsage } {
-    let line = FontsLine { root: "", out: "", fonts: FAMILY_FONTS.to_vec() }
+    let line = FontsLine { root: .None, out: "", fonts: FAMILY_FONTS.to_vec() }
     for argument in rest {
         if argument.starts_with("--root=") {
-            line.root = argument["--root=".len()..].clone()
+            line.root = .Some(argument["--root=".len()..].clone())
         } else if argument.starts_with("--out=") {
             line.out = argument["--out=".len()..].clone()
         } else if argument.starts_with("--only=") {
@@ -253,7 +253,7 @@ priv fn fonts_line(rest: [str]) -> FontsLine fails { BadUsage } {
             fail bad_usage()
         }
     }
-    if line.root.is_empty() || line.out.is_empty() { fail BadUsage { line: .Some("fonts takes a checkout after --root= and a directory after --out=") } }
+    if line.out.is_empty() { fail BadUsage { line: .Some("fonts takes a directory after --out=") } }
     line
 }
 
@@ -268,7 +268,7 @@ priv fn named_fonts(list: str) -> Vec<Variant> fails { BadUsage } {
 pub fn fonts_command(rest: [str]) -> u8 needs { std.sys.Host, ams_sweep.Posix } fails { BuildError, BadUsage } {
     let line = fonts_line(rest)?
     if std.sys.Env.var(ams_spec.RUNES_ENV).is_some() { fail build_failure("the alphabet switch (${ams_spec.RUNES_ENV}) narrows the spec, and the shipped fonts hold every rune") }
-    let inputs = BuildInputs.load(Checkout.at(line.root, .None), .None)?
+    let inputs = BuildInputs.load(Checkout.at(checkout_of(line.root, running_program(.None)?)?, .None), .None)?
     for warning in inputs.warnings { ams_sweep.write_err("[warn] $warning\n") }
     let made = family_fonts(inputs, line.fonts, line.out)?
     std.sys.Fs.make_dir_all(line.out) catch { std.sys.IoError { kind, .. } => fail build_failure("${line.out}: ${ams_kernel.io_text(kind)}") }

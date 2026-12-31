@@ -1,0 +1,8 @@
+rune: qsIt
+codepoint: 0xE670
+ductus:
+  sole: A stroke down to the baseline.
+stances:
+  sole:
+    motion: sole
+    bitmap: ["#", "#", "#", "#", "#", "#"]

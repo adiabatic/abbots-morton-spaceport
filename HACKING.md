@@ -49,6 +49,8 @@ Since the table is settled over those letters of their own, two checks hold it t
 
 The artifact cycle plans the gates a change needs (`make artifact-cycle ARGS=--dry-run` prints the plan), and a green pass names those outside the cycle that the change still owes. In short: `make test` checks the published fonts, the `data-expect` pins on the site pages among them (`doc/data-expect.md`); `make test-engine` checks the pipeline under `engine/`; and `uv run python -m engine.pipeline.run_build` rebuilds Senior's tables and font after an edit to a rune or to the program, and an edit to Python alone rebuilds nothing.
 
+Three targets answer a question about a rune edit before any build of the checkout. `make explain ARGS='E665:E670:E665'` tells, for each letter of a text, which record or ranking stage settled it. `make probe ARGS='E665:E670 E652:E67A'` prints how each text settles under every configuration, so a run before an edit and one after it show what the edit moves. `make scratch-build RUNES=<folder> OUT=<folder>` builds Senior from the rune files of another folder, with every gate, and leaves the checkout's own build alone.
+
 Open `site/index.html` (through `make serve`) to test the fonts interactively.
 
 `make fontspector` checks the six fonts with [Fontspector](https://github.com/fonttools/fontspector), the Rust port of Font Bakery, and prints one line for each check that warns or fails on a font; `make fontspector ARGS='-c rupee'` prints one check's whole message. It is a report and not a gate, so a complaint does not fail it. `engine/tools/fontspector.toml` picks the checks and says how to leave one out once its complaint is settled.

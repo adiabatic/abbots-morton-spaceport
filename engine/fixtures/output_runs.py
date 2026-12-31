@@ -2,7 +2,7 @@
 
 - `glyph-chain` over the builds of `engine/build-blood/fixtures/glyph-chain/`, with the chain's four files, and over those of `fixtures/emit/`, with the emission's six files as well, as `glyph_chain_build_tests.blood` and `emit_build_tests.blood` run them.
 - `kern-inventory` over each case of `fixtures/kern-inventory/`, once for the document, with the case's canned answers where it has them, and once with `--kern-request`, as `kern_inventory_cases_tests.blood` runs them.
-- `explain` of every text of one or two symbols of `fixtures/explain/sets.json` under each configuration that `probe` walks, and `probe` of the same texts, as `command_line_tests.blood` reads them.
+- `explain` of every text of one or two symbols of the checkout `fixtures/explain/sets/` under each configuration that `probe` walks, and `probe` of the same texts, as `command_line_tests.blood` reads them.
 - `check-pins` over the pins of `engine/sweep-blood/fixtures/pins/` and the mini font, as `check_pins_tests.blood` runs it.
 - `ams spec load` of each store of `engine/spec-blood/fixtures/cases/`, in one folder that holds the schema and every store, with the store's ledger where its `case.json` holds it to one. The command line asks for the whole registry where it names a ledger, while `case_tests.blood` loads a store held to its ledger without, so such a store that lacks a rune file of the registry is refused here and loads there.
 
@@ -244,20 +244,24 @@ def inventory_runs() -> list[ProgramRun]:
 
 
 def explain_runs() -> list[ProgramRun]:
-    """`explain` of every text of one or two of `EXPLAIN_SYMBOLS` over `sets.json` under each of `PROBED_CONFIGS`, and `probe` of the same texts."""
+    """`explain` of every text of one or two of `EXPLAIN_SYMBOLS` over the checkout `sets/`, laid with the schemas, under each of `PROBED_CONFIGS`, and `probe` of the same texts."""
     texts = [
         *EXPLAIN_SYMBOLS,
         *(f"{first}:{second}" for first in EXPLAIN_SYMBOLS for second in EXPLAIN_SYMBOLS),
     ]
-    files = {"sets.json": (BUILD / "explain" / "sets.json").read_bytes()}
+    store = BUILD / "explain" / "sets"
+    files = {
+        f"checkout/{path.relative_to(store).as_posix()}": path.read_bytes()
+        for path in sorted(store.rglob("*.yaml"))
+    }
+    files.update({f"checkout/engine/schema/{path.name}": path.read_bytes() for path in SCHEMA.glob("*.json")})
+    root = f"--root={AT}/checkout"
     case = "build-blood/fixtures/explain/sets"
     runs = []
     for config in PROBED_CONFIGS:
         flags = [] if config == "default" else ["--features", config.replace("+", ",")]
-        runs.append(
-            _run(f"{case}/explain-{config}", "build", ["explain", f"{AT}/sets.json", *texts, *flags], files)
-        )
-    runs.append(_run(f"{case}/probe", "build", ["probe", f"{AT}/sets.json", *texts], files))
+        runs.append(_run(f"{case}/explain-{config}", "build", ["explain", root, *texts, *flags], files))
+    runs.append(_run(f"{case}/probe", "build", ["probe", root, *texts], files))
     return runs
 
 

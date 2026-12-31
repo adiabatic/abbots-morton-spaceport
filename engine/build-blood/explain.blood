@@ -8,8 +8,17 @@
 //
 // A boundary's block is one line that says whether it splits the run, and so is that of a letter under an isolated overlay, where nothing settles. Another letter's block has the candidates in the order they rank, each with its stance, entry, junction, join count and prospect, and `->` before the settled cell; the candidates eliminated before the ranking, each with the stage, what happened, and in brackets the record that did it, `[<file>:<path>]`, where there is one; `decided by:` the stage that chose the winner, with the runner-up; the `joint:` line of a realization tie; each `note:`; and `settled:` the label, the junction and the connector pixels on it. An absent height is `none`. The words for the stages, the eliminations and the notes are the engine's.
 //
-// `ams explain` leaves an empty line between two reports.
+// `ams explain [--root=<checkout>] <sequence>... [--features a,b]...` loads the rune files of the checkout, the one the program stands in unless `--root` names another, and leaves an empty line between two reports. It settles over the whole alphabet, whatever the alphabet switch says.
 namespace ams_build
+
+pub const EXPLAIN_USAGE: str = "usage: ams explain [--root=<checkout>] <sequence>... [--features a,b | --features=a,b]..."
+priv const EXPLAIN_HELP: str = """
+    <sequence>  colon-separated positions, each a rune's name (qsMay), a boundary token (space, zwnj,
+                namer-dot) or a hexadecimal code point (E665, U+E665, 0xE665)
+    --features  stylistic sets, comma-separated (ss03 or ss03,ss05); may be given more than once
+    --root      the checkout whose rune files settle the sequences, by default the program's own
+
+    """
 
 /// The label of a boundary: the glyph it ships as.
 pub fn boundary_label(kind: ams_kernel.TokenKind) -> str {
@@ -97,15 +106,33 @@ priv fn push_letter_report(mut out: str, index: ams_kernel.Index, outcome: Outco
     out.push("\n  settled: $label   junction=${index.height_text(settled.junction())}   extension=${settled.extension()}")
 }
 
+/// The checkout of a command line of `explain` or of `probe`, loaded over the runes `alphabet` names, or over every rune: the spec, and what messages call it. What the loader warns of goes to standard error, a `[warn]` line each.
+pub fn settling_spec(line: SettleLine, alphabet: Option<str>) -> (ams_kernel.Index, str) needs { std.sys.Host, ams_sweep.Posix } fails { BuildError } {
+    let checkout = Checkout.at(checkout_of(line.root, running_program(.None)?)?, .None)
+    let loaded = checkout.load_runes(alphabet)?
+    for warning in loaded.warnings { ams_sweep.write_err("[warn] $warning\n") }
+    (dump_index(loaded.dump)?, checkout.runes())
+}
+
 /// Settles each sequence of the command line under the configuration its features name, and writes each one's report and a newline, with an empty line between two reports.
-pub fn explain_command(rest: [str]) -> u8 needs { std.sys.Host } fails { BuildError, BadUsage } {
+pub fn explain_command(rest: [str]) -> u8 needs { std.sys.Host, ams_sweep.Posix } fails { BuildError, BadUsage } {
+    if asks_help(rest) {
+        write_answer("$EXPLAIN_USAGE\n$EXPLAIN_HELP")?
+        return 0
+    }
     let line = settle_line(rest)?
     if line.texts.is_empty() { fail bad_usage() }
-    let index = read_spec_index(line.spec)?
+    let (index, spec) = settling_spec(line, .None)?
+    write_answer(explain_answer(index, spec, line)?)?
+    0
+}
+
+/// The answer of `explain` to a command line over a spec, which messages call `spec`.
+priv fn explain_answer(index: ams_kernel.Index, spec: str, line: SettleLine) -> str fails { BuildError } {
     let features = line.features ?? []
     let requests: Vec<SettleRequest> = []
     for text in line.texts { requests.push(SettleRequest.new(parse_sequence(index, text)?, features)) }
-    let settler = Settler.new(index, line.spec, true)
+    let settler = Settler.new(index, spec, true)
     let answers = settler.settle(index, requests)?
     let out = ""
     for at in 0..requests.len() {
@@ -113,6 +140,5 @@ pub fn explain_command(rest: [str]) -> u8 needs { std.sys.Host } fails { BuildEr
         push_report(mut out, index, requests[at], answers[at])
         out.push("\n")
     }
-    write_answer(out)?
-    0
+    out
 }

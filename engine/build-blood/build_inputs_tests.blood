@@ -1,0 +1,54 @@
+// The checkout a command works on, and the directory a build of candidate rune files goes to.
+namespace ams_build
+
+/// The root a command line and the program it runs by come to, or why they come to none.
+priv fn root_told(given: Option<str>, program: str) -> str needs { std.sys.Fs } { checkout_of(given, program) catch { BuildError { message } => message.clone() } }
+
+test "a command works on the checkout its program stands in unless it is given another" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("ams-checkout")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        // The folder's own path may lead through links, as it does on macOS.
+        let root = std.sys.Fs.resolve(dir.path())?
+        let program = "$root/engine/blood-target/ams"
+        std.sys.Fs.make_dir_all("$root/engine/blood-target")?
+        assert root_told(.None, program) == "$program stands in no checkout: name one with --root=<checkout>"
+        std.sys.Fs.make_dir_all("$root/engine/ams-blood")?
+        assert root_told(.None, program) == root && root_told(.None, "$root/engine/../engine/blood-target/ams") == root
+        // Linux names a program that a build has replaced this way.
+        assert root_told(.None, "$program (deleted)") == root
+        for other in ["$root/ams", "/ams", "$root/engine/blood-target/deeper/ams"] { assert root_told(.None, other).starts_with("$other stands in no checkout") }
+        for named in ["/elsewhere", "."] { assert root_told(.Some(named.clone()), program) == named }
+        assert root_told(.Some(""), program) == "--root= names no checkout"
+    }
+}
+
+test "a build of candidates makes its directory, and takes neither the live build's nor one under it" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("ams-candidates")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = "${dir.path()}/checkout"
+        let own = "$root/engine/out/build"
+        std.sys.Fs.make_dir_all("$root/engine/out")?
+        std.sys.Fs.symlink("checkout/engine/out", "${dir.path()}/linked")?
+        for (directory, why) in [
+            (own.clone(), "overwrites the live table"), ("$own/", "overwrites the live table"), ("$root/engine/out/../out/build", "overwrites the live table"), ("${dir.path()}/linked/build", "overwrites the live table"),
+            ("$own/candidates", "in the directory that holds the live build"), ("${dir.path()}/linked/build/a/b", "in the directory that holds the live build"),
+        ] {
+            let made = try make_candidate_home(root, directory)
+            assert made is .Err(refused) && refused.message.starts_with("refusing --directory=$directory: ") && refused.message.contains(why)
+        }
+        assert !std.sys.Fs.exists(own)?
+        for directory in ["$root/engine/out/build-candidates", "${dir.path()}/a/b"] {
+            for _ in 0..2 { make_candidate_home(root, directory)? }
+            assert ams_sweep.is_directory(directory)
+        }
+        put_text("${dir.path()}/file", "")?
+        // A path that leads nowhere yet might come to the live build's directory once it is made.
+        for (directory, why) in [("${dir.path()}/file/under", "Not a directory (os error 20)"), ("$root/engine/out/missing/../build", "No such file or directory (os error 2)"), ("", "No such file or directory (os error 2)")] {
+            let made = try make_candidate_home(root, directory)
+            assert made is .Err(refused) && refused.message == "--directory=$directory: $why"
+        }
+        assert !std.sys.Fs.exists(own)? && !std.sys.Fs.exists("$root/engine/out/missing")?
+    }
+}

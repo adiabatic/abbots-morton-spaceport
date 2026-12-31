@@ -193,7 +193,7 @@ def test_this_checkouts_store_goes_on_the_first_request_as_the_loader_dumps_it(b
     )
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        dump = spec_load.default_dump(switch=False)
+        dump = spec_load.default_dump()
     assert seen == [dump]
 
 
@@ -242,7 +242,7 @@ def test_a_store_that_does_not_load_ends_the_build_on_one_line(builds, tmp_path,
     """The spec goes on the first request of a build with a snapshot, so a rune store the loader refuses ends that build: with one line, `review.build:` and the loader's message, its issues joined, rather than a traceback, before the binary runs."""
     _accepted, edited, taken = builds
 
-    def refused(*, switch):
+    def refused():
         raise spec_load.SpecError.from_issues(
             [
                 spec_load.SpecIssue("qsPea.yaml", "records[0]", "a bad record"),

@@ -214,7 +214,7 @@ def write_spec(spec, repo_root: Path, path: Path) -> Path:
         elif Path(repo_root).resolve() == REPO_ROOT.resolve():
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore")
-                path.write_bytes(spec_load.default_dump(switch=False))
+                path.write_bytes(spec_load.default_dump())
         else:
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore")

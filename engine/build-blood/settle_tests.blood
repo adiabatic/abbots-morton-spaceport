@@ -69,16 +69,21 @@ test "tokens fail before anything settles and overlay texts first" {
 priv fn line_told(arguments: [str]) -> str {
     let line = settle_line(arguments) catch { BadUsage { line } => { return line ?? "usage" } }
     let features = if line.features is .Some(names) { std.text.join(names, ",") } else { "none" }
-    "${line.spec} ${std.text.join(line.texts, ",")} $features"
+    "${line.root ?? "-"} ${std.text.join(line.texts, ",")} $features"
 }
 
-test "a command line names its spec, its texts and its features" {
-    assert line_told(["spec.json", "qsMay:qsIt", "--features=ss03,,ss05", "U+E650", "--features", "ss02"]) == "spec.json qsMay:qsIt,U+E650 ss03,ss05,ss02"
-    assert line_told(["spec.json", "E650", "--features="]) == "spec.json E650 "
-    assert line_told(["spec.json", "E650"]) == "spec.json E650 none"
-    for stray in ["--bogus", "-x", "-", "-1", "-h", "--feat=ss03"] { assert line_told(["spec.json", "E650", stray.clone()]) == "unknown flag $stray" }
+test "a command line names its texts, its features and its checkout, in any order" {
+    assert line_told(["qsMay:qsIt", "--features=ss03,,ss05", "U+E650", "--root=/checkout", "--features", "ss02"]) == "/checkout qsMay:qsIt,U+E650 ss03,ss05,ss02"
+    assert line_told(["E650", "--features="]) == "- E650 "
+    assert line_told(["E650"]) == "- E650 none"
+    for stray in ["--bogus", "-x", "-", "-1", "-h", "--feat=ss03", "--root"] { assert line_told(["E650", stray.clone()]) == "unknown flag $stray" }
     let wanting = "--features takes a list of feature names after it"
-    assert line_told(["spec.json", "--features"]) == wanting && line_told(["spec.json", "--features", "-1x"]) == wanting
+    assert line_told(["--features"]) == wanting && line_told(["--features", "-1x"]) == wanting
+}
+
+test "a command line asks for help wherever the flag stands" {
+    for line in [["-h", "E650"], ["E650", "--help"], ["--features", "-h"]] { assert asks_help(line) }
+    assert !asks_help(["E650", "help", "--helpful"]) && !asks_help([])
 }
 
 test "a configuration is named by its features in name order" {

@@ -1,10 +1,10 @@
 // `ams build`: the build of a checkout. It reads the checkout itself ([`BuildInputs.load`]), makes the whole run's request from it and runs it in this process ([`run_stages`]), checks what the run left (the defect gate, the Manual's pins and the kern inventory's positions), and records what the files were made from once they pass.
 //
-//     ams build --root=<checkout> [--directory=<build directory>] [--rune-files=<directory>] [--runes=<names>] [--commit=<commit>] [--fresh-tables] [--kern-only]
+//     ams build [--root=<checkout>] [--directory=<build directory>] [--rune-files=<directory>] [--runes=<names>] [--commit=<commit>] [--fresh-tables] [--kern-only]
 //               [--kernel-threads=<n>] [--replay-threads=<n>] [--outgoing-threads=<n>]
-//     ams build --root=<checkout> [--runes=<names>] --stamps
+//     ams build [--root=<checkout>] [--runes=<names>] --stamps
 //
-// `--rune-files` builds candidate rune files in place of the checkout's own, into a `--directory` of the caller's, with every stage and gate of a build and no record left, since the stamps are the checkout's. `--runes` narrows the alphabet to the runes it names, and the stamps say so. `--commit` is the commit the read-back's line names. `--fresh-tables` runs the kernel whatever the table-reuse record says. A width not given is the one its variable states (`AMS_KERNEL_THREADS`, `AMS_REPLAY_THREADS`, `AMS_LIGATURE_OUTGOING_THREADS`), or else the cores the process may run on, and none is more than those.
+// The checkout is the one the program stands in unless `--root` names another ([`checkout_of`]). `--rune-files` builds candidate rune files in place of the checkout's own, into a `--directory` of the caller's, with every stage and gate of a build and no record left, since the stamps are the checkout's. The build makes that directory, and refuses the checkout's own build directory and any under it ([`make_candidate_home`]). `--runes` narrows the alphabet to the runes it names, and the stamps say so. `--commit` is the commit the read-back's line names. `--fresh-tables` runs the kernel whatever the table-reuse record says. A width not given is the one its variable states (`AMS_KERNEL_THREADS`, `AMS_REPLAY_THREADS`, `AMS_LIGATURE_OUTGOING_THREADS`), or else the cores the process may run on, and none is more than those.
 //
 // `--stamps` reads the checkout and builds nothing. Its answer is what a build of it stamps its files with and looks for tables to reuse by, `{"format": "ams-build-stamps/1", "tables", "reuse", "runes", "replay"}` ([`BuildStamps`]), or for a checkout that does not load the red answer below.
 //
@@ -26,7 +26,7 @@
 // - `summary`: the object `pipeline_summary.json` holds, or null.
 // - `peaks`: the table build's kernel's `{"resident", "footprint"}` in bytes, or null where no kernel ran.
 //
-// A red exits 0 with its answer. A usage mistake exits 2, an error of the program's own 1, and a stop signal as `run_watch.blood` says, all with nothing on standard output.
+// A red exits 0 with its answer, but a build of candidates, which a person runs by hand, exits 1 with it and tells the red's message on standard error too. A usage mistake exits 2, an error of the program's own 1, and a stop signal as `run_watch.blood` says, all with nothing on standard output.
 namespace ams_build
 
 priv const BUILD_ANSWER_FORMAT: str = "ams-build/1"
@@ -42,7 +42,7 @@ priv const NAMED_REFUSALS: [str; 5] = ["GlyphChainError", "FontCompileError", "R
 
 /// What the command line asks for.
 priv struct BuildPlan {
-    root: str,
+    root: Option<str> = .None,
     directory: Option<str> = .None,
     rune_files: Option<str> = .None,
     runes: Option<str> = .None,
@@ -73,7 +73,7 @@ pub fn running_program(given: Option<str>) -> str needs { ams_sweep.Posix } fail
 
 /// Reads the arguments after the command's name.
 priv fn plan_build(rest: [str]) -> BuildPlan fails { BadUsage } {
-    let plan = BuildPlan { root: "" }
+    let plan = BuildPlan {}
     for argument in rest {
         if argument == "--fresh-tables" {
             plan.fresh_tables = true
@@ -90,7 +90,7 @@ priv fn plan_build(rest: [str]) -> BuildPlan fails { BadUsage } {
         let at = argument.find("=") catch { NotFound => fail unknown_flag(argument) }
         let value = argument[at + 1..].clone()
         match argument[0..at] {
-            "--root" => plan.root = value,
+            "--root" => plan.root = .Some(value),
             "--directory" => plan.directory = .Some(value),
             "--rune-files" => plan.rune_files = .Some(value),
             "--runes" => plan.runes = .Some(value),
@@ -101,7 +101,6 @@ priv fn plan_build(rest: [str]) -> BuildPlan fails { BadUsage } {
             _ => fail unknown_flag(argument),
         }
     }
-    if plan.root.is_empty() { fail BadUsage { line: .Some("build takes --root=<checkout>") } }
     if plan.rune_files.is_some() && (plan.directory.is_none() || plan.kern_only) { fail BadUsage { line: .Some("--rune-files takes a --directory of its own, and builds the whole font") } }
     if plan.kern_only && plan.fresh_tables { fail BadUsage { line: .Some("--kern-only builds no tables, so it takes no --fresh-tables") } }
     plan
@@ -213,19 +212,21 @@ priv fn digests_told(digests: ams_spec.DataDigests) -> Vec<str> {
     lines
 }
 
-/// Reads a checkout and stamps it. The digests are taken before the files are read, so an edit saved while they are read leaves stamps that name what no build has read, and the next build does not take this one's files for its own. A checkout that does not load is a red.
+/// Reads a checkout and stamps it, once a build of candidates has its directory. The digests are taken before the files are read, so an edit saved while they are read leaves stamps that name what no build has read, and the next build does not take this one's files for its own. A checkout that does not load is a red.
 priv fn load_work(plan: BuildPlan, runs_by: Option<str>, watch: RunWatch) -> Result<BuildWork, BuildRed> needs { std.sys.Host, ams_sweep.Posix } fails { RunFailure } {
     let lines = RunLines { timings: true, limit: BUILD_GRACE }
     let program = running_program(runs_by) catch { BuildError { message } => fail run_failure(message) }
+    let root = checkout_of(plan.root, program) catch { BuildError { message } => fail run_failure(message) }
+    if plan.rune_files.is_some() && plan.directory is .Some(directory) { make_candidate_home(root, directory) catch { BuildError { message } => fail run_failure(message) } }
     let mark = file_mark(program)
     let record = ProgramRecord.read(program) catch { BuildError { message } => fail run_failure(message) }
-    let read = try ams_spec.data_digests(plan.root)
+    let read = try ams_spec.data_digests(root)
     let digests = match move read {
         .Ok(found) => found,
         .Err(error) => { return .Err(build_red(.Found, "load", "the data of the checkout: ${error.message}")) },
     }
     let since = phase_begins(watch, lines, "spec_load")?
-    let loaded = try BuildInputs.load(Checkout { rune_files: plan.rune_files.clone(), ..Checkout.at(plan.root, plan.directory) }, plan.runes)
+    let loaded = try BuildInputs.load(Checkout { rune_files: plan.rune_files.clone(), ..Checkout.at(root, plan.directory) }, plan.runes)
     phase_ends(watch, lines, "spec_load", since, "")?
     match move loaded {
         .Ok(inputs) => {
@@ -259,12 +260,12 @@ priv fn width_of(asked: Option<u64>, variable: str, cores: u64) -> u64 needs { s
 }
 
 /// What a build asks beside its inputs, from the command line and the environment.
-priv fn BuildPlan.ask(plan: BuildPlan, program: str) -> BuildAsk needs { std.tasks.Tasks, std.sys.Env } fails { BuildError } {
+priv fn BuildPlan.ask(plan: BuildPlan, work: BuildWork) -> BuildAsk needs { std.tasks.Tasks, std.sys.Env } fails { BuildError } {
     let cores = std.num.max(std.tasks.Tasks.width(), 1)
     BuildAsk {
-        program: program.clone(),
-        relink_lock: relink_lock_of(program),
-        claims: ams_sweep.path_in(plan.root, "var/cycle"),
+        program: work.program.clone(),
+        relink_lock: relink_lock_of(work.program),
+        claims: work.inputs.checkout.path("var/cycle"),
         commit: plan.commit.clone(),
         kernel_threads: width_of(plan.kernel_threads, "AMS_KERNEL_THREADS", cores)?,
         replay_threads: width_of(plan.replay_threads, "AMS_REPLAY_THREADS", cores)?,
@@ -302,7 +303,7 @@ priv fn BuildWork.settle_reuse(work: BuildWork, answer: RunAnswer, watch: RunWat
 
 /// A whole build.
 priv fn full_build(plan: BuildPlan, work: BuildWork, watch: RunWatch) -> BuildEnded needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } fails { RunFailure } {
-    let ask = plan.ask(work.program) catch { BuildError { message } => { return BuildEnded { red: .Some(build_red(.Refused, "load", message)) } } }
+    let ask = plan.ask(work) catch { BuildError { message } => { return BuildEnded { red: .Some(build_red(.Refused, "load", message)) } } }
     // What it reads now is of the checkout too, the allow-list among it.
     let request = work.inputs.run_request(work.stamps, ask) catch { BuildError { message } => { return BuildEnded { red: .Some(build_red(.Found, "load", message)) } } }
     let record = work.inputs.checkout.built(STAGE_A_RECORD)
@@ -512,6 +513,7 @@ priv fn whole_build(plan: BuildPlan, runs_by: Option<str>, watch: RunWatch) need
         .Err(red) => BuildEnded { red: .Some(red) },
     }
     answer_run(ended.text(), BUILD_GRACE)?
+    if plan.rune_files.is_some() && ended.red is .Some(red) { fail run_failure(red.message) }
 }
 
 /// Runs `build` over the arguments after its name, and answers its exit status. `runs_by` is the program whose record stamps the build and that runs its kernels, or None for this one.

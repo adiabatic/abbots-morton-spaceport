@@ -827,6 +827,18 @@ def test_a_run_that_gives_no_answer_is_a_red_with_what_ended_it(
     assert _filed_red(False, "", command) == ("FAILED", [said])
 
 
+def test_a_red_build_of_candidates_is_an_answer_though_it_exits_1(stand_in, tmp_path):
+    """`ams build --rune-files` ends by its red, for the person who runs it by hand, with the answer written as any build's."""
+    stand_in("""
+red = {"kind": "found", "stage": "defects", "message": "1 defect-gate error(s)"}
+print(json.dumps({"format": "ams-build/1", "red": red, "replaced": True, "settled": False, "lines": [], "summary": {"defect_errors": ["E-CONTACT"]}, "peaks": None}))
+sys.exit("ams: 1 defect-gate error(s)")
+""")
+    answer = run_build.build_candidates(tmp_path / "runes", tmp_path / "out")
+    assert answer.red == run_build.Red("found", "defects", "1 defect-gate error(s)")
+    assert answer.summary == {"defect_errors": ["E-CONTACT"]}
+
+
 def _pass_summaries() -> dict[str, dict]:
     return {
         "pipeline": {"defect_errors": []},

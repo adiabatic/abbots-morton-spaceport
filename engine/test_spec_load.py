@@ -592,19 +592,18 @@ def test_each_ligature_stance_records_the_trailing_stance_it_takes_kern_records_
 
 
 def test_the_default_dump_is_the_dump_of_the_spec_the_loader_rebuilds(spec):
-    """`default_dump`, the dump the explain and probe command lines hand the program, is byte for byte the dump `kernel_io` writes for the spec `load_spec` rebuilds from the same load, and the switch narrows it only when asked to."""
-    assert spec_load.default_dump(switch=False) == kernel_io.spec_bytes(spec)
+    """`default_dump`, the dump the corpus build and the snapshot commands hand the program, is byte for byte the dump `kernel_io` writes for the spec `load_spec` rebuilds from the same load."""
+    assert spec_load.default_dump() == kernel_io.spec_bytes(spec)
 
 
 def test_the_switch_reaches_the_binary(spec, monkeypatch):
-    """`load_default_spec` hands the alphabet switch to the binary as `--runes=`, which narrows the whole store's spec as `narrowed` does, and refuses a ligature without its components; `default_dump` follows the switch only with `switch` set."""
+    """`load_default_spec` hands the alphabet switch to the binary as `--runes=`, which narrows the whole store's spec as `narrowed` does, and refuses a ligature without its components; `default_dump` does not follow the switch."""
     monkeypatch.setenv(spec_load.RUNES_ENV, "qsTea, qsUtter,qsDay_qsUtter,qsDay")
     small = load_default_spec()
     expected = spec_load.narrowed(spec, ["qsDay", "qsDay_qsUtter", "qsTea", "qsUtter"])
     assert small.narrowed and list(small.runes) == list(expected.runes)
     assert small == expected
-    assert spec_load.default_dump(switch=True) == kernel_io.spec_bytes(expected)
-    assert spec_load.default_dump(switch=False) == kernel_io.spec_bytes(spec)
+    assert spec_load.default_dump() == kernel_io.spec_bytes(spec)
     monkeypatch.setenv(spec_load.RUNES_ENV, "qsDay,qsDay_qsUtter")
     with pytest.raises(SpecError, match="names ligatures without every component they name: qsDay_qsUtter"):
         load_default_spec()

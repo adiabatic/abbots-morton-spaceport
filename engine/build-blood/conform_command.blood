@@ -1,8 +1,8 @@
 // `ams conform`: gate:conform's sweep ([`run_conformance`]) over the build of a checkout.
 //
-//     ams conform --root=<checkout> [--directory=<build directory>] [--runes=<names>] [--max-length=<n>] [--jobs=<n>] [--lifeline=<path>]
+//     ams conform [--root=<checkout>] [--directory=<build directory>] [--runes=<names>] [--max-length=<n>] [--jobs=<n>] [--lifeline=<path>]
 //
-// It loads the checkout as `ams build` does, refuses a build whose tables' stamp is not the one a build of this checkout by this program gives, and sweeps the font beside them. `--max-length` is the longest text of a settlement configuration, [`REPLAY_MAX_LENGTH`] unless it is given, and `--jobs` how many units run at once, the cores unless it is given. `--lifeline` is a pipe the caller holds the other end of: when that closes, the caller is gone and the sweep stops, since it holds no lock and what it reads may be replaced.
+// It loads the checkout as `ams build` does, the one the program stands in unless `--root` names another ([`checkout_of`]), refuses a build whose tables' stamp is not the one a build of this checkout by this program gives, and sweeps the font beside them. `--max-length` is the longest text of a settlement configuration, [`REPLAY_MAX_LENGTH`] unless it is given, and `--jobs` how many units run at once, the cores unless it is given. `--lifeline` is a pipe the caller holds the other end of: when that closes, the caller is gone and the sweep stops, since it holds no lock and what it reads may be replaced.
 //
 // **The answer.** One line on standard output, `{"format": "ams-conform/1", "refused": …, "summary": …}`: why the build is none to sweep, or null, and what `conform_summary.json` holds with the examples of its divergences, or null. Both exit 0, a sweep that found divergences among them. A failed unit, a checkout that does not load and a program that was built again while its units started from it exit 1 with `ams: ` and the reason on standard error, and a stop signal with 128 and its number, with no summary written.
 namespace ams_build
@@ -10,7 +10,7 @@ namespace ams_build
 priv const CONFORM_ANSWER_FORMAT: str = "ams-conform/1"
 
 priv struct ConformPlan {
-    root: str,
+    root: Option<str> = .None,
     directory: Option<str> = .None,
     runes: Option<str> = .None,
     max_length: u64 = REPLAY_MAX_LENGTH,
@@ -19,12 +19,12 @@ priv struct ConformPlan {
 }
 
 priv fn plan_conform(rest: [str]) -> ConformPlan fails { BadUsage } {
-    let plan = ConformPlan { root: "" }
+    let plan = ConformPlan {}
     for argument in rest {
         let at = argument.find("=") catch { NotFound => fail unknown_flag(argument) }
         let value = argument[at + 1..].clone()
         match argument[0..at] {
-            "--root" => plan.root = value,
+            "--root" => plan.root = .Some(value),
             "--directory" => plan.directory = .Some(value),
             "--runes" => plan.runes = .Some(value),
             "--max-length" => plan.max_length = flag_count("--max-length", value)?,
@@ -33,7 +33,6 @@ priv fn plan_conform(rest: [str]) -> ConformPlan fails { BadUsage } {
             _ => fail unknown_flag(argument),
         }
     }
-    if plan.root.is_empty() { fail BadUsage { line: .Some("conform takes --root=<checkout>") } }
     plan
 }
 
@@ -52,10 +51,10 @@ priv fn conform_answer(refused: Option<str>, summary: Option<ams_sweep.SweepSumm
 }
 
 /// The checkout loaded and stamped, as a build of it by this program would be.
-priv fn stamped_checkout(plan: ConformPlan, program: str) -> (BuildInputs, BuildStamps) needs { std.sys.Fs } fails { BuildError } {
+priv fn stamped_checkout(plan: ConformPlan, root: str, program: str) -> (BuildInputs, BuildStamps) needs { std.sys.Fs } fails { BuildError } {
     let record = ProgramRecord.read(program)?
-    let digests = ams_spec.data_digests(plan.root) catch { ams_spec.PyErr { message, .. } => fail build_failure("the data of the checkout: $message") }
-    let inputs = BuildInputs.load(Checkout.at(plan.root, plan.directory), plan.runes)?
+    let digests = ams_spec.data_digests(root) catch { ams_spec.PyErr { message, .. } => fail build_failure("the data of the checkout: $message") }
+    let inputs = BuildInputs.load(Checkout.at(root, plan.directory), plan.runes)?
     let stamps = BuildStamps.of(inputs, digests, record)
     (inputs, stamps)
 }
@@ -65,7 +64,7 @@ pub fn conform_command(rest: [str], runs_by: Option<str>, unit_program: Option<s
     let plan = plan_conform(rest)?
     let program = running_program(runs_by)?
     let mark = file_mark(program)
-    let (inputs, stamps) = stamped_checkout(plan, program)?
+    let (inputs, stamps) = stamped_checkout(plan, checkout_of(plan.root, program)?, program)?
     let ask = ConformAsk { max_length: plan.max_length, jobs: plan.jobs ?? std.num.max(std.tasks.Tasks.width(), 1), relink_lock: relink_lock_of(program), unit_program: unit_program.clone() }
     // Before anything here starts a thread, which would take the signals the watch blocks. Until now a stop ends the process at once.
     let watch = ams_sweep.StopWatch.open(plan.lifeline) catch { ams_sweep.SweepError { message } => fail build_failure(message) }

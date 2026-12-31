@@ -102,8 +102,8 @@ class Answer:
 
 
 def _answered(ran: build_exec.Followed, command: str, form: str) -> dict[str, Any]:
-    """The JSON object a command of the program answered. Raises `ams_program.RunError` for a run that gave none."""
-    if ran.status != 0:
+    """The JSON object a command of the program answered, which a red build of candidates does with exit status 1. Raises `ams_program.RunError` for a run that gave none."""
+    if ran.status != 0 and not (ran.status == 1 and ran.stdout):
         raise ams_program.RunError(ran.message or f"the program exited {ran.status} on {command}")
     try:
         answer = json.loads(ran.stdout)
@@ -139,8 +139,7 @@ def build(
 
 
 def build_candidates(rune_files: Path, directory: Path) -> Answer:
-    """Build the font from the rune files in `rune_files` into `directory`, over the rest of this checkout, with every stage and gate of a build and none of what vouches for one: its files carry a stamp that is no checkout's, and the same one whatever built them."""
-    directory.mkdir(parents=True, exist_ok=True)
+    """Build the font from the rune files in `rune_files` into `directory`, over the rest of this checkout, with every stage and gate of a build and none of what vouches for one: its files carry a stamp that is no checkout's, and the same one whatever built them. The program refuses `engine/out/build` and any directory under it, and makes any other."""
     options = [f"--rune-files={rune_files}", f"--directory={directory}"]
     alphabet = spec_load.alphabet_token()
     if alphabet is not None:

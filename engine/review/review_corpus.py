@@ -231,7 +231,7 @@ def _dump_spec(spec, repo_root: Path, path: Path) -> Path:
     elif repo_root.resolve() == REPO_ROOT.resolve():
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            path.write_bytes(spec_load.default_dump(switch=False))
+            path.write_bytes(spec_load.default_dump())
     else:
         kernel_io.write_spec(quiet_spec(repo_root), path)
     return path

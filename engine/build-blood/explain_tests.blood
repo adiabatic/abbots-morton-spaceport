@@ -25,14 +25,6 @@ test "an empty text reports its header alone" {
     assert told_report(overlay_index(false), settle_request([], [])) == "sequence    config default\nsettled: "
 }
 
-test "an explain line without a text is a usage mistake, and every argument that starts with a hyphen is a flag" {
-    provide { std.sys.Host } {
-        assert command_told("explain", ["no-spec.json"]) == "usage" && command_told("explain", []) == "usage"
-        for stray in ["-E650", "-1x", "--help"] { assert command_told("explain", ["no-spec.json", "E650", stray.clone()]) == "unknown flag $stray" }
-        assert command_told("explain", ["no-spec.json", "E650", "--features", "--bogus"]) == "--features takes a list of feature names after it"
-    }
-}
-
 test "a report shows the ranking, each elimination with its record, the runner-up, the tiebreak and the notes" {
     let index = chain_index()
     let request = settle_request([0xE666, 0xE665], ["ss04"])

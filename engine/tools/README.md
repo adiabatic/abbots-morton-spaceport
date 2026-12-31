@@ -6,12 +6,13 @@ Start here:
 
 - `artifact_cycle.py` (`make artifact-cycle`; `make review-cycle`)
 - `verdict_ready.py` (`make verdict-ready`)
-- `probe.py`
 - `cycle_timings.py` (`make cycle-timings`)
 - `deep_sweep.py` (`make conform-deep`)
 - `build_fonts.py` (`make all`)
 - `release_fonts.py` (`make draft-release`)
 - `fault_kit.py`
 - `nested_lookup_kit.py`
+
+How a text settles is asked of the program: `make probe` and `make explain`.
 
 `console.py` is a library that defines the line protocol every in-house child of the cycle prints. Read it before adding output to anything the cycle spawns.
