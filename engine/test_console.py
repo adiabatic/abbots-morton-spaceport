@@ -48,17 +48,13 @@ def _bodies(out, name):
     return [match.group(2) for match in matches if match is not None and match.group(1) == name]
 
 
-def test_the_writers_print_the_four_protocol_prefixes():
+def test_the_writers_print_their_protocol_prefixes():
     sink = io.StringIO()
     console.phase("build_tables", file=sink)
-    console.progress(3, 6, "configurations", file=sink)
-    console.progress(8192, None, "units", file=sink)
     console.warn("green, but this pass recorded no green", file=sink)
     console.timing("build_tables", 243.05, file=sink)
     assert sink.getvalue().splitlines() == [
         "[phase] build_tables",
-        "[progress] 3/6 configurations",
-        "[progress] 8192/? units",
         "[warn] green, but this pass recorded no green",
         "[t] build_tables 243.1s",
     ]
@@ -80,11 +76,10 @@ def test_timing_writes_exactly_what_the_timings_journal_parses():
     ]
 
 
-def test_parse_line_reads_back_every_writer():
+def test_parse_line_reads_back_every_writer_and_a_counter():
     sink = io.StringIO()
     console.phase("enrich", file=sink)
-    console.progress(3, 6, "configurations", file=sink)
-    console.progress(8192, None, "units", file=sink)
+    sink.write("[progress] 3/6 configurations\n[progress] 8192/? units\n")
     console.warn("2 verdicts were kept aside as conflicts", file=sink)
     console.timing("enrich", 12.5, "(4 shards)", file=sink)
     assert [console.parse_line(line) for line in sink.getvalue().splitlines()] == [

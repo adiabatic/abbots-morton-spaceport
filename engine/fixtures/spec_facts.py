@@ -1,11 +1,12 @@
-"""Facts of a spec that tests hold the program or the rune files to, each worked out here from the spec alone: the features a settlement reads (`capability_features`), the combinations of stylistic sets its table is for (`table_sets`, `combined_configs`), and the records gated on a set that can fire in a text without a letter the set renames (`unconfined_records`)."""
+"""Facts of a spec that tests hold the program or the rune files to, each worked out here from the spec alone: the features a settlement reads (`capability_features`), the combinations of stylistic sets its table is for (`table_sets`, `combined_configs`), the marker renaming of a configuration (`raw_rename_map`), whether a configuration is an isolated overlay (`isolated_overlay_active`), and the records gated on a set that can fire in a text without a letter the set renames (`unconfined_records`)."""
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from itertools import combinations
 
 from engine.pipeline.labels import SETTLEMENT_CONFIGS, features_for_config
-from engine.pipeline.model import ResolvedSpec, raw_rename_map
+from engine.pipeline.model import ResolvedSpec, locked_glyph_name, marker_glyph_name, relevant_marker_features
 
 
 def capability_features(spec: ResolvedSpec) -> list[str]:
@@ -35,6 +36,26 @@ def combined_configs(spec: ResolvedSpec) -> tuple[str, ...]:
         for size in range(1, len(sets) + 1)
         for subset in combinations(sets, size)
         if frozenset(subset) not in named
+    )
+
+
+def raw_rename_map(spec: ResolvedSpec, features: frozenset[str]) -> dict[str, str]:
+    """Return the map from raw labels to their marker copies under `features`: each rune with marker copies for an active set maps to its marker copy, and its locked copy to the marker's locked copy."""
+    renames: dict[str, str] = {}
+    for rune_name in spec.runes:
+        relevant = frozenset(relevant_marker_features(spec, rune_name)) & features
+        if relevant:
+            marker = marker_glyph_name(rune_name, relevant)
+            renames[rune_name] = marker
+            renames[locked_glyph_name(rune_name)] = locked_glyph_name(marker)
+    return renames
+
+
+def isolated_overlay_active(spec: ResolvedSpec, features: Collection[str]) -> bool:
+    """Return whether any of `features` is registered with `overlay: isolated` (ss10), under which nothing settles and every junction is a break."""
+    return any(
+        feature in spec.registry.features and spec.registry.features[feature].overlay == "isolated"
+        for feature in features
     )
 
 

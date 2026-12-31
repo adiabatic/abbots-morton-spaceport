@@ -199,10 +199,6 @@ def phase(name: str, *, file: IO[str] | None = None) -> None:
     _write(PHASE + name, file)
 
 
-def progress(done: int, total: int | None, unit: str, *, file: IO[str] | None = None) -> None:
-    _write(f"{PROGRESS}{done}/{'?' if total is None else total} {unit}".rstrip(), file)
-
-
 def warn(text: str, *, file: IO[str] | None = None) -> None:
     _write(WARN + text, file)
 

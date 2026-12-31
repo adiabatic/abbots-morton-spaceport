@@ -17,6 +17,7 @@ from engine.tools import (
     cycle_paths,
     green_record,
     make_test_key,
+    suite_fonts,
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -156,8 +157,6 @@ def test_make_test_runs_for_an_edit_to_any_file_its_tests_read():
 
 def test_make_tests_font_lines_key_the_senior_and_what_mono_and_junior_are_built_from(tmp_path, monkeypatch):
     """`make_test_font_lines` keys the fonts the session publishes: the Senior's two styles under engine/out/build by content, its glyph-facts sidecar, whether it is current, the program, which loads the rune files, compiles Mono and Junior and checks the pins, and the spec's data. An edit to Python moves no line, and a change to the program's code its own line. Each of `MAKE_TEST_PARSED_FILES` is among the data lines, which a comment-only edit to the registry leaves alone and a swap of two of its `features:` keys moves, since test/test_shared.py reads their order."""
-    from engine.pipeline import glyph_facts
-
     root = tmp_path / "root"
     files = {
         "engine/pipeline/surface.py": "SURFACE = 1\n",
@@ -165,7 +164,7 @@ def test_make_tests_font_lines_key_the_senior_and_what_mono_and_junior_are_built
         "glyph_data/runes/qsMay.yaml": "rune: qsMay\n",
         "engine/out/build/Senior-Regular.otf": "not a font\n",
         "engine/out/build/Senior-Bold.otf": "not a bold font\n",
-        f"engine/out/build/{glyph_facts.FILE_NAME}": "{}\n",
+        suite_fonts.SENIOR_GLYPH_FACTS.as_posix(): "{}\n",
     }
     for rel, text in files.items():
         (root / rel).parent.mkdir(parents=True, exist_ok=True)

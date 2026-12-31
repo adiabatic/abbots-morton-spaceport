@@ -46,7 +46,7 @@ class TestIsolatedOverlay:
     """`OVERLAY_CONFIGS` is exactly the acceptance configurations whose features activate an `overlay: isolated` taste set, `COSMETIC_CONFIGS` exactly the rest that hold an `overlay: cosmetic` set, and `SETTLEMENT_CONFIGS` the others. For an overlay configuration the conformance sweep takes everything from the registry and the font's `hmtx`, and never calls the kernel; a cosmetic configuration settles as its settlement configuration does. The live registry knows every acceptance configuration's features."""
 
     def test_the_rosters_partition_the_acceptance_set_by_the_registry(self, spec):
-        from engine.pipeline.model import cosmetic_features, isolated_overlay_active
+        from engine.pipeline.model import cosmetic_features
         from engine.pipeline.spec_load import load_default_spec
 
         assert (
@@ -58,7 +58,7 @@ class TestIsolatedOverlay:
             overlays = tuple(
                 config
                 for config in labels.ACCEPTANCE_CONFIGS
-                if isolated_overlay_active(registry_spec, labels.features_for_config(config))
+                if spec_facts.isolated_overlay_active(registry_spec, labels.features_for_config(config))
             )
             assert overlays == labels.OVERLAY_CONFIGS
         live = load_default_spec()
@@ -68,7 +68,7 @@ class TestIsolatedOverlay:
             config
             for config in labels.ACCEPTANCE_CONFIGS
             if labels.features_for_config(config) & cosmetic_features(live)
-            and not isolated_overlay_active(live, labels.features_for_config(config))
+            and not spec_facts.isolated_overlay_active(live, labels.features_for_config(config))
         )
         assert cosmetic == labels.COSMETIC_CONFIGS
 

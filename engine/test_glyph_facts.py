@@ -7,8 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from engine.pipeline import glyph_facts
-from engine.tools import ams_program, pins_exec
+from engine.tools import ams_program, pins_exec, suite_fonts
 
 ENGINE = Path(__file__).resolve().parent
 MINI_FONT = ENGINE / "review" / "fixtures" / "mini" / "Senior-Regular.otf"
@@ -31,7 +30,7 @@ def test_the_checker_reads_each_kind_of_entry_the_build_writes(tmp_path: Path):
     assert carried["qsPea.full"].get("isolated") and carried["qsPea.full"].get("traits")
     assert carried["qsTea.full"].get("bitmap")
     facts = {**letters, "glyphs": {**letters["glyphs"], **carried}}
-    path = tmp_path / glyph_facts.FILE_NAME
+    path = tmp_path / suite_fonts.SENIOR_GLYPH_FACTS.name
     path.write_text(json.dumps(facts, indent=1, sort_keys=True) + "\n")
     font = tmp_path / MINI_FONT.name
     font.write_bytes(MINI_FONT.read_bytes())

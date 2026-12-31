@@ -15,7 +15,7 @@ from typing import Any
 
 import pytest
 
-from engine.fixtures import chain_runs, drawn_glyphs, table_readings, table_runs
+from engine.fixtures import chain_runs, drawn_glyphs, spec_facts, table_readings, table_runs
 from engine.pipeline import labels, model, row_delta
 from engine.pipeline import table as table_module
 from engine.test_glyph_chain_exec import kernable_spec
@@ -101,7 +101,7 @@ def combination_context_of(
 ) -> str:
     """How the labels of one combination's own rows, built alone (`build-tables --alone=`), read in the text a font shapes under that combination, as the walk's context lists them, written from the spec alone: each raw label the combination's sets rename with the copy it reads as, each letter class the rows name with its members as the table lists them, and each copy of a letter the text cannot hold under it. The rows name only raw labels, and the shipped rules name the copies, so a walk without the renames reads ·Tea as bare `qsTea` under ss03 and misses every rule that names its copy."""
     features = labels.features_for_config(config)
-    renames = model.raw_rename_map(spec, features)
+    renames = spec_facts.raw_rename_map(spec, features)
     lines = [f"rename\t{label}\t{name}" for label, name in sorted(renames.items())]
     lines += [f"class\t{name}\t{' '.join(members)}" for name, members in sorted(deep_classes.items())]
     foreign: set[str] = set()

@@ -11,7 +11,7 @@ import pytest
 from fontTools.ttLib import TTFont
 
 from engine.fixtures import compile_runs
-from engine.pipeline import glyph_facts, spec_load
+from engine.pipeline import spec_load
 from engine.pipeline.model import CellId
 from engine.fixtures.settlement import cell_label
 from engine.tools import ams_program, suite_fonts
@@ -243,7 +243,6 @@ def test_the_font_suite_reads_the_fonts_and_the_facts_where_the_program_puts_the
     named = dict(re.findall(r'\.(\w+) => "(\w+)",', body))
     assert {font.lower(): name for font, name in named.items()} == suite_fonts.FILE_PREFIXES
     assert '"$family-$style.otf"' in body
-    assert (
-        suite_fonts.glyph_facts_path(REPO_ROOT)
-        == REPO_ROOT / "engine" / "out" / "build" / glyph_facts.FILE_NAME
-    )
+    inputs = (REPO_ROOT / "engine" / "build-blood" / "build_inputs.blood").read_text(encoding="utf-8")
+    assert f'glyph_facts: own.built("{suite_fonts.SENIOR_GLYPH_FACTS.name}")' in inputs
+    assert suite_fonts.glyph_facts_path(REPO_ROOT).parent == REPO_ROOT / "engine" / "out" / "build"

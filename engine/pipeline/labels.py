@@ -8,7 +8,7 @@ from engine.pipeline.model import ResolvedSpec
 
 # The combinations of settlement sets that reports name: the `configs` column of kern.tsv, the kern inventory, the review's units and the sweeps' labels. Each is a configuration the font is accepted under; none has a table of its own, since the one table, `every-set` (`table.TABLE`), covers every combination.
 SETTLEMENT_CONFIGS = ("default", "ss03", "ss04", "ss05", "ss03+ss05", "ss07")
-# The isolated-overlay configurations (`model.isolated_overlay_active`). Nothing settles under them.
+# The configurations that hold a set the registry marks `overlay: isolated`. Nothing settles under them.
 OVERLAY_CONFIGS = ("ss10",)
 # The configurations that hold a cosmetic set (`model.cosmetic_features`), each of which settles as its settlement configuration does: ss06 as `default`, ss06+ss07 as ss07. A cosmetic set only redraws unjoined shapes after settlement.
 COSMETIC_CONFIGS = ("ss06", "ss06+ss07")

@@ -1,6 +1,6 @@
 """The shipped fonts' names, and the ones of them the font suite checks: the six fonts that `ams fonts` publishes under site/, which the root conftest has it do at the start of a session that collects the suite and reads here, and the glyph-facts sidecar the `data-expect` checker reads for the Senior, which stays beside the build under engine/out/build. gate:make-test's key hashes what they are published from (`make_test_key.make_test_font_lines`).
 
-The module imports nothing from the repo, so the root conftest can name the fonts without adding engine.pipeline to every engine test's closure (`engine.tools.cycle_paths` explains why that matters). The names restate the ones the program gives the fonts it publishes (`Variant.file_name` in engine/build-blood/assembly.blood) and `glyph_facts.FILE_NAME`, and engine/test_build_family.py holds them to both.
+The module imports nothing from the repo, so the root conftest can name the fonts without adding engine.pipeline to every engine test's closure (`engine.tools.cycle_paths` explains why that matters). The names restate the ones the program gives the fonts it publishes (`Variant.file_name` in engine/build-blood/assembly.blood) and the sidecar's (`BuildInputs.after_request` in engine/build-blood/build_inputs.blood), and engine/test_build_family.py holds them to both.
 """
 
 from __future__ import annotations

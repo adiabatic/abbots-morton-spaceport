@@ -226,7 +226,7 @@ def _check_configs(spec: ResolvedSpec, joins: JoinTable, configs: Sequence[str])
 
 
 def overlay_configs(spec: ResolvedSpec) -> tuple[str, ...]:
-    """Return the configuration token of each feature the registry marks `overlay: isolated` (`model.isolated_overlay_active`), sorted: the configurations under which every pair of letters is a break between their ss10 copies. `labels.OVERLAY_CONFIGS` restates the same set, and `engine/test_labels.py` checks it against the registry; the kernel's break collection reads the registry the same way (`overlay_configs` in `engine/kernel-blood/kern_breaks.blood`), and `resolve` checks that the two agree."""
+    """Return the configuration token of each feature the registry marks `overlay: isolated`, sorted: the configurations under which every pair of letters is a break between their ss10 copies. `labels.OVERLAY_CONFIGS` restates the same set, and `engine/test_labels.py` checks it against the registry; the kernel's break collection reads the registry the same way (`overlay_configs` in `engine/kernel-blood/kern_breaks.blood`), and `resolve` checks that the two agree."""
     return tuple(
         sorted(
             feature_config_token({tag})

@@ -434,30 +434,6 @@ def locked_glyph_name(raw_name: str) -> str:
     return f"{raw_name}.noentry"
 
 
-def raw_rename_map(spec: ResolvedSpec | None, features: frozenset[str]) -> dict[str, str]:
-    """Returns the marker renaming for a configuration, the map from raw labels to their marker copies: each rune with marker copies for an active set maps to its marker copy, and its locked copy maps to the marker's locked copy. The marker lookups rename every occurrence of such a rune before settlement runs, so settlement never sees its bare label. Returns an empty map when `spec` is None."""
-    renames: dict[str, str] = {}
-    if spec is None:
-        return renames
-    for rune_name in spec.runes:
-        relevant = frozenset(relevant_marker_features(spec, rune_name)) & features
-        if not relevant:
-            continue
-        marker = marker_glyph_name(rune_name, relevant)
-        renames[rune_name] = marker
-        renames[locked_glyph_name(rune_name)] = locked_glyph_name(marker)
-    return renames
-
-
-def isolated_overlay_active(spec: ResolvedSpec, features: Collection[str]) -> bool:
-    """Returns whether any active feature is registered with `overlay: isolated` (ss10). Under such a feature the emitted font replaces every letter's cmap glyph with its anchor-free `.ss10` copy before formation, so no ligature forms, nothing settles, and every junction is a break. Such a configuration has no settlement table, and consumers use the isolated stream instead: the sweep's expected glyphs (the overlay labels `ams sweep-facts` writes into the facts), and the font builder's overlay outcomes (`engine/build-blood/settle.blood`)."""
-    return any(
-        spec.registry.features.get(feature) is not None
-        and spec.registry.features[feature].overlay == "isolated"
-        for feature in features
-    )
-
-
 COSMETIC_OVERLAY = "cosmetic"
 
 
