@@ -49,7 +49,7 @@ test "a kernel under a lifeline answers what it answers without one, and ends as
             assert std.sys.Fs.read_text("$out/joins-every-set.tsv")? == whole_text("$LIFELINE_TABLE/joins-every-set.tsv")
             assert names_held(out) == ["joins-every-set.tsv", "settlement-every-set.tsv", "windows-every-set.tsv"]
             let missing = kernel_says(program_under(given, ["build-tables", "$out/none.json", out.clone(), "--inputs=x"])?)?
-            assert missing.2 == 1 && missing.0 == "" && missing.1.starts_with("ams-kernel: ")
+            assert missing.2 == 1 && missing.0 == "" && missing.1.starts_with("ams kernel: ")
             std.sys.Fs.remove_tree(out)?
         }
         for fd in [foreign.0, foreign.1, left.0] { close_file(fd) }

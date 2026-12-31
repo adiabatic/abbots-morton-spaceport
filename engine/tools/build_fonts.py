@@ -1,6 +1,6 @@
 """Publish the six shipped fonts, Mono, Junior and Senior in Regular and Bold, into site/ under their shipped file names (`uv run python -m engine.tools.build_fonts`, which `make all` runs with `--build`). The font suite's session publishes through the same function before it collects, without `--build`.
 
-Mono and Junior come from the rune files and the non-Quikscript glyph files, one compile by the build binary a font (`build_family.build_mono_and_junior`, through `compile_exec`), which need no settlement table, so they build while the tables are stale or absent. Senior is run_build's build: the command copies engine/out/build/Senior-Regular.otf and Senior-Bold.otf, and before it writes anything, and again right before the copy, it refuses with `StaleSeniorError`, naming the build command, when either is missing or no longer the build of its inputs (`senior_staleness`). `--build` runs that build first (`RUN_BUILD_COMMAND`) when the Senior is not current, as its `--kern-only` pass when that pass is enough (`kern_only_suffices`), and refuses only when the build fails. The glyph-facts sidecar the `data-expect` checker reads stays beside the build under engine/out/build (`glyph_facts.FILE_NAME`), so site/, which the deploy uploads whole, holds only what the site serves. The staleness decision reads run_build's own records:
+Mono and Junior come from the rune files and the non-Quikscript glyph files, one `ams compile` for both (`build_family.build_mono_and_junior`, through `compile_exec`), which need no settlement table, so they build while the tables are stale or absent. Senior is run_build's build: the command copies engine/out/build/Senior-Regular.otf and Senior-Bold.otf, and before it writes anything, and again right before the copy, it refuses with `StaleSeniorError`, naming the build command, when either is missing or no longer the build of its inputs (`senior_staleness`). `--build` runs that build first (`RUN_BUILD_COMMAND`) when the Senior is not current, as its `--kern-only` pass when that pass is enough (`kern_only_suffices`), and refuses only when the build fails. The glyph-facts sidecar the `data-expect` checker reads stays beside the build under engine/out/build (`glyph_facts.FILE_NAME`), so site/, which the deploy uploads whole, holds only what the site serves. The staleness decision reads run_build's own records:
 
 - the run_build green record (`cycle_paths.BUILD_GREEN`) must hold every line of the run_build skip key (`skip_keys.run_build_skip_lines`) as it reads on disk, a gate-side line aside (`skip_keys.gate_side_label`), since no font reads one, and must not be marked as one whose files a later run replaced (`green_record.artifacts_replaced`);
 - the Stage A record must be present (`fingerprint.read_stage_a`), since a build deletes it before its first write under engine/out/build and writes it back only once its gates pass, so its absence means a build that wrote there stopped or failed since the green one.
@@ -18,7 +18,6 @@ from pathlib import Path
 from typing import Sequence
 
 from engine.pipeline import (
-    build_exec,
     build_family,
     build_lock,
     compile_exec,
@@ -26,10 +25,9 @@ from engine.pipeline import (
     glyph_facts,
     run_build,
     run_build_gates,
-    spec_exec,
     spec_load,
 )
-from engine.tools import skip_keys
+from engine.tools import ams_program, skip_keys
 from engine.tools.green_record import artifacts_replaced, read_green_record
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -174,11 +172,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     ) as error:
         print(f"build_fonts: {error}", file=sys.stderr)
         return 1
-    except (spec_exec.SpecBuildError, spec_exec.SpecRunError) as error:
-        print(f"build_fonts: the spec loader's binary failed: {error}", file=sys.stderr)
-        return 1
-    except (build_exec.CompileError, build_exec.RunError) as error:
-        print(f"build_fonts: the build binary failed: {error}", file=sys.stderr)
+    except (ams_program.BuildError, ams_program.RunError) as error:
+        print(f"build_fonts: ams failed: {error}", file=sys.stderr)
         return 1
     for path in written:
         print(f"wrote {path.relative_to(REPO_ROOT) if path.is_relative_to(REPO_ROOT) else path}")

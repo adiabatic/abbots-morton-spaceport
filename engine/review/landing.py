@@ -1,8 +1,8 @@
 """The land's command line, and what the review server and the artifact cycle read of the land protocol.
 
-The land moves a pass's corpus into place and carries the verdict store onto it, beside a running review server, in one short section under the store's lock (`engine.review.store_lock`). It runs in the sweep binary, `ams-sweep land`, which the head of `engine/sweep-blood/land.blood` describes; the artifact cycle runs it as its land step (`artifact_cycle._do_land`), with the arguments `land_argv` writes, in a session of its own that no stop signal reaches, and reads the report it writes into the run directory (`REPORT_NAME`). The tree a land swaps out waits under a discard name beside the served corpus (`discard_paths`) until the cycle deletes it.
+The land moves a pass's corpus into place and carries the verdict store onto it, beside a running review server, in one short section under the store's lock (`engine.review.store_lock`). It is `ams sweep land`, which the head of `engine/sweep-blood/land.blood` describes; the artifact cycle runs it as its land step (`artifact_cycle._do_land`), with the arguments `land_argv` writes, in a session of its own that no stop signal reaches, and reads the report it writes into the run directory (`REPORT_NAME`). The tree a land swaps out waits under a discard name beside the served corpus (`discard_paths`) until the cycle deletes it.
 
-`LAND_PROTOCOL` and `code_digest` are what the review server advertises on /capabilities, and what the artifact cycle compares with the working tree before it keeps a listening server running through a pass. The digest covers the code on both sides of the protocol: the server's modules and this one, the programs' sources, among them the sweep binary's that decide the store's bytes, its lock and the land's steps, the modules the server answers its other routes from, and the ones its /status runs.
+`LAND_PROTOCOL` and `code_digest` are what the review server advertises on /capabilities, and what the artifact cycle compares with the working tree before it keeps a listening server running through a pass. The digest covers the code on both sides of the protocol: the server's modules and this one, the program's sources, among them the sweep package's that decide the store's bytes, its lock and the land's steps, the modules the server answers its other routes from, and the ones its /status runs.
 
 `clone_tree` is the copy-on-write copy of a tree the fault kit snapshots `engine/out` with.
 """
@@ -25,7 +25,7 @@ PROTOCOL_MODULES = (
     "store_lock.py",
     "landing.py",
 )
-# The modules the server's /status runs beside `status.py`, under `review_dir`'s parent: the table-diff components' computation (`status.table_diff_inputs`: the fingerprint, the current snapshot's record and the accept sweep's record), what git says of the pointer (`snapshot.git_facts`), and the sweep binary's staleness check and spawn (`sweep_binary.require_current`, which hashes the binary and its sources through `blood_build` and `build_record` and the HarfBuzz line through `harfbuzz_source`, the pin, and `blood_harfbuzz`, the library's command lines, and `snapshot_exec.run`, which reads the answer). The rows themselves are the sweep binary's, which /status spawns afresh each time, after the staleness check, so the digest need not cover the binary for them. `STATUS_TOOL_MODULES` names those under `review_dir`'s parent's `tools/`. engine/test_landing.py walks `status.py`'s imports and keeps the two lists and their reasoned exceptions exact.
+# The modules the server's /status runs beside `status.py`, under `review_dir`'s parent: the table-diff components' computation (`status.table_diff_inputs`: the fingerprint, the current snapshot's record and the accept sweep's record), what git says of the pointer (`snapshot.git_facts`), and the program's staleness check and spawn (`ams_program.require_current`, which hashes the binary and its sources through `blood_build` and `build_record` and the HarfBuzz line through `harfbuzz_source`, the pin, and `blood_harfbuzz`, the library's command lines, and `snapshot_exec.run`, which reads the answer). The rows themselves are those of `ams sweep review-status`, which /status spawns afresh each time, after the staleness check, so the digest need not cover the binary for them. `STATUS_TOOL_MODULES` names those under `review_dir`'s parent's `tools/`. engine/test_landing.py walks `status.py`'s imports and keeps the two lists and their reasoned exceptions exact.
 STATUS_MODULES = (
     "pipeline/fingerprint.py",
     "review/snapshot.py",
@@ -33,6 +33,7 @@ STATUS_MODULES = (
     "review/sweep_record.py",
 )
 STATUS_TOOL_MODULES = (
+    "ams_program.py",
     "blood_build.py",
     "blood_harfbuzz.py",
     "build_record.py",
@@ -54,11 +55,11 @@ def land_argv(
     keep_discard: bool = False,
     now: str | None = None,
 ) -> list[str]:
-    """The command line of the land (`ams-sweep land`): carry the store at `autosave` onto the corpus at `corpus`, swapping `staged` in for `live` when both are given and with `keep_discard` leaving the swapped-out tree for the caller, and write the report into `run_dir`. `now` fixes the time every write stamps, for the tests. One of `staged` and `live` without the other, and `keep_discard` without them, raise `ValueError`, as the binary refuses them."""
+    """The command line of the land (`ams sweep land`): carry the store at `autosave` onto the corpus at `corpus`, swapping `staged` in for `live` when both are given and with `keep_discard` leaving the swapped-out tree for the caller, and write the report into `run_dir`. `now` fixes the time every write stamps, for the tests. One of `staged` and `live` without the other, and `keep_discard` without them, raise `ValueError`, as the binary refuses them."""
     if (staged is None) != (live is None) or (keep_discard and staged is None):
         raise ValueError("the land swaps `staged` in for `live`: give both, or neither and no `keep_discard`")
     argv = [
-        str(sweep_binary.BINARY),
+        *sweep_binary.COMMAND,
         "land",
         "--autosave",
         str(autosave),
@@ -77,7 +78,7 @@ def land_argv(
 
 
 def served_paths(review_dir: Path) -> list[Path]:
-    """Return the files the server's other routes run, as the code digest covers them: `SERVED_MODULES` under `review_dir`, and every module of the pipeline and validation trees beside it (`review_dir`'s parent's `pipeline/` and `validation/`). The kerning routes run the kern stage, the spec loader, the table reader, the inventory's Manual digest and the build driver's minting, and those import across both trees, so the trees are named whole, as `fingerprint.pipeline_code_paths` names them for the corpus, without the kernel and the font compile. The routes run the programs as the binaries a build left, spawned afresh for each drawing of the glyphs and check of kerned breaks (`minting.draw`), each kern resolution (`kernel_exec.resolve_kern`) and each live kern preview (`compile_exec.with_kern`), so a restart would not change which binary answers. The modules of engine/tools the trees import are width and telemetry code or reached only through functions the routes never call (`engine/test_landing.py` walks the routes' imports to check it), so an edit there cannot change an answer. Globbing the two trees costs a fraction of what walking their imports would at every boot and every pass's probe."""
+    """Return the files the server's other routes run, as the code digest covers them: `SERVED_MODULES` under `review_dir`, and every module of the pipeline and validation trees beside it (`review_dir`'s parent's `pipeline/` and `validation/`). The kerning routes run the kern stage, the spec loader, the table reader, the inventory's Manual digest and the build driver's minting, and those import across both trees, so the trees are named whole, as `fingerprint.pipeline_code_paths` names them for the corpus, without the kernel and the font compile. The routes run the program a build left, spawned afresh for each drawing of the glyphs and check of kerned breaks (`minting.draw`), each kern resolution (`kernel_exec.resolve_kern`) and each live kern preview (`compile_exec.with_kern`), so a restart would not change what answers. The modules of engine/tools the trees import are width and telemetry code or reached only through functions the routes never call (`engine/test_landing.py` walks the routes' imports to check it), so an edit there cannot change an answer. Globbing the two trees costs a fraction of what walking their imports would at every boot and every pass's probe."""
     review_dir = Path(review_dir)
     paths = [review_dir / name for name in SERVED_MODULES]
     for tree in ("pipeline", "validation"):
@@ -86,7 +87,7 @@ def served_paths(review_dir: Path) -> list[Path]:
 
 
 def code_digest(review_dir: Path) -> str:
-    """Return the digest of the code the land protocol depends on: `PROTOCOL_MODULES` under `review_dir`, and the programs' sources without their whole-line comments (`blood_build.key_lines`), since the sweep binary's write the store the server reads and take the lock its saves take (`verdict_store.blood`, `pyform.blood`, `json_doc.blood`, `store_lock.blood` and `land.blood` in `engine/sweep-blood`); of the modules the server answers its other routes from and the pipeline and validation trees those run (`served_paths`); and of the ones the server's /status runs beside `status.py` (`STATUS_MODULES` under `review_dir`'s parent, and `STATUS_TOOL_MODULES` under its `tools/`). The server takes it at boot from the files on disk, and the cycle from the working tree, so a server whose code differs from the tree's is never trusted to run through a pass. A server started before a change to one of the modules its /status runs would go on with the code it loaded: computing the components the old way, which could call a stale corpus ready, or judging the binary stale by sources the tree no longer lists, so the next pass that writes under it restarts it."""
+    """Return the digest of the code the land protocol depends on: `PROTOCOL_MODULES` under `review_dir`, and the program's sources without their whole-line comments (`blood_build.key_lines`), since the sweep package's write the store the server reads and take the lock its saves take (`verdict_store.blood`, `pyform.blood`, `json_doc.blood`, `store_lock.blood` and `land.blood` in `engine/sweep-blood`); of the modules the server answers its other routes from and the pipeline and validation trees those run (`served_paths`); and of the ones the server's /status runs beside `status.py` (`STATUS_MODULES` under `review_dir`'s parent, and `STATUS_TOOL_MODULES` under its `tools/`). The server takes it at boot from the files on disk, and the cycle from the working tree, so a server whose code differs from the tree's is never trusted to run through a pass. A server started before a change to one of the modules its /status runs would go on with the code it loaded: computing the components the old way, which could call a stale corpus ready, or judging the binary stale by sources the tree no longer lists, so the next pass that writes under it restarts it."""
     review_dir = Path(review_dir)
     paths = [(name, review_dir / name) for name in PROTOCOL_MODULES]
     paths += [(path.relative_to(review_dir.parent).as_posix(), path) for path in served_paths(review_dir)]

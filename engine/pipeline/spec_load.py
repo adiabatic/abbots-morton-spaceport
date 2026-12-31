@@ -1,10 +1,10 @@
-"""Load the rune files, the script registry, the kern glyph file and the ligature-omission ledger into a `ResolvedSpec`, through the spec loader, `ams-spec` (`engine/spec-blood`, which `spec_exec` builds and runs). The loader reads every file with its YAML 1.2 reader, checks each against its schema under engine/schema/, runs the lints, resolves the records, holds the right-facing ligature omissions to their ledger and checks the kern records; `engine/spec-blood/load.blood` says how it reads a store, and `engine/spec-blood/yaml.blood` what it refuses that a YAML 1.1 reader would read. `load_spec` runs one `ams-spec load` and rebuilds the whole spec from the three documents it writes (`resolved_spec`), re-raises each of the load's warnings as a `SpecWarning`, and raises a store the loader refuses as a `SpecError` with every issue's file, path, line and message.
+"""Load the rune files, the script registry, the kern glyph file and the ligature-omission ledger into a `ResolvedSpec`, through the spec loader, `ams spec` (`engine/spec-blood`, which `spec_exec` runs). The loader reads every file with its YAML 1.2 reader, checks each against its schema under engine/schema/, runs the lints, resolves the records, holds the right-facing ligature omissions to their ledger and checks the kern records; `engine/spec-blood/load.blood` says how it reads a store, and `engine/spec-blood/yaml.blood` what it refuses that a YAML 1.1 reader would read. `load_spec` runs one `ams spec load` and rebuilds the whole spec from the three documents it writes (`resolved_spec`), re-raises each of the load's warnings as a `SpecWarning`, and raises a store the loader refuses as a `SpecError` with every issue's file, path, line and message.
 
 A rune's `kern:` block becomes its `Rune.kern` (`model.KernBlock`), which the kernel's spec dump leaves out; the kern payload carries it, and the extras carry the other fields the dump leaves out, each rune's `cosmetic:` records and the registry's variation sequences and kern glyphs. Ligature outgoing inheritance records which trailing stance each ligature stance takes its kern records from (`KernBlock.inherits`); the kern stage applies them (`engine/kernel-blood/kern_records.blood`, **Tiers.**).
 
 The alphabet switch, `AMS_RUNES` (`RUNES_ENV`), narrows `load_default_spec` to a small alphabet for the fault kit: the whole store loads and resolves first, and the loader narrows it to the runes the switch names (`--runes=`, `narrowed` in `engine/spec-blood/load.blood`, which `narrowed` here restates for a spec already in memory). Everything that reads the alphabet reads it from the spec, `alphabet.ALPHABET` included, every stamp over a build carries the switch's token while it is set (`alphabet_token`), and the entry points that write the live tree refuse it outside the kit (`small_alphabet_refusal`). A spec the switch narrows to fewer runes than the store holds carries `model.ResolvedSpec.narrowed`, which the kern stage reads and no dump or stamp does, so the kern stage leaves stale records to the whole alphabet's build (`engine/kernel-blood/kern_records.blood`, **Precedence.**).
 
-`read_yaml` reads texts with the loader's own YAML reader (`ams-spec read-yaml`), so a caller that hashes or checks a file the loader reads, a rune file, the registry or the kern glyph file, reads it as the loader does: `fingerprint` and the review server's kern block writer and routes (`engine/review/kern_writer.py`, `engine/review/kern_routes.py`). `read_glyph_files` reads texts as the font compile reads a glyph file (`ams-spec read-glyph-files`), for the keys that say whether a font is the build of the files on disk (`fingerprint.font_data_lines`).
+`read_yaml` reads texts with the loader's own YAML reader (`ams spec read-yaml`), so a caller that hashes or checks a file the loader reads, a rune file, the registry or the kern glyph file, reads it as the loader does: `fingerprint` and the review server's kern block writer and routes (`engine/review/kern_writer.py`, `engine/review/kern_routes.py`). `read_glyph_files` reads texts as the font compile reads a glyph file (`ams spec read-glyph-files`), for the keys that say whether a font is the build of the files on disk (`fingerprint.font_data_lines`).
 """
 
 from __future__ import annotations
@@ -29,6 +29,7 @@ from engine.pipeline.model import (
     ResolvedSpec,
     VariationSelector,
 )
+from engine.tools import ams_program
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_RUNES_DIR = REPO_ROOT / "glyph_data" / "runes"
@@ -44,7 +45,7 @@ RUNES_ENV = "AMS_RUNES"
 CYCLE_RUN_ENV = "AMS_CYCLE_RUN"
 FAULT_KIT_RUN = "fault-kit"
 ALPHABET_LABEL = "alphabet"
-# The formats of the documents `ams-spec load`, `ams-spec read-yaml` and `ams-spec read-glyph-files` write.
+# The formats of the documents `ams spec load`, `ams spec read-yaml` and `ams spec read-glyph-files` write.
 LOAD_FORMAT = "ams-spec-load/1"
 YAML_FORMAT = "ams-spec-yaml/1"
 GLYPH_FILES_FORMAT = "ams-spec-glyph-files/1"
@@ -109,7 +110,7 @@ def load_arguments(
     omissions_path: Path | None = None,
     runes: str | None = None,
 ) -> list[str]:
-    """Return the arguments after the subcommand that make `ams-spec` load the store `load_spec` names: the checkout's own rune store held to `DEFAULT_LIGATURE_OMISSIONS_PATH` when no ledger is given and any other store to none, file labels relative to `REPO_ROOT`, and with `runes`, a value in the alphabet switch's form, the spec narrowed to the runes it names."""
+    """Return the arguments after the subcommand that make `ams spec` load the store `load_spec` names: the checkout's own rune store held to `DEFAULT_LIGATURE_OMISSIONS_PATH` when no ledger is given and any other store to none, file labels relative to `REPO_ROOT`, and with `runes`, a value in the alphabet switch's form, the spec narrowed to the runes it names."""
     runes_dir = Path(runes_dir)
     if omissions_path is None and runes_dir.resolve() == DEFAULT_RUNES_DIR.resolve():
         omissions_path = DEFAULT_LIGATURE_OMISSIONS_PATH
@@ -138,19 +139,19 @@ def _refusal(error: dict) -> Exception:
         )
     failure = _FAILURES.get(kind) if isinstance(kind, str) else None
     if failure is None or not isinstance(message, str):
-        return spec_exec.SpecRunError(f"ams-spec load answered an error it does not name: {error!r}")
+        return spec_exec.SpecRunError(f"ams spec load answered an error it does not name: {error!r}")
     return failure(message)
 
 
 def _load_document(arguments: Sequence[str]) -> dict[str, Any]:
-    """Run `ams-spec load` with `arguments` (`load_arguments`) and return its `ams-spec-load/1` document, the warnings re-raised as `SpecWarning`s in their order, or raise what the load refused with (`_refusal`). Raises `spec_exec.SpecRunError` for a binary that answers with anything else."""
-    spec_exec.ensure_built()
+    """Run `ams spec load` with `arguments` (`load_arguments`) and return its `ams-spec-load/1` document, the warnings re-raised as `SpecWarning`s in their order, or raise what the load refused with (`_refusal`). Raises `spec_exec.SpecRunError` for a binary that answers with anything else."""
+    ams_program.ensure_built()
     answer = spec_exec.run(["load", *arguments])
     if answer.returncode not in (0, 1) or not answer.stdout:
-        raise spec_exec.SpecRunError(f"ams-spec load exited {answer.returncode}: {answer.stderr.strip()}")
+        raise spec_exec.SpecRunError(f"ams spec load exited {answer.returncode}: {answer.stderr.strip()}")
     document = json.loads(answer.stdout)
     if not isinstance(document, dict) or document.get("format") != LOAD_FORMAT:
-        raise spec_exec.SpecRunError(f"ams-spec load answered something other than an {LOAD_FORMAT} document")
+        raise spec_exec.SpecRunError(f"ams spec load answered something other than an {LOAD_FORMAT} document")
     for message in document["warnings"]:
         warnings.warn(message, SpecWarning, stacklevel=3)
     if document["error"] is not None:
@@ -159,7 +160,7 @@ def _load_document(arguments: Sequence[str]) -> dict[str, Any]:
 
 
 def resolved_spec(dump: Any, kern: Any, extras: Any) -> ResolvedSpec:
-    """Return the whole `ResolvedSpec` from the three documents `ams-spec load` writes, each parsed from its JSON: the dump (`kernel_io.spec_of`'s form, with its format marker), the kern payload (`kernel_io.kern_payload`'s) and the extras (`{"cosmetic": {rune: [CosmeticRecord, ...]}, "variation_sequences": [[selector, VariationSelector], ...], "kern_glyphs": [...], "labels": {set: label}}`), every record through the dump's codec. Raises ValueError for a document that is not one of these or names other runes than the dump."""
+    """Return the whole `ResolvedSpec` from the three documents `ams spec load` writes, each parsed from its JSON: the dump (`kernel_io.spec_of`'s form, with its format marker), the kern payload (`kernel_io.kern_payload`'s) and the extras (`{"cosmetic": {rune: [CosmeticRecord, ...]}, "variation_sequences": [[selector, VariationSelector], ...], "kern_glyphs": [...], "labels": {set: label}}`), every record through the dump's codec. Raises ValueError for a document that is not one of these or names other runes than the dump."""
     if not isinstance(dump, dict) or dump.get("format") != kernel_io.SPEC_FORMAT:
         raise ValueError(f"not an {kernel_io.SPEC_FORMAT} dump")
     spec = kernel_io._decode(ResolvedSpec, {key: item for key, item in dump.items() if key != "format"})
@@ -221,7 +222,7 @@ def load_default_spec() -> ResolvedSpec:
 
 
 def default_dump(*, switch: bool) -> bytes:
-    """Return the spec dump of this checkout's store as `kernel_io.spec_bytes` writes it (`ams-spec/1`, newline included), taken from the loader's document without rebuilding the spec, narrowed to the alphabet switch's runes when `switch` is true and the switch is set. It warns and raises as `load_spec` does. The explain and probe command lines hand it to `ams-build` (`build_exec.run_command_line`)."""
+    """Return the spec dump of this checkout's store as `kernel_io.spec_bytes` writes it (`ams-spec/1`, newline included), taken from the loader's document without rebuilding the spec, narrowed to the alphabet switch's runes when `switch` is true and the switch is set. It warns and raises as `load_spec` does. The explain and probe command lines hand it to `ams explain` and `ams probe` (`build_exec.run_command_line`)."""
     runes = os.environ.get(RUNES_ENV) if switch else None
     document = _load_document(
         load_arguments(DEFAULT_RUNES_DIR, DEFAULT_REGISTRY_PATH, DEFAULT_SCHEMA_DIR, runes=runes)
@@ -287,11 +288,11 @@ class YamlRefused(ValueError):
         self.line = line
 
 
-# What `read_yaml` and `read_glyph_files` have read, by the `ams-spec` subcommand that read it and its text: what the text reads to, or its refusal. The fingerprints read every rune file and glyph file again and again in one process, and the review server's kern routes read every block on every `GET /kern`, so a text already read costs no process. It is emptied when it would pass `_TEXTS_READ_CAP` texts.
+# What `read_yaml` and `read_glyph_files` have read, by the `ams spec` subcommand that read it and its text: what the text reads to, or its refusal. The fingerprints read every rune file and glyph file again and again in one process, and the review server's kern routes read every block on every `GET /kern`, so a text already read costs no process. It is emptied when it would pass `_TEXTS_READ_CAP` texts.
 _TEXTS_READ: dict[tuple[str, str], Any] = {}
 _TEXTS_READ_CAP = 4096
 _TEXTS_READ_LOCK = threading.Lock()
-# The audit event `_read_texts` raises with the program's name for every call, so a recorder of what a call depends on (engine/conftest.py's) credits the spec loader to a caller whose texts an earlier caller in this process read, which starts no process of the binary. engine/tools/closure_record.py's `PROGRAM_EVENT` names the same event, and engine/test_contracts_closure.py holds the two equal.
+# The audit event `_read_texts` raises with the name of the loader's group of commands for every call, so a recorder of what a call depends on (engine/conftest.py's) credits the spec loader to a caller whose texts an earlier caller in this process read, which starts no process of the binary. engine/tools/closure_record.py's `PROGRAM_EVENT` names the same event, and engine/test_contracts_closure.py holds the two equal.
 PROGRAM_EVENT = "ams.program"
 
 
@@ -302,27 +303,27 @@ def _universal_newlines(text: str) -> str:
 def _read_texts(
     command: str, answer_format: str, texts: Sequence[str], value: Callable[[dict[str, Any]], Any]
 ) -> list[Any]:
-    """Return, for each of `texts` in order, `value` of the entry `ams-spec <command>` answers for it in its document of the format `answer_format`, or a `YamlRefused` for a text it refuses. The texts not read before in this process (`_TEXTS_READ`) are read in one process of the binary. Every call raises `PROGRAM_EVENT`, since what it returns is the binary's answer whether or not this call started the process that gave it."""
-    sys.audit(PROGRAM_EVENT, spec_exec.PACKAGE)
+    """Return, for each of `texts` in order, `value` of the entry `ams spec <command>` answers for it in its document of the format `answer_format`, or a `YamlRefused` for a text it refuses. The texts not read before in this process (`_TEXTS_READ`) are read in one process of the binary. Every call raises `PROGRAM_EVENT`, since what it returns is the binary's answer whether or not this call started the process that gave it."""
+    sys.audit(PROGRAM_EVENT, spec_exec.GROUP)
     with _TEXTS_READ_LOCK:
         known = {text: _TEXTS_READ[command, text] for text in texts if (command, text) in _TEXTS_READ}
     unread = list(dict.fromkeys(text for text in texts if text not in known))
     if unread:
-        spec_exec.ensure_built()
+        ams_program.ensure_built()
         answer = spec_exec.run([command], stdin=json.dumps(unread).encode("utf-8"))
         if answer.returncode != 0:
             raise spec_exec.SpecRunError(
-                f"ams-spec {command} exited {answer.returncode}: {answer.stderr.strip()}"
+                f"ams spec {command} exited {answer.returncode}: {answer.stderr.strip()}"
             )
         document = json.loads(answer.stdout)
         if not isinstance(document, dict) or document.get("format") != answer_format:
             raise spec_exec.SpecRunError(
-                f"ams-spec {command} answered something other than an {answer_format} document"
+                f"ams spec {command} answered something other than an {answer_format} document"
             )
         read = document["texts"]
         if not isinstance(read, list) or len(read) != len(unread):
             raise spec_exec.SpecRunError(
-                f"ams-spec {command} answered for other texts than the {len(unread)} it was given"
+                f"ams spec {command} answered for other texts than the {len(unread)} it was given"
             )
         for text, entry in zip(unread, read):
             known[text] = YamlRefused(entry["error"], entry["line"]) if "error" in entry else value(entry)
@@ -334,7 +335,7 @@ def _read_texts(
 
 
 def read_yaml(texts: Sequence[str]) -> list[list[Any] | YamlRefused]:
-    """Read each text with the loader's YAML reader, as the loader reads a file, and return, in order, its documents as JSON values (none for a text that holds no document, one otherwise) or the reader's refusal (`YamlRefused`). The texts not read before in this process are read in one `ams-spec read-yaml` process. A mapping key reads as Python's `json.dumps` writes it: an integer key as its decimal digits, a boolean as `true` or `false`, null as `null`. The values are shared with every later caller that reads the same text, so a caller builds new containers instead of changing the ones it is given."""
+    """Read each text with the loader's YAML reader, as the loader reads a file, and return, in order, its documents as JSON values (none for a text that holds no document, one otherwise) or the reader's refusal (`YamlRefused`). The texts not read before in this process are read in one `ams spec read-yaml` process. A mapping key reads as Python's `json.dumps` writes it: an integer key as its decimal digits, a boolean as `true` or `false`, null as `null`. The values are shared with every later caller that reads the same text, so a caller builds new containers instead of changing the ones it is given."""
     return _read_texts(
         "read-yaml",
         YAML_FORMAT,
@@ -352,7 +353,7 @@ class GlyphFileRead:
 
 
 def read_glyph_files(texts: Sequence[str]) -> list[GlyphFileRead | YamlRefused]:
-    """Read each text as the font compile reads a glyph file or the glyph-name map, and return, in order, what it reads to or its refusal (`YamlRefused`). The texts not read before in this process are read in one `ams-spec read-glyph-files` process, and the answers are shared as `read_yaml`'s are."""
+    """Read each text as the font compile reads a glyph file or the glyph-name map, and return, in order, what it reads to or its refusal (`YamlRefused`). The texts not read before in this process are read in one `ams spec read-glyph-files` process, and the answers are shared as `read_yaml`'s are."""
     return _read_texts(
         "read-glyph-files",
         GLYPH_FILES_FORMAT,

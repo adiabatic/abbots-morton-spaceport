@@ -1,4 +1,4 @@
-"""Run the sweep facts in the build binary, `ams-build sweep-facts` (`engine/build-blood/sweep_facts.blood`, whose opening comment specifies the request, the facts and the answer): the facts file every `ams-sweep sweep-font` unit reads for a font. gate:conform's sweep and `make conform-deep` write it through `sweep_run_exec.facts_written` before the sweep driver starts, and the sweeps' session build (`engine/fixtures/sweep_cases.py`) writes its own with it.
+"""Write the sweep facts with `ams sweep-facts` (`engine/build-blood/sweep_facts.blood`, whose opening comment specifies the request, the facts and the answer): the facts file every `ams sweep sweep-font` unit reads for a font. gate:conform's sweep and `make conform-deep` write it through `sweep_run_exec.facts_written` before the sweep driver starts, and the sweeps' session build (`engine/fixtures/sweep_cases.py`) writes its own with it.
 
 `request_document` writes the request: the glyph chain's `inputs`, `table` and `cosmetic` fields as `glyph_chain_exec.request_document` writes them (`table_field`, `cosmetic_field`, which `engine/test_sweep_boundary.py` holds to the glyph chain's request), the font, the kern assignment's path or None, and where the facts go. `run` hands the binary the spec's dump (`kernel_exec._spec_dump`) and the request, written into a scratch directory it removes when it ends, and reaps the process with its peaks (`peak_rss.reap_peaks_bytes`); `decode` reads the answer. `sweep_facts` puts the three together.
 
@@ -20,13 +20,14 @@ from typing import Any
 from engine.pipeline import build_exec, kernel_exec, table
 from engine.pipeline.model import ResolvedSpec
 from engine.tools.peak_rss import ReapedPeaks, reap_peaks_bytes
+from engine.tools import ams_program
 
 REQUEST_FORMAT = "ams-sweep-facts-request/2"
 ANSWER_FORMAT = "ams-sweep-facts-answer/1"
-ERROR_PREFIX = "ams-build: "
+ERROR_PREFIX = "ams: "
 
 
-class SweepFactsRunError(build_exec.RunError):
+class SweepFactsRunError(ams_program.RunError):
     """The binary refused its input (its exit 1), with its message, did not build or start, or answered or failed other than its module doc specifies."""
 
 
@@ -96,17 +97,17 @@ def request_document(
 
 @contextmanager
 def _starting() -> Iterator[None]:
-    """Raise what keeps the binary from starting, `build_exec`'s errors or the system's as the binary is built, its input written or its process spawned, as `SweepFactsRunError` with its message."""
+    """Raise what keeps the binary from starting, `ams_program`'s errors or the system's as the binary is built, its input written or its process spawned, as `SweepFactsRunError` with its message."""
     try:
         yield
-    except (build_exec.CompileError, build_exec.RunError, OSError) as error:
+    except (ams_program.BuildError, ams_program.RunError, OSError) as error:
         raise SweepFactsRunError(str(error)) from None
 
 
 def run(spec: ResolvedSpec, request: Mapping[str, Any], *, timings: bool = False) -> Ran:
     """Run the binary on `spec` and `request` and return what it wrote (`Ran`), `timings` asking for its `[t]` lines. Raises `SweepFactsRunError` for a binary that does not build or start, for input that cannot be written, for an exit other than 0, with the binary's message for its exit 1, and for stderr on a clean exit unasked for."""
     with _starting():
-        build_exec.ensure_built()
+        ams_program.ensure_built()
         dump = kernel_exec._spec_dump(spec)
         directory = tempfile.TemporaryDirectory()
     with directory as scratch:

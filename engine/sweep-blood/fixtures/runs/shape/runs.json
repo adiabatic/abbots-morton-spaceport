@@ -73,7 +73,7 @@
   "input": "E650\nzz\n",
   "expect": {
    "status": 1,
-   "refused": "ams-sweep: - line 2: \"zz\" is not a code point in hexadecimal"
+   "refused": "ams sweep: - line 2: \"zz\" is not a code point in hexadecimal"
   }
  },
  {
@@ -86,7 +86,7 @@
   ],
   "expect": {
    "status": 2,
-   "refused": "usage: ams-sweep shape <font> <texts> [--features=a,b] [--no-kern]"
+   "refused": "usage: ams sweep shape <font> <texts> [--features=a,b] [--no-kern]"
   }
  }
 ]

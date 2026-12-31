@@ -70,7 +70,7 @@ EDITED = _edited_spec((DAY, "ss03"))
 
 @pytest.fixture(autouse=True)
 def _patient_with_other_workers(monkeypatch):
-    """Let a test wait for the sweep binary's relink lock, which the workers take turns at."""
+    """Let a test wait for the relink lock, which the workers take turns at."""
     monkeypatch.setattr(sweep_binary, "BUSY_WAIT_SECONDS", sweep_binary.TIMEOUT)
 
 

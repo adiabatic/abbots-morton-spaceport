@@ -1,13 +1,12 @@
-"""Build and run `ams-build`, the binary that makes a build, which links the kernel's code and settles in process: the Blood package `engine/build-blood`. The opening comment of `engine/build-blood/main.blood` lists the subcommands, each with the file whose opening comment gives its request and its answer.
+"""Run the font builder's commands, `ams <command>`, which make a build and settle in process: the Blood package `engine/build-blood`. The opening comment of `engine/build-blood/main.blood` lists the subcommands, each with the file whose opening comment gives its request and its answer. `engine/tools/ams_program.py` builds the program and holds the lock its starts take.
 
-The binary is built and spawned under the discipline `kernel_exec.LOCK_PATH`'s comment describes for the kernel, with a lock of its own: `build_binary` holds the lock exclusively through the compile and the new binary's first run, building through `blood_build.build`, which takes no source's modification time for its content, and `spawn` holds it shared for the spawn only, or, for a caller that must not wait out a build (the review app's live kern preview), refuses at once while a build holds it (`RelinkingError`), or when the binary is not the one its sources build (`StaleError`). `run` returns a clean run's stdout and raises on any other exit; `invoke` returns the exit status, stdout and stderr whatever they are. `run_command_line` is the command lines' path: `python -m engine.pipeline.explain` and `engine/tools/probe.py` are the binary's subcommands over the rune files' dump. `engine/pipeline/after_tables_exec.py` runs `after-tables`, and `engine/pipeline/glyph_chain_exec.py` `glyph-chain`, through `spawn`, and each decodes its answer.
+`spawn` waits for a build that is replacing the binary, or, for a caller that must not (the review app's live kern preview), refuses at once while a build holds the lock (`ams_program.BusyError`), or when the binary does not run the code on disk (`ams_program.StaleError`). `run` returns a clean run's stdout and raises on any other exit; `invoke` returns the exit status, stdout and stderr whatever they are. `run_command_line` is the command lines' path: `python -m engine.pipeline.explain` and `engine/tools/probe.py` are the program's subcommands over the rune files' dump. `follow` runs the commands that start kernels and replace a build's files.
 
-The module lives under `engine/pipeline`, in the tables' stamp (`fingerprint.pipeline_code_paths`), because every build runs the binary's after-tables run through it.
+The module lives under `engine/pipeline`, in the tables' stamp (`fingerprint.pipeline_code_paths`), because every build runs the program's after-tables run through it.
 """
 
 from __future__ import annotations
 
-import fcntl
 import os
 import subprocess
 import sys
@@ -20,163 +19,15 @@ from pathlib import Path
 from typing import IO
 
 from engine.pipeline import kernel_exec
-from engine.tools import blood_build, build_record
+from engine.tools import ams_program
 from engine.tools.peak_rss import ReapedPeaks, reap_peaks_bytes
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
-PACKAGE = "ams-build"
-BINARY = blood_build.binary(PACKAGE)
-LOCK_PATH = blood_build.relink_lock(PACKAGE)
-# How long a build, the first run after it, or a run is waited for before it is killed: a limit that stops a hung process, not one that bounds a slow one.
+# The builder's name among the groups of commands (`blood_build.GROUPS`).
+GROUP = "build"
+# How a command of the builder starts. A test puts a stand-in here.
+COMMAND = ams_program.command(GROUP)
+# How long a run is waited for before it is killed: a limit that stops a hung process, not one that bounds a slow one.
 TIMEOUT = 1800
-BUILD_TAIL_LINES = 20
-
-_BUILT = False
-
-
-class CompileError(RuntimeError):
-    """The compiler is absent or the binary did not build."""
-
-
-class RunError(RuntimeError):
-    """The binary is missing, gave no answer, or exited with an error."""
-
-
-class RelinkingError(RunError):
-    """A build of the binary holds the relink lock, and the caller asked not to wait for it."""
-
-
-class StaleError(RunError):
-    """The binary is not the one its sources build, and the caller builds nothing (`spawn` without `wait_for_relink`, `require_prebuilt`)."""
-
-
-class _RelinkLock:
-    def __init__(self, mode: int) -> None:
-        self._mode = mode
-        self._handle = None
-
-    def __enter__(self):
-        LOCK_PATH.parent.mkdir(parents=True, exist_ok=True)
-        self._handle = LOCK_PATH.open("w")
-        try:
-            fcntl.flock(self._handle, self._mode)
-        except BlockingIOError:
-            self._handle.close()
-            raise RelinkingError("a build of the build binary is relinking it") from None
-        return self
-
-    def __exit__(self, *_exc) -> None:
-        assert self._handle is not None
-        fcntl.flock(self._handle, fcntl.LOCK_UN)
-        self._handle.close()
-
-
-def _no_binary() -> RunError:
-    return RunError(
-        f"no build binary at {BINARY} — run `make build-build` first, or let the caller's build_binary() build it"
-    )
-
-
-def _stale() -> StaleError:
-    return StaleError(
-        f"the build binary at {BINARY} is not the one its sources build; run `make build-build` or a build"
-    )
-
-
-def _finish_first_exec_scan() -> None:
-    """Run the new binary with no arguments, to which it answers with its usage and exit 2, and wait for it to exit, so the file's first-exec scan has ended before the caller releases the lock (`kernel_exec._finish_first_exec_scan`)."""
-    try:
-        finished = subprocess.run([str(BINARY)], capture_output=True, timeout=TIMEOUT)
-    except FileNotFoundError:
-        raise _no_binary() from None
-    except subprocess.TimeoutExpired:
-        raise RunError(f"the build binary gave no answer within {TIMEOUT} seconds on its first run") from None
-    if finished.returncode != 2:
-        errors = finished.stderr.decode(errors="replace").strip()
-        raise RunError(f"the build binary exited {finished.returncode} on its first run: {errors}")
-
-
-def _source_paths() -> list[Path]:
-    return blood_build.source_paths(REPO_ROOT, PACKAGE)
-
-
-def sources_digest() -> str:
-    """The digest of what the binary is built from (`blood_build.sources_digest`)."""
-    return blood_build.sources_digest(REPO_ROOT, PACKAGE)
-
-
-def binary_stale() -> bool:
-    """Whether the binary is missing, or is not the one its sources build, as the record a build left beside it says (`build_record.current`)."""
-    return not build_record.current(BINARY, build_record.record_path(BINARY), sources_digest())
-
-
-def code_digest() -> str:
-    """`sources_digest` without the sources' whole-line comments, which the build keys leave out."""
-    return blood_build.code_digest(REPO_ROOT, PACKAGE)
-
-
-def runs_other_code() -> bool:
-    """Whether the binary is missing, or was built from sources that differ from the ones on disk in more than comments (`build_record.same_code`): what a caller that builds nothing refuses. An edit to comments alone moves no build key, so a pass over it builds no binary."""
-    # Sources that have not moved at all hold no other code, and hashing their files whole takes a fraction of the time that leaving their comments out does; the review app's kern preview asks this before every run.
-    return binary_stale() and not build_record.same_code(
-        BINARY, build_record.record_path(BINARY), code_digest()
-    )
-
-
-def build_binary(*, capture: bool = True) -> None:
-    """Build the binary in release mode, through `blood_build.build`, holding the relink lock exclusively through the build and the new binary's first run. With `capture` false, the compiler writes to this process's stdout and stderr as it runs, and a failure's exception quotes none of it. With `capture`, its output is held, so a line on stderr says when the binary is out of date (`binary_stale`) and the build may take a while."""
-    try:
-        with _RelinkLock(fcntl.LOCK_EX):
-            if capture and binary_stale():
-                sys.stderr.write("ams-build: compiling engine/build-blood in release mode\n")
-                sys.stderr.flush()
-            finished = blood_build.build(
-                binary=BINARY,
-                record=build_record.record_path(BINARY),
-                package=PACKAGE,
-                sources=sources_digest,
-                paths=_source_paths,
-                first_run=_finish_first_exec_scan,
-                capture=capture,
-                timeout=TIMEOUT,
-                code=code_digest,
-            )
-    except (
-        blood_build.BloodError,
-        build_record.SourcesMovedError,
-        build_record.NoBinaryError,
-        FileNotFoundError,
-        PermissionError,
-    ) as error:
-        raise CompileError(f"the build binary did not build: {error}") from None
-    except subprocess.TimeoutExpired as error:
-        raise CompileError(
-            f"blood gave no answer within {TIMEOUT} seconds on {' '.join(error.cmd)}"
-        ) from None
-    if finished.returncode != 0:
-        if not capture:
-            raise CompileError(f"the build binary did not build (blood exited {finished.returncode})")
-        errors = finished.stderr.decode(errors="replace").strip().split("\n")
-        tail = "\n".join(errors[-BUILD_TAIL_LINES:])
-        raise CompileError(f"the build binary did not build (blood exited {finished.returncode}):\n{tail}")
-
-
-def ensure_built() -> None:
-    """Run `build_binary` once per process and do nothing on later calls."""
-    global _BUILT
-    if _BUILT:
-        return
-    build_binary()
-    _BUILT = True
-
-
-def require_prebuilt() -> None:
-    """Return when the binary is the one its sources build, comments aside (`runs_other_code`), and raise `RunError` when there is none and `StaleError` when it is another. The relink lock is held shared, so a build elsewhere that is replacing the file is waited for. A caller that never builds and can wait for a relink asks this before it spawns, as `kernel_exec._require_prebuilt_binary` is asked for the kernel."""
-    with _RelinkLock(fcntl.LOCK_SH):
-        if not BINARY.is_file():
-            raise _no_binary()
-        if runs_other_code():
-            raise _stale()
 
 
 def spawn(
@@ -187,21 +38,18 @@ def spawn(
     wait_for_relink: bool = True,
     env: Mapping[str, str] | None = None,
 ) -> subprocess.Popen:
-    """Spawn the binary with `arguments`, holding the relink lock shared for the spawn only, so a caller waits on the process without the lock. The binary inherits the descriptors `pass_fds` names at their own numbers, and runs in the environment `env`, or in this process's own when it is None. Raises `RunError` for a missing binary, and, without `wait_for_relink`, which is for a caller that builds nothing, `RelinkingError` at once while a build holds the lock and `StaleError` for a binary that is not the one its sources build, comments aside (`runs_other_code`)."""
+    """Start a command of the builder with `arguments`, holding the relink lock shared for the spawn only, so a caller waits on the process without the lock. The process inherits the descriptors `pass_fds` names at their own numbers, and runs in the environment `env`, or in this process's own when it is None. Raises `ams_program.RunError` for a missing binary, and, without `wait_for_relink`, which is for a caller that builds nothing, `ams_program.BusyError` at once while a build holds the lock and `ams_program.StaleError` for a binary that does not run the code on disk (`ams_program.runs_other_code`)."""
     try:
-        with _RelinkLock(fcntl.LOCK_SH if wait_for_relink else fcntl.LOCK_SH | fcntl.LOCK_NB):
-            if not wait_for_relink and BINARY.is_file() and runs_other_code():
-                raise _stale()
-            return subprocess.Popen(
-                [str(BINARY), *arguments],
-                stdin=stdin,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                pass_fds=tuple(pass_fds),
-                env=env,
-            )
+        return ams_program.spawn(
+            [*COMMAND, *arguments],
+            stdin=stdin,
+            pass_fds=pass_fds,
+            env=env,
+            lock_timeout=None if wait_for_relink else 0.0,
+            same_code=not wait_for_relink,
+        )
     except FileNotFoundError:
-        raise _no_binary() from None
+        raise ams_program.missing(COMMAND[0]) from None
 
 
 def exited_by(process: subprocess.Popen, deadline: float) -> bool:
@@ -226,30 +74,32 @@ def exited_by(process: subprocess.Popen, deadline: float) -> bool:
 def invoke(
     arguments: Sequence[str], *, timeout: float = TIMEOUT, wait_for_relink: bool = True
 ) -> subprocess.CompletedProcess[bytes]:
-    """Run the binary to completion with no standard input and return its exit status, stdout and stderr, whatever the status. Raises `RunError` for a missing binary or a call that has not answered within `timeout`, after killing it, and what `spawn` raises without `wait_for_relink`."""
+    """Run the binary to completion with no standard input and return its exit status, stdout and stderr, whatever the status. Raises `ams_program.RunError` for a missing binary or a call that has not answered within `timeout`, after killing it, and what `spawn` raises without `wait_for_relink`."""
     process = spawn(arguments, stdin=subprocess.DEVNULL, wait_for_relink=wait_for_relink)
     try:
         stdout, stderr = process.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
         process.kill()
         process.communicate()
-        raise RunError(
+        raise ams_program.RunError(
             f"the build binary gave no answer within {timeout:.0f} seconds on {' '.join(arguments)}"
         ) from None
-    return subprocess.CompletedProcess([str(BINARY), *arguments], process.returncode, stdout, stderr)
+    return subprocess.CompletedProcess([*COMMAND, *arguments], process.returncode, stdout, stderr)
 
 
 def run(arguments: Sequence[str], *, timeout: float = TIMEOUT) -> bytes:
-    """Run the binary to completion and return its stdout. Raises `RunError` as `invoke` does, and for a nonzero exit, with the binary's stderr in the message."""
+    """Run the binary to completion and return its stdout. Raises `ams_program.RunError` as `invoke` does, and for a nonzero exit, with the binary's stderr in the message."""
     finished = invoke(arguments, timeout=timeout)
     if finished.returncode != 0:
         errors = finished.stderr.decode(errors="replace").strip()
-        raise RunError(f"the build binary exited {finished.returncode} on {arguments[0]}: {errors}")
+        raise ams_program.RunError(
+            f"the build binary exited {finished.returncode} on {arguments[0]}: {errors}"
+        )
     return finished.stdout
 
 
 # The start of the line a failed run ends its stderr with.
-ERROR_PREFIX = "ams-build: "
+ERROR_PREFIX = "ams: "
 # How long `follow` waits for its readers of a process that has ended, whose pipes close with it unless something else holds them open.
 DRAIN_SECONDS = 10.0
 
@@ -272,7 +122,7 @@ def follow(
     grace: float,
     env: Mapping[str, str] | None = None,
     pass_fds: Sequence[int] = (),
-    error: type[RunError] = RunError,
+    error: type[ams_program.RunError] = ams_program.RunError,
 ) -> Followed:
     """Run the binary to its end, handing `say` each line it writes on stderr as it comes, on a thread of this call's own, up to the line that starts its error message (`ERROR_PREFIX`), and return how it ended, whatever the status. It is how the subcommands that start kernels and replace a build's files are run (`build-tables` and `run`), and the one that makes the fonts alone (`after-tables`), so a run that has to be stopped is stopped with a SIGTERM, on which the binary kills its kernels, takes back what no longer describes the build and exits (`engine/build-blood/run_watch.blood`, **The rule for a stop.**), and is killed only when it is still there `grace` seconds later. The binary inherits the descriptors `pass_fds` names.
 
@@ -374,12 +224,12 @@ def run_command_line(
     usage: str,
     help_text: str,
 ) -> int:
-    """A command line over `ams-build <subcommand>`: run it on the spec dump `spec_dump` returns (`kernel_io.spec_bytes`'s bytes, which `spec_load.default_dump` takes from the spec loader) and return the exit status the command line exits with. `arguments` default to this process's command line.
+    """A command line over `ams <subcommand>`: run it on the spec dump `spec_dump` returns (`kernel_io.spec_bytes`'s bytes, which `spec_load.default_dump` takes from the spec loader) and return the exit status the command line exits with. `arguments` default to this process's command line.
 
     - With `-h` or `--help` among the arguments, `usage` and `help_text` go to stdout, and nothing is loaded or run; the status is 0.
-    - Otherwise the binary runs as `ams-build <subcommand> <dump> <arguments>`. The dump is written to a file in a scratch directory removed when the run ends.
+    - Otherwise the binary runs as `ams <subcommand> <dump> <arguments>`. The dump is written to a file in a scratch directory removed when the run ends.
     - A usage mistake, the binary's exit 2, writes the line the binary names it with, if it gave one, and then `usage`, in place of the binary's usage, which names a binary and a `<spec>` the person did not type.
-    - A binary killed by a signal writes `ams-build: killed by signal <N>` and no stdout; the status is 128 plus the signal's number, as a shell gives it.
+    - A binary killed by a signal writes `ams: killed by signal <N>` and no stdout; the status is 128 plus the signal's number, as a shell gives it.
     - Any other run writes the binary's stdout and stderr as they are and exits as it exited.
     """
     given = list(sys.argv[1:] if arguments is None else arguments)
@@ -388,19 +238,19 @@ def run_command_line(
         sys.stdout.flush()
         return 0
     dump_bytes = spec_dump()
-    ensure_built()
+    ams_program.ensure_built()
     with tempfile.TemporaryDirectory() as scratch:
         dump = Path(scratch) / "spec.json"
         dump.write_bytes(dump_bytes)
         finished = invoke([subcommand, str(dump), *given])
     if finished.returncode < 0:
         signal = -finished.returncode
-        sys.stderr.write(f"ams-build: killed by signal {signal}\n")
+        sys.stderr.write(f"ams: killed by signal {signal}\n")
         sys.stderr.flush()
         return 128 + signal
     if finished.returncode == 2:
         first = finished.stderr.decode().split("\n", 1)[0]
-        reason = f"{first}\n" if first.startswith("ams-build: ") else ""
+        reason = f"{first}\n" if first.startswith("ams: ") else ""
         sys.stderr.write(f"{reason}{usage}\n")
         sys.stderr.flush()
         return 2
@@ -409,15 +259,3 @@ def run_command_line(
     sys.stderr.write(finished.stderr.decode())
     sys.stderr.flush()
     return finished.returncode
-
-
-def main() -> None:
-    """`make build-build`: build the binary with the compiler's own output on the terminal, and report a failed build in one line instead of a traceback."""
-    try:
-        build_binary(capture=False)
-    except (CompileError, RunError) as error:
-        raise SystemExit(str(error)) from None
-
-
-if __name__ == "__main__":
-    main()

@@ -1,4 +1,4 @@
-// One process of the kernel ([`execute_kernel`]), and the one a table build runs, `ams-kernel build-tables` ([`run_tables_kernel`]): started under its relink lock, the spec dump and every prior part fed to it through pipes it inherits, the table's window payload taken from a pipe as it writes it, its standard output and error drained, its exit waited for, its peaks read and its answer held to what was asked.
+// One process of the kernel ([`execute_kernel`]), and the one a table build runs, `ams kernel build-tables` ([`run_tables_kernel`]): started under the relink lock, the spec dump and every prior part fed to it through pipes it inherits, the table's window payload taken from a pipe as it writes it, its standard output and error drained, its exit waited for, its peaks read and its answer held to what was asked.
 //
 // **The pipes.** Each input is a pipe whose read end the kernel opens as `/dev/fd/<number>`; each payload is a pipe whose write end the kernel opens so. Nothing goes through the disk. This process closes its copies of the kernel's ends right after the start, so a feeder meets a broken pipe when the kernel exits early, and a payload ends when it exits. A feeder whose pipe breaks ends quietly, since the kernel's exit says why; after an exit of 0 a broken pipe fails the run, since some of that input had not gone into the pipe when the kernel closed it. An input that fits in what the pipe holds is written whole whether or not the kernel reads it, so what the kernel did with its inputs is for its answer to show.
 //
@@ -11,6 +11,8 @@
 // **Which failure is told.** A stop, before anything else. Then a wait for the kernel or a reap of it that failed, by its cause, after which no signal is sent to its pid. Then an exit of the kernel's own that is not 0, with its standard error, and beside it the first reader or feeder that failed, which may be its cause or its effect. Then what the kernel was killed for, with what it had written on standard error. After a clean exit: a feeder that failed, an input whose pipe broke, a reader that failed, a line on standard error that is no `[t]` line, and an answer that is not what was asked. A verb that checks something may answer with a finding, by an exit status of its own ([`KERNEL_FOUND`]): such an exit is no failure, unless the run killed the kernel or something else failed, since what the kernel found is then of an input cut short.
 namespace ams_build
 
+/// The word before a command of the kernel's, in the program that holds it (`engine/ams-blood/main.blood`).
+priv const KERNEL_GROUP: str = "kernel"
 /// The status the kernel's checks of finished tables exit with when they ran and found the tables wrong.
 pub const KERNEL_FOUND: i32 = 3
 /// How often a held relink lock is asked for again.
@@ -175,17 +177,17 @@ pub fn relink_shared(path: str, limit: u64, watch: RunWatch) -> ams_sweep.HeldLo
         let tried = ams_sweep.try_shared_lock(path) catch { ams_sweep.SweepError { message } => fail run_failure(message) }
         if move tried is .Some(held) { return held }
         watch.check()?
-        if left_until(deadline) == 0 { fail run_failure("a build of the kernel has held $path for ${seconds_text(limit)} seconds") }
+        if left_until(deadline) == 0 { fail run_failure("a build of the program has held $path for ${seconds_text(limit)} seconds") }
         std.sys.Clock.sleep(std.time.millis(RELINK_POLL_MS))
     }
 }
 
-priv fn no_kernel(kernel: str) -> RunFailure { run_failure("no kernel binary at $kernel — run `make kernel-build` first, or let the caller build it") }
+priv fn no_kernel(kernel: str) -> RunFailure { run_failure("no kernel binary at $kernel — run `make ams` first, or let the caller build it") }
 
-/// Holds the binary at `kernel` to the SHA-256 the build's key names. The caller holds the relink lock.
+/// Holds the binary at `kernel` to the SHA-256 the request names. The caller holds the relink lock.
 pub fn check_kernel_binary(kernel: str, binary: str) needs { ams_sweep.Posix, std.sys.Fs } fails { RunFailure } {
     let found = parts_file_sha256(kernel) catch { PartsError { fault, message } => fail (if fault == .Missing { no_kernel(kernel) } else { run_failure(message) }) }
-    if found != binary { fail run_failure("$kernel hashes to $found, where the build's key names the binary $binary: it was built again since the key was taken") }
+    if found != binary { fail run_failure("$kernel hashes to $found, where the request names the binary $binary: it was built again since the key was taken") }
 }
 
 /// Makes a feed out of an input that its worker can take up.
@@ -399,14 +401,16 @@ priv fn start_child(child: KernelChild, watch: RunWatch, bell: i32) -> KernelPro
     let inherited = child.theirs.clone()
     for fd in watch.handed { inherited.push(fd) }
     if watch.lifeline >= 0 { inherited.push(watch.lifeline) }
-    let started = start_kernel(child.kernel, child.arguments, child.stdin, inherited, child.allocator, watch.lifeline) catch {
+    let words: Vec<str> = [KERNEL_GROUP]
+    for argument in child.arguments { words.push(argument.clone()) }
+    let started = start_kernel(child.kernel, words, child.stdin, inherited, child.allocator, watch.lifeline) catch {
         std.os.Errno { code } => fail (if code == std.os.ENOENT { no_kernel(child.kernel) } else { run_failure("${child.kernel}: ${ams_sweep.errno_text(std.os.Errno { code })}") })
     }
     watch.child_started(started.pid, bell)
     started
 }
 
-/// Starts `child` under its relink lock, waits for it with everything it is given and writes, as the head of this file says, and answers how it ended once all of it is accounted for. The routes of the payloads come back in `payloads`, for the caller to commit or give up, whether or not the run went well. `wake` is the run's, which nothing has woken.
+/// Starts `child` under the relink lock, waits for it with everything it is given and writes, as the head of this file says, and answers how it ended once all of it is accounted for. The routes of the payloads come back in `payloads`, for the caller to commit or give up, whether or not the run went well. `wake` is the run's, which nothing has woken.
 pub fn execute_kernel(move child: KernelChild, mut payloads: KernelPayloads, mut wake: Wake, watch: RunWatch) -> KernelEnded needs { ams_sweep.Posix, KernelPosix, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.tasks.Tasks } fails { RunFailure } {
     let running = child
     let bell = open_bell() catch { std.os.Errno { code } => {
@@ -679,7 +683,7 @@ priv fn kernel_came_to(move gathered: Gathered, child: KernelChild, watch: RunWa
     }
     let verb = child.verb
     let errors = ams_sweep.trim_text(std.text.from_utf8_lossy(stderr.view_of()))
-    let command = "${child.kernel} ${std.text.join(child.arguments, " ")}"
+    let command = "${child.kernel} $KERNEL_GROUP ${std.text.join(child.arguments, " ")}"
     if returncode == 2 { fail run_failure("kernel does not support $verb yet, or rejected the invocation as a usage error: $errors ($command)") }
     let found = child.finds && returncode == KERNEL_FOUND && killed.is_none() && first.is_none()
     if found { return KernelEnded { found, stdout: stdout.view_of().to_vec(), errors, taken, resident, footprint } }
@@ -707,7 +711,7 @@ priv fn kernel_came_to(move gathered: Gathered, child: KernelChild, watch: RunWa
 pub struct TablesCall {
     pub kernel: str,
     pub relink_lock: str,
-    /// The SHA-256 the binary must have, where the build's key names one.
+    /// The SHA-256 the binary must have, where the request's `reuse` names one.
     pub binary: Option<str>,
     /// The spec dump.
     pub spec: Vec<u8>,

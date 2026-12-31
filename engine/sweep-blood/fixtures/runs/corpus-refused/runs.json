@@ -11,7 +11,7 @@
   ],
   "expect": {
    "status": 1,
-   "refused": "ams-sweep: -: not JSON: expected ident at line 1 column 2"
+   "refused": "ams sweep: -: not JSON: expected ident at line 1 column 2"
   }
  },
  {
@@ -27,7 +27,7 @@
   ],
   "expect": {
    "status": 1,
-   "refused": "ams-sweep: -: the request has no \"batch_size\""
+   "refused": "ams sweep: -: the request has no \"batch_size\""
   }
  },
  {
@@ -43,7 +43,7 @@
   ],
   "expect": {
    "status": 1,
-   "refused": "ams-sweep: @AT@/no-snapshot/snapshot.json does not read: No such file or directory"
+   "refused": "ams sweep: @AT@/no-snapshot/snapshot.json does not read: No such file or directory"
   }
  },
  {
@@ -131,7 +131,7 @@
   ],
   "expect": {
    "status": 1,
-   "refused": "ams-sweep: @AT@/new/kern.tsv line 1: a kern row holds 1 fields, not the eight `kern.TSV_COLUMNS` names; rebuild it with `uv run python -m engine.pipeline.run_build`"
+   "refused": "ams sweep: @AT@/new/kern.tsv line 1: a kern row holds 1 fields, not the eight `kern.TSV_COLUMNS` names; rebuild it with `uv run python -m engine.pipeline.run_build`"
   }
  }
 ]

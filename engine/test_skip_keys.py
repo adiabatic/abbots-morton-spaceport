@@ -64,6 +64,7 @@ def test_make_test_exempt_classification():
         "reference/nested/a.pdf",
         "site/nested/a.svg",
         "uv.lock",
+        "engine/tools/ams_program.py",
         "engine/tools/suite_fonts.py",
         "engine/tools/pins_exec.py",
         "engine/tools/sweep_binary.py",
@@ -72,7 +73,7 @@ def test_make_test_exempt_classification():
     for path in (
         "engine/review/review_corpus.py",
         "engine/sweep-blood/pin_check_tests.blood",
-        # The programs' sources reach the key through `make_test_font_lines`.
+        # The program's sources reach the key through `make_test_font_lines`.
         "engine/sweep-blood/pin_check.blood",
         "engine/package.lock",
     ):
@@ -148,7 +149,7 @@ def test_make_test_runs_for_an_edit_to_any_file_its_tests_read():
 
 
 def test_make_tests_font_lines_key_the_senior_and_what_mono_and_junior_are_built_from(tmp_path, monkeypatch):
-    """`make_test_font_lines` keys the fonts the session publishes: the Senior's two styles under engine/out/build by content, its glyph-facts sidecar, whether it is current, and the import closure under engine/ of what builds Mono and Junior, with the programs that load the rune files, compile them and check the pins, and the spec's data. An edit to a module outside that closure or to a package's tests moves no line, one inside it moves a family line, and one to a program's source its own line. Each of `MAKE_TEST_PARSED_FILES` is among the data lines, which a comment-only edit to the registry leaves alone and a swap of two of its `features:` keys moves, since test/test_shared.py reads their order."""
+    """`make_test_font_lines` keys the fonts the session publishes: the Senior's two styles under engine/out/build by content, its glyph-facts sidecar, whether it is current, and the import closure under engine/ of what builds Mono and Junior, with the program that loads the rune files, compiles them and checks the pins, and the spec's data. An edit to a module outside that closure or to a package's tests moves no line, one inside it moves a family line, and one to a package's source its own line. Each of `MAKE_TEST_PARSED_FILES` is among the data lines, which a comment-only edit to the registry leaves alone and a swap of two of its `features:` keys moves, since test/test_shared.py reads their order."""
     from engine.pipeline import glyph_facts
     from engine.tools import build_fonts
 
@@ -591,7 +592,7 @@ def test_the_allow_list_line_ignores_prose(tmp_path):
 
 
 def test_a_gate_side_edit_moves_the_run_key_and_leaves_the_sweeps_alone(tmp_path):
-    """The run_build key and the conform key cover different inputs. The conformance sweep shapes the compiled font and re-settles the windows beside it. It reads no allow-list or Manual-pin code, so editing either changes the run_build key and leaves the conform key alone. A rune edit, a pipeline edit, an edit to uv.lock that moves no HarfBuzz pin and the font's bytes also leave the conform key alone; the kernel's string replay inside run_build covers rune edits. A behavior class the lookup has not emitted before, a program's source, the compile code, the uharfbuzz version and the maximum length each change it."""
+    """The run_build key and the conform key cover different inputs. The conformance sweep shapes the compiled font and re-settles the windows beside it. It reads no allow-list or Manual-pin code, so editing either changes the run_build key and leaves the conform key alone. A rune edit, a pipeline edit, an edit to uv.lock that moves no HarfBuzz pin and the font's bytes also leave the conform key alone; the kernel's string replay inside run_build covers rune edits. A behavior class the lookup has not emitted before, a package's source, the compile code, the uharfbuzz version and the maximum length each change it."""
     root = _fake_run_build_root(tmp_path)
     conform = skip_keys.conform_skip_fingerprint(root, 4)
     run_key = skip_keys.run_build_skip_fingerprint(root)
@@ -706,7 +707,7 @@ def test_deep_sweep_skip_lines_name_the_classes_the_code_and_the_shaper(tmp_path
 
 
 def test_deep_sweep_fingerprint_moves_with_a_class_or_the_compile_code(tmp_path):
-    """A new behavior class, a statement edit to the compile's boundary, and a statement edit to `ams-build`'s font assembly each move the key. Rewording a compile module's docstring or comment does not, because the compile code is hashed through `fingerprint.path_lines`."""
+    """A new behavior class, a statement edit to the compile's boundary, and a statement edit to the font builder's assembly each move the key. Rewording a compile module's docstring or comment does not, because the compile code is hashed through `fingerprint.path_lines`."""
     _write_behavior_classes(tmp_path, ["namer-dot"])
     base = skip_keys.deep_sweep_skip_fingerprint(tmp_path)
     _write_behavior_classes(tmp_path, ["namer-dot", "guard-form:zwnj"])
@@ -736,13 +737,14 @@ def test_deep_sweep_fingerprint_moves_with_a_class_or_the_compile_code(tmp_path)
 def test_the_sweeps_keys_move_with_the_blood_code_that_makes_and_sweeps_the_font_and_no_other(
     tmp_path, monkeypatch
 ):
-    """Over a copy of the programs' sources, an edit to Blood code that builds the tables, makes the font, reads it back, writes the sweep's facts or runs its driver or unit, to the kernel's packages, to the spec's loader, to a program's entry, to a manifest or to the glyph-name map, which the font's `cmap` is compiled from, moves both sweeps' keys, and an edit to the review's code, the kern recompile of the review's kerning view, `explain`, `probe` or `check-sets` moves neither (`SWEEP_BLOOD_ENTRIES`). The compiler is asked about this checkout alone, so the copy is answered with what it says the sweeps reach here, which a definition nothing calls leaves as it is."""
+    """Over a copy of the packages' sources, an edit to Blood code that builds the tables, makes the font, reads it back, writes the sweep's facts or runs its driver or unit, to the kernel's packages, to the spec's loader, to the program's entry, to a manifest or to the glyph-name map, which the font's `cmap` is compiled from, moves both sweeps' keys, and an edit to the review's code, the kern recompile of the review's kerning view, `explain`, `probe` or `check-sets` moves neither (`SWEEP_BLOOD_ENTRIES`). The compiler is asked about this checkout alone, so the copy is answered with what it says the sweeps reach here, which a definition nothing calls leaves as it is."""
     from engine.test_blood_build import checkout_answers
 
     monkeypatch.setattr(blood_build, "_ask_reach", checkout_answers())
-    for path in {
-        source for name in blood_build.PROGRAMS for source in blood_build.source_paths(REPO_ROOT, name)
-    } | {REPO_ROOT / "uv.lock", REPO_ROOT / "postscript_glyph_names.yaml"}:
+    for path in {*blood_build.source_paths(REPO_ROOT)} | {
+        REPO_ROOT / "uv.lock",
+        REPO_ROOT / "postscript_glyph_names.yaml",
+    }:
         target = tmp_path / path.relative_to(REPO_ROOT)
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(path, target)
@@ -784,11 +786,10 @@ def test_the_sweeps_keys_move_with_the_blood_code_that_makes_and_sweeps_the_font
         "build-blood/table_build.blood",
         "kernel-blood/fold.blood",
         "spec-blood/load.blood",
-        "spec-main-blood/main.blood",
-        "sweep-main-blood/main.blood",
+        "ams-blood/main.blood",
         "sweep-blood/package.blood",
-        "sweep-main-blood/package.blood",
-        "spec-main-blood/package.blood",
+        "spec-blood/package.blood",
+        "ams-blood/package.blood",
     ):
         assert moved(relative) == {"conform", "deep"}, relative
     for relative in (

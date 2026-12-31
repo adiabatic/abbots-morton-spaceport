@@ -1,6 +1,6 @@
 """The verdict store: verdicts-autosave.json at the repo root, the review server's copy of it in memory, its delta POST protocol, and its full-store and delta GET formats.
 
-The file is one ams-review-verdicts/1 document: its `format`, `manifest_generated_at` (the corpus stamp it is on), `exported_at`, `verdicts`, one `{unit, verdict, note, at}` record per unit in unit order, and `cleared`, a tombstone `{unit, at}` per unit cleared and not set since. It holds the verdicts made since the last accept (`engine.review.accept`), which empties it, so it stays small, and every writer writes it whole, through a temporary file forced to disk and renamed over it, under the store's lock (`engine.review.store_lock`): the review server for each save that changes it (`write_store`), and the land that carries it onto a new corpus and the accept that empties it, which run in the sweep binary (`ams-sweep land`, `accept-apply`), whose `engine/sweep-blood/verdict_store.blood` describes the file every writer writes.
+The file is one ams-review-verdicts/1 document: its `format`, `manifest_generated_at` (the corpus stamp it is on), `exported_at`, `verdicts`, one `{unit, verdict, note, at}` record per unit in unit order, and `cleared`, a tombstone `{unit, at}` per unit cleared and not set since. It holds the verdicts made since the last accept (`engine.review.accept`), which empties it, so it stays small, and every writer writes it whole, through a temporary file forced to disk and renamed over it, under the store's lock (`engine.review.store_lock`): the review server for each save that changes it (`write_store`), and the land that carries it onto a new corpus and the accept that empties it, which run in the program (`ams sweep land`, `accept-apply`), whose `engine/sweep-blood/verdict_store.blood` describes the file every writer writes.
 
 A POST must be a delta (`sets` of whole records and `clears`, under ams-review-verdicts-delta/1), applied in memory and written to the file before the reply. A body `parse_delta_payload` refuses gets a 400 and writes nothing: a delta holding a set whose record `well_formed` refuses names the first such set (`MalformedSet`), one whose sets all pass but which holds a malformed clear names the first such clear (`MalformedClear`), and anything else, a whole-store document among them, is told it is not a delta. A GET with `since=<token>` returns the units changed after that token, a clear among them with its tombstone; a GET without one, or with one `changes_since` cannot serve, returns the whole store and the current token. A token is a boot id and a change sequence, and it gets the whole store when it predates a server restart or a reload of the file onto another stamp, or is older than the retained changes (`CHANGE_LOG_CAP`).
 
@@ -136,7 +136,7 @@ class MalformedStore(ValueError):
 
 
 def read_store_document(raw: bytes, name: str) -> dict | None:
-    """Return the ams-review-verdicts/1 document in `raw` as `parse_autosave_payload` reads it, or None when it is not one, and raise `MalformedStore`, calling the document `name`, when it holds a record `well_formed` refuses, before anything compares its records' `at` values. The review server reads the store here (`VerdictStore.reload`); the land, the accept and the readiness check read it in the sweep binary (`parse_store` in `engine/sweep-blood/verdict_store.blood`), which refuses a file this reads as no store and some this reads as a store, such as one holding a key twice."""
+    """Return the ams-review-verdicts/1 document in `raw` as `parse_autosave_payload` reads it, or None when it is not one, and raise `MalformedStore`, calling the document `name`, when it holds a record `well_formed` refuses, before anything compares its records' `at` values. The review server reads the store here (`VerdictStore.reload`); the land, the accept and the readiness check read it in the program (`parse_store` in `engine/sweep-blood/verdict_store.blood`), which refuses a file this reads as no store and some this reads as a store, such as one holding a key twice."""
     data = parse_autosave_payload(raw)
     if data is not None and (malformed := malformed_record(data["verdicts"], name)) is not None:
         raise MalformedStore(malformed)
@@ -285,7 +285,7 @@ class Carried:
 
 
 def carry(records: Mapping[str, dict], cleared: Mapping[str, str], human_ids: frozenset[str]) -> Carried:
-    """Carry a store's `records` and tombstones `cleared` onto a corpus whose human units are `human_ids`, by unit id: a record on one of them stays, a skip among them is dropped and leaves a tombstone at its `at`, so the unit is asked again and no older save brings back the verdict it replaced, a record off them goes to the orphans with `reason: orphan`, a skip off them is dropped, and a tombstone stays on those units alone. A dropped skip that has a note goes to the orphans too, with `reason: skip`, since the note is kept nowhere else. A save stamped for the served corpus carries a store left on another one this way (rule 3 in the module docstring), as the land carries the store onto each new corpus in the sweep binary (`VerdictStore.carry` in `engine/sweep-blood/verdict_store.blood`)."""
+    """Carry a store's `records` and tombstones `cleared` onto a corpus whose human units are `human_ids`, by unit id: a record on one of them stays, a skip among them is dropped and leaves a tombstone at its `at`, so the unit is asked again and no older save brings back the verdict it replaced, a record off them goes to the orphans with `reason: orphan`, a skip off them is dropped, and a tombstone stays on those units alone. A dropped skip that has a note goes to the orphans too, with `reason: skip`, since the note is kept nowhere else. A save stamped for the served corpus carries a store left on another one this way (rule 3 in the module docstring), as the land carries the store onto each new corpus (`VerdictStore.carry` in `engine/sweep-blood/verdict_store.blood`)."""
     kept: dict[str, dict] = {}
     tombstones = {unit: at for unit, at in cleared.items() if unit in human_ids}
     orphans: list[dict] = []
@@ -332,7 +332,7 @@ def store_bytes(document: Mapping) -> bytes:
 
 
 def force_to_disk(fd: int) -> None:
-    """Force an open file's content to disk: `fsync` on Linux, and on macOS `F_FULLFSYNC`, which also flushes the drive's own cache, as the sweep binary's `force_to_disk` does (`engine/sweep-blood/atomic.blood`)."""
+    """Force an open file's content to disk: `fsync` on Linux, and on macOS `F_FULLFSYNC`, which also flushes the drive's own cache, as the sweep package's `force_to_disk` does (`engine/sweep-blood/atomic.blood`)."""
     if sys.platform == "linux":
         os.fsync(fd)
     else:
@@ -340,7 +340,7 @@ def force_to_disk(fd: int) -> None:
 
 
 def replace_durably(path: Path, data: bytes) -> tuple[int, int, int] | None:
-    """Put `data` in place of the file at `path`: write it to `<name>.tmp` beside it, force that to disk (`force_to_disk`), close it and rename it over `path`, so a reader never meets half a file, the file the rename puts in place holds the whole of `data` after a power cut, and a step that fails removes the temporary file and leaves the old file as it was. The directory is not synced, as the sweep binary does not sync it, so a power cut soon after the rename can leave the old file in place, whole. Return the signature (`file_signature`) of the file it wrote, taken before the rename, which keeps the inode, mtime and size."""
+    """Put `data` in place of the file at `path`: write it to `<name>.tmp` beside it, force that to disk (`force_to_disk`), close it and rename it over `path`, so a reader never meets half a file, the file the rename puts in place holds the whole of `data` after a power cut, and a step that fails removes the temporary file and leaves the old file as it was. The directory is not synced, as the sweep package does not sync it, so a power cut soon after the rename can leave the old file in place, whole. Return the signature (`file_signature`) of the file it wrote, taken before the rename, which keeps the inode, mtime and size."""
     path = Path(path)
     tmp = path.with_name(path.name + ".tmp")
     try:

@@ -1,4 +1,4 @@
-"""Tests for the on-demand deep sweep's decisions, with the sweep binary stubbed out: which inputs it refuses, what it records on a pass, what it clears on a failure, the per-edit sweep's green record it writes, the width it runs at, the plan-time check that lets a configuration shape only the texts that name a rune it renames and the trigger letters it hands the driver, the progress report's interval, the targeted mode's window ceiling and green record, and the boundary with the driver: the request it writes, the summary and peaks it reads, `pass` read from the summary, and a failed or stopped run. The units, their texts and counts, the merges, the report's lines and estimate, and the targeted texts are the sweep binary's driver's, which its tests hold (`engine/sweep-blood/sweep_request_tests.blood`, `sweep_run_tests.blood`, `sweep_report_tests.blood` and `sweep_targeted_tests.blood`); the boundary's process handling, a stop forwarded to the driver among it, is engine/test_sweep_boundary.py's."""
+"""Tests for the on-demand deep sweep's decisions, with the sweep driver stubbed out: which inputs it refuses, what it records on a pass, what it clears on a failure, the per-edit sweep's green record it writes, the width it runs at, the plan-time check that lets a configuration shape only the texts that name a rune it renames and the trigger letters it hands the driver, the progress report's interval, the targeted mode's window ceiling and green record, and the boundary with the driver: the request it writes, the summary and peaks it reads, `pass` read from the summary, and a failed or stopped run. The units, their texts and counts, the merges, the report's lines and estimate, and the targeted texts are the driver's, which its tests hold (`engine/sweep-blood/sweep_request_tests.blood`, `sweep_run_tests.blood`, `sweep_report_tests.blood` and `sweep_targeted_tests.blood`); the boundary's process handling, a stop forwarded to the driver among it, is engine/test_sweep_boundary.py's."""
 
 import contextlib
 import dataclasses
@@ -13,6 +13,7 @@ from engine.pipeline import conform, fixtures, model, row_delta, spec_load, tabl
 from engine.pipeline.model import ResolvedSpec
 from engine.test_sweep_boundary import build_mini_spec, driver_answer
 from engine.tools import (
+    ams_program,
     cycle_paths,
     cycle_stop,
     deep_sweep,
@@ -44,6 +45,7 @@ def bench(tmp_path, monkeypatch):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(f"# {rel}\n")
     monkeypatch.setattr(deep_sweep, "ROOT", tmp_path)
+    monkeypatch.setattr(ams_program, "ensure_current", lambda: None)
     monkeypatch.setattr(cycle_paths, "DEEP_SWEEP_GREEN", tmp_path / "deep-sweep-green.json")
     monkeypatch.setattr(cycle_paths, "CONFORM_GREEN", tmp_path / "conform-green.json")
     monkeypatch.setattr(deep_sweep, "tables_stamped", lambda: True)
@@ -731,7 +733,7 @@ def test_the_targeted_mode_takes_the_tables_rules_under_every_combination(bench,
 
 
 def test_a_targeted_plan_carries_the_stated_window_ceiling(bench, monkeypatch, capsys):
-    """A targeted unit runs in the sweep binary as a settlement unit does, so its plan carries the settlement units' ceiling, DEEP_SWEEP_MEMO_WINDOWS, or the one `AMS_DEEP_SWEEP_MEMO_WINDOWS` states, which the plan line shows."""
+    """A targeted unit runs as a settlement unit does, so its plan carries the settlement units' ceiling, DEEP_SWEEP_MEMO_WINDOWS, or the one `AMS_DEEP_SWEEP_MEMO_WINDOWS` states, which the plan line shows."""
     _write_head(bench, toy_table())
     _stub_targeted(monkeypatch, {"pass": True, "divergences": 0})
     TARGETED_CEILINGS.clear()
@@ -964,11 +966,11 @@ def test_a_targeted_plan_or_answer_to_another_sweep_stops_it_and_records_nothing
 
 @pytest.mark.parametrize("targeted", [False, True], ids=["exhaustive", "targeted"])
 def test_a_plan_the_driver_refuses_stops_with_its_message_and_records_nothing(bench, monkeypatch, targeted):
-    """A request the driver refuses at plan time (`sweep_binary.SweepRunError` from `sweep_run_exec.plan`) stops the sweep with the driver's message, as a failed run does, never a traceback, and records nothing."""
+    """A request the driver refuses at plan time (`ams_program.RunError` from `sweep_run_exec.plan`) stops the sweep with the driver's message, as a failed run does, never a traceback, and records nothing."""
     _write_head(bench, toy_table())
 
     def refused(request):
-        raise deep_sweep.sweep_binary.SweepRunError("a request whose configurations name no roster")
+        raise deep_sweep.ams_program.RunError("a request whose configurations name no roster")
 
     _driver_stubs(monkeypatch, toy_spec() if targeted else _gated_spec(("qsTea",)), refused, None)
     with pytest.raises(
@@ -979,11 +981,11 @@ def test_a_plan_the_driver_refuses_stops_with_its_message_and_records_nothing(be
 
 
 def test_a_failed_driver_stops_with_its_message_and_records_nothing(bench, monkeypatch):
-    """A unit that failed or a count that did not add up ends the driver's run with its message (`sweep_binary.SweepRunError`), which stops the sweep with that message, records no check line and leaves the green records as they were."""
+    """A unit that failed or a count that did not add up ends the driver's run with its message (`ams_program.RunError`), which stops the sweep with that message, records no check line and leaves the green records as they were."""
     _stub_plan(monkeypatch)
 
     def failed(inputs, plan, max_length, jobs, report_every):
-        raise deep_sweep.sweep_binary.SweepRunError("unit 3 of 21 (ss06+ss07, swept whole): boom")
+        raise deep_sweep.ams_program.RunError("unit 3 of 21 (ss06+ss07, swept whole): boom")
 
     monkeypatch.setattr(deep_sweep, "run_sweep", failed)
     with pytest.raises(
@@ -1005,9 +1007,8 @@ def _unbuilt(error):
 def test_a_binary_that_does_not_build_stops_the_sweep_with_its_message_and_records_nothing(
     bench, monkeypatch, targeted
 ):
-    """A sweep binary that does not build stops the sweep as a failed driver does, and a build binary that does not build stops it as refused facts do, each with the build's message in place of a traceback, no check line recorded and no green."""
-    from engine.pipeline import build_exec, spec_load
-    from engine.tools import sweep_binary
+    """A program that does not build stops the sweep as refused facts do where the facts' writer asks for the build, and as a failed driver does where the driver's runner does, each with the build's message in place of a traceback, no check line recorded and no green."""
+    from engine.pipeline import spec_load
 
     argv = ["--targeted"] if targeted else []
     _write_head(bench, toy_table())
@@ -1015,16 +1016,20 @@ def test_a_binary_that_does_not_build_stops_the_sweep_with_its_message_and_recor
     monkeypatch.setattr(spec_load, "load_default_spec", lambda: spec)
     monkeypatch.setattr(deep_sweep, "build_kern_classes", lambda: bench / "kern-classes.json")
     monkeypatch.setattr(deep_sweep.run_build, "tables_inputs", lambda: "stamp")
-    monkeypatch.setattr(build_exec, "ensure_built", _unbuilt(build_exec.CompileError("no blood on PATH")))
+    monkeypatch.setattr(ams_program, "ensure_built", _unbuilt(ams_program.BuildError("no blood on PATH")))
     with pytest.raises(SystemExit, match="deep sweep: the sweep's facts were refused: no blood on PATH"):
         deep_sweep.main(argv)
+    with monkeypatch.context() as stale:
+        stale.setattr(ams_program, "ensure_current", _unbuilt(ams_program.BuildError("a source is broken")))
+        with pytest.raises(SystemExit, match="^deep sweep: a source is broken$"):
+            deep_sweep.main(argv)
     monkeypatch.setattr(deep_sweep, "sweep_inputs", _inputs)
     monkeypatch.setattr(sweep_run_exec, "request_document", lambda *args, **fields: fields)
     monkeypatch.setattr(deep_sweep, "sweep_triggers", lambda spec: ({}, {}))
     monkeypatch.setattr(
-        sweep_binary, "ensure_built", _unbuilt(sweep_binary.SweepBuildError("the sweep binary did not build"))
+        ams_program, "ensure_built", _unbuilt(ams_program.BuildError("the program did not build"))
     )
-    with pytest.raises(SystemExit, match="deep sweep: the plan failed: the sweep binary did not build"):
+    with pytest.raises(SystemExit, match="deep sweep: the plan failed: the program did not build"):
         deep_sweep.main(argv)
     assert CHECKS == []
     assert green_record.read_green_record(bench / "deep-sweep-green.json") is None

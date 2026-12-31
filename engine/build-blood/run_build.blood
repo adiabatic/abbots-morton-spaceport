@@ -1,14 +1,14 @@
-// `ams-build run`: one whole build, from its request to its summaries, in one process: the ligature outgoing check ([`check_outgoing`]); the table `every-set`, made or reused ([`build_telling`]); and then two branches beside each other, the checks of the tables alone ([`TableGates.run`]) and everything that makes the font and reads it back ([`after_phases`]). The kernel's subcommands are processes of their own; the font is made in this one, and the shipped order goes from one branch to the other in memory.
+// `ams run`: one whole build, from its request to its summaries, in one process: the ligature outgoing check ([`check_outgoing`]); the table `every-set`, made or reused ([`build_telling`]); and then two branches beside each other, the checks of the tables alone ([`TableGates.run`]) and everything that makes the font and reads it back ([`after_phases`]). The kernel's subcommands are processes of their own; the font is made in this one, and the shipped order goes from one branch to the other in memory.
 //
-// **The request.** `ams-build run <request>` reads one JSON object at a path that may be a pipe the caller hands the binary (`/dev/fd/<number>`), holding exactly these fields, no object in it holding a key twice:
+// **The request.** `ams run <request>` reads one JSON object at a path that may be a pipe the caller hands the binary (`/dev/fd/<number>`), holding exactly these fields, no object in it holding a key twice:
 //
-// - `outgoing`: the request of `ams-build ligature-outgoing`, or null for a run that leaves the check to its caller.
-// - `tables`: the request of `ams-build build-tables`, with a stamp.
-// - `gates`: the request of `ams-build table-gates`, its `shipped` null.
-// - `after_tables`: the request of `ams-build after-tables`, its `ship` null, whose emission answers the shipped order and its contexts all the same.
+// - `outgoing`: the request of `ams ligature-outgoing`, or null for a run that leaves the check to its caller.
+// - `tables`: the request of `ams build-tables`, with a stamp.
+// - `gates`: the request of `ams table-gates`, its `shipped` null.
+// - `after_tables`: the request of `ams after-tables`, its `ship` null, whose emission answers the shipped order and its contexts all the same.
 // - `seconds`: `{"chain"}`, how long the glyph chain may take once every head is committed. The other limits are the sections' own.
 //
-// What the sections say twice must agree ([`parse_run_request`]): the kernel, its relink lock, the dump, the directory, the stamp and the waits' limits; the glyph chain reads the table the run builds; and the outgoing check is asked for every configuration the glyph chain reports, whatever else it is asked for. The glyph chain's section names every file a build has, each at its own name in the directory ([`RUN_OUTPUTS`]). The widths, the limits, the keys and the stamps are the caller's to derive, and so is this process's environment.
+// What the sections say twice must agree ([`parse_run_request`]): the kernel, the relink lock, the dump, the directory, the stamp and the waits' limits; the glyph chain reads the table the run builds; and the outgoing check is asked for every configuration the glyph chain reports, whatever else it is asked for. The glyph chain's section names every file a build has, each at its own name in the directory ([`RUN_OUTPUTS`]). The widths, the limits, the keys and the stamps are the caller's to derive, and so is this process's environment.
 //
 // Every file the run writes is a file of its own. That is checked before the outgoing check starts, which writes lines and whose kernel may create the relink lock, where the directory is there by then, and again once it has passed and the directory is made, before the run writes any file: each section's own check runs ([`own_run_files`], [`own_gate_outputs`], [`distinct_files`]), and between the sections nothing but the tables that the run reads lies in the directory, and what stands at an output's name there is a regular file with no other name, no link ([`own_directory`]).
 //
@@ -46,7 +46,7 @@
 // - `peaks`: `{"outgoing", "tables", "replay", "witnesses", "walk", "driver"}`: each kernel's `{"resident", "footprint"}` in bytes, null for one that did not run to its end or, for the replay and the walk, found something, the replay's with `walks`, how many combinations it walked at once, before them; and this process's, which holds the set-table check.
 // - `pending`: the record the caller may settle once its own gates have run (`table_build.blood`, **A settle**), or null, always so on a red.
 //
-// **Errors.** A red exits 0, with `red` in the answer. A usage mistake exits 2 with the usage. A request that is not what this describes, a file that is not the run's own, and an answer that is not taken exit 1 with `ams-build: ` and a message on standard error and nothing on standard output, and a stop as **Stops** says. The one thing an exit other than 0 may leave on standard output is the beginning of an answer whose reader stopped taking it, with no newline at its end. A run whose answer is not taken within the grace leaves the files it wrote.
+// **Errors.** A red exits 0, with `red` in the answer. A usage mistake exits 2 with the usage. A request that is not what this describes, a file that is not the run's own, and an answer that is not taken exit 1 with `ams: ` and a message on standard error and nothing on standard output, and a stop as **Stops** says. The one thing an exit other than 0 may leave on standard output is the beginning of an answer whose reader stopped taking it, with no newline at its end. A run whose answer is not taken within the grace leaves the files it wrote.
 namespace ams_build
 
 priv const RUN_ANSWER_FORMAT: str = "ams-run-build/2"

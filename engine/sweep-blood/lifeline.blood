@@ -21,7 +21,7 @@ namespace ams_sweep
 /// How the process exits when its lifeline closes or a stop signal arrives.
 pub const LIFELINE_EXIT: i32 = 3
 
-/// What the line of a stop that the command outlives begins with, in place of `ams-sweep: `, since it is no error. `engine/review/snapshot_exec.py` waits longer for a process that says it.
+/// What the line of a stop that the command outlives begins with, in place of `ams sweep: `, since it is no error. `engine/review/snapshot_exec.py` waits longer for a process that says it.
 priv const FINISHING: str = "finishing: "
 
 /// How often a staging directory's deletion is tried, ten milliseconds apart: a file the command was creating as the directory was renamed can still land in it, and the deletion that meets it fails.
@@ -268,7 +268,7 @@ priv fn Lifeline.stop_for(life: Lifeline, cause: StopCause) needs { Posix, std.s
     life.commit.with { mut commit =>
         if !(commit.is_done && commit.finishes) {
             if commit.staged is .Some(directory) { delete_staged(directory) }
-            write_err("ams-sweep: ${life.words.command}: $what; ${if commit.is_done { life.words.after } else { life.words.before }}\n")
+            write_err("ams sweep: ${life.words.command}: $what; ${if commit.is_done { life.words.after } else { life.words.before }}\n")
             Posix.exit_now(LIFELINE_EXIT)
         }
     }

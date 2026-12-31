@@ -101,7 +101,7 @@ test "a closed lifeline ends a run with its units, before a failure and before t
         let scratch = std.r#test.TempDir.with_prefix("ams-sweep-run")?
         defer scratch.close()?
         let at = scratch.path().clone()
-        let stopped = "ams-sweep: sweep-run: the lifeline closed, so the caller is gone, every unit's process killed — nothing written\n"
+        let stopped = "ams sweep: sweep-run: the lifeline closed, so the caller is gone, every unit's process killed — nothing written\n"
         let source = write_run(at, SLEEPER, 3)?
         let line = UnitLifeline.open()?
         let watched = line.path()
@@ -191,8 +191,8 @@ test "the command line takes a request, a lifeline and a plan" {
 }
 
 test "a stop is told with what it left undone and ends the process with its own status" {
-    assert stop_line(.Signal { number: 15 }, false) == "ams-sweep: sweep-run: stopped by signal 15, every unit's process killed — nothing written\n"
-    assert stop_line(.Lifeline, true) == "ams-sweep: sweep-run --plan: the lifeline closed, so the caller is gone — nothing planned\n"
+    assert stop_line(.Signal { number: 15 }, false) == "ams sweep: sweep-run: stopped by signal 15, every unit's process killed — nothing written\n"
+    assert stop_line(.Lifeline, true) == "ams sweep: sweep-run --plan: the lifeline closed, so the caller is gone — nothing planned\n"
     assert stop_status(.Signal { number: 2 }) == 130 && stop_status(.Lifeline) == 3
 }
 
@@ -262,7 +262,7 @@ test "each stop signal ends a run with its units, and the run tells its number" 
             forget_signal(number)
             // The third unit sends the signal once all three are listed.
             let body = "echo $$$$ >> \"$${0%/*}/pids\"\ncase \"$$*\" in *--config=ss06+ss07*) while [ \"$$(wc -l < \"$${0%/*}/pids\")\" -lt 3 ]; do sleep 0.01; done; kill -$name $$PPID;; esac\nexec sleep 60\n"
-            assert ending_of(write_run(at, body, 3)?, .None)? == "ams-sweep: sweep-run: stopped by signal $number, every unit's process killed — nothing written\n"
+            assert ending_of(write_run(at, body, 3)?, .None)? == "ams sweep: sweep-run: stopped by signal $number, every unit's process killed — nothing written\n"
             assert line_count("$at/pids") == 3 && all_ended("$at/pids")? && !is_there("$at/summary.json")
             forget_signal(number)
         }
@@ -275,7 +275,7 @@ test "a unit's failure waits for the stop that ended the unit too" {
         defer scratch.close()?
         // As when a whole process group is sent the signal: the units end first, and the signal reaches the driver after them.
         let source = write_run(scratch.path().clone(), "(sleep 0.15; kill -TERM $$PPID) > /dev/null 2>&1 &\nexit 1\n", 1)?
-        assert ending_of(source, .None)? == "ams-sweep: sweep-run: stopped by signal 15, every unit's process killed — nothing written\n"
+        assert ending_of(source, .None)? == "ams sweep: sweep-run: stopped by signal 15, every unit's process killed — nothing written\n"
         // A signal that is there by the time a step fails is what the step yields to.
         forget_signal(std.os.SIGTERM)
         let _ = Posix.kill(std.sys.Process.pid().to_i32(), std.os.SIGTERM)
@@ -354,7 +354,7 @@ test "a stop while a build holds the relink lock ends a run that has started not
         wait_exit(sender.pid)?
         let _ = reap(sender.pid)?
         forget_signal(std.os.SIGTERM)
-        assert ending? == "ams-sweep: sweep-run: stopped by signal 15, every unit's process killed — nothing written\n"
+        assert ending? == "ams sweep: sweep-run: stopped by signal 15, every unit's process killed — nothing written\n"
         assert !is_there("$at/pids") && !is_there("$at/summary.json")
     }
 }
@@ -387,7 +387,7 @@ test "a build can take the relink lock while units run" {
             build.join_ok()
             told
         }
-        assert ending?.starts_with("ams-sweep: sweep-run: the lifeline closed") && free.load(.SeqCst)
+        assert ending?.starts_with("ams sweep: sweep-run: the lifeline closed") && free.load(.SeqCst)
         let _ = Posix.close(line.read)
     }
 }

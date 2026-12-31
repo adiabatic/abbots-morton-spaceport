@@ -1,4 +1,4 @@
-"""Tests for `engine/tools/scratch_tree.py` over a small git repository of their own: making a tree, resetting it in place, dropping it, the refusal to discard a tree's work without `--discard`, the refusal when memory or room is short, the programs and the build it copies, which filesystem holds the trees on Linux, and the macOS RAM disk through stand-ins for `hdiutil`, `diskutil` and `vm_stat`."""
+"""Tests for `engine/tools/scratch_tree.py` over a small git repository of their own: making a tree, resetting it in place, dropping it, the refusal to discard a tree's work without `--discard`, the refusal when memory or room is short, the program and the build it copies, which filesystem holds the trees on Linux, and the macOS RAM disk through stand-ins for `hdiutil`, `diskutil` and `vm_stat`."""
 
 import os
 import shlex
@@ -454,25 +454,20 @@ def _program_files(root: Path) -> None:
         (root / path).write_text("workspace\n")
 
 
-def test_copy_programs_copies_only_a_program_built_from_the_trees_sources(tmp_path):
+@pytest.mark.parametrize("built_here", [True, False], ids=["the tree's sources", "other sources"])
+def test_copy_program_copies_only_a_program_built_from_the_trees_sources(tmp_path, built_here):
     source, tree = tmp_path / "source", tmp_path / "tree"
     _program_files(source)
     _program_files(tree)
-    names = list(blood_build.PROGRAMS)
-    for name in names:
-        binary = source / blood_build.TARGET / name
-        binary.parent.mkdir(parents=True, exist_ok=True)
-        binary.write_bytes(name.encode())
-        built_from = blood_build.sources_digest(tree, name) if name != names[0] else "other sources"
-        build_record.record_path(binary).write_text(build_record.record_text(binary, built_from))
-    assert scratch_tree.copy_programs(tree, source) == names[1:]
-    assert not (tree / blood_build.TARGET / names[0]).exists()
-    for name in names[1:]:
-        copied = tree / blood_build.TARGET / name
-        assert build_record.current(
-            copied, build_record.record_path(copied), blood_build.sources_digest(tree, name)
-        )
-    assert scratch_tree.copy_programs(tree, source) == []
+    theirs, mine = (home / blood_build.TARGET / blood_build.PROGRAM for home in (source, tree))
+    theirs.parent.mkdir(parents=True, exist_ok=True)
+    theirs.write_bytes(b"built")
+    built_from = blood_build.sources_digest(tree) if built_here else "other sources"
+    build_record.record_path(theirs).write_text(build_record.record_text(theirs, built_from))
+    assert scratch_tree.copy_program(tree, source) is built_here
+    assert mine.exists() is built_here
+    assert build_record.current(mine, build_record.record_path(mine), built_from) is built_here
+    assert not scratch_tree.copy_program(tree, source)
 
 
 def test_copy_build_replaces_the_trees_build_and_green_record_with_the_sources(tmp_path):
@@ -509,7 +504,7 @@ def test_copy_build_waits_for_a_build_that_is_writing(tmp_path):
 def test_setup_syncs_the_environment_and_copies_the_harfbuzz_source_programs_and_build(monkeypatch, tmp_path):
     calls = []
     monkeypatch.setattr(harfbuzz_source, "seed_source", lambda tree, source: calls.append("harfbuzz"))
-    monkeypatch.setattr(scratch_tree, "copy_programs", lambda tree, source: calls.append("programs"))
+    monkeypatch.setattr(scratch_tree, "copy_program", lambda tree, source: calls.append("program"))
     monkeypatch.setattr(scratch_tree, "copy_build", lambda tree, source: calls.append("build"))
 
     def run(command, **options):
@@ -522,7 +517,7 @@ def test_setup_syncs_the_environment_and_copies_the_harfbuzz_source_programs_and
     assert calls == [
         (["uv", "sync", "--frozen"], str(tmp_path / "uv"), False),
         "harfbuzz",
-        "programs",
+        "program",
         "build",
     ]
 

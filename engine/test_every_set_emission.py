@@ -34,7 +34,7 @@ BOUNDARY_GLYPHS = {
 
 @dataclass(frozen=True)
 class Built:
-    """The fixture's spec, its build directory, what the build binary emits for the table, and the sets settlement reads, sorted."""
+    """The fixture's spec, its build directory, what the font builder emits for the table, and the sets settlement reads, sorted."""
 
     spec: ResolvedSpec
     build: Path
@@ -54,7 +54,7 @@ class Built:
 
 
 def _emission(spec: ResolvedSpec, build: Path) -> fixtures.Emission:
-    """What the build binary emits for the fixture's table under `build`."""
+    """What the font builder emits for the fixture's table under `build`."""
     extras = json.loads(FIXTURE.extras.read_text())
     return fixtures.emission(
         spec, build, inputs=FIXTURE.stamp, extras={key: extras[key] for key in writer.EXTRAS_KEYS}
@@ -79,7 +79,7 @@ def alone(built, tmp_path_factory) -> Path:
 
 
 def _shaper(emission: fixtures.Emission, path: Path) -> Shaper:
-    """The font the build binary's compile makes of `emission`."""
+    """The font the font compile makes of `emission`."""
     compile_exec.build_font(emission.glyphs, emission.code(), path)
     return Shaper(path)
 
@@ -225,7 +225,7 @@ def _walked(spec: ResolvedSpec, alone: Path, config: str, order: str, scratch: P
     )
     return subprocess.run(
         [
-            str(kernel_exec.BINARY),
+            *kernel_exec.COMMAND,
             "replay-emitted",
             str(alone / f"windows-{config}.tsv"),
             f"--table={alone / f'settlement-{config}.tsv'}",

@@ -1,4 +1,4 @@
-.PHONY: all test test-engine test-slowly typecheck print-job serve review-build review-serve review-cycle artifact-cycle verdict-ready review-accept review-snapshot-remake cycle-timings kernel-build blood-compare blood-check sweep-build build-build spec-build conform-deep replay-deep fault-kit prettier draft-release woff2 clean
+.PHONY: all test test-engine test-slowly typecheck print-job serve review-build review-serve review-cycle artifact-cycle verdict-ready review-accept review-snapshot-remake cycle-timings ams blood-compare blood-check conform-deep replay-deep fault-kit prettier draft-release woff2 clean
 
 # Publishes the six shipped fonts into site/ under their shipped file names (engine/tools/build_fonts.py, whose module docstring says what each font reads), then copies Departure Mono beside them and typesets site/print.pdf. Mono and Junior, Regular and Bold, build from the rune files and the glyph files in a few seconds, and Senior is the copy of run_build's build under engine/out/build/, so with that build current the target takes a few seconds. When the build does not cover the inputs on disk, `--build` runs it first (`uv run python -m engine.pipeline.run_build`) and publishes only once it is green; when only runes' `kern:` blocks or the font's non-Quikscript data moved since the last green build, it runs that build's `--kern-only` pass instead, which recompiles the font over the tables on disk in seconds (`build_fonts.kern_only_suffices`). What the whole build costs depends on what it reuses: the table on disk, which its table-reuse record lets it keep while the spec and the kernel it was built from stand, and the string replay's narrowed walk, which a pipeline code edit widens to every text; `make cycle-timings ARGS='--by-step'` reports what run_build costs on each machine, step by step.
 all:
@@ -23,7 +23,7 @@ doc-refs:
 lint:
 	uv run python -m engine.tools.repo_lint
 
-# Runs the font suite through engine/tools/make_test_gate.py, and pyright with it; each skips when nothing it reads has changed since its last green run (the wrapper's module docstring, engine/tools/pyright_gate.py). FORCE=1 runs both regardless, and the `typecheck` target runs pyright alone. The suite's session first publishes the six fonts into site/ through the command `all` runs, without `--build`, and builds the sweep binary the pins are checked in (`make sweep-build`'s build), and checks them there: the data-expect pins, the any-of and contextual regression checks and the engine-neutral tests. It never starts the Senior's build, so it fails, naming the build command, while the build's Senior is stale.
+# Runs the font suite through engine/tools/make_test_gate.py, and pyright with it; each skips when nothing it reads has changed since its last green run (the wrapper's module docstring, engine/tools/pyright_gate.py). FORCE=1 runs both regardless, and the `typecheck` target runs pyright alone. The suite's session first publishes the six fonts into site/ through the command `all` runs, without `--build`, and builds the program the pins are checked in (`make ams`'s build), and checks them there: the data-expect pins, the any-of and contextual regression checks and the engine-neutral tests. It never starts the Senior's build, so it fails, naming the build command, while the build's Senior is stale.
 test: lint
 	AMS_RUN_PYRIGHT=$(if $(FORCE),force,1) uv run python -m engine.tools.make_test_gate $(if $(FORCE),--force)
 
@@ -112,7 +112,7 @@ verdict-ready:
 review-accept:
 	uv run python -m engine.review.accept $(ARGS)
 
-# Installs the snapshot engine/review-snapshot.json names on a machine without it, as a cycle pass does by itself when no build of its own gives that snapshot, from a build of the commit that last changed the pointer, with that commit's own programs: `git archive` of that commit into var/cycle/snapshot-remake/, that tree's own table build, glyph chain and snapshot, holding the pass lock; it runs the whole table build, so never beside a gate. ARGS takes --rev and --home; engine/review/accept.py's module docstring gives the rest.
+# Installs the snapshot engine/review-snapshot.json names on a machine without it, as a cycle pass does by itself when no build of its own gives that snapshot, from a build of the commit that last changed the pointer, with the program that commit's own packages make: `git archive` of that commit into var/cycle/snapshot-remake/, that tree's own table build, glyph chain and snapshot, holding the pass lock; it runs the whole table build, so never beside a gate. ARGS takes --rev and --home; engine/review/accept.py's module docstring gives the rest.
 review-snapshot-remake:
 	uv run python -m engine.review.accept remake $(ARGS)
 
@@ -120,27 +120,15 @@ review-snapshot-remake:
 cycle-timings:
 	uv run python -m engine.tools.cycle_timings $(ARGS)
 
-# Builds the kernel in release mode, with the compiler's output on the terminal: the Blood package engine/kernel-blood. It goes through `kernel_exec.build_binary` so that it can run beside a suite or pass: `LOCK_PATH`'s comment in engine/pipeline/kernel_exec.py says what a build without the relink lock does to the kernels they start. The pipeline and the engine suite's spec-echo parity test both run the release binary, so there is no debug target.
-kernel-build:
-	uv run python -m engine.pipeline.kernel_exec
+# Builds `ams`, the one program the tools here run, from the Blood packages under engine/ in release mode, with the compiler's output on the terminal, after fetching the HarfBuzz source if that is not unpacked (engine/tools/harfbuzz_source.py) and compiling the library it links from it if that is not current (engine/tools/blood_harfbuzz.py). It goes through `ams_program.build_binary` so that it can run beside a suite or pass: `LOCK_PATH`'s comment in engine/tools/ams_program.py says what a build without the relink lock does to the processes they start. Everything that runs the program builds it on the way, so this target is for building it ahead.
+ams:
+	uv run python -m engine.tools.ams_program
 
-# Builds the sweep binary (engine/sweep-blood) in release mode, with the compiler's output on the terminal, after fetching the HarfBuzz source if that is not unpacked (engine/tools/harfbuzz_source.py) and compiling the library it links from it if that is not current (engine/tools/blood_harfbuzz.py). It goes through `sweep_binary.build_binary`, which holds the binary's relink lock as `kernel_exec.build_binary` holds the kernel's.
-sweep-build:
-	uv run python -m engine.tools.sweep_binary
-
-# Builds the binary that makes a build (engine/build-blood) in release mode, with the compiler's output on the terminal. It goes through `build_exec.build_binary`, which holds the binary's relink lock as `kernel_exec.build_binary` holds the kernel's.
-build-build:
-	uv run python -m engine.pipeline.build_exec
-
-# Builds the spec loader's binary (engine/spec-blood) in release mode, with the compiler's output on the terminal. It goes through `spec_exec.build_binary` (engine/pipeline/spec_exec.py), which holds the binary's relink lock as `kernel_exec.build_binary` holds the kernel's. Every build and tool that loads the rune files builds it on the way, so this target is for building it ahead.
-spec-build:
-	uv run python -m engine.pipeline.spec_exec
-
-# Makes a whole build of the current sources with the Blood version ARGS names and another with the one engine/package.lock pins, one after the other, into tmp/blood-compare/, and names every file that differs between them (engine/tools/blood_compare.py, whose module docstring gives the exit statuses). ARGS=0.0.21 takes a version, which has to be installed too: run it when the lock moves to another version. ARGS=<commit> takes that commit's Blood packages with the version its own lock pins, for packages that only one of the versions compiles, where it names the commit before the one that moved the lock, and for a change to the packages that is meant to change no output. ARGS=--runs, or ARGS='--runs <version|commit>' (HEAD when it names none), makes the programs twice in the same way and runs both over the test inputs in place of two whole builds, in minutes, and names every output of those runs that differs, a font by the tables that differ; the comment above `RUN_SOURCES` in blood_compare.py says which programs' runs they are, and an output no run makes has no byte check. It leaves the current build under engine/out/ alone.
+# Makes a whole build of the current sources with the Blood version ARGS names and another with the one engine/package.lock pins, one after the other, into tmp/blood-compare/, and names every file that differs between them (engine/tools/blood_compare.py, whose module docstring gives the exit statuses). ARGS=0.0.21 takes a version, which has to be installed too: run it when the lock moves to another version. ARGS=<commit> takes that commit's Blood packages with the version its own lock pins, for packages that only one of the versions compiles, where it names the commit before the one that moved the lock, and for a change to the packages that is meant to change no output. ARGS=--runs, or ARGS='--runs <version|commit>' (HEAD when it names none), makes the program twice in the same way and runs both over the test inputs in place of two whole builds, in minutes, and names every output of those runs that differs, a font by the tables that differ; the comment above `RUN_SOURCES` in blood_compare.py says which runs they are, and an output no run makes has no byte check. It leaves the current build under engine/out/ alone.
 blood-compare:
 	uv run python -m engine.tools.blood_compare $(ARGS)
 
-# The Blood packages' gate (engine/tools/blood_check.py): `blood check`, `blood lint`, whose warnings it counts by rule and does not fail on (only a lint error fails it), every test of engine/{spec,kernel,sweep,build}-blood, a release build of the four programs into engine/blood-target, where the cycle runs them, and then the pytest modules that run those programs over readable cases (`PYTEST_MODULES` in engine/tools/blood_check.py). It needs the Blood release that engine/package.lock pins, fetches the package that lock names and the HarfBuzz source, compiles the HarfBuzz library where it is not current, and runs two workers unless BLOOD_JOBS and BLOOD_THREADS state numbers. On macOS it runs every step with TMPDIR on a 1 GiB RAM disk of its own, so the tests' scratch does not reach the SSD (a BLOOD_JOBS far above two can fill it), and keeps a failed pytest step's directories in tmp/blood-check-pytest/ (engine/tools/blood_scratch.py). Run it around any change to the packages; no cycle gate runs their own tests.
+# The Blood packages' gate (engine/tools/blood_check.py): `blood check`, `blood lint`, whose warnings it counts by rule and does not fail on (only a lint error fails it), every test of the packages under engine/, a release build of the program into engine/blood-target, where the cycle runs it, and then the pytest modules that run it over readable cases (`PYTEST_MODULES` in engine/tools/blood_check.py). It needs the Blood release that engine/package.lock pins, fetches the package that lock names and the HarfBuzz source, compiles the HarfBuzz library where it is not current, and runs two workers unless BLOOD_JOBS and BLOOD_THREADS state numbers. On macOS it runs every step with TMPDIR on a 1 GiB RAM disk of its own, so the tests' scratch does not reach the SSD (a BLOOD_JOBS far above two can fill it), and keeps a failed pytest step's directories in tmp/blood-check-pytest/ (engine/tools/blood_scratch.py). Run it around any change to the packages; no cycle gate runs their own tests.
 blood-check:
 	uv run python -m engine.tools.blood_check
 
@@ -172,7 +160,7 @@ draft-release:
 woff2: all
 	find site -maxdepth 1 -name '*.otf' -print0 | xargs -0 -n1 -P "$$(uv run python -c 'from engine.tools.cores import usable_cores; print(usable_cores())')" woff2_compress
 
-# Deletes what `make all` and `make woff2` publish into site/ (the six fonts, the Departure Mono copy, the WOFF2 files and print.pdf), the Python bytecode outside .uv-cache/ and .venv/, pytest's cache, and the .ruff_cache/ that a ruff run outside this project's tooling leaves. It keeps the pinned HarfBuzz source (engine/harfbuzz/), and the Blood programs (engine/blood-target/), without which the next build compiles them again. Leaves engine/out/ in place.
+# Deletes what `make all` and `make woff2` publish into site/ (the six fonts, the Departure Mono copy, the WOFF2 files and print.pdf), the Python bytecode outside .uv-cache/ and .venv/, pytest's cache, and the .ruff_cache/ that a ruff run outside this project's tooling leaves. It keeps the pinned HarfBuzz source (engine/harfbuzz/), and the program `ams` (engine/blood-target/), without which the next build compiles it again. Leaves engine/out/ in place.
 clean:
 	find . -type d -name __pycache__ -not -path './.uv-cache/*' -not -path './.venv/*' -exec rm -rf {} +
 	find . -type f \( -name '*.pyc' -o -name '*.pyo' \) -not -path './.uv-cache/*' -not -path './.venv/*' -delete

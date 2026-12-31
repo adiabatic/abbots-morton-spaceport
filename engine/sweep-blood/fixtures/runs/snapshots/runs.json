@@ -249,7 +249,7 @@
   ],
   "expect": {
    "status": 1,
-   "refused": "ams-sweep: -: `take` is given for `apply` and for nothing else"
+   "refused": "ams sweep: -: `take` is given for `apply` and for nothing else"
   }
  },
  {
@@ -276,7 +276,7 @@
   ],
   "expect": {
    "status": 1,
-   "refused": "ams-sweep: of the corpus's 2 human units, 1 blank: verdict every unit, approving, finding either fine or calling identical, before the accept",
+   "refused": "ams sweep: of the corpus's 2 human units, 1 blank: verdict every unit, approving, finding either fine or calling identical, before the accept",
    "wrote": [
     "verdicts-autosave.json.lock"
    ]
@@ -306,7 +306,7 @@
   ],
   "expect": {
    "status": 1,
-   "refused": "ams-sweep: of the corpus's 2 human units, 1 reject: verdict every unit, approving, finding either fine or calling identical, before the accept"
+   "refused": "ams sweep: of the corpus's 2 human units, 1 reject: verdict every unit, approving, finding either fine or calling identical, before the accept"
   }
  },
  {
@@ -640,7 +640,7 @@
   ],
   "expect": {
    "status": 1,
-   "refused": "ams-sweep: @AT@/before/snapshot.json does not read: No such file or directory"
+   "refused": "ams sweep: @AT@/before/snapshot.json does not read: No such file or directory"
   }
  }
 ]

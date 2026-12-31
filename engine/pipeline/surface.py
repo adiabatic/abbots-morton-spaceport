@@ -1,4 +1,4 @@
-"""Cell enumeration, for the tests that hold the rune files to what a stance offers. Each side's options are its declared rows plus `none`, filtered by pairings, `require`, and unlocks. Pairings constrain two-sided cells only. One-sided and isolated cells always exist unless `require` removes them. `check_cell_bindings` warns about a `cells:` row that no enumerable cell matches. The plan a cell is drawn by is `ams-build`'s (`resolve_cell` in `engine/build-blood/surface.blood`)."""
+"""Cell enumeration, for the tests that hold the rune files to what a stance offers. Each side's options are its declared rows plus `none`, filtered by pairings, `require`, and unlocks. Pairings constrain two-sided cells only. One-sided and isolated cells always exist unless `require` removes them. `check_cell_bindings` warns about a `cells:` row that no enumerable cell matches. The plan a cell is drawn by is the font builder's (`resolve_cell` in `engine/build-blood/surface.blood`)."""
 
 from __future__ import annotations
 

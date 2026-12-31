@@ -1,4 +1,4 @@
-// The tests of `ams-build table-gates` as a process, over a table that `ams-build build-tables` wrote and the stand-in kernel `fixtures/table-gates/kernel.sh`: what it writes, what it answers, and what it finds.
+// The tests of `ams table-gates` as a process, over a table that `ams build-tables` wrote and the stand-in kernel `fixtures/table-gates/kernel.sh`: what it writes, what it answers, and what it finds.
 namespace ams_build
 
 /// A build's table, and the request of the gates over it.

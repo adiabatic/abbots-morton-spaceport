@@ -1,4 +1,4 @@
-"""Tests for the build of the four Blood programs (`engine/tools/blood_build.py`, `engine/tools/build_record.py`): what a program is compiled from, what the keys and records say of it, when it is compiled again, and what a build says that cannot be made. And for the readers that tell a line measured over these programs from another. The compiler is a stand-in, so none of it needs `blood`."""
+"""Tests for the build of `ams`, the one Blood program (`engine/tools/blood_build.py`, `engine/tools/build_record.py`): what it is compiled from, what the keys and records say of it, when it is compiled again, and what a build says that cannot be made. And for the readers that tell a line measured over the Blood program from another. The compiler is a stand-in, so none of it needs `blood`."""
 
 import ast
 import fcntl
@@ -19,6 +19,7 @@ import pytest
 from engine.pipeline import build_exec, fingerprint, fixtures, kernel_exec, run_build, spec_exec
 from engine.review import landing
 from engine.tools import (
+    ams_program,
     blood_build,
     blood_harfbuzz,
     build_record,
@@ -30,13 +31,10 @@ from engine.tools import (
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-MODULES = {
-    "ams-spec": spec_exec,
-    "ams-kernel": kernel_exec,
-    "ams-build": build_exec,
-    "ams-sweep": sweep_binary,
-}
+MODULES = {module.GROUP: module for module in (spec_exec, kernel_exec, build_exec, sweep_binary)}
 PIN = "0.0.7"
+# The digest of the C compiler that the stand-in builds link with.
+LINKER = "1c" * 32
 LOCK_TEXT = f"""Lock {{
   deps: [
     LockedDep {{
@@ -49,15 +47,15 @@ LOCK_TEXT = f"""Lock {{
 """
 
 
-def test_each_module_runs_the_program_its_build_leaves():
-    assert {
-        name: (
-            module.BINARY.relative_to(REPO_ROOT).as_posix(),
-            module.LOCK_PATH.relative_to(REPO_ROOT).as_posix(),
-        )
-        for name, module in MODULES.items()
-    } == {
-        name: (f"engine/blood-target/{name}", f"engine/blood-target/.{name}-relink.lock") for name in MODULES
+def test_each_module_starts_the_program_with_the_word_of_its_group():
+    program = str(REPO_ROOT / "engine" / "blood-target" / "ams")
+    assert str(ams_program.BINARY) == program
+    assert ams_program.LOCK_PATH == REPO_ROOT / "engine" / "blood-target" / ".ams-relink.lock"
+    assert {name: module.COMMAND for name, module in MODULES.items()} == {
+        "spec": (program, "spec"),
+        "kernel": (program, "kernel"),
+        "build": (program,),
+        "sweep": (program, "sweep"),
     }
 
 
@@ -75,8 +73,8 @@ def dependencies(manifest: str) -> list[tuple[str, str | None]]:
     return found
 
 
-def test_a_program_is_built_from_the_packages_its_manifest_names():
-    """`PROGRAMS` holds the packages each program is compiled from, as the workspace's manifest and the packages' own give them, so a source of any of them counts for that program. A dependency on a package of the workspace is found by its name, as Blood finds one that states no source."""
+def test_the_groups_are_the_packages_the_manifests_name():
+    """`GROUPS` holds the packages whose code each group's commands run: the package that dispatches them, and the group's own with what its manifest depends on. So a source of any of them counts for that group, and the builder's, which depends on every other, counts for the whole program. A dependency on a package of the workspace that the manifest states without a source is followed as well."""
     engine = REPO_ROOT / "engine"
     members = re.search(r"members:\s*\[([^\]]*)\]", (engine / "workspace.blood").read_text(encoding="utf-8"))
     assert members is not None
@@ -98,25 +96,27 @@ def test_a_program_is_built_from_the_packages_its_manifest_names():
                 assert source == ".Blood", (home, name)
         return found
 
-    for name, program in blood_build.PROGRAMS.items():
-        home = named[program.entry.removesuffix(".main")]
-        assert f'entry: "{program.entry}"' in manifests[home]
-        assert set(program.packages) == linked(home)
-        assert program.harfbuzz is ("sweep-blood" in program.packages)
-    assert set(blood_build.PROGRAMS) == set(MODULES) == {module.PACKAGE for module in MODULES.values()}
+    main = named[blood_build.ENTRY.removesuffix(".main")]
+    assert main == blood_build.MAIN_PACKAGE and f'entry: "{blood_build.ENTRY}"' in manifests[main]
+    assert [home for home, text in manifests.items() if "entry:" in text] == [main]
+    assert linked(main) == set(blood_build.PACKAGES)
+    assert {group: set(packages) for group, packages in blood_build.GROUPS.items()} == {
+        group: {main} | linked(f"{group}-blood") for group in blood_build.GROUPS
+    }
+    assert set(blood_build.GROUPS) == set(MODULES)
 
 
 @pytest.mark.parametrize(
-    ("program", "package", "files", "counted"),
+    ("group", "package", "files", "counted"),
     [
         (
-            "ams-kernel",
+            "kernel",
             "kernel-blood",
             ("main_tests.blood", ".blood/kept.blood", "notes.txt"),
             ("below/part.blood", "harfbuzz/part.blood", "main.blood", "package.blood"),
         ),
         (
-            "ams-sweep",
+            "sweep",
             "sweep-blood",
             ("harfbuzz/src/part.blood",),
             ("harfbuzz/part.blood", "main.blood", "package.blood"),
@@ -124,14 +124,14 @@ def test_a_program_is_built_from_the_packages_its_manifest_names():
     ],
     ids=["the kernel", "the sweep"],
 )
-def test_the_sources_are_the_packages_files_without_their_tests(program, package, files, counted, tmp_path):
+def test_the_sources_are_the_packages_files_without_their_tests(group, package, files, counted, tmp_path):
     """The HarfBuzz source, which its pin names, is left out where the sweep package holds it, and nowhere else."""
     home = tmp_path / "engine" / package
     for name in (*files, *counted):
         path = home / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(name, encoding="utf-8")
-    read = blood_build.source_paths(tmp_path, program)
+    read = blood_build.source_paths(tmp_path, group)
     assert [path for path in read if home not in path.parents][:2] == [
         tmp_path / "engine" / "workspace.blood",
         tmp_path / "engine" / "package.lock",
@@ -168,7 +168,7 @@ def checkout_answers() -> Callable[[Path, tuple[str, ...], tuple[str, ...]], tup
 
 
 def keys(root: Path = REPO_ROOT) -> dict[str, Any]:
-    """Every key, stamp and record's lines that cover the programs' sources."""
+    """Every key, stamp and record's lines that cover the program's sources."""
     spec = fixtures.mini_spec()
     return {
         "deep sweep": skip_keys.deep_sweep_skip_lines(root),
@@ -204,12 +204,12 @@ def test_a_key_moves_with_the_sources_the_compiler_and_the_harfbuzz_pin(tmp_path
     first = blood_build.key_lines(tmp_path)
     assert first[0] == f"blood\t{PIN}"
     assert first[-1] == "engine/sweep-blood/harfbuzz\tunpinned"
-    kernel = blood_build.key_lines(tmp_path, "ams-kernel")
+    kernel = blood_build.key_lines(tmp_path, "kernel")
     (engine / "sweep-blood" / "main.blood").write_text("fn main() { sweep() }\n", encoding="utf-8")
     assert blood_build.key_lines(tmp_path) != first
-    assert blood_build.key_lines(tmp_path, "ams-kernel") == kernel
+    assert blood_build.key_lines(tmp_path, "kernel") == kernel
     (engine / "package.lock").write_text(LOCK_TEXT.replace(PIN, "0.0.8"), encoding="utf-8")
-    assert blood_build.key_lines(tmp_path, "ams-kernel")[0] == "blood\t0.0.8"
+    assert blood_build.key_lines(tmp_path, "kernel")[0] == "blood\t0.0.8"
 
 
 def test_every_key_covers_the_programs(monkeypatch, tmp_path):
@@ -266,17 +266,18 @@ LONG_AGO = 1_600_000_000
 
 
 def write_kernel_source(root: Path, text: str) -> None:
-    """Write a source of the kernel's package, from which every program is compiled."""
+    """Write a source of the kernel's package, whose code every group of commands runs."""
     (root / "engine" / "kernel-blood" / "main.blood").write_text(text, encoding="utf-8")
 
 
 def moved_digests(root: Path, edit: Callable[[], object]) -> set[str]:
-    """Which of `key_lines`, `code_digest` and `sources_digest` `edit` moves. Each is taken for every program, and must move for all of them or for none."""
+    """Which of `key_lines`, `code_digest` and `sources_digest` `edit` moves. The lines are taken for every group, and must move for all of them or for none."""
 
     def read() -> dict[str, list[object]]:
         return {
-            digest.__name__: [digest(root, name) for name in blood_build.PROGRAMS]
-            for digest in (blood_build.key_lines, blood_build.code_digest, blood_build.sources_digest)
+            "key_lines": [blood_build.key_lines(root, group) for group in blood_build.GROUPS],
+            "code_digest": [blood_build.code_digest(root)],
+            "sources_digest": [blood_build.sources_digest(root)],
         }
 
     before = read()
@@ -310,7 +311,7 @@ def test_an_edit_to_whole_line_comments_moves_only_what_a_build_compiles_by(old,
         ("kernel-blood/main.blood", SOURCE, SOURCE.replace("a: u64", "a: u32")),
         ("kernel-blood/main.blood", SOURCE, SOURCE.replace("trailing note", "reworded note")),
         ("kernel-blood/package.blood", "// A package.\nPackage {}\n", "// The package.\nPackage {}\n"),
-        ("workspace.blood", "// All of them.\nWorkspace {}\n", "// The four.\nWorkspace {}\n"),
+        ("workspace.blood", "// All of them.\nWorkspace {}\n", "// Every one.\nWorkspace {}\n"),
     ],
     ids=["code", "trailing comment", "package manifest", "workspace manifest"],
 )
@@ -405,7 +406,7 @@ def test_the_check_of_the_derives_catches_every_spelling(source, caught):
 
 
 def test_every_source_of_the_packages_is_read_and_compiles_no_comment_in():
-    """The reader's two assumptions about the packages: it falls back to the bytes of none of them, and leaving `///` lines out hides nothing a program holds."""
+    """The reader's two assumptions about the packages: it falls back to the bytes of none of them, and leaving `///` lines out hides nothing the program holds."""
     sources = {
         path.relative_to(REPO_ROOT).as_posix(): path.read_text(encoding="utf-8")
         for path in blood_build._sources_of(REPO_ROOT, blood_build.PACKAGES)
@@ -417,16 +418,15 @@ def test_every_source_of_the_packages_is_read_and_compiles_no_comment_in():
     assert {name: derives for name, derives in found.items() if derives} == {}
 
 
-def test_the_harfbuzz_pin_moves_the_code_of_the_programs_that_compile_it(checkout):
-    def pin(digest: str) -> dict[str, str]:
+def test_the_harfbuzz_pin_moves_the_programs_code(checkout):
+    def pin(digest: str) -> str:
         (checkout / "uv.lock").write_text(
             f'[[package]]\nname = "uharfbuzz"\nversion = "1.0"\nsdist = {{ url = "https://example.invalid/x.tar.gz", hash = "sha256:{digest}" }}\n',
             encoding="utf-8",
         )
-        return {name: blood_build.code_digest(checkout, name) for name in blood_build.PROGRAMS}
+        return blood_build.code_digest(checkout)
 
-    before, after = pin("ab" * 32), pin("cd" * 32)
-    assert {name for name in before if before[name] != after[name]} == {"ams-sweep", "ams-build"}
+    assert pin("ab" * 32) != pin("cd" * 32)
 
 
 def test_the_engine_suites_closure_holds_a_package_source_whole(checkout):
@@ -441,32 +441,31 @@ def test_the_engine_suites_closure_holds_a_package_source_whole(checkout):
     assert {name for name in labels if labels[name] != moved[name]} == {"engine/kernel-blood/main.blood"}
 
 
-@pytest.mark.parametrize("module", [kernel_exec, build_exec], ids=lambda module: module.PACKAGE)
-def test_an_edit_to_comments_leaves_the_program_usable_where_nothing_builds(module, checkout):
-    """A caller that builds nothing goes on running the program after an edit to comments alone, and a build compiles the edit. An edit to code, or a program no build recorded, is refused."""
+def test_an_edit_to_comments_leaves_the_program_usable_where_nothing_builds(checkout):
+    """A caller that builds nothing goes on running the program after an edit to comments alone, and a build compiles the edit. An edit to code, or a binary no build recorded, is refused."""
     write_kernel_source(checkout, SOURCE)
-    assert module.runs_other_code()
-    module.build_binary()
-    assert not module.runs_other_code()
-    record = build_record.record_path(module.BINARY)
+    assert ams_program.runs_other_code()
+    ams_program.build_binary()
+    assert not ams_program.runs_other_code()
+    record = build_record.record_path(ams_program.BINARY)
     for old, new, same in (("A pair", "Two numbers", True), ("a: u64", "a: u32", False)):
         write_kernel_source(checkout, SOURCE.replace(old, new))
-        assert module.runs_other_code() is not same
-        assert not build_record.current(module.BINARY, record, module.sources_digest())
-    module.build_binary()
+        assert ams_program.runs_other_code() is not same
+        assert not build_record.current(ams_program.BINARY, record, ams_program.sources_digest())
+    ams_program.build_binary()
     assert len(compiles(checkout)) == 2
-    assert not module.runs_other_code()
-    module.BINARY.write_text("another program", encoding="utf-8")
-    assert module.runs_other_code()
+    assert not ams_program.runs_other_code()
+    ams_program.BINARY.write_text("another program", encoding="utf-8")
+    assert ams_program.runs_other_code()
 
 
 @pytest.mark.parametrize("built", [False, True], ids=["first build", "current program"])
 def test_an_edit_during_a_build_never_passes_for_what_was_compiled(built, checkout, monkeypatch):
-    """The edit lands between the two digests a build takes. A build that compiles does it again, and one that finds its program current leaves a record that names the code before the edit."""
+    """The edit lands between the two digests a build takes. A build that compiles does it again, and one that finds the program current leaves a record that names the code before the edit."""
     write_kernel_source(checkout, SOURCE)
     if built:
-        kernel_exec.build_binary()
-    digest_sources = kernel_exec.sources_digest
+        ams_program.build_binary()
+    digest_sources = ams_program.sources_digest
     edits = [SOURCE.replace("a: u64", "a: u32")]
 
     def digest_then_edit() -> str:
@@ -477,10 +476,10 @@ def test_an_edit_during_a_build_never_passes_for_what_was_compiled(built, checko
         return digest
 
     with monkeypatch.context() as edited:
-        edited.setattr(kernel_exec, "sources_digest", digest_then_edit)
-        kernel_exec.build_binary()
+        edited.setattr(ams_program, "sources_digest", digest_then_edit)
+        ams_program.build_binary()
     assert len(compiles(checkout)) == (1 if built else 2)
-    assert kernel_exec.runs_other_code() is built
+    assert ams_program.runs_other_code() is built
 
 
 @pytest.fixture
@@ -494,18 +493,19 @@ def checkout(tmp_path, monkeypatch) -> Path:
     (engine / "package.lock").write_text(LOCK_TEXT, encoding="utf-8")
     monkeypatch.setattr(blood_build, "REPO_ROOT", tmp_path)
     monkeypatch.setattr(blood_harfbuzz, "ensure_package_source", lambda _root: None)
+    monkeypatch.setattr(blood_harfbuzz, "compiler_digest", lambda _root: LINKER)
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     install(tmp_path, monkeypatch, PIN)
     (tmp_path / "fetched").touch()
-    for name, module in MODULES.items():
-        monkeypatch.setattr(module, "REPO_ROOT", tmp_path)
-        monkeypatch.setattr(module, "BINARY", tmp_path / blood_build.TARGET / name)
-        monkeypatch.setattr(module, "LOCK_PATH", tmp_path / blood_build.TARGET / f".{name}-relink.lock")
+    monkeypatch.setattr(ams_program, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(ams_program, "sources_digest", lambda: blood_build.sources_digest(tmp_path))
+    monkeypatch.setattr(ams_program, "BINARY", blood_build.binary())
+    monkeypatch.setattr(ams_program, "LOCK_PATH", blood_build.relink_lock())
     return tmp_path
 
 
 def install(root: Path, monkeypatch, version: str) -> None:
-    """Put a `blood` that says it is `version` on the PATH: it logs each compile and its workers, and writes a program that exits 2 as the real ones do without arguments. The entry whose package holds `broken` fails. It holds the pinned packages while a file `fetched` is there, which a fetch makes unless a file `offline` is, and logs every `blood pkg`, and with each command the version that `BLOOD_TOOLCHAIN` asks for."""
+    """Put a `blood` that says it is `version` on the PATH: it logs each compile and its workers, and writes a program that exits 2 as the real one does without arguments. The entry whose package holds `broken` fails. It holds the pinned packages while a file `fetched` is there, which a fetch makes unless a file `offline` is, and logs every `blood pkg`, and with each command the version that `BLOOD_TOOLCHAIN` asks for."""
     home = root / "bin"
     home.mkdir(exist_ok=True)
     command = home / "blood"
@@ -537,48 +537,43 @@ def compiles(root: Path) -> list[str]:
     return log.read_text(encoding="utf-8").splitlines() if log.exists() else []
 
 
-@pytest.mark.parametrize("name", MODULES)
-def test_a_program_is_compiled_once_until_a_source_changes(name, checkout, monkeypatch):
+def test_a_program_is_compiled_once_until_a_source_changes(checkout, monkeypatch):
     for variable in blood_build.WORKER_VARIABLES:
         monkeypatch.delenv(variable, raising=False)
-    module = MODULES[name]
-    compile_line = (
-        f"{blood_build.PROGRAMS[name].entry} {blood_build.BUILD_WORKERS} {blood_build.BUILD_WORKERS}"
-    )
-    module.build_binary()
+    compile_line = f"{blood_build.ENTRY} {blood_build.BUILD_WORKERS} {blood_build.BUILD_WORKERS}"
+    ams_program.build_binary()
     assert compiles(checkout) == [compile_line]
+    assert ams_program.compiler_sha256() == LINKER
     assert build_record.current(
-        module.BINARY, build_record.record_path(module.BINARY), module.sources_digest()
+        ams_program.BINARY, build_record.record_path(ams_program.BINARY), ams_program.sources_digest()
     )
     with monkeypatch.context() as bare:
         bare.setenv("PATH", "/usr/bin:/bin")
-        module.build_binary()
+        ams_program.build_binary()
     assert compiles(checkout) == [compile_line]
     (checkout / "engine" / "kernel-blood" / "main.blood").write_text("edited\n", encoding="utf-8")
-    module.build_binary()
+    ams_program.build_binary()
     assert compiles(checkout) == [compile_line] * 2
 
 
-@pytest.mark.parametrize("name", MODULES)
-def test_a_compile_the_sources_moved_under_is_made_again(name, checkout):
+def test_a_compile_the_sources_moved_under_is_made_again(checkout):
     """The stand-in's first compile is given a program of the old sources and an edit made meanwhile; a source that moves under every compile is refused, with no record left."""
-    module = MODULES[name]
     source = checkout / "engine" / "kernel-blood" / "main.blood"
     during = checkout / "during"
     during.write_text(
         f'#!/bin/sh\nsleep {CLOCK_TICK}\n[ -e "{checkout}/once" ] || echo edited >> "{source}"\ntouch "{checkout}/once"\n'
     )
     during.chmod(0o755)
-    module.build_binary()
+    ams_program.build_binary()
     assert len(compiles(checkout)) == 2
     assert build_record.current(
-        module.BINARY, build_record.record_path(module.BINARY), module.sources_digest()
+        ams_program.BINARY, build_record.record_path(ams_program.BINARY), ams_program.sources_digest()
     )
     during.write_text(f'#!/bin/sh\nsleep {CLOCK_TICK}\necho again >> "{source}"\n')
     source.write_text("edited again\n", encoding="utf-8")
     with pytest.raises(RuntimeError, match=f"changed during each of {build_record.ATTEMPTS} builds"):
-        module.build_binary()
-    assert not build_record.record_path(module.BINARY).exists()
+        ams_program.build_binary()
+    assert not build_record.record_path(ams_program.BINARY).exists()
 
 
 @pytest.mark.parametrize("always", [False, True], ids=["once", "during every compile"])
@@ -603,10 +598,10 @@ touch -r "{checkout}/kept" "{source}"
     during.chmod(0o755)
     if always:
         with pytest.raises(RuntimeError, match=f"changed during each of {build_record.ATTEMPTS} builds"):
-            kernel_exec.build_binary()
-        assert not build_record.record_path(kernel_exec.BINARY).exists()
+            ams_program.build_binary()
+        assert not build_record.record_path(ams_program.BINARY).exists()
     else:
-        kernel_exec.build_binary()
+        ams_program.build_binary()
         assert len(compiles(checkout)) == 2
     after = source.stat()
     assert (after.st_ino, after.st_mtime_ns, after.st_size) == (
@@ -617,75 +612,74 @@ touch -r "{checkout}/kept" "{source}"
 
 
 def test_a_program_that_something_else_replaced_is_compiled_again(checkout):
-    kernel_exec.build_binary()
-    built = kernel_exec.BINARY.read_text(encoding="utf-8")
-    kernel_exec.BINARY.write_text("another program", encoding="utf-8")
-    kernel_exec.build_binary()
+    ams_program.build_binary()
+    built = ams_program.BINARY.read_text(encoding="utf-8")
+    ams_program.BINARY.write_text("another program", encoding="utf-8")
+    ams_program.build_binary()
     assert len(compiles(checkout)) == 2
-    assert kernel_exec.BINARY.read_text(encoding="utf-8") == built
+    assert ams_program.BINARY.read_text(encoding="utf-8") == built
 
 
 def test_a_source_under_another_name_or_gone_is_compiled(checkout):
-    """The digest of a program's sources holds each one's path with its content, so it moves when one is renamed or missing."""
+    """The digest of the program's sources holds each one's path with its content, so it moves when one is renamed or missing."""
     source = checkout / "engine" / "kernel-blood" / "main.blood"
-    digests = [blood_build.sources_digest(checkout, "ams-kernel")]
+    digests = [blood_build.sources_digest(checkout)]
     source.rename(source.with_name("other.blood"))
-    digests.append(blood_build.sources_digest(checkout, "ams-kernel"))
+    digests.append(blood_build.sources_digest(checkout))
     (checkout / blood_build.LOCK_FILE).unlink()
-    digests.append(blood_build.sources_digest(checkout, "ams-kernel"))
+    digests.append(blood_build.sources_digest(checkout))
     assert len(set(digests)) == len(digests)
 
 
 def test_other_compiler_arguments_compile_a_program_again(checkout, monkeypatch):
     """The record beside the program holds them, and no key does, so a caller that builds nothing goes on running the program."""
-    kernel_exec.build_binary()
-    monkeypatch.setattr(blood_build, "_arguments", lambda _name, output: ["build", "other", "-o", output])
-    assert not kernel_exec.runs_other_code()
-    kernel_exec.build_binary()
-    assert [line.split()[0] for line in compiles(checkout)] == ["ams_kernel_main.main", "other"]
-    kernel_exec.build_binary()
+    ams_program.build_binary()
+    monkeypatch.setattr(blood_build, "_arguments", lambda output: ["build", "other", "-o", output])
+    assert not ams_program.runs_other_code()
+    ams_program.build_binary()
+    assert [line.split()[0] for line in compiles(checkout)] == [blood_build.ENTRY, "other"]
+    ams_program.build_binary()
     assert len(compiles(checkout)) == 2
 
 
 def test_the_sweep_build_watches_the_lock_that_pins_harfbuzz(checkout):
-    assert checkout / "uv.lock" in sweep_binary._watched_paths()
+    assert checkout / "uv.lock" in ams_program._watched_paths()
 
 
 def test_a_program_that_fails_its_first_run_leaves_no_record(checkout, monkeypatch):
     def fails() -> None:
-        raise spec_exec.SpecRunError("exited 9 on its first run")
+        raise ams_program.RunError("exited 9 on its first run")
 
-    monkeypatch.setattr(spec_exec, "_finish_first_exec_scan", fails)
-    with pytest.raises(spec_exec.SpecRunError):
-        spec_exec.build_binary()
-    assert not build_record.record_path(spec_exec.BINARY).exists()
+    monkeypatch.setattr(ams_program, "_finish_first_exec_scan", fails)
+    with pytest.raises(ams_program.RunError):
+        ams_program.build_binary()
+    assert not build_record.record_path(ams_program.BINARY).exists()
 
 
 def test_a_compile_writes_under_its_own_process_and_clears_what_a_dead_one_left(checkout):
     """A compiler that outlives a killed build writes the name of that build's process, which no later build takes."""
     target = checkout / blood_build.TARGET
     target.mkdir(parents=True)
-    left = [target / name for name in (".ams-spec.new", ".ams-spec.1.new")]
+    left = [target / name for name in (".ams.new", ".ams.1.new")]
     for path in left:
         path.write_text("the program of a killed build", encoding="utf-8")
-    other = target / ".ams-build.1.new"
+    other = target / ".other.1.new"
     other.write_text("another program's", encoding="utf-8")
     during = checkout / "during"
     during.write_text(f'#!/bin/sh\nps -o args= -p $PPID > "{checkout}/argv"\n')
     during.chmod(0o755)
-    spec_exec.build_binary()
-    assert f".ams-spec.{os.getpid()}.new" in (checkout / "argv").read_text()
+    ams_program.build_binary()
+    assert f".ams.{os.getpid()}.new" in (checkout / "argv").read_text()
     assert not any(path.exists() for path in left)
     assert other.exists()
-    assert sorted(path.name for path in target.glob(".ams-spec*")) == [
-        ".ams-spec-relink.lock",
-        ".ams-spec.sources",
+    assert sorted(path.name for path in target.glob(".ams*")) == [
+        ".ams-relink.lock",
+        ".ams.sources",
     ]
 
 
-@pytest.mark.parametrize("name", [name for name, program in blood_build.PROGRAMS.items() if program.harfbuzz])
-def test_the_harfbuzz_source_is_put_in_place_under_the_store_lock(name, checkout, monkeypatch):
-    """Two programs compile it under relink locks of their own, so the store's lock is what keeps one from replacing the tree the other copies or compiles."""
+def test_the_harfbuzz_source_is_put_in_place_under_the_store_lock(checkout, monkeypatch):
+    """The tests' compiles and the questions to the compiler take no relink lock, so the store's lock is what keeps one from replacing the tree the other copies or compiles."""
     tried: list[bool] = []
 
     def ensure(_root):
@@ -696,7 +690,7 @@ def test_the_harfbuzz_source_is_put_in_place_under_the_store_lock(name, checkout
                 tried.append(True)
 
     monkeypatch.setattr(blood_harfbuzz, "ensure_package_source", ensure)
-    MODULES[name].build_binary()
+    ams_program.build_binary()
     assert tried == [True]
 
 
@@ -1045,13 +1039,11 @@ def test_the_harfbuzz_line_names_the_pin_and_the_command_that_compiles_the_libra
     assert blood_build._harfbuzz_line(tmp_path) != line
 
 
-@pytest.mark.parametrize("name", MODULES)
-def test_an_edit_to_the_glyph_name_map_compiles_no_program(name, checkout):
-    """The programs read the glyph-name map their command line or request names when they run, so an edit to it leaves every program built."""
-    module = MODULES[name]
-    module.build_binary()
+def test_an_edit_to_the_glyph_name_map_compiles_no_program(checkout):
+    """The program reads the glyph-name map its command line or request names when it runs, so an edit to it leaves the program built."""
+    ams_program.build_binary()
     (checkout / "postscript_glyph_names.yaml").write_text("space: 0x0020\na: 0x0061\n", encoding="utf-8")
-    module.build_binary()
+    ams_program.build_binary()
     assert len(compiles(checkout)) == 1
 
 
@@ -1063,65 +1055,58 @@ def test_the_environments_worker_counts_stand():
     assert environment["BLOOD_TOOLCHAIN_AUTO"] == "0"
 
 
-@pytest.mark.parametrize("name", MODULES)
-def test_a_failed_compile_leaves_no_record_that_passes_for_current(name, checkout):
-    module = MODULES[name]
-    module.build_binary()
+def test_a_failed_compile_leaves_no_record_that_passes_for_current(checkout):
+    ams_program.build_binary()
     (checkout / "engine" / "kernel-blood" / "main.blood").write_text("broken\n", encoding="utf-8")
     with pytest.raises(RuntimeError, match=r"did not build \(blood exited 3\):\nerror: broken"):
-        module.build_binary()
+        ams_program.build_binary()
     assert not build_record.current(
-        module.BINARY, build_record.record_path(module.BINARY), module.sources_digest()
+        ams_program.BINARY, build_record.record_path(ams_program.BINARY), ams_program.sources_digest()
     )
 
 
-@pytest.mark.parametrize("name", MODULES)
-def test_a_missing_or_other_compiler_is_one_line(name, checkout, monkeypatch):
-    module = MODULES[name]
+def test_a_missing_or_other_compiler_is_one_line(checkout, monkeypatch):
     install(checkout, monkeypatch, "0.0.9")
     with pytest.raises(RuntimeError) as other:
-        module.build_binary()
+        ams_program.build_binary()
     assert "is Blood 0.0.9, and engine/package.lock pins 0.0.7" in str(other.value)
     (checkout / "bin" / "blood").write_text("#!/bin/sh\necho 'toolchain not installed' >&2\nexit 2\n")
     with pytest.raises(RuntimeError) as not_installed:
-        module.build_binary()
+        ams_program.build_binary()
     assert "does not run as Blood 0.0.7, which engine/package.lock pins" in str(not_installed.value)
     assert "(it says: toolchain not installed)" in str(not_installed.value)
     for wrong in (other, not_installed):
         assert f"run `{checkout / 'bin' / 'blood'} toolchain install 0.0.7`" in str(wrong.value)
     monkeypatch.setenv("PATH", "/usr/bin:/bin")
     with pytest.raises(RuntimeError) as missing:
-        module.build_binary()
+        ams_program.build_binary()
     assert "no blood on PATH or at ~/.blood/bin/blood: install Blood 0.0.7" in str(missing.value)
     for error in (other, not_installed, missing):
         assert "\n" not in str(error.value)
     assert compiles(checkout) == []
 
 
-@pytest.mark.parametrize("name", MODULES)
-def test_packages_this_machine_lacks_are_downloaded_once(name, checkout, capsys):
+def test_packages_this_machine_lacks_are_downloaded_once(checkout, capsys):
     """The compiler says whether it holds what the lock pins; only when it does not is it asked to download, with one line that says so, and a build that compiles nothing asks nothing."""
-    module = MODULES[name]
     (checkout / "fetched").unlink()
-    module.build_binary()
+    ams_program.build_binary()
     said = capsys.readouterr().err
     assert said.count("downloading the Blood packages that engine/package.lock pins\n") == 1
     log = checkout / "fetches"
     assert log.read_text().splitlines() == ["pkg fetch --offline", "pkg fetch"]
-    module.build_binary()
+    ams_program.build_binary()
     assert len(log.read_text().splitlines()) == 2
     (checkout / "engine" / "kernel-blood" / "main.blood").write_text("edited\n", encoding="utf-8")
-    module.build_binary()
+    ams_program.build_binary()
     assert log.read_text().splitlines()[2:] == ["pkg fetch --offline"]
     assert "downloading" not in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("name", MODULES)
-def test_packages_that_cannot_be_downloaded_are_one_line(name, checkout):
+def test_packages_that_cannot_be_downloaded_are_one_line(checkout):
     (checkout / "fetched").unlink()
     (checkout / "offline").touch()
     with pytest.raises(RuntimeError) as refused:
-        MODULES[name].build_binary()
+        ams_program.build_binary()
     message = str(refused.value)
     assert "\n" not in message
     assert "lacks the packages that engine/package.lock pins" in message
@@ -1138,7 +1123,7 @@ def test_the_pinned_version_runs_beside_another_default_toolchain(checkout, monk
     text = command.read_text().replace(f"blood {PIN} (#0)", "blood ${BLOOD_TOOLCHAIN:-0.0.9} (#0)")
     command.write_text(text)
     assert blood_build.find_compiler(checkout) == str(command)
-    spec_exec.build_binary()
+    ams_program.build_binary()
     assert (checkout / "toolchains").read_text().splitlines() == [
         f"--version {PIN}",
         f"--version {PIN}",
@@ -1152,9 +1137,8 @@ def test_the_pinned_version_runs_beside_another_default_toolchain(checkout, monk
     assert "unset BLOOD_TOOLCHAIN, which names 0.0.8" in str(stated.value)
 
 
-@pytest.mark.parametrize("name", MODULES)
-def test_a_download_and_a_compile_hold_the_store_lock(name, checkout, monkeypatch):
-    """Two programs of one checkout that build at once share its store and the machine's package cache, so neither command runs while another process holds the lock."""
+def test_a_download_and_a_compile_hold_the_store_lock(checkout, monkeypatch):
+    """Two compiles in one checkout at once share its store and the machine's package cache, so neither command runs while another process holds the lock."""
     (checkout / "fetched").unlink()
     held: list[tuple[str, bool]] = []
     run = subprocess.run
@@ -1171,7 +1155,7 @@ def test_a_download_and_a_compile_hold_the_store_lock(name, checkout, monkeypatc
         return run(argv, **options)
 
     monkeypatch.setattr(subprocess, "run", watched)
-    MODULES[name].build_binary()
+    ams_program.build_binary()
     assert held == [("pkg", True), ("pkg", True), ("build", True)]
 
 
@@ -1182,8 +1166,7 @@ def test_the_installers_own_directory_is_searched_after_the_path(checkout, monke
     assert blood_build.find_compiler(checkout) == str(installed / "blood")
 
 
-@pytest.mark.parametrize("name", [name for name, program in blood_build.PROGRAMS.items() if program.harfbuzz])
-def test_a_harfbuzz_source_that_cannot_be_had_is_one_line(name, checkout, monkeypatch):
+def test_a_harfbuzz_source_that_cannot_be_had_is_one_line(checkout, monkeypatch):
     def unavailable(_root):
         raise blood_harfbuzz.harfbuzz_source.HarfBuzzSourceError("the download failed")
 
@@ -1191,27 +1174,25 @@ def test_a_harfbuzz_source_that_cannot_be_had_is_one_line(name, checkout, monkey
     with pytest.raises(
         RuntimeError, match="HarfBuzz library is not available: the download failed"
     ) as refused:
-        MODULES[name].build_binary()
+        ams_program.build_binary()
     assert "\n" not in str(refused.value)
 
 
-@pytest.mark.parametrize("name", MODULES)
-def test_a_target_that_cannot_be_written_fails_the_build_in_one_line(name, monkeypatch, tmp_path):
+def test_a_target_that_cannot_be_written_fails_the_build_in_one_line(monkeypatch, tmp_path):
     """The folder's own message, as the build's error, which the callers print; no traceback of an `OSError` none of them expects."""
-    module = MODULES[name]
     target = tmp_path / "target"
     target.mkdir()
-    monkeypatch.setattr(module, "LOCK_PATH", target / "relink.lock")
+    monkeypatch.setattr(ams_program, "LOCK_PATH", target / "relink.lock")
     target.chmod(0o500)
     try:
         with pytest.raises(RuntimeError, match="did not build: .*Permission denied.*relink.lock"):
-            module.build_binary()
+            ams_program.build_binary()
     finally:
         target.chmod(0o700)
 
 
 def test_each_reader_of_the_journal_leaves_out_lines_over_other_programs(monkeypatch, tmp_path, capsys):
-    """The reporter and the write meter's ceiling: a run whose lines do not name these programs moves no figure any of them gives, and the reporter says what it leaves out."""
+    """The reporter and the write meter's ceiling: a run whose lines do not name the Blood program moves no figure any of them gives, and the reporter says what it leaves out."""
     journal = tmp_path / "timings.ndjson"
     host = "h"
     for run, seconds in (("other", 100.0), ("mine", 900.0)):
@@ -1268,7 +1249,7 @@ def test_each_reader_of_the_journal_leaves_out_lines_over_other_programs(monkeyp
 
 
 def test_the_leaves_import_only_the_standard_library_and_leaves():
-    """The root conftest imports both in every session, through the sweep binary's module."""
+    """The root conftest imports both in every session, through `ams_program`."""
     allowed = {"blood_harfbuzz", "build_record", "harfbuzz_source"}
     for module, leaves in ((build_record, set()), (blood_build, allowed)):
         for node in ast.walk(ast.parse(Path(str(module.__file__)).read_text(encoding="utf-8"))):

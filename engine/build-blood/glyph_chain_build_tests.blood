@@ -425,6 +425,6 @@ test "a command line with a path too few or too many, or a flag it does not take
         for line in lines { assert chain_usage_told(line) == "usage" }
         assert chain_usage_told(["spec.json", "request.json", "--bogus"]) == "unknown flag --bogus"
         assert chain_usage_told(["/nowhere/spec.json", "--timings", "request.json", "--timings"]).starts_with("ran: /nowhere/spec.json: ")
-        assert USAGE.contains("ams-build glyph-chain <spec> <request> [--timings]\n")
+        assert USAGE.contains("ams glyph-chain <spec> <request> [--timings]\n")
     }
 }

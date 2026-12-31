@@ -1,6 +1,6 @@
-"""Run the kern inventory's position check in the sweep binary, `ams-sweep check-inventory` (`engine/sweep-blood/check_inventory.blood`, whose head says what it reads and answers): every text of an inventory shaped with HarfBuzz over the compiled font with `kern` off, and each glyph's name and pen position held to the inventory's. A build's gates and a `--kern-only` pass run it over what the build wrote (`run_build_gates.kern_inventory_check_failure`), so a disagreement is a red check line naming the first three texts that differ (`disagreement`).
+"""Run the kern inventory's position check, `ams sweep check-inventory` (`engine/sweep-blood/check_inventory.blood`, whose head says what it reads and answers): every text of an inventory shaped with HarfBuzz over the compiled font with `kern` off, and each glyph's name and pen position held to the inventory's. A build's gates and a `--kern-only` pass run it over what the build wrote (`run_build_gates.kern_inventory_check_failure`), so a disagreement is a red check line naming the first three texts that differ (`disagreement`).
 
-It is gate-side code, as the pin checker's runner (`pins_exec`) is: `fingerprint.GATE_SIDE_CODE_MODULES` names this module, so an edit to it is outside the tables' stamp and in the run_build key, and the next build, which runs the check again, reuses the tables. An edit to the check's own source (`engine/sweep-blood/check_inventory.blood`) is an edit to a program, which the run_build key carries (`blood_build.key_lines`), so the next pass runs the check again.
+It is gate-side code, as the pin checker's runner (`pins_exec`) is: `fingerprint.GATE_SIDE_CODE_MODULES` names this module, so an edit to it is outside the tables' stamp and in the run_build key, and the next build, which runs the check again, reuses the tables. An edit to the check's own source (`engine/sweep-blood/check_inventory.blood`) is an edit to the program, whose sources the run_build key carries (`blood_build.key_lines`), so the next pass runs the check again.
 """
 
 from __future__ import annotations
@@ -11,12 +11,12 @@ from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
 from engine.pipeline.model import ResolvedSpec, ss10_copy_name
-from engine.tools import sweep_binary
+from engine.tools import ams_program, sweep_binary
 
 CHECK_FORMAT = "ams-inventory-check/1"
 
 
-class CheckRunError(sweep_binary.SweepRunError):
+class CheckRunError(ams_program.RunError):
     """The binary answered something other than what check_inventory.blood specifies."""
 
 
@@ -32,8 +32,8 @@ def letter_copies(spec: ResolvedSpec) -> dict[str, str]:
 def check_positions(
     font: Path, inventory: Path, copies: Mapping[str, str], overlay: Iterable[str], *, texts: int
 ) -> list[str]:
-    """The sweep binary's position check of the inventory at `inventory`, which holds `texts` texts, over `font`, with each letter's ss10 copy `copies` (`letter_copies`) and the overlay configurations `overlay` (`kern.overlay_configs`): each text HarfBuzz sets otherwise than the inventory says, in the binary's words. Raises `sweep_binary.SweepRunError` for the binary's refusal or failure, and `CheckRunError`, one of those, for an answer outside its specification, one that counts other than `texts` texts among them."""
-    sweep_binary.ensure_built()
+    """The position check of the inventory at `inventory`, which holds `texts` texts, over `font`, with each letter's ss10 copy `copies` (`letter_copies`) and the overlay configurations `overlay` (`kern.overlay_configs`): each text HarfBuzz sets otherwise than the inventory says, in the binary's words. Raises `ams_program.RunError` for the binary's refusal or failure, and `CheckRunError`, one of those, for an answer outside its specification, one that counts other than `texts` texts among them."""
+    ams_program.ensure_built()
     overlays = list(overlay)
     with tempfile.TemporaryDirectory() as scratch:
         copies_path = Path(scratch) / "copies.json"

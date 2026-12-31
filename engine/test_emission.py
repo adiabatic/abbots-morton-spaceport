@@ -1,4 +1,4 @@
-"""Tests of what the build binary emits for a font of the pipeline's mini fixture (`engine/build-blood/emit.blood`, run through `fixtures.emission`), which hold for any alphabet and which no golden text states: every rule of the table ships as one row and no other row ships, each row's outcome is in a lookup of its own kind defined ahead of the settlement lookup, the isolated copies stay out of the join pipeline, and the table's windows settle by the shipped rows as the table settles them. The texts themselves, the refusals and the shapes of single rules are the build package's tests' (engine/build-blood/emit_build_tests.blood, which holds the texts to parts written by hand and to the answer's counts, `emit_gsub_tests.blood`, which holds a hand-made table's code to `fixtures/emit/golden/units/hand.json`, and `emit_gpos_tests.blood`), and that a font compiled from them holds the plan is read-back's (engine/test_mini_fonts.py)."""
+"""Tests of what the font builder emits for a font of the pipeline's mini fixture (`engine/build-blood/emit.blood`, run through `fixtures.emission`), which hold for any alphabet and which no golden text states: every rule of the table ships as one row and no other row ships, each row's outcome is in a lookup of its own kind defined ahead of the settlement lookup, the isolated copies stay out of the join pipeline, and the table's windows settle by the shipped rows as the table settles them. The texts themselves, the refusals and the shapes of single rules are the build package's tests' (engine/build-blood/emit_build_tests.blood, which holds the texts to parts written by hand and to the answer's counts, `emit_gsub_tests.blood`, which holds a hand-made table's code to `fixtures/emit/golden/units/hand.json`, and `emit_gpos_tests.blood`), and that a font compiled from them holds the plan is read-back's (engine/test_mini_fonts.py)."""
 
 from __future__ import annotations
 
@@ -18,13 +18,14 @@ import pytest
 from engine.pipeline import fixtures, kernel_exec, labels, minting, model, row_delta, table_build_exec
 from engine.pipeline import table as table_module
 from engine.test_glyph_chain_exec import kernable_spec
+from engine.tools import ams_program
 
 STAMP = "emission"
 
 
 @pytest.fixture(scope="module")
 def built(tmp_path_factory) -> SimpleNamespace:
-    """The mini fixture (`kernable_spec`), its table on disk and as its head reads, and what the build binary emits for it."""
+    """The mini fixture (`kernable_spec`), its table on disk and as its head reads, and what the font builder emits for it."""
     spec, directory = kernable_spec(), tmp_path_factory.mktemp("emission")
     table_build_exec.build_tables(spec, directory, inputs=STAMP)
     decision = table_module.read_windows_head(directory)[1]
@@ -33,17 +34,17 @@ def built(tmp_path_factory) -> SimpleNamespace:
 
 
 def walked(directory: Path, order: str, context: str, scratch: Path) -> subprocess.CompletedProcess[str]:
-    """The kernel's walk (`ams-kernel replay-emitted`) of the table's window rows and settlement table under `directory` against the shipped order `order`, with the labels read by `context`, as a build's table gates run it (`engine/build-blood/table_gates.blood`)."""
+    """The kernel's walk (`ams kernel replay-emitted`) of the table's window rows and settlement table under `directory` against the shipped order `order`, with the labels read by `context`, as a build's table gates run it (`engine/build-blood/table_gates.blood`)."""
     head = row_delta.read_head(directory, table_module.WINDOWS_OUTPUT)
     assert head is not None
     (base,) = head.parts
     (scratch / "windows.tsv").write_bytes(gzip.decompress((directory / base.name).read_bytes()))
     (scratch / "order.tsv").write_text(order)
     (scratch / "context.tsv").write_text(context)
-    kernel_exec.ensure_built()
+    ams_program.ensure_built()
     return subprocess.run(
         [
-            str(kernel_exec.BINARY),
+            *kernel_exec.COMMAND,
             "replay-emitted",
             str(scratch / "windows.tsv"),
             f"--table={table_module.settlement_path(directory)}",

@@ -1,6 +1,8 @@
 #!/bin/sh
 # A stand-in for the kernel's checks of a build's table (`replay-strings`, `witness-rules`, `replay-emitted`) and for `ligature-outgoing`, which the tests copy beside what it answers: it notes its process and its arguments, keeps every input it is given (of the table that `replay-emitted` reads from its stdin only the SHA-256, in `seen.replay-emitted.stdin.sha256` once the whole table is read), and answers with the file `answer.<verb>`. Where a file `holds` is beside it, it refuses a settlement table of another hash than it is told, as the kernel always does. A file `at.<verb>` beside it is run before the answer, in this shell, for a kernel that goes wrong there.
 here=${0%/*}
+# The first word is the program's name for the kernel's commands.
+shift
 name=$1
 echo $$ >>"$here/pids"
 echo "$name" >>"$here/started"
@@ -25,7 +27,7 @@ for argument; do
             table=${tables:-$3}/settlement-every-set.tsv
             sum=$(hash <"$table")
             if [ "${sum%% *}" != "${argument#--settlement-sha256=}" ]; then
-                echo "ams-kernel: $table: it is not the table the caller means" >&2
+                echo "ams kernel: $table: it is not the table the caller means" >&2
                 exit 1
             fi
         fi

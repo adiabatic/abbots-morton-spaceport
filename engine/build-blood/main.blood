@@ -1,4 +1,4 @@
-// The font builder's command line. An answer goes to standard output and nothing else does; a usage mistake exits 2 with the usage on standard error, and a run that fails exits 1 with its message there.
+// The font builder's commands, which are those of the program `ams` that no group of it names (`engine/ams-blood/main.blood`). An answer goes to standard output and nothing else does; a usage mistake exits 2 with the usage on standard error, and a run that fails exits 1 with its message there.
 //
 // **The commands**, each with the file whose opening comment gives its request and its answer:
 // - `explain` (`explain.blood`) and `probe` (`probe.blood`): how sequences and windows settle. Both read a spec dump (`ams-spec/1`) and settle in this process, with no table.
@@ -14,7 +14,7 @@
 // **Flags.** Every argument that starts with `-` is a flag, and no command has one for help.
 namespace ams_build
 
-priv const USAGE: str = "usage: ams-build explain <spec> <sequence>... [--features a,b | --features=a,b]...\n       ams-build probe <spec> <window>... [--features a,b | --features=a,b]...\n       ams-build glyph-chain <spec> <request> [--timings]\n       ams-build draw <spec> <request>\n       ams-build readback <request>\n       ams-build compile <request> [--timings]\n       ams-build kern-inventory <spec> <request> [--settle-answers=<path>] [--timings] [--kern-request]\n       ams-build after-tables <spec> <request> [--timings]\n       ams-build build-tables <request> [--timings]\n       ams-build build-tables --settle <request>\n       ams-build table-gates <request> [--timings]\n       ams-build table-gates --plan <request>\n       ams-build ligature-outgoing <request> [--settle-answers=<path>] [--timings]\n       ams-build run <request>\n       ams-build check-sets <spec> <derived spec> [<table directory>]"
+priv const USAGE: str = "usage: ams explain <spec> <sequence>... [--features a,b | --features=a,b]...\n       ams probe <spec> <window>... [--features a,b | --features=a,b]...\n       ams glyph-chain <spec> <request> [--timings]\n       ams draw <spec> <request>\n       ams readback <request>\n       ams compile <request> [--timings]\n       ams kern-inventory <spec> <request> [--settle-answers=<path>] [--timings] [--kern-request]\n       ams after-tables <spec> <request> [--timings]\n       ams build-tables <request> [--timings]\n       ams build-tables --settle <request>\n       ams table-gates <request> [--timings]\n       ams table-gates --plan <request>\n       ams ligature-outgoing <request> [--settle-answers=<path>] [--timings]\n       ams run <request>\n       ams check-sets <spec> <derived spec> [<table directory>]"
 
 /// A run that cannot go on, with the message it ends with.
 pub struct BuildError { pub message: str }
@@ -58,37 +58,21 @@ priv fn dispatch(command: str, rest: [str]) -> u8 needs { std.sys.Host, std.task
     }
 }
 
-priv fn run(arguments: [str]) -> u8 needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix, KernelPosix } {
+/// The exit status of a command line, given without the program's name.
+pub fn run(arguments: [str]) -> u8 needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix, KernelPosix } {
     if arguments.is_empty() {
         ams_sweep.write_err("$USAGE\n")
         return 2
     }
     dispatch(arguments[0], arguments[1..]) catch {
         BuildError { message } => {
-            ams_sweep.write_err("ams-build: $message\n")
+            ams_sweep.write_err("ams: $message\n")
             1
         },
         BadUsage { line } => {
-            if line is .Some(told) { ams_sweep.write_err("ams-build: $told\n") }
+            if line is .Some(told) { ams_sweep.write_err("ams: $told\n") }
             ams_sweep.write_err("$USAGE\n")
             2
         },
-    }
-}
-
-/// The program's arguments, or None when one is not Unicode.
-priv fn read_arguments() -> Option<Vec<str>> needs { std.sys.Env } {
-    let out: Vec<str> = []
-    for argument in std.os.args_bytes() { out.push(argument.to_str() catch { std.Malformed { .. } => { return .None } }) }
-    .Some(out)
-}
-
-pub fn main() -> u8 {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
-        // A write to a pipe that nothing reads fails with a message of its own, in place of ending the process.
-        std.sys.Process.ignore_sigpipe()
-        ams_sweep.open_missing_streams()
-        // An argument that is not Unicode is a usage mistake whatever the others are.
-        run(read_arguments() ?? [])
     }
 }

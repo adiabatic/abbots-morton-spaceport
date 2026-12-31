@@ -1,4 +1,4 @@
-"""Tests of `ams-build readback` and `ams-build glyph-chain` through their command lines: what a usage mistake or a refused request exits with and says, and what `--timings` adds.
+"""Tests of `ams readback` and `ams glyph-chain` through their command lines: what a usage mistake or a refused request exits with and says, and what `--timings` adds.
 
 What the two commands answer over whole builds is in the package's own tests, `glyph_chain_build_tests.blood` among them, in `engine/test_program_runs_readback.py`, whose build of the read-back case `undispatched` the read-back here reads, and in `engine/test_program_runs_readback_sources.py`.
 """
@@ -17,6 +17,7 @@ from engine.pipeline import build_exec
 from engine.test_program_runs_readback import (
     read_back_undispatched,
 )  # noqa: F401 (`read_back_undispatched` is a fixture)
+from engine.tools import ams_program
 
 FIXTURES = Path(__file__).resolve().parent / "build-blood" / "fixtures"
 READ_BACKS = FIXTURES / "whole-read-backs"
@@ -28,11 +29,11 @@ Edit = Callable[[dict[str, Any]], object]
 
 @pytest.fixture(scope="module", autouse=True)
 def _built() -> None:
-    build_exec.ensure_built()
+    ams_program.ensure_built()
 
 
 def _run(*arguments: object) -> subprocess.CompletedProcess:
-    words = [str(build_exec.BINARY), *map(str, arguments)]
+    words = [*build_exec.COMMAND, *map(str, arguments)]
     return subprocess.run(words, stdin=subprocess.DEVNULL, capture_output=True, timeout=TIMEOUT, check=False)
 
 
@@ -53,12 +54,12 @@ def test_a_malformed_command_line_is_a_usage_mistake(arguments, line):
     said = done.stderr.decode()
     assert (done.returncode, done.stdout) == (2, b"")
     usage = {
-        "readback": "ams-build readback <request>",
-        "glyph-chain": "ams-build glyph-chain <spec> <request> [--timings]",
+        "readback": "ams readback <request>",
+        "glyph-chain": "ams glyph-chain <spec> <request> [--timings]",
     }
     assert usage[arguments[0]] in said
-    assert said.startswith("ams-build: ") == (line is not None)
-    assert line is None or said.startswith(f"ams-build: {line}\n")
+    assert said.startswith("ams: ") == (line is not None)
+    assert line is None or said.startswith(f"ams: {line}\n")
 
 
 @pytest.fixture
@@ -87,7 +88,7 @@ def _refused(done: subprocess.CompletedProcess) -> str:
     """The one line of a run that exits 1 and answers nothing."""
     said = done.stderr.decode()
     assert (done.returncode, done.stdout) == (1, b""), said
-    assert said.startswith("ams-build: ") and said.endswith("\n") and said.count("\n") == 1
+    assert said.startswith("ams: ") and said.endswith("\n") and said.count("\n") == 1
     return said
 
 

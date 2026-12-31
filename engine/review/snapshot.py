@@ -1,4 +1,4 @@
-"""The accepted build that the review corpus's table-diff mode compares an edit against: a directory named for its content under `var/keep/review-snapshot/`, holding one build's tables, rule certificates, windows rows, Regular font and kern table, which the `current` file beside it names. The sweep binary takes, checks and installs one (`ams-sweep snapshot-take`, `snapshot-load` and `snapshot-install`, run through `engine/review/snapshot_exec.py`), and the head of `engine/sweep-blood/snapshot.blood` specifies the snapshot format and each step; `take`, `load` and `install` here write the request, run the binary and return what it answered. `load` refuses a snapshot in a format other than `SNAPSHOT_FORMAT`, or with a file that is not the one its `snapshot.json` records.
+"""The accepted build that the review corpus's table-diff mode compares an edit against: a directory named for its content under `var/keep/review-snapshot/`, holding one build's tables, rule certificates, windows rows, Regular font and kern table, which the `current` file beside it names. The program takes, checks and installs one (`ams sweep snapshot-take`, `snapshot-load` and `snapshot-install`, run through `engine/review/snapshot_exec.py`), and the head of `engine/sweep-blood/snapshot.blood` specifies the snapshot format and each step; `take`, `load` and `install` here write the request, run the binary and return what it answered. `load` refuses a snapshot in a format other than `SNAPSHOT_FORMAT`, or with a file that is not the one its `snapshot.json` records.
 
 A snapshot directory holds the build's one table, `every-set` (`table.TABLE`), which settles a text under every combination of the stylistic sets:
 
@@ -14,7 +14,7 @@ The `current` file names the current snapshot by its directory's name. Python re
 
 The tracked pointer, `engine/review-snapshot.json` (`POINTER_PATH`), names the accepted snapshot: `{format, snapshot_format, digest, taken_at, python}` (`pointer_record`), the last of which a pointer written before the snapshot recorded it lacks. It records no commit. The accept (`engine/review/accept.py`) writes it before the author commits, and the pointer's change goes into the commit with the edit it accepts, so the commit a snapshot stands for is the last commit that changed the pointer (`pointer_commit`), and a build of that commit remakes the snapshot.
 
-A take, an install and a sweep run the binary with a lifeline (`snapshot_exec.run`), so a caller that dies, by any signal, leaves the home as it was or with the snapshot wholly installed. The binary's refusal raises `SnapshotError` with its message; a binary that does not build, or fails other than by refusing, raises `sweep_binary.SweepBuildError` or `sweep_binary.SweepRunError`, which a command line prints as one line.
+A take, an install and a sweep run the binary with a lifeline (`snapshot_exec.run`), so a caller that dies, by any signal, leaves the home as it was or with the snapshot wholly installed. The binary's refusal raises `SnapshotError` with its message; a binary that does not build, or fails other than by refusing, raises `ams_program.BuildError` or `ams_program.RunError`, which a command line prints as one line.
 
 Usage:
     uv run python -m engine.review.snapshot take [--tables engine/out/build] [--home var/keep/review-snapshot]
@@ -38,7 +38,7 @@ from pathlib import Path
 
 from engine.pipeline import build_lock, table
 from engine.review import snapshot_exec
-from engine.tools import cycle_paths, sweep_binary
+from engine.tools import ams_program, cycle_paths
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 BUILD_DIR = REPO_ROOT / "engine" / "out" / "build"
@@ -108,7 +108,7 @@ def _installed(stdout: bytes, command: str, format_: str) -> Snapshot:
 
 
 def load(directory: Path, *, build: bool = True) -> Snapshot:
-    """Check the snapshot in `directory` in the binary (`ams-sweep snapshot-load`): the record is in `SNAPSHOT_FORMAT`, every file it names is there and its content has the sha256 and length recorded, the table has its three files and windows rows whose head records the `table_digest` and tables' stamp the record does, the font and the kern table are there, and the digest is the record's own. Raises `SnapshotError` naming what is wrong. With `build` unset the binary is not built, and must be current already (`snapshot_exec.run`), for a caller that must build nothing."""
+    """Check the snapshot in `directory` in the binary (`ams sweep snapshot-load`): the record is in `SNAPSHOT_FORMAT`, every file it names is there and its content has the sha256 and length recorded, the table has its three files and windows rows whose head records the `table_digest` and tables' stamp the record does, the font and the kern table are there, and the digest is the record's own. Raises `SnapshotError` naming what is wrong. With `build` unset the binary is not built, and must be current already (`snapshot_exec.run`), for a caller that must build nothing."""
     directory = Path(directory)
     try:
         ran = snapshot_exec.run(["snapshot-load", str(directory)], None, lifeline=False, build=build)
@@ -178,7 +178,7 @@ def take(
     spec=None,
     repo_root: Path = REPO_ROOT,
 ) -> Snapshot:
-    """Take a snapshot of the build in `tables_dir` into `home` in the binary (`ams-sweep snapshot-take`, with a lifeline) and make it the current one. The table must have its settlement and join files and a windows head that reads, the head's rules must be the settlement table's rules, input for input, and every part of its windows rows must be the one its head records; `Senior-Regular.otf` and `kern.tsv` must be there, and `current` under `home`, when there is one, must name a snapshot directory there. A refusal raises `SnapshotError` and leaves `home` as it was. `spec` spells the certificates out and defaults to the spec of the store under `repo_root` (`snapshot_exec.write_spec`), which must be the one the build was loaded from; one that does not load is a refusal.
+    """Take a snapshot of the build in `tables_dir` into `home` in the binary (`ams sweep snapshot-take`, with a lifeline) and make it the current one. The table must have its settlement and join files and a windows head that reads, the head's rules must be the settlement table's rules, input for input, and every part of its windows rows must be the one its head records; `Senior-Regular.otf` and `kern.tsv` must be there, and `current` under `home`, when there is one, must name a snapshot directory there. A refusal raises `SnapshotError` and leaves `home` as it was. `spec` spells the certificates out and defaults to the spec of the store under `repo_root` (`snapshot_exec.write_spec`), which must be the one the build was loaded from; one that does not load is a refusal.
 
     The files are written into a staging directory under `home` and renamed into place under the digest's first `DIGEST_NAME_LENGTH` hex digits, so a reader never sees a half-written snapshot; a directory already holding that digest is left as it is. `current` is then pointed at it, and, when `current` named a snapshot that is there, every other snapshot directory but that one is deleted (`Current.prunes`). Two takes into one home at once are kept apart by their staging directories, but two of one build can still refuse one of them, its rename meeting the other's directory: the accept's pass and store locks, not the take, rule that out.
     """
@@ -208,7 +208,7 @@ def _warn(line: str) -> None:
 
 
 def install(directory: Path, home: Path = DEFAULT_HOME) -> Snapshot:
-    """Move the snapshot in `directory`, which must read (`load`), into `home` under the first `DIGEST_NAME_LENGTH` hex digits of its digest by one rename, and make it current, in the binary (`ams-sweep snapshot-install`, with a lifeline): `current` is pointed at it, and every other snapshot directory but the one `current` named before is deleted, none when no snapshot is current or the one it names is gone (`Current.prunes`). A directory under `home` that already holds that digest is kept and `directory` is deleted; one under that name that does not read is replaced, and one that reads as another snapshot is refused; and `directory` itself, when it is the directory under `home` that holds it, is only made current. `directory` must be on the file system that holds `home`. Everything the binary checks runs before it moves anything, so a refusal raises `SnapshotError` and leaves `home` as it was, a `current` that names nothing among the refusals, but for a `current` that cannot be written once the snapshot is moved in, which leaves the snapshot in `home` and the one current before still current. An older directory the prune cannot delete is no refusal: the binary says so, and the line goes to stderr here (`_warn`)."""
+    """Move the snapshot in `directory`, which must read (`load`), into `home` under the first `DIGEST_NAME_LENGTH` hex digits of its digest by one rename, and make it current, in the binary (`ams sweep snapshot-install`, with a lifeline): `current` is pointed at it, and every other snapshot directory but the one `current` named before is deleted, none when no snapshot is current or the one it names is gone (`Current.prunes`). A directory under `home` that already holds that digest is kept and `directory` is deleted; one under that name that does not read is replaced, and one that reads as another snapshot is refused; and `directory` itself, when it is the directory under `home` that holds it, is only made current. `directory` must be on the file system that holds `home`. Everything the binary checks runs before it moves anything, so a refusal raises `SnapshotError` and leaves `home` as it was, a `current` that names nothing among the refusals, but for a `current` that cannot be written once the snapshot is moved in, which leaves the snapshot in `home` and the one current before still current. An older directory the prune cannot delete is no refusal: the binary says so, and the line goes to stderr here (`_warn`)."""
     try:
         ran = snapshot_exec.run(
             ["snapshot-install", str(directory), str(home)], None, lifeline=True, say=_warn
@@ -318,7 +318,7 @@ def pointer_commit(digest: str, repo_root: Path = REPO_ROOT) -> str | None:
 
 
 def git_facts(repo_root: Path = REPO_ROOT) -> dict:
-    """What git says of the tracked pointer under `repo_root`: the last commit that changed it (`last_pointer_commit`) and the digest the pointer at that commit names (`pointer_at`), each None when there is none or it does not read. The readiness check sends it to the sweep binary (`status.status_request`), and a retake's span line names its commit (`accept.accept_request`)."""
+    """What git says of the tracked pointer under `repo_root`: the last commit that changed it (`last_pointer_commit`) and the digest the pointer at that commit names (`pointer_at`), each None when there is none or it does not read. The readiness check sends it to `ams sweep review-status` (`status.status_request`), and a retake's span line names its commit (`accept.accept_request`)."""
     commit = last_pointer_commit(Path(repo_root))
     digest = None
     if commit is not None:
@@ -393,7 +393,7 @@ def main(argv: list[str] | None = None) -> None:
         print("\n".join(describe(load(directory))))
     except SnapshotError as error:
         raise SystemExit(str(error)) from None
-    except (sweep_binary.SweepBuildError, sweep_binary.SweepRunError) as error:
+    except (ams_program.BuildError, ams_program.RunError) as error:
         raise SystemExit(f"the sweep binary failed: {error}") from None
 
 

@@ -1,6 +1,6 @@
-// `ams-build after-tables`: everything a build does once its table is written, in one process: the glyph chain with its emission and its compile of Senior Regular and Bold ([`run_chain_stages`]), the chain's own files, read-back of the two fonts from their files, and the kern inventory over the cells the chain minted. `run` takes the same phases ([`after_phases`]) beside the other parts of a build, through a host of its own ([`AfterHost`]).
+// `ams after-tables`: everything a build does once its table is written, in one process: the glyph chain with its emission and its compile of Senior Regular and Bold ([`run_chain_stages`]), the chain's own files, read-back of the two fonts from their files, and the kern inventory over the cells the chain minted. `run` takes the same phases ([`after_phases`]) beside the other parts of a build, through a host of its own ([`AfterHost`]).
 //
-// `ams-build after-tables <spec> <request> [--timings]` reads a spec dump and a request ([`read_after_request`]), whose rule for the files it names holds before anything is written or removed ([`distinct_files`]).
+// `ams after-tables <spec> <request> [--timings]` reads a spec dump and a request ([`read_after_request`]), whose rule for the files it names holds before anything is written or removed ([`distinct_files`]).
 //
 // **The run** has four phases. A phase's refusal ends the run with what was written before it and nothing after.
 //
@@ -21,7 +21,7 @@
 namespace ams_build
 
 priv const AFTER_ANSWER_FORMAT: str = "ams-after-tables/2"
-priv const AFTER_USAGE: str = "usage: ams-build after-tables <spec> <request> [--timings]"
+priv const AFTER_USAGE: str = "usage: ams after-tables <spec> <request> [--timings]"
 /// How many unused records the line names before it counts the rest: a build of a few runes leaves most of the others' records unused.
 priv const UNUSED_RECORDS_NAMED: u64 = 8
 
@@ -552,7 +552,7 @@ priv fn plan_after(rest: [str]) -> AfterPlan fails { BadUsage } {
 pub fn after_tables_command(rest: [str]) -> u8 needs { std.sys.Host, ams_sweep.Posix, KernelPosix } fails { BuildError } {
     let plan = plan_after(rest) catch {
         BadUsage { line } => {
-            if line is .Some(told) { ams_sweep.write_err("ams-build: $told\n") }
+            if line is .Some(told) { ams_sweep.write_err("ams: $told\n") }
             ams_sweep.write_err("$AFTER_USAGE\n")
             return 2
         },

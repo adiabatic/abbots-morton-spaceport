@@ -44,7 +44,7 @@ def test_every_run_names_only_files_and_folders_it_or_a_run_before_it_in_its_fol
             assert name in laid or any(
                 file.startswith(f"{name}/") for file in laid
             ), f"{run.name} names {name}, which it does not lay"
-        if run.program == "ams-build" and "request.json" in run.files:
+        if run.program == "build" and "request.json" in run.files:
             request = json.loads(run.files["request.json"])
             assert request["table"]["head"] == f"{program_runs.AT}/windows-every-set.tsv.gz.head"
 

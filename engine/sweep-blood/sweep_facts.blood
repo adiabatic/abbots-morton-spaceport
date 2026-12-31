@@ -1,4 +1,4 @@
-// The facts a sweep reads that neither the kernel nor HarfBuzz gives it: the font's glyph order with each glyph's advance, outline class and anchors, the kern assignment, the glyph the build minted for each settled cell, and what the overlay and the cosmetic sets draw in place of those glyphs. `ams-build sweep-facts` writes them as one JSON document.
+// The facts a sweep reads that neither the kernel nor HarfBuzz gives it: the font's glyph order with each glyph's advance, outline class and anchors, the kern assignment, the glyph the build minted for each settled cell, and what the overlay and the cosmetic sets draw in place of those glyphs. `ams sweep-facts` writes them as one JSON document.
 //
 // The document's fields:
 // - `format`: [`FACTS_FORMAT`].

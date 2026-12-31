@@ -1,4 +1,4 @@
-"""Tests for the boundary between the build and the build binary's after-tables run (`engine/pipeline/after_tables_exec.py`): the request it writes, the console lines it passes on, the answer it decodes, the exception each refusal is raised as, the deadline, and what a process that dies leaves. What a run writes, in which order, and which files stand when each refusal ends it are held by the build package's own tests (`engine/build-blood/after_tables_tests.blood` and `engine/build-blood/after_read_back_tests.blood`).
+"""Tests for the boundary between the build and its after-tables run (`engine/pipeline/after_tables_exec.py`): the request it writes, the console lines it passes on, the answer it decodes, the exception each refusal is raised as, the deadline, and what a process that dies leaves. What a run writes, in which order, and which files stand when each refusal ends it are held by the build package's own tests (`engine/build-blood/after_tables_tests.blood` and `engine/build-blood/after_read_back_tests.blood`).
 
 The first tests run the binary over a kernel build of the pipeline's mini fixture. The rest hand the module a stand-in process: a Python script that writes lines and an answer as its test says, and exits or does not.
 """
@@ -37,7 +37,7 @@ from engine.pipeline import (
 from engine.pipeline import table as table_module
 from engine.pipeline.after_tables_exec import AfterTablesRunError
 from engine.test_glyph_chain_exec import _record, _with_kern, kernable_spec
-from engine.tools import cycle_timings, peak_rss
+from engine.tools import ams_program, cycle_timings, peak_rss
 
 STAMP = "after-tables-exec"
 CHAIN_FILES = {"behavior_classes.json", "Senior-Regular.otf", "Senior-Bold.otf", "kern.tsv"}
@@ -326,7 +326,7 @@ class StandIn:
         self.env: dict[str, str] | None = None
         self.process: subprocess.Popen | None = None
         self._script = tmp_path / "stand_in.py"
-        monkeypatch.setattr(build_exec, "ensure_built", lambda: None)
+        monkeypatch.setattr(ams_program, "ensure_built", lambda: None)
         monkeypatch.setattr(build_exec, "spawn", self._spawn)
         monkeypatch.setattr(after_tables_exec, "STOP_SECONDS", 1)
         monkeypatch.setattr(kernel_exec, "_spec_dump", lambda spec: tmp_path / "spec.json")
@@ -500,10 +500,10 @@ def test_a_run_asked_for_no_inventory_cannot_refuse_in_its_phase(stand_in, name,
     ("script", "said"),
     [
         (
-            'say("ams-build: request.json: no such file")\nsys.exit(1)',
+            'say("ams: request.json: no such file")\nsys.exit(1)',
             "exited 1 on after-tables: request.json: no",
         ),
-        ('say("ams-build: unknown flag --x")\nsys.exit(2)', "exited 2 on after-tables: unknown flag --x"),
+        ('say("ams: unknown flag --x")\nsys.exit(2)', "exited 2 on after-tables: unknown flag --x"),
         ("os.kill(os.getpid(), 9)", "exited -9 on after-tables"),
         ('say("a stray line")\nanswer(4, summary=SUMMARY)', "wrote to stderr on a clean"),
         ("", "answered a line"),
@@ -617,7 +617,7 @@ def test_a_run_that_ends_outside_read_back_leaves_the_summary_that_is_there(stan
 def test_a_summary_that_cannot_be_written_is_noted_on_the_failure(stand_in):
     """When the summary cannot be written, which may be what stopped the process, the process's failure is still the one raised."""
     (stand_in.out / "readback_summary.json").mkdir()
-    failed = stand_in.fails('say("[phase] readback")\nsay("ams-build: disk full")\nsys.exit(1)')
+    failed = stand_in.fails('say("[phase] readback")\nsay("ams: disk full")\nsys.exit(1)')
     assert str(failed) == "the build binary exited 1 on after-tables: disk full"
     (note,) = failed.__notes__
     assert note.startswith(f"{stand_in.out / 'readback_summary.json'} could not be written: ")

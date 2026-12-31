@@ -1,4 +1,4 @@
-"""Write what fontTools reads in the fonts of `ams-build compile`, which `engine/test_compile_readings.py` holds the program's fonts to: `engine/fixtures/compile/<case>.json`, one file for each of `CASES`.
+"""Write what fontTools reads in the fonts of `ams compile`, which `engine/test_compile_readings.py` holds the program's fonts to: `engine/fixtures/compile/<case>.json`, one file for each of `CASES`.
 
 A case is a run of a case folder of `engine/build-blood/fixtures/compile-runs/` (`engine/fixtures/program_runs.py`), whose `expect` names the case under `reading`. A reading says what the font holds, in words a person can check against the case's inputs: the glyphs, their metrics and their contours, the cmap, the names, the fields of `head`, `hhea`, `maxp`, `OS/2`, `post`, `gasp` and the CFF, and every rule of the layout. `reading` makes it, and reads the font through fontTools alone.
 
@@ -21,6 +21,7 @@ from fontTools.ttLib.tables import otBase, otTables
 
 from engine.fixtures import program_runs
 from engine.pipeline import build_exec
+from engine.tools import ams_program
 
 ENGINE = Path(__file__).resolve().parents[1]
 RUNS = ENGINE / "build-blood" / "fixtures" / "compile-runs"
@@ -251,7 +252,7 @@ def text(value: Any, indent: str = "") -> str:
 
 def main() -> None:
     logging.getLogger("fontTools").setLevel(logging.ERROR)
-    build_exec.ensure_built()
+    ams_program.ensure_built()
     OUT.mkdir(exist_ok=True)
     for case in CASES:
         with tempfile.TemporaryDirectory() as directory:

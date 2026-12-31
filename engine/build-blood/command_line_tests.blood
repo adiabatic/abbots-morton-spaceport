@@ -53,13 +53,13 @@ priv fn command_answer(command: str, spec: str, more: [str]) -> str needs { std.
 /// Holds such a run to exit status 1, this message and no answer.
 priv fn assert_refused(command: str, spec: str, more: [str], message: str) needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix, KernelPosix } {
     let ran = spec_run(command, spec, more)
-    assert ran.err == "ams-build: $message\n"
+    assert ran.err == "ams: $message\n"
     assert ran.status == 1 && ran.out == ""
 }
 
 /// Holds a run to exit status 2 and no answer, with the usage after the line that names the mistake, or alone where `line` is empty.
 priv fn assert_misused(ran: CommandRun, line: str) needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix, KernelPosix } {
-    let before = if line.is_empty() { "" } else { "ams-build: $line\n" }
+    let before = if line.is_empty() { "" } else { "ams: $line\n" }
     assert ran.err == "$before$USAGE\n"
     assert ran.status == 2 && ran.out == ""
 }
@@ -288,7 +288,7 @@ test "a usage mistake exits 2 with the usage" {
     provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
         let spec = explain_spec("sets")
         let list = "--features takes a list of feature names after it"
-        assert USAGE.starts_with("usage: ams-build explain ")
+        assert USAGE.starts_with("usage: ams explain ")
         assert_misused(command_run([]), "")
         for word in ["settle", "--help", "explain", "probe"] { assert_misused(command_run([word.clone()]), "") }
         for command in ["explain", "probe"] {
@@ -327,7 +327,7 @@ test "`check-sets` answers a line for each check, or lists every fault" {
         let derived = "$folder/derived.json"
         assert command_answer("check-sets", original, [derived.clone()]) == "all 16 combinations of ss03, ss04, ss05 and ss07 give back the original spec; the sets change ·It, ·Owe and ·Tea\n"
         let ran = spec_run("check-sets", original, [original.clone()])
-        assert ran.status == 1 && ran.out == "" && ran.err.starts_with("ams-build: the spec derived for every combination of the sets does not say what the rune files say (")
+        assert ran.status == 1 && ran.out == "" && ran.err.starts_with("ams: the spec derived for every combination of the sets does not say what the rune files say (")
         assert ran.err.contains("\n  ·Owe: the copy with ss07 on is missing, so no text with those sets can be spelled\n")
         assert command_answer("check-sets", "$folder/table/original.json", ["$folder/table/derived.json", "$folder/table"]) == "all 4 combinations of ss03 and ss05 give back the original spec; the sets change ·Tea\nthe table answers every window a text reaches: 1496 windows, 36 rules, each with its certificate; 0 windows no text reaches have a row, and the kernel passed over 0\n"
         assert_misused(spec_run("check-sets", original, []), "")
@@ -335,7 +335,7 @@ test "`check-sets` answers a line for each check, or lists every fault" {
         assert_misused(spec_run("check-sets", original, [derived.clone(), "--timings"]), "unknown flag --timings")
         assert_refused("check-sets", original, ["missing.json"], "missing.json: No such file or directory (os error 2)")
         let missing = spec_run("check-sets", original, [derived.clone(), "missing"])
-        assert missing.status == 1 && missing.out == "" && missing.err.starts_with("ams-build: ")
+        assert missing.status == 1 && missing.out == "" && missing.err.starts_with("ams: ")
     }
 }
 

@@ -84,7 +84,7 @@ test "a character set lists string ids one by one or in ranges" {
 
 test "a built font's glyphs, features and junctions are read together" {
     provide { std.sys.Host, Posix } {
-        // The font of the read-back case `letters` of the build package, and the facts `ams-build sweep-facts` writes for it, which the build package's tests hold.
+        // The font of the read-back case `letters` of the build package, and the facts `ams sweep-facts` writes for it, which the build package's tests hold.
         let f = FontFile.open(std.sys.Fs.read(sweep_package_file("../build-blood/fixtures/readback/letters/font.otf"))?)?
         let order = glyph_order(f)?
         assert order == read_sweep_facts(sweep_package_file("../build-blood/fixtures/sweep-facts/facts.json"))?.glyphs && order[0] == ".notdef"

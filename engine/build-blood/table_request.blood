@@ -1,4 +1,4 @@
-// The two requests of `ams-build build-tables`, parsed and held to their form: a build's ([`parse_table_build`]) and a settle's ([`parse_table_settle`]). The requests of the table gates and of the ligature outgoing check are held to theirs by the same readers.
+// The two requests of `ams build-tables`, parsed and held to their form: a build's ([`parse_table_build`]) and a settle's ([`parse_table_settle`]). The requests of the table gates and of the ligature outgoing check are held to theirs by the same readers.
 //
 // Every object holds exactly its fields and none twice. Every count is an integer that is checked before it is used. What a request says twice must agree: the structure stamp and the dump's digest. So no record is ever written under a key that describes another build.
 namespace ams_build
@@ -6,14 +6,14 @@ namespace ams_build
 priv const BUILD_FORMAT: str = "ams-table-build-request/2"
 priv const SETTLE_FORMAT: str = "ams-table-settle-request/2"
 /// The format of the table-reuse record and of its key.
-pub const TABLE_REUSE_FORMAT: str = "ams-table-reuse/2"
+pub const TABLE_REUSE_FORMAT: str = "ams-table-reuse/3"
 /// The stamp the kernel is given for a build with none.
 pub const UNSTAMPED: str = "unstamped"
 
 priv const BUILD_FIELDS: [str; 11] = ["format", "kernel", "relink_lock", "spec", "directory", "claims", "inputs", "threads", "seconds", "record", "reuse"]
 priv const RECORD_FIELDS: [str; 4] = ["structure", "code", "width", "runes"]
 /// The lines of the table-reuse key.
-priv const KEY_LINES: [str; 5] = ["format", "spec", "binary", "structure", "driver"]
+priv const KEY_LINES: [str; 5] = ["format", "spec", "compiler", "structure", "driver"]
 /// The most seconds a limit names, about four months.
 priv const MOST_SECONDS: f64 = 10000000.0
 /// The widest table build or gate.
@@ -37,7 +37,7 @@ pub fn named_text(lines: [NamedText], name: str) -> str {
 pub struct RunLimits {
     /// For the kernel's exit.
     pub kernel: u64,
-    /// For a build of the kernel to let go of the relink lock.
+    /// For a build of the program to let go of the relink lock.
     pub relink: u64,
     /// For everything else: an input to end, the kernel to exit once it has closed its output or been killed, its pipes to end once it has exited, a line or the answer to be taken, and, after a stop, the run to end.
     pub grace: u64,
@@ -55,11 +55,12 @@ pub struct BuildRecord {
 /// The record's tokens on a `[t]` line.
 pub fn BuildRecord.tokens(record: BuildRecord) -> str { "structure=${record.structure} code=${record.code} width=${record.width} runes=${record.runes}" }
 
-/// What a build may reuse: the key of this build, and whether to run the kernel whatever the record says.
+/// What a build may reuse: the key of this build, whether to run the kernel whatever the record says, and the SHA-256 of the program whose sources the key names.
 @derive(Eq)
 pub struct ReuseKey {
     pub force: bool,
     pub lines: Vec<NamedText>,
+    pub binary: str,
 }
 
 /// One parsed build request.
@@ -251,7 +252,7 @@ priv fn asked_key(doc: ams_kernel.Json, node: u32, what: str) -> Vec<NamedText> 
         lines.push(NamedText { name: move name, value: doc.text(value).to_owned() })
     }
     if named_text(lines, "format") != TABLE_REUSE_FORMAT { fail build_failure("$what is not an $TABLE_REUSE_FORMAT key") }
-    for name in ["spec", "binary", "structure", "driver"] { let _ = asked_sha256(doc, ams_sweep.field_of(doc, node, name), "$what.$name")? }
+    for name in ["spec", "compiler", "structure", "driver"] { let _ = asked_sha256(doc, ams_sweep.field_of(doc, node, name), "$what.$name")? }
     lines
 }
 
@@ -267,10 +268,10 @@ priv fn asked_record(doc: ams_kernel.Json, node: u32) -> Option<BuildRecord> fai
 
 priv fn asked_reuse(doc: ams_kernel.Json, node: u32) -> Option<ReuseKey> fails { BuildError } {
     if doc.kind(node) == .Null { return .None }
-    check_object(doc, node, "reuse", ["force", "lines"], [])?
+    check_object(doc, node, "reuse", ["force", "lines", "binary"], [])?
     let force = doc.kind(ams_sweep.field_of(doc, node, "force"))
     if force != .True && force != .False { fail build_failure("reuse.force is not true or false") }
-    .Some(ReuseKey { force: force == .True, lines: asked_key(doc, ams_sweep.field_of(doc, node, "lines"), "reuse.lines")? })
+    .Some(ReuseKey { force: force == .True, lines: asked_key(doc, ams_sweep.field_of(doc, node, "lines"), "reuse.lines")?, binary: asked_sha256(doc, ams_sweep.field_of(doc, node, "binary"), "reuse.binary")? })
 }
 
 /// Parses a build's request.

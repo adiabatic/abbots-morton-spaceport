@@ -16,6 +16,7 @@ import pytest
 from engine.pipeline import conform, fixtures, kernel_io, model, spec_exec, spec_load
 from engine.pipeline.model import Condition, PolicyRecord
 from engine.pipeline.spec_load import SpecError, SpecWarning, load_default_spec, load_spec
+from engine.tools import ams_program
 
 MINI_SPEC = fixtures.mini_spec()
 
@@ -295,7 +296,7 @@ def test_the_rune_store_matches_its_ligature_omission_ledger():
 
 
 def test_the_build_programs_height_table_is_the_registrys(spec):
-    """The build program's `CURS_HEIGHT_YS` copies the registry's `heights:` so it works without a spec; a height edited in one place and not the other fails here."""
+    """The font builder's `CURS_HEIGHT_YS` copies the registry's `heights:` so it works without a spec; a height edited in one place and not the other fails here."""
     emission = Path(__file__).resolve().parent / "build-blood" / "emit_gpos.blood"
     held = re.search(
         r"^pub const CURS_HEIGHT_YS: \[i64; \d+\] = (\[.+?\]);?$", emission.read_text(), re.MULTILINE
@@ -591,7 +592,7 @@ def test_each_ligature_stance_records_the_trailing_stance_it_takes_kern_records_
 
 
 def test_the_default_dump_is_the_dump_of_the_spec_the_loader_rebuilds(spec):
-    """`default_dump`, the dump the explain and probe command lines hand `ams-build`, is byte for byte the dump `kernel_io` writes for the spec `load_spec` rebuilds from the same load, and the switch narrows it only when asked to."""
+    """`default_dump`, the dump the explain and probe command lines hand the program, is byte for byte the dump `kernel_io` writes for the spec `load_spec` rebuilds from the same load, and the switch narrows it only when asked to."""
     assert spec_load.default_dump(switch=False) == kernel_io.spec_bytes(spec)
 
 
@@ -671,11 +672,11 @@ def test_a_binary_that_answers_otherwise_is_a_run_error(monkeypatch):
     answers = iter(
         [
             spec_exec.Answer(0, json.dumps({"format": "other"}), ""),
-            spec_exec.Answer(2, "", "ams-spec: usage"),
+            spec_exec.Answer(2, "", "ams spec: usage"),
         ]
     )
     monkeypatch.setattr(spec_exec, "run", lambda *_arguments, **_rest: next(answers))
-    monkeypatch.setattr(spec_exec, "ensure_built", lambda: None)
+    monkeypatch.setattr(ams_program, "ensure_built", lambda: None)
     with pytest.raises(spec_exec.SpecRunError, match="something other than"):
         load_default_spec()
     with pytest.raises(spec_exec.SpecRunError, match="exited 2"):
@@ -721,7 +722,7 @@ def _command_line(tmp_path: Path, command: str, rune: str) -> list[str]:
 
 def test_the_binary_ends_with_its_status_and_each_stream_holds_its_own_text(tmp_path):
     """A store that loads is its document on stdout and exit 0, with its warnings on stderr; a refused store is its issues on stderr and exit 1, or for `load` a document on stdout and nothing on stderr; a usage mistake is the mistake and the usage on stderr and exit 2."""
-    spec_exec.ensure_built()
+    ams_program.ensure_built()
     dumped = spec_exec.run(_command_line(tmp_path, "dump", MINIMAL_RUNE + PAIRING_WARNING))
     assert dumped.returncode == 0
     assert list(json.loads(dumped.stdout)["runes"]) == ["qsIt"]
@@ -745,20 +746,20 @@ def test_the_binary_ends_with_its_status_and_each_stream_holds_its_own_text(tmp_
     ):
         answer = spec_exec.run(arguments)
         assert (answer.returncode, answer.stdout) == (2, "")
-        assert answer.stderr.startswith(f"ams-spec: {mistake}")
-        assert "\nusage: ams-spec " in answer.stderr
+        assert answer.stderr.startswith(f"ams spec: {mistake}")
+        assert "\nusage: ams spec " in answer.stderr
 
 
 @pytest.mark.parametrize("command", ["dump", "kern", "extras", "load", "read-yaml", "read-glyph-files"])
 def test_an_answer_that_cannot_be_written_is_a_failure(tmp_path, command):
     """A stdout that nothing reads ends the binary with exit 1, not with success and not by a signal."""
-    spec_exec.ensure_built()
+    ams_program.ensure_built()
     arguments = [command] if command.startswith("read-") else _command_line(tmp_path, command, MINIMAL_RUNE)
     reader, writer = os.pipe()
     os.close(reader)
     try:
         ended = subprocess.run(
-            [spec_exec.BINARY, *arguments], input=b"[]", stdout=writer, stderr=subprocess.PIPE
+            [*spec_exec.COMMAND, *arguments], input=b"[]", stdout=writer, stderr=subprocess.PIPE
         )
     finally:
         os.close(writer)
@@ -766,10 +767,10 @@ def test_an_answer_that_cannot_be_written_is_a_failure(tmp_path, command):
 
 
 def test_an_argument_that_is_not_unicode_is_a_usage_mistake():
-    spec_exec.ensure_built()
-    ended = subprocess.run([os.fsencode(spec_exec.BINARY), b"dump", b"runes\xff"], capture_output=True)
+    ams_program.ensure_built()
+    ended = subprocess.run([*map(os.fsencode, spec_exec.COMMAND), b"dump", b"runes\xff"], capture_output=True)
     assert (ended.returncode, ended.stdout) == (2, b"")
-    assert ended.stderr.startswith(b"ams-spec: an argument is not valid Unicode\nusage: ")
+    assert ended.stderr.startswith(b"ams spec: an argument is not valid Unicode\nusage: ")
 
 
 def test_read_yaml_reads_as_the_loader_reads():

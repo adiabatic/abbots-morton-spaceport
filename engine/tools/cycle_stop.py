@@ -1,4 +1,4 @@
-"""The stop signals a pass, a deep sweep or the fault kit turns into `CycleStopped` while it runs (`stop_signals`), and the exception itself, which a sweep runner also raises when the sweep binary reports that a stop signal ended it (`sweep_run_exec`), in a module that imports nothing from the repo."""
+"""The stop signals a pass, a deep sweep or the fault kit turns into `CycleStopped` while it runs (`stop_signals`), and the exception itself, which a sweep runner also raises when the sweep driver reports that a stop signal ended it (`sweep_run_exec`), in a module that imports nothing from the repo."""
 
 from __future__ import annotations
 

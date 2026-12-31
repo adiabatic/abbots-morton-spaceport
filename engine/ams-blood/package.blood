@@ -1,0 +1,12 @@
+Package {
+    name: "ams"
+    version: "0.1.0"
+    entry: "ams.main"
+    deps: [
+        Dep { name: "ams_build", source: .Path { path: "../build-blood" }, allow_ffi: true }
+        Dep { name: "ams_kernel", source: .Path { path: "../kernel-blood" } }
+        Dep { name: "ams_spec", source: .Path { path: "../spec-blood" } }
+        Dep { name: "ams_sweep", source: .Path { path: "../sweep-blood" }, allow_ffi: true }
+    ]
+    ffi: Ffi { symbols: ["mallopt"] }
+}

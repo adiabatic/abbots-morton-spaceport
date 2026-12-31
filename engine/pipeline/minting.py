@@ -1,4 +1,4 @@
-"""The glyph records `ams-build` draws, for what works on glyphs outside a build: the review server's kern routes (`engine/review/kern_routes.py`), which try a kern edit over the build's tables before any build does, and the tests that hand the kern stage or the compile cells of their own. `draw` runs `ams-build draw` (`engine/build-blood/draw.blood`, whose opening comment specifies the request and the answer) over the spec's dump (`kernel_exec._spec_dump`) and decodes its glyphs as a glyph chain's are decoded (`glyph_chain_exec.decode_minted`), so every glyph is drawn by the functions that draw a build's. A refusal, the binary's exit 1, raises `glyph_chain_exec.GlyphChainError` with its message, and an answer outside the specification `glyph_chain_exec.GlyphChainAnswerError`; a binary that is missing or does not answer raises `build_exec.RunError`."""
+"""The glyph records `ams draw` draws, for what works on glyphs outside a build: the review server's kern routes (`engine/review/kern_routes.py`), which try a kern edit over the build's tables before any build does, and the tests that hand the kern stage or the compile cells of their own. `draw` runs `ams draw` (`engine/build-blood/draw.blood`, whose opening comment specifies the request and the answer) over the spec's dump (`kernel_exec._spec_dump`) and decodes its glyphs as a glyph chain's are decoded (`glyph_chain_exec.decode_minted`), so every glyph is drawn by the functions that draw a build's. A refusal, the binary's exit 1, raises `glyph_chain_exec.GlyphChainError` with its message, and an answer outside the specification `glyph_chain_exec.GlyphChainAnswerError`; a binary that is missing or does not answer raises `ams_program.RunError`."""
 
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ from engine.pipeline import build_exec, glyph_chain_exec, kernel_exec, table
 from engine.pipeline.defects import Defect
 from engine.pipeline.model import CellId, GlyphRecord, ResolvedSpec, marker_glyph_name
 from engine.pipeline.table import DecisionTable, JoinTable
+from engine.tools import ams_program
 
 REQUEST_FORMAT = "ams-draw-request/1"
 ANSWER_FORMAT = "ams-draw/1"
@@ -56,11 +57,11 @@ def _report(value: object) -> tuple[tuple[Defect, ...], tuple[Defect, ...]]:
 def draw(
     spec: ResolvedSpec, cells: Iterable[CellId] = (), *, contact: Contact | None = None, build: bool = True
 ) -> Drawn:
-    """Draw `cells` as settled cells, with the bare glyphs, their copies, the cosmetic copies and the glyphs the variation sequences select, as a glyph chain mints them over a table that reaches exactly those cells, and make the contact checks `contact` asks for as the defect gates check a build's kerned breaks. With `build` false the binary a build left runs and no compiler does, as the review server's kern routes ask, and one its sources no longer build is refused (`build_exec.require_prebuilt`)."""
+    """Draw `cells` as settled cells, with the bare glyphs, their copies, the cosmetic copies and the glyphs the variation sequences select, as a glyph chain mints them over a table that reaches exactly those cells, and make the contact checks `contact` asks for as the defect gates check a build's kerned breaks. With `build` false the binary a build left runs and no compiler does, as the review server's kern routes ask, and one its sources no longer build is refused (`ams_program.require_same_code`)."""
     if build:
-        build_exec.ensure_built()
+        ams_program.ensure_built()
     else:
-        build_exec.require_prebuilt()
+        ams_program.require_same_code()
     dump = kernel_exec._spec_dump(spec)
     with tempfile.TemporaryDirectory() as scratch:
         directory = Path(scratch)
@@ -130,7 +131,7 @@ def mint_raw_glyphs(
 
 
 def marker_states(rune_name: str, features: tuple[str, ...]) -> dict[str, frozenset[str]]:
-    """Each marker glyph name of the rune, mapped to the set of features it stands for: one entry per non-empty subset of `features`, as `ams-build` names the marker copies (`marker_states` in `engine/build-blood/markers.blood`)."""
+    """Each marker glyph name of the rune, mapped to the set of features it stands for: one entry per non-empty subset of `features`, as the font builder names the marker copies (`marker_states` in `engine/build-blood/markers.blood`)."""
     states: dict[str, frozenset[str]] = {}
     for mask in range(1, 1 << len(features)):
         active = frozenset(feature for index, feature in enumerate(features) if mask & (1 << index))

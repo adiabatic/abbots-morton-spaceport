@@ -17,6 +17,7 @@ from engine.pipeline.table import (
     NA_LABEL,
     JoinRow,
 )
+from engine.tools import ams_program
 
 SPEC = fixtures.mini_spec()
 
@@ -490,10 +491,10 @@ def refuse_reworded_spec(spec, rune_name, marker):
 
 
 def refusal_sentences(spec, window, scratch):
-    """The refusal lines of `ams-build explain`'s report for `window` over `spec`'s dump, each the text after its `(refuse)` stage: the elimination's description and the pointer to the record."""
+    """The refusal lines of `ams explain`'s report for `window` over `spec`'s dump, each the text after its `(refuse)` stage: the elimination's description and the pointer to the record."""
     dump = scratch / f"{len(list(scratch.iterdir()))}.json"
     kernel_io.write_spec(spec, dump)
-    build_exec.ensure_built()
+    ams_program.ensure_built()
     report = build_exec.run(["explain", str(dump), window]).decode()
     return [
         line.split("(refuse) ", 1)[1] for line in report.splitlines() if line.startswith("    - (refuse) ")

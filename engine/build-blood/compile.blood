@@ -4,7 +4,7 @@
 //
 // Every font is made in memory before a file is written, so a run that fails writes nothing. Each file is then written beside its path and renamed over it once all are written, so a path holds its old bytes or its new ones whole. The temporary files of a run that is killed stay beside the paths, and the next run that writes there removes them, once they are older than a few seconds and no process holds them locked. The same request gives the same bytes on every run.
 //
-// `ams-build compile <request> [--timings]` reads one JSON object. `compile_exec.request_document` writes it. A request of [`KERN_REQUEST_FORMAT`] is a kern request instead (`kern_compile.blood`), and one of [`FAMILY_REQUEST_FORMAT`] a family request, which makes Mono and Junior from the spec (`family.blood`); both have the same answer.
+// `ams compile <request> [--timings]` reads one JSON object. `compile_exec.request_document` writes it. A request of [`KERN_REQUEST_FORMAT`] is a kern request instead (`kern_compile.blood`), and one of [`FAMILY_REQUEST_FORMAT`] a family request, which makes Mono and Junior from the spec (`family.blood`); both have the same answer.
 //
 // # The request
 //

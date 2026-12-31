@@ -44,7 +44,7 @@ def pass_refusal(store: Path) -> str:
 
 
 def readiness_refusal(result: dict, ready: bool, consequence: str) -> str | None:
-    """Return the refusal a writer makes when `make verdict-ready`'s blocking checks fail (`status.BLOCKING`), naming each failing blocking check with its remedy after `consequence`, what the writer cannot trust while they fail, or None when they pass. Checks that fail with the same detail and remedy, as every check does while the sweep binary cannot answer (`status.not_checked`), are named together once."""
+    """Return the refusal a writer makes when `make verdict-ready`'s blocking checks fail (`status.BLOCKING`), naming each failing blocking check with its remedy after `consequence`, what the writer cannot trust while they fail, or None when they pass. Checks that fail with the same detail and remedy, as every check does while the program cannot answer (`status.not_checked`), are named together once."""
     from engine.review.status import BLOCKING
 
     if ready:

@@ -637,7 +637,7 @@
   ],
   "expect": {
    "status": 2,
-   "refused": "usage: ams-sweep land --autosave FILE --run-dir DIR --corpus DIR [--staged DIR --live DIR [--keep-discard]] [--now=STAMP]"
+   "refused": "usage: ams sweep land --autosave FILE --run-dir DIR --corpus DIR [--staged DIR --live DIR [--keep-discard]] [--now=STAMP]"
   }
  },
  {
@@ -648,7 +648,7 @@
   ],
   "expect": {
    "status": 2,
-   "refused": "usage: ams-sweep land --autosave FILE --run-dir DIR --corpus DIR [--staged DIR --live DIR [--keep-discard]] [--now=STAMP]"
+   "refused": "usage: ams sweep land --autosave FILE --run-dir DIR --corpus DIR [--staged DIR --live DIR [--keep-discard]] [--now=STAMP]"
   }
  }
 ]

@@ -42,7 +42,7 @@ pub fn WholeBench.begun_kernels(bench: WholeBench) -> str needs { std.sys.Fs } {
 /// The message of a command that failed: it exits 1 and answers nothing.
 pub fn WholeEnd.failure(end: WholeEnd) -> str {
     assert end.status == 1 && end.answer == ""
-    end.errors[end.errors.find("ams-build: ") ?? 0..].trim().clone()
+    end.errors[end.errors.find("ams: ") ?? 0..].trim().clone()
 }
 
 /// The value of a member of an answer, as compact JSON.

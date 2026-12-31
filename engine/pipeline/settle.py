@@ -4,7 +4,7 @@ A `RightToken` is one raw lookahead slot. A `LeftContext` is the settled neighbo
 
 Space and ZWNJ split runs and determine word position. The namer dot does not split runs. A condition can address it as `is: namer-dot`, and because it has no join surface it breaks adjacency. A boundary position settles to `boundary_settled`, which this module computes without asking the kernel.
 
-`form_ligatures` runs before every other stage, the stylistic-set markers included. It matches the modeled ligature runes greedily left to right, longest sequence first, and each match is subject to the late-formation guard (`engine/kernel-blood/guard.blood`) over the two raw tokens after the sequence. The guard verdicts come from the kernel through `kernel_exec.guard_sweep`, are passed in as an argument, and are read only in `guard_blocks`. The tokenizer and formation serve the texts the tests settle (`kernel_exec.settle_sequences`); what ships reads and forms its texts in the programs (`engine/build-blood/text.blood`, `engine/kernel-blood/walk.blood`).
+`form_ligatures` runs before every other stage, the stylistic-set markers included. It matches the modeled ligature runes greedily left to right, longest sequence first, and each match is subject to the late-formation guard (`engine/kernel-blood/guard.blood`) over the two raw tokens after the sequence. The guard verdicts come from the kernel through `kernel_exec.guard_sweep`, are passed in as an argument, and are read only in `guard_blocks`. The tokenizer and formation serve the texts the tests settle (`kernel_exec.settle_sequences`); what ships reads and forms its texts in the program (`engine/build-blood/text.blood`, `engine/kernel-blood/walk.blood`).
 """
 
 from __future__ import annotations
@@ -99,7 +99,7 @@ def boundary_settled(kind: str) -> Settled:
 
 
 def cell_label(spec: ResolvedSpec, cell: CellId) -> str:
-    """Return a deterministic text form of a CellId, used in the diff-stable TSV artifacts; `ams-build` labels cells the same way (`cell_label` in `engine/kernel-blood/say.blood`). `ams-build` also names each settled cell's compiled glyph with it and fails on a label over 63 bytes (`engine/build-blood/mint.blood`). A kern glyph's cell (`model.kern_glyph_cell`) is labeled with its glyph name."""
+    """Return a deterministic text form of a CellId, used in the diff-stable TSV artifacts; The program labels cells the same way (`cell_label` in `engine/kernel-blood/say.blood`). The font builder also names each settled cell's compiled glyph with it and fails on a label over 63 bytes (`engine/build-blood/mint.blood`). A kern glyph's cell (`model.kern_glyph_cell`) is labeled with its glyph name."""
     if cell.stance == BOUNDARY_STANCE:
         return {"space": "space", "zwnj": "uni200C", "namer-dot": "periodcentered"}[cell.rune]
     if cell.stance == KERN_GLYPH_STANCE:

@@ -17,7 +17,7 @@ import pytest
 import yaml
 
 from engine.pipeline import fingerprint, row_delta, spec_exec, spec_load
-from engine.tools import contracts_closure, green_record, make_test_key, skip_keys
+from engine.tools import ams_program, contracts_closure, green_record, make_test_key, skip_keys
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -48,7 +48,7 @@ SCHEMA_TEST_NAMES = (
 
 def _fresh_read(text: str) -> list:
     """`text`'s documents as the spec loader's YAML reader reads them in a process of its own, past `spec_load.read_yaml`'s keeping."""
-    spec_exec.ensure_built()
+    ams_program.ensure_built()
     answer = spec_exec.run(["read-yaml"], stdin=json.dumps([text]).encode())
     return json.loads(answer.stdout)["texts"][0]["documents"]
 
@@ -238,7 +238,7 @@ def test_review_code_excludes_the_non_build_modules(tmp_path):
 
 
 def test_review_code_covers_the_programs_the_leaf_and_the_harfbuzz_pin(tmp_path):
-    """The corpus is built in the sweep binary, so `review_code` moves with an edit to a program's code or manifest, the workspace's lock, the build-and-spawn leaf, and the HarfBuzz `uv.lock` pins; a whole-line comment in a program's source is prose. The programs share their packages, so an edit to any of them, the pin checker's source and the kernel's among them, moves `pipeline_code` as well, while an edit to the leaf moves `review_code` alone."""
+    """The corpus is built by `ams sweep review-corpus`, so `review_code` moves with an edit to a package's code or manifest, the workspace's lock, the leaf that starts the `ams sweep` commands, and the HarfBuzz `uv.lock` pins; a whole-line comment in a package's source is prose. One program holds every package, so an edit to any of them, the pin checker's source and the kernel's among them, moves `pipeline_code` as well, while an edit to the leaf moves `review_code` alone."""
     assert {REPO_ROOT / relative for relative in fingerprint.REVIEW_TOOL_MODULES} <= set(
         fingerprint.review_code_paths(REPO_ROOT)
     )
@@ -617,7 +617,7 @@ def test_font_data_is_read_as_the_font_compile_reads_it(tmp_path, name, built, e
 
 
 def test_a_gate_side_code_edit_moves_the_run_key_but_not_the_tables_stamp(tmp_path):
-    """Editing the module that runs and decodes the pin checker for the Manual-pin gate (engine/tools/pins_exec.py) moves `pipeline_code` and the run_build skip key but not `tables_value`, so the build after it re-stamps the tables on disk and runs the gates again. conform.py and every program's source, the pin checker's included, stay in the tables' stamp, because the programs that write the tables and the font share their packages."""
+    """Editing the module that runs and decodes the pin checker for the Manual-pin gate (engine/tools/pins_exec.py) moves `pipeline_code` and the run_build skip key but not `tables_value`, so the build after it re-stamps the tables on disk and runs the gates again. conform.py and every package's source, the pin checker's included, stay in the tables' stamp, because one program holds the packages and writes the tables and the font."""
     root = _fake_repo(tmp_path)
     runner = root / "engine" / "tools" / "pins_exec.py"
     assert runner not in fingerprint.table_code_paths(root)
@@ -679,7 +679,7 @@ def test_pipeline_code_covers_the_pin_checker_and_the_kernel_and_isolates_edits(
 
 
 def test_a_font_compile_edit_moves_the_run_key_and_the_tables_stamp(tmp_path):
-    """`ams-build`'s compile (engine/build-blood/compile.blood) assembles the glyph records into Senior-Regular.otf (engine/build-blood/assembly.blood), and engine/pipeline/compile_exec.py writes its requests, so an edit to either changes the fonts. It must move `pipeline_code` (and with it the Stage A record), the run_build skip key, and `tables_value` (and with it the conform sweep's check and the review corpus's `tables` component). A program's source moves `review_code` too, because the corpus is built in a program of the same packages."""
+    """The font compile (engine/build-blood/compile.blood) assembles the glyph records into Senior-Regular.otf (engine/build-blood/assembly.blood), and engine/pipeline/compile_exec.py writes its requests, so an edit to either changes the fonts. It must move `pipeline_code` (and with it the Stage A record), the run_build skip key, and `tables_value` (and with it the conform sweep's check and the review corpus's `tables` component). A package's source moves `review_code` too, because the same program builds the corpus."""
     root = _fake_repo(tmp_path)
     before = _components(root)
     before_tables = fingerprint.tables_value(root)
@@ -1067,7 +1067,7 @@ def _code_keyed(root):
 
 
 def test_a_docstring_edit_moves_no_code_keyed_component(tmp_path):
-    """Adding and then rewording a docstring in a pipeline module and `//` lines in a program's source leaves `pipeline_code`, `tables_value`, and the run_build skip key unchanged. A statement edit in either file moves all three."""
+    """Adding and then rewording a docstring in a pipeline module and `//` lines in a package's source leaves `pipeline_code`, `tables_value`, and the run_build skip key unchanged. A statement edit in either file moves all three."""
     root = _fake_repo(tmp_path)
     table = root / "engine" / "pipeline" / "table.py"
     guard = root / "engine" / "kernel-blood" / "guard.blood"

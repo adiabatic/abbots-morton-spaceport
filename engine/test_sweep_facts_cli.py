@@ -1,4 +1,4 @@
-"""Tests of `ams-build sweep-facts` through its command line, over a small font and its tables: the exit statuses, the answer, the timings, and what a refused or a failed run leaves on disk.
+"""Tests of `ams sweep-facts` through its command line, over a small font and its tables: the exit statuses, the answer, the timings, and what a refused or a failed run leaves on disk.
 
 The facts themselves are tested in `engine/build-blood/sweep_facts_cases_tests.blood`, whose fixtures these are. The join table is the `letters` fixture of `engine/fixtures/make_emit_fixtures.py`, which `make_emit_fixtures.stage` writes beside the request as a build leaves it.
 """
@@ -12,17 +12,17 @@ import pytest
 
 from engine.fixtures import make_emit_fixtures
 from engine.pipeline import build_exec
-from engine.tools import console
+from engine.tools import ams_program, console
 
 FIXTURES = Path(__file__).resolve().parent / "build-blood" / "fixtures"
 FACTS = FIXTURES / "sweep-facts"
-USAGE = "usage: ams-build sweep-facts <spec> <request> [--timings]\n"
+USAGE = "usage: ams sweep-facts <spec> <request> [--timings]\n"
 EARLIER = b"earlier facts\n"
 
 
 @pytest.fixture(scope="module", autouse=True)
 def _built() -> None:
-    build_exec.ensure_built()
+    ams_program.ensure_built()
 
 
 @pytest.fixture
@@ -69,8 +69,8 @@ def _refused(build: Path) -> str:
     """What a run that fails says: one line on stderr after the binary's name, and nothing on stdout."""
     status, stdout, stderr = _run(build)
     assert (status, stdout) == (1, "")
-    assert stderr.startswith("ams-build: ") and stderr.endswith("\n") and stderr.count("\n") == 1
-    return stderr.removeprefix("ams-build: ").removesuffix("\n")
+    assert stderr.startswith("ams: ") and stderr.endswith("\n") and stderr.count("\n") == 1
+    return stderr.removeprefix("ams: ").removesuffix("\n")
 
 
 def test_a_run_writes_the_facts_and_answers_the_counts(build):
@@ -103,7 +103,7 @@ def test_the_timings_name_each_stage(build, kerned):
 
 def test_a_usage_mistake_exits_2_with_the_usage():
     assert _invoke("spec.json") == (2, "", USAGE)
-    unknown = f"ams-build: unknown flag --bogus\n{USAGE}"
+    unknown = f"ams: unknown flag --bogus\n{USAGE}"
     assert _invoke("spec.json", "request.json", "--bogus") == (2, "", unknown)
 
 

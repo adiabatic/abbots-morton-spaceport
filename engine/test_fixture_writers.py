@@ -29,7 +29,7 @@ def _files(root: Path) -> dict[str, bytes]:
 
 @pytest.mark.parametrize("name", [fixture.name for fixture in make_emit_fixtures.FIXTURES])
 def test_the_emission_tables_are_what_their_writer_writes(name, tmp_path):
-    """The head and join table the build binary builds from each fixture's checked-in dump, and `letters`' extras. The dumps and the other extras are left out, as the writer's module docstring says."""
+    """The head and join table the font builder builds from each fixture's checked-in dump, and `letters`' extras. The dumps and the other extras are left out, as the writer's module docstring says."""
     fixture = next(fixture for fixture in make_emit_fixtures.FIXTURES if fixture.name == name)
     tables = tmp_path / "tables"
     tables.mkdir()

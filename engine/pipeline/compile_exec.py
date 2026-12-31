@@ -1,10 +1,10 @@
-"""Run `ams-build`'s font compile and decode what it answers: `ams-build compile` (`engine/build-blood/compile.blood`, whose opening comment specifies the request and the answer, and `engine/build-blood/kern_compile.blood`, whose opening comment specifies them for a kern request). Every font this repository builds comes from that compile.
+"""Run the font compile and decode what it answers: `ams compile` (`engine/build-blood/compile.blood`, whose opening comment specifies the request and the answer, and `engine/build-blood/kern_compile.blood`, whose opening comment specifies them for a kern request). Every font this repository builds comes from that compile.
 
 - A build and a `--kern-only` pass compile Senior Regular and Bold inside the after-tables run (`engine/pipeline/after_tables_exec.py`), whose request names the glyph files and the glyph-name map the whole Senior is compiled with as `font_data` lists them, and whose compile refusal is raised as `FontCompileError`.
 - `request_document` writes a compile request from glyph records (`glyph_entries`), with the layout `compiled_layout` names or Departure Mono's for Mono (`departure_layout`). `kern_request` writes a kern request, which recompiles the rune kern lookups of fonts of this build, and `build_family.family_request` a family request, which makes Mono and Junior from the spec. `run` runs one request through the binary and decodes its answer.
 - `build_font` compiles Senior from glyph records and a list of Quikscript feature statements, for the tests that compile a font of their own; `with_kern` gives a font with its rune kern lookups recompiled from a resolution of the kern records or a list of kern statements, for the review app's live kern preview (`kern_routes.with_live_kern`), without building the binary, waiting out a build that is relinking it, or running past `KERN_TIMEOUT_S`.
 
-A request, a file or a font the binary refuses, its exit 1, raises `FontCompileError` with the binary's one-line message; a binary that is missing, gives no answer within `build_exec.TIMEOUT`, exits otherwise, or answers outside the specification raises `build_exec.RunError`.
+A request, a file or a font the binary refuses, its exit 1, raises `FontCompileError` with the binary's one-line message; a binary that is missing, gives no answer within `build_exec.TIMEOUT`, exits otherwise, or answers outside the specification raises `ams_program.RunError`.
 """
 
 from __future__ import annotations
@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from engine.pipeline import build_exec, font_sources
+from engine.tools import ams_program
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 REQUEST_FORMAT = "ams-compile-request/1"
@@ -30,7 +31,7 @@ DEPARTURE_MONO = Path("reference") / "DepartureMono-Regular.otf"
 
 
 class FontCompileError(Exception):
-    """The build binary refused a compile: its request, a file it reads, or the font it would write. The message is the binary's, one line."""
+    """The program refused a compile: its request, a file it reads, or the font it would write. The message is the binary's, one line."""
 
 
 @dataclass(frozen=True)
@@ -46,8 +47,8 @@ def font_data(root: Path = REPO_ROOT) -> tuple[list[Path], Path]:
     return glyph_files, names
 
 
-def _refuse(what: str, value: object) -> build_exec.RunError:
-    return build_exec.RunError(
+def _refuse(what: str, value: object) -> ams_program.RunError:
+    return ams_program.RunError(
         f"the build binary answered {what} that is not what compile.blood specifies: {value!r:.200}"
     )
 
@@ -133,7 +134,7 @@ def decode_answer(stdout: bytes) -> Compiled:
     try:
         answer = json.loads(text)
     except json.JSONDecodeError as error:
-        raise build_exec.RunError(
+        raise ams_program.RunError(
             f"the build binary answered compile with text that is not JSON: {error}"
         ) from None
     if (
@@ -152,18 +153,18 @@ def run(
     timeout: float = build_exec.TIMEOUT,
     wait_for_relink: bool = True,
 ) -> Compiled:
-    """Run `ams-build compile` over `request`, which it writes into a scratch directory removed when the run ends, and return its answer. With `build` the binary is built first (`build_exec.ensure_built`); without it the binary a build left runs, as the review server's routes run it. `timeout` bounds the run, and without `wait_for_relink` a build relinking the binary refuses the run at once (`build_exec.RelinkingError`), as does a binary that is not the one its sources build (`build_exec.StaleError`). Raises as the module docstring says."""
+    """Run `ams compile` over `request`, which it writes into a scratch directory removed when the run ends, and return its answer. With `build` the binary is built first (`ams_program.ensure_built`); without it the binary a build left runs, as the review server's routes run it. `timeout` bounds the run, and without `wait_for_relink` a build relinking the binary refuses the run at once (`ams_program.BusyError`), as does a binary that is not the one its sources build (`ams_program.StaleError`). Raises as the module docstring says."""
     if build:
-        build_exec.ensure_built()
+        ams_program.ensure_built()
     with tempfile.TemporaryDirectory() as scratch:
         path = Path(scratch) / "request.json"
         path.write_text(json.dumps(request) + "\n")
         finished = build_exec.invoke(["compile", str(path)], timeout=timeout, wait_for_relink=wait_for_relink)
     errors = finished.stderr.decode(errors="replace")
     if finished.returncode == 1:
-        raise FontCompileError(errors.strip().removeprefix("ams-build: "))
+        raise FontCompileError(errors.strip().removeprefix("ams: "))
     if finished.returncode != 0:
-        raise build_exec.RunError(
+        raise ams_program.RunError(
             f"the build binary exited {finished.returncode} on compile: {errors.strip()}"
         )
     if errors:
@@ -205,7 +206,7 @@ def build_font(
 
 
 def with_kern(source: bytes, kern: Sequence[Any] | Mapping[str, Any]) -> bytes:
-    """The font `source`, a Senior of this build, with its rune kern lookups recompiled from `kern`, the resolution of the kern records (`kern.lookup_document`) or a list of rune kern statements (empty for no kerned pair), and every other table as it stands (`engine/build-blood/kern_compile.blood`), through the binary a build left (`run` without `build`), within `KERN_TIMEOUT_S` and without waiting for a build that is relinking the binary. Raises as the module docstring says: `FontCompileError` for a font, a statement or a resolution the binary refuses, and `build_exec.RunError` for a binary that is missing, not the one its sources build (`build_exec.StaleError`), relinking (`build_exec.RelinkingError`), killed, or gives no answer in time."""
+    """The font `source`, a Senior of this build, with its rune kern lookups recompiled from `kern`, the resolution of the kern records (`kern.lookup_document`) or a list of rune kern statements (empty for no kerned pair), and every other table as it stands (`engine/build-blood/kern_compile.blood`), through the binary a build left (`run` without `build`), within `KERN_TIMEOUT_S` and without waiting for a build that is relinking the binary. Raises as the module docstring says: `FontCompileError` for a font, a statement or a resolution the binary refuses, and `ams_program.RunError` for a binary that is missing, not the one its sources build (`ams_program.StaleError`), relinking (`ams_program.BusyError`), killed, or gives no answer in time."""
     with tempfile.TemporaryDirectory() as scratch:
         directory = Path(scratch)
         font, output = directory / "source.otf", directory / "kerned.otf"

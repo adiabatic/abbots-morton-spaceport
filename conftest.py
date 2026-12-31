@@ -14,10 +14,10 @@ if TYPE_CHECKING:
 
 ROOT = Path(__file__).resolve().parent
 
-# The session's state: `_published` once the session has published the six fonts into site/ (`_publish_fonts`), in this process or, on a worker, in the controller; `_sweep_built` once a controller has built the sweep binary for its workers (`_build_sweep`); and each root's pins as the checker found them, by page, once that root's one check has run (`_checked_pin`).
+# The session's state: `_published` once the session has published the six fonts into site/ (`_publish_fonts`), in this process or, on a worker, in the controller; `_sweep_built` once a controller has built the program for its workers (`_build_sweep`); and each root's pins as the checker found them, by page, once that root's one check has run (`_checked_pin`).
 _font_cache: dict[Any, Any] = {}
 
-# The key of a worker's input that says its controller built the sweep binary before starting it (`pytest_configure_node`).
+# The key of a worker's input that says its controller built the program before starting it (`pytest_configure_node`).
 SWEEP_BUILT_INPUT = "ams_sweep_built"
 
 # The pyright check that pytest_configure starts on an engine-only run, for pytest_sessionfinish to join, or for pytest_unconfigure to abandon when the session ends before pytest_sessionfinish runs. It is popped, not read, so nothing is waited on twice.
@@ -80,12 +80,13 @@ def _collects_pin_pages(config: pytest.Config) -> bool:
 
 
 def _build_sweep() -> None:
-    """Build the sweep binary the pin items check the pins in (`sweep_binary.ensure_built`), so the workers this controller starts find it built (`pytest_configure_node`) and compile nothing of their own. A build that fails stops the session with its message. A session whose targets reach no pin page builds nothing here; a test of it that runs the binary builds it in its own process."""
-    from engine.tools import sweep_binary
+    """Build the program the pin items check the pins in (`ams_program.ensure_built`), so the workers this controller starts find it built (`pytest_configure_node`) and compile nothing of their own. A build that fails stops the session with its message. A session whose targets reach no pin page builds nothing here; a test of it that runs the binary builds it in its own process."""
+
+    from engine.tools import ams_program
 
     try:
-        sweep_binary.ensure_built()
-    except (sweep_binary.SweepBuildError, sweep_binary.SweepRunError) as error:
+        ams_program.ensure_built()
+    except (ams_program.BuildError, ams_program.RunError) as error:
         raise pytest.UsageError(
             f"the sweep binary the suite checks the pins with did not build: {error}"
         ) from None
@@ -140,17 +141,18 @@ def pytest_addoption(parser: pytest.Parser) -> None:
 
 
 def pytest_configure(config: pytest.Config) -> None:
-    # Under xdist the controller runs no tests, so it never triggers the lazy publish in _pin_font_paths. Publish once here, and build the sweep binary when the session's targets reach a pin page (`_collects_pin_pages`), before the workers spawn, and mark the fonts published so each worker skips the publish it would otherwise run before its first pin; a worker whose controller built the binary takes that build instead of looking at the sources again.
+    # Under xdist the controller runs no tests, so it never triggers the lazy publish in _pin_font_paths. Publish once here, and build the program when the session's targets reach a pin page (`_collects_pin_pages`), before the workers spawn, and mark the fonts published so each worker skips the publish it would otherwise run before its first pin; a worker whose controller built the binary takes that build instead of looking at the sources again.
     if hasattr(config, "workerinput"):
         _font_cache["_published"] = True
         if config.workerinput.get(SWEEP_BUILT_INPUT):  # pyright: ignore[reportAttributeAccessIssue]
-            from engine.tools import sweep_binary
 
-            sweep_binary.adopt_parent_build()
+            from engine.tools import ams_program
+
+            ams_program.adopt_parent_build()
         return
     if config.getoption("dist", "no") == "no":
         return
-    # An engine-only run reads no site font, so it publishes nothing and builds no binary for its workers, and its pyright check is deferred for pytest_sessionfinish to join, so it runs beside the xdist pool instead of before it. Any other run publishes the fonts, and builds the binary when it collects a pin page, with the check running beside them. A publish or build that fails or is interrupted abandons the check, as an interrupted `wait` does itself, and `pytest_unconfigure` abandons a deferred check that pytest_sessionfinish never joined, so a check still waiting for another run's lock spawns nothing after a Ctrl-C.
+    # An engine-only run reads no site font, so it publishes nothing and builds no program for its workers, and its pyright check is deferred for pytest_sessionfinish to join, so it runs beside the xdist pool instead of before it. Any other run publishes the fonts, and builds the binary when it collects a pin page, with the check running beside them. A publish or build that fails or is interrupted abandons the check, as an interrupted `wait` does itself, and `pytest_unconfigure` abandons a deferred check that pytest_sessionfinish never joined, so a check still waiting for another run's lock spawns nothing after a Ctrl-C.
     from engine.tools import pyright_gate
 
     pyright = pyright_gate.begin(os.environ, ROOT, env=_make_env())

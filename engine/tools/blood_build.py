@@ -1,10 +1,10 @@
-"""Build the four programs the tools run, `ams-spec`, `ams-kernel`, `ams-sweep` and `ams-build`, from their Blood packages, and say what they are built from.
+"""Build `ams`, the one program the tools run, from the Blood packages under engine/, and say what it is built from.
 
-The four modules that build and spawn a program (`engine/pipeline/spec_exec.py`, `engine/pipeline/kernel_exec.py`, `engine/pipeline/build_exec.py`, `engine/tools/sweep_binary.py`) take its binary, its relink lock, its sources and its build from here. The binaries, their locks and the records beside them stand in `TARGET`, which git ignores, apart from the packages, whose directories hold sources.
+`engine/tools/ams_program.py`, which every module that starts the program goes through, takes its binary, its relink lock, its sources and its build from here. The binary, its lock and the record beside it stand in `TARGET`, which git ignores, apart from the packages, whose directories hold sources.
 
-`build` leaves the record beside the binary that `build_record` specifies, and while that matches compiles nothing and starts no compiler. A compile needs the Blood version that `engine/package.lock` pins (`pinned_version`), installed for the `blood` on the PATH or in `~/.blood/bin`; it never downloads a compiler. It does download the packages that lock pins where this machine lacks them (`_ensure_packages`), and the lock's hash decides what it takes. The two programs that shape text link HarfBuzz too, whose source and library it puts in place first (`blood_harfbuzz.ensure_package_source`).
+`build` leaves the record beside the binary that `build_record` specifies, and while that matches compiles nothing and starts no compiler. A compile needs the Blood version that `engine/package.lock` pins (`pinned_version`), installed for the `blood` on the PATH or in `~/.blood/bin`; it never downloads a compiler. It does download the packages that lock pins where this machine lacks them (`_ensure_packages`), and the lock's hash decides what it takes. The program links HarfBuzz, whose source and library a build puts in place first (`blood_harfbuzz.ensure_package_source`).
 
-`key_lines` gives the lines that keys over the programs' code carry, and `reach_lines` the same over the part of it that some definitions reach, by the compiler's answer (`reached_sources`).
+The program's commands come in groups, one a package (`GROUPS`), and a key over what one group does leaves out the code the others run. `key_lines` gives the lines that keys over the program's code carry, and `reach_lines` the same over the part of it that some definitions reach, by the compiler's answer (`reached_sources`).
 
 The module imports only the standard library and leaves of `engine/tools`, so the root conftest can import the modules that use it.
 """
@@ -21,7 +21,6 @@ import shutil
 import subprocess
 import sys
 from collections.abc import Callable, Iterable, Iterator, Mapping
-from dataclasses import dataclass
 from pathlib import Path
 
 from engine.tools import blood_harfbuzz, build_record, harfbuzz_source
@@ -29,6 +28,8 @@ from engine.tools import blood_harfbuzz, build_record, harfbuzz_source
 REPO_ROOT = Path(__file__).resolve().parents[2]
 WORKSPACE = Path("engine")
 TARGET = WORKSPACE / "blood-target"
+# The name of the program, and of its binary under `TARGET`.
+PROGRAM = "ams"
 # Held through every compile (`store_lock`), since the packages' builds share the workspace's store and the HarfBuzz tree and library.
 STORE_LOCK_NAME = ".build.lock"
 LOCK_FILE = WORKSPACE / "package.lock"
@@ -63,40 +64,32 @@ class BloodError(RuntimeError):
     """A Blood program cannot be built here: the compiler is missing or of another version, or the packages the lock pins or the HarfBuzz library are not at hand. The message is one line."""
 
 
-@dataclass(frozen=True)
-class Program:
-    """One program: its entry, the packages it is compiled from, by directory under engine/, and whether HarfBuzz is linked into it."""
-
-    entry: str
-    packages: tuple[str, ...]
-    harfbuzz: bool = False
-
-
-PROGRAMS = {
-    "ams-spec": Program("ams_spec_main.main", ("spec-main-blood", "spec-blood", "kernel-blood")),
-    "ams-kernel": Program("ams_kernel_main.main", ("kernel-main-blood", "kernel-blood")),
-    "ams-sweep": Program(
-        "ams_sweep_main.main", ("sweep-main-blood", "sweep-blood", "kernel-blood"), harfbuzz=True
-    ),
-    "ams-build": Program(
-        "ams_build.main", ("build-blood", "kernel-blood", "spec-blood", "sweep-blood"), harfbuzz=True
-    ),
+# The definition `ams` starts at.
+ENTRY = "ams.main"
+# The package that holds it, and picks the group of commands a command line names.
+MAIN_PACKAGE = "ams-blood"
+# The packages under engine/ whose code each group of the program's commands runs, by the word that names the group on a command line, `build` for the commands that no word goes before. The one binary is compiled from all of them (`PACKAGES`), and a key over one group's code leaves the others' out (`key_lines`).
+GROUPS = {
+    "spec": (MAIN_PACKAGE, "kernel-blood", "spec-blood"),
+    "kernel": (MAIN_PACKAGE, "kernel-blood"),
+    "sweep": (MAIN_PACKAGE, "kernel-blood", "sweep-blood"),
+    "build": (MAIN_PACKAGE, "build-blood", "kernel-blood", "spec-blood", "sweep-blood"),
 }
-PACKAGES = tuple(sorted({package for program in PROGRAMS.values() for package in program.packages}))
+PACKAGES = GROUPS["build"]
 
 
-def binary(name: str) -> Path:
-    """Where the program `name` stands."""
-    return REPO_ROOT / TARGET / name
+def binary() -> Path:
+    """Where the program stands."""
+    return REPO_ROOT / TARGET / PROGRAM
 
 
-def relink_lock(name: str) -> Path:
-    """The relink lock of the program `name`."""
-    return REPO_ROOT / TARGET / f".{name}-relink.lock"
+def relink_lock() -> Path:
+    """The program's relink lock."""
+    return REPO_ROOT / TARGET / f".{PROGRAM}-relink.lock"
 
 
 def _package_sources(home: Path) -> list[Path]:
-    """Every Blood source and manifest under the package directory `home` that a build of a program compiles, sorted. The directories left out are the compiler's stores and the HarfBuzz source, which the pin names (`_harfbuzz_line`). The compiler reads a Blood source that stands beside the HarfBuzz one, so it counts."""
+    """Every Blood source and manifest under the package directory `home` that a build compiles, sorted. The directories left out are the compiler's stores and the HarfBuzz source, which the pin names (`_harfbuzz_line`). The compiler reads a Blood source that stands beside the HarfBuzz one, so it counts."""
     vendored = home.parents[1] / blood_harfbuzz.PACKAGE_HOME / "src"
     found: list[Path] = []
     for directory, below, files in os.walk(home):
@@ -116,7 +109,7 @@ def _sources_of(root: Path, packages: Iterable[str]) -> list[Path]:
 
 
 def _harfbuzz_line(root: Path) -> str:
-    """The line that names the HarfBuzz library the programs link, by the pin in `uv.lock` and the command that compiles it (`blood_harfbuzz.recipe_digest`)."""
+    """The line that names the HarfBuzz library the program links, by the pin in `uv.lock` and the command that compiles it (`blood_harfbuzz.recipe_digest`)."""
     label = blood_harfbuzz.PACKAGE_HOME.as_posix()
     try:
         pin = harfbuzz_source.locked_pin(root / "uv.lock")
@@ -125,9 +118,9 @@ def _harfbuzz_line(root: Path) -> str:
     return f"{label}\t{pin.version} {pin.sha256} {blood_harfbuzz.recipe_digest()}"
 
 
-def source_paths(root: Path, name: str) -> list[Path]:
-    """The files under `root` that the program `name` is built from: the workspace's manifest and lock, which pins the compiler, its packages' manifests and sources, tests aside."""
-    return _sources_of(root, PROGRAMS[name].packages)
+def source_paths(root: Path, group: str = "build") -> list[Path]:
+    """The files under `root` that the program is built from, or the part of them that a group of its commands runs: the workspace's manifest and lock, which pins the compiler, and the packages' manifests and sources, tests aside."""
+    return _sources_of(root, GROUPS[group])
 
 
 def _string_end(text: str, at: int, tokens: re.Pattern[str]) -> int | None:
@@ -229,31 +222,27 @@ def _code_lines(root: Path, paths: Iterable[Path]) -> list[str]:
     return [f"{path.relative_to(root).as_posix()}\t{_code_digest(path)}" for path in paths]
 
 
-def _extra_lines(root: Path, name: str) -> tuple[str, ...]:
-    return (_harfbuzz_line(root),) if PROGRAMS[name].harfbuzz else ()
+def _arguments(output: str) -> list[str]:
+    """What the compiler is given to build the program at `output`."""
+    return ["build", ENTRY, "-o", output]
 
 
-def _arguments(name: str, output: str) -> list[str]:
-    """What the compiler is given to build the program `name` at `output`."""
-    return ["build", PROGRAMS[name].entry, "-o", output]
+def sources_digest(root: Path) -> str:
+    """The digest of what the program is built from: `source_paths`, the HarfBuzz line (`_harfbuzz_line`), and the compiler's arguments."""
+    arguments = f"arguments\t{' '.join(_arguments(PROGRAM))}"
+    return build_record.digest(root, source_paths(root), extra=(_harfbuzz_line(root), arguments))
 
 
-def sources_digest(root: Path, name: str) -> str:
-    """The digest of what the program `name` is built from: `source_paths`, the HarfBuzz line where it links HarfBuzz (`_harfbuzz_line`), and the compiler's arguments."""
-    arguments = f"arguments\t{' '.join(_arguments(name, name))}"
-    return build_record.digest(root, source_paths(root, name), extra=(*_extra_lines(root, name), arguments))
-
-
-def code_digest(root: Path, name: str) -> str:
+def code_digest(root: Path) -> str:
     """`sources_digest` without what `key_lines` leaves out, the sources' whole-line comments and the compiler's arguments: what `build_record.same_code` compares."""
-    lines = _code_lines(root, source_paths(root, name))
-    return build_record.digest(root, (), extra=(*lines, *_extra_lines(root, name)))
+    lines = _code_lines(root, source_paths(root))
+    return build_record.digest(root, (), extra=(*lines, _harfbuzz_line(root)))
 
 
-def key_lines(root: Path, *names: str) -> list[str]:
-    """The `label\\tdigest` lines that a key, stamp or green record over the whole of the programs' code carries: the compiler version the workspace's lock pins (`compiler_version`), the workspace's own files, each source of the packages the programs `names` are built from, without its whole-line comments (`_code_lines`), and the HarfBuzz line (`_harfbuzz_line`). Without `names` they cover every program, which most keys take: that costs a run after an edit to a program the key does not cover, and leaves no list to go stale. A key over part of the code carries `reach_lines` instead, as the table build's code digest (`run_build.table_build_code_digest`) and the sweeps' keys (`skip_keys.deep_sweep_skip_lines`) do."""
+def key_lines(root: Path, *groups: str) -> list[str]:
+    """The `label\\tdigest` lines that a key, stamp or green record over the program's code, or over what some groups of its commands run, carries: the compiler version the workspace's lock pins (`compiler_version`), the workspace's own files, each source of the packages whose code the commands of `groups` run, without its whole-line comments (`_code_lines`), and the HarfBuzz line (`_harfbuzz_line`). Without `groups` they cover every package, which most keys take: that costs a run after an edit to code the key does not cover, and leaves no list to go stale. A key over part of the code carries `reach_lines` instead, as the table build's code digest (`run_build.table_build_code_digest`) and the sweeps' keys (`skip_keys.deep_sweep_skip_lines`) do."""
     root = Path(root)
-    packages = sorted({package for name in names for package in PROGRAMS[name].packages}) or PACKAGES
+    packages = sorted({package for group in groups for package in GROUPS[group]}) or PACKAGES
     return [
         f"{VERSION_LABEL}\t{compiler_version(root)}",
         *_code_lines(root, _sources_of(root, packages)),
@@ -262,14 +251,9 @@ def key_lines(root: Path, *names: str) -> list[str]:
 
 
 def reach_lines(
-    root: Path,
-    name: str,
-    entries: Iterable[str],
-    homes: Iterable[str] = (),
-    whole: Iterable[str] = (),
-    also: Iterable[str] = (),
+    root: Path, entries: Iterable[str], homes: Iterable[str] = (), whole: Iterable[str] = ()
 ) -> list[str]:
-    """The lines of `key_lines` over part of the programs' code: the compiler version, the workspace's own files, the manifests of the packages the programs `name`, `also` and `whole` are built from, every source of `whole`'s packages, the sources `reached_sources` gives for the definitions `entries` and `homes`, and the HarfBuzz line (`_harfbuzz_line`). Where the compiler cannot say what `entries` reach, they are `key_lines(root)`, over every program, so a key built from them moves rather than miss a source."""
+    """The lines of `key_lines` over part of the program's code: the compiler version, the workspace's own files, every package's manifest, every source of the packages of the groups `whole`, the sources `reached_sources` gives for the definitions `entries` and `homes`, and the HarfBuzz line (`_harfbuzz_line`). Where the compiler cannot say what `entries` reach, they are `key_lines(root)`, over every package, so a key built from them moves rather than miss a source."""
     root = Path(root)
     entries = tuple(entries)
     reached = reached_sources(root, entries, homes)
@@ -277,16 +261,13 @@ def reach_lines(
         if root.resolve() == REPO_ROOT.resolve() and entries not in _FELL_BACK:
             _FELL_BACK.add(entries)
             print(
-                f"the compiler could not say what {', '.join(entries)} reach, so the key over them covers every program's code",
+                f"the compiler could not say what {', '.join(entries)} reach, so the key over them covers all of the program's code",
                 file=sys.stderr,
                 flush=True,
             )
         return key_lines(root)
-    packages = sorted(
-        {package for program in (name, *also, *whole) for package in PROGRAMS[program].packages}
-    )
-    manifests = [root / WORKSPACE / package / "package.blood" for package in packages]
-    every = [path for program in whole for path in _sources_of(root, PROGRAMS[program].packages)]
+    manifests = [root / WORKSPACE / package / "package.blood" for package in PACKAGES]
+    every = [path for group in whole for path in _sources_of(root, GROUPS[group])]
     paths = sorted({*manifests, *every, *reached} - {root / path for path in WORKSPACE_FILES})
     return [
         f"{VERSION_LABEL}\t{compiler_version(root)}",
@@ -308,14 +289,14 @@ REACH_TIMEOUT = 300
 _REACHES: dict[str, tuple[str, ...]] = {}
 # The trees and keys for which the compiler could not say in this process, so that it asks once over the same sources there.
 _UNANSWERED: set[tuple[Path, str]] = set()
-# The entries `reach_lines` has said, in this process, it took every program's code for.
+# The entries `reach_lines` has said, in this process, it took every package's code for.
 _FELL_BACK: set[tuple[str, ...]] = set()
 
 
 def reached_sources(root: Path, entries: Iterable[str], homes: Iterable[str] = ()) -> list[Path] | None:
     """The non-test sources under `root` that the definitions `entries` reach, as `blood map` and `blood lint --dead` with those entries answer (`engine/test_blood_code_closure.py` reads them the same way), sorted: every source that defines a definition they reach, every source that holds a trait impl whose type or trait they reach (by its name, as the impl's namespace defines it, or else as any package does), since the compiler counts every impl as reached, and the source that defines each of `homes`, without what that reaches. None when the compiler cannot say: `root` is another tree than this checkout and no answer is kept for its sources, there is no compiler of the pinned version, a package holds a source below its top level, an answer does not read, names no entry or names a file the keys do not hash, or a source moved while it answered. A process asks the compiler once over the same sources of one tree, whatever it answers.
 
-    An answer is kept in `REACH_FILE` under the digest of every program's `key_lines`, the definitions asked about and this module's source, and the compiler is asked again once a source, a manifest, the workspace's files, the compiler version, the HarfBuzz line or this module moves, or the file does not hold the answer. A kept answer that names a file the keys do not hash is not taken.
+    An answer is kept in `REACH_FILE` under the digest of `key_lines` over every package, the definitions asked about and this module's source, and the compiler is asked again once a source, a manifest, the workspace's files, the compiler version, the HarfBuzz line or this module moves, or the file does not hold the answer. A kept answer that names a file the keys do not hash is not taken.
     """
     root = Path(root)
     entries, homes = tuple(entries), tuple(homes)
@@ -473,9 +454,9 @@ def _ask_reach(root: Path, entries: tuple[str, ...], homes: tuple[str, ...]) -> 
     return tuple(sorted(files)) if files <= _hashed_names(root) else None
 
 
-def labels(files: Iterable[str], name: str) -> frozenset[str]:
-    """Which labels of a green record's `files` name what the program `name` is built from: the compiler-version label, the workspace's own files, and every file of the packages it is built from (`Program.packages`) but their `*_tests.blood` files, which a build does not compile (`_package_sources`) and no program reads. A fixture is among them, because a test may name one to the program without reading it."""
-    homes = tuple(f"{(WORKSPACE / package).as_posix()}/" for package in PROGRAMS[name].packages)
+def labels(files: Iterable[str], group: str) -> frozenset[str]:
+    """Which labels of a green record's `files` name what the commands of `group` run: the compiler-version label, the workspace's own files, and every file of the packages the group's code is in (`GROUPS`) but their `*_tests.blood` files, which a build leaves out, their fixtures among them, since a test that names one hands the program a file it may not read itself. A record's `files` name the sources by path and never the comment-stripped lines of `key_lines`, so an edit to a comment counts. A test that runs these commands depends on the group's own packages alone, though the binary is compiled from all of them: an edit to another package makes another binary and changes nothing these commands do."""
+    homes = tuple(f"{(WORKSPACE / package).as_posix()}/" for package in GROUPS[group])
     named = {VERSION_LABEL, *(path.as_posix() for path in WORKSPACE_FILES)}
     return frozenset(
         label
@@ -604,7 +585,6 @@ def build(
     *,
     binary: Path,
     record: Path,
-    package: str,
     sources: Callable[[], str],
     paths: Callable[[], Iterable[Path]],
     first_run: Callable[[], None],
@@ -612,11 +592,10 @@ def build(
     timeout: float,
     code: Callable[[], str] | None = None,
 ) -> subprocess.CompletedProcess:
-    """Build the program `package` at `binary` and return the compiler's result, the failed one when it fails, with all it wrote on `stderr`. The caller holds the program's relink lock exclusively. `record` is the binary's record (`build_record.record_path`), `sources` the digest of what the program is built from, `code` the same without comments, for a program a caller asks `build_record.same_code` of, and `paths` the files a build watches for an edit while it compiles; `first_run` runs the new binary to its exit before the record vouches for it. With `capture` false the compiler writes to this process's stdout and stderr.
+    """Build the program at `binary` and return the compiler's result, the failed one when it fails, with all it wrote on `stderr`. The caller holds the relink lock exclusively. `record` is the binary's record (`build_record.record_path`), `sources` the digest of what the program is built from, `code` the same without comments, for a caller that asks `build_record.same_code`, and `paths` the files a build watches for an edit while it compiles; `first_run` runs the new binary to its exit before the record vouches for it. With `capture` false the compiler writes to this process's stdout and stderr; with it, its output is held, and a line on stderr says that a compile begins.
 
-    A binary its record vouches for is left alone, and no compiler starts. Otherwise the compiler writes the new one beside its place, under a name with this process's id, and it is renamed there, so a failed or stopped build leaves none half-written, and a compiler that outlives a killed build writes nothing a later one takes; what such a compiler left is deleted. The record, removed before the compile, is written after the binary's first run. A compile the sources moved under is made again. Raises `BloodError` where the program cannot be built here, `build_record.SourcesMovedError` after `build_record.ATTEMPTS` compiles and `build_record.NoBinaryError` when the compiler left no binary.
+    A binary its record vouches for is left alone, and no compiler starts. Otherwise the compiler writes the new one beside its place, under a name with this process's id, and it is renamed there, so a failed or stopped build leaves none half-written, and a compiler that outlives a killed build writes nothing a later one takes; what such a compiler left is deleted. The record, removed before the compile, is written after the binary's first run, and names the C compiler the build linked with. A compile the sources moved under is made again. Raises `BloodError` where the program cannot be built here, `build_record.SourcesMovedError` after `build_record.ATTEMPTS` compiles and `build_record.NoBinaryError` when the compiler left no binary.
     """
-    program = PROGRAMS[package]
     for _attempt in range(build_record.ATTEMPTS):
         held = build_record.signature(paths())
         built_from = sources()
@@ -624,19 +603,21 @@ def build(
             return subprocess.CompletedProcess([], 0, b"", b"")
         built_code = None if code is None else code()
         command = find_compiler(REPO_ROOT)
+        if capture:
+            print(f"compiling {PROGRAM} in release mode", file=sys.stderr, flush=True)
         binary.parent.mkdir(parents=True, exist_ok=True)
         record.unlink(missing_ok=True)
         for left in binary.parent.glob(f".{binary.name}.*new"):
             left.unlink(missing_ok=True)
         staged = binary.with_name(f".{binary.name}.{os.getpid()}.new")
-        arguments = [command, *_arguments(package, str(staged))]
+        arguments = [command, *_arguments(str(staged))]
         with store_lock(REPO_ROOT):
             _ensure_packages(command, REPO_ROOT)
-            if program.harfbuzz:
-                try:
-                    blood_harfbuzz.ensure_package_source(REPO_ROOT)
-                except (harfbuzz_source.HarfBuzzSourceError, OSError) as error:
-                    raise BloodError(f"its HarfBuzz library is not available: {error}") from None
+            try:
+                blood_harfbuzz.ensure_package_source(REPO_ROOT)
+                linker = blood_harfbuzz.compiler_digest(REPO_ROOT)
+            except (harfbuzz_source.HarfBuzzSourceError, OSError) as error:
+                raise BloodError(f"its HarfBuzz library is not available: {error}") from None
             finished = subprocess.run(
                 arguments,
                 cwd=REPO_ROOT / WORKSPACE,
@@ -653,8 +634,8 @@ def build(
             continue
         staged.replace(binary)
         first_run()
-        record.write_text(build_record.record_text(binary, built_from, built_code), encoding="utf-8")
+        record.write_text(build_record.record_text(binary, built_from, built_code, linker), encoding="utf-8")
         return subprocess.CompletedProcess(arguments, 0, b"", b"")
     raise build_record.SourcesMovedError(
-        f"the sources of {package} changed during each of {build_record.ATTEMPTS} builds"
+        f"the program's sources changed during each of {build_record.ATTEMPTS} builds"
     )

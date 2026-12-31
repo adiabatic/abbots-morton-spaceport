@@ -1,8 +1,8 @@
 """`Shaper`, the tests' reader of a compiled font through uharfbuzz and fontTools, and the facts' font half held to it.
 
-`Shaper` shapes a text over a font as the sweep binary does (`engine/sweep-blood/hb.blood`, at `MONOTONE_CHARACTERS`, with the `kern` feature on or off), and reads a glyph's `hmtx` advance and the pen calls fontTools records as it draws the glyph (`outline_signature`). `engine/test_compile_exec.py` holds the binary's `shape` to it, and the tests that check what HarfBuzz does with a compiled font read it through it.
+`Shaper` shapes a text over a font as the program does (`engine/sweep-blood/hb.blood`, at `MONOTONE_CHARACTERS`, with the `kern` feature on or off), and reads a glyph's `hmtx` advance and the pen calls fontTools records as it draws the glyph (`outline_signature`). `engine/test_compile_exec.py` holds the binary's `shape` to it, and the tests that check what HarfBuzz does with a compiled font read it through it.
 
-The test here holds the font half of the facts the build binary writes (`ams-build sweep-facts` over a font alone, `engine/build-blood/sweep_facts_font.blood`) to what `Shaper` reads of the same font, for every font checked in for the engine suite that the font compile wrote, for the fonts of the sweeps' session build `sweep-mini` (`sweep_mini_fonts` of `engine/test_program_runs_sweep.py`) and for the fonts of the review corpus inputs, which `engine/fixtures/make_review_corpus.py` writes when the test runs (`make_review_corpus.write_inputs`): the glyph order, each glyph's advance, and outline classes shared exactly by the glyphs whose drawings are equal. `engine/test_program_runs_readback.py` runs the same check (`font_half_refusals`) over the fonts the read-back cases build. Every other checked-in font, each named in `REFUSED_FONTS`, is refused in the one line stated there.
+The test here holds the font half of the facts the font builder writes (`ams sweep-facts` over a font alone, `engine/build-blood/sweep_facts_font.blood`) to what `Shaper` reads of the same font, for every font checked in for the engine suite that the font compile wrote, for the fonts of the sweeps' session build `sweep-mini` (`sweep_mini_fonts` of `engine/test_program_runs_sweep.py`) and for the fonts of the review corpus inputs, which `engine/fixtures/make_review_corpus.py` writes when the test runs (`make_review_corpus.write_inputs`): the glyph order, each glyph's advance, and outline classes shared exactly by the glyphs whose drawings are equal. `engine/test_program_runs_readback.py` runs the same check (`font_half_refusals`) over the fonts the read-back cases build. Every other checked-in font, each named in `REFUSED_FONTS`, is refused in the one line stated there.
 """
 
 from __future__ import annotations
@@ -15,6 +15,7 @@ import pytest
 
 from engine.fixtures import sweep_cases
 from engine.test_program_runs_sweep import sweep_mini, sweep_mini_fonts  # noqa: F401 (both are fixtures)
+from engine.tools import ams_program
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 # The directories whose checked-in fonts the font half is compared over.
@@ -110,14 +111,13 @@ class Shaper:
 @pytest.fixture
 def one_facts(tmp_path_factory, request) -> Iterator[None]:
     """One facts process at a time across the engine suite's workers, under the bound `engine/test_sweep_boundary.py` holds its processes to."""
-    from engine.pipeline import build_exec
     from engine.review import store_lock
     from engine.test_sweep_boundary import bounded
 
     basetemp = tmp_path_factory.getbasetemp()
     root = basetemp.parent if hasattr(request.config, "workerinput") else basetemp
     with store_lock.hold_flock(root / "sweep-facts-one.lock"):
-        build_exec.ensure_built()
+        ams_program.ensure_built()
         with bounded():
             yield
 

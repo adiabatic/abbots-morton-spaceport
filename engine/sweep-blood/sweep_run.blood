@@ -19,6 +19,8 @@ priv const SAMPLE_SECONDS: f64 = 5.0
 /// The longest wait between two looks at a unit that has closed its output and not yet ended.
 priv const EXIT_WAIT_NS: u64 = 20_000_000
 
+/// The word before a command of this package, in the program that holds it (`engine/ams-blood/main.blood`).
+priv const SWEEP_GROUP: str = "sweep"
 /// What `sweep-font --progress` writes before its count.
 priv const PROGRESS_PREFIX: str = "[p] shaped "
 
@@ -77,7 +79,7 @@ priv fn stop_status(cause: StopCause) -> i32 { match cause { .Lifeline => LIFELI
 /// The line a stop is told in. A plan has no units and writes nothing.
 priv fn stop_line(cause: StopCause, plan: bool) -> str {
     let what = match cause { .Lifeline => "the lifeline closed, so the caller is gone", .Signal { number } => "stopped by signal $number" }
-    if plan { "ams-sweep: sweep-run --plan: $what — nothing planned\n" } else { "ams-sweep: sweep-run: $what, every unit's process killed — nothing written\n" }
+    if plan { "ams sweep: sweep-run --plan: $what — nothing planned\n" } else { "ams sweep: sweep-run: $what, every unit's process killed — nothing written\n" }
 }
 
 /// The watch over a run that has started no unit yet: it goes to a task, which ends the process at a stop, and comes back when the task is cancelled.
@@ -150,7 +152,7 @@ priv fn end_status(ended: Result<(), RunEnd>, plan: bool) -> u8 needs { Posix } 
     match end {
         .Failed { message } => {
             let told: str = ""
-            for line in message.split("\n") { told.push("ams-sweep: $line\n") }
+            for line in message.split("\n") { told.push("ams sweep: $line\n") }
             write_err(told)
             1
         },
@@ -360,6 +362,8 @@ priv enum UnitEnd {
 /// The units that run, and what they share.
 priv struct UnitPool {
     program: str,
+    /// The word before a unit's arguments, where the program takes one.
+    group: Option<str>,
     relink_lock: str,
     lifeline: str,
     running: Vec<RunningUnit>,
@@ -395,7 +399,7 @@ priv fn UnitPool.start_waiting(mut pool: UnitPool, work: SweepWork, now: u64, mu
         }
         let slot = pool.running[at].slot
         if pool.running[at].fed.is_none() && work.targeted is .Some(plan) && work.units[slot].listed is .Some(slice) { pool.running[at].fed = .Some(plan.texts_input(slice)) }
-        let tried = try start_locked(pool.program, pool.relink_lock, pool.lifeline, work.arguments[slot], pool.running[at].fed.is_some())
+        let tried = try start_locked(pool.program, pool.group, pool.relink_lock, pool.lifeline, work.arguments[slot], pool.running[at].fed.is_some())
         match tried {
             .Ok(process) => {
                 if process.is_none() {
@@ -415,10 +419,11 @@ priv fn UnitPool.start_waiting(mut pool: UnitPool, work: SweepWork, now: u64, mu
 }
 
 /// Starts one unit under the relink lock, or answers None while a build holds it.
-priv fn start_locked(program: str, relink_lock: str, lifeline: str, arguments: [str], fed: bool) -> Option<UnitProcess> needs { Posix, std.sys.Fs } fails { SweepError } {
+priv fn start_locked(program: str, group: Option<str>, relink_lock: str, lifeline: str, arguments: [str], fed: bool) -> Option<UnitProcess> needs { Posix, std.sys.Fs } fails { SweepError } {
     let .Some(held) = try_shared_lock(relink_lock)? else { return .None }
     defer held.release()
     let whole: Vec<str> = []
+    if group is .Some(word) { whole.push(word.clone()) }
     for argument in arguments { whole.push(argument.clone()) }
     whole.push("--lifeline=$lifeline")
     let process = start_unit(program, whole, fed)?
@@ -585,8 +590,10 @@ priv fn RunReports.print(mut reports: RunReports, now: f64, running: [RunningUni
 pub fn run_units(request: RunRequest, work: SweepWork, mut watch: StopWatch) -> CollectedUnits needs { std.sys.Host, Posix } fails { RunEnd } {
     let line = UnitLifeline.open() catch { SweepError { message } => fail failed_or_stopped(mut watch, message) }
     defer line.close()
+    // This program runs a unit as a command of its sweeps; a program that a request names takes the unit's arguments alone.
+    let own = request.unit_program.is_none()
     let program = if request.unit_program is .Some(named) { named.clone() } else { own_program() catch { SweepError { message } => fail failed_or_stopped(mut watch, message) } }
-    let pool = UnitPool { program, relink_lock: request.relink_lock.clone(), lifeline: line.path(), running: [], lock_at: 0, buffer: Vec.filled(65_536, 0) }
+    let pool = UnitPool { program, group: if own { .Some(SWEEP_GROUP) } else { .None }, relink_lock: request.relink_lock.clone(), lifeline: line.path(), running: [], lock_at: 0, buffer: Vec.filled(65_536, 0) }
     let ran = try run_pool(mut pool, request, work, mut watch)
     // Whatever ended the run, no unit outlives it.
     pool.stop_all()

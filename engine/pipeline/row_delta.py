@@ -1,4 +1,4 @@
-"""The segment format: an output held as a base and segments under a head, so a pass writes the rows it changes instead of the whole file. Each settlement configuration's windows rows (`windows-<config>.tsv.gz`, written by `ams-build`, `engine/build-blood/windows_parts.blood`, and read here through `table.read_windows_head` and `table.materialized_windows`) take it.
+"""The segment format: an output held as a base and segments under a head, so a pass writes the rows it changes instead of the whole file. Each settlement configuration's windows rows (`windows-<config>.tsv.gz`, written by the font builder, `engine/build-blood/windows_parts.blood`, and read here through `table.read_windows_head` and `table.materialized_windows`) take it.
 
 For an output named `<name>`, its file name (`windows-default.tsv.gz`), the directory holds three kinds of file, each staged beside its name and renamed into place:
 

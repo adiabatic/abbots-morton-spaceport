@@ -1,10 +1,10 @@
-"""Checks that the gate-side code (`fingerprint.gate_side_paths`: the modules `fingerprint.GATE_SIDE_CODE_MODULES` names) matches the import graph, and that the build runs no module outside the trees `fingerprint.pipeline_code_paths` hashes. The programs' sources are none of this file's: the keys over code carry the lines of every program's sources or of the kernel's alone (`blood_build.key_lines`), or of the sources some definitions reach (`blood_build.reach_lines`), which engine/test_blood_sources.py and engine/test_blood_code_closure.py check, and all of them are build-side.
+"""Checks that the gate-side code (`fingerprint.gate_side_paths`: the modules `fingerprint.GATE_SIDE_CODE_MODULES` names) matches the import graph, and that the build runs no module outside the trees `fingerprint.pipeline_code_paths` hashes. The program's sources are none of this file's: the keys over code carry the lines of every package's sources or of the kernel's alone (`blood_build.key_lines`), or of the sources some definitions reach (`blood_build.reach_lines`), which engine/test_blood_sources.py and engine/test_blood_code_closure.py check, and all of them are build-side.
 
-`GATE_SIDE_CODE_MODULES` lists, as repo-relative paths, the modules of `pipeline_code_paths` left out of a serialized window enumeration's stamp (`fingerprint.table_code_paths`, the code half of `tables_value`). Taking the tables and Senior-Regular.otf on disk for current after an edit to one, as `--conform-only` and `build_fonts.senior_staleness` do, is safe only if no module on that list can change a table or the font. The first check walks the import graph from every build-side module and requires it to reach nothing on the list, nor the leaf that builds and spawns the sweep binary (`BINARY_LEAF`), through which alone Python reaches that program. It works at module grain and follows `if TYPE_CHECKING:` imports, which errs toward including too much. The driver, `engine/pipeline/run_build.py`, reaches the gate side through engine/pipeline/run_build_gates.py from `full_run` and its `python -m` entry, because a full run also runs the gates, so it is checked at function grain instead: no expression in `run_build.run_request` or `run_build._run_glyph_chain` (`BUILD_ENTRIES`), or in any module-level function it calls transitively, may name a gate-side module or anything imported from one.
+`GATE_SIDE_CODE_MODULES` lists, as repo-relative paths, the modules of `pipeline_code_paths` left out of a serialized window enumeration's stamp (`fingerprint.table_code_paths`, the code half of `tables_value`). Taking the tables and Senior-Regular.otf on disk for current after an edit to one, as `--conform-only` and `build_fonts.senior_staleness` do, is safe only if no module on that list can change a table or the font. The first check walks the import graph from every build-side module and requires it to reach nothing on the list, nor the leaf that starts the `ams sweep` commands (`BINARY_LEAF`), through which alone Python reaches them. It works at module grain and follows `if TYPE_CHECKING:` imports, which errs toward including too much. The driver, `engine/pipeline/run_build.py`, reaches the gate side through engine/pipeline/run_build_gates.py from `full_run` and its `python -m` entry, because a full run also runs the gates, so it is checked at function grain instead: no expression in `run_build.run_request` or `run_build._run_glyph_chain` (`BUILD_ENTRIES`), or in any module-level function it calls transitively, may name a gate-side module or anything imported from one.
 
 The reverse also holds: every entry on the list must be a module the driver reaches, so the list names only modules the gates run.
 
-The font compile is the build binary's (`engine/build-blood/compile.blood`) and its boundary a package module under engine/pipeline (`compile_exec`), which `pipeline_code_paths` and `table_code_paths` hash whole, so no roster names them. What would escape both is a module the build imports by bare name from a directory those trees leave out, so a check holds the build's Python (`pipeline_code_paths`) to importing no tools/ or test/ module by bare name, and another holds the review corpus build's Python (`fingerprint.review_code_paths` and the modules the build reaches under engine/pipeline) to the same, since engine/test_review_code_closure.py follows only package imports. Neither check covers the engine/tools modules the pipeline imports, which `pipeline_code_paths` does not hash, but for the gate-side ones (`fingerprint.GATE_SIDE_TOOLS_MODULES`), which it hashes.
+The font compile is the font builder's (`engine/build-blood/compile.blood`) and its boundary a package module under engine/pipeline (`compile_exec`), which `pipeline_code_paths` and `table_code_paths` hash whole, so no roster names them. What would escape both is a module the build imports by bare name from a directory those trees leave out, so a check holds the build's Python (`pipeline_code_paths`) to importing no tools/ or test/ module by bare name, and another holds the review corpus build's Python (`fingerprint.review_code_paths` and the modules the build reaches under engine/pipeline) to the same, since engine/test_review_code_closure.py follows only package imports. Neither check covers the engine/tools modules the pipeline imports, which `pipeline_code_paths` does not hash, but for the gate-side ones (`fingerprint.GATE_SIDE_TOOLS_MODULES`), which it hashes.
 
 The last pair holds the sweeps' keys to the Python that plans the sweeps and compiles the font (`skip_keys.SWEEP_CODE_FILES`, `skip_keys.COMPILE_CODE_FILES`).
 """
@@ -25,7 +25,7 @@ from engine.tools import skip_keys
 REPO_ROOT = Path(__file__).resolve().parent.parent
 PIPELINE = REPO_ROOT / "engine" / "pipeline"
 BUILD_DRIVER = PIPELINE / "run_build.py"
-# The functions of the driver that decide what the build binary makes: the request of a whole build, and the run a `--kern-only` pass and the accept make over tables on disk.
+# The functions of the driver that decide what the font builder makes: the request of a whole build, and the run a `--kern-only` pass and the accept make over tables on disk.
 BUILD_ENTRIES = ("run_request", "_run_glyph_chain")
 TOOLS = REPO_ROOT / "tools"
 TEST_DIR = REPO_ROOT / "test"
@@ -82,7 +82,7 @@ def reachable_modules(entry_points: tuple[str, ...]) -> dict[str, Path]:
     return seen
 
 
-# The leaf that builds and spawns the sweep binary, the one module through which the repository's Python reaches that program: the pin gate reaches it, and no build-side module may, so the build never runs a gate.
+# The leaf that starts the `ams sweep` commands, the one module through which the repository's Python reaches them: the pin gate reaches it, and no build-side module may, so the build never runs a gate.
 BINARY_LEAF = REPO_ROOT / "engine" / "tools" / "sweep_binary.py"
 
 
@@ -278,7 +278,7 @@ def test_every_roster_entry_is_reached_from_the_driver():
 
 
 def test_the_kern_inventory_s_position_check_is_gate_side():
-    """The build's gates run the kern inventory's position check (`run_build_gates.kern_inventory_check_failure`) through engine/tools/check_inventory_exec.py in the sweep binary's `check-inventory`, so that module is gate-side as the pin checker's runner is: in the run_build key's code and out of the tables' stamp, so the build after an edit to it reuses the tables and runs the check again, and no build-side module reaches the runner."""
+    """The build's gates run the kern inventory's position check (`run_build_gates.kern_inventory_check_failure`) through engine/tools/check_inventory_exec.py with `ams sweep check-inventory`, so that module is gate-side as the pin checker's runner is: in the run_build key's code and out of the tables' stamp, so the build after an edit to it reuses the tables and runs the check again, and no build-side module reaches the runner."""
 
     code = set(fingerprint.pipeline_code_paths(REPO_ROOT))
     table_code = set(fingerprint.table_code_paths(REPO_ROOT))

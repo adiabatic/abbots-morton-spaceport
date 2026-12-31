@@ -28,11 +28,15 @@ IGNORED_PREFIXES = (
 HERMETIC_GIT_SUBCOMMANDS = frozenset(("rev-parse", "cat-file", "archive"))
 
 
+# The name of the binary every group's commands run in (`blood_build.PROGRAM`).
+PROGRAM_NAME = "ams"
+
+
 @dataclass(frozen=True)
 class Program:
-    """A program of the tree whose binary a test may spawn: the binary's name, and what it reads from the tree that its parent names without reading it itself (`reads`: files, and directories that end in `/`). Beyond those it reads the files its argv names, which its parent wrote to a scratch directory or read itself, its standard input, and its own build, which is made from the Blood packages `blood_build.PROGRAMS` names for it (`blood_build.labels`). A file of another package that its parent names is in `reads`, or its parent reads it."""
+    """A group of the commands of `ams` that a test may spawn (`blood_build.GROUPS`): its name, and what it reads from the tree that its parent names without reading it itself (`reads`: files, and directories that end in `/`). Beyond those it reads the files its argv names, which its parent wrote to a scratch directory or read itself, its standard input, and the code of the Blood packages its commands run (`blood_build.labels`). A file of another package that its parent names is in `reads`, or its parent reads it."""
 
-    binary: str
+    group: str
     reads: tuple[str, ...] = ()
 
     def inputs(self, label: str) -> bool:
@@ -40,12 +44,12 @@ class Program:
         return any(label.startswith(read) if read.endswith("/") else label == read for read in self.reads)
 
 
-# Every program whose child leaves a test's inputs traced (`program_child`): the kernel; the sweep binary, whose corpus build (`review-corpus`) copies the review app's files from the directory its request names, `engine/review/static/` in the checkout, and whose pin checks (`check-pins`, `check-texts`) read the glyph-name map their argv names, `postscript_glyph_names.yaml` in the checkout, without its caller reading them; the build binary, whose font compile (`compile`) reads the glyph files and the glyph-name map its request names, the ones `fingerprint.font_data_paths` lists, and for Mono Departure Mono (`reference/DepartureMono-Regular.otf`), which its tests read too, and whose kern inventory (`kern-inventory`, and the last phase of `after-tables`) reads the Manual pages its request names, `kern_inventory.MANUAL_PAGES` in the checkout, and the glyph-name map; and the spec loader, which reads the rune store its argv names, where `spec_load.load_arguments` names the checkout's own (the rune files under glyph_data/runes/, the registry, the kern glyph file, the schemas under engine/schema/ and the ligature-omission ledger) without its caller reading them; the texts its `read-yaml` reads come on its standard input, read by its parent. The two programs that shape text also link a library compiled from the HarfBuzz `uv.lock` pins.
+# Every group of commands whose child leaves a test's inputs traced (`program_child`): the kernel's; those of the sweeps and of the review, whose corpus build (`review-corpus`) copies the review app's files from the directory its request names, `engine/review/static/` in the checkout, and whose pin checks (`check-pins`, `check-texts`) read the glyph-name map their argv names, `postscript_glyph_names.yaml` in the checkout, without its caller reading them; the font builder's, whose font compile (`compile`) reads the glyph files and the glyph-name map its request names, the ones `fingerprint.font_data_paths` lists, and for Mono Departure Mono (`reference/DepartureMono-Regular.otf`), which its tests read too, and whose kern inventory (`kern-inventory`, and the last phase of `after-tables`) reads the Manual pages its request names, `kern_inventory.MANUAL_PAGES` in the checkout, and the glyph-name map; and the spec loader's, which read the rune store their argv names, where `spec_load.load_arguments` names the checkout's own (the rune files under glyph_data/runes/, the registry, the kern glyph file, the schemas under engine/schema/ and the ligature-omission ledger) without their caller reading them; the texts `read-yaml` reads come on its standard input, read by its parent. The sweeps' commands and the builder's also run a HarfBuzz library compiled from the source `uv.lock` pins.
 PROGRAMS = (
-    Program("ams-kernel"),
-    Program("ams-sweep", ("uv.lock", "postscript_glyph_names.yaml", "engine/review/static/")),
+    Program("kernel"),
+    Program("sweep", ("uv.lock", "postscript_glyph_names.yaml", "engine/review/static/")),
     Program(
-        "ams-build",
+        "build",
         (
             "uv.lock",
             "glyph_data/composites.yaml",
@@ -63,7 +67,7 @@ PROGRAMS = (
         ),
     ),
     Program(
-        "ams-spec",
+        "spec",
         (
             "glyph_data/runes/",
             "glyph_data/script.yaml",
@@ -75,7 +79,7 @@ PROGRAMS = (
 )
 
 
-# The audit event a call raises, with a program's binary name, when what it returns is that program's answer although the call may start no process of it, as `spec_load._read_texts` does for a text an earlier call read; engine/conftest.py names the program on the item, as it does for the program's child. `spec_load.PROGRAM_EVENT` is the same event.
+# The audit event a call raises, with the name of a group of commands, when what it returns is an answer of that group's although the call may start no process, as `spec_load._read_texts` does for a text an earlier call read; engine/conftest.py names the group on the item, as it does for a child the group's command runs in. `spec_load.PROGRAM_EVENT` is the same event.
 PROGRAM_EVENT = "ams.program"
 
 
@@ -92,14 +96,18 @@ def hermetic_child(argv: object) -> bool:
 
 
 def program_child(argv: object) -> Program | None:
-    """The program of `PROGRAMS` a spawned command is the binary of, or None. A test that spawns one has traced inputs once the program's inputs (`contracts_closure.program_inputs`) are added to its closure, which `closure_of` does for every program its entry names. A build of one starts no child while its binary is current (`blood_build.build`), and one that compiles leaves the test's inputs untraced."""
+    """The group of commands of `PROGRAMS` that a spawned command is one of, or None for a command that is not `ams`: the group whose name is the first word after the binary's, or the builder's. A test that spawns one has traced inputs once the group's inputs (`contracts_closure.program_inputs`) are added to its closure, which `closure_of` does for every group its entry names. A build of the program starts no child while the binary is current (`blood_build.build`), and one that compiles leaves the test's inputs untraced."""
     if not isinstance(argv, (list, tuple)) or not argv:
         return None
     try:
         head = os.path.basename(os.fsdecode(argv[0]))  # pyright: ignore[reportArgumentType]
+        word = os.fsdecode(argv[1]) if len(argv) > 1 else ""  # pyright: ignore[reportArgumentType]
     except TypeError, ValueError:
         return None
-    return next((program for program in PROGRAMS if program.binary == head), None)
+    if head != PROGRAM_NAME:
+        return None
+    named = {program.group: program for program in PROGRAMS}
+    return named.get(word, named["build"])
 
 
 def source_of(rel: str) -> str:
@@ -139,7 +147,7 @@ def read_selection(path: Path) -> frozenset[str]:
 
 
 def pack_tests(tests: Mapping[str, dict]) -> tuple[list[dict], dict[str, int]]:
-    """Return the distinct entries among `tests`, in the order of the first test id that has each, and each test id's index into that table. Most tests share their entry with others, because the reads a test makes to check that a program's binary is current are the same for every test that spawns the program, so the table stores each one once."""
+    """Return the distinct entries among `tests`, in the order of the first test id that has each, and each test id's index into that table. Most tests share their entry with others, because the reads a test makes to check that the program's binary is current are the same for every test that spawns the program, so the table stores each one once."""
     entries: list[dict] = []
     positions: dict[str, int] = {}
     index: dict[str, int] = {}

@@ -52,7 +52,7 @@ priv fn block_table(outdir: str, token: str) needs { std.sys.Fs } fails { std.sy
 
 test "a build files the same table for every set at every width, and each configuration's own alone" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
-        let dir = std.r#test.TempDir.with_prefix("ams-build")?
+        let dir = std.r#test.TempDir.with_prefix("ams")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let index = index_of_dump(busy_dump())
         let tokens: Vec<str> = ["default", "ss03", "ss03+ss05"]
@@ -133,7 +133,7 @@ test "the first configuration that fails is the one reported" {
 
 test "a timed build has a line for each step of its table" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
-        let dir = std.r#test.TempDir.with_prefix("ams-build")?
+        let dir = std.r#test.TempDir.with_prefix("ams")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let index = index_of_dump(busy_dump())
         for workers in [1u64, 2] {

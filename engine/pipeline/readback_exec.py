@@ -1,6 +1,6 @@
-"""Run read-back, the check that a compiled font holds exactly what its emission planned, in a process of its own (`ams-build readback`, `engine/build-blood/readback.blood`, whose opening comment specifies the request and the answer), and decode what it answers. The tests that compile a font of their own run it; every build, a scratch build among them, reads its fonts back inside the after-tables run (`engine/pipeline/after_tables_exec.py`), which gives the failures this module names.
+"""Run read-back, the check that a compiled font holds exactly what its emission planned, in a process of its own (`ams readback`, `engine/build-blood/readback.blood`, whose opening comment specifies the request and the answer), and decode what it answers. The tests that compile a font of their own run it; every build, a scratch build among them, reads its fonts back inside the after-tables run (`engine/pipeline/after_tables_exec.py`), which gives the failures this module names.
 
-`verify` writes the plan's bytes and the request to a scratch directory, runs the binary over them (`run`) and returns the answer (`Answer`): the text of `readback_summary.json`, the report it holds, the coverage check's `glyph_facts.GlyphFactsError` message or None, and the binary's peaks. `request_document` writes the request: the compiled Regular, the Bold beside it or none, the plan file (`ams-emit-plan/1`), the glyph chain's variation sequences, for the glyph-facts sidecar's coverage check the sidecar's text and the spec's runes, and what the binary computes the build's intent for the font's glyphs, advances, cmap and GDEF glyph classes from (`IntentSources`, `engine/build-blood/readback_senior.blood`), or none for a read-back that checks none of them. The answer to a request with those sources holds the intent the binary computed (`Answer.intent`), which `run` and `verify` hold the answer to (`answer_to`): an answer with an intent the request did not ask for, or without the one it did, is an answer outside the specification and raises `build_exec.RunError`. A request, a plan or a font the binary refuses raises `ReadbackRunError` with the binary's message; any other failure of the binary, one that has not answered and exited within `TIMEOUT` among them, its pipes closed or not, raises `build_exec.RunError`. A report that does not pass is an answer, not an error: the caller writes the summary and then raises `readback.ReadbackError`. When the binary gives no report, the caller writes `failure_summary` in its place, so a summary left by an earlier build never stands beside a font it did not read.
+`verify` writes the plan's bytes and the request to a scratch directory, runs the binary over them (`run`) and returns the answer (`Answer`): the text of `readback_summary.json`, the report it holds, the coverage check's `glyph_facts.GlyphFactsError` message or None, and the binary's peaks. `request_document` writes the request: the compiled Regular, the Bold beside it or none, the plan file (`ams-emit-plan/1`), the glyph chain's variation sequences, for the glyph-facts sidecar's coverage check the sidecar's text and the spec's runes, and what the binary computes the build's intent for the font's glyphs, advances, cmap and GDEF glyph classes from (`IntentSources`, `engine/build-blood/readback_senior.blood`), or none for a read-back that checks none of them. The answer to a request with those sources holds the intent the binary computed (`Answer.intent`), which `run` and `verify` hold the answer to (`answer_to`): an answer with an intent the request did not ask for, or without the one it did, is an answer outside the specification and raises `ams_program.RunError`. A request, a plan or a font the binary refuses raises `ReadbackRunError` with the binary's message; any other failure of the binary, one that has not answered and exited within `TIMEOUT` among them, its pipes closed or not, raises `ams_program.RunError`. A report that does not pass is an answer, not an error: the caller writes the summary and then raises `readback.ReadbackError`. When the binary gives no report, the caller writes `failure_summary` in its place, so a summary left by an earlier build never stands beside a font it did not read.
 """
 
 from __future__ import annotations
@@ -17,6 +17,7 @@ from typing import Any
 
 from engine.pipeline import build_exec, compile_exec
 from engine.tools.peak_rss import ReapedPeaks, reap_peaks_bytes
+from engine.tools import ams_program
 
 FORMAT = "ams-readback/2"
 ANSWER_KEYS = ("format", "summary", "coverage")
@@ -28,7 +29,7 @@ PLAN_FORMAT = "ams-emit-plan/1"
 TIMEOUT = 300
 
 
-class ReadbackRunError(build_exec.RunError):
+class ReadbackRunError(ams_program.RunError):
     """The binary refused the request, the plan or the font, with the message it gave."""
 
 
@@ -130,7 +131,7 @@ def _is_intent(value: Any) -> bool:
 
 
 def decode(stdout: bytes, peaks: ReapedPeaks) -> Answer:
-    """Read the answer line, raising `build_exec.RunError` for one of another shape, a line or a summary that is not JSON among them. The answer holds `ANSWER_KEYS`, and after them, for a request that carried `intent_sources`, the computed intent (`ANSWER_INTENT_KEY`, of the shape `_is_intent` states)."""
+    """Read the answer line, raising `ams_program.RunError` for one of another shape, a line or a summary that is not JSON among them. The answer holds `ANSWER_KEYS`, and after them, for a request that carried `intent_sources`, the computed intent (`ANSWER_INTENT_KEY`, of the shape `_is_intent` states)."""
     try:
         answer = json.loads(stdout)
     except ValueError:
@@ -140,40 +141,42 @@ def decode(stdout: bytes, peaks: ReapedPeaks) -> Answer:
         or tuple(answer) not in (ANSWER_KEYS, (*ANSWER_KEYS, ANSWER_INTENT_KEY))
         or answer["format"] != FORMAT
     ):
-        raise build_exec.RunError(f"readback answered what readback.blood does not specify: {stdout[:200]!r}")
+        raise ams_program.RunError(
+            f"readback answered what readback.blood does not specify: {stdout[:200]!r}"
+        )
     summary, coverage, intent = answer["summary"], answer["coverage"], answer.get(ANSWER_INTENT_KEY)
     if not isinstance(summary, str) or not (coverage is None or isinstance(coverage, str)):
-        raise build_exec.RunError(
+        raise ams_program.RunError(
             f"readback answered a summary or coverage of another shape: {stdout[:200]!r}"
         )
     if ANSWER_INTENT_KEY in answer and not _is_intent(intent):
-        raise build_exec.RunError(f"readback answered an intent of another shape: {stdout[:200]!r}")
+        raise ams_program.RunError(f"readback answered an intent of another shape: {stdout[:200]!r}")
     try:
         report = json.loads(summary)
     except ValueError:
         report = None
     if not isinstance(report, dict):
-        raise build_exec.RunError(f"readback answered a summary that is no report: {summary[:200]!r}")
+        raise ams_program.RunError(f"readback answered a summary that is no report: {summary[:200]!r}")
     return Answer(summary, report, coverage, peaks, intent)
 
 
 def answer_to(request: Mapping[str, Any], answer: Answer) -> Answer:
-    """Hold `answer` to what `request` asked and return it: a request that carried `intent_sources` is answered the intent the binary computed, and any other is answered none. Raises `build_exec.RunError`, as `decode` does for an answer of another shape, for an answer with an intent the request did not ask for, or without the one it did: the binary answered wrongly, and refused nothing."""
+    """Hold `answer` to what `request` asked and return it: a request that carried `intent_sources` is answered the intent the binary computed, and any other is answered none. Raises `ams_program.RunError`, as `decode` does for an answer of another shape, for an answer with an intent the request did not ask for, or without the one it did: the binary answered wrongly, and refused nothing."""
     asked = "intent_sources" in request
     if asked and answer.intent is None:
-        raise build_exec.RunError(
+        raise ams_program.RunError(
             "readback answered no intent to a request that carried the intent's sources, where readback.blood answers the intent it computed"
         )
     if not asked and answer.intent is not None:
-        raise build_exec.RunError(
+        raise ams_program.RunError(
             "readback answered an intent to a request that carried no sources of one, where readback.blood answers none"
         )
     return answer
 
 
 def run(request: Mapping[str, Any]) -> Answer:
-    """Run the binary over `request` and decode its answer, held to the request (`answer_to`). Raises `ReadbackRunError` for a refusal (exit 1), and `build_exec.RunError` for any other failure, an answer the request did not ask for among them."""
-    build_exec.ensure_built()
+    """Run the binary over `request` and decode its answer, held to the request (`answer_to`). Raises `ReadbackRunError` for a refusal (exit 1), and `ams_program.RunError` for any other failure, an answer the request did not ask for among them."""
+    ams_program.ensure_built()
     with tempfile.TemporaryDirectory() as scratch:
         path = Path(scratch) / "request.json"
         path.write_text(json.dumps(request) + "\n")
@@ -198,7 +201,9 @@ def _run_file(path: Path) -> Answer:
         for reader in readers:
             reader.join(max(0.0, deadline - time.monotonic()))
         if any(reader.is_alive() for reader in readers) or not build_exec.exited_by(process, deadline):
-            raise build_exec.RunError(f"the build binary gave no answer within {TIMEOUT} seconds on readback")
+            raise ams_program.RunError(
+                f"the build binary gave no answer within {TIMEOUT} seconds on readback"
+            )
         peaks = reap_peaks_bytes(process)
         if process.returncode is None:
             process.wait()
@@ -208,9 +213,9 @@ def _run_file(path: Path) -> Answer:
         raise
     errors = drained["stderr"].decode(errors="replace").strip()
     if process.returncode == 1:
-        raise ReadbackRunError(errors.removeprefix("ams-build: "))
+        raise ReadbackRunError(errors.removeprefix("ams: "))
     if process.returncode != 0:
-        raise build_exec.RunError(f"the build binary exited {process.returncode} on readback: {errors}")
+        raise ams_program.RunError(f"the build binary exited {process.returncode} on readback: {errors}")
     return decode(drained["stdout"], peaks)
 
 
@@ -224,7 +229,7 @@ def verify(
     intent_sources: IntentSources | None = None,
 ) -> Answer:
     """Read back `font`, and `bold` beside it, against `plan`, the plan's bytes as the emission wrote them, and against the intent the binary computes from `intent_sources`, through `run`: the plan and the request are written to a scratch directory the call removes. Raises what `run` raises."""
-    build_exec.ensure_built()
+    ams_program.ensure_built()
     with tempfile.TemporaryDirectory() as scratch:
         plan_path = Path(scratch) / "plan.json"
         plan_path.write_bytes(plan)
@@ -241,7 +246,7 @@ def verify(
         return answer_to(request, _run_file(path))
 
 
-def failure_summary(font: Path | str, error: build_exec.RunError) -> str:
+def failure_summary(font: Path | str, error: ams_program.RunError) -> str:
     """The text a caller writes to `readback_summary.json` when the binary gives no report: a report that does not pass, naming the font, with the binary's refusal under `refused` (a `ReadbackRunError`) or its failure under `error`, no check and no divergence, indented as the binary indents a summary."""
     key = "refused" if isinstance(error, ReadbackRunError) else "error"
     report = {

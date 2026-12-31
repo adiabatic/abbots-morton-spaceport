@@ -1,4 +1,4 @@
-// `ams-build check-sets [--threads=N] <spec> <derived spec> [<table directory>]` holds the spec that the table for every combination of the stylistic sets is built over to the spec it was derived from ([`check_projection`]), and answers with one line. Given the directory of that table, it also checks that the table answers every text someone can type ([`check_set_table`]), on as many threads as `--threads` says or as there are cores, and answers with a second line.
+// `ams check-sets [--threads=N] <spec> <derived spec> [<table directory>]` holds the spec that the table for every combination of the stylistic sets is built over to the spec it was derived from ([`check_projection`]), and answers with one line. Given the directory of that table, it also checks that the table answers every text someone can type ([`check_set_table`]), on as many threads as `--threads` says or as there are cores, and answers with a second line.
 namespace ams_build
 
 priv const THREADS_FLAG: str = "--threads="

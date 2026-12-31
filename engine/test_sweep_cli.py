@@ -1,4 +1,4 @@
-"""Tests of what `ams-sweep` leaves behind when it is stopped or killed, or refuses its input, through its command line: arguments and files in; exit status, stdout, stderr and files out.
+"""Tests of what `ams sweep` leaves behind when it is stopped or killed, or refuses its input, through its command line: arguments and files in; exit status, stdout, stderr and files out.
 
 What a function call can show is tested in the package's own tests; what is here needs a process: a land, an accept, a take, an install and a sweep that end at any moment, by a signal, by the end of their caller or by a kill, and what the next one makes of what a killed one left. How the Python callers read these ends is tested beside them (`engine/test_landing.py`, `engine/test_review_accept.py`, `engine/test_review_snapshot.py` and `engine/test_sweep_boundary.py`).
 
@@ -24,7 +24,7 @@ from engine.pipeline import fingerprint, fixtures, table_build_exec
 from engine.pipeline import table as table_module
 from engine.review import accept, snapshot, snapshot_exec
 from engine.review.verdict_store import AUTOSAVE_NAME
-from engine.tools import sweep_binary
+from engine.tools import ams_program, sweep_binary
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 MINI_FONT = REPO_ROOT / "engine" / "review" / "fixtures" / "mini" / "Senior-Regular.otf"
@@ -46,7 +46,7 @@ OLDER = [f"0000000000{index:02x}" for index in range(1, 16)]
 
 @pytest.fixture(scope="module", autouse=True)
 def _built() -> None:
-    sweep_binary.ensure_built()
+    ams_program.ensure_built()
 
 
 @pytest.fixture(scope="module")
@@ -78,9 +78,9 @@ def _heed_stops() -> None:
 
 def _start(started: list[subprocess.Popen], *arguments: object, stdout: int = subprocess.PIPE) -> Any:
     """Start the program. Its type is `Any` because `Popen` types each stream as one that may be None."""
-    with sweep_binary.spawn_held():
+    with ams_program.spawn_held():
         process = subprocess.Popen(
-            [str(sweep_binary.BINARY), *map(str, arguments)],
+            [*sweep_binary.COMMAND, *map(str, arguments)],
             stdin=subprocess.PIPE,
             stdout=stdout,
             stderr=subprocess.PIPE,
@@ -328,7 +328,7 @@ def test_a_take_stopped_midway_deletes_its_staging_and_says_so(started, built, t
     assert process.wait(WAIT_SECONDS) == STOPPED
     why = "the lifeline closed, so the caller is gone" if stop is None else f"{stop.name} arrived"
     assert process.stderr.read().decode() == (
-        f"ams-sweep: snapshot-take: {why}; stopping with the home as it was\n"
+        f"ams sweep: snapshot-take: {why}; stopping with the home as it was\n"
     )
     assert process.stdout.read() == b"" and _tree(home) == {}
 
@@ -364,7 +364,7 @@ def test_a_stop_after_the_snapshot_is_installed_says_that_it_is(started, built, 
     finally:
         os.close(reader)
     assert process.stderr.read().decode() == (
-        f"ams-sweep: snapshot-{what}: the lifeline closed, so the caller is gone; stopping with {left}\n"
+        f"ams sweep: snapshot-{what}: the lifeline closed, so the caller is gone; stopping with {left}\n"
     )
     current = snapshot.current(home)
     assert current is not None and snapshot.load(current).directory == current
@@ -384,7 +384,7 @@ def test_an_install_whose_caller_is_gone_leaves_the_home_and_the_staged_snapshot
     process.stdin.close()
     assert process.wait(WAIT_SECONDS) == STOPPED
     assert process.stderr.read().decode() == (
-        "ams-sweep: snapshot-install: the lifeline closed, so the caller is gone; stopping with the home as it was\n"
+        "ams sweep: snapshot-install: the lifeline closed, so the caller is gone; stopping with the home as it was\n"
     )
     assert _tree(home) == before and list(_tree(staged)) == [snapshot.RECORD_NAME]
 
@@ -744,7 +744,7 @@ def test_a_unit_whose_lifeline_closes_ends_at_once_with_no_answer(started, tmp_p
     process.stdin.close()
     assert process.wait(WAIT_SECONDS) == STOPPED
     assert process.stderr.read().decode().splitlines()[-1] == (
-        "ams-sweep: sweep-font: the lifeline closed, so the caller is gone; nothing written"
+        "ams sweep: sweep-font: the lifeline closed, so the caller is gone; nothing written"
     )
     assert process.stdout.read() == b""
 
@@ -767,9 +767,9 @@ def test_a_sweep_stopped_as_it_waits_for_its_request_ends_at_once(started, tmp_p
         os.close(feed)
     why = "the lifeline closed, so the caller is gone" if stop is None else f"stopped by signal {int(stop)}"
     assert process.stderr.read().decode() == (
-        f"ams-sweep: sweep-run --plan: {why} — nothing planned\n"
+        f"ams sweep: sweep-run --plan: {why} — nothing planned\n"
         if plan
-        else f"ams-sweep: sweep-run: {why}, every unit's process killed — nothing written\n"
+        else f"ams sweep: sweep-run: {why}, every unit's process killed — nothing written\n"
     )
     assert process.stdout.read() == b""
 

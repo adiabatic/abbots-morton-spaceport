@@ -1,4 +1,4 @@
-"""Run `ams-build glyph-chain` (`engine/build-blood/glyph_chain.blood`, whose opening comment specifies the request, the files and the answer): glyph minting, the kern stage, the defect gates and the glyph-facts sidecar over a build directory's tables. A build and a `--kern-only` pass run the chain inside the after-tables run (`engine/pipeline/after_tables_exec.py`), whose request holds the one `request_document` writes.
+"""Run `ams glyph-chain` (`engine/build-blood/glyph_chain.blood`, whose opening comment specifies the request, the files and the answer): glyph minting, the kern stage, the defect gates and the glyph-facts sidecar over a build directory's tables. A build and a `--kern-only` pass run the chain inside the after-tables run (`engine/pipeline/after_tables_exec.py`), whose request holds the one `request_document` writes.
 
 `request_document` writes the request: the windows head, head file and join table of the table under a build directory, named as `table.windows_head_path`, `table.windows_head_file` and `table.joins_path` name them, the stamp they carry, the combinations kern.tsv's `configs` column and the inventory name (`conform.SETTLEMENT_CONFIGS`), and the inputs the spec dump leaves out, each from the spec as `spec_load` built it (`kernel_io.kern_payload`, each rune's `cosmetic:` records, the registry's variation sequences), with the two the stages read from YAML beside the spec: the namer dot's drawings (`namer_dot_glyphs`) and the contact allow-list's signatures (`defects.read_allow`), and the emission's `emit` and the compile's `compile` for the after-tables run, which alone asks for them. `run` hands the binary the spec's dump (`kernel_io.write_spec`, once a spec, `kernel_exec._spec_dump`) and the request, written into a scratch directory it removes when it ends, through `build_exec.spawn`, drains the binary's stdout and stderr at once, reaps the process with its resident peak (`peak_rss.reap_peaks_bytes`), and decodes its answer strictly into `GlyphChain`.
 
@@ -22,12 +22,12 @@ import yaml
 from engine.pipeline import build_exec, conform, kern, kernel_exec, kernel_io, table
 from engine.pipeline.defects import Defect
 from engine.pipeline.model import CellId, GlyphRecord, ResolvedSpec
-from engine.tools import console
+from engine.tools import ams_program, console
 from engine.tools.peak_rss import ReapedPeaks, reap_peaks_bytes
 
 REQUEST_FORMAT = "ams-glyph-chain-request/2"
 ANSWER_FORMAT = "ams-glyph-chain/2"
-PUNCTUATION_YAML = build_exec.REPO_ROOT / "glyph_data" / "punctuation.yaml"
+PUNCTUATION_YAML = ams_program.REPO_ROOT / "glyph_data" / "punctuation.yaml"
 # The stance every raw glyph is keyed under, the namer dot's among them.
 RAW_STANCE = "cmap"
 # How long one run is waited for before it is killed: the chain over the shipped font's tables takes a few seconds, so the limit stops a binary that has hung, not a slow one, with room for a loaded machine.
@@ -92,11 +92,11 @@ RESOLUTION_KEYS = ("configs", "sets", "breaks", "sides", "leading", "following",
 NAMER_DOTS = ("periodcentered", "periodcentered.lowered")
 
 
-class GlyphChainError(build_exec.RunError):
+class GlyphChainError(ams_program.RunError):
     """The binary refused the request or a table it names (its exit 1), with its message."""
 
 
-class GlyphChainAnswerError(build_exec.RunError):
+class GlyphChainAnswerError(ams_program.RunError):
     """The binary answered something other than what `engine/build-blood/glyph_chain.blood` specifies, or failed other than by refusing its input."""
 
 
@@ -447,7 +447,7 @@ def decode_answer(answer: Any, answered: Sequence[str] = ()) -> GlyphChain:
 
 def run(spec: ResolvedSpec, request: Mapping[str, Any], *, timings: bool = False) -> Ran:
     """Run the binary on `spec` and `request`, which asks for no emission, and return what it did (`Ran`): the decoded answer with the texts of the files the request asked for (`decode_answer`), its `[t]` lines when `timings` asks for them, which are also copied to this process's stdout (`console.say`) before the answer is decoded, so a run whose kern stage refuses still shows the stages it timed, and its peaks. Raises as the module docstring says."""
-    build_exec.ensure_built()
+    ams_program.ensure_built()
     dump = kernel_exec._spec_dump(spec)
     with tempfile.TemporaryDirectory() as scratch:
         request_path = Path(scratch) / "request.json"
@@ -482,7 +482,7 @@ def run(spec: ResolvedSpec, request: Mapping[str, Any], *, timings: bool = False
             raise
     errors = drained["stderr"].decode(errors="replace")
     if process.returncode == 1:
-        raise GlyphChainError(errors.strip().removeprefix("ams-build: "))
+        raise GlyphChainError(errors.strip().removeprefix("ams: "))
     if process.returncode != 0:
         raise GlyphChainAnswerError(
             f"the build binary exited {process.returncode} on glyph-chain: {errors.strip()}"

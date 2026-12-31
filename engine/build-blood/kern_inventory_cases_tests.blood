@@ -469,7 +469,7 @@ test "a guard that cannot answer fails the inventory before it reads a table" {
         let next = case.request.find("\"cosmetic\"")?
         case.request = "${case.request[..kern]}\"kern\":{\"narrowed\":false,\"runes\":{},\"kern_glyphs\":{},\"kern_groups\":{}},${case.request[next..]}"
         let ran = case.run_with([])?
-        assert ran.err == "ams-build: ${case.directory}/spec.json: ${ambiguous_message("qsMay qsIt qsMay qsMay")}\n"
+        assert ran.err == "ams: ${case.directory}/spec.json: ${ambiguous_message("qsMay qsIt qsMay qsMay")}\n"
         assert ran.status == 1 && ran.out == ""
         // With canned answers no guard is asked, and the tables are the next to fail.
         let canned = case.run([])?
@@ -490,17 +490,17 @@ test "what the inventory refuses it refuses in one line, and a usage mistake wit
         let case = InventoryCase.lay("world-manual", dir.path())?
         let request = case.request.clone()
         case.request = edited_once(request, "ams-kern-inventory-request/2", "ams-glyph-chain-request/2")
-        assert_one_line(case.run([])?, "ams-build: ${case.directory}/request.json: not an ams-kern-inventory-request/2 request: its format is")
+        assert_one_line(case.run([])?, "ams: ${case.directory}/request.json: not an ams-kern-inventory-request/2 request: its format is")
         let page = "${case.directory}/page.html"
         put_text(page, "<p>&mdash;\n&#xFFFF;</p>")?
         case.request = edited_once(request, "${package_file("$INVENTORY_CASES/world-manual")}/site/index.html", page)
-        assert_one_line(case.run([])?, "ams-build: site/index.html:2: the numeric character reference &#xFFFF; names no character a Manual text holds")
+        assert_one_line(case.run([])?, "ams: site/index.html:2: the numeric character reference &#xFFFF; names no character a Manual text holds")
         case.request = request
         let answers = "${case.directory}/answers.json"
         put_text(answers, "{}")?
-        assert_one_line(case.run_with(["--settle-answers=$answers"])?, "ams-build: $answers: not an ams-settle-answers/1")
+        assert_one_line(case.run_with(["--settle-answers=$answers"])?, "ams: $answers: not an ams-settle-answers/1")
         let misused = command_run(["kern-inventory", "spec.json", "request.json", "--bogus"])
         assert misused.status == 2 && misused.out == ""
-        assert misused.err == "ams-build: unknown flag --bogus\nusage: ams-build kern-inventory <spec> <request> [--settle-answers=<path>] [--timings] [--kern-request]\n"
+        assert misused.err == "ams: unknown flag --bogus\nusage: ams kern-inventory <spec> <request> [--settle-answers=<path>] [--timings] [--kern-request]\n"
     }
 }

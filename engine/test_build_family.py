@@ -1,4 +1,4 @@
-"""Tests for `engine/pipeline/build_family.py`: Mono and Junior as the build binary makes them from the checked-in spec (`engine/build-blood/family.blood`), their glyphs, variation sequences, Junior's features and kerning, and a refusal of the family request. engine/build-blood/family_tests.blood tests how the binary draws and names each glyph."""
+"""Tests for `engine/pipeline/build_family.py`: Mono and Junior as the font builder makes them from the checked-in spec (`engine/build-blood/family.blood`), their glyphs, variation sequences, Junior's features and kerning, and a refusal of the family request. engine/build-blood/family_tests.blood tests how the binary draws and names each glyph."""
 
 from __future__ import annotations
 
@@ -25,7 +25,7 @@ def spec():
 
 @pytest.fixture(scope="module")
 def built(tmp_path_factory) -> dict[str, Path]:
-    """Mono Regular and Junior Regular as the build binary makes them, by font."""
+    """Mono Regular and Junior Regular as the font builder makes them, by font."""
     paths = build_family.build_mono_and_junior(tmp_path_factory.mktemp("family"))
     return {"mono": paths[0], "junior": paths[2]}
 

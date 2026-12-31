@@ -1,8 +1,8 @@
-"""The review corpus's readiness: whether the table-diff corpus may be adjudicated and accepted. `make verdict-ready` prints it with the review server's row added (`engine/tools/verdict_ready.py`), the review server's /status answers it, the accept refuses while its blocking rows fail, and a green artifact-cycle pass ends with its checklist. The sweep binary computes every row (`ams-sweep review-status`, whose source, `engine/sweep-blood/review_status.blood`, says at its head what it reads and answers); `compute_status` writes the request (`status_request`), runs the binary and returns the status dict it answers, whose shape the server's /status, the checklist and the accept's refusals read.
+"""The review corpus's readiness: whether the table-diff corpus may be adjudicated and accepted. `make verdict-ready` prints it with the review server's row added (`engine/tools/verdict_ready.py`), the review server's /status answers it, the accept refuses while its blocking rows fail, and a green artifact-cycle pass ends with its checklist. The program computes every row (`ams sweep review-status`, whose source, `engine/sweep-blood/review_status.blood`, says at its head what it reads and answers); `compute_status` writes the request (`status_request`), runs the binary and returns the status dict it answers, whose shape the server's /status, the checklist and the accept's refusals read.
 
 The request carries the two inputs that are Python's or git's: the table-diff components the sources and the current snapshot give now (`table_diff_inputs`, which hashes the pipeline's Python through `engine/pipeline/fingerprint.py`), computed only when the manifest records a fingerprint to compare them with and null when the recompute raises, and what git says of the tracked pointer (`snapshot.git_facts`), asked only when the manifest's baseline names a digest.
 
-`compute_status` builds nothing and waits on no build, since the review server answers /status with it: the binary must be the one its sources build (`sweep_binary.require_current`, read holding the relink lock shared), and a build that holds the lock is waited for only `sweep_binary.BUSY_WAIT_SECONDS`. When the binary cannot answer, because it is missing or stale (its stamp absent, not text or another sources' digest), busy being rebuilt, refuses the request, or answers something this module does not read (`_read_answer`), the status is not ready and every row the binary computes (`ROWS`) fails as not checked, with one reason and one remedy (`not_checked`): `make sweep-build` for a missing or stale binary, waiting for the build for a busy one, and for a request the binary refuses or an answer this module does not read, starting the asking process again when the Python that writes the request and reads the answer has changed on disk since this process loaded it (`snapshot_exec.code_moved`): a restart of the review server, or running the command again (`_code_moved_remedy`), and `make sweep-build` otherwise. The rows Python adds, the server's own, are computed as usual by their callers. A corpus that a pass lands while the check runs is handled in `compute_status`: the rows that rest on Python's read of the manifest fail as not checked when the binary read another corpus.
+`compute_status` builds nothing and waits on no build, since the review server answers /status with it: the binary must be the one its sources build (`ams_program.require_current`, read holding the relink lock shared), and a build that holds the lock is waited for only `sweep_binary.BUSY_WAIT_SECONDS`. When the binary cannot answer, because it is missing or stale (its stamp absent, not text or another sources' digest), busy being rebuilt, refuses the request, or answers something this module does not read (`_read_answer`), the status is not ready and every row the binary computes (`ROWS`) fails as not checked, with one reason and one remedy (`not_checked`): `make ams` for a missing or stale binary, waiting for the build for a busy one, and for a request the binary refuses or an answer this module does not read, starting the asking process again when the Python that writes the request and reads the answer has changed on disk since this process loaded it (`snapshot_exec.code_moved`): a restart of the review server, or running the command again (`_code_moved_remedy`), and `make ams` otherwise. The rows Python adds, the server's own, are computed as usual by their callers. A corpus that a pass lands while the check runs is handled in `compute_status`: the rows that rest on Python's read of the manifest fail as not checked when the binary read another corpus.
 
 `load_human_unit_ids` reads the served corpus's human unit ids, which the review server gives its store as the served corpus (`served_corpus` in `serve.main`).
 """
@@ -17,7 +17,7 @@ from pathlib import Path
 from engine.pipeline import fingerprint
 from engine.review import snapshot_exec
 from engine.review.verdict_store import file_signature
-from engine.tools import sweep_binary
+from engine.tools import ams_program, sweep_binary
 
 # Where the snapshots and the tracked pointer are under the repo root (`engine.review.snapshot.DEFAULT_HOME`, `POINTER_PATH`), named here so this module imports the snapshot only at a call.
 SNAPSHOT_HOME = Path("var") / "keep" / "review-snapshot"
@@ -34,7 +34,7 @@ LEVELS = frozenset({"ok", "warn", "fail"})
 STATUS_KEYS = frozenset({"ready", "corpus", "checks", "orphans", "conflicts"})
 CORPUS_KEYS = frozenset({"dir", "generated_at", "repo_head", "mode"})
 
-BUILD_REMEDY = "make sweep-build"
+BUILD_REMEDY = "make ams"
 BUSY_REMEDY = "wait for the sweep binary's build to end"
 RESTART_REMEDY = "restart the review server"
 RERUN_REMEDY = "run the command again"
@@ -251,8 +251,8 @@ def compute_status(
         human_ids = None
     try:
         # Asked first, so a binary that cannot answer costs no recompute of the components.
-        with sweep_binary.spawn_held(sweep_binary.BUSY_WAIT_SECONDS):
-            sweep_binary.require_current()
+        with ams_program.spawn_held(sweep_binary.BUSY_WAIT_SECONDS):
+            ams_program.require_current()
         request = json.dumps(
             status_request(
                 repo_root,
@@ -269,17 +269,17 @@ def compute_status(
         ).encode()
         ran = snapshot_exec.run(["review-status", "-"], request, lifeline=False, build=False)
         status = _read_answer(ran.stdout)
-    except sweep_binary.SweepStaleError:
-        binary = sweep_binary.BINARY
+    except ams_program.StaleError:
+        binary = ams_program.BINARY
         reason = (
             f"the sweep binary at {binary} is not the one its sources build"
             if binary.is_file()
             else f"there is no sweep binary at {binary}"
         )
         return not_checked(review_dir, manifest, reason, BUILD_REMEDY)
-    except sweep_binary.SweepBusyError:
+    except ams_program.BusyError:
         return not_checked(
-            review_dir, manifest, f"a build of the sweep binary holds {sweep_binary.LOCK_PATH}", BUSY_REMEDY
+            review_dir, manifest, f"a build of the sweep binary holds {ams_program.LOCK_PATH}", BUSY_REMEDY
         )
     except snapshot_exec.Refused as refusal:
         # The binary is current, so it and this process's Python disagree on the request: a process that loaded older Python is mended by starting it again, and a binary its stamp calls current only by a rebuild.
@@ -294,7 +294,7 @@ def compute_status(
             "; the Python that reads it has changed since this process loaded it" if moved else ""
         )
         return not_checked(review_dir, manifest, reason, _code_moved_remedy() if moved else BUILD_REMEDY)
-    except (sweep_binary.SweepRunError, OSError) as error:
+    except (ams_program.RunError, OSError) as error:
         return not_checked(review_dir, manifest, f"the sweep binary did not run: {error}", BUILD_REMEDY)
     if status["corpus"]["generated_at"] != (manifest or {}).get("generated_at") or read_as != file_signature(
         review_dir / "manifest.json"

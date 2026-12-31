@@ -1,10 +1,10 @@
-"""The runs of the Blood programs whose outputs the Blood tests hold to parts written by hand, laid from the fixtures those tests read, for `make blood-compare ARGS=--runs` (`engine/tools/blood_compare.py`), which runs them with the programs of two commits and compares every byte they leave.
+"""The runs of `ams` whose outputs the Blood tests hold to parts written by hand, laid from the fixtures those tests read, for `make blood-compare ARGS=--runs` (`engine/tools/blood_compare.py`), which runs them with the program of each of two commits and compares every byte they leave.
 
 - `glyph-chain` over the builds of `engine/build-blood/fixtures/glyph-chain/`, with the chain's four files, and over those of `fixtures/emit/`, with the emission's six files as well, as `glyph_chain_build_tests.blood` and `emit_build_tests.blood` run them.
 - `kern-inventory` over each case of `fixtures/kern-inventory/`, once for the document, with the case's canned answers where it has them, and once with `--kern-request`, as `kern_inventory_cases_tests.blood` runs them.
 - `explain` of every text of one or two symbols of `fixtures/explain/sets.json` under each configuration that `probe` walks, and `probe` of the same texts, as `command_line_tests.blood` reads them.
 - `check-pins` over the pins of `engine/sweep-blood/fixtures/pins/` and the mini font, as `check_pins_tests.blood` runs it.
-- `ams-spec load` of each store of `engine/spec-blood/fixtures/cases/`, in one folder that holds the schema and every store, with the store's ledger where its `case.json` holds it to one. The command line asks for the whole registry where it names a ledger, while `case_tests.blood` loads a store held to its ledger without, so such a store that lacks a rune file of the registry is refused here and loads there.
+- `ams spec load` of each store of `engine/spec-blood/fixtures/cases/`, in one folder that holds the schema and every store, with the store's ledger where its `case.json` holds it to one. The command line asks for the whole registry where it names a ledger, while `case_tests.blood` loads a store held to its ledger without, so such a store that lacks a rune file of the registry is refused here and loads there.
 
 The tables of a build are written here as the Blood tests write them: the head line gzipped, and a windows head that stamps its size and sha256. `expect` is empty, since these runs are for the comparison, and the tests state what is right of them.
 """
@@ -191,7 +191,7 @@ def chain_runs() -> list[ProgramRun]:
         runs.append(
             _run(
                 f"build-blood/fixtures/{name}/run",
-                "ams-build",
+                "build",
                 ["glyph-chain", f"{AT}/spec.json", f"{AT}/request.json"],
                 files,
             )
@@ -238,8 +238,8 @@ def inventory_runs() -> list[ProgramRun]:
         arguments = ["kern-inventory", f"{AT}/spec.json", f"{AT}/request.json"]
         canned = [f"--settle-answers={AT}/answers.json"] if "answers.json" in files else []
         case = f"build-blood/fixtures/kern-inventory/{folder.name}"
-        runs.append(_run(f"{case}/document", "ams-build", arguments + canned, files))
-        runs.append(_run(f"{case}/kern-request", "ams-build", arguments + canned + ["--kern-request"], files))
+        runs.append(_run(f"{case}/document", "build", arguments + canned, files))
+        runs.append(_run(f"{case}/kern-request", "build", arguments + canned + ["--kern-request"], files))
     return runs
 
 
@@ -255,11 +255,9 @@ def explain_runs() -> list[ProgramRun]:
     for config in PROBED_CONFIGS:
         flags = [] if config == "default" else ["--features", config.replace("+", ",")]
         runs.append(
-            _run(
-                f"{case}/explain-{config}", "ams-build", ["explain", f"{AT}/sets.json", *texts, *flags], files
-            )
+            _run(f"{case}/explain-{config}", "build", ["explain", f"{AT}/sets.json", *texts, *flags], files)
         )
-    runs.append(_run(f"{case}/probe", "ams-build", ["probe", f"{AT}/sets.json", *texts], files))
+    runs.append(_run(f"{case}/probe", "build", ["probe", f"{AT}/sets.json", *texts], files))
     return runs
 
 
@@ -280,11 +278,11 @@ def pin_runs() -> list[ProgramRun]:
         f"--glyph-facts={AT}/mini.glyph-facts.json",
         f"--junior={AT}/Senior-Regular.otf",
     ]
-    return [_run("sweep-blood/fixtures/pins/check-pins", "ams-sweep", arguments, files)]
+    return [_run("sweep-blood/fixtures/pins/check-pins", "sweep", arguments, files)]
 
 
 def spec_runs() -> list[ProgramRun]:
-    """`ams-spec load` of each store of `fixtures/cases/`, each laid under its own name in one folder, which the first run lays with the schema."""
+    """`ams spec load` of each store of `fixtures/cases/`, each laid under its own name in one folder, which the first run lays with the schema."""
     runs = []
     for folder in sorted(path for path in SPEC_CASES.iterdir() if path.is_dir()):
         files = {
@@ -309,12 +307,12 @@ def spec_runs() -> list[ProgramRun]:
             f"--root={store}",
         ]
         runs.append(
-            _run(f"spec-blood/fixtures/cases/{folder.name}", "ams-spec", arguments, files, goes_on=bool(runs))
+            _run(f"spec-blood/fixtures/cases/{folder.name}", "spec", arguments, files, goes_on=bool(runs))
         )
     return runs
 
 
 def program_runs(scratch: Path) -> list[ProgramRun]:
-    """Every run this module lays, program by program. `scratch` is unused: these runs need no build."""
+    """Every run this module lays, command by command. `scratch` is unused: these runs need no build."""
     del scratch
     return [*chain_runs(), *inventory_runs(), *explain_runs(), *pin_runs(), *spec_runs()]

@@ -1,4 +1,4 @@
-// The tests of what `ams-build table-gates` refuses before a kernel starts, of what a plan answers, and of what a stop, a limit and a low limit on descriptors come to. Each runs the command over the table of `gates_trial_tests.blood`.
+// The tests of what `ams table-gates` refuses before a kernel starts, of what a plan answers, and of what a stop, a limit and a low limit on descriptors come to. Each runs the command over the table of `gates_trial_tests.blood`.
 namespace ams_build
 
 /// Holds that gates over `request` are refused with `said` before a kernel starts and before a summary is there.
@@ -34,7 +34,7 @@ test "gates that cannot check what they are asked to are refused before anything
         let root = trial.bench.root
         let longest = "\"max_length\":${parse_gates_request(std.bytes.of_str(trial.request))?.max_length}"
         for (from, to, said) in [
-            ("\"inputs\":", "\"configs\":[\"default\"],\"inputs\":", "holds \"configs\", which it has no field for"), ("$root/kernel.sh", "ams-kernel", "kernel is \"ams-kernel\", a bare name"),
+            ("\"inputs\":", "\"configs\":[\"default\"],\"inputs\":", "holds \"configs\", which it has no field for"), ("$root/kernel.sh", "ams kernel", "kernel is \"ams kernel\", a bare name"),
             ("\"qsOy\":\"${"5".repeat(64)}\",", "", "runes holds no digest of qsOy"), (longest.clone(), "$longest.0", "max_length"), (longest.clone(), "$longest,$longest", "max_length"), ("\"set_table\":1", "\"set_table\":0", "threads.set_table"),
             ("\"walk\":60", "\"walk\":0", "seconds.walk"), ("\"structure\":\"${"5".repeat(64)}\"", "\"structure\":\"5\"", "structure"), ("\"kern-inventory-cli\"", "\"stamp-2\"", "stamp-2"),
             ("\"directory\":\"${trial.bench.tables}\"", "\"directory\":\"$root/runes\"", "windows-every-set.tsv.gz.head"), ("$root/spec.json", "$root/request-of-no-file.json", "request-of-no-file.json"),
@@ -241,7 +241,7 @@ test "a stop after a kernel's answer records nothing of it" {
             trial.forget()
             let (end, lines) = trial.bench.stopped_at_a_line(trial.words(request)?, asked, true)?
             // The line that the stop found waiting is written.
-            assert end.status == 143 && end.answer == "" && lines.contains("[t] stand_in[$asked]") && lines.ends_with("ams-build: stopped by SIGTERM\n")
+            assert end.status == 143 && end.answer == "" && lines.contains("[t] stand_in[$asked]") && lines.ends_with("ams: stopped by SIGTERM\n")
             assert trial.summaries() == written
             trial.bench.hook(asked, "")?
         }

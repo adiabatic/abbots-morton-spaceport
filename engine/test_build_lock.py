@@ -16,8 +16,9 @@ from pathlib import Path
 
 import pytest
 
-from engine.pipeline import build_lock, kernel_exec, run_build, table_build_exec
+from engine.pipeline import build_lock, run_build
 from engine.test_glyph_chain_exec import kernable_spec
+from engine.tools import ams_program
 from engine.tools.cycle_timings import CYCLE_RUN_ENV
 
 LIMIT = 60.0
@@ -55,8 +56,8 @@ with build_lock.writing(Path(sys.argv[2]), "a full build") as lock:
 
 
 def test_the_lock_lasts_as_long_as_what_a_killed_caller_left_running(tmp_path, capsys):
-    """The real build binary runs a stand-in for the kernel. Its caller is killed outright, then the binary, then the stand-in, and only the last lets the next run in, which has said what it waits for."""
-    table_build_exec.ensure_built()
+    """The real program runs a stand-in for its kernel. Its caller is killed outright, then the binary, then the stand-in, and only the last lets the next run in, which has said what it waits for."""
+    ams_program.ensure_built()
     directory, kernel_pid = tmp_path / "build", tmp_path / "kernel.pid"
     directory.mkdir()
     kernel = tmp_path / "kernel"
@@ -66,7 +67,7 @@ def test_the_lock_lasts_as_long_as_what_a_killed_caller_left_running(tmp_path, c
     kernel.chmod(0o755)
     request = json.dumps(run_build.run_request(kernable_spec(), directory, "stamp", commit=None))
     request_path = tmp_path / "request.json"
-    request_path.write_text(request.replace(json.dumps(str(kernel_exec.BINARY)), json.dumps(str(kernel))))
+    request_path.write_text(request.replace(json.dumps(str(ams_program.BINARY)), json.dumps(str(kernel))))
     started: list[int] = []
     entered = threading.Event()
 

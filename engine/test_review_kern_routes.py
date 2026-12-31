@@ -1,4 +1,4 @@
-"""Tests for the review server's kerning routes, `engine/review/kern_routes.py`: `GET /kern`'s answer over engine/test_kern.py's small alphabet with tables the test hands it, the `kern:` block each rune file reports, the shape `check_values_payload` holds the answer and the app's fixture to, that answering runs the built kernel binary to resolve the kern records and builds and settles nothing, and both routes on a real server (`engine/test_review_autosave.py`'s harness) on a port of its own, over a tree under `tmp_path`."""
+"""Tests for the review server's kerning routes, `engine/review/kern_routes.py`: `GET /kern`'s answer over engine/test_kern.py's small alphabet with tables the test hands it, the `kern:` block each rune file reports, the shape `check_values_payload` holds the answer and the app's fixture to, that answering runs the program a build left to resolve the kern records and builds and settles nothing, and both routes on a real server (`engine/test_review_autosave.py`'s harness) on a port of its own, over a tree under `tmp_path`."""
 
 from __future__ import annotations
 
@@ -49,6 +49,7 @@ from engine.test_kern import (
 )
 from engine.test_review_autosave import REPO, free_port, start_server
 from engine.test_review_kern_changes import write_accepted
+from engine.tools import ams_program
 
 FIXTURES = Path(__file__).resolve().parent / "review" / "fixtures"
 FLIPPED_HALF = [{"stance": "flipped", "right": {"family": "qsTea", "stance": "half"}, "by": -1}]
@@ -81,7 +82,7 @@ def row_cells(rows: list) -> list:
 
 
 def glyphs(spec, rows: list) -> dict:
-    """The glyph record of every cell `rows` names, as `ams-build` draws them (`minting.realized`)."""
+    """The glyph record of every cell `rows` names, as `ams draw` draws them (`minting.realized`)."""
     return minting.realized(spec, row_cells(rows))
 
 
@@ -119,18 +120,19 @@ def reached(spec, decision):
 
 @pytest.fixture
 def no_kernel(monkeypatch):
-    """Fail the test if anything builds the kernel or the build binary, or settles or forms through the kernel, while the routes answer. The routes may run the binaries a build left, to resolve the kern records (`kernel_exec.resolve_kern` with `build` false) and to draw the glyphs and check the kerned breaks (`minting.draw` with `build` false), so both are built first, as a build would have left them."""
-    kernel_exec.ensure_built()
-    build_exec.ensure_built()
+    """Fail the test if anything builds the program, or settles or forms through the kernel, while the routes answer. The routes may run the program a build left, to resolve the kern records (`kernel_exec.resolve_kern` with `build` false) and to draw the glyphs and check the kerned breaks (`minting.draw` with `build` false), so it is built first, as a build would have left it, and a load of the runes, which asks for a built program, finds it so."""
+    ams_program.ensure_built()
 
     def refuse(*_args, **_kwargs):
-        raise AssertionError("the kern routes built a binary or settled through the kernel")
+        raise AssertionError("the kern routes built the program or settled through the kernel")
 
-    monkeypatch.setattr(build_exec, "build_binary", refuse)
-    monkeypatch.setattr(build_exec, "ensure_built", refuse)
+    def only_to_load() -> None:
+        # Loading the runes may look at the program's sources; a settlement or a formation may not ask for a build.
+        if sys._getframe(1).f_globals["__name__"] in (kernel_exec.__name__, minting.__name__):
+            refuse()
 
-    monkeypatch.setattr(kernel_exec, "build_binary", refuse)
-    monkeypatch.setattr(kernel_exec, "ensure_built", refuse)
+    monkeypatch.setattr(ams_program, "build_binary", refuse)
+    monkeypatch.setattr(ams_program, "ensure_built", only_to_load)
     monkeypatch.setattr(kernel_exec, "_settle_cases", refuse)
     monkeypatch.setattr(kernel_exec, "guard_sweep", refuse)
 
@@ -252,12 +254,13 @@ class TestTheValues:
         self, tmp_path, no_kernel, minted, monkeypatch
     ):
         """The routes run the binary a build left and build none, so with no binary the live values are the error that names it, and the fixture sees no build."""
-        monkeypatch.setattr(kernel_exec, "BINARY", tmp_path / "no-such-ams-kernel")
+        monkeypatch.setattr(ams_program, "BINARY", tmp_path / "no-such-program")
+        monkeypatch.setattr(kernel_exec, "COMMAND", (str(tmp_path / "no-such-program"),))
         tree = Tree(tmp_path, {"qsNo": FLIPPED_HALF})
         payload = tree.routes.values_payload()
         assert payload["live"]["values"] == []
         message = payload["live"]["error"]["message"]
-        assert "KernelRunError" in message and "no-such-ams-kernel" in message, message
+        assert "StaleError" in message and "no-such-program" in message, message
         assert kern_routes.check_values_payload(payload) == []
 
     def test_a_running_pass_is_named_by_its_pid(self, tmp_path, no_kernel, minted):
@@ -391,8 +394,8 @@ class TestTheTable:
         self, tmp_path, monkeypatch
     ):
         """The editor resolves the pairs the table's join rows and beside lists reach under every combination, and mints the cells of the join rows that only a combination no configuration names reaches; a build directory without the join table is refused by the table's name, never read as if it had no pairs, and read once the file is there."""
-        table_build_exec.ensure_built()
-        kernel_exec.ensure_built()
+        ams_program.ensure_built()
+        ams_program.ensure_built()
         whole, partial = tmp_path / "whole", tmp_path / "partial"
         table_build_exec.build_tables(kernable_spec(), whole, inputs="run-1")
         routes = self._routes(whole, monkeypatch)
@@ -507,15 +510,16 @@ def live(reply: dict) -> dict[tuple[str, str], int]:
 
 @pytest.mark.usefixtures("no_kernel", "minted")
 class TestTheWrites:
-    def test_an_edit_with_no_kernel_binary_is_an_error_reply_that_writes_nothing(self, tmp_path, monkeypatch):
-        """The routes run the binary a build left and build none, so with no binary an edit cannot be checked: the reply is the JSON error reply naming the binary, the rune file keeps its bytes, and the fixture sees no build."""
+    def test_an_edit_with_no_program_is_refused_and_writes_nothing(self, tmp_path, monkeypatch):
+        """The routes run the binary a build left and build none, so with no binary an edit cannot be checked: the reply is a refusal naming the binary, the rune file keeps its bytes, and the fixture sees no build."""
         tree = Tree(tmp_path)
         rune = tree.routes.runes_dir / "qsNo.yaml"
         before = rune.read_bytes()
-        monkeypatch.setattr(kernel_exec, "BINARY", tmp_path / "no-such-ams-kernel")
+        monkeypatch.setattr(ams_program, "BINARY", tmp_path / "no-such-program")
+        monkeypatch.setattr(kernel_exec, "COMMAND", (str(tmp_path / "no-such-program"),))
         status, reply = facing(tree, LOOP_FULL, -1)
-        assert (status, reply["status"]) == (500, "error")
-        assert "KernelRunError" in reply["message"] and "no-such-ams-kernel" in reply["message"]
+        assert (status, reply["status"]) == (422, "refused")
+        assert "StaleError" in reply["message"] and "no-such-program" in reply["message"]
         assert rune.read_bytes() == before
 
     def test_an_edit_writes_its_scope_s_record_journals_it_and_answers_with_the_new_values(self, tmp_path):
@@ -1179,27 +1183,29 @@ class TestNamesAndBounds:
         assert block(tree) == ""
 
     def test_an_edit_with_no_build_binary_is_an_error_reply_that_writes_nothing(self, tmp_path, monkeypatch):
-        """The build binary a build left draws the glyphs and checks the kerned breaks an edit moves, and the routes build none, so with no binary an edit cannot be checked: the reply is the JSON error reply naming the binary, and the rune file keeps its bytes."""
+        """The program a build left draws the glyphs and checks the kerned breaks an edit moves, and the routes build none, so with no binary an edit cannot be checked: the reply is the JSON error reply naming the binary, and the rune file keeps its bytes."""
         tree = Tree(tmp_path)
         tree.routes.values_payload()
         rune = tree.routes.runes_dir / "qsNo.yaml"
         before = rune.read_bytes()
-        monkeypatch.setattr(build_exec, "BINARY", tmp_path / "no-such-ams-build")
+        monkeypatch.setattr(ams_program, "BINARY", tmp_path / "no-such-program")
+        monkeypatch.setattr(build_exec, "COMMAND", (str(tmp_path / "no-such-program"),))
         status, reply = facing(tree, LOOP_FULL, -1)
         assert (status, reply["status"]) == (500, "error")
-        assert "no-such-ams-build" in reply["message"]
+        assert "no-such-program" in reply["message"]
         assert rune.read_bytes() == before
 
     @pytest.mark.parametrize("fault", ["missing", "other sources"])
     def test_a_failure_of_the_build_binary_is_not_kept(self, tmp_path, monkeypatch, fault):
-        """With no build binary, or one that its sources no longer build, the live values are an error that names it, and an edit is refused. Once the binary is back, the next read and the next edit work, with no rune file or table moved."""
+        """With no program, or one that its sources no longer build, the live values are an error that names it, and an edit is refused. Once the binary is back, the next read and the next edit work, with no rune file or table moved."""
         tree = Tree(tmp_path)
         with monkeypatch.context() as patched:
             if fault == "missing":
-                patched.setattr(build_exec, "BINARY", tmp_path / "no-such-ams-build")
+                patched.setattr(ams_program, "BINARY", tmp_path / "no-such-program")
+                patched.setattr(build_exec, "COMMAND", (str(tmp_path / "no-such-program"),))
             else:
-                patched.setattr(build_exec, "runs_other_code", lambda: True)
-            assert str(build_exec.BINARY) in tree.routes.live()["error"]["message"]
+                patched.setattr(ams_program, "runs_other_code", lambda: True)
+            assert str(ams_program.BINARY) in tree.routes.live()["error"]["message"]
             assert facing(tree, LOOP_FULL, -1)[0] == 422
             assert block(tree) == ""
         assert tree.routes.live()["error"] is None
@@ -1897,8 +1903,7 @@ class TestTheLiveKernFont:
     def test_a_failure_of_the_binary_or_its_run_is_answered_and_not_kept(
         self, tmp_path, no_kernel, minted, monkeypatch
     ):
-        """A binary that is missing, relinking, killed or slow (`build_exec.RunError`) gives the After font as it is, with why, and the next request tries again, so the preview recovers once the binary is back without a rune edit, a land or a restart."""
-        from engine.pipeline import build_exec
+        """A binary that is missing, relinking, killed or slow (`ams_program.RunError`) gives the After font as it is, with why, and the next request tries again, so the preview recovers once the binary is back without a rune edit, a land or a restart."""
 
         tree = Tree(tmp_path, {"qsNo": FLIPPED_HALF})
         source = tmp_path / "after.otf"
@@ -1908,7 +1913,7 @@ class TestTheLiveKernFont:
         def flaky(body, _resolution, _glyphs):
             calls.append(body)
             if len(calls) == 1:
-                raise build_exec.RunError("no build binary at …")
+                raise ams_program.RunError("no build binary at …")
             return body + b"|live"
 
         monkeypatch.setattr(kern_routes, "with_live_kern", flaky)
@@ -1922,7 +1927,7 @@ class TestTheLiveKernFont:
         assert tree.routes.live_font(source) is recovered and len(calls) == 2
 
     def test_a_refusal_the_inputs_give_is_kept(self, tmp_path, no_kernel, minted, monkeypatch):
-        """The build binary's refusal of the kern code or of the font's shape (`compile_exec.FontCompileError`) follows from the inputs, so it is kept until they move."""
+        """The font compile's refusal of the kern code or of the font's shape (`compile_exec.FontCompileError`) follows from the inputs, so it is kept until they move."""
         from engine.pipeline import compile_exec
 
         tree = Tree(tmp_path, {"qsNo": FLIPPED_HALF})
@@ -1943,27 +1948,28 @@ class TestTheLiveKernFont:
 
     def test_the_kern_request_is_refused_by_a_binary_its_sources_do_not_build(self, tmp_path, monkeypatch):
         """The preview builds nothing, so a binary that no build recorded as built from the sources on disk is refused, naming the recipe that builds it, and is not run."""
-        from engine.pipeline import build_exec, compile_exec
+        from engine.pipeline import compile_exec
 
-        binary = tmp_path / "ams-build"
+        binary = tmp_path / "ams"
         binary.write_bytes(b"built from other sources")
-        monkeypatch.setattr(build_exec, "BINARY", binary)
-        monkeypatch.setattr(build_exec, "LOCK_PATH", tmp_path / "relink.lock")
+        monkeypatch.setattr(ams_program, "BINARY", binary)
+        monkeypatch.setattr(build_exec, "COMMAND", (str(binary),))
+        monkeypatch.setattr(ams_program, "LOCK_PATH", tmp_path / "relink.lock")
         monkeypatch.setattr(build_exec.subprocess, "Popen", lambda *_a, **_k: pytest.fail("the binary ran"))
-        with pytest.raises(build_exec.StaleError, match="make build-build"):
+        with pytest.raises(ams_program.StaleError, match="make ams"):
             compile_exec.with_kern(b"font", [])
 
     def test_the_kern_request_does_not_wait_for_a_relink(self, tmp_path, monkeypatch):
-        """While a build of the binary holds the relink lock, the preview's kern request is refused at once (`build_exec.RelinkingError`) instead of waiting out the build."""
+        """While a build of the binary holds the relink lock, the preview's kern request is refused at once (`ams_program.BusyError`) instead of waiting out the build."""
         import fcntl
         import time
 
-        from engine.pipeline import build_exec, compile_exec
+        from engine.pipeline import compile_exec
 
-        monkeypatch.setattr(build_exec, "LOCK_PATH", tmp_path / "relink.lock")
-        with build_exec._RelinkLock(fcntl.LOCK_EX):
+        monkeypatch.setattr(ams_program, "LOCK_PATH", tmp_path / "relink.lock")
+        with ams_program.RelinkLock(fcntl.LOCK_EX):
             start = time.monotonic()
-            with pytest.raises(build_exec.RelinkingError, match="relinking"):
+            with pytest.raises(ams_program.BusyError, match="is being built"):
                 compile_exec.with_kern(b"font", [])
             assert time.monotonic() - start < 2
 
@@ -1972,10 +1978,8 @@ class TestTheLiveKernFont:
         import fcntl
         import threading
 
-        from engine.pipeline import build_exec
-
-        monkeypatch.setattr(build_exec, "LOCK_PATH", tmp_path / "relink.lock")
-        monkeypatch.setattr(build_exec, "ensure_built", lambda: None)
+        monkeypatch.setattr(ams_program, "LOCK_PATH", tmp_path / "relink.lock")
+        monkeypatch.setattr(ams_program, "ensure_built", lambda: None)
         held, done, relinked = threading.Event(), threading.Event(), threading.Event()
 
         def hold() -> None:
@@ -1984,18 +1988,18 @@ class TestTheLiveKernFont:
                 done.wait(30)
 
         def relink() -> None:
-            with build_exec._RelinkLock(fcntl.LOCK_EX):
+            with ams_program.RelinkLock(fcntl.LOCK_EX):
                 relinked.set()
 
         holder = threading.Thread(target=hold, daemon=True)
         builder = threading.Thread(target=relink, daemon=True)
-        with build_exec._RelinkLock(fcntl.LOCK_EX):
+        with ams_program.RelinkLock(fcntl.LOCK_EX):
             holder.start()
             assert not held.wait(0.3)
         assert held.wait(30)
         builder.start()
         assert not relinked.wait(0.3)
-        with build_exec._RelinkLock(fcntl.LOCK_SH | fcntl.LOCK_NB):
+        with ams_program.RelinkLock(fcntl.LOCK_SH | fcntl.LOCK_NB):
             pass
         done.set()
         assert relinked.wait(30)
@@ -2006,16 +2010,17 @@ class TestTheLiveKernFont:
         """A kern request that does not answer within `compile_exec.KERN_TIMEOUT_S` is killed and refused, so the preview never waits on the build's long bound."""
         import time
 
-        from engine.pipeline import build_exec, compile_exec
+        from engine.pipeline import compile_exec
 
-        binary = tmp_path / "ams-build"
+        binary = tmp_path / "ams"
         binary.write_text("#!/bin/sh\nexec sleep 30\n")
         binary.chmod(0o755)
-        monkeypatch.setattr(build_exec, "BINARY", binary)
-        monkeypatch.setattr(build_exec, "LOCK_PATH", tmp_path / "relink.lock")
-        monkeypatch.setattr(build_exec, "runs_other_code", lambda: False)
+        monkeypatch.setattr(ams_program, "BINARY", binary)
+        monkeypatch.setattr(build_exec, "COMMAND", (str(binary),))
+        monkeypatch.setattr(ams_program, "LOCK_PATH", tmp_path / "relink.lock")
+        monkeypatch.setattr(ams_program, "runs_other_code", lambda: False)
         monkeypatch.setattr(compile_exec, "KERN_TIMEOUT_S", 0.3)
         start = time.monotonic()
-        with pytest.raises(build_exec.RunError, match="gave no answer within"):
+        with pytest.raises(ams_program.RunError, match="gave no answer within"):
             compile_exec.with_kern(b"font", [])
         assert time.monotonic() - start < 5

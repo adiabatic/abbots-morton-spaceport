@@ -25,10 +25,8 @@ priv fn fill_streams(open: || -> Option<i32>) -> Option<i32> {
     }
 }
 
-/// The arguments the process was started with, without the program's name, or None when one of them is not UTF-8. Reading them as text alone replaces what is not, and so would name another file.
-pub fn read_arguments() -> Option<Vec<str>> needs { std.sys.Env } { arguments_of(std.os.args_bytes()) }
-
-priv fn arguments_of(given: [std.bytes.Bytes]) -> Option<Vec<str>> {
+/// Arguments as text, or None when one of them is not UTF-8. Reading them as text alone replaces what is not, and so would name another file.
+pub fn unicode_arguments(given: [std.bytes.Bytes]) -> Option<Vec<str>> {
     let arguments: Vec<str> = []
     for argument in given {
         arguments.push(argument.to_str() catch { std.Malformed { .. } => { return .None } })
@@ -57,6 +55,6 @@ test "arguments are read as text, and one that is not makes the whole line none"
     plain.push_str("\u{B7}Pea")
     let bad = std.bytes.Bytes.new()
     bad.push_byte(0xFF)
-    assert arguments_of([plain.clone()]) == .Some(["\u{B7}Pea"]) && arguments_of([]) == .Some([])
-    assert arguments_of([plain, bad]).is_none()
+    assert unicode_arguments([plain.clone()]) == .Some(["\u{B7}Pea"]) && unicode_arguments([]) == .Some([])
+    assert unicode_arguments([plain, bad]).is_none()
 }

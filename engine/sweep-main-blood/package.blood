@@ -1,8 +1,0 @@
-Package {
-    name: "ams_sweep_main"
-    version: "0.1.0"
-    entry: "ams_sweep_main.main"
-    deps: [
-        Dep { name: "ams_sweep", source: .Path { path: "../sweep-blood" }, allow_ffi: true }
-    ]
-}

@@ -1,4 +1,4 @@
-"""Tests for the accept's sweep (`engine/review/accept_sweep.py`), which the sweep binary runs (`ams-sweep accept-sweep`, through `engine/review/snapshot_exec.py`), its record (`engine/review/sweep_record.py`) and what the corpus build, the readiness check, the cycle's corpus skip and the accept do with it: the corpus build's context as a parameter, which leaves its units as they were; a whole sweep with finds, held to its golden record, and the same sweep at the corpus build's own context, which finds nothing; the binary's spec request, its refusals and its failures; a caller that dies under each signal; the record's key and its unwitnessed changes; the build taking the record's texts as candidates and making units of them; the `accept_sweep` fingerprint component; and the accept's flow around the sweep. The sweep package's own tests (`engine/sweep-blood/accept_sweep_tests.blood`, `window_diff_tests.blood` and `review_scan_tests.blood`) cover the window diff, the scan's letters and witnesses, the merge and the record's form.
+"""Tests for the accept's sweep (`engine/review/accept_sweep.py`), which the program runs (`ams sweep accept-sweep`, through `engine/review/snapshot_exec.py`), its record (`engine/review/sweep_record.py`) and what the corpus build, the readiness check, the cycle's corpus skip and the accept do with it: the corpus build's context as a parameter, which leaves its units as they were; a whole sweep with finds, held to its golden record, and the same sweep at the corpus build's own context, which finds nothing; the binary's spec request, its refusals and its failures; a caller that dies under each signal; the record's key and its unwitnessed changes; the build taking the record's texts as candidates and making units of them; the `accept_sweep` fingerprint component; and the accept's flow around the sweep. The sweep package's own tests (`engine/sweep-blood/accept_sweep_tests.blood`, `window_diff_tests.blood` and `review_scan_tests.blood`) cover the window diff, the scan's letters and witnesses, the merge and the record's form.
 
 The fonts and tables are real builds of the pipeline's mini fixture spec, as `engine/test_review_diff_units.py` builds them: the edit removes ·Tea's x-height entry extension, so ·Day+Utter ~x~ ·Tea loses a pixel. Its cell change shows in `·Day·Utter·Tea`, two letters of context from ·Tea, which a certificate of ·Tea's rules shows too. The bare builds are copies of the two whose windows heads hold no certificates (`_without_certificates`), so the corpus build's candidates at a context of 0 or 1 are ·Tea alone and miss the change, which only the window diff's witness `·Day·Utter·Tea` shows: they stand for a change only a longer context shows, and the sweep finds it.
 """
@@ -25,7 +25,7 @@ from engine.review import accept, accept_sweep, build, snapshot, snapshot_exec, 
 from engine.review.verdict_store import AUTOSAVE_NAME
 from engine.test_glyph_chain_exec import kernable_spec
 from engine.test_review_diff_units import _current, _mini_build, _without_tea_extension
-from engine.tools import sweep_binary
+from engine.tools import ams_program, sweep_binary
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SPEC = kernable_spec()
@@ -63,7 +63,7 @@ def _without_certificates(build: Path) -> Path:
 
 @pytest.fixture(autouse=True)
 def _patient_with_other_workers(monkeypatch):
-    """Let a dry run wait as long as it takes for the sweep binary's relink lock, where a user's gives up after two seconds: the first test of each worker that needs the binary builds it under that lock, and the workers take turns."""
+    """Let a dry run wait as long as it takes for the relink lock, where a user's gives up after two seconds: the first test of each worker that needs the binary builds it under that lock, and the workers take turns."""
     monkeypatch.setattr(sweep_binary, "BUSY_WAIT_SECONDS", sweep_binary.TIMEOUT)
 
 
@@ -104,7 +104,7 @@ def write_record(
     finds: Mapping[str, Sequence[tuple[str, str]]],
     unwitnessed: Sequence[Mapping[str, str]] = (),
 ) -> dict:
-    """Write a record of the accept's sweep over `key` at `path`, as the sweep binary writes one (`engine/sweep-blood/accept_sweep.blood`), and return it: `finds` maps a configuration to its (text, change) pairs in order, and every configuration of `configs` is listed, with an empty list where nothing was found."""
+    """Write a record of the accept's sweep over `key` at `path`, as `ams sweep accept-sweep` writes one (`engine/sweep-blood/accept_sweep.blood`), and return it: `finds` maps a configuration to its (text, change) pairs in order, and every configuration of `configs` is listed, with an empty list where nothing was found."""
 
     def encode(text: str) -> str:
         return ":".join(f"{ord(character):04X}" for character in text)
@@ -312,18 +312,19 @@ def test_a_refused_or_failed_sweep_is_the_sweeps_error_on_one_line(builds, tmp_p
     assert not (tmp_path / sweep_record.RECORD_RELATIVE).exists()
 
     def no_build():
-        raise sweep_binary.SweepBuildError("the sweep binary did not build (blood exited 1):\nerror[E0308]")
+        raise ams_program.BuildError("the program did not build (blood exited 1):\nerror[E0308]")
 
-    monkeypatch.setattr(sweep_binary, "ensure_built", no_build)
+    monkeypatch.setattr(ams_program, "ensure_built", no_build)
     with pytest.raises(
-        accept_sweep.SweepError, match="^the accept sweep cannot run: the sweep binary did not build"
+        accept_sweep.SweepError, match="^the accept sweep cannot run: the program did not build"
     ):
         _quiet(store=tmp_path / "s.json", tables=edited, home=home, spec=EDITED_SPEC)
-    stand_in = tmp_path / "ams-sweep"
+    stand_in = tmp_path / "ams sweep"
     stand_in.write_text("#!/bin/sh\nkill -KILL $$\n")
     stand_in.chmod(0o755)
-    monkeypatch.setattr(sweep_binary, "ensure_built", lambda: None)
-    monkeypatch.setattr(sweep_binary, "BINARY", stand_in)
+    monkeypatch.setattr(ams_program, "ensure_built", lambda: None)
+    monkeypatch.setattr(ams_program, "BINARY", stand_in)
+    monkeypatch.setattr(sweep_binary, "COMMAND", (str(stand_in),))
     with pytest.raises(
         accept_sweep.SweepError,
         match="^the accept sweep cannot run: the sweep binary exited -9 on accept-sweep",
@@ -378,7 +379,7 @@ def test_a_caller_that_dies_stops_the_sweep_before_its_record(builds, tmp_path, 
             assert caller.poll() is None, "the caller ended before the binary held"
             assert time.monotonic() < deadline, "the binary never started"
             found = subprocess.run(
-                ["pgrep", "-P", str(caller.pid), "-f", "ams-sweep accept-sweep"],
+                ["pgrep", "-P", str(caller.pid), "-f", "ams sweep accept-sweep"],
                 capture_output=True,
                 text=True,
             ).stdout.split()

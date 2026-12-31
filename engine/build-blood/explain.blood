@@ -8,7 +8,7 @@
 //
 // A boundary's block is one line that says whether it splits the run, and so is that of a letter under an isolated overlay, where nothing settles. Another letter's block has the candidates in the order they rank, each with its stance, entry, junction, join count and prospect, and `->` before the settled cell; the candidates eliminated before the ranking, each with the stage, what happened, and in brackets the record that did it, `[<file>:<path>]`, where there is one; `decided by:` the stage that chose the winner, with the runner-up; the `joint:` line of a realization tie; each `note:`; and `settled:` the label, the junction and the connector pixels on it. An absent height is `none`. The words for the stages, the eliminations and the notes are the engine's.
 //
-// `ams-build explain` leaves an empty line between two reports.
+// `ams explain` leaves an empty line between two reports.
 namespace ams_build
 
 /// The label of a boundary: the glyph it ships as.

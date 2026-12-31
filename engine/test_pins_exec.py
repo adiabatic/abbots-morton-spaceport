@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 
-from engine.tools import pins_exec, sweep_binary
+from engine.tools import ams_program, pins_exec, sweep_binary
 
 PIN: dict[str, Any] = {
     "page": "page.html",
@@ -66,7 +66,7 @@ class StandIn:
 @pytest.fixture
 def binary(monkeypatch) -> StandIn:
     stand_in = StandIn()
-    monkeypatch.setattr(sweep_binary, "ensure_built", lambda: None)
+    monkeypatch.setattr(ams_program, "ensure_built", lambda: None)
 
     def run(arguments, stdin=None, **_options):
         stand_in.calls.append(list(arguments))

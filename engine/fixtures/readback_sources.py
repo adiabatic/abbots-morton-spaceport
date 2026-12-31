@@ -1,6 +1,6 @@
 """The fonts that `engine/test_program_runs_readback_sources.py` reads back, made when the tests run, and the runs of their read-backs for `make blood-compare ARGS=--runs` (`program_runs`).
 
-`engine/build-blood/fixtures/whole-read-backs/right/` is one small checkout of what read-back's checks of the build's intent read: letters with accents over and under them, combining marks with and without adjustments, dotless letters, Latin kern rules, a code point past U+FFFF, the two rune glyphs of `runes.json`, one of them below the baseline, and whole metadata. `ams-build compile` writes Regular and Bold from it (`compile_fonts` over `checkout()`). Each case of `CASES` is a pair of fonts and the checkout they are read back against: the right fonts as they are against an edited checkout, fonts compiled from an edited checkout against that checkout, or a wrong font of `WRONG`, which is the right fonts with one thing changed, never by a change to the compile or to read-back, read back against the right checkout. A wrong font is compiled from the checkout with one text edit (`Sources`), compiled with feature statements the checkout does not give after the Latin features (`Features`), or the right fonts with the bytes of a table edited (`Bytes`, which `tables_of` and `sfnt` take apart and put together), and names the parts of the divergence lines it must give, written by hand. The read-back plan plans nothing (`EMPTY_PLAN`).
+`engine/build-blood/fixtures/whole-read-backs/right/` is one small checkout of what read-back's checks of the build's intent read: letters with accents over and under them, combining marks with and without adjustments, dotless letters, Latin kern rules, a code point past U+FFFF, the two rune glyphs of `runes.json`, one of them below the baseline, and whole metadata. `ams compile` writes Regular and Bold from it (`compile_fonts` over `checkout()`). Each case of `CASES` is a pair of fonts and the checkout they are read back against: the right fonts as they are against an edited checkout, fonts compiled from an edited checkout against that checkout, or a wrong font of `WRONG`, which is the right fonts with one thing changed, never by a change to the compile or to read-back, read back against the right checkout. A wrong font is compiled from the checkout with one text edit (`Sources`), compiled with feature statements the checkout does not give after the Latin features (`Features`), or the right fonts with the bytes of a table edited (`Bytes`, which `tables_of` and `sfnt` take apart and put together), and names the parts of the divergence lines it must give, written by hand. The read-back plan plans nothing (`EMPTY_PLAN`).
 """
 
 from __future__ import annotations
@@ -75,7 +75,7 @@ def lay_sources(texts: dict[str, str], root: Path) -> dict[str, Any]:
 def compile_fonts(
     texts: dict[str, str], root: Path, features: list[Any] | None = None
 ) -> tuple[bytes, bytes]:
-    """Regular and Bold compiled by `ams-build compile` from the checkout `texts`, laid under `root`, its variation sequence and `features`, statements after the Latin features."""
+    """Regular and Bold compiled by `ams compile` from the checkout `texts`, laid under `root`, its variation sequence and `features`, statements after the Latin features."""
     sources = lay_sources(texts, root / "sources")
     code = None
     if features is not None:
@@ -964,7 +964,7 @@ CASE_FONTS = "read-back-sources"
 
 
 def program_runs(scratch: Path) -> list[ProgramRun]:
-    """The read-back of every case of `CASES` as a run of `ams-build readback` for `make blood-compare ARGS=--runs` (`engine/tools/blood_compare.py`): the right fonts and each case's fonts made into `scratch` by this tree's programs, as the session build `RIGHT_FONTS` and the tests make them, so both sides read back the same fonts and the runs compare the read-back alone."""
+    """The read-back of every case of `CASES` as a run of `ams readback` for `make blood-compare ARGS=--runs` (`engine/tools/blood_compare.py`): the right fonts and each case's fonts made into `scratch` by this tree's program, as the session build `RIGHT_FONTS` and the tests make them, so both sides read back the same fonts and the runs compare the read-back alone."""
     right = scratch / RIGHT_FONTS
     compile_fonts(checkout(), right)
     runs = []
@@ -977,7 +977,7 @@ def program_runs(scratch: Path) -> list[ProgramRun]:
         runs.append(
             ProgramRun(
                 name=f"whole-read-backs/sources-{name}",
-                program="ams-build",
+                program="build",
                 arguments=("readback", f"{AT}/request.json"),
                 input="",
                 goes_on=False,

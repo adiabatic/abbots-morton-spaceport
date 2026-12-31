@@ -1,12 +1,12 @@
-"""Run the sweep driver in the sweep binary, `ams-sweep sweep-run` (`engine/sweep-blood/sweep_run.blood`, whose head describes the run and its stops; `sweep_request.blood` beside it reads the request, and `sweep_merge.blood` writes the answer): gate:conform's sweep (`run_build_gates.run_font_conformance`) and `make conform-deep`'s, exhaustive and targeted (`engine/tools/deep_sweep.py`).
+"""Run the sweep driver, `ams sweep sweep-run` (`engine/sweep-blood/sweep_run.blood`, whose head describes the run and its stops; `sweep_request.blood` beside it reads the request, and `sweep_merge.blood` writes the answer): gate:conform's sweep (`run_build_gates.run_font_conformance`) and `make conform-deep`'s, exhaustive and targeted (`engine/tools/deep_sweep.py`).
 
-`facts_written` writes the facts file every unit reads into a scratch directory it removes when its block ends, through the build binary (`sweep_facts_exec.sweep_facts`, over the table a build left and the kern assignment beside its font). `request_document` writes the request over those facts, `plan` asks the binary for the units it would run (`--plan`), and `run` runs it and returns its answer, which `Answer.of` reads and refuses unless every field the driver writes is there and its counts agree with one another. `conform_sweep` is gate:conform's whole sweep: the facts, the request and the run.
+`facts_written` writes the facts file every unit reads into a scratch directory it removes when its block ends, through the font builder (`sweep_facts_exec.sweep_facts`, over the table a build left and the kern assignment beside its font). `request_document` writes the request over those facts, `plan` asks the binary for the units it would run (`--plan`), and `run` runs it and returns its answer, which `Answer.of` reads and refuses unless every field the driver writes is there and its counts agree with one another. `conform_sweep` is gate:conform's whole sweep: the facts, the request and the run.
 
 `run` passes the binary a lifeline (`--lifeline`), the read end of a pipe whose write end this process holds until the binary is reaped and passes to no other child, so however this process ends the binary stops and kills its units, and each unit stops through a lifeline of its own if the binary itself is killed outright. Each line the binary writes to stderr that is not its error, the `[progress]` lines and the deep sweep's report, goes to `say` as it arrives, `console.say` by default, so the lines reach this process's stdout as the run makes them. An exception that ends the wait, a stop signal's `KeyboardInterrupt` among them (`cycle_stop.CycleStopped`, which `cycle_stop.stop_signals` raises), forwards the stop to the binary by closing the lifeline and then the request's standard input, so a binary still reading its request meets the end of it, and gives the binary `STOP_GRACE_SECONDS` to kill its units, wait for their pipes to close and exit before it is killed, and the exception then propagates.
 
 What was asked holds the answer: `expected_texts` counts here, apart from the driver, the texts each configuration's units shape between them, `plan_texts` reads a plan's counts and refuses one for other configurations, `expected_units` the units gate:conform's sweep cuts, and `Answer.held_to` refuses an answer for other configurations, other counts of texts, another count of units or, in the targeted mode, other counts of rules, guards or texts than were planned, so a driver that swept something other than what it was asked to gives no green whatever its summary says.
 
-The binary's exit decides what is raised: 1, a unit that failed, a count that did not add up or a request it refused, raises `sweep_binary.SweepRunError` with the binary's message; 128 plus SIGINT's, SIGTERM's or SIGHUP's number, a stop signal that reached the binary, raises `cycle_stop.CycleStopped` with that signal, as `deep_sweep.main` catches it; and anything else, the lifeline's 3 among them, or exit 0 beside an error line (`ams-sweep: `) on stderr, raises `SweepRunError` naming the status and the binary's lines. A binary that does not build or start raises `SweepRunError` too, so a caller handles one error for every way the sweep ends without an answer. Exit 0 says only that the run finished: a run whose units diverged exits 0 too, and only the answer's `summary["pass"]` says whether the font passed, so every caller reads `pass`.
+The binary's exit decides what is raised: 1, a unit that failed, a count that did not add up or a request it refused, raises `ams_program.RunError` with the binary's message; 128 plus SIGINT's, SIGTERM's or SIGHUP's number, a stop signal that reached the binary, raises `cycle_stop.CycleStopped` with that signal, as `deep_sweep.main` catches it; and anything else, the lifeline's 3 among them, or exit 0 beside an error line (`ams sweep: `) on stderr, raises `SweepRunError` naming the status and the binary's lines. A binary that does not build or start raises `SweepRunError` too, so a caller handles one error for every way the sweep ends without an answer. Exit 0 says only that the run finished: a run whose units diverged exits 0 too, and only the answer's `summary["pass"]` says whether the font passed, so every caller reads `pass`.
 
 The module lives under `engine/tools` and is gate-side code (`fingerprint.GATE_SIDE_CODE_MODULES`): it is in the run_build skip key and the sweeps' keys (`skip_keys.SWEEP_CODE_FILES`), and out of the tables' stamp.
 """
@@ -35,13 +35,13 @@ from engine.pipeline.model import (
     isolated_overlay_active,
     settlement_features,
 )
-from engine.tools import console, sweep_binary, sweep_facts_exec
+from engine.tools import ams_program, console, sweep_binary, sweep_facts_exec
 from engine.tools.cycle_stop import CycleStopped
 
 REQUEST_FORMAT = "ams-sweep-run-request/3"
 ANSWER_FORMAT = "ams-sweep-run/1"
 PLAN_FORMAT = "ams-sweep-run-plan/3"
-ERROR_PREFIX = "ams-sweep: "
+ERROR_PREFIX = "ams sweep: "
 # The font a build leaves under its directory, which every sweep shapes.
 FONT_NAME = "Senior-Regular.otf"
 # How long a binary whose lifeline this process closed is given to kill its units and exit before it is killed.
@@ -173,11 +173,11 @@ def _unplanned(what: str, answered: object, asked: object) -> list[str]:
 
 
 def plan_texts(planned: Mapping, configs: Sequence[str]) -> dict[str, int]:
-    """The texts a plan of the driver's (`plan`) counts for each configuration, which must be exactly `configs`, in that order. Raises `sweep_binary.SweepRunError` for a plan that counts other configurations."""
+    """The texts a plan of the driver's (`plan`) counts for each configuration, which must be exactly `configs`, in that order. Raises `ams_program.RunError` for a plan that counts other configurations."""
     counts = dict(planned["config_texts"])
     wrong = _unplanned("it planned the configurations", list(counts), list(configs))
     if wrong:
-        raise sweep_binary.SweepRunError(f"sweep-run planned other than it was asked to: {'; '.join(wrong)}")
+        raise ams_program.RunError(f"sweep-run planned other than it was asked to: {'; '.join(wrong)}")
     return counts
 
 
@@ -190,7 +190,7 @@ def targeted_texts(build: Path, unit_texts: int) -> dict:
 def facts_written(
     spec: ResolvedSpec, out_dir: Path, inputs: str, kern_classes: Path | None, prefix: str
 ) -> Iterator[Path]:
-    """Write the facts every unit reads for the font under `out_dir` into a scratch directory named with `prefix`, removed when the block ends, and yield their path: the build binary's (`sweep_facts_exec.sweep_facts`) over the table under `out_dir`, which must carry the stamp `inputs`, and the kern assignment at `kern_classes`. Raises `sweep_facts_exec.SweepFactsRunError` when the binary refuses them or they cannot be written."""
+    """Write the facts every unit reads for the font under `out_dir` into a scratch directory named with `prefix`, removed when the block ends, and yield their path: the font builder's (`sweep_facts_exec.sweep_facts`) over the table under `out_dir`, which must carry the stamp `inputs`, and the kern assignment at `kern_classes`. Raises `sweep_facts_exec.SweepFactsRunError` when the binary refuses them or they cannot be written."""
     try:
         directory = tempfile.TemporaryDirectory(prefix=prefix)
     except OSError as error:
@@ -230,7 +230,7 @@ def request_document(
         "jobs": jobs,
         "memo_windows": memo_windows,
         "report_seconds": report_seconds,
-        "relink_lock": str(sweep_binary.LOCK_PATH),
+        "relink_lock": str(ams_program.LOCK_PATH),
         "unit_program": None if unit_program is None else str(unit_program),
         "configs": config_entries(spec),
         "overlay_max_length": conform.OVERLAY_MAX_LENGTH,
@@ -241,18 +241,18 @@ def request_document(
 
 
 def run(request: Mapping, *, say: Callable[[str], None] | None = console.say, plan: bool = False) -> dict:
-    """Run the binary over `request` on its standard input, with a lifeline, as the module docstring says, and return its answer, the one JSON line it wrote, or with `plan` the plan it answers without running anything. Raises `sweep_binary.SweepRunError` for a binary that does not build or start, as for one that fails."""
+    """Run the binary over `request` on its standard input, with a lifeline, as the module docstring says, and return its answer, the one JSON line it wrote, or with `plan` the plan it answers without running anything. Raises `ams_program.RunError` for a binary that does not build or start, as for one that fails."""
     try:
-        sweep_binary.ensure_built()
-    except (sweep_binary.SweepBuildError, OSError) as error:
-        raise sweep_binary.SweepRunError(str(error)) from None
+        ams_program.ensure_built()
+    except (ams_program.BuildError, OSError) as error:
+        raise ams_program.RunError(str(error)) from None
     read_end, held = os.pipe()
     arguments = ["sweep-run", "-", f"--lifeline=/dev/fd/{read_end}", *(["--plan"] if plan else [])]
     try:
         process = sweep_binary.spawn(arguments, stdin=subprocess.PIPE, pass_fds=(read_end,))
     except OSError as error:
         os.close(held)
-        raise sweep_binary.SweepRunError(f"the sweep binary did not start: {error}") from None
+        raise ams_program.RunError(f"the sweep binary did not start: {error}") from None
     except BaseException:
         os.close(held)
         raise
@@ -302,10 +302,10 @@ def run(request: Mapping, *, say: Callable[[str], None] | None = console.say, pl
     if returncode == 0 and not errors:
         return _answer(taken[0] if taken else b"", PLAN_FORMAT if plan else ANSWER_FORMAT, plan)
     if returncode == 1:
-        raise sweep_binary.SweepRunError("\n".join(errors) or "sweep-run failed")
+        raise ams_program.RunError("\n".join(errors) or "sweep-run failed")
     if returncode in STOP_EXITS:
         raise CycleStopped(STOP_EXITS[returncode])
-    raise sweep_binary.SweepRunError(
+    raise ams_program.RunError(
         f"the sweep binary exited {returncode} on sweep-run: {chr(10).join([*lines, *errors])}"
     )
 
@@ -318,13 +318,13 @@ def _abandon(stdin: IO[bytes]) -> None:
 def _answer(stdout: bytes, format_: str, plan: bool) -> dict:
     """The one JSON line the binary answered, an object in `format_`: a plan with its fields in shape (`_misplanned`), or an answer, whose fields `Answer.of` reads. Raises `SweepRunError` for anything else."""
     if not stdout.endswith(b"\n") or b"\n" in stdout[:-1]:
-        raise sweep_binary.SweepRunError("sweep-run answered other than one line")
+        raise ams_program.RunError("sweep-run answered other than one line")
     try:
         found = json.loads(stdout)
     except (UnicodeDecodeError, json.JSONDecodeError) as error:
-        raise sweep_binary.SweepRunError(f"sweep-run's answer is not JSON: {error}") from None
+        raise ams_program.RunError(f"sweep-run's answer is not JSON: {error}") from None
     if not isinstance(found, dict) or found.get("format") != format_:
-        raise sweep_binary.SweepRunError(f"sweep-run answered {str(found)[:300]}")
+        raise ams_program.RunError(f"sweep-run answered {str(found)[:300]}")
     if plan:
         _refuse("planned", _misplanned(found))
     return found
@@ -335,10 +335,10 @@ FAULTS_NAMED = 5
 
 
 def _refuse(did: str, faults: Sequence[str]) -> None:
-    """Raise `sweep_binary.SweepRunError` naming the first `FAULTS_NAMED` of `faults`, or return when there are none."""
+    """Raise `ams_program.RunError` naming the first `FAULTS_NAMED` of `faults`, or return when there are none."""
     if faults:
         more = f"; and {len(faults) - FAULTS_NAMED} more" if len(faults) > FAULTS_NAMED else ""
-        raise sweep_binary.SweepRunError(
+        raise ams_program.RunError(
             f"sweep-run {did} other than its specification says: {'; '.join(faults[:FAULTS_NAMED])}{more}"
         )
 
@@ -518,7 +518,7 @@ class Answer:
 
     @classmethod
     def of(cls, document: Mapping) -> Answer:
-        """The answer `document` holds. Raises `sweep_binary.SweepRunError` naming what is wrong with one that lacks a field the driver writes, holds another, gives one a value of another kind (`_misshapen`), or whose summary or counts are not what its own results add up to (`_contradictions`), so no answer passes with a result missing its counts or reporting a divergence."""
+        """The answer `document` holds. Raises `ams_program.RunError` naming what is wrong with one that lacks a field the driver writes, holds another, gives one a value of another kind (`_misshapen`), or whose summary or counts are not what its own results add up to (`_contradictions`), so no answer passes with a result missing its counts or reporting a divergence."""
         _refuse("answered", _misshapen(document) or _contradictions(document))
         return cls(
             summary=dict(document["summary"]),
@@ -542,7 +542,7 @@ class Answer:
         units: int,
         targeted: Mapping[str, Mapping[str, int]] | None = None,
     ) -> Answer:
-        """Return the answer when it is the run that was asked for, or raise `sweep_binary.SweepRunError` naming each way it is not: results for configurations other than `texts`' in its order, other counts of the texts each shaped than `texts`, another count of units than `units`, a peak for a configuration not asked for, and in the targeted mode (`targeted`, each configuration's rules and texts as planned) other counts, or targeted counts at all in the exhaustive mode."""
+        """Return the answer when it is the run that was asked for, or raise `ams_program.RunError` naming each way it is not: results for configurations other than `texts`' in its order, other counts of the texts each shaped than `texts`, another count of units than `units`, a peak for a configuration not asked for, and in the targeted mode (`targeted`, each configuration's rules and texts as planned) other counts, or targeted counts at all in the exhaustive mode."""
         configs = list(texts)
         wrong = [
             *_unplanned(
@@ -564,7 +564,7 @@ class Answer:
             ),
         ]
         if wrong:
-            raise sweep_binary.SweepRunError(
+            raise ams_program.RunError(
                 f"sweep-run answered a run other than the one asked for: {'; '.join(wrong)}"
             )
         return self
@@ -591,7 +591,7 @@ def conform_sweep(
     say: Callable[[str], None] | None = console.say,
     unit_program: Path | None = None,
 ) -> Answer:
-    """gate:conform's sweep: the facts for the font under `out_dir` (`facts_written`, over its tables stamped `inputs` and the kern assignment at `kern_classes`), then every unit at `max_length`, `jobs` at a time, the summary written at `out_dir / summary_name`, and the answer, held to every configuration the sweeps cover, every text it needs (`conform.combined_triggers` gives a combined configuration's trigger groups) and every unit (`expected_texts`, `expected_units`, `Answer.held_to`). Raises `sweep_facts_exec.SweepFactsRunError` when the facts are refused, `sweep_binary.SweepRunError` for an answer outside the specification or to another run, and what `run` raises."""
+    """gate:conform's sweep: the facts for the font under `out_dir` (`facts_written`, over its tables stamped `inputs` and the kern assignment at `kern_classes`), then every unit at `max_length`, `jobs` at a time, the summary written at `out_dir / summary_name`, and the answer, held to every configuration the sweeps cover, every text it needs (`conform.combined_triggers` gives a combined configuration's trigger groups) and every unit (`expected_texts`, `expected_units`, `Answer.held_to`). Raises `sweep_facts_exec.SweepFactsRunError` when the facts are refused, `ams_program.RunError` for an answer outside the specification or to another run, and what `run` raises."""
     font_path = Path(out_dir) / FONT_NAME
     triggers = conform.combined_triggers(spec)
     with facts_written(spec, out_dir, inputs, kern_classes, "ams-conform-") as facts:

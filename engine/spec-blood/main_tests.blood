@@ -52,21 +52,21 @@ test "every input is named, or the command line is a usage mistake" {
             let answer = ran(full.filter { argument => !argument.starts_with(case.0) }, "")?
             assert answer.status == 2
             assert answer.out.is_empty()
-            assert answer.err.starts_with("ams-spec: ${case.1}\nusage: ")
+            assert answer.err.starts_with("ams spec: ${case.1}\nusage: ")
         }
         let both = full.clone()
         both.push("--omissions=x.yaml")
         let twice = ran(both, "")?
         assert twice.status == 2 && twice.out.is_empty()
-        assert twice.err.starts_with("ams-spec: dump needs exactly one of --omissions= and --no-omissions\nusage: ")
-        assert ran(["dump", "a", "b"], "")?.err.starts_with("ams-spec: dump takes a runes directory, a registry and a schema directory\nusage: ")
+        assert twice.err.starts_with("ams spec: dump needs exactly one of --omissions= and --no-omissions\nusage: ")
+        assert ran(["dump", "a", "b"], "")?.err.starts_with("ams spec: dump takes a runes directory, a registry and a schema directory\nusage: ")
         let unknown = full.clone()
         unknown.push("--bogus")
-        assert ran(unknown, "")?.err.starts_with("ams-spec: dump does not take --bogus\n")
+        assert ran(unknown, "")?.err.starts_with("ams spec: dump does not take --bogus\n")
         assert ran(["bogus"], "")?.status == 2
-        assert ran(["bo\"g\nus"], "")?.err.starts_with("ams-spec: unknown subcommand \"bo\\\"g\\nus\"\nusage: ")
+        assert ran(["bo\"g\nus"], "")?.err.starts_with("ams spec: unknown subcommand \"bo\\\"g\\nus\"\nusage: ")
         let none = ran([], "")?
-        assert none.status == 2 && none.err.starts_with("ams-spec: no subcommand\nusage: ")
+        assert none.status == 2 && none.err.starts_with("ams spec: no subcommand\nusage: ")
     }
 }
 
@@ -177,7 +177,7 @@ test "the readers refuse arguments and input that is not an array of texts" {
         for command in ["read-yaml", "read-glyph-files"] {
             let extra = ran([command.clone(), "extra"], "[]")?
             assert extra.status == 2 && extra.out.is_empty()
-            assert extra.err.starts_with("ams-spec: $command takes no arguments\nusage: ")
+            assert extra.err.starts_with("ams spec: $command takes no arguments\nusage: ")
             for stdin in ["{}", "[1]", "not json"] {
                 let answer = ran([command.clone()], stdin)?
                 assert answer.status == 2
@@ -193,7 +193,7 @@ test "an escape that is half of a character is no text" {
             for text in ["[\"\\ud800\"]", "[\"\\udc00a\"]", "[\"\\ud800\\u0041\"]"] {
                 let answer = ran([command.clone()], text)?
                 assert answer.status == 2 && answer.out.is_empty()
-                assert answer.err.starts_with("ams-spec: $command reads a JSON array of strings on its standard input\n")
+                assert answer.err.starts_with("ams spec: $command reads a JSON array of strings on its standard input\n")
             }
             assert ran([command.clone()], "[\"\\ud83d\\ude00\"]")?.status == 0
         }

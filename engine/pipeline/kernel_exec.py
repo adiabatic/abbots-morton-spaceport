@@ -1,8 +1,8 @@
-"""The kernel interface: the Python side of `ams-kernel`, the Blood package `engine/kernel-blood`. It builds the binary, runs the table build, reads the late-formation guard's verdicts, settles batched windows for the tests, resolves the kern stage's records, runs the kernel's kern inventory for the tests, runs the string replay for the deep replay, and returns tables built in memory to the tests: the one table, and configurations' tables built alone as their oracle. A whole build starts the kernel from `ams-build` instead (`run_build_exec`), which this module gives its widths and its limits. It lives in the pipeline because the pipeline calls it.
+"""Run the kernel's commands, `ams kernel <command>`, and decode their answers: the Blood package `engine/kernel-blood`. The module runs the table build, reads the late-formation guard's verdicts, settles batched windows for the tests, resolves the kern stage's records, runs the kernel's kern inventory for the tests, runs the string replay for the deep replay, and returns tables built in memory to the tests: the one table, and configurations' tables built alone as their oracle. A whole build's kernels are started by `ams run` instead (`run_build_exec`), with the widths and the limits this module gives. The module lives in the pipeline because the pipeline calls it.
 
-The build is a release build of the package, through `blood_build.build`, which takes no source's modification time for its content. Release is the only profile anything in the repository runs: the pipeline and the spec-echo test in `engine/test_kernel_io.py` both run the release binary, and a debug binary is too slow to substitute for it. A machine without the compiler gets a `KernelBuildError` that says how to install it. `ensure_built` builds once per process, and every caller in the process shares that build. `make kernel-build` runs the same build by hand through `main`. `binary_sha256` hashes the binary that build left, for the table-reuse record's key (`run_build.table_reuse_lines`).
+`engine/tools/ams_program.py` builds the program and holds the lock its starts take. A function here that may build runs `ams_program.ensure_built` first, but for `build_table_files`, whose caller does. One told not to build (`build` false) runs the binary a build left, and raises `ams_program.StaleError` when there is none or it does not run the code on disk (`ams_program.require_same_code`).
 
-`build_table_files` runs `build-tables` for this module's `build_every_set` and `build_alone` and the tests; a build's own is `ams-build`'s (`engine/build-blood/kernel_run.blood`). It hands the kernel the spec dump (`kernel_io.spec_bytes`) through a pipe the kernel inherits (`_InheritedPipes`), which the kernel reads once, front to back, before it opens any payload, so the dump never reaches the disk. One `build-tables` process enumerates the table `every-set` (`table.TABLE`), for every combination of the settlement sets, folds it in place and re-settles each row it reaches under the fewest and the most sets that reach it (`engine/kernel-blood/resettle.blood`). It writes the table's settlement TSV, join TSV and plain window payload, and returns the table digest of the pair with the kernel's `[t]` lines (`TableBuild`). A memo lives only inside the process: every build enumerates cold, and none reads or writes a memo file. With `alone`, the same process builds each named configuration's own table instead, by itself (`--alone=`), which no build asks for and the tests compare the table with.
+`build_table_files` runs `build-tables` for this module's `build_every_set` and `build_alone` and the tests; a whole build and `ams build-tables` run it from the font builder (`engine/build-blood/kernel_run.blood`). It hands the kernel the spec dump (`kernel_io.spec_bytes`) through a pipe the kernel inherits (`_InheritedPipes`), which the kernel reads once, front to back, before it opens any payload, so the dump never reaches the disk. One `build-tables` process enumerates the table `every-set` (`table.TABLE`), for every combination of the settlement sets, folds it in place and re-settles each row it reaches under the fewest and the most sets that reach it (`engine/kernel-blood/resettle.blood`). It writes the table's settlement TSV, join TSV and plain window payload, and returns the table digest of the pair with the kernel's `[t]` lines (`TableBuild`). A memo lives only inside the process: every build enumerates cold, and none reads or writes a memo file. With `alone`, the same process builds each named configuration's own table instead, by itself (`--alone=`), which no build asks for and the tests compare the table with.
 
 The table build is the one step that holds gigabytes: its enumeration peaks at about 2.3 GB over the whole alphabet, on one thread, as do the fold and the windows. The width sets only the re-settle's workers (`engine/kernel-blood/resettle.blood`), which share the table, take spans of 262,144 rows (some 275 over the whole alphabet) and hold about 0.1 GB of memos each, so the width is bounded by cores, not memory. `kernel_threads_default` asks for the usable cores, and `AMS_KERNEL_THREADS` states the width instead. The artifacts are byte-identical at any width. Callers cap the width, a stated one included, at the usable cores. The string replay after a build has a width of its own (`replay_threads_default`), which `AMS_REPLAY_THREADS` states.
 
@@ -10,11 +10,11 @@ The table build is the one step that holds gigabytes: its enumeration peaks at a
 
 `guard_sweep` runs `guard-sweep` once and returns the complete mapping from `(ligature, first raw slot, second raw slot)` to the configuration-independent formation verdict. It is memoized per spec identity, so a process sweeps a spec once however many tests ask. Only tests read it, to form the ligatures of the texts they settle (`settle.form_ligatures`): what ships asks the guard in the kernel's own code. `guard_sweep_under` returns the same mapping for one named configuration instead of quantifying over the powerset. It is not memoized, and tests alone read it too, to compare each configuration's verdicts with the quantified ones.
 
-`resolve_kern` is the kern stage's resolution (`kern.resolve`): one `resolve-kern` process reads the spec dump, the kern request (`kernel_io.kern_request_json`) and the table's join rows, each on a pipe of its own, makes each reported configuration's view of the table, and answers every break with the configurations that reach it, then the sides and the facing pairs, or the authoring errors, or the message of an invariant of the stage that fails. It returns plain data (`ResolvedKern`), since this module imports neither `kern` nor `kern_inventory`. Its caller says whether it may build the kernel first: with `build` false it runs the binary already built and no compiler, and a missing binary raises `KernelRunError`, which is how the review server's kern routes call it.
+`resolve_kern` is the kern stage's resolution (`kern.resolve`): one `resolve-kern` process reads the spec dump, the kern request (`kernel_io.kern_request_json`) and the table's join rows, each on a pipe of its own, makes each reported configuration's view of the table, and answers every break with the configurations that reach it, then the sides and the facing pairs, or the authoring errors, or the message of an invariant of the stage that fails. It returns plain data (`ResolvedKern`), since this module imports neither `kern` nor `kern_inventory`. Its caller says whether it may build the program first, and the review server's kern routes call it with `build` false.
 
-`kern_inventory` runs the kernel's own `kern-inventory` subcommand, which only the tests call; a build writes the inventory in `ams-build`'s after-tables process (`engine/build-blood/kern_inventory.blood`). One `kern-inventory` process reads what `resolve-kern` reads and the request's inventory section, resolves the records again, finds every witness, settling each candidate text through one settled-window walk per configuration that it keeps for the run, and answers a summary line and then the document's bytes, which `KernInventory` carries beside the process's resident peak. A test hands it a stand-in settler's answers in place of the kernel (`kernel_io.settle_answers_json`).
+`kern_inventory` runs the kernel's own `kern-inventory` subcommand, which only the tests call; a build writes the inventory in its after-tables run (`engine/build-blood/kern_inventory.blood`). One `kern-inventory` process reads what `resolve-kern` reads and the request's inventory section, resolves the records again, finds every witness, settling each candidate text through one settled-window walk per configuration that it keeps for the run, and answers a summary line and then the document's bytes, which `KernInventory` carries beside the process's resident peak. A test hands it a stand-in settler's answers in place of the kernel (`kernel_io.settle_answers_json`).
 
-The settlement and replay functions share the memoized spec dump. `replay_strings` is the enumeration-completeness check, which every build runs from `ams-build` at its own length (`engine/build-blood/table_gates.blood`) and `engine/tools/deep_replay.py` runs here at a greater one. A `replay-strings` process reads the settlement TSV of the table the build wrote and walks every text up to the maximum length under each named combination of the settlement sets, or only the texts naming the families the caller says changed, checking each window against the kernel's own settlement, every named combination in one process: `default` over every text, and any other over the texts in which each of its sets changes a letter. A disagreement raises `ReplayDisagreement` with the kernel's message, which names the configuration, the window and the text. The settlement functions are the tests' way to the kernel's settlement; what ships settles in the kernel's own code. `settle_cases` is the raw form. It writes one tab-separated case line per independent window (`case_line` writes one) and returns the kernel's full trace for each. It checks the case result count and that each output line starts with its case line verbatim, and decodes each distinct result once however many windows returned it. `settle_sequences` settles whole texts for the tests; the explain and probe command lines settle in `ams-build` (`engine/pipeline/build_exec.py`). The subcommand takes independent windows, but a sequence's next left context is the previous window's result, so a batch of sequences advances in waves: every sequence's first position, then every second position using the first wave's results. Boundary positions are settled locally because their results are model constants. `settle_codepoints` settles one text. The CLI writes boundary tokens as `edge`, `space`, `zwnj`, `namer-dot` and `unknown`. The guard parser converts them to the `RightToken` constants in `settle`, so consumers never confuse these model tokens with glyph names such as `uni200C` or `periodcentered`.
+The settlement and replay functions share the memoized spec dump. `replay_strings` is the enumeration-completeness check, which every build runs from the font builder at its own length (`engine/build-blood/table_gates.blood`) and `engine/tools/deep_replay.py` runs here at a greater one. A `replay-strings` process reads the settlement TSV of the table the build wrote and walks every text up to the maximum length under each named combination of the settlement sets, or only the texts naming the families the caller says changed, checking each window against the kernel's own settlement, every named combination in one process: `default` over every text, and any other over the texts in which each of its sets changes a letter. A disagreement raises `ReplayDisagreement` with the kernel's message, which names the configuration, the window and the text. The settlement functions are the tests' way to the kernel's settlement; what ships settles in the kernel's own code. `settle_cases` is the raw form. It writes one tab-separated case line per independent window (`case_line` writes one) and returns the kernel's full trace for each. It checks the case result count and that each output line starts with its case line verbatim, and decodes each distinct result once however many windows returned it. `settle_sequences` settles whole texts for the tests; `ams explain` and `ams probe` settle in process (`engine/pipeline/build_exec.py`). The subcommand takes independent windows, but a sequence's next left context is the previous window's result, so a batch of sequences advances in waves: every sequence's first position, then every second position using the first wave's results. Boundary positions are settled locally because their results are model constants. `settle_codepoints` settles one text. The CLI writes boundary tokens as `edge`, `space`, `zwnj`, `namer-dot` and `unknown`. The guard parser converts them to the `RightToken` constants in `settle`, so consumers never confuse these model tokens with glyph names such as `uni200C` or `periodcentered`.
 
 The codecs between the transport lines and the pipeline's model types live here too, because every settlement caller needs them: `case_line` for case lines, and `trace_of` for case results. A window the kernel refuses returns `{raise, message}`. That becomes a `settle.SettleError` carrying the kernel's error code as its bucket and its message verbatim, so a caller can sort refusals without parsing text. Any other malformed case result means the kernel interface itself is wrong and raises `KernelRunError`.
 
@@ -26,8 +26,6 @@ Every invocation's result is checked strictly against the CLI contract. Exit 2 i
 from __future__ import annotations
 
 import contextlib
-import fcntl
-import hashlib
 import json
 import os
 import signal
@@ -52,13 +50,15 @@ from engine.pipeline.model import (
     kern_glyph_cell,
 )
 from engine.pipeline.table import DecisionTable, JoinTable
-from engine.tools import blood_build, build_record
+from engine.tools import ams_program
 from engine.tools.cores import usable_cores
 from engine.tools.peak_rss import ReapedPeaks, reap_peaks_bytes
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-PACKAGE = "ams-kernel"
-BINARY = blood_build.binary(PACKAGE)
+# The word that names the kernel's commands (`blood_build.GROUPS`).
+GROUP = "kernel"
+# How a command of the kernel starts. A test puts a stand-in here.
+COMMAND = ams_program.command(GROUP)
 # What `build_table_files` and `replay_strings` add to the environment of the `build-tables` and `replay-strings` processes they spawn on macOS (`_allocator_environment`), the pipeline's two kernel verbs whose memos grow through doublings into tables of gigabytes. The string replay and each deep replay unit (`engine/tools/deep_replay.py`) run through `replay_strings`. `MallocLargeCache=0` turns off the allocator's cache of freed large allocations, so a table that a memo, the enumeration's base index or its item table outgrows goes back to the system when it is freed, rather than staying resident and in the footprint until the kernel reclaims it at a time of its own choosing. The tables and a walk's counts are the same either way.
 KERNEL_ALLOCATOR_ENVIRONMENT = {"MallocLargeCache": "0"}
 
@@ -89,7 +89,7 @@ def replay_threads_default() -> int:
     return usable_cores()
 
 
-# How long a kernel call that answers in seconds or minutes at any alphabet size is waited for before `_run_kernel` kills it: `settle-cases`, `guard-sweep`, a whole build's `witness-rules`, `replay-emitted` and `ligature-outgoing` (`run_build_exec.request_document`), a build, and the first run after it. A limit is there to stop a kernel that has hung, not to bound a slow one, and a call it kills records nothing. So `build-tables` and `replay-strings`, whose time grows with the alphabet, derive their limits from it at the call (`build_tables_timeout`, `replay_timeout`), and neither waits less than this.
+# How long a kernel call that answers in seconds or minutes at any alphabet size is waited for before `_run_kernel` kills it: `settle-cases`, `guard-sweep`, a whole build's `witness-rules`, `replay-emitted` and `ligature-outgoing` (`run_build_exec.request_document`), and a table build's wait for the relink lock (`table_build_exec.RELINK_SECONDS`). A limit is there to stop a kernel that has hung, not to bound a slow one, and a call it kills records nothing. So `build-tables` and `replay-strings`, whose time grows with the alphabet, derive their limits from it at the call (`build_tables_timeout`, `replay_timeout`), and neither waits less than this.
 TIMEOUT = 1800
 # The factor between the duration `build_tables_timeout` or `replay_timeout` scales from a measurement and the limit it returns. It covers what the scaling leaves out: the 12-core M4 Pro Mac mini, which has no measured duration; a call that shares its cores with another pool; and for the replay, the growth in what a text costs as the tables grow, which the full-alphabet projection puts at up to 1.3 times. A limit set too low kills a healthy call and loses its whole work, while one set too high only delays the error a hung kernel gets, so the margin errs high.
 KERNEL_TIMEOUT_MARGIN = 3
@@ -103,10 +103,6 @@ BUILD_TABLES_SECONDS = 459.0
 BUILD_TABLES_GROWTH = 6
 # What one text costs the replay at MEASURED_SYMBOLS: the slowest of five walks over every text at maximum length 5, one configuration each, run at once in one `replay-strings` process at a memo ceiling of 7,340,032 windows on the 18-core M5 Pro 48 GiB MacBook Pro, 71,270,177 texts in 542.3 s (#495). The build's own replay at maximum length 4 costs less a text: 11.3 s for 2,141,490 texts at most, with ·He in the alphabet.
 REPLAY_TEXT_SECONDS = 542.3 / 71_270_177
-# A build replaces the binary whenever it compiles. So a build in one process can make another process's exec miss the file for an instant, and can end the first-exec scan of the file it removes: syspolicyd holds a new file's first run until its scan ends, and a scan that finds the path gone ends in a Gatekeeper termination of every process waiting on it, each an exit of -9 with empty stderr. This lock orders them: a build holds it exclusively for the whole compile and the new binary's first run (`_finish_first_exec_scan`), so no scan is in flight when the next build starts, and an invocation holds it shared for the spawn only, never for the run. `build_binary` is how every build in the repository takes it, `make kernel-build` included; a `blood build` typed by hand takes no lock.
-LOCK_PATH = blood_build.relink_lock(PACKAGE)
-# How many lines of a failed build's stderr the exception includes: the compiler reports the error in its last few lines.
-BUILD_TAIL_LINES = 20
 GUARD_TAIL_TOKENS = {
     token.kind: token for token in (settle.EDGE, settle.SPACE, settle.ZWNJ, settle.NAMER_DOT, settle.UNKNOWN)
 }
@@ -114,7 +110,6 @@ FormationGuard = settle.FormationGuard
 # How many windows one `settle-cases` invocation takes on the sequence path, where every case result is a whole decoded trace. A spawn with its spec load costs about nine milliseconds and a case about fifteen microseconds to settle and serialize, so at this size the spawn is under a quarter of a batch's kernel time, while the decoded traces, each under a kilobyte of text, stay bounded.
 SETTLE_CASE_BATCH_SIZE = 2048
 
-_BUILT = False
 # The stamp for a window enumeration that is not kept. `build-tables` always writes the windows payload, whose head is where a caller reads the rules and cells back from, and always requires a stamp for that head. A caller with no fingerprint over the rune files has no stamp to give, so it passes this word and keeps no payload: this module's `build_tables` reads a payload file in a scratch directory it deletes, so the word never reaches an artifact.
 UNSTAMPED_WINDOWS = "unstamped"
 
@@ -143,105 +138,8 @@ def replay_timeout(*, symbols: int, max_length: int, configs: int, threads: int,
     return max(float(TIMEOUT), KERNEL_TIMEOUT_MARGIN * REPLAY_TEXT_SECONDS * texts * rounds)
 
 
-class KernelBuildError(RuntimeError):
-    """The compiler is absent or the kernel did not build. Distinct from a run failure, which is a binary that exists and answered badly."""
-
-
-class KernelRunError(RuntimeError):
+class KernelRunError(ams_program.RunError):
     """The binary refused the invocation, exited nonzero, reported an error on a clean exit, or left a stream unwritten."""
-
-
-def _source_paths() -> list[Path]:
-    return blood_build.source_paths(REPO_ROOT, PACKAGE)
-
-
-def sources_digest() -> str:
-    """The digest of what the binary is built from (`blood_build.sources_digest`)."""
-    return blood_build.sources_digest(REPO_ROOT, PACKAGE)
-
-
-def code_digest() -> str:
-    """`sources_digest` without the sources' whole-line comments, which the build keys leave out."""
-    return blood_build.code_digest(REPO_ROOT, PACKAGE)
-
-
-def runs_other_code() -> bool:
-    """Whether the binary is missing, or was built from sources that differ from the ones on disk in more than comments (`build_record.same_code`): what a caller that builds nothing refuses. An edit to comments alone moves no build key, so a pass over it builds no binary."""
-    record = build_record.record_path(BINARY)
-    return not (
-        build_record.current(BINARY, record, sources_digest())
-        or build_record.same_code(BINARY, record, code_digest())
-    )
-
-
-def build_binary(*, capture: bool = True) -> None:
-    """Build the kernel in release mode, through `blood_build.build`, holding the binary relink lock exclusively through the build and the new binary's first run. Checking that the binary exists is not enough, because a stale binary sits at the same path as a fresh one; building makes sure the sources on disk are what runs. A build of a current binary takes a fraction of a second; `ensure_built` runs it once per process. With `capture` false, the compiler writes to this process's stdout and stderr as it runs, and a failure's exception quotes none of it."""
-    try:
-        with _relink_lock(fcntl.LOCK_EX):
-            finished = blood_build.build(
-                binary=BINARY,
-                record=build_record.record_path(BINARY),
-                package=PACKAGE,
-                sources=sources_digest,
-                paths=_source_paths,
-                first_run=_finish_first_exec_scan,
-                capture=capture,
-                timeout=TIMEOUT,
-                code=code_digest,
-            )
-    except (
-        blood_build.BloodError,
-        build_record.SourcesMovedError,
-        build_record.NoBinaryError,
-        FileNotFoundError,
-        PermissionError,
-    ) as error:
-        raise KernelBuildError(f"the kernel did not build: {error}") from None
-    except subprocess.TimeoutExpired as error:
-        raise KernelBuildError(
-            f"blood gave no answer within {TIMEOUT} seconds on {' '.join(error.cmd)}"
-        ) from None
-    if finished.returncode != 0:
-        if not capture:
-            raise KernelBuildError(f"the kernel did not build (blood exited {finished.returncode})")
-        errors = finished.stderr.decode(errors="replace").strip().split("\n")
-        tail = "\n".join(errors[-BUILD_TAIL_LINES:])
-        raise KernelBuildError(f"the kernel did not build (blood exited {finished.returncode}):\n{tail}")
-
-
-def _finish_first_exec_scan() -> None:
-    """Run the new binary with no arguments, to which the kernel answers with its usage and exit 2, and wait for it to exit. The process cannot exit before the file's first-exec scan ends, so the caller, which holds the relink lock exclusively, keeps every other build from replacing the file during the scan (`LOCK_PATH`). Raises `KernelRunError` for a missing binary, a run that has not answered within `TIMEOUT`, or any other exit."""
-    arguments = [str(BINARY)]
-    try:
-        finished = subprocess.run(arguments, capture_output=True, timeout=TIMEOUT)
-    except FileNotFoundError:
-        raise _no_binary() from None
-    except subprocess.TimeoutExpired:
-        raise _no_answer(arguments, "its first run", TIMEOUT) from None
-    if finished.returncode != 2:
-        errors = finished.stderr.decode(errors="replace").strip()
-        raise KernelRunError(f"the kernel exited {finished.returncode} on its first run: {errors}")
-
-
-class _RelinkLock:
-    def __init__(self, mode: int) -> None:
-        self._mode = mode
-        self._handle = None
-
-    def __enter__(self):
-        LOCK_PATH.parent.mkdir(parents=True, exist_ok=True)
-        self._handle = LOCK_PATH.open("w")
-        fcntl.flock(self._handle, self._mode)
-        return self
-
-    def __exit__(self, *_exc) -> None:
-        assert self._handle is not None
-        fcntl.flock(self._handle, fcntl.LOCK_UN)
-        self._handle.close()
-
-
-def _relink_lock(mode: int) -> _RelinkLock:
-    return _RelinkLock(mode)
 
 
 def _spawn_kernel(
@@ -253,23 +151,9 @@ def _spawn_kernel(
 ) -> subprocess.Popen:
     """Spawn the binary with the relink lock held shared for the spawn only, the moment a concurrent build could make the path disappear, so the caller waits without the lock and a long enumeration never blocks a build elsewhere. `stdin` is the child's standard input as `subprocess.Popen` takes it: `subprocess.PIPE` for a pipe the caller writes through `communicate`, a descriptor the child reads, or None for this process's own. With `env`, the child runs with that environment instead of this process's. `pass_fds` are the descriptors the child inherits at their own numbers (`_InheritedPipes`); `subprocess` closes every other descriptor in the child, so a child spawned beside another call's never holds that call's pipes. Raises `KernelRunError` for a missing binary."""
     try:
-        with _relink_lock(fcntl.LOCK_SH):
-            return subprocess.Popen(
-                arguments,
-                stdin=stdin,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                env=env,
-                pass_fds=pass_fds,
-            )
+        return ams_program.spawn(arguments, stdin=stdin, env=env, pass_fds=pass_fds)
     except FileNotFoundError:
-        raise _no_binary() from None
-
-
-def _no_binary() -> KernelRunError:
-    return KernelRunError(
-        f"no kernel binary at {BINARY} — run `make kernel-build` first, or let the caller's build_binary() build it"
-    )
+        raise KernelRunError(str(ams_program.missing(arguments[0]))) from None
 
 
 def _no_answer(arguments: list[str], verb: str, timeout: float) -> KernelRunError:
@@ -470,27 +354,6 @@ def _run_kernel_reaped(
     return subprocess.CompletedProcess(arguments, returncode, drained["stdout"], drained["stderr"]), peaks
 
 
-def ensure_built() -> None:
-    """Run `build_binary` once per process and do nothing on later calls. A build that finds the binary current still costs a fraction of a second, and a suite or cycle stage that builds a hundred tables would pay it a hundred times for a binary that cannot have changed. A caller that wants the sources looked at again calls `build_binary` directly."""
-    global _BUILT
-    if _BUILT:
-        return
-    build_binary()
-    _BUILT = True
-
-
-def binary_sha256() -> str:
-    """The sha256 of the built binary's bytes, read with the relink lock held shared, so a build elsewhere cannot replace the file while it is read. `run_build.table_reuse_lines` keys the table-reuse record on it beside the package's sources, because the C compiler that Blood links with is not pinned, so the binary can change while no source file moves. Raises `KernelRunError` for a missing binary."""
-    digest = hashlib.sha256()
-    try:
-        with _relink_lock(fcntl.LOCK_SH), BINARY.open("rb") as handle:
-            while chunk := handle.read(1 << 20):
-                digest.update(chunk)
-    except FileNotFoundError:
-        raise _no_binary() from None
-    return digest.hexdigest()
-
-
 def _spec_dump(spec: ResolvedSpec) -> Path:
     """The path of this spec's `spec.json`, dumped once per spec identity per process. Every settlement function and the guard sweep read the same file, so a walker that settles a hundred batches of one spec writes it once. The entry holds the spec so its `id` cannot be reused while the dump stands for it, and holds the `TemporaryDirectory` so eviction removes the file instead of garbage collection."""
     key = id(spec)
@@ -538,7 +401,7 @@ def build_table_files(
 
     `spec_bytes` is the spec dump (`kernel_io.spec_bytes`). The kernel reads it as its spec positional, `/dev/fd/<number>`, from a pipe it inherits (`_InheritedPipes`), once, front to back, before it opens any payload, so the dump never reaches the disk.
 
-    The fold runs in the enumerating process, on the product the worklist still holds. The windows payload is written uncompressed, at `windows_payload`, and `ams-build` gzips what a build keeps.
+    The fold runs in the enumerating process, on the product the worklist still holds. The windows payload is written uncompressed, at `windows_payload`, and the font builder gzips what a build keeps.
 
     The memo lives only inside the process: the build reads no memo file and writes none, so every build enumerates cold.
 
@@ -550,7 +413,7 @@ def build_table_files(
     """
     with _InheritedPipes({"spec": _feed_bytes(spec_bytes)}) as pipes:
         arguments = [
-            str(BINARY),
+            *COMMAND,
             "build-tables",
             pipes.path("spec"),
             str(out_dir),
@@ -670,9 +533,9 @@ def replay_strings(
     if memo_windows is not None and memo_windows < 1:
         raise ValueError(f"replay_strings takes a memo ceiling of at least one window, not {memo_windows}")
     spec_path = _spec_dump(spec)
-    ensure_built()
+    ams_program.ensure_built()
     arguments = [
-        str(BINARY),
+        *COMMAND,
         "replay-strings",
         str(spec_path),
         str(out_dir),
@@ -817,7 +680,7 @@ def _settle_cases(
     decode=_json_result,
 ):
     """Run `settle-cases` over the already-dumped spec with the case lines on its stdin, and check that the kernel returned one case result per case line without changing or reordering any. The check is on bytes: the kernel echoes each case line verbatim before its result, so an output line must start with its own case line and a tab, and the case line is never parsed back. A case line the kernel cannot read makes it exit with an error instead of settling. `decode` reads one case result's text (everything after that tab) into whatever the caller keeps, the parsed JSON by default. It runs once per distinct case result text in the batch, since identical case results decode to the same value. That keeps a batch's Python cost proportional to the distinct case results: the review corpus's windows overlap heavily, so much of every batch repeats a trace already decoded."""
-    arguments = [str(BINARY), "settle-cases", str(spec_path), "-"]
+    arguments = [*COMMAND, "settle-cases", str(spec_path), "-"]
     if features:
         arguments.append(f"--features={','.join(sorted(features))}")
     finished = _run_kernel(
@@ -866,7 +729,7 @@ def _settle_batch(
     if not cases:
         return []
     spec_path = _spec_dump(spec)
-    ensure_built()
+    ams_program.ensure_built()
     return _settle_cases(spec_path, cases, frozenset(features), decode)
 
 
@@ -1141,20 +1004,6 @@ class KernBreaks:
     merged: dict[CellPair, tuple[str, ...]] = field(default_factory=dict)
 
 
-def _require_prebuilt_binary() -> None:
-    """Return when the binary at `BINARY` is the one its sources build, comments aside (`runs_other_code`), and raise `KernelRunError` when there is none or it is another, read with the relink lock held shared, so a build elsewhere that is replacing the file is waited for and its moment without the file is not read as no binary. A caller that never builds (`_kern_output` with `build` false) asks this before it spawns."""
-    with _relink_lock(fcntl.LOCK_SH):
-        if not BINARY.is_file():
-            found = f"no kernel binary at {BINARY}"
-        elif runs_other_code():
-            found = f"the kernel binary at {BINARY} is not the one its sources build"
-        else:
-            return
-    raise KernelRunError(
-        f"{found}; this caller runs the binary a build left and never builds one, so run `make kernel-build` or a build"
-    )
-
-
 KernTableInput = tuple[DecisionTable, JoinTable]
 """The table as `resolve_kern` takes it: its decision table, of which only the beside lists, the sets and their masks are read, and its join table."""
 
@@ -1185,9 +1034,9 @@ def _kern_output(
 ) -> tuple[bytes, ReapedPeaks]:
     """Run `verb` over one kern request as `resolve_kern` says, with the inventory section `inventory` (`kernel_io.inventory_section`) and the canned-answer document `answers` on a pipe of its own named by `--settle-answers=`, and return its standard output beside the process's peaks (`_run_kernel_reaped`). A failure the CLI contract distinguishes raises `KernelRunError`."""
     if build:
-        ensure_built()
+        ams_program.ensure_built()
     else:
-        _require_prebuilt_binary()
+        ams_program.require_same_code()
     request: list[bytes] = []
 
     def write_request(descriptor: int) -> None:
@@ -1212,7 +1061,7 @@ def _kern_output(
                 inventory,
             )
         )
-        arguments = [str(BINARY), verb, pipes.path("spec"), "-"]
+        arguments = [*COMMAND, verb, pipes.path("spec"), "-"]
         if answers is not None:
             arguments.append(f"--settle-answers={pipes.path('answers')}")
         finished, peaks = _run_kernel_reaped(arguments, verb, timeout=TIMEOUT, pipes=pipes)
@@ -1381,7 +1230,7 @@ def resolve_kern(
 ) -> ResolvedKern:
     """Resolve the spec's kern records with the kernel's `resolve-kern` subcommand (`engine/kernel-blood/kern_pairs.blood`) and return the answer as plain data (`ResolvedKern`), which `kern.resolve` decodes into a `kern.KernResolution`. `cells` are the minted cells with their glyph records, in the order of the stage's glyph mapping; `realized` the overlay source cells the stage realized; `configs` the configuration tokens kern.tsv reports, each of which the kernel makes its view of the table for; `pair` the table as `(decision, joins)`; and `ss10` each letter's copy with its source cell's index, counting through `cells` and then `realized`. One process reads the spec dump (`kernel_io.spec_bytes`), the kern request (`kernel_io.kern_request_bytes`, on its standard input) and the table's join rows (`table.join_tsv`), each through a pipe it inherits (`_InheritedPipes`), so nothing reaches the disk, and it reads every one to its end before it answers. A cell index in the answer counts through `cells`, `realized` and then the spec's kern glyphs in their order, each standing for its own cell (`model.kern_glyph_cell`).
 
-    With `build` false it runs the binary already built and no compiler, raising `KernelRunError` when there is none. A failure the CLI contract distinguishes, or an answer that is not a resolution of these cells, the authoring errors, or an internal error's message, raises `KernelRunError`.
+    With `build` false it runs the binary already built and no compiler, raising `ams_program.StaleError` when there is none or it does not run the code on disk. A failure the CLI contract distinguishes, or an answer that is not a resolution of these cells, the authoring errors, or an internal error's message, raises `KernelRunError`.
     """
     answer, stdout, cells_of = _run_kern(
         "resolve-kern", spec, cells, realized, configs, pair, ss10, build=build
@@ -1518,7 +1367,7 @@ def kern_inventory(
 ) -> KernInventory:
     """Build the kern inventory with the kernel's `kern-inventory` subcommand (`engine/kernel-blood/kern_ladder.blood`, `engine/kernel-blood/kern_document.blood`) and return its answer as plain data (`KernInventory`). It takes `resolve_kern`'s inputs, which it hands the kernel the same way, and the inventory section of the request (`kernel_io.inventory_section`): the Manual's words, each kern glyph's code point and the stamp. One process collects the breaks, resolves the records, finds the witnesses, settling each candidate text through one settled-window walk per configuration it keeps for the run, and writes the document; the answer carries the process's resident peak beside it (`_run_kernel_reaped`). With `answers` it settles from those canned answers instead (`kernel_io.settle_answers_json`, on a pipe of its own), answering a text they do not list as `unlisted` says.
 
-    With `build` false it runs the binary already built and no compiler, raising `KernelRunError` when there is none. A failure the CLI contract distinguishes, a formation question the guard cannot answer and a text the canned answers lack among them, or an answer that is not a summary line and one line of document, the authoring errors, an internal error's message or a refusal's, raises `KernelRunError`.
+    With `build` false it runs the binary already built and no compiler, raising `ams_program.StaleError` when there is none or it does not run the code on disk. A failure the CLI contract distinguishes, a formation question the guard cannot answer and a text the canned answers lack among them, or an answer that is not a summary line and one line of document, the authoring errors, an internal error's message or a refusal's, raises `KernelRunError`.
     """
     stdout, peaks = _kern_output(
         "kern-inventory",
@@ -1581,7 +1430,7 @@ def kern_inventory(
 
 def _guard_verdicts(spec: ResolvedSpec, spec_path: Path, config: str | None = None) -> FormationGuard:
     """Run `guard-sweep` over one already-dumped spec and parse its complete output. Without `config` the verdicts quantify over the powerset; with one they are that configuration's, named as `conform.ACCEPTANCE_CONFIGS` names it so the no-feature configuration can be named. Completeness and uniqueness are checked here instead of left to a consumer's lookup miss, because a clean kernel exit that omitted or duplicated a row is a kernel interface failure. Its callers are `guard_sweep` and `guard_sweep_under`, which only tests call."""
-    arguments = [str(BINARY), "guard-sweep", str(spec_path)]
+    arguments = [*COMMAND, "guard-sweep", str(spec_path)]
     if config is not None:
         arguments.append(f"--config={config}")
     finished = _run_kernel(arguments, "guard-sweep", timeout=TIMEOUT)
@@ -1666,7 +1515,7 @@ def guard_sweep(spec: ResolvedSpec) -> FormationGuard:
             _GUARD_SWEEPS.move_to_end(key)
             return held[1]
         spec_path = _spec_dump(spec)
-        ensure_built()
+        ams_program.ensure_built()
         verdicts = _guard_verdicts(spec, spec_path)
         _GUARD_SWEEPS[key] = (spec, verdicts)
         _GUARD_SWEEPS.move_to_end(key)
@@ -1678,7 +1527,7 @@ def guard_sweep(spec: ResolvedSpec) -> FormationGuard:
 def guard_sweep_under(spec: ResolvedSpec, features: frozenset[str]) -> FormationGuard:
     """The late-formation guard verdicts as one configuration alone produces them, with the same keys as `guard_sweep`'s. Every call is a kernel invocation, with no memo, because nothing that ships reads per-configuration verdicts. The engine tests call it once per configuration to compare each configuration's verdicts with the quantified ones."""
     spec_path = _spec_dump(spec)
-    ensure_built()
+    ams_program.ensure_built()
     return _guard_verdicts(spec, spec_path, "+".join(sorted(features)) or "default")
 
 
@@ -1688,7 +1537,7 @@ def _built_in_memory(
     """The decision and join tables of one `build-tables` process (`build_table_files`) into a scratch directory, by name, read back from its windows payloads and join TSVs, leaving no files. The rows are read in full here, unlike on the build's own path, because a caller wants the tables, and they are fixture-sized; `table_build_exec.build_tables` reads a build's heads. The kernel raises its own errors during enumeration, folding and the re-settle (E-UNACCEPTED-EXIT, and the checks in `engine/kernel-blood/fold.blood` and `engine/kernel-blood/resettle.blood`), so a returned table has passed them."""
     with tempfile.TemporaryDirectory() as scratch:
         tables = Path(scratch)
-        ensure_built()
+        ams_program.ensure_built()
         build_table_files(
             kernel_io.spec_bytes(spec),
             tables,
@@ -1715,15 +1564,3 @@ def build_alone(
 ) -> dict[str, tuple[DecisionTable, JoinTable]]:
     """Each of `configs`' own decision and join tables, each configuration built by itself (`--alone=`), by token, in memory, leaving no files (`_built_in_memory`): the oracle the tests hold every-set's view of a configuration to. No build asks for these. An alone table's join rows each carry `under` 1 and its join table and head list no sets, since its one combination is the configuration it was built under."""
     return _built_in_memory(spec, configs, alone=True, threads=threads)
-
-
-def main() -> None:
-    """`make kernel-build`: build the kernel with the compiler's own output on the terminal, so an author sees every diagnostic, and report a failed build in one line instead of a traceback."""
-    try:
-        build_binary(capture=False)
-    except (KernelBuildError, KernelRunError) as error:
-        raise SystemExit(str(error)) from None
-
-
-if __name__ == "__main__":
-    main()

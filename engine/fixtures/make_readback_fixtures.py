@@ -1,12 +1,12 @@
 """The read-back cases of whole fonts, in `engine/build-blood/fixtures/whole-read-backs/`, whose fonts and plans `build` makes when the tests run. `engine/test_program_runs_readback.py` reads them back.
 
-`cases.json` there lists every case (`BUILT_CASES`), its entry its name, refusal, description and `expect`. `build` makes a case's files into a folder for its base, through the emit and compile path `engine/test_mini_fonts.py` takes (`compiled`: the build binary's emission and its compile), over the pipeline's mini fixture under `default` and `ss03`. The bases are three. `full` is the mini fixture with two kern records and a variation sequence, compiled as `run_build` compiles the shipped font (with the glyph files, `compile_exec.font_data`: the Latin features, the namer dot's mid-word glyphs, the variation glyphs) with Bold beside it, from the copies of glyph_data/'s glyph files and of postscript_glyph_names.yaml under `full/` there (`GLYPH_ROOT`, less what `_glyph_files` leaves out), which every base takes its glyph-name map from too, whose settlement lookup is dispatched and which carries the foreign lookups. `undispatched` is the mini fixture narrowed to `UNDISPATCHED_ALPHABET`, whose settlement lookup holds its rules itself. `cosmetic` is the mini fixture with a cosmetic set (`engine/test_cosmetic.py`'s `_redrawn_spec`).
+`cases.json` there lists every case (`BUILT_CASES`), its entry its name, refusal, description and `expect`. `build` makes a case's files into a folder for its base, through the emit and compile path `engine/test_mini_fonts.py` takes (`compiled`: the font builder's emission and its compile), over the pipeline's mini fixture under `default` and `ss03`. The bases are three. `full` is the mini fixture with two kern records and a variation sequence, compiled as `run_build` compiles the shipped font (with the glyph files, `compile_exec.font_data`: the Latin features, the namer dot's mid-word glyphs, the variation glyphs) with Bold beside it, from the copies of glyph_data/'s glyph files and of postscript_glyph_names.yaml under `full/` there (`GLYPH_ROOT`, less what `_glyph_files` leaves out), which every base takes its glyph-name map from too, whose settlement lookup is dispatched and which carries the foreign lookups. `undispatched` is the mini fixture narrowed to `UNDISPATCHED_ALPHABET`, whose settlement lookup holds its rules itself. `cosmetic` is the mini fixture with a cosmetic set (`engine/test_cosmetic.py`'s `_redrawn_spec`).
 
 The other cases are corruptions of them, each a named edit: of a font (`FONT_CORRUPTIONS`), among them the settlement dispatch's outer and nested lookups rewritten one format-3 subtable a rule and then broken (`_rewrite_outer`, `_rewrite_nested`, `_rewrite_whole`); of a Bold (`BOLD_CORRUPTIONS`); or of a plan (`PLAN_CORRUPTIONS`); with the coverage check's sidecars; corruptions read back against the build's intent for them, which the binary's own read-back computes (`_intent`) and `build` writes as JSON, of the font's glyphs, advances, cmap and GDEF (`INTENT_CORRUPTIONS`, and `BYTE_CORRUPTIONS` for an edit fontTools would undo as it saves); and `full` compiled again with Latin features of lookup types the copied Latin features do not use, or that pad its GSUB to either side of read-back's subtable offset floor (`FOREIGN_FEATURES`), two of them with a single substitution rewritten as a multiple one (`FOREIGN_SEQUENCES`) and one of those also with its contextual positioning rewritten as GPOS type 7 (`CONTEXTUAL_CASE`). An edit finds what it changes through fontTools and the plan (`gsub_rules`), never through read-back. The plans are the ones the emission writes, and a plan's corruption edits one. Only the cases whose name holds `intent` carry an intent; the others read back without one. Since the binary computes that intent, those cases show that a font which departs from it is refused, and not that the intent is right, which `engine/build-blood/intent_goldens_tests.blood` checks. `request` lays a case's files from its base's folder and gives its read-back request.
 
 Each case carries a `description`, what it is in plain words, which is its edit's docstring, and, unless read-back refuses it, an `expect`, what its report must hold: `pass`; `lines`, each a substring, or a list of substrings in order, of one divergence line; `named`, for a substring, the whole list of the divergence lines that hold it; `divergences`, the whole list; `count`, the number of divergences the report counts, which every case has that has no `divergences`; `checked`, values of the report's `checked`, each by its name there, whose dots name a member of a member (`bold.overstruck`), and `null` for one the report leaves out, the counts and values the case is about; and `coverage`, which every case has that asks for the coverage check and no other: `null` where the sidecar covers the font, or else substrings, in order, of the check's message. A case it refuses names in `refused` the phrase its refusal holds. The writer writes each entry from `BUILT_CASES` and keeps its `expect`; a new case's `expect` is written by hand, from what the case is for.
 
-Run it from the repository root: `uv run python -m engine.fixtures.make_readback_fixtures` writes the entries again. A change to the build binary, to the corruptions or to the copied glyph files can move what a case's report says, and a change to glyph_data/ itself does not: where `engine/test_program_runs_readback.py` then fails, change the case's `expect` by hand where the change is meant.
+Run it from the repository root: `uv run python -m engine.fixtures.make_readback_fixtures` writes the entries again. A change to the font builder, to the corruptions or to the copied glyph files can move what a case's report says, and a change to glyph_data/ itself does not: where `engine/test_program_runs_readback.py` then fails, change the case's `expect` by hand where the change is meant.
 
 `engine/test_fixture_writers.py` holds `cases.json` to what this writes. `program_runs` gives the cases' read-backs to `make blood-compare ARGS=--runs`.
 """
@@ -35,12 +35,12 @@ GLYPH_ROOT = FIXTURES / "full"
 
 # Where a settlement row of a plan holds its outcome.
 OUTCOME = 3
-# A built case's plan as the build binary emitted it, parsed (`engine/build-blood/emit.blood` specifies it).
+# A built case's plan as the font builder emitted it, parsed (`engine/build-blood/emit.blood` specifies it).
 Plan = dict[str, Any]
 
 
 def plan_bytes(plan: Plan) -> bytes:
-    """The plan written as the build binary writes one."""
+    """The plan written as the font builder writes one."""
     return (json.dumps(plan, separators=(",", ":")) + "\n").encode()
 
 
@@ -63,7 +63,7 @@ def _glyph_files(directory: Path) -> list[Path]:
 
 
 def _intent(font: Path, plan: Plan, sources: readback_exec.IntentSources) -> dict[str, Any]:
-    """The build's intent for `font`, in the request's `intent` form, as the build binary computes it from `sources` when it reads the font back against `plan`. The cases carry it as it is, so a corruption of the font is held to the intent of the font it corrupts."""
+    """The build's intent for `font`, in the request's `intent` form, as `ams readback` computes it from `sources` when it reads the font back against `plan`. The cases carry it as it is, so a corruption of the font is held to the intent of the font it corrupts."""
     intent = readback_exec.verify(font, plan_bytes(plan), intent_sources=sources).intent
     assert intent is not None
     return intent
@@ -2212,7 +2212,7 @@ def write_fixtures() -> None:
 
 
 def program_runs(scratch: Path) -> list[ProgramRun]:
-    """The read-back of every built case as a run of `ams-build readback` for `make blood-compare ARGS=--runs` (`engine/tools/blood_compare.py`): the bases built into `scratch` by this tree's programs (`build`), as the session builds of `BASES`, and each case's request, with its files made from them. Both sides read back the same fonts, so the runs compare the read-back alone; the compile's bytes are compared by the compile runs."""
+    """The read-back of every built case as a run of `ams readback` for `make blood-compare ARGS=--runs` (`engine/tools/blood_compare.py`): the bases built into `scratch` by this tree's program (`build`), as the session builds of `BASES`, and each case's request, with its files made from them. Both sides read back the same fonts, so the runs compare the read-back alone; the compile's bytes are compared by the compile runs."""
     for base in BASES:
         (scratch / BASES[base]).mkdir(parents=True, exist_ok=True)
         build(base, scratch / BASES[base])
@@ -2224,7 +2224,7 @@ def program_runs(scratch: Path) -> list[ProgramRun]:
         runs.append(
             ProgramRun(
                 name=f"whole-read-backs/{case.name}",
-                program="ams-build",
+                program="build",
                 arguments=("readback", f"{AT}/request.json"),
                 input="",
                 goes_on=False,

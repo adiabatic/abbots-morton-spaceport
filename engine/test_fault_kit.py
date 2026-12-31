@@ -144,7 +144,7 @@ def test_a_kernel_change_selects_only_the_rows_of_the_gates_the_kernel_feeds(tmp
 
 
 def test_rows_that_patch_a_program_run_after_the_python_rows():
-    """A row whose patch touches a package's sources sorts after every Python row, so no program is compiled again for a Python row; the manifest's emission faults (05, 06, 08, 09, 10) and its compile faults (07, 15, 16, 17) patch the build package."""
+    """A row whose patch touches a package's sources sorts after every Python row, so the program is not compiled again for a Python row; the manifest's emission faults (05, 06, 08, 09, 10) and its compile faults (07, 15, 16, 17) patch the build package."""
     for row_id in ("05", "06", "07", "08", "09", "10", "15", "16", "17"):
         row = manifest_row(MANIFEST, row_id)
         assert row.compiles and all(
@@ -471,8 +471,8 @@ def test_a_row_inert_on_both_sides_is_not_covered(tmp_path):
 @pytest.mark.parametrize(
     "said",
     [
-        "engine.pipeline.kernel_exec.KernelBuildError: the kernel did not build (blood exited 1):",
-        "the conformance sweep failed: the sweep binary did not build (blood exited 1):",
+        "engine.tools.ams_program.BuildError: the program did not build (blood exited 1):",
+        "the conformance sweep failed: the program did not build (blood exited 1):",
     ],
 )
 def test_a_patch_whose_program_does_not_compile_is_stale_and_not_lost(tmp_path, said):
@@ -674,7 +674,7 @@ def test_the_kern_stage_resolves_over_every_rows_alphabet(store_spec, alphabet):
 
 
 def test_every_row_names_known_gates_and_an_existing_patch_to_the_packages():
-    """No effect file is a windows table's or its head's: both carry the stamp of the programs' sources, which any patch to a program changes, so a fault that does nothing would pass for one its gate missed."""
+    """No effect file is a windows table's or its head's: both carry the stamp of the program's sources, which any patch to a package changes, so a fault that does nothing would pass for one its gate missed."""
     assert MANIFEST.rows
     home = fault_kit.MANIFEST.parent / "faults"
     assert sorted(home.iterdir()) == sorted(row.patch_file for row in MANIFEST.rows)
@@ -901,7 +901,7 @@ def test_a_snapshot_puts_the_programs_back(tmp_path):
     """A faulted binary is replaced by the control's as the build's output is, so the next row compiles only what its own patch changes."""
     root = tmp_path / "tree"
     (root / "engine" / "out").mkdir(parents=True)
-    held = root / fault_kit.BLOOD_TARGET / "ams-kernel"
+    held = root / fault_kit.BLOOD_TARGET / "ams kernel"
     held.parent.mkdir(parents=True)
     held.write_text("clean")
     slot = tmp_path / "tree-slot"
@@ -914,7 +914,7 @@ def test_a_snapshot_puts_the_programs_back(tmp_path):
 
 
 def test_the_tree_takes_the_programs_whose_sources_it_holds(tmp_path):
-    """The HarfBuzz source and library come over with each program the tree's sources build, the HarfBuzz home again whenever the stamp of its tree or of its library moves. Neither a binary another edit's sources built nor a compiler store in the checkout's workspace comes over: the compiler ignores a store there, since it keeps each workspace's store in the user's cache. Nothing of what comes over dirties the tree, by the repository's own ignore files."""
+    """The HarfBuzz source and library come over with the program when the tree's sources build it, the HarfBuzz home again whenever the stamp of its tree or of its library moves. Neither a binary another edit's sources built nor a compiler store in the checkout's workspace comes over: the compiler ignores a store there, since it keeps each workspace's store in the user's cache. Nothing of what comes over dirties the tree, by the repository's own ignore files."""
     source = tmp_path / "main"
     source.mkdir()
     _git(source, "init", "-q")
@@ -941,10 +941,11 @@ def test_the_tree_takes_the_programs_whose_sources_it_holds(tmp_path):
         path.write_text(text)
     target = source / fault_kit.BLOOD_TARGET
     target.mkdir(parents=True, exist_ok=True)
-    for name in blood_build.PROGRAMS:
-        (target / name).write_text(f"{name} built")
-        sources = "stale" if name == "ams-spec" else blood_build.sources_digest(source, name)
-        build_record.record_path(target / name).write_text(build_record.record_text(target / name, sources))
+    built = target / blood_build.PROGRAM
+    built.write_text("built")
+    build_record.record_path(built).write_text(
+        build_record.record_text(built, blood_build.sources_digest(source))
+    )
     root = source / "var" / "perf" / "kit"
     store = source / "var" / "perf" / "controls"
     fault_kit.prepare_tree(source, root, store)
@@ -953,19 +954,13 @@ def test_the_tree_takes_the_programs_whose_sources_it_holds(tmp_path):
     kept = root / blood_harfbuzz.PACKAGE_HOME / blood_harfbuzz.LIB_DIR / blood_harfbuzz.ARCHIVE_STAMP_NAME
     assert kept.read_text() == "library\n"
     assert not (root / blood_build.WORKSPACE / ".blood").exists()
-    held = {name for name in blood_build.PROGRAMS if (root / fault_kit.BLOOD_TARGET / name).exists()}
-    assert held == set(blood_build.PROGRAMS) - {"ams-spec"}
-    for name in held:
-        binary = root / fault_kit.BLOOD_TARGET / name
-        assert build_record.current(
-            binary, build_record.record_path(binary), blood_build.sources_digest(root, name)
-        )
+    warm = root / fault_kit.BLOOD_TARGET / blood_build.PROGRAM
+    assert build_record.current(warm, build_record.record_path(warm), blood_build.sources_digest(root))
 
-    faulted = root / fault_kit.BLOOD_TARGET / "ams-kernel"
-    faulted.write_text("left faulted")
+    warm.write_text("left faulted")
     (home / harfbuzz_source.STAMP_NAME).write_text("another\n")
     fault_kit.prepare_tree(source, root, store)
-    assert faulted.read_text() == "ams-kernel built"
+    assert warm.read_text() == "built"
     assert (root / blood_harfbuzz.PACKAGE_HOME / harfbuzz_source.STAMP_NAME).read_text() == "another\n"
 
     (library / blood_harfbuzz.ARCHIVE_STAMP_NAME).write_text("recompiled\n")

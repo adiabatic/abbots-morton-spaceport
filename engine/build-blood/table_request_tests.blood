@@ -5,8 +5,8 @@ priv const HASH: str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 
 /// A build's request that holds, with one text replaced by another.
 priv fn build_request_text(from: str, to: str) -> str {
-    let key = "{\"format\": \"ams-table-reuse/2\", \"spec\": \"$HASH\", \"binary\": \"$HASH\", \"structure\": \"$HASH\", \"driver\": \"$HASH\"}"
-    let text = "{\"format\": \"ams-table-build-request/2\", \"kernel\": \"./k\", \"relink_lock\": \"l\", \"spec\": \"s\", \"directory\": \"d\", \"claims\": \"c\", \"inputs\": \"fp\", \"threads\": 3, \"seconds\": {\"kernel\": 1.5, \"relink\": 1, \"grace\": 1e-3}, \"record\": {\"structure\": \"$HASH\", \"code\": \"c\", \"width\": 3, \"runes\": 9}, \"reuse\": {\"force\": false, \"lines\": $key}}"
+    let key = "{\"format\": \"ams-table-reuse/3\", \"spec\": \"$HASH\", \"compiler\": \"$HASH\", \"structure\": \"$HASH\", \"driver\": \"$HASH\"}"
+    let text = "{\"format\": \"ams-table-build-request/2\", \"kernel\": \"./k\", \"relink_lock\": \"l\", \"spec\": \"s\", \"directory\": \"d\", \"claims\": \"c\", \"inputs\": \"fp\", \"threads\": 3, \"seconds\": {\"kernel\": 1.5, \"relink\": 1, \"grace\": 1e-3}, \"record\": {\"structure\": \"$HASH\", \"code\": \"c\", \"width\": 3, \"runes\": 9}, \"reuse\": {\"force\": false, \"lines\": $key, \"binary\": \"$HASH\"}}"
     assert text.contains(from)
     text.replace(from, to)
 }
@@ -59,10 +59,10 @@ test "every field of a build's request is held to its form" {
         ("\"structure\": \"$HASH\", \"code\"", "\"structure\": \"${"0".repeat(64)}\", \"code\"", "reuse.lines.structure is"), ("\"force\": false", "\"force\": false, \"more\": 1", "reuse holds \"more\""),
         ("\"spec\": \"$HASH\"", "\"spec\": \"ab\"", "reuse.lines.spec is \"ab\", not a SHA-256"), ("\"spec\": \"$HASH\"", "\"spec\": \"g${HASH[1..]}\"", "not a SHA-256"), ("\"spec\": \"$HASH\"", "\"spec\": \"/${HASH[1..]}\"", "not a SHA-256"),
         ("\"spec\": \"$HASH\"", "\"spec\": 7", "reuse.lines.spec is not a string"), (", \"driver\": \"$HASH\"}", "}", "reuse.lines has no driver"), ("\"driver\": \"$HASH\"}", "\"driver\": \"$HASH\", \"more\": \"\"}", "reuse.lines holds \"more\""),
-        ("ams-table-reuse/2", "ams-table-reuse/1", "reuse.lines is not an ams-table-reuse/2 key"), ("\"threads\": 3", "\"threads\": 1.0", "threads is 1.0, not an integer"), ("\"fp\"", "\"two words\"", "inputs is \"two words\""),
+        ("ams-table-reuse/3", "ams-table-reuse/1", "reuse.lines is not an ams-table-reuse/3 key"), ("\"threads\": 3", "\"threads\": 1.0", "threads is 1.0, not an integer"), ("\"fp\"", "\"two words\"", "inputs is \"two words\""),
         ("\"threads\": 3", "\"threads\": 18446744073709551615", "threads is 18446744073709551615, not an integer"), ("\"threads\": 3", "\"threads\": 99999999999999999999", "threads is "),
         ("\"threads\": 3", "\"threads\": 3, \"threads\": 3", "an object holds \"threads\" twice"), ("\"force\": false", "\"force\": true, \"force\": false", "an object holds \"force\" twice"),
-        ("\"grace\": 1e-3", "\"grace\": -1", "seconds.grace is -1"), ("\"binary\": \"$HASH\"", "\"binary\": \"${"A".repeat(64)}\"", "reuse.lines.binary is \"AAAA"),
+        ("\"grace\": 1e-3", "\"grace\": -1", "seconds.grace is -1"), ("\"compiler\": \"$HASH\"", "\"compiler\": \"${"A".repeat(64)}\"", "reuse.lines.compiler is \"AAAA"),
         ("\"driver\": \"$HASH\"}", "\"driver\": \"$HASH\", \"configs\": \"default\"}", "reuse.lines holds \"configs\", which it has no field for"),
     ] { assert build_refusal(from, to).contains(why) }
     let after = try parse_table_build(std.bytes.of_str("${build_request_text("d", "d")} {}"))
@@ -76,13 +76,13 @@ test "every field of a build's request is held to its form" {
 }
 
 test "a settle's request holds a key, the table digest and the files" {
-    let key = "{\"format\": \"ams-table-reuse/2\", \"spec\": \"$HASH\", \"binary\": \"$HASH\", \"structure\": \"$HASH\", \"driver\": \"$HASH\"}"
-    let text = "{\"format\": \"ams-table-settle-request/2\", \"directory\": \"d\", \"lines\": $key, \"pending\": {\"format\": \"ams-table-reuse/2\", \"lines\": $key, \"digest\": \"$HASH\", \"files\": {}}}"
+    let key = "{\"format\": \"ams-table-reuse/3\", \"spec\": \"$HASH\", \"compiler\": \"$HASH\", \"structure\": \"$HASH\", \"driver\": \"$HASH\"}"
+    let text = "{\"format\": \"ams-table-settle-request/2\", \"directory\": \"d\", \"lines\": $key, \"pending\": {\"format\": \"ams-table-reuse/3\", \"lines\": $key, \"digest\": \"$HASH\", \"files\": {}}}"
     let request = parse_table_settle(std.bytes.of_str(text))?
     assert request.pending.digest == HASH && request.lines == request.pending.lines && request.directory == "d"
     let pending = text.find("\"pending\"")?
     for (from, to, why) in [
-        ("{\"format\": \"ams-table-reuse/2\", \"lines\"", "{\"format\": \"x\", \"lines\"", "pending is not an ams-table-reuse/2 record"), ("\"files\": {}", "\"files\": []", "pending.files is not an object"), ("\"files\": {}", "\"files\": {}, \"more\": 1", "pending holds \"more\""),
+        ("{\"format\": \"ams-table-reuse/3\", \"lines\"", "{\"format\": \"x\", \"lines\"", "pending is not an ams-table-reuse/3 record"), ("\"files\": {}", "\"files\": []", "pending.files is not an object"), ("\"files\": {}", "\"files\": {}, \"more\": 1", "pending holds \"more\""),
         ("\"digest\": \"$HASH\"", "\"digest\": 3", "pending.digest is not a string"), ("\"digest\": \"$HASH\"", "\"digest\": \"ab\"", "pending.digest is \"ab\", not a SHA-256"), ("\"digest\": \"$HASH\", ", "", "pending has no digest"),
         ("\"files\": {}", "\"files\": {\"a\": \"b\"}", "pending.files.a is \"b\", not a SHA-256"), (text[pending + 11..text.len() - 1].clone(), "null", "pending is not an object"),
     ] {
@@ -96,7 +96,7 @@ test "a settle's request holds a key, the table digest and the files" {
 test "a record is written over lines of its own, with its keys in the order they came in" {
     let lines: Vec<NamedText> = [NamedText { name: "format", value: TABLE_REUSE_FORMAT }, NamedText { name: "spec", value: "s" }]
     let record = PendingRecord { lines, digest: "1", files: [NamedText { name: "joins-every-set.tsv", value: "2" }, NamedText { name: "a", value: "3" }] }
-    assert record.document() == "{\n \"format\": \"ams-table-reuse/2\",\n \"lines\": {\n  \"format\": \"ams-table-reuse/2\",\n  \"spec\": \"s\"\n },\n \"digest\": \"1\",\n \"files\": {\n  \"joins-every-set.tsv\": \"2\",\n  \"a\": \"3\"\n }\n}\n"
+    assert record.document() == "{\n \"format\": \"ams-table-reuse/3\",\n \"lines\": {\n  \"format\": \"ams-table-reuse/3\",\n  \"spec\": \"s\"\n },\n \"digest\": \"1\",\n \"files\": {\n  \"joins-every-set.tsv\": \"2\",\n  \"a\": \"3\"\n }\n}\n"
 }
 
 test "a span of time is said in seconds" {

@@ -1,4 +1,4 @@
-// The tests of `ams-build run` beside the commands of its sections, and of the message, the files and the peaks that each red and each stop leaves. They use the benches of `run_whole_tests.blood`, whose tests are of the order of a run's stages and of what a run that dies leaves.
+// The tests of `ams run` beside the commands of its sections, and of the message, the files and the peaks that each red and each stop leaves. They use the benches of `run_whole_tests.blood`, whose tests are of the order of a run's stages and of what a run that dies leaves.
 namespace ams_build
 
 /// Runs the command `run` over a request.
@@ -55,7 +55,7 @@ pub fn WholeBench.unfired(bench: WholeBench, failed: str) -> str needs { std.sys
 
 /// The caller's request to record the table of a build that passed.
 pub fn WholeBench.settling(bench: WholeBench, pending: str) -> str {
-    let start = (bench.request.find("\"lines\":{\"format\":\"ams-table-reuse/2\"") ?? 0) + 8
+    let start = (bench.request.find("\"lines\":{\"format\":\"ams-table-reuse/3\"") ?? 0) + 8
     let end = (bench.request.find_from("}", start) ?? 0) + 1
     assert start > 8 && end > start
     let text = "{\"format\":\"ams-table-settle-request/2\",\"directory\":\"${bench.tables}\",\"pending\":$pending,\"lines\":${bench.request[start..end]}"
@@ -191,7 +191,7 @@ test "a finding of the replay, of the witnesses or of the walk has its message" 
         let bench = WholeBench.new(dir.path())?
         let request = bench.unchecked()
         bench.hook("replay-strings", WHOLE_FINDS)?
-        assert bench.command_run(request)?.red_message() == "the string replay found the tables incomplete: ams-kernel: 1 first-match-wins replay disagreement(s) over the swept texts"
+        assert bench.command_run(request)?.red_message() == "the string replay found the tables incomplete: ams kernel: 1 first-match-wins replay disagreement(s) over the swept texts"
         bench.hook("replay-strings", "")?
         let fired = bench.read("answer.witness-rules")
         bench.write("answer.witness-rules", bench.unfired("a rule")?)?
@@ -326,7 +326,7 @@ pub fn WholeBench.stops_in(bench: WholeBench, verbs: [str], committed: bool) nee
     for verb in verbs {
         let _ = bench.stopped_in(verb, std.os.SIGTERM)?
         let told = bench.read("errors")
-        assert told.split("ams-build: ").len() == 2 && told.ends_with("ams-build: stopped by SIGTERM\n")
+        assert told.split("ams: ").len() == 2 && told.ends_with("ams: stopped by SIGTERM\n")
         assert bench.there("tables/windows-${ams_kernel.EVERY_SET}.tsv.gz.head") == committed
     }
 }
@@ -390,7 +390,7 @@ test "a run whose request does not hold changes nothing, and takes one request" 
         let mistaken: Vec<Vec<str>> = [["run"], ["run", "--timings", "x"], ["run", "a", "b"]]
         for words in mistaken {
             let end = bench.command(words)?
-            assert end.status == 2 && end.answer == "" && end.errors.contains("ams-build run <request>")
+            assert end.status == 2 && end.answer == "" && end.errors.contains("ams run <request>")
         }
         assert bench.begun_kernels() == "" && bench.hashes()? == before
     }

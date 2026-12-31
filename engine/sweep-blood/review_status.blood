@@ -1,4 +1,4 @@
-// The review corpus's readiness, `ams-sweep review-status <request>`: whether the corpus of the table diff may be reviewed and accepted. `make verdict-ready` prints it, the review server answers `/status` with it, and the accept refuses while it fails (`engine/review/status.py` writes the request and reads the answer).
+// The review corpus's readiness, `ams sweep review-status <request>`: whether the corpus of the table diff may be reviewed and accepted. `make verdict-ready` prints it, the review server answers `/status` with it, and the accept refuses while it fails (`engine/review/status.py` writes the request and reads the answer).
 //
 // The caller gives what is Python's or git's to know: the components of the build's inputs as they are now, and which commit last changed the tracked pointer. The rest is read here: the corpus's manifest, the artifact cycle's summary, the pointer and the current snapshot, the verdict store and its orphan documents, and who holds the cycle's pass lock.
 //
@@ -37,7 +37,7 @@ priv const CORPUS_REMEDY: str = "make artifact-cycle"
 priv const REMAKE_REMEDY: str = "make review-snapshot-remake"
 priv const RETAKE_REMEDY: str = "make review-accept ARGS='--apply --retake'"
 priv const ACCEPT_REMEDY: str = "make review-accept ARGS=--apply"
-priv const COMPONENTS_REMEDY: str = "when the process asking predates a change to fingerprint.TABLE_DIFF_COMPONENTS, start it again; otherwise hold TABLE_DIFF_COMPONENTS in engine/sweep-blood/review_status.blood to fingerprint.TABLE_DIFF_COMPONENTS, then make sweep-build"
+priv const COMPONENTS_REMEDY: str = "when the process asking predates a change to fingerprint.TABLE_DIFF_COMPONENTS, start it again; otherwise hold TABLE_DIFF_COMPONENTS in engine/sweep-blood/review_status.blood to fingerprint.TABLE_DIFF_COMPONENTS, then make ams"
 
 /// What git says of the tracked pointer: the last commit that changed it, and the digest that the pointer names there.
 pub struct PointerGit {

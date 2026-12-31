@@ -112,7 +112,7 @@ def gate_side_paths(repo_root: Path) -> set[Path]:
 
 
 def pipeline_code_paths(repo_root: Path) -> list[Path]:
-    """Return the Python the `pipeline_code` component hashes: engine/pipeline, whole, and the gate-side tools modules (`GATE_SIDE_TOOLS_MODULES`), which run and decode the pin checker and the kern inventory's position check, write the conformance sweep's facts and run its driver. The programs' sources are in the component beside them, through `hash_code`: the kernel, the spec loader every build loads the rune files through, and `ams-build`, whose after-tables run every build makes and whose font compile (`engine/build-blood/compile.blood`) writes the fonts. A whole tree is hashed instead of a list of imported modules, because such a list goes stale when an import is added, and over-invalidating is the safe error. `table_code_paths` leaves the gate-side modules out (`gate_side_paths`)."""
+    """Return the Python the `pipeline_code` component hashes: engine/pipeline, whole, and the gate-side tools modules (`GATE_SIDE_TOOLS_MODULES`), which run and decode the pin checker and the kern inventory's position check, write the conformance sweep's facts and run its driver. The program's sources are in the component beside them, through `hash_code`: the kernel, the spec loader every build loads the rune files through, and the font builder, whose after-tables run every build makes and whose font compile (`engine/build-blood/compile.blood`) writes the fonts. A whole tree is hashed instead of a list of imported modules, because such a list goes stale when an import is added, and over-invalidating is the safe error. `table_code_paths` leaves the gate-side modules out (`gate_side_paths`)."""
     root = Path(repo_root)
     return sorted((root / "engine" / "pipeline").glob("*.py")) + [
         root / relative for relative in GATE_SIDE_TOOLS_MODULES
@@ -136,12 +136,18 @@ REVIEW_NON_BUILD_MODULES = frozenset(
 )
 
 
-# The engine/tools modules the corpus build runs that build or spawn the sweep binary, whose `review-corpus` builds the corpus, as repo-relative paths: the build-and-spawn leaf, and the fetch of the HarfBuzz source the binary's HarfBuzz library is compiled from, which `review_code_lines` also pins by the lock's hash. engine/test_review_code_closure.py checks that the build reaches each, and that every module it reaches outside engine/review and engine/pipeline is one of these or a width or telemetry module.
-REVIEW_TOOL_MODULES = frozenset({"engine/tools/sweep_binary.py", "engine/tools/harfbuzz_source.py"})
+# The engine/tools modules the corpus build runs that build or start the program, whose `ams sweep review-corpus` builds the corpus, as repo-relative paths: the module that builds it, the one that starts its sweep commands, and the fetch of the HarfBuzz source the binary's HarfBuzz library is compiled from, which `review_code_lines` also pins by the lock's hash. engine/test_review_code_closure.py checks that the build reaches each, and that every module it reaches outside engine/review and engine/pipeline is one of these or a width or telemetry module.
+REVIEW_TOOL_MODULES = frozenset(
+    {
+        "engine/tools/ams_program.py",
+        "engine/tools/sweep_binary.py",
+        "engine/tools/harfbuzz_source.py",
+    }
+)
 
 
 def review_code_paths(repo_root: Path) -> list[Path]:
-    """Return the code the corpus build runs that no other component of its fingerprint covers: engine/review/*.py without `REVIEW_NON_BUILD_MODULES`, the modules the corpus build never imports, so an edit the build cannot execute does not make the corpus stale: the command line and the binary's caller; and the engine/tools modules `REVIEW_TOOL_MODULES` names, which build and spawn the sweep binary. The sources of the binary, which builds the corpus (`ams-sweep review-corpus`), are in the component through `blood_build.key_lines` (`review_code_lines`). serve.py is the dev server and verdict_store.py the store it keeps; status.py is the readiness check, store_lock.py the lock every writer of the verdict store holds, and landing.py writes the command line of the land, which moves a pass's corpus into place and carries the store onto it in the sweep binary. accept.py accepts a table-diff corpus's changes by taking a new snapshot of the accepted build, and remakes a missing snapshot, and accept_sweep.py runs the accept's sweep in a process of the sweep binary, which writes its record, which the build reads through sweep_record.py. kern_routes.py is the server's kerning routes and kern_writer.py the block writer and journal they write through, which read `engine/out/build` and the rune files, write the rune files' `kern:` blocks and `var/kern/`, and touch nothing of the corpus; kern_changes.py reads which kern values differ from the accepted build's and which of those are approved, for those routes, the readiness check and the accept. unit_ids.py makes unit ids for the hand-written fixture corpus's restamp and for tests; the binary makes a corpus's. engine/test_review_code_closure.py checks this set in both directions against the import graph of build.py."""
+    """Return the code the corpus build runs that no other component of its fingerprint covers: engine/review/*.py without `REVIEW_NON_BUILD_MODULES`, the modules the corpus build never imports, so an edit the build cannot execute does not make the corpus stale: the command line and the binary's caller; and the engine/tools modules `REVIEW_TOOL_MODULES` names, which build the program and start its sweep commands. The program's sources, which build the corpus (`ams sweep review-corpus`), are in the component through `blood_build.key_lines` (`review_code_lines`). serve.py is the dev server and verdict_store.py the store it keeps; status.py is the readiness check, store_lock.py the lock every writer of the verdict store holds, and landing.py writes the command line of the land, which moves a pass's corpus into place and carries the store onto it (`ams sweep land`). accept.py accepts a table-diff corpus's changes by taking a new snapshot of the accepted build, and remakes a missing snapshot, and accept_sweep.py runs the accept's sweep, `ams sweep accept-sweep`, which writes its record, which the build reads through sweep_record.py. kern_routes.py is the server's kerning routes and kern_writer.py the block writer and journal they write through, which read `engine/out/build` and the rune files, write the rune files' `kern:` blocks and `var/kern/`, and touch nothing of the corpus; kern_changes.py reads which kern values differ from the accepted build's and which of those are approved, for those routes, the readiness check and the accept. unit_ids.py makes unit ids for the hand-written fixture corpus's restamp and for tests; the binary makes a corpus's. engine/test_review_code_closure.py checks this set in both directions against the import graph of build.py."""
     root = Path(repo_root)
     return sorted(
         path
@@ -151,7 +157,7 @@ def review_code_paths(repo_root: Path) -> list[Path]:
 
 
 def harfbuzz_pin_line(repo_root: Path) -> str:
-    """Return the line that names the HarfBuzz the sweep binary links: the uharfbuzz sdist `uv.lock` pins, by version and SHA-256 (`harfbuzz_source.locked_pin`), whose source the sweep package's library is compiled from and which the Python `Shaper` runs as a wheel of the same version. A lock that does not read, or pins no such sdist, gives a line saying so, so the value stays computable over a tree without a lock."""
+    """Return the line that names the HarfBuzz the program links: the uharfbuzz sdist `uv.lock` pins, by version and SHA-256 (`harfbuzz_source.locked_pin`), whose source the sweep package's library is compiled from and which the Python `Shaper` runs as a wheel of the same version. A lock that does not read, or pins no such sdist, gives a line saying so, so the value stays computable over a tree without a lock."""
     try:
         pin = harfbuzz_source.locked_pin(Path(repo_root) / "uv.lock")
     except harfbuzz_source.HarfBuzzSourceError:
@@ -160,7 +166,7 @@ def harfbuzz_pin_line(repo_root: Path) -> str:
 
 
 def review_code_lines(repo_root: Path) -> list[str]:
-    """Return the sorted lines the `review_code` component hashes: `path_lines` over `review_code_paths`, each code file projected by `code_file_digest` as every component's is, `harfbuzz_pin_line`, and the programs' lines (`blood_build.key_lines`)."""
+    """Return the sorted lines the `review_code` component hashes: `path_lines` over `review_code_paths`, each code file projected by `code_file_digest` as every component's is, `harfbuzz_pin_line`, and the program's lines (`blood_build.key_lines`)."""
     root = Path(repo_root)
     return sorted(
         [
@@ -254,7 +260,7 @@ def hash_paths(repo_root: Path, paths: list[Path]) -> str:
 
 
 def hash_code(repo_root: Path, paths: list[Path]) -> str:
-    """`hash_paths` over code that runs the programs, with the lines that name their sources after it (`blood_build.key_lines`)."""
+    """`hash_paths` over code that runs the program, with the lines that name its sources after it (`blood_build.key_lines`)."""
     return digest_lines([*path_lines(repo_root, paths), *blood_build.key_lines(repo_root)])
 
 
@@ -644,14 +650,14 @@ def rune_digests(repo_root: Path) -> dict[str, str]:
 
 
 def table_code_paths(repo_root: Path) -> list[Path]:
-    """Return `pipeline_code_paths` without the gate-side code (`gate_side_paths`): the code half of `tables_value`, beside the programs' lines (`hash_code`). Everything that can change a table or the font stays. A file leaves only when it is gate-side, and engine/test_build_code_closure.py checks that the build never reaches one."""
+    """Return `pipeline_code_paths` without the gate-side code (`gate_side_paths`): the code half of `tables_value`, beside the program's lines (`hash_code`). Everything that can change a table or the font stays. A file leaves only when it is gate-side, and engine/test_build_code_closure.py checks that the build never reaches one."""
     root = Path(repo_root)
     gate_side = gate_side_paths(root)
     return [path for path in pipeline_code_paths(root) if path not in gate_side]
 
 
 def tables_value(repo_root: Path) -> str:
-    """Return the content key over everything the decision-table fixpoint and the font compile read: `data_value` and the hash of `table_code_paths`. A serialized window enumeration carries it, and the conformance sweep stops with an error when it no longer matches. It is narrower than the Stage A record: the gate-side code (`gate_side_paths`) feeds no table, so editing it keeps the enumeration. The contact allow-list is in neither, and a rune's kern block is in no data line at all (`rune_file_digest` leaves it out): the kernel's spec dump leaves it out (`model.KERNEL_FIELD`), and only the kern stage, which runs after the tables exist, reads it: `ams-build`'s glyph chain and kern inventory (`engine/build-blood/kern_stage.blood`), and `engine/pipeline/kern.py` and the kernel's kern resolution through the kern request (`kernel_io.kern_request_json`) for the review server, none of which a table key reads."""
+    """Return the content key over everything the decision-table fixpoint and the font compile read: `data_value` and the hash of `table_code_paths`. A serialized window enumeration carries it, and the conformance sweep stops with an error when it no longer matches. It is narrower than the Stage A record: the gate-side code (`gate_side_paths`) feeds no table, so editing it keeps the enumeration. The contact allow-list is in neither, and a rune's kern block is in no data line at all (`rune_file_digest` leaves it out): the kernel's spec dump leaves it out (`model.KERNEL_FIELD`), and only the kern stage, which runs after the tables exist, reads it: the font builder's glyph chain and kern inventory (`engine/build-blood/kern_stage.blood`), and `engine/pipeline/kern.py` and the kernel's kern resolution through the kern request (`kernel_io.kern_request_json`) for the review server, none of which a table key reads."""
     root = Path(repo_root)
     lines = (
         f"table_data\t{data_value(root)}",
@@ -682,7 +688,7 @@ def font_inputs_value(repo_root: Path) -> str:
 def table_diff_values(
     repo_root: Path, snapshot_record: Path | None, tables: str | None, *, accept_sweep: str
 ) -> dict:
-    """Return the table-diff corpus's inputs fingerprint (`TABLE_DIFF_COMPONENTS`): `snapshot`, the sha256 of the record of the snapshot it compares against (`engine/review/snapshot.py`), None with no snapshot; `tables`, the tables' stamp, which the build copies from the windows heads of the build it compares and the readiness check recomputes from the sources (`run_build.tables_inputs`); `font_inputs` (`font_inputs_value`); `review_code`, the review code the build runs and the programs it scans with (`review_code_value`); `static`, the app's files (`static_paths`); and `accept_sweep`, which the caller gives: the digest of the accept's four-letter sweep record that applies to these inputs, or its fixed value when none applies or the one that applies found nothing (`engine/review/sweep_record.py`'s `component`)."""
+    """Return the table-diff corpus's inputs fingerprint (`TABLE_DIFF_COMPONENTS`): `snapshot`, the sha256 of the record of the snapshot it compares against (`engine/review/snapshot.py`), None with no snapshot; `tables`, the tables' stamp, which the build copies from the windows heads of the build it compares and the readiness check recomputes from the sources (`run_build.tables_inputs`); `font_inputs` (`font_inputs_value`); `review_code`, the review code the build runs and the program it scans with (`review_code_value`); `static`, the app's files (`static_paths`); and `accept_sweep`, which the caller gives: the digest of the accept's four-letter sweep record that applies to these inputs, or its fixed value when none applies or the one that applies found nothing (`engine/review/sweep_record.py`'s `component`)."""
     root = Path(repo_root)
     record = Path(snapshot_record) if snapshot_record is not None else None
     return {

@@ -1,4 +1,4 @@
-"""Fetch the HarfBuzz source the programs that shape text are compiled against: the `harfbuzz/src` tree inside the uharfbuzz sdist that `uv.lock` pins. `uv.lock` is the one authority on the HarfBuzz version, for the Python `Shaper` through the uharfbuzz wheel and for the programs through this tree, so a uharfbuzz bump moves both.
+"""Fetch the source of the HarfBuzz library that the program links: the `harfbuzz/src` tree inside the uharfbuzz sdist that `uv.lock` pins. `uv.lock` is the one authority on the HarfBuzz version, for the Python `Shaper` through the uharfbuzz wheel and for the program through this tree, so a uharfbuzz bump moves both.
 
 `ensure_source` downloads the sdist from the URL the lock names, refuses it unless its SHA-256 is the lock's, and unpacks the tree to `engine/harfbuzz/uharfbuzz-<version>/src`, beside a `sdist.sha256` stamp that holds the hash. The stamp is written last, so a tree with the lock's hash in its stamp is whole, and a call that finds one does nothing and reaches no network. The sweep package links a library compiled from a copy of it inside `engine/sweep-blood` (`engine/tools/blood_harfbuzz.py`).
 

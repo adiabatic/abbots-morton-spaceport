@@ -1,4 +1,4 @@
-"""The fonts of `ams-build compile` hold what the kept readings say: every case of `engine/fixtures/make_compile_readings.py`, compiled by the program and read through fontTools, a reader the program shares no code with, against `engine/fixtures/compile/<case>.json`.
+"""The fonts of `ams compile` hold what the kept readings say: every case of `engine/fixtures/make_compile_readings.py`, compiled by the program and read through fontTools, a reader the program shares no code with, against `engine/fixtures/compile/<case>.json`.
 
 Each case is a run of a case folder of `engine/build-blood/fixtures/compile-runs/`, whose bytes `make blood-compare ARGS=--runs` compares between two commits; a reading tells what a font holds, and can be checked by eye. What Mono takes from Departure Mono, its glyphs and its layout tables, is held to `reference/DepartureMono-Regular.otf` itself. The last tests show that a reading notices a change to each part of a font.
 """
@@ -16,12 +16,12 @@ from fontTools.ttLib import TTFont
 from fontTools.ttLib.tables.DefaultTable import DefaultTable
 
 from engine.fixtures import make_compile_readings as readings
-from engine.pipeline import build_exec
+from engine.tools import ams_program
 
 
 @pytest.fixture(scope="module", autouse=True)
 def _built() -> None:
-    build_exec.ensure_built()
+    ams_program.ensure_built()
 
 
 @pytest.mark.parametrize("case", readings.CASES)

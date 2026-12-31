@@ -1,4 +1,4 @@
-"""Tests of the sweeps over the combinations of stylistic sets no settlement configuration holds (`conform.combined_configs`): whole gate:conform sweeps in the binaries over fonts of the mini alphabet, and the counts of the texts each combination needs against every text spelled. The roster itself is engine/test_conform.py's, the driver's units and counts are also held by the sweep package's own tests (engine/sweep-blood/sweep_request_tests.blood), and the deep sweep's plan by engine/test_deep_sweep.py."""
+"""Tests of the sweeps over the combinations of stylistic sets no settlement configuration holds (`conform.combined_configs`): whole gate:conform sweeps by the real program over fonts of the mini alphabet, and the counts of the texts each combination needs against every text spelled. The roster itself is engine/test_conform.py's, the driver's units and counts are also held by the sweep package's own tests (engine/sweep-blood/sweep_request_tests.blood), and the deep sweep's plan by engine/test_deep_sweep.py."""
 
 import itertools
 from pathlib import Path

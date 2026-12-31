@@ -43,7 +43,7 @@ def bench(tmp_path, monkeypatch):
     monkeypatch.setattr(conform, "renamed_runes", lambda spec, config: frozenset({"qsTea"}))
     monkeypatch.delenv("AMS_DEEP_REPLAY_MEMO_WINDOWS", raising=False)
     monkeypatch.delenv("AMS_DEEP_REPLAY_THREADS", raising=False)
-    monkeypatch.setattr(deep_replay.kernel_exec, "ensure_built", lambda: None)
+    monkeypatch.setattr(deep_replay.ams_program, "ensure_current", lambda: None)
     monkeypatch.setattr(deep_replay, "ROOT", tmp_path)
     monkeypatch.setattr(cycle_paths, "DEEP_REPLAY_GREEN", store)
     monkeypatch.setattr(deep_replay, "tables_stamped", lambda: True)

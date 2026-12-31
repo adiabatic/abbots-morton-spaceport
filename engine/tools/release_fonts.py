@@ -13,7 +13,7 @@ The version is the `version` scalar of glyph_data/metadata.yaml as written (`16.
 - FONTLOG.md has no `### <version>` section with text in it (`changelog_section`), which `--apply` uploads as the draft's notes and the workflow publishes with the draft, or has text under `### Unreleased` (`bump_version.UNRELEASED`): the fonts may hold those changes, and the notes would leave them out;
 - a published release for the tag exists, the tag is on origin, or a local tag of that name names another commit.
 
-A draft release for the tag may exist, and `--apply` deletes it. `--apply` then creates the draft release for the tag, targeting HEAD's commit, titled with the tag and with the FONTLOG section as its notes, uploads the six OTFs from site/ and `fonts.json` (`MANIFEST_FORMAT`: the commit, the version, `blood` and the version of the compiler that built the programs that built the fonts, which `verify` does not read and an older release's manifest does not hold, and each font's file name, size and sha256), and checks the draft's assets against what it uploaded by name, size and, where GitHub reports it, digest. It never tags or pushes: it prints the two commands that finish the release, `git tag release/<version> <commit>` and `git push origin release/<version>`. Every `git` and `gh` call goes through `run_command`, which the tests replace.
+A draft release for the tag may exist, and `--apply` deletes it. `--apply` then creates the draft release for the tag, targeting HEAD's commit, titled with the tag and with the FONTLOG section as its notes, uploads the six OTFs from site/ and `fonts.json` (`MANIFEST_FORMAT`: the commit, the version, `blood` and the version of the compiler that built the program that built the fonts, which `verify` does not read and an older release's manifest does not hold, and each font's file name, size and sha256), and checks the draft's assets against what it uploaded by name, size and, where GitHub reports it, digest. It never tags or pushes: it prints the two commands that finish the release, `git tag release/<version> <commit>` and `git push origin release/<version>`. Every `git` and `gh` call goes through `run_command`, which the tests replace.
 
 `--rehearse` is the rehearsal form, which exercises the workflow's GitHub steps with no public effect. It makes the same checks and the same calls, and uploads the same six fonts and manifest, to a draft release for the tag `rehearsal/<version>-<commit>` (`REHEARSAL_PREFIX` and the first `SHORT_COMMIT` hex digits of HEAD), titled and noted as a rehearsal that is safe to delete. The workflow's tag push takes only `release/*` tags, and the draft's tag is never created, so no push can publish it. It relaxes the refusals that exist only to protect a release, printing each one it relaxes as `relaxed`: a suite that has not passed, the copyright year, a published release for the version, what FONTLOG.md holds, and the version's tag on origin or here; it replaces only a draft for its own tag. It keeps every other refusal and adds one: HEAD must be the tip of a branch of origin as last fetched, because the rehearsal run checks out that branch's tip and checks fonts.json's commit against it. In place of the two finishing commands it prints the `gh workflow run` command that starts the workflow's rehearsal on that branch (`rehearsal_run_command`), and it never starts it. `--rehearse --delete` lists the rehearsal drafts, and with `--apply` deletes each one after reading it back by id as a draft whose tag starts with `REHEARSAL_PREFIX` (`rehearsal_problem`), so it never deletes a published release or a release whose tag starts with `release/`.
 
@@ -33,8 +33,8 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from engine.pipeline import build_exec, build_family, compile_exec, fingerprint, spec_exec, spec_load
-from engine.tools import blood_build, build_fonts
+from engine.pipeline import build_family, compile_exec, fingerprint, spec_load
+from engine.tools import ams_program, blood_build, build_fonts
 from engine.tools.bump_version import (
     UNRELEASED,
     VERSION_FORM,
@@ -195,11 +195,11 @@ def font_version(path: Path) -> str:
 
 
 def fonts_staleness(root: Path = REPO_ROOT) -> str | None:
-    """Why the six fonts in `root`'s site/ are not what `make all` publishes for the tree on disk, or None when they are: the build's Senior is current and site/'s Senior is its copy, and site/'s Mono and Junior hold the bytes a build of them writes now, which builds into a scratch directory so that a dry run writes nothing. A spec loader's or build binary that does not build or run, which the checks need, is the reason too, named as the binary's failure."""
+    """Why the six fonts in `root`'s site/ are not what `make all` publishes for the tree on disk, or None when they are: the build's Senior is current and site/'s Senior is its copy, and site/'s Mono and Junior hold the bytes a build of them writes now, which builds into a scratch directory so that a dry run writes nothing. A program that does not build, or a spec load or a font compile that fails, which the checks need, is the reason too, named as a failure."""
     try:
         reason = build_fonts.senior_staleness(root)
-    except (spec_exec.SpecBuildError, spec_exec.SpecRunError) as error:
-        return f"the spec loader's binary failed: {error}"
+    except (ams_program.BuildError, ams_program.RunError) as error:
+        return f"ams failed: {error}"
     if reason is not None:
         return f"the build's Senior is not current: {reason}"
     expected = {
@@ -214,10 +214,8 @@ def fonts_staleness(root: Path = REPO_ROOT) -> str | None:
                 expected[path.name] = fingerprint.file_sha256(path)
     except (build_family.FamilyBuildError, spec_load.SpecError, compile_exec.FontCompileError) as error:
         return f"Mono and Junior do not build: {error}"
-    except (spec_exec.SpecBuildError, spec_exec.SpecRunError) as error:
-        return f"the spec loader's binary failed: {error}"
-    except (build_exec.CompileError, build_exec.RunError) as error:
-        return f"the build binary failed: {error}"
+    except (ams_program.BuildError, ams_program.RunError) as error:
+        return f"ams failed: {error}"
     site = root / SITE
     differ = [
         f"site/{name}"

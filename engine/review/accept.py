@@ -1,6 +1,6 @@
 """Accept the table-diff corpus's changes, and remake the accepted snapshot on a machine without it.
 
-The accept, `uv run python -m engine.review.accept [--apply] [--retake]` (`make review-accept`), makes the build the corpus shows the accepted one. Without `--apply` it is a dry run: it prints every refusal `--apply` would make and what `--apply` would write, writes nothing but the accept sweep's record (below), and exits 1 when `--apply` would refuse. It builds nothing: it reads the store and plans the writes in the sweep binary (`accept_plan`), and with a binary that is not the one its sources build it says so in their place, naming `make sweep-build`, and exits 1, as it does, naming the wait, when a build of the binary holds its relink lock longer than `sweep_binary.BUSY_WAIT_SECONDS`. Its refusals, each with nothing written but that record, in this order:
+The accept, `uv run python -m engine.review.accept [--apply] [--retake]` (`make review-accept`), makes the build the corpus shows the accepted one. Without `--apply` it is a dry run: it prints every refusal `--apply` would make and what `--apply` would write, writes nothing but the accept sweep's record (below), and exits 1 when `--apply` would refuse. It builds nothing: it reads the store and plans the writes with `ams sweep accept-apply` (`accept_plan`), and with a binary that is not the one its sources build it says so in their place, naming `make ams`, and exits 1, as it does, naming the wait, when a build holds the relink lock longer than `sweep_binary.BUSY_WAIT_SECONDS`. Its refusals, each with nothing written but that record, in this order:
 
 - the corpus under engine/out/review has no manifest that reads;
 - `make verdict-ready`'s blocking checks fail (`store_guards.readiness_refusal`), among them the snapshot row and the freshness of the corpus against the sources;
@@ -12,9 +12,9 @@ The accept, `uv run python -m engine.review.accept [--apply] [--retake]` (`make 
 
 A kern change takes no verdict, so none refuses the accept, but a first line says how many of them the author has not approved in the kerning view (`engine/review/kern_changes.py`).
 
-Once the refusals before it are clear, the accept, dry run and `--apply` alike, holds the pass lock and runs the accept's sweep (`engine/review/accept_sweep.py`) when no record answers for the current inputs, in one process of the sweep binary: the window diff, which compares the snapshot's windows rows with the build's and makes witness texts for every cell change, whatever context it needs (`engine/sweep-blood/window_diff.blood`), then the shaping of those witnesses beside the corpus build's candidates, which writes what it finds that no candidate of the corpus build shows to var/review/accept-sweep.json (`engine/review/sweep_record.py`), and prints each cell change no text shows. A record that already answers is read instead, so a second accept over the same inputs sweeps nothing. While a refusal before it stands, the dry run only reads the record. The sweep takes minutes, so once it is done both read the corpus again and match it with the build again (`match_refusal`). `--retake` skips the sweep with the verdict checks.
+Once the refusals before it are clear, the accept, dry run and `--apply` alike, holds the pass lock and runs the accept's sweep (`engine/review/accept_sweep.py`) when no record answers for the current inputs, in one `ams sweep accept-sweep` process: the window diff, which compares the snapshot's windows rows with the build's and makes witness texts for every cell change, whatever context it needs (`engine/sweep-blood/window_diff.blood`), then the shaping of those witnesses beside the corpus build's candidates, which writes what it finds that no candidate of the corpus build shows to var/review/accept-sweep.json (`engine/review/sweep_record.py`), and prints each cell change no text shows. A record that already answers is read instead, so a second accept over the same inputs sweeps nothing. While a refusal before it stands, the dry run only reads the record. The sweep takes minutes, so once it is done both read the corpus again and match it with the build again (`match_refusal`). `--retake` skips the sweep with the verdict checks.
 
-`--apply`, holding the pass lock, runs the section that holds the store's lock in the sweep binary (`ams-sweep accept-apply`, which the head of `engine/sweep-blood/accept_apply.blood` describes, through `accept_apply`), with a lifeline. It takes the store's lock, waiting for it, the path every writer of the store but the review server's saves takes, so it runs while the review server listens, which answers a save made meanwhile with a retryable 503; it checks the verdicts again, and before it installs the snapshot it compares the staged copy's font and tables' stamp with the corpus's, and for `--retake` with the build it checked, so a build that changes after every check above is refused with the snapshot, the pointer and the store as they were; then it:
+`--apply`, holding the pass lock, runs the section that holds the store's lock in the program (`ams sweep accept-apply`, which the head of `engine/sweep-blood/accept_apply.blood` describes, through `accept_apply`), with a lifeline. It takes the store's lock, waiting for it, the path every writer of the store but the review server's saves takes, so it runs while the review server listens, which answers a save made meanwhile with a retryable 503; it checks the verdicts again, and before it installs the snapshot it compares the staged copy's font and tables' stamp with the corpus's, and for `--retake` with the build it checked, so a build that changes after every check above is refused with the snapshot, the pointer and the store as they were; then it:
 
 1. takes a snapshot of engine/out/build into a staging directory under var/keep/review-snapshot renamed into place, keeping the snapshot it replaces as the previous one;
 2. writes the tracked pointer, engine/review-snapshot.json, naming it, which goes into the commit with the edit it accepts, so the commit that last changed the pointer is the one the snapshot stands for (`snapshot.pointer_commit`);
@@ -25,7 +25,7 @@ The dry run reads the store and plans those writes in the binary too (`accept_pl
 
 `--retake` skips the verdict refusals and the readiness and corpus refusals, for a snapshot-format bump, which leaves no snapshot this checkout reads, and for a snapshot no build of its commit remakes, both of which leave the snapshot row failing and the corpus stale. It checks instead that engine/out/build's tables carry the stamp the sources on disk give (`run_build.tables_inputs`), and that the build there is one green build of them (`engine/review/settled_build.py`), so the snapshot is of this tree's build and not of one build's tables beside another's font, and it prints the span it accepts unreviewed: the commit the old snapshot stands for, or that none is known, and the corpus's counts when it can read them. The snapshot it installs is of the build that check read, by its font and its tables' stamp (`build_marks`).
 
-The remake, `uv run python -m engine.review.accept remake [--rev REV] [--home DIR]` (`make review-snapshot-remake`), installs the snapshot the pointer names on a clone or machine without it; a cycle pass on such a machine runs it unless the snapshot it takes of engine/out/build, before it plans or once its run_build is done, installs in its place (`install_built`; `artifact_cycle.install_accepted_snapshot` says which pass takes one and when). It reads the pointer at `--rev`, by default the last commit that changed it (`snapshot.last_pointer_commit`); a snapshot under the home that already holds the pointer's digest is made current with no build. Otherwise, holding the pass lock, it exports that revision's tree with `git archive` into var/cycle/snapshot-remake/tree (no worktree, and no `.git`: the build names no commit it cannot read, `run_build.head_commit` answering None there), runs that tree's own build there (`build`, run_build's table build and glyph chain, then that tree's `engine.review.snapshot take` into a scratch home beside it), and installs the result (`snapshot.install`) once its digest is the pointer's. The tree builds into var/cycle/snapshot-remake/out, which starts from hard links to engine/out/build's windows head, head file and parts when that head reads and the two share a file system (`link_windows`, which holds the lock on engine/out/build as one of its readers and so waits for a build running there), so the tree's windows writer writes a segment of only the rows that differ, and no part when none differ, instead of the whole payload as a base, unless the parts' fold is due or a part is not the one the head records; the snapshot of such a build is installed only once its windows rows, read from the parts on disk, give the table digest its record holds (`windows_refusal`). When that check or the digest refuses it, or the build over the links fails, as it does when that revision's programs do not read a part this checkout's programs wrote, the remake says why, and, after a refusal by that check, that engine/out/build's windows head file and parts do not match their own head when they do not (`live_windows_mismatch`), and builds once more into var/cycle/snapshot-remake/unlinked/out, which starts empty, and installs that build's snapshot only once both checks pass; a build that started empty is not built again. The children run with `UV_PYTHON` at the version of the Python the remake runs under, so the tree's virtual environment is made with this checkout's Python whatever `.python-version` the tree holds or lacks: the tables' stamp hashes the pipeline's code as that Python's AST dump (`fingerprint._projected_python`), so a tree built under another minor version stamps its tables differently. They run with `UV_CACHE_DIR` at this checkout's uv cache. A digest that is not the pointer's is reported with `make review-accept ARGS='--apply --retake'` as the remedy, and the work directory is left for inspection; a pass deletes it. The load and install here run in this checkout's sweep binary, and the tree's snapshot take in the tree's own where its revision takes snapshots in the binary; a sweep binary that does not build or fails ends the remake with one line, as it ends the accept. When the pointer records the Python that took the snapshot and the remade snapshot was taken under another (`_python_clause`), the report names both. A remake that ends, alone or in a pass, appends a `snapshot-remake` check line to the cycle-timings journal with its outcome, its seconds unless it found the snapshot in the home and made it current, which records no figures even when loading the snapshot built the sweep binary, and its peak RSS and writes when it reached its sweep-binary step or the sweep binary failed (`record_remake`, which says what a skipped, a refused and a stopped remake record).
+The remake, `uv run python -m engine.review.accept remake [--rev REV] [--home DIR]` (`make review-snapshot-remake`), installs the snapshot the pointer names on a clone or machine without it; a cycle pass on such a machine runs it unless the snapshot it takes of engine/out/build, before it plans or once its run_build is done, installs in its place (`install_built`; `artifact_cycle.install_accepted_snapshot` says which pass takes one and when). It reads the pointer at `--rev`, by default the last commit that changed it (`snapshot.last_pointer_commit`); a snapshot under the home that already holds the pointer's digest is made current with no build. Otherwise, holding the pass lock, it exports that revision's tree with `git archive` into var/cycle/snapshot-remake/tree (no worktree, and no `.git`: the build names no commit it cannot read, `run_build.head_commit` answering None there), runs that tree's own build there (`build`, run_build's table build and glyph chain, then that tree's `engine.review.snapshot take` into a scratch home beside it), and installs the result (`snapshot.install`) once its digest is the pointer's. The tree builds into var/cycle/snapshot-remake/out, which starts from hard links to engine/out/build's windows head, head file and parts when that head reads and the two share a file system (`link_windows`, which holds the lock on engine/out/build as one of its readers and so waits for a build running there), so the tree's windows writer writes a segment of only the rows that differ, and no part when none differ, instead of the whole payload as a base, unless the parts' fold is due or a part is not the one the head records; the snapshot of such a build is installed only once its windows rows, read from the parts on disk, give the table digest its record holds (`windows_refusal`). When that check or the digest refuses it, or the build over the links fails, as it does when that revision's program does not read a part this checkout's program wrote, the remake says why, and, after a refusal by that check, that engine/out/build's windows head file and parts do not match their own head when they do not (`live_windows_mismatch`), and builds once more into var/cycle/snapshot-remake/unlinked/out, which starts empty, and installs that build's snapshot only once both checks pass; a build that started empty is not built again. The children run with `UV_PYTHON` at the version of the Python the remake runs under, so the tree's virtual environment is made with this checkout's Python whatever `.python-version` the tree holds or lacks: the tables' stamp hashes the pipeline's code as that Python's AST dump (`fingerprint._projected_python`), so a tree built under another minor version stamps its tables differently. They run with `UV_CACHE_DIR` at this checkout's uv cache. A digest that is not the pointer's is reported with `make review-accept ARGS='--apply --retake'` as the remedy, and the work directory is left for inspection; a pass deletes it. The load and install here run in this checkout's program, and the tree's snapshot take in the tree's own where its revision takes snapshots in Blood; a program that does not build or fails ends the remake with one line, as it ends the accept. When the pointer records the Python that took the snapshot and the remade snapshot was taken under another (`_python_clause`), the report names both. A remake that ends, alone or in a pass, appends a `snapshot-remake` check line to the cycle-timings journal with its outcome, its seconds unless it found the snapshot in the home and made it current, which records no figures even when loading the snapshot built the program, and its peak RSS and writes when it reached its build of the program or the program failed (`record_remake`, which says what a skipped, a refused and a stopped remake record).
 
 `install_built` is what a pass runs in the remake's place: it takes a snapshot of engine/out/build into var/cycle/snapshot-built and installs it only when the home holds no directory under the pointer's digest, its digest is the pointer's and its windows rows, read from the parts on disk, give the table digest its record holds (`windows_refusal`). The digest leaves out when and where a snapshot was taken, so that snapshot holds the files the remake's would hold. It appends a `snapshot-install` check line to the cycle-timings journal (`record_install`).
 
@@ -60,7 +60,14 @@ from engine.pipeline import fingerprint  # noqa: E402
 from engine.review import kern_changes, snapshot, snapshot_exec  # noqa: E402
 from engine.review.store_lock import LockBusy, holder  # noqa: E402
 from engine.review.verdict_store import AUTOSAVE_NAME, latest_by_unit, parse_autosave_payload  # noqa: E402
-from engine.tools import harfbuzz_source, peak_rss, store_guards, sweep_binary, write_meter  # noqa: E402
+from engine.tools import (
+    ams_program,
+    harfbuzz_source,
+    peak_rss,
+    store_guards,
+    sweep_binary,
+    write_meter,
+)  # noqa:E402
 from engine.tools.cycle_timings import (  # noqa: E402
     CYCLE_RUN_ENV,
     OUTPUT_COUNTS_ENV,
@@ -82,7 +89,7 @@ RETAKE_REMEDY = "make review-accept ARGS='--apply --retake'"
 REMAKE_CHECK = "snapshot-remake"
 # The name of the check lines of the install of a build's own snapshot that a pass runs in the remake's place (`record_install`).
 INSTALL_CHECK = "snapshot-install"
-# The `format` values of the sweep binary's accept-apply request and its two answers (`engine/sweep-blood/accept_apply.blood`).
+# The `format` values of the `ams sweep accept-apply` request and its two answers (`engine/sweep-blood/accept_apply.blood`).
 ACCEPT_REQUEST_FORMAT = "ams-accept-apply-request/2"
 ACCEPT_PLAN_FORMAT = "ams-accept-plan/1"
 ACCEPT_APPLY_FORMAT = "ams-accept-apply/1"
@@ -95,7 +102,7 @@ class Refused(RuntimeError):
 
 
 class PartlyWritten(Refused):
-    """A failure of the accept after the sweep binary installed the snapshot: the message says what is installed and what to run next."""
+    """A failure of the accept after `ams sweep accept-apply` installed the snapshot: the message says what is installed and what to run next."""
 
 
 def read_corpus(corpus: Path) -> dict:
@@ -163,7 +170,7 @@ def default_sweep(*, store: Path, tables: Path, home: Path, run: bool = True) ->
     return accept_sweep.ensure(store=store, tables=tables, home=home, run=run)
 
 
-# --- the section in the sweep binary ---------------------------------------------------
+# --- the section in the program --------------------------------------------------------
 
 
 class Interrupted(KeyboardInterrupt):
@@ -187,7 +194,7 @@ def accept_request(
     checked: Mapping[str, str | None] | None = None,
     take: dict | None = None,
 ) -> dict:
-    """The sweep binary's request for the accept's section (`mode` `apply`) or the dry run's reading of the store (`plan`), `ACCEPT_REQUEST_FORMAT`, which `parse_accept_request` in `engine/sweep-blood/accept_apply.blood` reads; `swept` is the accept's sweep's `accept_sweep.Outcome`, or None, and `checked` the build a retake's caller checked (`build_marks`), None for anything but its `apply`. Git is asked only for a retake, whose span line names the commit the old snapshot stands for."""
+    """The `ams sweep accept-apply` request for the accept's section (`mode` `apply`) or the dry run's reading of the store (`plan`), `ACCEPT_REQUEST_FORMAT`, which `parse_accept_request` in `engine/sweep-blood/accept_apply.blood` reads; `swept` is the accept's sweep's `accept_sweep.Outcome`, or None, and `checked` the build a retake's caller checked (`build_marks`), None for anything but its `apply`. Git is asked only for a retake, whose span line names the commit the old snapshot stands for."""
     return {
         "format": ACCEPT_REQUEST_FORMAT,
         "mode": mode,
@@ -207,7 +214,7 @@ def accept_request(
 def accept_plan(
     *, store: Path, corpus: Path, tables: Path, home: Path, pointer: Path, retake: bool, swept: Outcome | None
 ) -> dict:
-    """The dry run's reading of the store and its plan of `--apply`'s writes, in the sweep binary (`ams-sweep accept-apply` in plan mode, without the store's lock): `{refusal, span, lines}`, the store's or the verdicts' refusal, a retake's span line, and the plan's lines. It builds nothing: a binary that is not the one its sources build raises `sweep_binary.SweepStaleError`, and one a build holds raises `SweepBusyError`."""
+    """The dry run's reading of the store and its plan of `--apply`'s writes (`ams sweep accept-apply` in plan mode, without the store's lock): `{refusal, span, lines}`, the store's or the verdicts' refusal, a retake's span line, and the plan's lines. It builds nothing: a binary that is not the one its sources build raises `ams_program.StaleError`, and one a build holds raises `ams_program.BusyError`."""
     request = accept_request(
         "plan",
         store=store,
@@ -448,7 +455,7 @@ def accept_apply(
     swept: Outcome | None,
     checked: Mapping[str, str | None] | None = None,
 ) -> Written:
-    """Run the accept's section in the sweep binary (`ams-sweep accept-apply`, `accept_request`'s arguments) with a lifeline, saying its lines through `say` as they come, and return the whole accept once everything is written (`Written` in state `all`, its `digest` the snapshot's, its message empty when the binary answered). The take reads `spec`'s dump, this checkout's store when None, as `snapshot_exec.write_spec` writes it; `now`, for the tests, fixes the time the empty store is stamped. Raises `Refused` with the binary's refusal, nothing written, and `PartlyWritten` with its message when a step after the take's install failed. A binary that does not build, or fails its first run, raises `Refused`, nothing having run. One that ends without its answer, by a stop before the take's install (exit 3), a crash or SIGKILL, is judged by what is on disk against what was there before it (`accept_written`): nothing written raises `Refused`, everything written returns that judgment, and part of it raises `PartlyWritten` naming what is written. A Ctrl-C to this process, which reaches the binary beside it, is waited out as `snapshot_exec.run` waits for a binary that finishes after its commit, and `Interrupted` is raised with the state on disk."""
+    """Run the accept's section (`ams sweep accept-apply`, `accept_request`'s arguments) with a lifeline, saying its lines through `say` as they come, and return the whole accept once everything is written (`Written` in state `all`, its `digest` the snapshot's, its message empty when the binary answered). The take reads `spec`'s dump, this checkout's store when None, as `snapshot_exec.write_spec` writes it; `now`, for the tests, fixes the time the empty store is stamped. Raises `Refused` with the binary's refusal, nothing written, and `PartlyWritten` with its message when a step after the take's install failed. A binary that does not build, or fails its first run, raises `Refused`, nothing having run. One that ends without its answer, by a stop before the take's install (exit 3), a crash or SIGKILL, is judged by what is on disk against what was there before it (`accept_written`): nothing written raises `Refused`, everything written returns that judgment, and part of it raises `PartlyWritten` naming what is written. A Ctrl-C to this process, which reaches the binary beside it, is waited out as `snapshot_exec.run` waits for a binary that finishes after its commit, and `Interrupted` is raised with the state on disk."""
     places = dict(store=store, home=home, pointer=pointer)
     with tempfile.TemporaryDirectory(prefix="accept-apply-spec-") as scratch:
         try:
@@ -473,8 +480,8 @@ def accept_apply(
             take=take,
         )
         try:
-            sweep_binary.ensure_built()
-        except (sweep_binary.SweepBuildError, sweep_binary.SweepRunError) as error:
+            ams_program.ensure_built()
+        except (ams_program.BuildError, ams_program.RunError) as error:
             said = "; ".join(line.strip() for line in str(error).splitlines() if line.strip())
             raise Refused(f"the sweep binary failed, and {home} is as it was: {said}") from None
         try:
@@ -503,7 +510,7 @@ def accept_apply(
             )
         except snapshot_exec.Refused as refusal:
             raise Refused(str(refusal)) from None
-        except sweep_binary.SweepRunError as error:
+        except ams_program.RunError as error:
             return _whole(judged(f"the sweep binary ended without its answer: {_cause_of(error)}"))
         except KeyboardInterrupt:
             raise Interrupted(judged("interrupted")) from None
@@ -540,7 +547,7 @@ def run(
     sweep: Callable[..., Outcome] | None = None,
     spec=None,
 ) -> int:
-    """Run the accept of the corpus at `corpus` into `home` and `pointer` from the build in `tables`, clearing `store`: the dry run, or with `apply` the accept. `readiness` is `make verdict-ready`'s answer without the server row, `stamped` whether the build's tables carry the sources' stamp and `settled` why it is no green build of them (the retake's checks), `tell` tells the open review tabs to reload onto the emptied store (`tell_open_tabs`), `sweep(run=…)` is the accept's sweep (`default_sweep`), which returns an `accept_sweep.Outcome` and with `run=False` only reads the record for the current inputs, and `spec` is the spec the take reads, this checkout's store when None. The store's reading and the section that holds its lock run in the sweep binary (`accept_plan`, `accept_apply`). A Ctrl-C during `--apply` ends it with exit status 130 and a line saying what is written."""
+    """Run the accept of the corpus at `corpus` into `home` and `pointer` from the build in `tables`, clearing `store`: the dry run, or with `apply` the accept. `readiness` is `make verdict-ready`'s answer without the server row, `stamped` whether the build's tables carry the sources' stamp and `settled` why it is no green build of them (the retake's checks), `tell` tells the open review tabs to reload onto the emptied store (`tell_open_tabs`), `sweep(run=…)` is the accept's sweep (`default_sweep`), which returns an `accept_sweep.Outcome` and with `run=False` only reads the record for the current inputs, and `spec` is the spec the take reads, this checkout's store when None. The store's reading and the section that holds its lock run in the program (`accept_plan`, `accept_apply`). A Ctrl-C during `--apply` ends it with exit status 130 and a line saying what is written."""
     if sweep is None:
         sweep = functools.partial(default_sweep, store=store, tables=tables, home=home)
     if readiness is None:
@@ -600,15 +607,15 @@ def run(
         unbuilt = None
         unread = "is stale"
         try:
-            with sweep_binary.spawn_held(sweep_binary.BUSY_WAIT_SECONDS):
-                sweep_binary.require_current()
-        except sweep_binary.SweepStaleError as error:
+            with ams_program.spawn_held(sweep_binary.BUSY_WAIT_SECONDS):
+                ams_program.require_current()
+        except ams_program.StaleError as error:
             unbuilt = str(error)
-        except sweep_binary.SweepBusyError:
-            unbuilt = f"a build of the sweep binary holds {sweep_binary.LOCK_PATH}; wait for the sweep binary's build to end"
+        except ams_program.BusyError:
+            unbuilt = f"a build of the sweep binary holds {ams_program.LOCK_PATH}; wait for the sweep binary's build to end"
             unread = "is being built"
         if unbuilt is None:
-            sweep_binary.adopt_parent_build()
+            ams_program.adopt_parent_build()
         if holder(store_guards.pass_lock_path_for(store)) is not None:
             refusals.append(store_guards.pass_refusal(store))
         if not retake and named is not None and unbuilt is None:
@@ -627,7 +634,7 @@ def run(
                     retake=retake,
                     swept=swept,
                 )
-            except (snapshot_exec.Refused, sweep_binary.SweepBuildError, sweep_binary.SweepRunError) as error:
+            except (snapshot_exec.Refused, ams_program.BuildError, ams_program.RunError) as error:
                 print(f"ERROR: the sweep binary failed: {error}. Nothing was written.")
                 return 1
         if planned["refusal"] is not None:
@@ -818,7 +825,7 @@ def remake_environment(repo_root: Path = ROOT) -> dict[str, str]:
 def build_in_tree(
     tree: Path, out: Path, scratch_home: Path, environment: Mapping[str, str], *, repo_root: Path = ROOT
 ) -> None:
-    """Run the exported tree's own build and snapshot: its `engine.review.accept build` into `out`, then its `engine.review.snapshot take` of `out` into `scratch_home`, each with `uv run` in the tree, its output on this terminal, after the HarfBuzz source the tree's sweep binary is built from is copied into the tree from `repo_root`'s when the two pin the same one (`harfbuzz_source.seed_source`), so the tree builds without the network as long as `uv.lock`'s uharfbuzz is the one this checkout pins."""
+    """Run the exported tree's own build and snapshot: its `engine.review.accept build` into `out`, then its `engine.review.snapshot take` of `out` into `scratch_home`, each with `uv run` in the tree, its output on this terminal, after the HarfBuzz source the tree's program links is copied into the tree from `repo_root`'s when the two pin the same one (`harfbuzz_source.seed_source`), so the tree builds without the network as long as `uv.lock`'s uharfbuzz is the one this checkout pins."""
     try:
         harfbuzz_source.seed_source(tree, repo_root)
     except harfbuzz_source.HarfBuzzSourceError as error:
@@ -871,7 +878,7 @@ def remake(
     pass_held: bool = False,
     live: Path | None = None,
 ) -> int:
-    """Install the snapshot the pointer at `revision` names (the module docstring). `pass_held` says the caller holds the pass lock, as a cycle pass that runs the remake does (`artifact_cycle.install_accepted_snapshot`), so the remake does not take it. `export(revision, tree)` writes the tree and `build(tree, out, scratch_home)` builds and snapshots it; both default to the real ones. The pass lock is the one beside `store`. `live` is the build whose windows parts `out` starts from (`link_windows`), by default `repo_root`'s engine/out/build; when they are linked, the remade snapshot's windows rows must give the table digest its record holds (`windows_refusal`) before it is installed, and a snapshot that misses the pointer's digest or fails that check is built once more into an empty directory and held to both (`_linked_refusal`). So is one whose build over the links fails, as it does when `revision`'s programs do not read a part this checkout's programs wrote. What can refuse the install without the build is checked before the export: a `current` under `home` that names nothing (`snapshot.read_current`), a `work` on another file system than `home`, and this checkout's sweep binary, which loads and installs the remade snapshot, failing to build."""
+    """Install the snapshot the pointer at `revision` names (the module docstring). `pass_held` says the caller holds the pass lock, as a cycle pass that runs the remake does (`artifact_cycle.install_accepted_snapshot`), so the remake does not take it. `export(revision, tree)` writes the tree and `build(tree, out, scratch_home)` builds and snapshots it; both default to the real ones. The pass lock is the one beside `store`. `live` is the build whose windows parts `out` starts from (`link_windows`), by default `repo_root`'s engine/out/build; when they are linked, the remade snapshot's windows rows must give the table digest its record holds (`windows_refusal`) before it is installed, and a snapshot that misses the pointer's digest or fails that check is built once more into an empty directory and held to both (`_linked_refusal`). So is one whose build over the links fails, as it does when `revision`'s program does not read a part this checkout's program wrote. What can refuse the install without the build is checked before the export: a `current` under `home` that names nothing (`snapshot.read_current`), a `work` on another file system than `home`, and this checkout's program, which loads and installs the remade snapshot, failing to build."""
     started = time.perf_counter()
     tally = write_meter.Tally()
     worked = locked = False
@@ -914,7 +921,7 @@ def remake(
         if (apart := _apart(work, home)) is not None:
             raise Refused(apart)
         worked = True
-        sweep_binary.ensure_built()
+        ams_program.ensure_built()
         with contextlib.nullcontext() if pass_held else store_guards.pass_lock(store):
             shutil.rmtree(work, ignore_errors=True)
             tree, out, scratch_home = work / "tree", work / "out", work / "home"
@@ -974,7 +981,7 @@ def remake(
                 raise Refused(
                     f"the snapshot the build of {revision[:12]}{again} took does not install under {home}: {error} ({work} is left for inspection)"
                 ) from None
-            except (sweep_binary.SweepBuildError, sweep_binary.SweepRunError) as error:
+            except (ams_program.BuildError, ams_program.RunError) as error:
                 if _installed(home, digest):
                     shutil.rmtree(work, ignore_errors=True)
                     print(
@@ -1000,7 +1007,7 @@ def remake(
         message = str(refused)
     except snapshot.SnapshotError as error:
         message = str(error)
-    except (sweep_binary.SweepBuildError, sweep_binary.SweepRunError) as error:
+    except (ams_program.BuildError, ams_program.RunError) as error:
         message = f"the sweep binary failed: {error}"
         worked = True
     print(f"ERROR: {message}.")
@@ -1061,7 +1068,7 @@ def record_remake(
     started: float | None = None,
     tally: write_meter.Tally | None = None,
 ) -> None:
-    """Record one remake as a kind:"check" line under `REMAKE_CHECK` in the cycle-timings journal (`cycle_timings.record_check`), whether `make review-snapshot-remake` ran it or a pass ran it (`artifact_cycle.install_accepted_snapshot`): a pass that runs it before it plans runs it before its own timings begin, so its seconds and writes are on this line and in neither the pass's run line nor its write class, and one that runs it after its run_build runs it outside any step of its timings, so they are in the pass's run line too, and that pass has no write class (`cycle_timings.CycleTimings.unclass_writes`). `worked` says the remake passed every refusal that needs no build and reached its own build check of the sweep binary (`sweep_binary.ensure_built`), or that the sweep binary failed wherever it ran, loading the snapshot the home holds (`snapshot.find`) or making it current included. A remake that found the snapshot in the home and made it current is skipped, with no seconds, peak RSS or writes, as a check that did not run is, even when loading the snapshot built the sweep binary first. Any other is green when it installed the snapshot and red with `failure` otherwise, with its seconds since `started`; a red one has the status `REFUSED_STATUS`, whose seconds `make cycle-timings --by-step` leaves out, when it refused before it worked or found the pass lock held (`refused`), and `FAILED` otherwise. One that worked also has the larger of this process's peak RSS and the largest peak among the children it reaped (`peak_rss.process_peak_rss_bytes`), which under a pass covers the children the pass reaped before the remake too, and what this process and the children it reaped wrote since `tally` began (`write_meter.Tally`). A remake that builds twice, once over the live windows parts and once into an empty directory (`remake`), records one line, whose seconds and writes cover both builds and whose failure says it was the second when the second build fails or its checks or `snapshot.install` refuse its snapshot. A remake stopped by a signal or by an exception it does not catch records nothing. Nothing here raises (`record_check`)."""
+    """Record one remake as a kind:"check" line under `REMAKE_CHECK` in the cycle-timings journal (`cycle_timings.record_check`), whether `make review-snapshot-remake` ran it or a pass ran it (`artifact_cycle.install_accepted_snapshot`): a pass that runs it before it plans runs it before its own timings begin, so its seconds and writes are on this line and in neither the pass's run line nor its write class, and one that runs it after its run_build runs it outside any step of its timings, so they are in the pass's run line too, and that pass has no write class (`cycle_timings.CycleTimings.unclass_writes`). `worked` says the remake passed every refusal that needs no build and reached its own build of the program (`ams_program.ensure_built`), or that the program failed wherever it ran, loading the snapshot the home holds (`snapshot.find`) or making it current included. A remake that found the snapshot in the home and made it current is skipped, with no seconds, peak RSS or writes, as a check that did not run is, even when loading the snapshot built the program first. Any other is green when it installed the snapshot and red with `failure` otherwise, with its seconds since `started`; a red one has the status `REFUSED_STATUS`, whose seconds `make cycle-timings --by-step` leaves out, when it refused before it worked or found the pass lock held (`refused`), and `FAILED` otherwise. One that worked also has the larger of this process's peak RSS and the largest peak among the children it reaped (`peak_rss.process_peak_rss_bytes`), which under a pass covers the children the pass reaped before the remake too, and what this process and the children it reaped wrote since `tally` began (`write_meter.Tally`). A remake that builds twice, once over the live windows parts and once into an empty directory (`remake`), records one line, whose seconds and writes cover both builds and whose failure says it was the second when the second build fails or its checks or `snapshot.install` refuse its snapshot. A remake stopped by a signal or by an exception it does not catch records nothing. Nothing here raises (`record_check`)."""
     if failure is None and not worked:
         result = CheckResult(
             check=REMAKE_CHECK, outcome="skipped", status="skipped", failures=[], failed_ids=[]
@@ -1163,7 +1170,7 @@ def _install_built(
             return why, took
         try:
             snapshot.install(taken.directory, home)
-        except (sweep_binary.SweepBuildError, sweep_binary.SweepRunError) as error:
+        except (ams_program.BuildError, ams_program.RunError) as error:
             if _installed(home, digest):
                 print(f"the sweep binary failed after it installed {digest[:12]} under {home} ({error})")
                 return None, took
@@ -1171,7 +1178,7 @@ def _install_built(
         return None, took
     except snapshot.SnapshotError as error:
         return str(error), took
-    except (sweep_binary.SweepBuildError, sweep_binary.SweepRunError) as error:
+    except (ams_program.BuildError, ams_program.RunError) as error:
         return f"the sweep binary failed: {error}", took
     except OSError as error:
         return f"the snapshot of {tables} is not taken: {error}", took
@@ -1256,7 +1263,7 @@ def _installed(home: Path, digest: str) -> bool:
 
 
 def build_sources(out: Path) -> None:
-    """Build what a snapshot is taken from into `out` from this tree's sources, as a full run builds it: its table (`table_build_exec.write_tables`), stamped with `run_build.tables_inputs`, and what the glyph chain makes over it (`run_build._run_glyph_chain`), which writes Senior-Regular.otf and kern.tsv beside it. Both binaries are built first."""
+    """Build what a snapshot is taken from into `out` from this tree's sources, as a full run builds it: its table (`table_build_exec.write_tables`), stamped with `run_build.tables_inputs`, and what the glyph chain makes over it (`run_build._run_glyph_chain`), which writes Senior-Regular.otf and kern.tsv beside it. The program is built first."""
     from engine.pipeline import run_build, table_build_exec
     from engine.pipeline.spec_load import load_default_spec
 

@@ -16,6 +16,7 @@ import pytest
 from engine.fixtures import program_runs
 from engine.fixtures import readback_sources as sources
 from engine.pipeline import build_exec, readback_exec
+from engine.tools import ams_program
 
 # How the lines begin that a report over the empty plan gives of the font's own features.
 NOTHING_PLANNED = (
@@ -118,7 +119,7 @@ def test_each_wrong_font_diverges_on_what_is_wrong_with_it(name, right_fonts, tm
 
 
 def test_the_runs_for_blood_compare_read_back_each_case(right_fonts, monkeypatch, tmp_path):
-    """`program_runs`, the runs `make blood-compare ARGS=--runs` compares, gives one `ams-build readback` run for each case, by its name, whose fonts are made into the scratch folder; laid and run, a wrong font's run exits 0 with a report that holds the parts its case names. The right fonts stand for every compile, so the cases here are of edited bytes alone."""
+    """`program_runs`, the runs `make blood-compare ARGS=--runs` compares, gives one `ams readback` run for each case, by its name, whose fonts are made into the scratch folder; laid and run, a wrong font's run exits 0 with a report that holds the parts its case names. The right fonts stand for every compile, so the cases here are of edited bytes alone."""
     monkeypatch.setattr(
         sources,
         "compile_fonts",
@@ -136,13 +137,13 @@ def test_the_runs_for_blood_compare_read_back_each_case(right_fonts, monkeypatch
         "whole-read-backs/sources-head",
         "whole-read-backs/sources-cff-of-another-width",
     ]
-    build_exec.ensure_built()
+    ams_program.ensure_built()
     for run in runs[1:]:
         name = run.name.removeprefix("whole-read-backs/sources-")
         at = tmp_path / name
         program_runs.lay(run, at, lambda made: (scratch / made.replace(":", "/", 1)).read_bytes())
         done = subprocess.run(
-            [str(build_exec.BINARY), *(word.replace(program_runs.AT, str(at)) for word in run.arguments)],
+            [*build_exec.COMMAND, *(word.replace(program_runs.AT, str(at)) for word in run.arguments)],
             capture_output=True,
             text=True,
             timeout=120,

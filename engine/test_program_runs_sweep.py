@@ -1,6 +1,6 @@
-"""Whole runs of the sweep driver, `ams-sweep sweep-run` with real `sweep-font` units, over the session build `sweep-mini` (`engine/fixtures/sweep_cases.py`), and what HarfBuzz shapes with that build's fonts.
+"""Whole runs of the sweep driver, `ams sweep sweep-run` with real `sweep-font` units, over the session build `sweep-mini` (`engine/fixtures/sweep_cases.py`), and what HarfBuzz shapes with that build's fonts.
 
-The build is made once a run (`build_once`), and `sweep_mini_fonts` is the folder of its fonts, which `engine/test_shaper.py` reads too. Each run of `sweep_cases.runs` is held to what its perturbation is for (`EXPECTED`): the build as built passes in every mode, and each fault in the facts or the font shows the kinds of divergence it makes, in the configurations that can show it, with an exemplar that shows it. The texts each configuration shaped are counted apart from the driver (`sweep_run_exec.expected_texts`), and the targeted mode's rules apart from it too (`deep_sweep.targeted_rule` over the table's head). Since the build binary and the sweep binary share the kernel and the sweep package, a clean sweep of the build is self-consistency; the tests that shape hand-written texts through uharfbuzz (`Shaper`) hold the fonts to hand-written glyph names and advances. What the driver does with its units' answers is held apart from it: a unit program that records each unit (`RECORDER`) shows that the driver runs the units of its plan and answers the merge of what they answered as `_merged` merges it, and that a unit that ends early fails the run.
+The build is made once a run (`build_once`), and `sweep_mini_fonts` is the folder of its fonts, which `engine/test_shaper.py` reads too. Each run of `sweep_cases.runs` is held to what its perturbation is for (`EXPECTED`): the build as built passes in every mode, and each fault in the facts or the font shows the kinds of divergence it makes, in the configurations that can show it, with an exemplar that shows it. The texts each configuration shaped are counted apart from the driver (`sweep_run_exec.expected_texts`), and the targeted mode's rules apart from it too (`deep_sweep.targeted_rule` over the table's head). Since the font builder and the sweeps share the kernel and the sweep package, a clean sweep of the build is self-consistency; the tests that shape hand-written texts through uharfbuzz (`Shaper`) hold the fonts to hand-written glyph names and advances. What the driver does with its units' answers is held apart from it: a unit program that records each unit (`RECORDER`) shows that the driver runs the units of its plan and answers the merge of what they answered as `_merged` merges it, and that a unit that ends early fails the run.
 """
 
 from __future__ import annotations
@@ -14,6 +14,7 @@ from engine.fixtures import program_runs, sweep_cases
 from engine.pipeline import conform
 from engine.test_sweep_boundary import build_mini_spec, leaky_spec
 from engine.test_sweep_boundary import one_driver  # noqa: F401 (`one_driver` is a fixture)
+from engine.tools import ams_program
 
 PEA, TEA, DAY, MAY, IT, OY, UTTER = "\ue650", "\ue652", "\ue653", "\ue665", "\ue670", "\ue679", "\ue67a"
 ZWNJ = "\u200c"
@@ -74,12 +75,12 @@ TARGETED = ("targeted-built", "targeted-shifted")
 
 def _swept(sweep_mini: Path, name: str, at: Path) -> tuple[dict, dict, dict]:
     """Lay the run `name` of `sweep_cases.runs` in `at` and run the driver over it: its request, its answer, and the summary file it wrote."""
-    from engine.tools import sweep_binary, sweep_run_exec
+    from engine.tools import sweep_run_exec
 
     (run,) = [run for run in sweep_cases.runs(sweep_mini) if run.name == f"{sweep_cases.NAME}/{name}"]
     program_runs.lay(run, at, sweep_cases.made_by(sweep_mini.parent))
     request = json.loads((at / "request.json").read_text())
-    request["relink_lock"] = str(sweep_binary.LOCK_PATH)
+    request["relink_lock"] = str(ams_program.LOCK_PATH)
     answer = sweep_run_exec.run(request, say=None)
     sweep_run_exec.Answer.of(answer)
     return request, answer, json.loads(Path(request["summary"]).read_text())
@@ -272,7 +273,7 @@ def test_a_letter_settles_across_a_zwnj_only_in_the_misordered_font_whose_lock_i
 
 
 def test_the_runs_for_blood_compare_lay_a_whole_request_over_the_session_build(sweep_mini, tmp_path):
-    """`sweep_cases.runs` gives one run of `ams-sweep sweep-run` for each perturbation of each mode, named by both, the runs that `EXPECTED` and `TARGETED` name and no other, each laying its request and, from the session build, the spec, the font and the facts it names, and in the targeted mode the heads, every path in the request inside the run's folder; a perturbation of the facts is the edit registered under its name."""
+    """`sweep_cases.runs` gives one run of `ams sweep sweep-run` for each perturbation of each mode, named by both, the runs that `EXPECTED` and `TARGETED` name and no other, each laying its request and, from the session build, the spec, the font and the facts it names, and in the targeted mode the heads, every path in the request inside the run's folder; a perturbation of the facts is the edit registered under its name."""
     found = sweep_cases.runs(sweep_mini)
     assert sorted(run.name for run in found) == sorted(
         f"{sweep_cases.NAME}/{name}" for name in (*EXPECTED, *TARGETED)
@@ -281,9 +282,7 @@ def test_the_runs_for_blood_compare_lay_a_whole_request_over_the_session_build(s
         at = tmp_path / run.name.rpartition("/")[2]
         program_runs.lay(run, at, sweep_cases.made_by(sweep_mini.parent))
         request = json.loads((at / "request.json").read_text())
-        assert (
-            run.arguments == ("sweep-run", f"{program_runs.AT}/request.json") and run.program == "ams-sweep"
-        )
+        assert run.arguments == ("sweep-run", f"{program_runs.AT}/request.json") and run.program == "sweep"
         for key in ("spec", "facts", "font"):
             assert Path(request[key]).parent == at and Path(request[key]).is_file(), (run.name, key)
         assert Path(request["summary"]).parent == at and not Path(request["summary"]).exists()
@@ -303,7 +302,7 @@ def test_the_runs_for_blood_compare_lay_a_whole_request_over_the_session_build(s
 def test_the_heads_of_the_session_build_hold_the_rules_and_certificates_of_the_table_the_kernel_builds(
     sweep_mini,
 ):
-    """The targeted mode's build directory in the session build reads back (`table.read_windows_head`) as the rules and certificates of the table the build binary builds for the mini spec, so the targeted runs sweep the texts of that table's rules."""
+    """The targeted mode's build directory in the session build reads back (`table.read_windows_head`) as the rules and certificates of the table the font builder builds for the mini spec, so the targeted runs sweep the texts of that table's rules."""
     from engine.pipeline import kernel_io, table, table_build_exec
 
     spec = kernel_io.read_spec(sweep_mini / "mini" / "spec.json")
@@ -316,14 +315,14 @@ def test_the_heads_of_the_session_build_hold_the_rules_and_certificates_of_the_t
 RECORDED = ("conform-zeroed", "conform-doubled", "deep-shifted", "targeted-shifted")
 # The most divergences a merged result or the summary keeps whole (`EXEMPLAR_LIMIT` in engine/sweep-blood/sweep.blood).
 EXEMPLARS = 20
-# A unit program that runs the sweep binary with the arguments it is given and keeps, in a folder of its own under the folder it names, those arguments, what the unit read on its standard input and what it answered, and then answers that. With a configuration named in its second argument, a unit of that configuration says a line and ends with status 3 before it runs anything.
+# A unit program that runs `ams` with the arguments it is given and keeps, in a folder of its own under the folder it names, those arguments, what the unit read on its standard input and what it answered, and then answers that. With a configuration named in its second argument, a unit of that configuration says a line and ends with status 3 before it runs anything.
 RECORDER = """#!/bin/sh
 kept=$(mktemp -d "{folder}/unit.XXXXXX") || exit 9
 printf '%s\\n' "$@" > "$kept/arguments"
 case " $* " in *" --config={dies} "*) echo "ends early" >&2; exit 3 ;; esac
 case " $* " in
-*" --texts=- "*) cat > "$kept/texts"; "{binary}" "$@" < "$kept/texts" > "$kept/answer" ;;
-*) : > "$kept/texts"; "{binary}" "$@" < /dev/null > "$kept/answer" ;;
+*" --texts=- "*) cat > "$kept/texts"; "{binary}" sweep "$@" < "$kept/texts" > "$kept/answer" ;;
+*) : > "$kept/texts"; "{binary}" sweep "$@" < /dev/null > "$kept/answer" ;;
 esac
 status=$?
 cat "$kept/answer"
@@ -332,11 +331,10 @@ exit $status
 
 
 def _recorder(folder: Path, dies: str = "") -> Path:
-    from engine.tools import sweep_binary
 
     folder.mkdir()
     program = folder / "unit"
-    program.write_text(RECORDER.format(folder=folder, binary=sweep_binary.BINARY, dies=dies or "-"))
+    program.write_text(RECORDER.format(folder=folder, binary=ams_program.BINARY, dies=dies or "-"))
     program.chmod(0o755)
     return program
 
@@ -384,13 +382,13 @@ def test_the_driver_answers_the_merge_of_what_its_units_answer(sweep_mini, tmp_p
     import hashlib
     from collections import Counter
 
-    from engine.tools import sweep_binary, sweep_run_exec
+    from engine.tools import sweep_run_exec
 
     (run,) = [run for run in sweep_cases.runs(sweep_mini) if run.name == f"{sweep_cases.NAME}/{name}"]
     at = tmp_path / "run"
     program_runs.lay(run, at, sweep_cases.made_by(sweep_mini.parent))
     request = json.loads((at / "request.json").read_text())
-    request["relink_lock"] = str(sweep_binary.LOCK_PATH)
+    request["relink_lock"] = str(ams_program.LOCK_PATH)
     request["unit_program"] = str(_recorder(tmp_path / "units"))
     plan = sweep_run_exec.run(request, say=None, plan=True)
     assert not list((tmp_path / "units").glob("unit.*"))
@@ -444,15 +442,15 @@ def test_the_driver_answers_the_merge_of_what_its_units_answer(sweep_mini, tmp_p
 @pytest.mark.usefixtures("one_driver")
 def test_a_unit_that_ends_early_fails_the_run_with_its_configuration_and_its_words(sweep_mini, tmp_path):
     """A unit of ss10 that says a line and ends with status 3 before it answers fails the run: the driver's error names the unit with its configuration, then the status and the line, and no summary is written."""
-    from engine.tools import sweep_binary, sweep_run_exec
+    from engine.tools import sweep_run_exec
 
     (run,) = [run for run in sweep_cases.runs(sweep_mini) if run.name == f"{sweep_cases.NAME}/conform-built"]
     at = tmp_path / "run"
     program_runs.lay(run, at, sweep_cases.made_by(sweep_mini.parent))
     request = json.loads((at / "request.json").read_text())
-    request["relink_lock"] = str(sweep_binary.LOCK_PATH)
+    request["relink_lock"] = str(ams_program.LOCK_PATH)
     request["unit_program"] = str(_recorder(tmp_path / "units", dies="ss10"))
-    with pytest.raises(sweep_binary.SweepRunError) as failed:
+    with pytest.raises(ams_program.RunError) as failed:
         sweep_run_exec.run(request, say=None)
     message = str(failed.value)
     assert message.startswith("unit ") and "(ss10, " in message, message

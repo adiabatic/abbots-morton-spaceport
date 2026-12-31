@@ -1,6 +1,6 @@
 """The sweeps' Python-to-binary boundary, and the mini builds the sweeps' fixtures hold.
 
-The conformance gate and `make conform-deep` run the sweeps in the binaries: `ams-build sweep-facts` writes the facts every unit reads (`engine/tools/sweep_facts_exec.py`), and `ams-sweep sweep-run` cuts the units, runs them, merges their results and writes the summary (`engine/tools/sweep_run_exec.py`). The sweeps' own behavior is the packages' tests' (`sweep_facts_cases_tests.blood` in `engine/build-blood/`, `sweep_unit_tests.blood` and `sweep_run_tests.blood` in `engine/sweep-blood/`, and `engine/test_program_runs_units.py`). This module holds what crosses the boundary: the requests the exec modules write, how they decode the answers and refusals, that every caller reads the answer's `pass` and not the exit status, how a stop reaches the driver and leaves no unit behind, and the constants the programs and the Python both spell.
+The conformance gate and `make conform-deep` run the sweeps in the program: `ams sweep-facts` writes the facts every unit reads (`engine/tools/sweep_facts_exec.py`), and `ams sweep sweep-run` cuts the units, runs them, merges their results and writes the summary (`engine/tools/sweep_run_exec.py`). The sweeps' own behavior is the packages' tests' (`sweep_facts_cases_tests.blood` in `engine/build-blood/`, `sweep_unit_tests.blood` and `sweep_run_tests.blood` in `engine/sweep-blood/`, and `engine/test_program_runs_units.py`). This module holds what crosses the boundary: the requests the exec modules write, how they decode the answers and refusals, that every caller reads the answer's `pass` and not the exit status, how a stop reaches the driver and leaves no unit behind, and the constants the Blood code and the Python both spell.
 
 It also builds the two mini fonts `mini` and `leaky`, which `engine/fixtures/sweep_cases.py` builds once a run into the session build `sweep-mini`, over which `engine/test_program_runs_sweep.py` runs the driver. `mini` is the pipeline's mini fixture with the kern lookup, two ligatures, the ZWNJ lock, the space, the namer dot, the ss10 copies and a cosmetic set, compiled from the kernel's own tables as run_build compiles the shipped font, and compiled again with substitutions that double a letter before a space (`_doubling_code`) and that swap one ss10 copy for another before a space (`_swapping_code`). `leaky` shows the leak the ZWNJ lock closes: with a join row shipped ahead of its boundary row (`_misordered`), HarfBuzz settles a letter across a ZWNJ exactly when the lock leaves the rune after the ZWNJ raw (`_without_the_lock_on`).
 """
@@ -44,7 +44,7 @@ from engine.pipeline.model import (
     KernFollower,
     KernRecord,
 )
-from engine.tools import cycle_stop, gsub_rules
+from engine.tools import ams_program, cycle_stop, gsub_rules, sweep_binary
 
 # The settlement configurations the mini font's units sweep.
 CONFIGS = ("default", "ss03")
@@ -385,7 +385,7 @@ def the_acceptance_configurations_alone(monkeypatch) -> None:
 
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-# Where the programs spell what the Python spells too, and what the facts' writer and their reader both spell: the source under engine/ and the constant's name there.
+# Where the Blood code spells what the Python spells too, and what the facts' writer and their reader both spell: the source under engine/ and the constant's name there.
 SPELLED = {
     "behavior classes": ("build-blood/emit_gsub.blood", "BEHAVIOR_CLASSES_FORMAT"),
     "kern assignment": ("build-blood/kern_stage.blood", "CLASSES_FORMAT"),
@@ -401,7 +401,7 @@ SPELLED = {
     "run answer": ("sweep-blood/sweep_merge.blood", "RUN_ANSWER_FORMAT"),
     "run plan": ("sweep-blood/sweep_request.blood", "RUN_PLAN_FORMAT"),
 }
-# The longest a test that runs the binaries may take, and the most its processes may hold resident between them, before every process it started is killed.
+# The longest a test that runs the program may take, and the most its processes may hold resident between them, before every process it started is killed.
 BOUND_SECONDS = 120.0
 BOUND_BYTES = 1_000_000_000
 
@@ -462,16 +462,14 @@ def bounded(seconds: float = BOUND_SECONDS, most_bytes: int = BOUND_BYTES) -> It
 
 @pytest.fixture
 def one_driver(tmp_path_factory, request) -> Iterator[None]:
-    """Hold a lock under the run's shared temporary directory, which every xdist worker sees, so one test of this module runs the binaries at a time across the whole run, and the bound (`bounded`) for the test's length. The binaries are built before the bound starts, so a compile is not counted against it."""
-    from engine.pipeline import build_exec
+    """Hold a lock under the run's shared temporary directory, which every xdist worker sees, so one test of this module runs the program at a time across the whole run, and the bound (`bounded`) for the test's length. The program is built before the bound starts, so a compile is not counted against it."""
     from engine.review import store_lock
-    from engine.tools import sweep_binary
 
     basetemp = tmp_path_factory.getbasetemp()
     root = basetemp.parent if hasattr(request.config, "workerinput") else basetemp
     with store_lock.hold_flock(root / "sweep-boundary-one.lock"):
-        build_exec.ensure_built()
-        sweep_binary.ensure_built()
+        ams_program.ensure_built()
+        ams_program.ensure_built()
         with bounded():
             yield
 
@@ -485,7 +483,7 @@ def _strings(path: str, name: str) -> list[str]:
 
 
 def test_the_constants_the_programs_and_the_python_both_spell_are_equal():
-    """The behavior classes' format, which the emission writes and the sweeps' keys read; the facts' format, which the facts binary writes and the unit reads; the requests' and answers' formats, which the exec modules write and read; the configurations and glyph names the facts restate from `conform`, `labels` and `model`; the kern assignment's format the facts read from the kern stage's file; and the staging suffix the facts write through, as `output_sink` names it. The Blood programs write the ss10 suffix into the strings that hold a copy's name."""
+    """The behavior classes' format, which the emission writes and the sweeps' keys read; the facts' format, which `ams sweep-facts` writes and the unit reads; the requests' and answers' formats, which the exec modules write and read; the configurations and glyph names the facts restate from `conform`, `labels` and `model`; the kern assignment's format the facts read from the kern stage's file; and the staging suffix the facts write through, as `output_sink` names it. The Blood code writes the ss10 suffix into the strings that hold a copy's name."""
     from engine.pipeline import model, output_sink
     from engine.pipeline.labels import BOUNDARY_GLYPH_NAMES as LABELS
     from engine.tools import sweep_facts_exec, sweep_run_exec
@@ -736,9 +734,9 @@ def _less(document: dict, key: str) -> dict:
 )
 def test_a_driver_answer_that_is_not_one_line_in_its_format_is_refused(stdout):
     """An answer is one JSON line in the answer's format."""
-    from engine.tools import sweep_binary, sweep_run_exec
+    from engine.tools import sweep_run_exec
 
-    with pytest.raises(sweep_binary.SweepRunError):
+    with pytest.raises(ams_program.RunError):
         sweep_run_exec._answer(stdout, sweep_run_exec.ANSWER_FORMAT, plan=False)
     line = (json.dumps(ANSWER) + "\n").encode()
     assert sweep_run_exec._answer(line, sweep_run_exec.ANSWER_FORMAT, plan=False) == ANSWER
@@ -746,7 +744,7 @@ def test_a_driver_answer_that_is_not_one_line_in_its_format_is_refused(stdout):
 
 def test_a_plan_out_of_shape_is_refused():
     """A plan holds exactly the fields the head of `engine/sweep-blood/sweep_request.blood` specifies, each in shape, in either mode and with no unit to run."""
-    from engine.tools import sweep_binary, sweep_run_exec
+    from engine.tools import sweep_run_exec
 
     def planned(plan: dict) -> dict:
         return sweep_run_exec._answer(
@@ -762,7 +760,7 @@ def test_a_plan_out_of_shape_is_refused():
         {**PLAN, "config_texts": {"default": "3"}},
         {**PLAN, "targeted": {"default": {"rules": 1}}},
     ):
-        with pytest.raises(sweep_binary.SweepRunError, match="planned other than its specification says"):
+        with pytest.raises(ams_program.RunError, match="planned other than its specification says"):
             planned(plan)
 
 
@@ -855,12 +853,12 @@ REFUSED_ANSWERS = {
 
 @pytest.mark.parametrize("name", REFUSED_ANSWERS)
 def test_a_driver_answer_short_of_the_specification_or_against_itself_is_refused(name):
-    """An answer holds exactly the fields the head of `engine/sweep-blood/sweep_merge.blood` specifies, each of its kind, and its summary and counts are what its own results add up to, so a summary that says `pass` beside results without their counts, or beside a divergence, is refused (`sweep_binary.SweepRunError`), never read as a green or left to a `KeyError`."""
-    from engine.tools import sweep_binary, sweep_run_exec
+    """An answer holds exactly the fields the head of `engine/sweep-blood/sweep_merge.blood` specifies, each of its kind, and its summary and counts are what its own results add up to, so a summary that says `pass` beside results without their counts, or beside a divergence, is refused (`ams_program.RunError`), never read as a green or left to a `KeyError`."""
+    from engine.tools import sweep_run_exec
 
     answer, named = REFUSED_ANSWERS[name]
     with pytest.raises(
-        sweep_binary.SweepRunError, match="sweep-run answered other than its specification says"
+        ams_program.RunError, match="sweep-run answered other than its specification says"
     ) as refused:
         sweep_run_exec.Answer.of(answer)
     assert named in str(refused.value)
@@ -904,14 +902,14 @@ def test_every_shape_of_run_the_driver_answers_decodes():
 
 @pytest.mark.parametrize("status", [0, 2])
 def test_a_driver_answer_beside_an_error_line_is_refused(monkeypatch, tmp_path, status):
-    """Beside the answers `_answer` refuses, `run` refuses a well-formed answer the binary writes while it also writes an error line (`ams-sweep: `): even on exit 0 that is no answer, and `sweep_binary.SweepRunError` carries the binary's lines, as it does for an exit the module docstring does not name."""
-    from engine.tools import sweep_binary, sweep_run_exec
+    """Beside the answers `_answer` refuses, `run` refuses a well-formed answer the binary writes while it also writes an error line (`ams sweep: `): even on exit 0 that is no answer, and `ams_program.RunError` carries the binary's lines, as it does for an exit the module docstring does not name."""
+    from engine.tools import sweep_run_exec
 
     program = tmp_path / "binary"
     program.write_text(
         "#!/bin/sh\ncat > /dev/null\n"
         f"printf '%s\\n' '{json.dumps(ANSWER)}'\n"
-        "echo '[progress] 1/1 units' >&2\necho 'ams-sweep: the summary was not written' >&2\n"
+        "echo '[progress] 1/1 units' >&2\necho 'ams sweep: the summary was not written' >&2\n"
         f"exit {status}\n"
     )
     program.chmod(0o755)
@@ -925,10 +923,10 @@ def test_a_driver_answer_beside_an_error_line_is_refused(monkeypatch, tmp_path, 
             pass_fds=tuple(pass_fds),
         )
 
-    monkeypatch.setattr(sweep_binary, "ensure_built", lambda: None)
+    monkeypatch.setattr(ams_program, "ensure_built", lambda: None)
     monkeypatch.setattr(sweep_binary, "spawn", spawn)
     said: list[str] = []
-    with pytest.raises(sweep_binary.SweepRunError, match="the summary was not written") as refused:
+    with pytest.raises(ams_program.RunError, match="the summary was not written") as refused:
         sweep_run_exec.run({"format": sweep_run_exec.REQUEST_FORMAT}, say=said.append)
     assert f"exited {status}" in str(refused.value)
     assert said == ["[progress] 1/1 units"]
@@ -1022,8 +1020,8 @@ def _counted(spec, max_length: int) -> dict:
     ],
 )
 def test_gate_conforms_sweep_refuses_an_answer_to_another_run(monkeypatch, tmp_path, another, named):
-    """gate:conform's answer must be for exactly `conform.ACCEPTANCE_CONFIGS`, in order, each having shaped every text of its lengths as `sweep_run_exec.expected_texts` counts them apart from the driver, in the units `sweep_run_exec.expected_units` counts, with peaks for none other and no targeted counts; a whole answer that is not, even one whose summary passed, raises `sweep_binary.SweepRunError` naming how it differs, which the gate records as a failed red check (`TestTheConformanceSweep` in engine/test_run_build_green.py)."""
-    from engine.tools import sweep_binary, sweep_facts_exec, sweep_run_exec
+    """gate:conform's answer must be for exactly `conform.ACCEPTANCE_CONFIGS`, in order, each having shaped every text of its lengths as `sweep_run_exec.expected_texts` counts them apart from the driver, in the units `sweep_run_exec.expected_units` counts, with peaks for none other and no targeted counts; a whole answer that is not, even one whose summary passed, raises `ams_program.RunError` naming how it differs, which the gate records as a failed red check (`TestTheConformanceSweep` in engine/test_run_build_green.py)."""
+    from engine.tools import sweep_facts_exec, sweep_run_exec
 
     spec = build_mini_spec()
     texts = sweep_run_exec.expected_texts(spec, 4)
@@ -1033,7 +1031,7 @@ def test_gate_conforms_sweep_refuses_an_answer_to_another_run(monkeypatch, tmp_p
     assert answered["summary"]["pass"] is True
     monkeypatch.setattr(sweep_run_exec, "run", lambda request, say=None: answered)
     with pytest.raises(
-        sweep_binary.SweepRunError, match="sweep-run answered a run other than the one asked for"
+        ams_program.RunError, match="sweep-run answered a run other than the one asked for"
     ) as refused:
         sweep_run_exec.conform_sweep(spec, tmp_path, 4, 1, "stamp", None, say=None)
     assert named in str(refused.value)
@@ -1066,7 +1064,7 @@ def _stand_in(directory: Path, body: str) -> Path:
 
 @pytest.fixture(scope="module")
 def mini_facts(mini, tmp_path_factory) -> Path:
-    """The facts the build binary writes for `mini`'s font over its tables and its kern assignment."""
+    """The facts the font builder writes for `mini`'s font over its tables and its kern assignment."""
     from engine.test_kern_inventory import write_tables
     from engine.tools import sweep_facts_exec
 
@@ -1095,18 +1093,18 @@ def _request(facts: Path, tmp_path: Path, program: Path, jobs: int) -> dict:
 
 @pytest.mark.usefixtures("one_driver")
 def test_a_failing_unit_raises_the_drivers_error_naming_the_unit(mini_facts, tmp_path):
-    """A unit that fails, here the ss06+ss07 unit, ends the run with `sweep_binary.SweepRunError` carrying the binary's message, the unit it names first; no summary is written and no unit is left running."""
-    from engine.tools import sweep_binary, sweep_run_exec
+    """A unit that fails, here the ss06+ss07 unit, ends the run with `ams_program.RunError` carrying the binary's message, the unit it names first; no summary is written and no unit is left running."""
+    from engine.tools import sweep_run_exec
 
     program = _stand_in(
         tmp_path,
-        "case \"$*\" in *--config=ss06+ss07*) echo 'ams-sweep: boom' >&2; exit 1;; esac\nexec sleep 30",
+        "case \"$*\" in *--config=ss06+ss07*) echo 'ams sweep: boom' >&2; exit 1;; esac\nexec sleep 30",
     )
-    with pytest.raises(sweep_binary.SweepRunError) as failed:
+    with pytest.raises(ams_program.RunError) as failed:
         sweep_run_exec.run(_request(mini_facts, tmp_path, program, 4), say=None)
     assert (
         str(failed.value)
-        == "unit 3 of 75 (ss06+ss07, swept whole): the sweep binary exited 1 on sweep-font: ams-sweep: boom"
+        == "unit 3 of 75 (ss06+ss07, swept whole): the sweep binary exited 1 on sweep-font: ams sweep: boom"
     )
     assert not (tmp_path / "summary.json").exists()
 
@@ -1138,7 +1136,7 @@ def test_a_stop_signal_to_the_binary_raises_cycle_stopped_and_leaves_no_unit(min
 @pytest.mark.usefixtures("one_driver")
 def test_a_stop_while_a_plan_waits_ends_it_at_once_and_leaves_no_process(monkeypatch, mini_facts, tmp_path):
     """A stop that ends the wait for a plan (`KeyboardInterrupt`, raised here as the request is written, so the plan still waits for it on its standard input) closes the plan's lifeline and then its standard input, which ends the plan at once with the lifeline's 3, well inside `STOP_GRACE_SECONDS`: the caller is not held for the grace, the plan is not killed, and no process is left."""
-    from engine.tools import sweep_binary, sweep_run_exec
+    from engine.tools import sweep_run_exec
 
     class Interrupted:
         def __init__(self, pipe) -> None:
@@ -1182,7 +1180,6 @@ exit 3"""
 
 def _standing_in(monkeypatch, program: Path) -> list[subprocess.Popen]:
     """Have `sweep_binary.spawn` start `program` in the binary's place, and return the list each process it starts joins."""
-    from engine.tools import sweep_binary
 
     started: list[subprocess.Popen] = []
 
@@ -1197,7 +1194,7 @@ def _standing_in(monkeypatch, program: Path) -> list[subprocess.Popen]:
         started.append(process)
         return process
 
-    monkeypatch.setattr(sweep_binary, "ensure_built", lambda: None)
+    monkeypatch.setattr(ams_program, "ensure_built", lambda: None)
     monkeypatch.setattr(sweep_binary, "spawn", spawn)
     return started
 
@@ -1211,7 +1208,7 @@ def _end(started: list[subprocess.Popen]) -> None:
 
 def test_a_stop_is_not_lost_to_a_request_its_driver_never_read(monkeypatch, tmp_path):
     """A stop that comes once the request is buffered, over a driver that has ended without reading it, stays the stop: the cleanup closes the pipe without writing what is buffered for it, which would raise `BrokenPipeError` in the stop's place."""
-    from engine.tools import sweep_binary, sweep_run_exec
+    from engine.tools import sweep_run_exec
 
     started = _standing_in(monkeypatch, _stand_in(tmp_path, "exit 3"))
     spawn = sweep_binary.spawn
@@ -1291,7 +1288,6 @@ sys.exit(0)
 @pytest.mark.usefixtures("one_driver")
 def test_a_stop_that_reaches_this_process_is_forwarded_to_the_driver_and_leaves_no_unit(mini_facts, tmp_path):
     """A stop signal that reaches the Python process alone, as `kill` on the deep sweep or a launchd job's stop sends one, raises `CycleStopped` there (`cycle_stop.stop_signals`), and the exec forwards the stop by closing the driver's lifeline: the driver kills every unit, waits for their pipes to close and exits, and the process exits with 128 plus the signal's number, leaving neither the driver nor any unit running."""
-    from engine.tools import sweep_binary
 
     pids = tmp_path / "pids"
     program = _stand_in(tmp_path, f'echo "$$ $PPID" >> "{pids}"\nexec sleep 30')
@@ -1323,7 +1319,7 @@ def test_a_stop_that_reaches_this_process_is_forwarded_to_the_driver_and_leaves_
             time.sleep(0.05)
         assert [pid for pid in units | drivers if _alive(pid)] == []
         listed = subprocess.run(
-            ["pgrep", "-f", str(sweep_binary.BINARY)], capture_output=True, text=True, check=False
+            ["pgrep", "-f", str(ams_program.BINARY)], capture_output=True, text=True, check=False
         )
         assert not (set(map(int, listed.stdout.split())) & drivers)
     finally:

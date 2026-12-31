@@ -1,4 +1,4 @@
-"""Run `ams-build run` (`engine/build-blood/run_build.blood`, whose opening comment specifies the request, the run, the order of its reds, what a run that does not pass leaves, the lines and the answer), a whole build in one process of the build binary: the ligature outgoing check, the tables, the checks of the tables alone, and the font with its read-back. `run_build.full_run` starts it between the records it takes and the gates that stay its own.
+"""Run `ams run` (`engine/build-blood/run_build.blood`, whose opening comment specifies the request, the run, the order of its reds, what a run that does not pass leaves, the lines and the answer), a whole build in one process: the ligature outgoing check, the tables, the checks of the tables alone, and the font with its read-back. `run_build.full_run` starts it between the records it takes and the gates that stay its own.
 
 `request_document` writes the request: the four sections the run's parts read, each naming the same kernel, dump, directory and stamp. The widths are derived here for this machine and the limits of each wait taken from what the kernel's calls are waited for (`kernel_exec`); the stamps and digests come from the caller. `run` writes it to a scratch directory, starts the binary with the allocator environment of the kernel's verbs (`kernel_exec._allocator_environment`), since what one phase frees is to go back to the system before the next one needs it, hands its lines on as they come (`build_exec.follow`), and decodes the answer. A run that answers has exited 0, whether it passed or went red; any other exit is no answer (`RunBuildError`), and says nothing of what the run changed under the directory.
 """
@@ -24,7 +24,7 @@ from engine.pipeline import (
 )
 from engine.pipeline.model import ResolvedSpec
 from engine.pipeline.table_build_exec import STOP_SECONDS, limits
-from engine.tools import console
+from engine.tools import ams_program, console
 from engine.tools.cores import usable_cores
 
 REQUEST_FORMAT = "ams-run-build-request/2"
@@ -69,7 +69,7 @@ CHAIN_SECONDS = float(after_tables_exec.TIMEOUT)
 _OUTGOING_THREADS_ENV = "AMS_LIGATURE_OUTGOING_THREADS"
 
 
-class RunBuildError(build_exec.RunError):
+class RunBuildError(ams_program.RunError):
     """The run gave no answer, answered what its module docs do not specify, or answered a stage that failed without finding anything (`Red.finding`)."""
 
 
@@ -126,11 +126,11 @@ def replay_threads(stated: int | None) -> int:
 
 
 def outgoing_request(spec_path: Path, runes: Path, *, threads: int | None = None) -> dict[str, Any]:
-    """The request of `ams-build ligature-outgoing` (`engine/build-blood/outgoing.blood`), the check that each ligature stance keeps its trailing component's outgoing joins, over the spec's dump at `spec_path` and the rune files under `runes`, at `threads` units at once (`outgoing_threads` when None). It is the first section of a whole build's request; a `--kern-only` or `--conform-only` pass does not run the check, and neither does a caller that builds tables alone."""
+    """The request of `ams ligature-outgoing` (`engine/build-blood/outgoing.blood`), the check that each ligature stance keeps its trailing component's outgoing joins, over the spec's dump at `spec_path` and the rune files under `runes`, at `threads` units at once (`outgoing_threads` when None). It is the first section of a whole build's request; a `--kern-only` or `--conform-only` pass does not run the check, and neither does a caller that builds tables alone."""
     return {
         "format": OUTGOING_FORMAT,
-        "kernel": str(kernel_exec.BINARY),
-        "relink_lock": str(kernel_exec.LOCK_PATH),
+        "kernel": str(ams_program.BINARY),
+        "relink_lock": str(ams_program.LOCK_PATH),
         "spec": str(spec_path),
         "runes": str(runes),
         "configs": list(conform.ACCEPTANCE_CONFIGS),

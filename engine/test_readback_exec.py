@@ -1,4 +1,4 @@
-"""Tests for the boundary to the build binary's read-back in a process of its own (`engine/pipeline/readback_exec.py`, which the tests that compile a font of their own run): the request, the answer and its decoding, the refusals and failures it raises, the limit on how long it waits, the summary a caller writes when the binary gives no report, and the scratch directory `verify` writes the plan into. What read-back checks is held by the build package's own tests, and by `engine/test_program_runs_readback.py`, which reads the cases of `engine/build-blood/fixtures/whole-read-backs/` back through it over fonts built when the tests run, and `engine/test_program_runs_readback_sources.py`, which reads back fonts compiled otherwise than their sources say; engine/test_mini_fonts.py reads freshly compiled mini fonts back through it."""
+"""Tests for the boundary to read-back in a process of its own (`engine/pipeline/readback_exec.py`, which the tests that compile a font of their own run): the request, the answer and its decoding, the refusals and failures it raises, the limit on how long it waits, the summary a caller writes when the binary gives no report, and the scratch directory `verify` writes the plan into. What read-back checks is held by the build package's own tests, and by `engine/test_program_runs_readback.py`, which reads the cases of `engine/build-blood/fixtures/whole-read-backs/` back through it over fonts built when the tests run, and `engine/test_program_runs_readback_sources.py`, which reads back fonts compiled otherwise than their sources say; engine/test_mini_fonts.py reads freshly compiled mini fonts back through it."""
 
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ import pytest
 
 from engine.pipeline import build_exec, compile_exec, readback, readback_exec
 from engine.tools.peak_rss import ReapedPeaks
+from engine.tools import ams_program
 
 ENGINE = Path(__file__).resolve().parent
 MINI_FONT = ENGINE / "review" / "fixtures" / "mini" / "Senior-Regular.otf"
@@ -114,9 +115,9 @@ def test_an_answer_to_a_request_with_sources_holds_the_computed_intent():
         {**intent, "glyph_classes": []},
         {**intent, "glyph_classes": {"a": "1"}},
     ):
-        with pytest.raises(build_exec.RunError, match="an intent of another shape"):
+        with pytest.raises(ams_program.RunError, match="an intent of another shape"):
             readback_exec.decode(json.dumps({**base, "intent": wrong}).encode(), peaks)
-    with pytest.raises(build_exec.RunError, match="readback.blood does not specify"):
+    with pytest.raises(ams_program.RunError, match="readback.blood does not specify"):
         readback_exec.decode(json.dumps({"intent": intent, **base}).encode(), peaks)
 
 
@@ -131,10 +132,10 @@ def test_an_answer_to_a_request_with_sources_holds_the_computed_intent():
     ],
 )
 def test_an_answer_is_held_to_what_its_request_asked(monkeypatch, tmp_path, call, asked, answered, phrase):
-    """A request that carried the intent's sources is answered the computed intent and any other is answered none: an answer without the intent it was asked for, or with one it was not, is an answer outside the specification, which raises `build_exec.RunError` and no `ReadbackRunError` from `run` and from `verify`, since the binary refused nothing; and the two that match are returned."""
+    """A request that carried the intent's sources is answered the computed intent and any other is answered none: an answer without the intent it was asked for, or with one it was not, is an answer outside the specification, which raises `ams_program.RunError` and no `ReadbackRunError` from `run` and from `verify`, since the binary refused nothing; and the two that match are returned."""
     from engine.pipeline.model import GlyphRecord
 
-    monkeypatch.setattr(build_exec, "ensure_built", lambda: None)
+    monkeypatch.setattr(ams_program, "ensure_built", lambda: None)
     line: dict = {"format": "ams-readback/2", "summary": json.dumps({"pass": True}) + "\n", "coverage": None}
     if answered:
         line["intent"] = {"advances": {".notdef": 350}, "cmap": [[32, "space"]], "glyph_classes": {}}
@@ -166,7 +167,7 @@ def test_an_answer_is_held_to_what_its_request_asked(monkeypatch, tmp_path, call
     if phrase is None:
         assert (answer().intent is not None) == asked
     else:
-        with pytest.raises(build_exec.RunError, match=phrase) as failed:
+        with pytest.raises(ams_program.RunError, match=phrase) as failed:
             answer()
         assert not isinstance(failed.value, readback_exec.ReadbackRunError)
 
@@ -184,22 +185,22 @@ def test_an_answer_of_another_shape_is_refused():
         {"format": "ams-readback/2", "summary": None, "coverage": None},
         {"format": "ams-readback/2", "summary": summary, "coverage": 1},
     ):
-        with pytest.raises(build_exec.RunError, match="readback answered"):
+        with pytest.raises(ams_program.RunError, match="readback answered"):
             readback_exec.decode(json.dumps(wrong).encode(), peaks)
     for line in (b"not JSON\n", b"\xff\n", b"[]\n"):
         with pytest.raises(
-            build_exec.RunError, match="readback answered what readback.blood does not specify"
+            ams_program.RunError, match="readback answered what readback.blood does not specify"
         ):
             readback_exec.decode(line, peaks)
     for text in ("not JSON", "[]"):
         line = json.dumps({"format": "ams-readback/2", "summary": text, "coverage": None}).encode()
-        with pytest.raises(build_exec.RunError, match="a summary that is no report"):
+        with pytest.raises(ams_program.RunError, match="a summary that is no report"):
             readback_exec.decode(line, peaks)
 
 
 def test_a_binary_that_answers_no_json_raises_a_run_error(monkeypatch, tmp_path):
-    """A binary that exits 0 with a line that is not JSON raises `build_exec.RunError`, which the build answers with a failure summary, and no other exception."""
-    monkeypatch.setattr(build_exec, "ensure_built", lambda: None)
+    """A binary that exits 0 with a line that is not JSON raises `ams_program.RunError`, which the build answers with a failure summary, and no other exception."""
+    monkeypatch.setattr(ams_program, "ensure_built", lambda: None)
 
     def spawn(arguments, *, stdin, pass_fds=()):
         return subprocess.Popen(
@@ -210,7 +211,7 @@ def test_a_binary_that_answers_no_json_raises_a_run_error(monkeypatch, tmp_path)
         )
 
     monkeypatch.setattr(build_exec, "spawn", spawn)
-    with pytest.raises(build_exec.RunError, match="does not specify") as failed:
+    with pytest.raises(ams_program.RunError, match="does not specify") as failed:
         readback_exec.verify(tmp_path / "font.otf", EMPTY_PLAN.encode())
     assert not isinstance(failed.value, readback_exec.ReadbackRunError)
 
@@ -232,20 +233,20 @@ def test_the_binary_reads_a_font_back_and_answers_its_report(tmp_path):
 
 
 def test_a_font_the_binary_refuses_raises_its_message(tmp_path):
-    """A file that is not a font the compile writes is refused with the binary's one-line message, without its `ams-build: ` prefix, and so is a plan of another format."""
+    """A file that is not a font the compile writes is refused with the binary's one-line message, without its `ams: ` prefix, and so is a plan of another format."""
     font = tmp_path / "Senior-Regular.otf"
     font.write_bytes(b"\0\x01\0\0 a TrueType header")
     with pytest.raises(readback_exec.ReadbackRunError) as refused:
         readback_exec.verify(font, EMPTY_PLAN.encode())
-    assert str(refused.value).startswith(f"{font}: ") and "ams-build" not in str(refused.value)
+    assert str(refused.value).startswith(f"{font}: ") and "ams: " not in str(refused.value)
     font.write_bytes(MINI_FONT.read_bytes())
     with pytest.raises(readback_exec.ReadbackRunError, match="ams-emit-plan/0"):
         readback_exec.verify(font, EMPTY_PLAN.replace("ams-emit-plan/1", "ams-emit-plan/0").encode())
 
 
 def test_a_binary_that_cannot_answer_raises_a_run_error(monkeypatch, tmp_path):
-    """An exit other than 0 and 1 is no refusal of the font but a binary that cannot answer, which `build_exec.RunError` names with its status and stderr."""
-    monkeypatch.setattr(build_exec, "ensure_built", lambda: None)
+    """An exit other than 0 and 1 is no refusal of the font but a binary that cannot answer, which `ams_program.RunError` names with its status and stderr."""
+    monkeypatch.setattr(ams_program, "ensure_built", lambda: None)
 
     def spawn(arguments, *, stdin, pass_fds=()):
         script = "import sys; sys.stderr.write('a crash\\n'); sys.exit(3)"
@@ -254,7 +255,7 @@ def test_a_binary_that_cannot_answer_raises_a_run_error(monkeypatch, tmp_path):
         )
 
     monkeypatch.setattr(build_exec, "spawn", spawn)
-    with pytest.raises(build_exec.RunError, match="exited 3 on readback: a crash") as failed:
+    with pytest.raises(ams_program.RunError, match="exited 3 on readback: a crash") as failed:
         readback_exec.verify(tmp_path / "font.otf", EMPTY_PLAN.encode())
     assert not isinstance(failed.value, readback_exec.ReadbackRunError)
 
@@ -267,8 +268,8 @@ def test_a_binary_that_cannot_answer_raises_a_run_error(monkeypatch, tmp_path):
 def test_a_binary_that_gives_no_answer_in_time_is_killed_and_raises_a_run_error(
     monkeypatch, tmp_path, script
 ):
-    """A binary that has not answered and exited within `TIMEOUT` is killed and reaped, and its silence raises `build_exec.RunError`, whether it holds its pipes open or closes them and keeps running (`build_exec.exited_by`), so a hung read-back cannot hang a build."""
-    monkeypatch.setattr(build_exec, "ensure_built", lambda: None)
+    """A binary that has not answered and exited within `TIMEOUT` is killed and reaped, and its silence raises `ams_program.RunError`, whether it holds its pipes open or closes them and keeps running (`build_exec.exited_by`), so a hung read-back cannot hang a build."""
+    monkeypatch.setattr(ams_program, "ensure_built", lambda: None)
     monkeypatch.setattr(readback_exec, "TIMEOUT", 0.5)
     spawned: list[subprocess.Popen] = []
 
@@ -285,7 +286,7 @@ def test_a_binary_that_gives_no_answer_in_time_is_killed_and_raises_a_run_error(
     monkeypatch.setattr(build_exec, "spawn", spawn)
     started = time.monotonic()
     try:
-        with pytest.raises(build_exec.RunError, match="no answer within 0.5 seconds on readback") as failed:
+        with pytest.raises(ams_program.RunError, match="no answer within 0.5 seconds on readback") as failed:
             readback_exec.verify(tmp_path / "font.otf", EMPTY_PLAN.encode())
         took = time.monotonic() - started
     finally:
@@ -305,5 +306,5 @@ def test_a_failure_summary_does_not_pass_and_names_the_refusal_or_the_failure():
         '{\n  "pass": false,\n  "font": "font.otf",\n  "refused": "its cmap",\n  "checked": {},\n'
         '  "divergences": [],\n  "divergence_count": 0\n}\n'
     )
-    failed = json.loads(readback_exec.failure_summary("font.otf", build_exec.RunError("exited -11")))
+    failed = json.loads(readback_exec.failure_summary("font.otf", ams_program.RunError("exited -11")))
     assert (failed["pass"], failed["error"], "refused" in failed) == (False, "exited -11", False)

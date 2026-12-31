@@ -1,4 +1,4 @@
-"""The read-back cases of whole fonts, read back by the build binary (`ams-build readback`): each of `make_readback_fixtures.BUILT_CASES` over the fonts its writer builds when the tests run, held to its entry in `engine/build-blood/fixtures/whole-read-backs/cases.json`.
+"""The read-back cases of whole fonts, read back by `ams readback`: each of `make_readback_fixtures.BUILT_CASES` over the fonts its writer builds when the tests run, held to its entry in `engine/build-blood/fixtures/whole-read-backs/cases.json`.
 
 `read_back_full`, `read_back_undispatched` and `read_back_cosmetic` build the three bases and every file their cases read (`make_readback_fixtures.build`) once a run, a fixture each so that workers build them at once. The facts' font half of every font they build is what `Shaper` reads of it (`engine/test_shaper.py`'s `font_half_refusals`), and no font of theirs is refused there. A case is refused as its entry's `refused` says, with that phrase, or else its report and the coverage check's message hold what its entry's `expect` says (`unmet`), which is written by hand from what the case is for. The counts that follow from a font, which fontTools reads (`_font_counts`), are held so for each base and for each case of foreign Latin features, and a base's counts of its plan's items too.
 """
@@ -16,6 +16,7 @@ from fontTools.ttLib import TTFont
 from engine.fixtures import make_readback_fixtures
 from engine.pipeline import readback_exec
 from engine.test_shaper import font_half_refusals, one_facts  # noqa: F401 (`one_facts` is a fixture)
+from engine.tools import ams_program
 
 CASES = make_readback_fixtures.CASES
 # How many divergence lines a report lists, before a line that counts the rest.
@@ -326,7 +327,7 @@ def test_a_font_that_a_shaper_reads_otherwise_than_the_compile_wrote_it_is_refus
 def test_the_runs_for_blood_compare_read_back_each_built_case_as_its_case_says(
     read_back_full, read_back_undispatched, read_back_cosmetic, monkeypatch, tmp_path
 ):
-    """`program_runs`, the runs `make blood-compare ARGS=--runs` compares, gives one `ams-build readback` run for each built case, by its name, whose files are made from the bases' builds; laid and run, a case read-back refuses exits 1 with its phrase, and one it reports exits 0 with the verdict its `expect` states."""
+    """`program_runs`, the runs `make blood-compare ARGS=--runs` compares, gives one `ams readback` run for each built case, by its name, whose files are made from the bases' builds; laid and run, a case read-back refuses exits 1 with its phrase, and one it reports exits 0 with the verdict its `expect` states."""
     import shutil
     import subprocess
 
@@ -344,7 +345,7 @@ def test_the_runs_for_blood_compare_read_back_each_built_case_as_its_case_says(
     assert [run.name for run in runs] == [
         f"whole-read-backs/{case.name}" for case in make_readback_fixtures.BUILT_CASES
     ]
-    build_exec.ensure_built()
+    ams_program.ensure_built()
     entries = _entries()
     for run, case in zip(runs, make_readback_fixtures.BUILT_CASES):
         if case.name not in ("undispatched", "full-intent-gdef-carets", "full-retargeted"):
@@ -352,7 +353,7 @@ def test_the_runs_for_blood_compare_read_back_each_built_case_as_its_case_says(
         at = tmp_path / case.name
         program_runs.lay(run, at, lambda made: (scratch / made.replace(":", "/", 1)).read_bytes())
         done = subprocess.run(
-            [str(build_exec.BINARY), *(word.replace(program_runs.AT, str(at)) for word in run.arguments)],
+            [*build_exec.COMMAND, *(word.replace(program_runs.AT, str(at)) for word in run.arguments)],
             capture_output=True,
             text=True,
             timeout=120,

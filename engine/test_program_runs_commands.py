@@ -1,4 +1,4 @@
-"""Runs of the sweep program's commands over the case folders of `engine/sweep-blood/fixtures/runs/` (`engine/fixtures/sweep_commands.py`), each held to the `expect` written by hand for what it is for.
+"""Runs of the `ams sweep` commands over the case folders of `engine/sweep-blood/fixtures/runs/` (`engine/fixtures/sweep_commands.py`), each held to the `expect` written by hand for what it is for.
 
 Each case is run in order, a run that goes on in the folder of the run before it after that run, with the release binary, and each run's `expect` is read so:
 
@@ -24,7 +24,7 @@ from pathlib import Path
 import pytest
 
 from engine.fixtures import program_runs, sweep_cases, sweep_commands, sweep_corpora
-from engine.tools import cycle_timings
+from engine.tools import ams_program, cycle_timings
 
 # Every case folder, by name.
 CASE_NAMES = sorted(path.parent.name for path in sweep_commands.CASES.glob("*/runs.json"))
@@ -46,11 +46,10 @@ def builds(build_once) -> Path:
 
 @pytest.fixture(scope="session")
 def binary() -> Path:
-    """The release sweep binary, built from this checkout's sources."""
-    from engine.tools import sweep_binary
+    """The release build of the program, built from this checkout's sources."""
 
-    sweep_binary.ensure_built()
-    return sweep_binary.BINARY
+    ams_program.ensure_built()
+    return ams_program.BINARY
 
 
 def _tree(at: Path) -> dict[str, bytes]:
@@ -140,7 +139,11 @@ def execute(run, at: Path, binary: Path) -> Ran:
     before = _tree(at)
     place_of = str(at)
     finished = subprocess.run(
-        [str(binary), *(argument.replace(program_runs.AT, place_of) for argument in run.arguments)],
+        [
+            str(binary),
+            run.program,
+            *(argument.replace(program_runs.AT, place_of) for argument in run.arguments),
+        ],
         input=run.input.replace(program_runs.AT, place_of).encode(errors="surrogateescape"),
         capture_output=True,
         timeout=300,
@@ -216,7 +219,7 @@ def _features_and_kern(arguments) -> tuple[frozenset[str], bool]:
 
 
 def test_shape_gives_what_harfbuzz_gives_through_uharfbuzz(builds, binary, tmp_path):
-    """Each run of `shape` that passes gives, line for line, each text's glyph ids, clusters, advances and offsets as uharfbuzz shapes them over the same font with the same sets on and the kerning on or off (`engine/test_shaper.py`'s `Shaper`), which shares no code with the sweep binary's HarfBuzz binding. ·It kerns a pixel tighter before ·Pea, so the kerned answer and the one without the kerning differ."""
+    """Each run of `shape` that passes gives, line for line, each text's glyph ids, clusters, advances and offsets as uharfbuzz shapes them over the same font with the same sets on and the kerning on or off (`engine/test_shaper.py`'s `Shaper`), which shares no code with the program's HarfBuzz binding. ·It kerns a pixel tighter before ·Pea, so the kerned answer and the one without the kerning differ."""
     from engine.test_shaper import Shaper
 
     shaper = Shaper(builds / "sweep-mini" / "mini" / "built.otf")
@@ -353,7 +356,7 @@ def test_check_texts_numbers_two_glyphs_alike_exactly_when_they_draw_alike(build
 
 
 def test_the_snapshots_the_cases_name_are_the_ones_their_records_describe(builds):
-    """The snapshots of the session build whose digests the case folders name, the two the sweep binary takes and the one the review corpus inputs hold, each have the digest their record gives as the snapshot format defines it (`engine/test_review_snapshot.py`'s `record_digest`, apart from the binary), and each file a taken snapshot records has the content its build's file has (`content`)."""
+    """The snapshots of the session build whose digests the case folders name, the two `ams sweep snapshot-take` takes and the one the review corpus inputs hold, each have the digest their record gives as the snapshot format defines it (`engine/test_review_snapshot.py`'s `record_digest`, apart from the binary), and each file a taken snapshot records has the content its build's file has (`content`)."""
     from engine.test_review_snapshot import content, record_digest
 
     commands = builds / sweep_commands.NAME
@@ -466,6 +469,7 @@ def test_a_change_that_only_two_sets_together_show_is_swept_reviewed_and_accepte
         "git": {"commit": None, "digest": None},
     }
     status = SimpleNamespace(
+        program="sweep",
         name="combinations/the state of the review",
         arguments=("review-status", "-"),
         input=json.dumps(status_request),
@@ -500,6 +504,7 @@ def test_a_change_that_only_two_sets_together_show_is_swept_reviewed_and_accepte
         "take": {"spec": "@AT@/spec.json", "source": "b", "python": "3.15.2"},
     }
     accept = SimpleNamespace(
+        program="sweep",
         name="combinations/accept",
         arguments=("accept-apply", "-", "--now=2026-12-17T12:00:00Z"),
         input=json.dumps(accept_request),
@@ -541,7 +546,11 @@ def test_the_plan_of_a_sweep_over_the_mini_build_is_the_units_it_counts(builds, 
     program_runs.lay(run, tmp_path, sweep_cases.made_by(builds))
     before = _tree(tmp_path)
     finished = subprocess.run(
-        [str(binary), *(argument.replace(program_runs.AT, str(tmp_path)) for argument in run.arguments)],
+        [
+            str(binary),
+            run.program,
+            *(argument.replace(program_runs.AT, str(tmp_path)) for argument in run.arguments),
+        ],
         capture_output=True,
         timeout=300,
     )

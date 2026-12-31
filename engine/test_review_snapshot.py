@@ -1,4 +1,4 @@
-"""Tests for the snapshot of the accepted build (`engine/review/snapshot.py`) at its boundary with the sweep binary, which takes, checks and installs it (`ams-sweep snapshot-take`, `snapshot-load` and `snapshot-install`, run through `engine/review/snapshot_exec.py`): what a take writes from a build directory, its windows rows, placed as links and read back as the build's, its certificates against the witness stage's spelling of the same token streams, the digest and the directory it names, the `current` file and how many snapshots are kept, what a take and a load refuse, a head `table.read_windows_head` refuses, `install`, `find` and `make_current`, a caller that dies under each signal, a binary stopped after its commit, waited for while it finishes, the failures of the binary itself, the tables' stamp, and the tracked pointer: its record, the commit it stands for in a git tree, and the checked-in pointer's format, which must be the reader's, so a format bump takes the snapshot again in the same commit. The sweep package's own tests (`engine/sweep-blood/snapshot_tests.blood` and the runs of the case folder `engine/sweep-blood/fixtures/runs/snapshots/`, which `engine/test_program_runs_commands.py` runs) cover the format and what a take, a load and an install refuse.
+"""Tests for the snapshot of the accepted build (`engine/review/snapshot.py`) at its boundary with the program, which takes, checks and installs it (`ams sweep snapshot-take`, `snapshot-load` and `snapshot-install`, run through `engine/review/snapshot_exec.py`): what a take writes from a build directory, its windows rows, placed as links and read back as the build's, its certificates against the witness stage's spelling of the same token streams, the digest and the directory it names, the `current` file and how many snapshots are kept, what a take and a load refuse, a head `table.read_windows_head` refuses, `install`, `find` and `make_current`, a caller that dies under each signal, a binary stopped after its commit, waited for while it finishes, the failures of the binary itself, the tables' stamp, and the tracked pointer: its record, the commit it stands for in a git tree, and the checked-in pointer's format, which must be the reader's, so a format bump takes the snapshot again in the same commit. The sweep package's own tests (`engine/sweep-blood/snapshot_tests.blood` and the runs of the case folder `engine/sweep-blood/fixtures/runs/snapshots/`, which `engine/test_program_runs_commands.py` runs) cover the format and what a take, a load and an install refuse.
 
 The build directory is a real table build of the pipeline's mini fixture spec (`table_build_exec.build_tables`, which writes the table `every-set` and its windows head and rows), with the frozen mini bundle's font and a small kern table copied beside it: a snapshot copies the font and the kern table and reads neither.
 """
@@ -21,13 +21,13 @@ from engine.fixtures import tree_copy
 from engine.pipeline import fixtures, table_build_exec, witness
 from engine.pipeline import table as table_module
 from engine.review import snapshot, snapshot_exec
-from engine.tools import sweep_binary
+from engine.tools import ams_program, sweep_binary
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 MINI_FONT = REPO_ROOT / "engine" / "review" / "fixtures" / "mini" / "Senior-Regular.otf"
 SPEC = fixtures.mini_spec()
 TABLE = table_module.TABLE
-# What a home's `current` names, case by case, which the sweep binary's reader is held to as well (`engine/sweep-blood/snapshot_tests.blood`).
+# What a home's `current` names, case by case, which the sweep package's reader is held to as well (`engine/sweep-blood/snapshot_tests.blood`).
 CURRENT_CASES = REPO_ROOT / "engine" / "sweep-blood" / "fixtures" / "current-cases.json"
 
 
@@ -603,22 +603,23 @@ def test_a_spec_that_does_not_load_is_a_refusal_on_one_line(built, tmp_path, mon
 def test_an_answer_the_binary_does_not_write_and_a_failure_of_the_binary_are_its_own_errors(
     built, tmp_path, monkeypatch
 ):
-    """A refusal, an exit of 1, is the snapshot's own error with the binary's message; any other exit, a clean exit with an error line, and an answer that is not one line of the specified record are `SnapshotAnswerError`, and a binary that does not build is `SweepBuildError`, each of which the command line prints as one line."""
-    stand_in = tmp_path / "ams-sweep"
-    monkeypatch.setattr(sweep_binary, "BINARY", stand_in)
-    monkeypatch.setattr(sweep_binary, "ensure_built", lambda: None)
+    """A refusal, an exit of 1, is the snapshot's own error with the binary's message; any other exit, a clean exit with an error line, and an answer that is not one line of the specified record are `SnapshotAnswerError`, and a program that does not build is `ams_program.BuildError`, each of which the command line prints as one line."""
+    stand_in = tmp_path / "ams sweep"
+    monkeypatch.setattr(ams_program, "BINARY", stand_in)
+    monkeypatch.setattr(sweep_binary, "COMMAND", (str(stand_in),))
+    monkeypatch.setattr(ams_program, "ensure_built", lambda: None)
     directory = tmp_path / "snapshot"
 
     def answering(script: str) -> None:
         stand_in.write_text("#!/bin/sh\n" + script)
         stand_in.chmod(0o755)
 
-    answering("echo 'ams-sweep: refused for a reason' >&2\nexit 1\n")
+    answering("echo 'ams sweep: refused for a reason' >&2\nexit 1\n")
     with pytest.raises(snapshot.SnapshotError, match="^refused for a reason$"):
         snapshot.load(directory)
     for script, expected in (
         ("kill -KILL $$\n", "exited -9 on snapshot-load"),
-        ("echo 'ams-sweep: odd' >&2\necho '{}'\n", "wrote an error on a clean snapshot-load exit"),
+        ("echo 'ams sweep: odd' >&2\necho '{}'\n", "wrote an error on a clean snapshot-load exit"),
         ("printf '{}\\n{}\\n'\n", "answered other than one line"),
         (
             'echo \'{"format":"ams-snapshot-load/2","record":{"format":"other"}}\'\n',
@@ -641,10 +642,10 @@ def test_an_answer_the_binary_does_not_write_and_a_failure_of_the_binary_are_its
         snapshot.main(["show", "--home", str(home)])
 
     def no_build():
-        raise sweep_binary.SweepBuildError("the sweep binary did not build (blood exited 1):\nerror[E0308]")
+        raise ams_program.BuildError("the program did not build (blood exited 1):\nerror[E0308]")
 
-    monkeypatch.setattr(sweep_binary, "ensure_built", no_build)
-    with pytest.raises(SystemExit, match="^the sweep binary failed: the sweep binary did not build"):
+    monkeypatch.setattr(ams_program, "ensure_built", no_build)
+    with pytest.raises(SystemExit, match="^the spec does not load: the program did not build"):
         snapshot.main(["take", "--tables", str(built), "--home", str(tmp_path / "taken")])
     assert not (tmp_path / "taken").exists() or _tree(tmp_path / "taken") == []
 
@@ -713,7 +714,7 @@ def test_a_caller_that_dies_leaves_no_writer_in_the_home(built, tmp_path, what, 
             assert caller.poll() is None, "the caller ended before the binary held"
             assert time.monotonic() < deadline, "the binary never held"
             found = subprocess.run(
-                ["pgrep", "-P", str(caller.pid), "-f", f"ams-sweep snapshot-{what}"],
+                ["pgrep", "-P", str(caller.pid), "-f", f"ams sweep snapshot-{what}"],
                 capture_output=True,
                 text=True,
             ).stdout.split()
@@ -768,9 +769,9 @@ def test_a_stopped_binary_that_finishes_after_its_commit_is_waited_for(
     stub.write_text(STOPPED_STUB, encoding="utf-8")
     done = tmp_path / "done"
     monkeypatch.setattr(snapshot_exec, "STOP_GRACE_SECONDS", 0.5)
-    monkeypatch.setattr(sweep_binary, "require_current", lambda: None)
+    monkeypatch.setattr(ams_program, "require_current", lambda: None)
     # A build of the binary itself, by another worker of the suite, holds the real lock for as long as the compiler takes.
-    monkeypatch.setattr(sweep_binary, "LOCK_PATH", tmp_path / "relink.lock")
+    monkeypatch.setattr(ams_program, "LOCK_PATH", tmp_path / "relink.lock")
     spawned: list[subprocess.Popen] = []
 
     def spawn(arguments, *, stdin, stderr=subprocess.PIPE, pass_fds=(), lock_timeout=None):

@@ -1,17 +1,17 @@
-// `ams-build build-tables`: one table build, from its request to its committed windows head: the kernel's `build-tables` process, which builds the one table `every-set`, for every combination of the stylistic sets, with the spec dump and every prior part fed to it through pipes and its window payload read from one (`kernel_run.blood`); the payload written beside the last build's by the windows writer (`windows_route.blood`); or, when nothing the kernel reads and nothing that decides what a build writes has moved since the last green run, the table on disk re-stamped with no kernel run (`table_files.blood`). A whole build runs it inside its own process; the accept's remake, the scratch builds and the tests run it alone.
+// `ams build-tables`: one table build, from its request to its committed windows head: the kernel's `build-tables` process, which builds the one table `every-set`, for every combination of the stylistic sets, with the spec dump and every prior part fed to it through pipes and its window payload read from one (`kernel_run.blood`); the payload written beside the last build's by the windows writer (`windows_route.blood`); or, when nothing the kernel reads and nothing that decides what a build writes has moved since the last green run, the table on disk re-stamped with no kernel run (`table_files.blood`). A whole build runs it inside its own process; the accept's remake, the scratch builds and the tests run it alone.
 //
-// **A build.** `ams-build build-tables <request> [--timings]` reads one JSON object at a path that may be a pipe the caller hands the binary (`/dev/fd/<number>`). It holds exactly these fields, no object in it holding a key twice:
+// **A build.** `ams build-tables <request> [--timings]` reads one JSON object at a path that may be a pipe the caller hands the binary (`/dev/fd/<number>`). It holds exactly these fields, no object in it holding a key twice:
 //
-// - `kernel`: the `ams-kernel` binary, by a path with a slash in it; `relink_lock`: the lock a build of it holds alone, taken shared while the binary is hashed and while it is started.
+// - `kernel`: the program that runs the kernel as `<kernel> kernel <command>`, by a path with a slash in it; `relink_lock`: the lock a build of it holds alone, taken shared while the binary is hashed and while it is started.
 // - `spec`: the `ams-spec/1` dump, a file or a pipe, which goes to the kernel as it is.
 // - `directory`: where the table is, made if it is not there; `claims`: the cycle's directory, where a cycle's one fold a pass is claimed ([`FoldClaims`]). A file named for any other table there is deleted.
 // - `inputs`: the stamp of the sources the spec was loaded from, or null for a build over runes no stamp names, whose window payloads are read to their end and dropped, and which commits no head.
 // - `threads`, which the kernel is given as it is. The width is the caller's to derive.
 // - `seconds`: `{"kernel", "relink", "grace"}`, how long each wait lasts at most ([`RunLimits`]).
 // - `record`: null, or `{"structure", "code", "width", "runes"}`, the build's record for the timings journal.
-// - `reuse`: null, or `{"force", "lines"}`: the table-reuse key of this build, and whether to run the kernel whatever the last record says.
+// - `reuse`: null, or `{"force", "lines", "binary"}`: the table-reuse key of this build, whether to run the kernel whatever the last record says, and the SHA-256 of the program that the key's sources and compiler built.
 //
-// What the request says twice must agree, and the key's `spec` and `binary` must be the SHA-256 of the dump that was read and of the binary, which is hashed before the record is looked at and again in the hold of the lock it is started under. So a record is never written under a key that describes another build. Every file the run writes, stages or deletes is a file of its own, or the run is refused before it writes anything ([`own_files`]).
+// What the request says twice must agree, and the key's `spec` and the reuse's `binary` must be the SHA-256 of the dump that was read and of the program, which is hashed before the record is looked at and again in the hold of the lock it is started under. So a record is never written under a key that describes another build. Every file the run writes, stages or deletes is a file of its own, or the run is refused before it writes anything ([`own_files`]).
 //
 // The run goes in this order:
 //
@@ -35,9 +35,9 @@
 //
 // A run whose answer is not taken within the grace exits 1 with its heads committed.
 //
-// **A settle.** `ams-build build-tables --settle <request>` writes the table-reuse record of a build whose tables its caller vouches for (`full_run` in engine/pipeline/run_build.py says when). Its request, `ams-table-settle-request/2`, is `{"format", "directory", "lines", "pending"}`: the build's directory, the key as it is now, and the build's `pending`. The record is written when every line of the key but the dump's is the one the build had, and the files on disk are the ones it left, each hashed again. Otherwise a `[warn]` line says why and there is no record, which costs one kernel run and fails nothing. The answer is `{"format": "ams-table-settle/1", "recorded", "why"}`.
+// **A settle.** `ams build-tables --settle <request>` writes the table-reuse record of a build whose tables its caller vouches for (`full_run` in engine/pipeline/run_build.py says when). Its request, `ams-table-settle-request/2`, is `{"format", "directory", "lines", "pending"}`: the build's directory, the key as it is now, and the build's `pending`. The record is written when every line of the key but the dump's is the one the build had, and the files on disk are the ones it left, each hashed again. Otherwise a `[warn]` line says why and there is no record, which costs one kernel run and fails nothing. The answer is `{"format": "ams-table-settle/1", "recorded", "why"}`.
 //
-// **Errors.** A usage mistake exits 2 with the usage. Everything else exits 1 with `ams-build: ` and a message on standard error and nothing on standard output, but for a stop, which exits with 128 and the signal's number and `ams-build: stopped by <signal>`. A stop that is recorded is what the run says it ended by, whatever failed after it. The one thing an exit other than 0 may leave on standard output is the beginning of an answer whose reader stopped taking it, with no newline at its end.
+// **Errors.** A usage mistake exits 2 with the usage. Everything else exits 1 with `ams: ` and a message on standard error and nothing on standard output, but for a stop, which exits with 128 and the signal's number and `ams: stopped by <signal>`. A stop that is recorded is what the run says it ended by, whatever failed after it. The one thing an exit other than 0 may leave on standard output is the beginning of an answer whose reader stopped taking it, with no newline at its end.
 namespace ams_build
 
 /// How long the request may take to arrive, in nanoseconds, which is before its own limits are known.
@@ -406,7 +406,7 @@ priv enum FoundTables {
     Miss { why: Option<str> },
 }
 
-/// The reuse check, over a key that is first held to the dump and the binary it names.
+/// The reuse check, over a key that is first held to the dump it names, and the program to its hash.
 priv fn look_for_tables(run: TableRun, watch: RunWatch) -> FoundTables needs { std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Process, ams_sweep.Posix } fails { RunFailure } {
     let request = run.request
     let .Some(reuse) = request.reuse else { return .Miss { why: .None } }
@@ -415,7 +415,7 @@ priv fn look_for_tables(run: TableRun, watch: RunWatch) -> FoundTables needs { s
     let named = named_text(reuse.lines, "spec")
     if dump != named { fail run_failure("reuse.lines.spec is ${ams_kernel.debug_str(named)}, where the dump at ${request.spec} hashes to $dump") }
     let relink = relink_shared(request.relink_lock, request.limits.relink, watch)?
-    let checked = try check_kernel_binary(request.kernel, named_text(reuse.lines, "binary"))
+    let checked = try check_kernel_binary(request.kernel, reuse.binary)
     relink.release()
     if checked is .Err(failure) { fail failure }
     let why = "--fresh-tables asks for it"
@@ -516,7 +516,7 @@ priv fn first_line(text: str) -> str {
     ""
 }
 
-/// Holds the spec that the table is built over to the dump, before anything is built or reused: the kernel derives it once more and writes it (`ams-kernel derive-spec`), and a derivation it refuses fails the build with its message. The build's own kernel derives the same one from the same dump.
+/// Holds the spec that the table is built over to the dump, before anything is built or reused: the kernel derives it once more and writes it (`ams kernel derive-spec`), and a derivation it refuses fails the build with its message. The build's own kernel derives the same one from the same dump.
 priv fn check_run_sets(run: TableRun, watch: RunWatch) needs { std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Process, std.tasks.Tasks, ams_sweep.Posix, KernelPosix } fails { RunFailure } {
     let began = std.sys.Clock.now()
     let request = run.request
@@ -620,7 +620,7 @@ priv fn clear_directory(request: TableRequest) needs { std.sys.Fs, ams_sweep.Pos
 priv fn run_miss(run: TableRun, stamp: str, mut routes: Vec<WindowRoute>, watch: RunWatch) -> TablesRan needs { std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Process, std.tasks.Tasks, ams_sweep.Posix, KernelPosix } fails { RunFailure } {
     let request = run.request
     let binary: Option<str> = .None
-    if request.reuse is .Some(reuse) { binary = .Some(named_text(reuse.lines, "binary")) }
+    if request.reuse is .Some(reuse) { binary = .Some(reuse.binary.clone()) }
     let call = TablesCall {
         kernel: request.kernel.clone(), relink_lock: request.relink_lock.clone(), binary, spec: run.spec.clone(), directory: request.directory.clone(), inputs: stamp.clone(),
         threads: request.threads, limits: request.limits, withdrawn: [windows_head_file(request.directory, ams_kernel.EVERY_SET)],

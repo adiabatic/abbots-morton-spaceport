@@ -16,9 +16,16 @@ import yaml
 from fontTools.fontBuilder import FontBuilder
 from fontTools.pens.ttGlyphPen import TTGlyphPen
 
-from engine.pipeline import build_family, fingerprint, spec_exec
+from engine.pipeline import build_family, fingerprint
 from engine.test_build_fonts import _fake_build
-from engine.tools import build_fonts, contracts_closure, green_record, make_test_key, release_fonts
+from engine.tools import (
+    ams_program,
+    build_fonts,
+    contracts_closure,
+    green_record,
+    make_test_key,
+    release_fonts,
+)
 from engine.tools.release_fonts import Completed, FontFile
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -30,7 +37,7 @@ COMMIT = "0123456789abcdef0123456789abcdef01234567"
 OTHER_COMMIT = "fedcba9876543210fedcba9876543210fedcba98"
 REHEARSAL_TAG = f"rehearsal/{VERSION}-{COMMIT[:12]}"
 REHEARSAL_TITLE = f"Rehearsal of {TAG} at {COMMIT[:12]} (safe to delete)"
-# What the synthetic root, which has no lock, says of the programs.
+# What the synthetic root, which has no lock, says of the program's compiler.
 BUILT_BY = "blood unpinned"
 RUN_COMMAND = f"gh workflow run deploy.yml --ref master -f rehearse=true -f tag={REHEARSAL_TAG}"
 WORKFLOW = REPO_ROOT / ".github" / "workflows" / "deploy.yml"
@@ -663,19 +670,15 @@ class TestTheFontsCurrency:
         )
 
     def test_a_spec_binary_that_fails_is_the_reason_and_named_as_the_binarys(self, build_root, monkeypatch):
-        """A spec loader's binary that does not build, under the Senior's currency check or under the Mono and Junior build, is the reason, named as the binary's failure and not as a spec the loader refuses."""
+        """A program that does not build, under the Senior's currency check or under the Mono and Junior build, is the reason, named as the spec loader's failure and not as a spec the loader refuses."""
 
         def fails(*_arguments, **_rest):
-            raise spec_exec.SpecBuildError("no blood on PATH")
+            raise ams_program.BuildError("no blood on PATH")
 
         monkeypatch.setattr(build_family, "build_mono_and_junior", fails)
-        assert (
-            release_fonts.fonts_staleness(build_root) == "the spec loader's binary failed: no blood on PATH"
-        )
+        assert release_fonts.fonts_staleness(build_root) == "ams failed: no blood on PATH"
         monkeypatch.setattr(build_fonts, "senior_staleness", fails)
-        assert (
-            release_fonts.fonts_staleness(build_root) == "the spec loader's binary failed: no blood on PATH"
-        )
+        assert release_fonts.fonts_staleness(build_root) == "ams failed: no blood on PATH"
 
     def test_a_stale_senior_build_is_the_reason(self, build_root):
         (build_root / build_fonts.BUILD_OUT / fingerprint.STAGE_A_FILENAME).unlink()

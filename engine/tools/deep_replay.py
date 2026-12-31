@@ -30,7 +30,7 @@ if str(ROOT) not in sys.path:
 from engine.pipeline import conform, fingerprint, kernel_exec, run_build, spec_load
 from engine.pipeline.model import ResolvedSpec
 from engine.pipeline.spec_load import load_default_spec
-from engine.tools import console, cycle_paths, peak_rss, write_meter
+from engine.tools import ams_program, console, cycle_paths, peak_rss, write_meter
 from engine.tools.cores import usable_cores
 from engine.tools.cycle_timings import CheckResult, record_check
 from engine.tools.deep_sweep import table_head, tables_stamped, targeted_configs
@@ -361,7 +361,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     started = time.perf_counter()
     tally = write_meter.Tally()
-    kernel_exec.ensure_built()
+    ams_program.ensure_current()
     answered, disagreements = run_units(
         spec,
         units,

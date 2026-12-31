@@ -1,4 +1,4 @@
-"""Tests for `engine/pipeline/compile_exec.py`, the boundary to the build binary's font compile (`engine/build-blood/compile.blood`), and for the fonts it compiles, through the binary: the request and the answer, a refusal raised as `FontCompileError`; the mini font, six glyphs of four mini-spec letters beside the mini spec's bare glyphs and a hand-written settlement lookup, shaped and classified; and the full font, the checked-in runes' raw glyphs and variation glyphs with the namer dot pair and the glyph files, held to Junior, which `build_family` compiles from the same glyph files, and Bold held to Regular through read-back. What the compile writes table by table is the build package's own tests' (`engine/build-blood/compile_tests.blood` and the tests of its compile modules) and `engine/test_program_runs_compile.py`'s."""
+"""Tests for `engine/pipeline/compile_exec.py`, the boundary to the program's font compile (`engine/build-blood/compile.blood`), and for the fonts it compiles, through the binary: the request and the answer, a refusal raised as `FontCompileError`; the mini font, six glyphs of four mini-spec letters beside the mini spec's bare glyphs and a hand-written settlement lookup, shaped and classified; and the full font, the checked-in runes' raw glyphs and variation glyphs with the namer dot pair and the glyph files, held to Junior, which `build_family` compiles from the same glyph files, and Bold held to Regular through read-back. What the compile writes table by table is the build package's own tests' (`engine/build-blood/compile_tests.blood` and the tests of its compile modules) and `engine/test_program_runs_compile.py`'s."""
 
 import json
 from types import SimpleNamespace
@@ -6,18 +6,11 @@ from typing import Any
 
 import pytest
 
-from engine.pipeline import (
-    build_exec,
-    build_family,
-    compile_exec,
-    fixtures,
-    glyph_chain_exec,
-    minting,
-    readback_exec,
-)
+from engine.pipeline import build_family, compile_exec, fixtures, glyph_chain_exec, minting, readback_exec
 from engine.pipeline.fixtures import mini_spec
 from engine.pipeline.model import CellId, GlyphRecord
 from engine.pipeline.spec_load import load_default_spec
+from engine.tools import ams_program
 
 NAME_IDS = (0, 1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 13, 14, 19)
 LAYOUT_TABLES = ("GDEF", "GSUB", "GPOS")
@@ -176,13 +169,13 @@ class TestTheBoundary:
         with pytest.raises(compile_exec.FontCompileError) as refused:
             code = [{"feature": "calt", "statements": [{"sub": ["qsMissing"], "by": "qsPea"}]}]
             compile_exec.build_font(records, code, out)
-        assert "qsMissing" in str(refused.value) and not str(refused.value).startswith("ams-build")
+        assert "qsMissing" in str(refused.value) and not str(refused.value).startswith("ams")
         assert not out.exists()
 
     def test_an_answer_outside_the_specification_is_refused(self):
-        with pytest.raises(build_exec.RunError, match="not what compile.blood specifies"):
+        with pytest.raises(ams_program.RunError, match="not what compile.blood specifies"):
             compile_exec.decode_answer(b'{"format": "ams-compile/1", "fonts": []}\n{}\n')
-        with pytest.raises(build_exec.RunError, match="not what compile.blood specifies"):
+        with pytest.raises(ams_program.RunError, match="not what compile.blood specifies"):
             compile_exec.decode_answer(b'{"format": "ams-compile/2", "fonts": []}\n')
         assert compile_exec.decode_answer(
             b'{"format": "ams-compile/1", "fonts": []}\n'
@@ -271,7 +264,7 @@ def _drawing(font, name):
     return tuple(pen.value), font["hmtx"][name]
 
 
-# A plan that plans nothing, for holding a Bold to its Regular through the build binary's read-back, whose Bold check needs no plan.
+# A plan that plans nothing, for holding a Bold to its Regular through the read-back, whose Bold check needs no plan.
 EMPTY_PLAN = (
     json.dumps(
         {
@@ -303,7 +296,7 @@ EMPTY_PLAN = (
 
 
 def _bold_check(regular, bold) -> tuple[list[str], dict]:
-    """The build binary's check of `bold` against `regular` (`verify_bold` in engine/build-blood/readback_bold.blood): its divergences and the report's `bold` counts. The plan plans nothing, so the report's other lines are about the plan, and none of them is Bold's."""
+    """The read-back's check of `bold` against `regular` (`verify_bold` in engine/build-blood/readback_bold.blood): its divergences and the report's `bold` counts. The plan plans nothing, so the report's other lines are about the plan, and none of them is Bold's."""
     report = readback_exec.verify(regular, EMPTY_PLAN.encode(), bold=bold).report
     assert not any(
         line.startswith("\u2026 and ") for line in report["divergences"]
@@ -435,7 +428,7 @@ class TestTheFullFont:
 
 
 class TestSweepBinaryShapes:
-    """`ams-sweep` links the HarfBuzz the uharfbuzz wheel bundles and shapes as `Shaper.shape` does, over the mini font: every text of up to three symbols, with `kern` on and off."""
+    """`ams sweep` links the HarfBuzz the uharfbuzz wheel bundles and shapes as `Shaper.shape` does, over the mini font: every text of up to three symbols, with `kern` on and off."""
 
     def test_the_binary_links_the_harfbuzz_uharfbuzz_bundles(self):
         import uharfbuzz
@@ -470,10 +463,10 @@ class TestSweepBinaryShapes:
 
     def test_a_feature_reaches_the_shaper(self, built):
         """A feature the font does not define changes nothing, and one HarfBuzz cannot read as a tag is the binary's error, not a silent no-op."""
-        from engine.tools import sweep_binary, sweep_exec
+        from engine.tools import sweep_exec
 
         out_path, _names = built
         text = chr(0xE670) + chr(0xE665)
         assert sweep_exec.shape(out_path, [text], features={"ss03"}) == sweep_exec.shape(out_path, [text])
-        with pytest.raises(sweep_binary.SweepRunError, match="cannot read the feature tag"):
+        with pytest.raises(ams_program.RunError, match="cannot read the feature tag"):
             sweep_exec.shape(out_path, [text], features={"="})

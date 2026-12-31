@@ -210,7 +210,7 @@ test "a request of another form is refused" {
     let read = parse_outgoing(std.bytes.of_str(OUTGOING_ASK))?
     assert read.kernel == "/k" && read.relink_lock == "/l" && read.spec == "/s" && read.runes == "/r" && read.configs == ["default"] && read.threads == 2 && read.limits.kernel == 9_000_000_000
     for (from, to) in [
-        ("request/1", "request/0"), ("\"/k\"", "\"\""), ("\"/k\"", "\"ams-kernel\""), ("[\"default\"]", "[]"), ("[\"default\"]", "[\"default\",\"default\"]"), ("\"threads\":2", "\"threads\":0"), ("\"threads\":2", "\"threads\":1.0"),
+        ("request/1", "request/0"), ("\"/k\"", "\"\""), ("\"/k\"", "\"ams kernel\""), ("[\"default\"]", "[]"), ("[\"default\"]", "[\"default\",\"default\"]"), ("\"threads\":2", "\"threads\":0"), ("\"threads\":2", "\"threads\":1.0"),
         ("{\"kernel\":9", "{\"kernel\":-1"), (",\"grace\":9", ""), ("\"threads\":2", "\"threads\":2,\"more\":1"), ("\"threads\":2", "\"threads\":2,\"threads\":2"),
         ("\"format\":\"ams-ligature-outgoing-request/1\",", ""), ("\"kernel\":\"/k\",", ""), ("\"relink_lock\":\"/l\",", ""), ("\"spec\":\"/s\",", ""), ("\"runes\":\"/r\",", ""), ("\"configs\":[\"default\"],", ""), ("\"threads\":2,", ""), (",\"seconds\":{\"kernel\":9,\"relink\":9,\"grace\":9}", ""),
     ] {
@@ -290,10 +290,10 @@ test "an outgoing check that is not asked or answered whole answers nothing" {
             assert bench.outgoing(bench.request)?.failure().contains("counted $windows windows over 2 mappings under 2 configurations, which have $WHOLE_OUTGOING")
         }
         bench.write("answer.ligature-outgoing", whole)?
-        for (script, said) in [("echo stray >&2\n", "stderr on a clean ligature-outgoing exit: stray"), ("echo broken >&2\nexit 1\n", "ams-build: the kernel exited 1 on ligature-outgoing: broken"), ("kill -KILL $$$$\n", "exited -9 on ligature-outgoing")] {
+        for (script, said) in [("echo stray >&2\n", "stderr on a clean ligature-outgoing exit: stray"), ("echo broken >&2\nexit 1\n", "ams: the kernel exited 1 on ligature-outgoing: broken"), ("kill -KILL $$$$\n", "exited -9 on ligature-outgoing")] {
             bench.hook("ligature-outgoing", script)?
             let told = bench.outgoing(bench.request)?.failure()
-            assert if said.starts_with("ams-build") { told == said } else { told.contains(said) }
+            assert if said.starts_with("ams") { told == said } else { told.contains(said) }
         }
         bench.hook("ligature-outgoing", "cat \"$$here/answer.$$name\"\nexec >&- 2>&-\nexec sleep 60\n")?
         assert bench.outgoing(bench.but("\"kernel\":60", "\"kernel\":0.3"))?.failure().contains("within 0.3")

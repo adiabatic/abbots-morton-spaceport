@@ -25,6 +25,7 @@ from engine.pipeline.model import (
     Unlock,
     When,
 )
+from engine.tools import ams_program
 
 CONTEXT = 48
 
@@ -320,15 +321,15 @@ class TestTheMiniReachesEveryShapeTheLiveDumpDoes:
 
 @pytest.mark.parametrize("case", ["mini", "live"])
 class TestTheKernelEchoesTheDumpByteForByte:
-    """Checks that the kernel's spec ingest loses nothing: `spec-echo` parses the dump into the kernel's model and emits it again from that model alone, so a field the model does not carry, a reordered mapping, or a differently escaped string shows up as a byte difference. A `model.py` change the kernel has not followed fails here. The mini case runs beside the live one because it is cheap and exercises the kernel's `against`, `mono`, and `when: null` emit paths even if the live alphabet has none of those shapes. The spawn goes through `kernel_exec._run_kernel` so the binary relink lock orders it against a concurrent `ensure_built`."""
+    """Checks that the kernel's spec ingest loses nothing: `spec-echo` parses the dump into the kernel's model and emits it again from that model alone, so a field the model does not carry, a reordered mapping, or a differently escaped string shows up as a byte difference. A `model.py` change the kernel has not followed fails here. The mini case runs beside the live one because it is cheap and exercises the kernel's `against`, `mono`, and `when: null` emit paths even if the live alphabet has none of those shapes. The spawn goes through `kernel_exec._run_kernel` so the relink lock orders it against a concurrent `ensure_built`."""
 
     def test_the_dump_comes_back_out_of_the_binary_unchanged(self, case, live_spec, tmp_path):
         subject = SPEC if case == "mini" else live_spec
         path = tmp_path / f"spec-{case}.json"
         kernel_io.write_spec(subject, path)
-        kernel_exec.ensure_built()
+        ams_program.ensure_built()
         finished = kernel_exec._run_kernel(
-            [str(kernel_exec.BINARY), "spec-echo", str(path)], "spec-echo", timeout=kernel_exec.TIMEOUT
+            [*kernel_exec.COMMAND, "spec-echo", str(path)], "spec-echo", timeout=kernel_exec.TIMEOUT
         )
         written = path.read_bytes()
         assert (
@@ -393,7 +394,7 @@ INVENTORY = kernel_io.inventory_section(
 
 
 def _kern_request(subject: ResolvedSpec, inventory: dict | None = None) -> str:
-    """A kern request over `subject`: its kern records, the isolated cells of its first two letters as minted cells and its third's as a realized one, each with the glyph record `ams-build` draws for it (`minting.draw`), the reported configurations `default` and `ss03`, the table with the sets `ss03` whose head lists two of them under every key but one, the first under both combinations and the second under `ss03` alone, an ss10 copy of each, and the inventory section `inventory`."""
+    """A kern request over `subject`: its kern records, the isolated cells of its first two letters as minted cells and its third's as a realized one, each with the glyph record `ams draw` draws for it (`minting.draw`), the reported configurations `default` and `ss03`, the table with the sets `ss03` whose head lists two of them under every key but one, the first under both combinations and the second under `ss03` alone, an ss10 copy of each, and the inventory section `inventory`."""
     from engine.pipeline import minting
     from engine.pipeline import table as table_module
 
@@ -486,9 +487,9 @@ class TestTheKernelEchoesTheKernRequestByteForByte:
         subject = live_spec if case == "live" else _kerned_mini()
         path = tmp_path / f"kern-request-{case}.json"
         path.write_text(_kern_request(subject, INVENTORY if case == "inventory" else None) + "\n")
-        kernel_exec.ensure_built()
+        ams_program.ensure_built()
         finished = kernel_exec._run_kernel(
-            [str(kernel_exec.BINARY), "kern-echo", str(path)], "kern-echo", timeout=kernel_exec.TIMEOUT
+            [*kernel_exec.COMMAND, "kern-echo", str(path)], "kern-echo", timeout=kernel_exec.TIMEOUT
         )
         written = path.read_bytes()
         assert (

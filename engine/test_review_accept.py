@@ -27,12 +27,13 @@ from fontTools.ttLib import TTFont
 from engine.fixtures import make_snapshot, tree_copy
 from engine.pipeline import build_lock, fingerprint, fixtures, row_delta, spec_load, table_build_exec
 from engine.pipeline import table as table_module
-from engine.review import accept, accept_sweep, snapshot, status
+from engine.review import accept, accept_sweep, snapshot, snapshot_exec, status
 from engine.review.store_lock import hold_flock, lock_path_for, store_lock
 from engine.review.verdict_store import AUTOSAVE_NAME
 from engine.test_review_kern_changes import kern_table
 from engine.tools import artifact_cycle as ac
 from engine.tools import (
+    ams_program,
     cycle_paths,
     green_record,
     harfbuzz_source,
@@ -55,7 +56,7 @@ READY = ({"checks": {"corpus": {"level": "ok", "detail": "present"}}}, True)
 
 @pytest.fixture(autouse=True)
 def _patient_with_other_workers(monkeypatch):
-    """Let a dry run wait as long as it takes for the sweep binary's relink lock, where a user's gives up after two seconds: the first test of each worker that needs the binary builds it under that lock, and the workers take turns. The test of the short wait sets its own."""
+    """Let a dry run wait as long as it takes for the relink lock, where a user's gives up after two seconds: the first test of each worker that needs the binary builds it under that lock, and the workers take turns. The test of the short wait sets its own."""
     monkeypatch.setattr(sweep_binary, "BUSY_WAIT_SECONDS", sweep_binary.TIMEOUT)
 
 
@@ -183,15 +184,15 @@ def test_the_accept_refuses_while_the_corpus_is_not_ready_or_not_this_build_or_a
 def test_the_accept_refuses_while_the_sweep_binary_cannot_answer_its_readiness(
     repo, built, tmp_path, capsys, monkeypatch
 ):
-    """Readiness builds nothing, so with a sweep binary older than its sources every row it computes fails as not checked, and the accept, dry run and `--apply` alike, refuses on them once, naming every blocking row with the one reason and the remedy, and writes nothing."""
+    """Readiness builds nothing, so with a binary older than its sources every row it computes fails as not checked, and the accept, dry run and `--apply` alike, refuses on them once, naming every blocking row with the one reason and the remedy, and writes nothing."""
     from engine.tools import verdict_ready
 
-    sweep_binary.ensure_built()
+    ams_program.ensure_built()
     stale = tmp_path / "stale-stamp"
     stale.write_text("0" * 64 + "\n", encoding="utf-8")
-    monkeypatch.setattr(sweep_binary, "stamp_path", lambda: stale)
-    monkeypatch.setattr(sweep_binary, "LOCK_PATH", tmp_path / "relink.lock")
-    monkeypatch.setattr(sweep_binary, "build_binary", lambda **_: pytest.fail("the accept built a program"))
+    monkeypatch.setattr(ams_program, "record_path", lambda: stale)
+    monkeypatch.setattr(ams_program, "LOCK_PATH", tmp_path / "relink.lock")
+    monkeypatch.setattr(ams_program, "build_binary", lambda **_: pytest.fail("the accept built a program"))
 
     def readiness():
         return verdict_ready.readiness(
@@ -206,8 +207,8 @@ def test_the_accept_refuses_while_the_sweep_binary_cannot_answer_its_readiness(
     before = (repo / AUTOSAVE_NAME).read_bytes()
     refusal = (
         "`make verdict-ready`'s blocking checks fail, so the corpus may not show the build the accept would take: "
-        f"{', '.join(status.BLOCKING)}: Not checked: the sweep binary at {sweep_binary.BINARY} is not the one its "
-        "sources build. (remedy: make sweep-build)"
+        f"{', '.join(status.BLOCKING)}: Not checked: the sweep binary at {ams_program.BINARY} is not the one its "
+        "sources build. (remedy: make ams)"
     )
     assert _run(repo, built, readiness=readiness) == 1
     out = capsys.readouterr().out
@@ -221,11 +222,11 @@ def test_the_accept_refuses_while_the_sweep_binary_cannot_answer_its_readiness(
 def test_the_dry_run_waits_on_a_build_of_the_sweep_binary_only_briefly(
     repo, built, tmp_path, capsys, monkeypatch
 ):
-    """A dry run builds nothing, so while a build holds the sweep binary's relink lock it waits `sweep_binary.BUSY_WAIT_SECONDS`, as readiness does, then says it cannot read the store or list the writes until the build ends, exits 1 and writes nothing, rather than waiting on the build without limit."""
+    """A dry run builds nothing, so while a build holds the relink lock it waits `sweep_binary.BUSY_WAIT_SECONDS`, as readiness does, then says it cannot read the store or list the writes until the build ends, exits 1 and writes nothing, rather than waiting on the build without limit."""
     lock = tmp_path / "relink.lock"
-    monkeypatch.setattr(sweep_binary, "LOCK_PATH", lock)
+    monkeypatch.setattr(ams_program, "LOCK_PATH", lock)
     monkeypatch.setattr(sweep_binary, "BUSY_WAIT_SECONDS", 0.3)
-    monkeypatch.setattr(sweep_binary, "build_binary", lambda **_: pytest.fail("the dry run built a program"))
+    monkeypatch.setattr(ams_program, "build_binary", lambda **_: pytest.fail("the dry run built a program"))
     before = (repo / AUTOSAVE_NAME).read_bytes()
     with lock.open("w") as building:
         fcntl.flock(building, fcntl.LOCK_EX)
@@ -730,7 +731,7 @@ def test_the_apply_waits_for_a_writer_holding_the_store_s_lock_and_says_so(repo,
     said, ended = cast(io.StringIO, sys.stdout), threading.Event()
 
     def release() -> None:
-        # The accept may first wait its turn for the sweep binary, so the lock goes a while after it says that it waits for it, not after a set time.
+        # The accept may first wait its turn for the program, so the lock goes a while after it says that it waits for it, not after a set time.
         # An accept that never says so would wait for the lock without end, so the lock goes then too, and the count of the line fails the test.
         deadline = time.monotonic() + 300
         while waiting not in said.getvalue() and time.monotonic() < deadline and not ended.wait(0.05):
@@ -1012,7 +1013,7 @@ def test_a_remake_and_a_pass_refuse_a_current_that_names_nothing_before_any_buil
 def test_a_dry_run_pass_asks_about_the_accepted_snapshot_without_the_sweep_binary(
     pointed, built, tmp_path, capsys, monkeypatch
 ):
-    """A dry run builds nothing, the sweep binary included: whether this machine lacks the accepted snapshot is answered from the current snapshot's record, its digest being the pointer's, and so is whether a pass would start with the remake (`artifact_cycle.heavy_stages`)."""
+    """A dry run builds nothing, the program included: whether this machine lacks the accepted snapshot is answered from the current snapshot's record, its digest being the pointer's, and so is whether a pass would start with the remake (`artifact_cycle.heavy_stages`)."""
     root, taken = pointed
     home = tmp_path / "home"
     assert _remake(root, home, built) == 0
@@ -1025,8 +1026,8 @@ def test_a_dry_run_pass_asks_about_the_accepted_snapshot_without_the_sweep_binar
     monkeypatch.setattr(ac, "snapshot_route", lambda _digest, _commit, root=None: ac.ROUTE_REMAKE)
     monkeypatch.setattr(ac, "ROOT", root)
     monkeypatch.setattr(snapshot, "DEFAULT_HOME", home)
-    monkeypatch.setattr(sweep_binary, "_BUILT", False)
-    monkeypatch.setattr(sweep_binary, "build_binary", lambda **_: pytest.fail("the dry run built the binary"))
+    monkeypatch.setattr(ams_program, "_BUILT", False)
+    monkeypatch.setattr(ams_program, "build_binary", lambda **_: pytest.fail("the dry run built the binary"))
     monkeypatch.setattr(snapshot, "load", lambda *_, **__: pytest.fail("the dry run ran the binary"))
     assert ac.install_accepted_snapshot(dry_run=True) is None
     assert capsys.readouterr().out == "" and ac.heavy_stages(None) == []
@@ -1274,12 +1275,12 @@ def test_a_pass_whose_tree_holds_the_accepted_inputs_leaves_the_install_for_afte
 def test_a_remake_whose_binary_fails_says_whether_the_snapshot_is_installed(
     pointed, built, tmp_path, capsys, monkeypatch
 ):
-    """A sweep binary that fails during the install leaves the home as it was or the snapshot installed and current; the remake reads which from `current` and the snapshot's record and says so: installed, it reports the snapshot current and exits 0, and otherwise it says the home is as it was, keeps its work directory and exits 1."""
+    """A program that fails during the install leaves the home as it was or the snapshot installed and current; the remake reads which from `current` and the snapshot's record and says so: installed, it reports the snapshot current and exits 0, and otherwise it says the home is as it was, keeps its work directory and exits 1."""
     root, taken = pointed
     install = snapshot.install
 
     def fails_before(_directory, _home):
-        raise sweep_binary.SweepRunError("the binary was killed")
+        raise ams_program.RunError("the binary was killed")
 
     monkeypatch.setattr(snapshot, "install", fails_before)
     home = tmp_path / "home"
@@ -1290,7 +1291,7 @@ def test_a_remake_whose_binary_fails_says_whether_the_snapshot_is_installed(
 
     def fails_after(directory, home):
         install(directory, home)
-        raise sweep_binary.SweepRunError("the binary gave no answer")
+        raise ams_program.RunError("the binary gave no answer")
 
     monkeypatch.setattr(snapshot, "install", fails_after)
     assert _remake(root, home, built) == 0
@@ -1478,7 +1479,7 @@ def test_a_remake_over_the_live_windows_parts_that_misses_the_pointer_s_digest_b
 def test_a_remake_whose_build_over_the_links_fails_builds_again_into_an_empty_directory(
     pointed, built, tmp_path, capsys
 ):
-    """A build over the links to the live build that fails, as one does whose programs do not read a part this checkout's programs wrote, is made once more into an empty directory, and that build's snapshot is installed."""
+    """A build over the links to the live build that fails, as one does whose program does not read a part this checkout's program wrote, is made once more into an empty directory, and that build's snapshot is installed."""
     root, taken = pointed
     tree_copy.copytree(built, root / "engine" / "out" / "build")
     starts: list[bool] = []
@@ -1577,20 +1578,18 @@ def test_a_remake_builds_into_an_empty_directory_when_the_live_windows_head_does
 def test_a_remake_whose_sweep_binary_does_not_build_records_a_failure_with_its_figures(
     pointed, built, tmp_path, capsys, monkeypatch
 ):
-    """A sweep binary that does not build is red `FAILED` on the remake's journal line, with its seconds and peak RSS, wherever the remake meets it: loading the snapshot the home already holds (`snapshot.find`), or at the remake's own build check on a home without it."""
+    """A program that does not build is red `FAILED` on the remake's journal line, with its seconds and peak RSS, wherever the remake meets it: loading the snapshot the home already holds (`snapshot.find`), or at the remake's own build check on a home without it."""
     root, _taken = pointed
     home = tmp_path / "home"
     assert _remake(root, home, built) == 0
 
     def does_not_build() -> None:
-        raise sweep_binary.SweepBuildError("the sweep binary did not build: stand-in")
+        raise ams_program.BuildError("the program did not build: stand-in")
 
-    monkeypatch.setattr(sweep_binary, "ensure_built", does_not_build)
+    monkeypatch.setattr(ams_program, "ensure_built", does_not_build)
     assert _remake(root, home, built) == 1
     assert _remake(root, tmp_path / "empty", built) == 1
-    assert (
-        capsys.readouterr().out.count("ERROR: the sweep binary failed: the sweep binary did not build") == 2
-    )
+    assert capsys.readouterr().out.count("ERROR: the sweep binary failed: the program did not build") == 2
     lines = ct.load_checks(ct.JOURNAL)
     assert [(line["outcome"], line["status"]) for line in lines] == [
         ("green", "green"),
@@ -1742,7 +1741,7 @@ def test_the_remake_environment_shares_this_checkouts_uv_cache_and_python_withou
 def test_the_remake_seeds_the_trees_harfbuzz_source_from_this_checkouts_without_the_network(
     tmp_path, monkeypatch
 ):
-    """The exported tree builds its own sweep binary, which is built from the HarfBuzz source `uv.lock` pins. The tree build copies this checkout's stamped source to the store when the tree's lock pins the same sdist (`harfbuzz_source.seed_source`), so it fetches nothing; a tree pinning another sdist leaves its own build to fetch it, and one with a stamped source keeps it."""
+    """The exported tree builds its own program, which links a library compiled from the HarfBuzz source `uv.lock` pins. The tree build copies this checkout's stamped source to the store when the tree's lock pins the same sdist (`harfbuzz_source.seed_source`), so it fetches nothing; a tree pinning another sdist leaves its own build to fetch it, and one with a stamped source keeps it."""
 
     def no_fetch(*_arguments):
         pytest.fail("the remake fetched the HarfBuzz sdist")
@@ -1826,8 +1825,8 @@ STOP_WAIT_SECONDS = 20.0
 
 
 def _run_binary(argv: list[str], *, timeout: float = 60, **options) -> subprocess.CompletedProcess:
-    """Run the sweep binary to its end as `subprocess.run` does, spawned holding its relink lock shared, as every spawn of it is (`sweep_binary.spawn_held`), so a build in another process never replaces it under the exec."""
-    with sweep_binary.spawn_held():
+    """Run an `ams sweep` command to its end as `subprocess.run` does, spawned holding the relink lock shared, as every spawn of the program is (`ams_program.spawn_held`), so a build in another process never replaces it under the exec."""
+    with ams_program.spawn_held():
         process = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **options)
     try:
         out, err = process.communicate(timeout=timeout)
@@ -1928,9 +1927,7 @@ def _accept_places(root: Path, *, older_files: int = 0, accepted: bool = False) 
     if accepted:
         request = root / "first-request.json"
         request.write_bytes(_accept_request(places, root))
-        first = _run_binary(
-            [str(sweep_binary.BINARY), "accept-apply", str(request)], timeout=STOP_WAIT_SECONDS
-        )
+        first = _run_binary([*sweep_binary.COMMAND, "accept-apply", str(request)], timeout=STOP_WAIT_SECONDS)
         assert first.returncode == 0, first.stderr
         (root / AUTOSAVE_NAME).write_bytes(ACCEPT_STORE)
         shutil.rmtree(root / "var")
@@ -1990,9 +1987,9 @@ def test_an_accept_that_ends_without_its_answer_is_read_from_disk(stop, accepted
     held = store_lock(places["store"], quiet=True) if stop == "before-the-take" else None
     if held is not None:
         held.__enter__()
-    with sweep_binary.spawn_held():
+    with ams_program.spawn_held():
         process = subprocess.Popen(
-            [str(sweep_binary.BINARY), "accept-apply", str(request), "--lifeline=/dev/stdin"],
+            [*sweep_binary.COMMAND, "accept-apply", str(request), "--lifeline=/dev/stdin"],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -2086,9 +2083,9 @@ def test_a_save_the_server_makes_meanwhile_is_not_taken_for_the_accept_s(finish,
     saved = ACCEPT_STORE.replace(b'"note": ""', b'"note": "edited"', 1)
     with store_lock(places["store"], quiet=True):
         places["store"].write_bytes(saved)
-        with sweep_binary.spawn_held():
+        with ams_program.spawn_held():
             process = subprocess.Popen(
-                [str(sweep_binary.BINARY), "accept-apply", str(request), "--lifeline=/dev/stdin"],
+                [*sweep_binary.COMMAND, "accept-apply", str(request), "--lifeline=/dev/stdin"],
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
@@ -2126,9 +2123,9 @@ def test_accept_apply_reads_a_lost_answer_from_disk(tmp_path, monkeypatch):
     def run_then(kind):
         def run(arguments, stdin, **_options):
             if kind != "nothing":
-                with sweep_binary.spawn_held():
+                with ams_program.spawn_held():
                     process = subprocess.Popen(
-                        [str(sweep_binary.BINARY), *arguments],
+                        [*sweep_binary.COMMAND, *arguments],
                         stdin=subprocess.PIPE,
                         stdout=subprocess.DEVNULL,
                         stderr=subprocess.DEVNULL,
@@ -2284,7 +2281,7 @@ def _group_members(group: int) -> list[tuple[int, int]]:
 def _ps_binary(group: int) -> bool:
     listing = subprocess.run(["ps", "-A", "-o", "pgid=,command="], capture_output=True, text=True).stdout
     return any(
-        line.split(None, 1)[0] == str(group) and "ams-sweep accept-apply" in line
+        line.split(None, 1)[0] == str(group) and "ams sweep accept-apply" in line
         for line in listing.splitlines()
         if line.strip()
     )
@@ -2292,7 +2289,7 @@ def _ps_binary(group: int) -> bool:
 
 @pytest.mark.parametrize("stop", ["sweep", "store-lock", "build-read", "prune", "tell"])
 def test_a_ctrl_c_ends_the_accept_saying_what_is_written(stop, tmp_path, monkeypatch):
-    """A Ctrl-C, SIGINT to the accept's process group as a terminal sends it, reaching `accept.run` and the sweep binary beside it, on a checkout that already has an accepted snapshot, at each point an `--apply` can be stopped: in the accept's sweep, before the section; while the binary waits for the store's lock, which another writer holds; while it reads the build, holding the lock, before its take installs anything; after its take's commit, while it prunes older snapshots; and in the reload sent to the open tabs, after the section. The accept exits 130 and its last lines say what is on disk, which is what is there: nothing written for the first three, the snapshot left current and the accept the one already made; the whole accept for the last two, which the binary finishes once its commit is made. A watchdog kills the whole group past 1 GB resident or 60 s and fails the test."""
+    """A Ctrl-C, SIGINT to the accept's process group as a terminal sends it, reaching `accept.run` and the `ams sweep` process beside it, on a checkout that already has an accepted snapshot, at each point an `--apply` can be stopped: in the accept's sweep, before the section; while the binary waits for the store's lock, which another writer holds; while it reads the build, holding the lock, before its take installs anything; after its take's commit, while it prunes older snapshots; and in the reload sent to the open tabs, after the section. The accept exits 130 and its last lines say what is on disk, which is what is there: nothing written for the first three, the snapshot left current and the accept the one already made; the whole accept for the last two, which the binary finishes once its commit is made. A watchdog kills the whole group past 1 GB resident or 60 s and fails the test."""
     places = _stopped_checkout(tmp_path, older=600 if stop == "prune" else 0)
     before = accept.held_now(store=places["store"], home=places["home"], pointer=places["pointer"])
     held = store_lock(places["store"], quiet=True) if stop == "store-lock" else None
@@ -2486,10 +2483,10 @@ def _no_compile(**_options) -> None:
 
 
 def _require_current_recording(monkeypatch, held: list[bool]) -> None:
-    """Make `require_current` record whether this process holds the sweep binary's relink lock shared while it reads the stamp, then answer as it does. The lock's own enters and exits are counted, so no probe of the lock file disturbs a test running beside this one."""
+    """Make `require_current` record whether this process holds the relink lock shared while it reads the stamp, then answer as it does. The lock's own enters and exits are counted, so no probe of the lock file disturbs a test running beside this one."""
     holding: list[int] = []
 
-    class Counted(sweep_binary._RelinkLock):
+    class Counted(ams_program.RelinkLock):
         def __enter__(self):
             entered = super().__enter__()
             holding.append(self._mode)
@@ -2499,22 +2496,22 @@ def _require_current_recording(monkeypatch, held: list[bool]) -> None:
             holding.remove(self._mode)
             super().__exit__(*exc)
 
-    real = sweep_binary.require_current
+    real = ams_program.require_current
 
     def recording() -> None:
         held.append(fcntl.LOCK_SH in holding)
         real()
 
-    monkeypatch.setattr(sweep_binary, "_RelinkLock", Counted)
-    monkeypatch.setattr(sweep_binary, "require_current", recording)
+    monkeypatch.setattr(ams_program, "RelinkLock", Counted)
+    monkeypatch.setattr(ams_program, "require_current", recording)
 
 
 def test_the_dry_run_builds_nothing_and_with_a_stale_binary_says_so_after_the_refusals(
     repo, built, capsys, monkeypatch
 ):
-    """A dry run builds nothing, as a fresh process runs it (no build yet in the process). It reads the binary's stamp holding the relink lock shared, as the land does. With the binary current it reads the store and plans the writes in it and builds nothing. With the binary stale, the sources having moved since its build, it runs no binary and builds none: it lists no writes, gives the refusals before the store's in the base's order, a pass holding the pass lock among them, then says it cannot read the store or list the writes and names `make sweep-build`, and exits 1, writing nothing."""
-    monkeypatch.setattr(sweep_binary, "_BUILT", False)
-    monkeypatch.setattr(sweep_binary, "build_binary", _no_compile)
+    """A dry run builds nothing, as a fresh process runs it (no build yet in the process). It reads the binary's stamp holding the relink lock shared, as the land does. With the binary current it reads the store and plans the writes in it and builds nothing. With the binary stale, the sources having moved since its build, it runs no binary and builds none: it lists no writes, gives the refusals before the store's in the base's order, a pass holding the pass lock among them, then says it cannot read the store or list the writes and names `make ams`, and exits 1, writing nothing."""
+    monkeypatch.setattr(ams_program, "_BUILT", False)
+    monkeypatch.setattr(ams_program, "build_binary", _no_compile)
     before = (repo / AUTOSAVE_NAME).read_bytes()
     locked: list[bool] = []
     _require_current_recording(monkeypatch, locked)
@@ -2523,9 +2520,9 @@ def test_the_dry_run_builds_nothing_and_with_a_stale_binary_says_so_after_the_re
     assert locked and all(locked)
     locked.clear()
 
-    monkeypatch.setattr(sweep_binary, "_BUILT", False)
+    monkeypatch.setattr(ams_program, "_BUILT", False)
     monkeypatch.setattr(
-        sweep_binary, "sources_digest", lambda root=None: "the sources as edited since the build"
+        ams_program, "sources_digest", lambda root=None: "the sources as edited since the build"
     )
     monkeypatch.setattr(
         accept.snapshot_exec, "run", lambda *_arguments, **_options: pytest.fail("the dry run ran the binary")
@@ -2539,9 +2536,25 @@ def test_the_dry_run_builds_nothing_and_with_a_stale_binary_says_so_after_the_re
         "--apply would:",
         "  (not listed: the dry run builds nothing, and the sweep binary that reads the store and plans the writes is stale)",
         f"ERROR: --apply would refuse: {held}.",
-        f"ERROR: the dry run cannot read the store or list the writes: the sweep binary at {sweep_binary.BINARY} is not the one its sources build; run `make sweep-build`; a dry run builds nothing.",
+        f"ERROR: the dry run cannot read the store or list the writes: the program at {ams_program.BINARY} is not the one its sources build; run `make ams`; a dry run builds nothing.",
         "dry run: nothing written; `make review-accept ARGS=--apply` writes the accept",
     ]
+    _untouched(repo, before)
+
+
+def test_a_spec_load_that_finds_no_program_that_runs_ends_the_apply_on_one_line(
+    repo, built, capsys, monkeypatch
+):
+    """The command line hands the accept no spec, so the accept loads it, and that load is what first asks for the program."""
+
+    def first_run_fails(*_args, **_named):
+        raise ams_program.RunError("the program exited -9 on its first run: ")
+
+    monkeypatch.setattr(spec_load, "default_dump", first_run_fails)
+    monkeypatch.setattr(snapshot_exec, "load_spec", first_run_fails)
+    before = (repo / AUTOSAVE_NAME).read_bytes()
+    assert _run(repo, built, apply=True, retake=True, stamped=lambda _tables: True, spec=None) == 1
+    assert "the spec does not load: the program exited -9 on its first run" in capsys.readouterr().out
     _untouched(repo, before)
 
 
@@ -2549,9 +2562,9 @@ def test_a_binary_that_fails_its_first_run_ends_the_apply_on_one_line(repo, buil
     """A binary that builds but fails its first run, as one Gatekeeper stops does, ends `--apply` (here a retake, which runs no sweep before the section) on one line saying the home is as it was, as a binary that does not build does, and nothing is written."""
 
     def first_run_fails() -> None:
-        raise sweep_binary.SweepRunError("the sweep binary exited -9 on its first run: ")
+        raise ams_program.RunError("the sweep binary exited -9 on its first run: ")
 
-    monkeypatch.setattr(sweep_binary, "ensure_built", first_run_fails)
+    monkeypatch.setattr(ams_program, "ensure_built", first_run_fails)
     before = (repo / AUTOSAVE_NAME).read_bytes()
     assert _run(repo, built, apply=True, retake=True, stamped=lambda _tables: True) == 1
     out = capsys.readouterr().out.splitlines()[-1] + "\n"

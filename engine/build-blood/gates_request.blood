@@ -1,4 +1,4 @@
-// The request of `ams-build table-gates` ([`parse_gates_request`]), held to its form (`table_gates.blood` gives each field), and the shipped order it names ([`parse_shipped`]). As in a table build's request, every object holds exactly its fields and none twice, and every count is an integer that is checked before it is used.
+// The request of `ams table-gates` ([`parse_gates_request`]), held to its form (`table_gates.blood` gives each field), and the shipped order it names ([`parse_shipped`]). As in a table build's request, every object holds exactly its fields and none twice, and every count is an integer that is checked before it is used.
 namespace ams_build
 
 priv const GATES_FORMAT: str = "ams-table-gates-request/2"

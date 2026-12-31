@@ -1,8 +1,8 @@
-"""The Python side of the review corpus build, which the sweep binary runs (`ams-sweep review-corpus`, whose source, `engine/sweep-blood/review_corpus.blood`, specifies the build, its request and its answer at its head). `build_corpus` checks the snapshot (`snapshot.load`), writes the request (`request_document`), runs one process of the binary and reads its answer strictly (`read_answer`). `build.build_table_diff` calls it, and `build`'s command line is the corpus build the artifact cycle and `make review-build` run.
+"""The Python side of the review corpus build (`ams sweep review-corpus`, whose source, `engine/sweep-blood/review_corpus.blood`, specifies the build, its request and its answer at its head). `build_corpus` checks the snapshot (`snapshot.load`), writes the request (`request_document`), runs one process of the binary and reads its answer strictly (`read_answer`). `build.build_table_diff` calls it, and `build`'s command line is the corpus build the artifact cycle and `make review-build` run.
 
 The request carries what the binary does not compute: the paths as Python resolves them, the alphabet, the checkout's short head (`git rev-parse`), the commit the snapshot stands for (`snapshot.pointer_commit`, which runs `git log` here, so the binary runs no git), and the fingerprint components that hash Python sources and the rune store. The spec's dump goes on the first request whenever the build has a snapshot and the dump is at hand: the caller's spec (`kernel_io.write_spec`), or this checkout's store as the loader dumps it (`spec_load.default_dump`), so the table diff runs once. For another checkout's store, which the loader must load and resolve first, the first request names none, and only when the binary answers that a configuration changed does `build_corpus` load the spec, write its dump into a scratch directory it removes when it ends, and ask again.
 
-A snapshot `snapshot.load` refuses, and an input the binary refuses or a build it cannot finish (it exits 1 with a message naming what is wrong: a file that does not read or write, an input no writer makes, or a corpus that fails its contract check), raise `CorpusRefusal` with that message. An answer that is not the one specified there, a usage error and any other failure of the binary raise `CorpusAnswerError`, a `sweep_binary.SweepRunError`; a binary that does not build raises `sweep_binary.SweepBuildError`.
+A snapshot `snapshot.load` refuses, and an input the binary refuses or a build it cannot finish (it exits 1 with a message naming what is wrong: a file that does not read or write, an input no writer makes, or a corpus that fails its contract check), raise `CorpusRefusal` with that message. An answer that is not the one specified there, a usage error and any other failure of the binary raise `CorpusAnswerError`, a `ams_program.RunError`; a binary that does not build raises `ams_program.BuildError`.
 """
 
 from __future__ import annotations
@@ -16,11 +16,11 @@ import warnings
 from dataclasses import dataclass
 from pathlib import Path
 
-from engine.pipeline import fingerprint, kernel_io, spec_exec, spec_load
+from engine.pipeline import fingerprint, kernel_io, spec_load
 from engine.pipeline.alphabet import ALPHABET
 from engine.review import snapshot
 from engine.review.enrich import load_spec
-from engine.tools import sweep_binary
+from engine.tools import ams_program, sweep_binary
 from engine.tools.cores import usable_cores
 from engine.tools.peak_rss import ReapedPeaks, format_gb, reap_peaks_bytes
 
@@ -46,7 +46,7 @@ _BUILT_KEYS = frozenset({"format", "state", "snapshot", "pruned", "unshown", *_B
 _THREADS_ENV = "AMS_REVIEW_SCAN_THREADS"
 
 
-class CorpusAnswerError(sweep_binary.SweepRunError):
+class CorpusAnswerError(ams_program.RunError):
     """`review-corpus` answered something other than what `review_corpus.blood` specifies, or failed other than by exiting 1."""
 
 
@@ -169,7 +169,7 @@ def build_corpus(
     accept_method: str,
     threads: int | None,
 ) -> CorpusAnswer:
-    """Build the corpus of `snapshot_dir` against `new_dir` into `out_dir` in the sweep binary, its candidate scan `threads` wide, or as wide as `scan_threads` derives when None, and return its answer. The spec's dump goes on the first request when there is a snapshot and the dump is at hand (`spec`'s, or this checkout's store's); for another checkout's store it is loaded only when the binary asks for it (the module docstring says why). Raises `CorpusRefusal` for a snapshot `snapshot.load` refuses or a build the binary refuses or cannot finish, and `CorpusAnswerError` for an answer `read_answer` refuses or any other failure of the binary."""
+    """Build the corpus of `snapshot_dir` against `new_dir` into `out_dir` with `ams sweep review-corpus`, its candidate scan `threads` wide, or as wide as `scan_threads` derives when None, and return its answer. The spec's dump goes on the first request when there is a snapshot and the dump is at hand (`spec`'s, or this checkout's store's); for another checkout's store it is loaded only when the binary asks for it (the module docstring says why). Raises `CorpusRefusal` for a snapshot `snapshot.load` refuses or a build the binary refuses or cannot finish, and `CorpusAnswerError` for an answer `read_answer` refuses or any other failure of the binary."""
     new_dir = Path(new_dir)
     root = Path(repo_root)
     commit: str | None = None
@@ -215,8 +215,8 @@ def _write_spec(spec, repo_root: Path, path: Path) -> Path:
         return _dump_spec(spec, repo_root, path)
     except (
         spec_load.SpecError,
-        spec_exec.SpecBuildError,
-        spec_exec.SpecRunError,
+        ams_program.BuildError,
+        ams_program.RunError,
         OSError,
         ValueError,
     ) as error:
@@ -239,7 +239,7 @@ def _dump_spec(spec, repo_root: Path, path: Path) -> Path:
 
 def _ask(document: dict, width: int) -> CorpusAnswer | None:
     """Run `review-corpus` over `document` at `width` threads and read its answer: a `CorpusAnswer`, or None when it asks for the spec. The binary gets the read end of a pipe as its lifeline (`--lifeline`), whose write end this process holds until the binary is reaped and never passes to another child, so however this process ends, by any signal, SIGKILL among them, the kernel closes it and the binary stops at once, before it writes the manifest, rather than finish a corpus for a pass that is gone."""
-    sweep_binary.ensure_built()
+    ams_program.ensure_built()
     lifeline, held = os.pipe()
     try:
         process = sweep_binary.spawn(
@@ -282,7 +282,7 @@ def _answered(process: subprocess.Popen, document: dict, width: int) -> CorpusAn
         reader.join()
     errors = (taken[0] if taken else b"").decode(errors="replace").strip()
     if returncode == 1:
-        raise CorpusRefusal(errors.removeprefix("ams-sweep: "))
+        raise CorpusRefusal(errors.removeprefix("ams sweep: "))
     if returncode != 0:
         raise CorpusAnswerError(f"the sweep binary exited {returncode} on review-corpus: {errors}")
     if errors:

@@ -190,6 +190,11 @@ def _compiler_identity(compiler: str) -> str:
     return f"{ran.stdout}{binary}\n"
 
 
+def compiler_digest(root: Path = harfbuzz_source.ROOT) -> str:
+    """The digest of which C compiler `blood_compiler` names (`_compiler_identity`), which a build of the program records (`build_record`). Raises `HarfBuzzSourceError` where there is none or it does not say its version."""
+    return hashlib.sha256(_compiler_identity(blood_compiler(root)).encode()).hexdigest()
+
+
 def _tree_digest(tree: Path) -> str:
     """The digest of every file's path below `tree` and the digest of its contents."""
     files = sorted((path.relative_to(tree).as_posix(), path) for path in tree.rglob("*") if path.is_file())

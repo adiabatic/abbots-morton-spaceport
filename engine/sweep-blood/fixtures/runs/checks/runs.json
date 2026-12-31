@@ -140,7 +140,7 @@
   ],
   "expect": {
    "status": 1,
-   "refused": "ams-sweep: wrong.html:1: data-expect on a <p>, where no pin is read; put it on a <td>, <span> or <dd>"
+   "refused": "ams sweep: wrong.html:1: data-expect on a <p>, where no pin is read; put it on a <td>, <span> or <dd>"
   }
  },
  {

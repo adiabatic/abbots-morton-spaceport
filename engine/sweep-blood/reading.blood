@@ -91,7 +91,7 @@ pub fn json_value_text(doc: ams_kernel.Json, node: u32) -> str {
     out
 }
 
-/// The value as the build program's refusals show it, with the whole number `-0` as `0`.
+/// The value as the font builder's refusals show it, with the whole number `-0` as `0`.
 pub fn json_value_text_of_build(doc: ams_kernel.Json, node: u32) -> str {
     let out = ""
     push_json_signed(mut out, doc, node, false)

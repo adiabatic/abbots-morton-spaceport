@@ -1,6 +1,6 @@
-"""Tests of the kernel program through its command line: arguments in; exit status, stdout, stderr and files out.
+"""Tests of `ams kernel` through its command line: arguments in; exit status, stdout, stderr and files out.
 
-What a function call can show is tested in the kernel's own tests; what is here needs a process, or a promise that the program makes to the callers in `engine/pipeline/kernel_exec.py`. The messages are checked only for the file, feature or rule they name.
+What a function call can show is tested in the kernel's own tests; what is here needs a process, or a promise that the kernel makes to the callers in `engine/pipeline/kernel_exec.py`. The messages are checked only for the file, feature or rule they name.
 
 The specs are small dumps written here field by field. The kernel's own tests have the same ones (`spec_fixtures_tests.blood` and `kern_fixtures_tests.blood` in `engine/kernel-blood`).
 """
@@ -17,7 +17,7 @@ import pytest
 
 from engine.pipeline import kernel_exec
 from engine.pipeline.table import TABLE
-from engine.tools import console
+from engine.tools import ams_program, console
 
 # The combinations the replays name, and the configurations built alone.
 CONFIGS = ("default", "ss03")
@@ -34,7 +34,7 @@ FINDING = 3
 
 
 def _run(verb: str, *arguments: object, stdin: bytes | None = None) -> CompletedProcess:
-    words = [str(kernel_exec.BINARY), verb, *map(str, arguments)]
+    words = [*kernel_exec.COMMAND, verb, *map(str, arguments)]
     return kernel_exec._run_kernel(words, verb, stdin, timeout=kernel_exec.TIMEOUT)
 
 
@@ -62,7 +62,7 @@ def _phases(stderr: bytes) -> list[str]:
 
 @pytest.fixture(scope="module", autouse=True)
 def _built() -> None:
-    kernel_exec.ensure_built()
+    ams_program.ensure_built()
 
 
 # The fields of each kind of object in a dump, in the order the dataclasses of `model.py` declare them, with the values the tests leave alone.
@@ -570,7 +570,7 @@ class TestTheStatuses:
         assert list(tmp_path.iterdir()) == []
 
     def test_no_arguments_is_a_usage_error(self):
-        arguments = [str(kernel_exec.BINARY)]
+        arguments = [str(ams_program.BINARY)]
         done = kernel_exec._run_kernel(arguments, "no verb", timeout=kernel_exec.TIMEOUT)
         assert (done.returncode, done.stdout) == (USAGE_ERROR, b"")
 

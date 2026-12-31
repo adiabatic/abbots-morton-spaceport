@@ -1,6 +1,6 @@
-// `ams-build ligature-outgoing`: the check that each ligature stance keeps the outgoing joins of the trailing component's stance it maps to, which a whole build makes before its tables. The settling is the kernel's (`ams-kernel ligature-outgoing`); this file reads the mappings from the rune files, picks the configurations, and turns the kernel's answer into a count or a refusal.
+// `ams ligature-outgoing`: the check that each ligature stance keeps the outgoing joins of the trailing component's stance it maps to, which a whole build makes before its tables. The settling is the kernel's (`ams kernel ligature-outgoing`); this file reads the mappings from the rune files, picks the configurations, and turns the kernel's answer into a count or a refusal.
 //
-// **The request.** `ams-build ligature-outgoing <request> [--settle-answers=<path>] [--timings]` reads one JSON object at a path that may be a pipe the caller hands the binary. It holds exactly these fields:
+// **The request.** `ams ligature-outgoing <request> [--settle-answers=<path>] [--timings]` reads one JSON object at a path that may be a pipe the caller hands the binary. It holds exactly these fields:
 //
 // - `kernel`, `relink_lock` and `spec`: as in a table build's request (`table_build.blood`).
 // - `runes`: the directory of the rune files. Only the ligatures' own are read, `<rune>.yaml`, by the spec loader's YAML reader, since the dump carries what the inheritance came to and not the declaration.
@@ -20,7 +20,7 @@
 // - `mappings` and `windows`, null for a refusal; `configurations` and `overlay_configurations`, the ones visited and the ones answered apart;
 // - `lines`: the `[t]` line; `kernel` and `driver`: the two processes' peaks.
 //
-// A refusal exits 0. A usage mistake exits 2 with the usage, and everything else 1 with `ams-build: ` and a message on standard error and nothing on standard output. A stop signal kills and reaps the kernel and exits with 128 and the signal's number, whatever failed after it. The one thing an exit other than 0 may leave on standard output is the beginning of an answer whose reader stopped taking it, with no newline at its end: the exit status says whether there is an answer.
+// A refusal exits 0. A usage mistake exits 2 with the usage, and everything else 1 with `ams: ` and a message on standard error and nothing on standard output. A stop signal kills and reaps the kernel and exits with 128 and the signal's number, whatever failed after it. The one thing an exit other than 0 may leave on standard output is the beginning of an answer whose reader stopped taking it, with no newline at its end: the exit status says whether there is an answer.
 namespace ams_build
 
 priv const OUTGOING_FORMAT: str = "ams-ligature-outgoing-request/1"

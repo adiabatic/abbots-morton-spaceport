@@ -373,8 +373,8 @@ pub fn RunWatch.quiet(watch: RunWatch) { watch.shared.with_mutex { mut state => 
 /// The line a stopped run writes.
 pub fn stopped_message(signal: i32) -> str { "stopped by ${ams_sweep.signal_name(signal)}" }
 
-/// Writes `ams-build: ` and `message` to standard error, waiting a second at most for a reader, for a process that is about to end whether or not the line is read.
-pub fn report_line(message: str) needs { ams_sweep.Posix, std.sys.Clock } { let _ = try write_bounded(2, std.bytes.of_str("ams-build: $message\n"), PARTING_NS) }
+/// Writes `ams: ` and `message` to standard error, waiting a second at most for a reader, for a process that is about to end whether or not the line is read.
+pub fn report_line(message: str) needs { ams_sweep.Posix, std.sys.Clock } { let _ = try write_bounded(2, std.bytes.of_str("ams: $message\n"), PARTING_NS) }
 
 /// The most bytes [`write_bounded`] writes at once: the least that POSIX lets a pipe that can be written take without blocking.
 priv const STREAM_PIECE: u64 = 512

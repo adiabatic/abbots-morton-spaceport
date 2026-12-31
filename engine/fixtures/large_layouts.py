@@ -1,4 +1,4 @@
-"""Runs of `ams-build compile` over feature code whose layout tables are past what a 16-bit offset reaches, for `engine/test_program_runs_compile.py` and `make blood-compare ARGS=--runs`: the code is generated here, so no run keeps a file of it.
+"""Runs of `ams compile` over feature code whose layout tables are past what a 16-bit offset reaches, for `engine/test_program_runs_compile.py` and `make blood-compare ARGS=--runs`: the code is generated here, so no run keeps a file of it.
 
 Each kind is a font of one-pixel glyphs at the code points from U+3400 on (`glyph`) and one kind of rule or lookup repeated until its table is past 64 KB (`KINDS`): pairs of glyphs, of one field and of four, pairs of classes, of glyphs in order and out of it, glyph pairs and class pairs in one lookup, marks over bases with an anchor for every class and without, ligatures of three glyphs and of one first glyph, chained substitution contexts of glyph sets, of classes and with the substitute named in the rule, chained positioning contexts, single positionings, lookups past the reach of the lookup list, and, in a small table, lookups that state `extension`. Each run expects its table to be past 64 KB, or that kind none, states what `EXTRA` adds, and states, as texts HarfBuzz shapes, that the first rule, the last and one between apply as the code says, and that a text the code holds no rule for is left as it is.
 """
@@ -700,7 +700,7 @@ def run(name: str) -> ProgramRun:
     }
     return ProgramRun(
         name=f"{CASE}/{name}",
-        program="ams-build",
+        program="build",
         arguments=("compile", f"{AT}/request.json"),
         input="",
         goes_on=False,

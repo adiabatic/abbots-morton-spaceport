@@ -1,4 +1,4 @@
-// Whole builds through `ams-build run`, each in a process of its own, over the fixture `mini-build` and the two stand-ins for the kernel (`fixtures/table-build/kernel.sh` and `fixtures/table-gates/kernel.sh`): what a build leaves that passes, goes red, is stopped, or dies. The stand-ins serve the spec that the kernel derives from the fixture's and the table that it builds over it, both made in the process of the first test of the run that asks for them, in a folder whose files each bench links to (`whole_inputs`).
+// Whole builds through `ams run`, each in a process of its own, over the fixture `mini-build` and the two stand-ins for the kernel (`fixtures/table-build/kernel.sh` and `fixtures/table-gates/kernel.sh`): what a build leaves that passes, goes red, is stopped, or dies. The stand-ins serve the spec that the kernel derives from the fixture's and the table that it builds over it, both made in the process of the first test of the run that asks for them, in a folder whose files each bench links to (`whole_inputs`).
 //
 // Each test is the program of its own runs: the tests' binary runs one test for each process, so a test starts that binary again for itself, with the path of a request in its environment, and [`be_the_run`] at the test's beginning is then the command. A script beside a stand-in holds one stage until another has come to some point, so nothing here waits for a race to fall one way. Where a kernel must watch its lifeline, which a stand-in cannot, the stand-in becomes that binary too, and [`be_the_kernel`] is the kernel.
 namespace ams_build
@@ -9,7 +9,7 @@ priv const WHOLE_OUTGOING: u64 = 3_600
 /// A script for a kernel that says it has begun and then never ends.
 priv const WHOLE_HANGS: str = "echo >\"$$here/ready.$$name\"\nexec sleep 60\n"
 /// What the shipped order's walk writes and exits 3 on where it finds something.
-priv const WHOLE_FINDS: str = "echo 'ams-kernel: 1 first-match-wins replay disagreement(s) over the swept texts' >&2\nexit 3\n"
+priv const WHOLE_FINDS: str = "echo 'ams kernel: 1 first-match-wins replay disagreement(s) over the swept texts' >&2\nexit 3\n"
 priv const EARLIER_TEXT: str = "an earlier build's\n"
 /// The variable that makes the tests' binary a kernel, with what it does, and the variable of the folder it does it in.
 priv const KERNEL_PART_VARIABLE: str = "AMS_BUILD_TEST_KERNEL"
@@ -102,7 +102,7 @@ pub fn WholeBench.hook(bench: WholeBench, verb: str, script: str) needs { std.sy
 /// Shell that waits until the file `name` of the bench is there, or for a minute or more: a kernel that a failed test leaves behind must end too.
 pub fn WholeBench.after(bench: WholeBench, name: str) -> str { "i=0; until [ -e '${bench.root}/$name' ] || [ $$((i=i+1)) -gt 3000 ]; do sleep 0.02; done\n" }
 
-/// The windows file of the table that the kernel builds over the fixture's spec, built in this process into `directory`: its head line, then its rows after their column names, which the set-table check holds to the spec. It is what `ams-kernel build-tables <spec> <outdir> --inputs=kern-inventory-cli --windows=<path>` writes.
+/// The windows file of the table that the kernel builds over the fixture's spec, built in this process into `directory`: its head line, then its rows after their column names, which the set-table check holds to the spec. It is what `ams kernel build-tables <spec> <outdir> --inputs=kern-inventory-cli --windows=<path>` writes.
 priv fn whole_windows(directory: str) -> str needs { std.sys.Host, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed, BuildError } {
     let spec = package_file("$MINI_BUILD/spec.json")
     let status = ams_kernel.run(["build-tables", spec.clone(), directory.clone(), "--inputs=$WHOLE_STAMP", "--windows=$directory/windows.tsv"])
@@ -110,7 +110,7 @@ priv fn whole_windows(directory: str) -> str needs { std.sys.Host, std.tasks.Tas
     std.sys.Fs.read_text("$directory/windows.tsv")?
 }
 
-/// What `ams-kernel derive-spec` answers over the fixture's spec, derived in this process, which the table build holds to it.
+/// What `ams kernel derive-spec` answers over the fixture's spec, derived in this process, which the table build holds to it.
 priv fn whole_derived() -> str needs { std.sys.Fs } fails { BuildError, ams_kernel.IngestError } {
     let spec = ams_kernel.parse_spec(whole_text("$MINI_BUILD/spec.json"))?
     let derived = ams_kernel.derive(ams_kernel.Index.build(move spec, [])) catch { ams_kernel.SettleError { message, .. } => fail build_failure(message) }
@@ -222,7 +222,7 @@ pub fn WholeBench.new(root: str) -> WholeBench needs { std.sys.Host, std.tasks.T
     bench.write("tables.sh", served)?
     bench.write("gates.sh", whole_text("fixtures/table-gates/kernel.sh"))?
     // Each question goes to the stand-in that answers it, in the one process whose id the driver holds.
-    bench.write("kernel.sh", "$shell\nhere=$${0%/*}\ncase $$1 in\nbuild-tables|derive-spec)\n    echo $$$$ >>\"$$here/pids\"\n    echo \"$$1\" >>\"$$here/started\"\n    . \"$$here/tables.sh\"\n    ;;\n*) . \"$$here/gates.sh\" ;;\nesac\n")?
+    bench.write("kernel.sh", "$shell\nhere=$${0%/*}\ncase $$2 in\nbuild-tables|derive-spec)\n    echo $$$$ >>\"$$here/pids\"\n    echo \"$$2\" >>\"$$here/started\"\n    . \"$$here/tables.sh\"\n    ;;\n*) . \"$$here/gates.sh\" ;;\nesac\n")?
     for entry in std.sys.Fs.list(package_file(MINI_BUILD))? { if entry.name != "site" && !entry.name.starts_with("windows-") { std.sys.Fs.write_atomic("$root/${entry.name}", std.sys.Fs.read("${package_file(MINI_BUILD)}/${entry.name}")?)? } }
     std.sys.Fs.make_dir_all("$root/site")?
     bench.write("site/the-manual.html", whole_text("$MINI_BUILD/site/the-manual.html"))?
@@ -582,7 +582,7 @@ pub fn WholeBench.stopped_in(bench: WholeBench, verb: str, asked: i32) -> str ne
     bench.hook(verb, "name=held\n$WHOLE_HANGS")?
     let end = bench.signalled(bench.request, "ready.held", signal)?
     bench.hook(verb, "")?
-    assert end.status == 128 + signal && end.answer == "" && end.errors.contains("ams-build: stopped by ")
+    assert end.status == 128 + signal && end.answer == "" && end.errors.contains("ams: stopped by ")
     for pid in bench.kernels() { whole_until { => !process_there(pid) } }
     bench.standing()
 }

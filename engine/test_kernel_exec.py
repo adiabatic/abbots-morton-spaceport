@@ -1,6 +1,6 @@
 """Tests for `engine/pipeline/kernel_exec.py`, the kernel interface, and for the `run_build` code that calls it: the arguments passed to the kernel, the product and tables it returns, the table build record's structure stamp, the table-reuse record that lets a build re-stamp the tables a green run left instead of running the kernel, the thread widths, the CLI, and the string replay. Every table is built on the mini fixture, which is enough to check the shape of the results; enumerating the live alphabet is the build's job.
 
-No test skips. On a machine where the kernel does not build, these tests fail with the remedy `KernelBuildError` carries, because the build cannot run there either.
+No test skips. On a machine where the program does not build, these tests fail with the remedy `ams_program.BuildError` carries, because the build cannot run there either.
 """
 
 import dataclasses
@@ -53,7 +53,7 @@ from engine.pipeline.settle import (
     SettleError,
 )
 from engine.test_blood_build import table_driver_answer
-from engine.tools import blood_build, build_record
+from engine.tools import ams_program, blood_build, build_record
 from engine.tools import cycle_timings as ct
 
 SPEC = fixtures.mini_spec()
@@ -117,8 +117,8 @@ class TestTheInvocationInterface:
         assert got == [{"settled": "trace"}]
         arguments, stdin = calls[0]
         assert stdin == (case + "\n").encode()
-        assert arguments[1:4] == ["settle-cases", str(tmp_path / "spec.json"), "-"]
-        assert arguments[4:] == ["--features=ss03,ss05"]
+        assert arguments[2:5] == ["settle-cases", str(tmp_path / "spec.json"), "-"]
+        assert arguments[5:] == ["--features=ss03,ss05"]
 
     def test_settle_cases_refuses_a_result_for_a_different_case_line(self, monkeypatch, tmp_path):
         """Each output line must begin with its case line's exact bytes followed by a tab. A result for another case line fails, and so does a result with no tab after its case line."""
@@ -156,7 +156,7 @@ class TestTheInvocationInterface:
 
         monkeypatch.setattr(kernel_exec, "_run_kernel", run)
         monkeypatch.setattr(kernel_exec, "_run_kernel_reaped", reaped)
-        monkeypatch.setattr(kernel_exec, "ensure_built", lambda: None)
+        monkeypatch.setattr(ams_program, "ensure_built", lambda: None)
         spec_path = tmp_path / "spec.json"
         symbols = len(conform.spec_alphabet(SPEC))
         configs = conform.SETTLEMENT_CONFIGS
@@ -204,7 +204,7 @@ class TestTheInvocationInterface:
             raise kernel_exec._no_answer(arguments, verb, timeout)
 
         monkeypatch.setattr(kernel_exec, "_run_kernel_reaped", reaped)
-        monkeypatch.setattr(kernel_exec, "ensure_built", lambda: None)
+        monkeypatch.setattr(ams_program, "ensure_built", lambda: None)
         monkeypatch.setenv("AMS_SOME_SETTING", "kept")
         calls = [
             lambda: kernel_exec.build_table_files(
@@ -267,7 +267,7 @@ class TestTheInvocationInterface:
             def communicate(self, stdin=None, timeout=None):
                 if timeout is not None:
                     killed.append(("waited", timeout))
-                    raise subprocess.TimeoutExpired("ams-kernel", timeout)
+                    raise subprocess.TimeoutExpired("ams kernel", timeout)
                 return b"", b""
 
             def kill(self):
@@ -275,7 +275,7 @@ class TestTheInvocationInterface:
 
         monkeypatch.setattr(kernel_exec, "_spawn_kernel", lambda arguments, *, stdin: Silent())
         with pytest.raises(kernel_exec.KernelRunError, match="within 7 seconds on settle-cases"):
-            kernel_exec._run_kernel(["ams-kernel"], "settle-cases", b"", timeout=7)
+            kernel_exec._run_kernel(["ams kernel"], "settle-cases", b"", timeout=7)
         assert killed == [("waited", 7), "killed"]
 
         class Hung:
@@ -298,7 +298,7 @@ class TestTheInvocationInterface:
         )
         started = time.monotonic()
         with pytest.raises(kernel_exec.KernelRunError, match="on replay-strings"):
-            kernel_exec._run_kernel_reaped(["ams-kernel"], "replay-strings", timeout=0.2)
+            kernel_exec._run_kernel_reaped(["ams kernel"], "replay-strings", timeout=0.2)
         assert time.monotonic() - started >= 0.2
         assert killed[-1] == "hung killed"
 
@@ -333,7 +333,7 @@ class TestTheInvocationInterface:
 
     def test_a_kernel_that_exits_before_it_reads_its_spec_fails_and_leaves_no_writer_behind(self, tmp_path):
         """A configuration named twice to be built alone is a usage error `build-tables` gives before it reads its spec, so the kernel exits without reading the pipe its spec comes through. The dump is padded past what a pipe holds with the whitespace JSON allows, so its writer is still writing when the kernel exits and must end on the broken pipe instead of blocking. The build fails as a usage error, and no thread the call started outlives it."""
-        kernel_exec.ensure_built()
+        ams_program.ensure_built()
         before = set(threading.enumerate())
         with pytest.raises(kernel_exec.KernelRunError, match="usage error"):
             kernel_exec.build_table_files(
@@ -399,20 +399,20 @@ class TestTheInvocationInterface:
             answering(b'{"config":"default","digest":"d0","windows_bytes":1}\n')
 
     def test_a_missing_binary_names_the_recipe_that_builds_one(self, monkeypatch, tmp_path):
-        monkeypatch.setattr(kernel_exec, "BINARY", tmp_path / "ams-kernel")
+        monkeypatch.setattr(kernel_exec, "COMMAND", (str(tmp_path / "ams kernel"),))
         with pytest.raises(kernel_exec.KernelRunError) as raised:
             kernel_exec._guard_verdicts(SPEC, tmp_path / "spec.json")
-        assert "make kernel-build" in str(raised.value)
+        assert "make ams" in str(raised.value)
 
     def test_a_build_keeps_the_relink_lock_through_the_new_binarys_first_run(self, monkeypatch, tmp_path):
         """macOS kills a new binary's first run if the file disappears during its scan, so `build_binary` runs the binary to its exit before another build may replace it, and a first run that ends in anything but the usage exit fails the build."""
-        monkeypatch.setattr(kernel_exec, "LOCK_PATH", tmp_path / "relink.lock")
-        monkeypatch.setattr(kernel_exec, "BINARY", tmp_path / "ams-kernel")
+        monkeypatch.setattr(ams_program, "LOCK_PATH", tmp_path / "relink.lock")
+        monkeypatch.setattr(ams_program, "BINARY", tmp_path / "ams")
         ran = []
         first_run_exit = 2
 
         def held() -> None:
-            with kernel_exec.LOCK_PATH.open() as second_open, pytest.raises(BlockingIOError):
+            with ams_program.LOCK_PATH.open() as second_open, pytest.raises(BlockingIOError):
                 fcntl.flock(second_open, fcntl.LOCK_SH | fcntl.LOCK_NB)
 
         def build(*, binary, first_run, **rest):
@@ -427,61 +427,61 @@ class TestTheInvocationInterface:
             ran.append(arguments)
             return subprocess.CompletedProcess(arguments, first_run_exit, b"", b"")
 
-        monkeypatch.setattr(kernel_exec.blood_build, "build", build)
-        monkeypatch.setattr(kernel_exec.subprocess, "run", run)
-        kernel_exec.build_binary()
-        assert ran == ["build", [str(kernel_exec.BINARY)]]
+        monkeypatch.setattr(ams_program.blood_build, "build", build)
+        monkeypatch.setattr(ams_program.subprocess, "run", run)
+        ams_program.build_binary()
+        assert ran == ["build", [str(ams_program.BINARY)]]
 
         first_run_exit = -9
-        with pytest.raises(kernel_exec.KernelRunError, match="exited -9 on its first run"):
-            kernel_exec.build_binary()
+        with pytest.raises(ams_program.RunError, match="exited -9 on its first run"):
+            ams_program.build_binary()
 
     def test_a_caller_that_never_builds_waits_for_a_relink_before_it_looks_for_the_binary(
         self, monkeypatch, tmp_path
     ):
         """A build holds the relink lock exclusively while it replaces the binary, and the check a caller that builds nothing makes for the binary takes the lock shared, so it answers once the build has let go and finds the binary the build left. A binary that no build recorded as built from the sources on disk is refused as a missing one is, naming the recipe that builds it."""
-        monkeypatch.setattr(kernel_exec, "LOCK_PATH", tmp_path / "relink.lock")
-        binary = tmp_path / "ams-kernel"
-        monkeypatch.setattr(kernel_exec, "BINARY", binary)
+        monkeypatch.setattr(ams_program, "LOCK_PATH", tmp_path / "relink.lock")
+        binary = tmp_path / "ams"
+        monkeypatch.setattr(ams_program, "BINARY", binary)
         answers: list[None] = []
-        with kernel_exec._relink_lock(fcntl.LOCK_EX):
-            checker = threading.Thread(target=lambda: answers.append(kernel_exec._require_prebuilt_binary()))
+        with ams_program.RelinkLock(fcntl.LOCK_EX):
+            checker = threading.Thread(target=lambda: answers.append(ams_program.require_same_code()))
             checker.start()
             checker.join(0.2)
             assert checker.is_alive() and answers == []
             binary.write_bytes(b"built")
             record = build_record.record_path(binary)
             record.write_text(
-                build_record.record_text(binary, kernel_exec.sources_digest(), kernel_exec.code_digest())
+                build_record.record_text(binary, ams_program.sources_digest(), ams_program.code_digest())
             )
         checker.join(10)
         assert answers == [None]
         binary.write_bytes(b"built from other sources")
-        with pytest.raises(kernel_exec.KernelRunError, match="not the one its sources build.*kernel-build"):
-            kernel_exec._require_prebuilt_binary()
+        with pytest.raises(ams_program.StaleError, match="not the one its sources build.*make ams"):
+            ams_program.require_same_code()
         binary.unlink()
-        with pytest.raises(kernel_exec.KernelRunError, match="no kernel binary at"):
-            kernel_exec._require_prebuilt_binary()
+        with pytest.raises(ams_program.StaleError, match="no program at"):
+            ams_program.require_same_code()
 
-    def test_make_kernel_build_takes_the_relink_lock_and_leaves_the_compiler_on_the_terminal(
+    def test_make_ams_takes_the_relink_lock_and_leaves_the_compiler_on_the_terminal(
         self, monkeypatch, tmp_path
     ):
-        """A `make kernel-build` by hand beside a running suite replaces the binary like any other build, so its recipe is this module's build and not the compiler's. An author still sees all of the compiler's output, not the first run's usage text, and a failed build ends in one line."""
+        """A `make ams` by hand beside a running suite replaces the binary like any other build, so its recipe runs `ams_program` and not the compiler. An author still sees all of the compiler's output, not the first run's usage text, and a failed build ends in one line."""
         recipe = subprocess.run(
-            ["make", "-n", "kernel-build"],
+            ["make", "-n", "ams"],
             cwd=kernel_exec.REPO_ROOT,
             capture_output=True,
             text=True,
             check=True,
         )
-        assert "python -m engine.pipeline.kernel_exec" in recipe.stdout
-        monkeypatch.setattr(kernel_exec, "LOCK_PATH", tmp_path / "relink.lock")
-        monkeypatch.setattr(kernel_exec, "BINARY", tmp_path / "ams-kernel")
+        assert "python -m engine.tools.ams_program" in recipe.stdout
+        monkeypatch.setattr(ams_program, "LOCK_PATH", tmp_path / "relink.lock")
+        monkeypatch.setattr(ams_program, "BINARY", tmp_path / "ams")
         captured = {}
         compiler_exit = 0
 
         def build(*, binary, first_run, capture, **rest):
-            with kernel_exec.LOCK_PATH.open() as second_open, pytest.raises(BlockingIOError):
+            with ams_program.LOCK_PATH.open() as second_open, pytest.raises(BlockingIOError):
                 fcntl.flock(second_open, fcntl.LOCK_SH | fcntl.LOCK_NB)
             captured["blood"] = capture
             if compiler_exit == 0:
@@ -492,23 +492,23 @@ class TestTheInvocationInterface:
             captured[arguments[0]] = rest["capture_output"]
             return subprocess.CompletedProcess(arguments, 2, b"", b"")
 
-        monkeypatch.setattr(kernel_exec.blood_build, "build", build)
-        monkeypatch.setattr(kernel_exec.subprocess, "run", run)
-        kernel_exec.main()
-        assert captured == {"blood": False, str(kernel_exec.BINARY): True}
+        monkeypatch.setattr(ams_program.blood_build, "build", build)
+        monkeypatch.setattr(ams_program.subprocess, "run", run)
+        ams_program.main()
+        assert captured == {"blood": False, str(ams_program.BINARY): True}
 
         compiler_exit = 1
-        with pytest.raises(SystemExit, match=r"^the kernel did not build \(blood exited 1\)$"):
-            kernel_exec.main()
+        with pytest.raises(SystemExit, match=r"^the program did not build \(blood exited 1\)$"):
+            ams_program.main()
 
-    def test_the_kernel_is_built_once_per_process(self, monkeypatch):
+    def test_the_program_is_built_once_per_process(self, monkeypatch):
         """`ensure_built` runs `build_binary` once per process. `_BUILT` is a module attribute so a test can reset it."""
         builds = []
-        monkeypatch.setattr(kernel_exec, "_BUILT", False)
-        monkeypatch.setattr(kernel_exec, "build_binary", lambda: builds.append(1))
-        kernel_exec.ensure_built()
-        kernel_exec.ensure_built()
-        kernel_exec.ensure_built()
+        monkeypatch.setattr(ams_program, "_BUILT", False)
+        monkeypatch.setattr(ams_program, "build_binary", lambda: builds.append(1))
+        ams_program.ensure_built()
+        ams_program.ensure_built()
+        ams_program.ensure_built()
         assert builds == [1]
 
     def test_a_refused_window_carries_the_kernels_bucket_and_sentence(self, monkeypatch):
@@ -687,7 +687,7 @@ class TestResolveKern:
             return subprocess.CompletedProcess(arguments, returncode, stdout, stderr), ReapedPeaks(1, 1, 0.1)
 
         monkeypatch.setattr(kernel_exec, "_run_kernel_reaped", reaped)
-        monkeypatch.setattr(kernel_exec, "ensure_built", lambda: None)
+        monkeypatch.setattr(ams_program, "ensure_built", lambda: None)
         decision = table_module.DecisionTable(
             config=table_module.TABLE,
             zwnj_before=frozenset({"qsTea.full", "qsPea.half"}),
@@ -710,8 +710,8 @@ class TestResolveKern:
         """The spec dump, the kern request on standard input and the table's join rows each reach the kernel on a pipe of its own, the request naming the reported configurations, the join rows' pipe, the head's label lists sorted, empty where the head lists none, and beside them the sets and the masks parallel to the lists."""
         _answer, calls = self._answered(monkeypatch, self.RESOLVED)
         ((arguments, read),) = calls
-        assert arguments[1:3] == ["resolve-kern", arguments[2]] and arguments[2].startswith("/dev/fd/")
-        assert arguments[3:] == ["-"]
+        assert arguments[2:4] == ["resolve-kern", arguments[3]] and arguments[3].startswith("/dev/fd/")
+        assert arguments[4:] == ["-"]
         assert read["spec"] == kernel_io.spec_bytes(self.KERNED)
         assert read["joins"] == (
             b"# join table, config every-set, sets ss03\nleft\tright\tjunction\textension\tunder\n"
@@ -890,17 +890,15 @@ class TestResolveKern:
             self._answered(monkeypatch, b"", returncode=1)
 
     def test_without_a_build_a_missing_binary_raises_and_nothing_is_built(self, monkeypatch, tmp_path):
-        """With `build` false the call runs the binary already built and builds none, the review server's kern routes' mode: with no binary it raises `KernelRunError` naming the path, and neither `ensure_built` nor `build_binary` runs."""
+        """With `build` false the call runs the binary already built and builds none, the review server's kern routes' mode: with no binary it raises `ams_program.StaleError` naming the path, and neither `ensure_built` nor `build_binary` runs."""
 
         def refuse(*_args, **_kwargs):
             raise AssertionError("resolve_kern built the kernel")
 
-        monkeypatch.setattr(kernel_exec, "BINARY", tmp_path / "ams-kernel")
-        monkeypatch.setattr(kernel_exec, "ensure_built", refuse)
-        monkeypatch.setattr(kernel_exec, "build_binary", refuse)
-        with pytest.raises(
-            kernel_exec.KernelRunError, match="no kernel binary at .*ams-kernel.*never builds one"
-        ):
+        monkeypatch.setattr(ams_program, "BINARY", tmp_path / "ams")
+        monkeypatch.setattr(ams_program, "ensure_built", refuse)
+        monkeypatch.setattr(ams_program, "build_binary", refuse)
+        with pytest.raises(ams_program.StaleError, match="no program at .*ams.*never builds one"):
             kernel_exec.resolve_kern(SPEC, [], [], ["default"], one_break_table(), [], build=False)
 
     def test_the_real_binary_answers_a_resolution_of_the_mini_spec(self):
@@ -946,7 +944,7 @@ def one_break_table(left: str = "qsPea.half") -> tuple[table_module.DecisionTabl
 
 
 class TestKernInventory:
-    """`kern_inventory`, the kernel's `kern-inventory` subcommand, as plain data; only the tests call it, and a build writes the inventory in the build binary (engine/build-blood/kern_inventory.blood), whose tests hold the document to the witness search and the layout the kernel's `kern_ladder` and `kern_document` give (engine/build-blood/kern_inventory_cases_tests.blood)."""
+    """`kern_inventory`, the kernel's `kern-inventory` subcommand, as plain data; only the tests call it, and a build writes the inventory in its after-tables run (engine/build-blood/kern_inventory.blood), whose tests hold the document to the witness search and the layout the kernel's `kern_ladder` and `kern_document` give (engine/build-blood/kern_inventory_cases_tests.blood)."""
 
     PEA = TestResolveKern.PEA
     TEA = TestResolveKern.TEA
@@ -976,7 +974,7 @@ class TestKernInventory:
             return subprocess.CompletedProcess(arguments, returncode, stdout, stderr), ReapedPeaks(1, 1, 0.1)
 
         monkeypatch.setattr(kernel_exec, "_run_kernel_reaped", reaped)
-        monkeypatch.setattr(kernel_exec, "ensure_built", lambda: None)
+        monkeypatch.setattr(ams_program, "ensure_built", lambda: None)
         answer = kernel_exec.kern_inventory(
             SPEC,
             [(cls.PEA, GlyphRecord("qsPea.half", ("#",))), (cls.TEA, GlyphRecord("qsTea.full", ("##",)))],
@@ -1000,9 +998,9 @@ class TestKernInventory:
             answers=[(None, (0xE650, 0xE652), [self.PEA, self.TEA]), ("default", (0xE650,), None)],
         )
         ((arguments, read),) = calls
-        assert arguments[1] == "kern-inventory" and arguments[2].startswith("/dev/fd/")
-        assert arguments[3] == "-"
-        assert arguments[4] == f"--settle-answers=/dev/fd/{arguments[4].rsplit('/', 1)[1]}"
+        assert arguments[2] == "kern-inventory" and arguments[3].startswith("/dev/fd/")
+        assert arguments[4] == "-"
+        assert arguments[5] == f"--settle-answers=/dev/fd/{arguments[5].rsplit('/', 1)[1]}"
         request = json.loads(read["request"])
         assert request["inventory"] == {
             "words": [[0xE650, 0xE652]],
@@ -1088,17 +1086,15 @@ class TestKernInventory:
             self._answered(monkeypatch, b"", returncode=1)
 
     def test_without_a_build_a_missing_binary_raises_and_nothing_is_built(self, monkeypatch, tmp_path):
-        """With `build` false the call runs the binary already built and builds none: with no binary it raises `KernelRunError` naming the path."""
+        """With `build` false the call runs the binary already built and builds none: with no binary it raises `ams_program.StaleError` naming the path."""
 
         def refuse(*_args, **_kwargs):
             raise AssertionError("kern_inventory built the kernel")
 
-        monkeypatch.setattr(kernel_exec, "BINARY", tmp_path / "ams-kernel")
-        monkeypatch.setattr(kernel_exec, "ensure_built", refuse)
-        monkeypatch.setattr(kernel_exec, "build_binary", refuse)
-        with pytest.raises(
-            kernel_exec.KernelRunError, match="no kernel binary at .*ams-kernel.*never builds one"
-        ):
+        monkeypatch.setattr(ams_program, "BINARY", tmp_path / "ams")
+        monkeypatch.setattr(ams_program, "ensure_built", refuse)
+        monkeypatch.setattr(ams_program, "build_binary", refuse)
+        with pytest.raises(ams_program.StaleError, match="no program at .*ams.*never builds one"):
             kernel_exec.kern_inventory(
                 SPEC,
                 [],
@@ -1203,7 +1199,7 @@ class TestTheKernelInvocation:
             assert (entry["width"], entry["runes"]) == (width, len(spec.runes))
             return entry, answer.lines
 
-        table_build_exec.ensure_built()
+        ams_program.ensure_built()
         first, lines = recorded(SPEC)
         assert first["structure"] == run_build.memo_structure_stamp(SPEC)
         assert first["code"] == run_build.table_build_code_digest()
@@ -1241,7 +1237,7 @@ class TestTheKernelInvocation:
 
 
 class TestTheTableReuseKey:
-    """Tests for `run_build.table_reuse_lines`, whose docstring states the rule: which line of the key an edit moves. What a build does with the key is the build binary's, and its tests hold it (`engine/build-blood/table_build_tests.blood`)."""
+    """Tests for `run_build.table_reuse_lines`, whose docstring states the rule: which line of the key an edit moves. What a build does with the key is the font builder's, and its tests hold it (`engine/build-blood/table_build_tests.blood`)."""
 
     @staticmethod
     def _key(spec: ResolvedSpec = SPEC, root: Path = run_build.REPO_ROOT) -> dict[str, str]:
@@ -1253,11 +1249,7 @@ class TestTheTableReuseKey:
     @staticmethod
     def _tree(root: Path) -> Path:
         """A copy under `root` of every file the key hashes."""
-        for path in {
-            source
-            for name in blood_build.PROGRAMS
-            for source in blood_build.source_paths(run_build.REPO_ROOT, name)
-        } | {run_build.REPO_ROOT / "uv.lock"}:
+        for path in (*blood_build.source_paths(run_build.REPO_ROOT), run_build.REPO_ROOT / "uv.lock"):
             target = root / path.relative_to(run_build.REPO_ROOT)
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(path, target)
@@ -1276,7 +1268,7 @@ class TestTheTableReuseKey:
     def test_an_edit_to_what_makes_the_tables_moves_its_line_and_an_edit_elsewhere_none(
         self, tmp_path, monkeypatch
     ):
-        """An edit to a source of `ams-build` that the table driver reaches (`run_build.TABLE_DRIVER_ENTRIES`), to the file of one of its homes (`run_build.TABLE_DRIVER_HOMES`), or to the manifest of a package `ams-build` is built from moves `driver`, and one to the kernel's packages or the workspace's lock moves `structure` as well. An edit to the code that makes the font, reads it back, names it, builds Mono or Junior, takes the review snapshot or loads the spec moves neither: the font is made over the tables, and the spec loader reaches them through the dump alone. A package's tests and Python move neither. The compiler is asked about this checkout alone, so the copy is answered with what it says the table driver reaches here, which a definition nothing calls leaves as it is."""
+        """An edit to a source that the table driver reaches (`run_build.TABLE_DRIVER_ENTRIES`), to the file of one of its homes (`run_build.TABLE_DRIVER_HOMES`), or to a package's manifest moves `driver`, and one to the kernel's packages or the workspace's lock moves `structure` as well. An edit to the code that makes the font, reads it back, names it, builds Mono or Junior, takes the review snapshot or loads the spec moves neither: the font is made over the tables, and the spec loader reaches them through the dump alone. A package's tests and Python move neither. The compiler is asked about this checkout alone, so the copy is answered with what it says the table driver reaches here, which a definition nothing calls leaves as it is."""
         answer = table_driver_answer()
         monkeypatch.setattr(blood_build, "_ask_reach", lambda _root, _entries, _homes: answer)
         root = self._tree(tmp_path)
@@ -1292,7 +1284,7 @@ class TestTheTableReuseKey:
             assert self._moved(root, f"engine/{relative}") == {"driver"}, relative
         for relative in (
             "kernel-blood/fold.blood",
-            "kernel-main-blood/main.blood",
+            "ams-blood/main.blood",
             "kernel-blood/package.blood",
             "package.lock",
         ):
@@ -1309,7 +1301,6 @@ class TestTheTableReuseKey:
             "build-blood/readback_face.blood",
             "build-blood/after_tables.blood",
             "spec-blood/load.blood",
-            "spec-main-blood/main.blood",
             "kernel-blood/fold_tests.blood",
             "pipeline/run_build.py",
         ):
@@ -1317,7 +1308,7 @@ class TestTheTableReuseKey:
             assert self._moved(root, f"engine/{relative}") == set(), relative
 
     def test_the_driver_line_covers_every_program_where_the_compiler_cannot_say(self, tmp_path, monkeypatch):
-        """Without an answer from the compiler, `driver` is taken over every program's sources, so an edit the driver does not reach moves it too."""
+        """Without an answer from the compiler, `driver` is taken over every package's sources, so an edit the driver does not reach moves it too."""
         root = self._tree(tmp_path)
         monkeypatch.setattr(blood_build, "_REACHES", {})
         monkeypatch.setattr(blood_build, "_UNANSWERED", set())
@@ -1340,8 +1331,8 @@ class TestTheTableReuseKey:
         )
         assert moved(edited) == {"spec"}, "the structure leaves each rune's content out"
         with monkeypatch.context() as patch:
-            patch.setattr(kernel_exec, "binary_sha256", lambda: "another binary")
-            assert moved() == {"binary"}
+            patch.setattr(ams_program, "compiler_sha256", lambda: "another compiler")
+            assert moved() == {"compiler"}
 
 
 class TestThePayloadPath:
@@ -1350,7 +1341,7 @@ class TestThePayloadPath:
     def test_the_kernel_writes_its_payload_through_what_the_caller_put_at_the_path(self, tmp_path):
         """With nothing at the path, as a test leaves it, the kernel writes the payload as a file whose head reads back under the build's stamp. With a symbolic link to the null device there, as a caller that wants no file there puts, the link is left as it was and nothing is written through it, and the build answers with the same digest and settlement table. The build is the table over the mini fixture narrowed to ·Tea, ·May and ·It."""
         spec = spec_load.narrowed(SPEC, ("qsTea", "qsMay", "qsIt"))
-        kernel_exec.ensure_built()
+        ams_program.ensure_built()
         built = {}
         for put in ("nothing", "null device"):
             out_dir = tmp_path / put
@@ -1588,7 +1579,7 @@ class TestTheStringReplay:
 
 
 class TestTheReplaysStamps:
-    """Tests for what a build's request hands the string replay to say whether it may walk less than every text: the structure stamp. Which texts the replay walks is the build binary's (`engine/build-blood/gates_narrow.blood`)."""
+    """Tests for what a build's request hands the string replay to say whether it may walk less than every text: the structure stamp. Which texts the replay walks is the font builder's to choose (`engine/build-blood/gates_narrow.blood`)."""
 
     def test_the_structure_stamp_moves_with_the_max_length(self, monkeypatch):
         base = run_build.replay_structure_stamp(SPEC)

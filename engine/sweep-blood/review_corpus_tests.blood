@@ -246,7 +246,7 @@ test "a corpus whose lifeline closes ends with 3 and no answer, even while it wa
         let script = "exec env BLOOD_THREADS=2 $CORPUS_LIFELINE_VARIABLE='$path' '${own_program()?}' '${std.sys.Env.arg(0) ?? ""}'"
         let corpus = start_unit("sh", ["-c", script], true)?
         let _ = Posix.close(holder.stdin)
-        assert drain_pipe(corpus.stderr)? == "ams-sweep: review-corpus: the lifeline closed, so the caller is gone; stopping before the manifest is written\n"
+        assert drain_pipe(corpus.stderr)? == "ams sweep: review-corpus: the lifeline closed, so the caller is gone; stopping before the manifest is written\n"
         assert drain_pipe(corpus.stdout)? == ""
         wait_exit(corpus.pid)?
         let ended = reap(corpus.pid)?

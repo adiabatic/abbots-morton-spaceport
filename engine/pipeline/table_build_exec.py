@@ -1,6 +1,6 @@
-"""Run `ams-build build-tables` (`engine/build-blood/table_build.blood`, whose opening comment specifies the request, the build, the lines, the answer and the settle), one table build in one process of the build binary, which starts the kernel and writes the windows beside its tables.
+"""Run `ams build-tables` (`engine/build-blood/table_build.blood`, whose opening comment specifies the request, the build, the lines, the answer and the settle), one table build in one process, which starts the kernel and writes the windows beside its tables.
 
-`request_document` writes the request, which is also the `tables` section of a whole build's (`run_build_exec.request_document`): the kernel and its relink lock, the spec's dump, the directory, the width (`table_build_threads`), the limits of each wait, the build's record for the timings journal and the table-reuse key. `build` runs one and decodes its answer. `settle` writes the table-reuse record of a build whose tables its caller vouches for (`build-tables --settle`). `write_tables` is the build for callers that want the files (the accept's remake and `engine/tools/scratch_build.py`), and `build_tables`, which reads the table back, is the tests'. A build makes the one table, `every-set` (`table.TABLE`).
+`request_document` writes the request, which is also the `tables` section of a whole build's (`run_build_exec.request_document`): the program its kernel is started from and the relink lock, the spec's dump, the directory, the width (`table_build_threads`), the limits of each wait, the build's record for the timings journal, and the table-reuse key with the hash of the program the kernel is started from. `build` runs one and decodes its answer. `settle` writes the table-reuse record of a build whose tables its caller vouches for (`build-tables --settle`). `write_tables` is the build for callers that want the files (the accept's remake and `engine/tools/scratch_build.py`), and `build_tables`, which reads the table back, is the tests'. A build makes the one table, `every-set` (`table.TABLE`).
 """
 
 from __future__ import annotations
@@ -18,7 +18,7 @@ from engine.pipeline import build_exec, conform, glyph_chain_exec, kernel_exec
 from engine.pipeline import table as table_module
 from engine.pipeline.model import ResolvedSpec
 from engine.pipeline.table import DecisionTable, JoinTable
-from engine.tools import console, cycle_paths
+from engine.tools import ams_program, console, cycle_paths
 from engine.tools.cores import usable_cores
 
 REQUEST_FORMAT = "ams-table-build-request/2"
@@ -31,7 +31,7 @@ SETTLE_ANSWER_KEYS = ("format", "recorded", "why")
 # How long the binary waits for each thing that is no kernel's work: what is left of a run it has stopped, and a reader to take its answer. A process that has been stopped is waited for twice as long (`STOP_SECONDS`), since the binary may spend one grace on its kernels and another on its answer.
 GRACE_SECONDS = 20.0
 STOP_SECONDS = 2 * GRACE_SECONDS
-# How long the binary waits for the kernel's relink lock, which a build of the kernel holds until it ends: as long as that build is waited for.
+# How long the binary waits for the relink lock, which a build of the program holds until it ends: as long as a build is waited for.
 RELINK_SECONDS = float(kernel_exec.TIMEOUT)
 # How long a settle may take, which hashes every table file and writes one: under a second over the real alphabet's, so this stops a process that has hung.
 SETTLE_SECONDS = 600.0
@@ -39,7 +39,7 @@ SETTLE_SECONDS = 600.0
 UNNAMED_INPUTS = table_module.UNNAMED_INPUTS
 
 
-class TableBuildError(build_exec.RunError):
+class TableBuildError(ams_program.RunError):
     """The table build failed, or its process answered what its module docs do not specify."""
 
 
@@ -90,8 +90,8 @@ def request_document(
     """The request for the table over the dump of `spec` at `spec_path`, into `directory`, stamped `inputs`. `kernel_threads` states the width (`table_build_threads`). `record` is the build's record for the timings journal, and `reuse` the table-reuse key; a build with none runs the kernel and leaves nothing to settle."""
     return {
         "format": REQUEST_FORMAT,
-        "kernel": str(kernel_exec.BINARY),
-        "relink_lock": str(kernel_exec.LOCK_PATH),
+        "kernel": str(ams_program.BINARY),
+        "relink_lock": str(ams_program.LOCK_PATH),
         "spec": str(spec_path),
         "directory": str(directory),
         "claims": str(cycle_paths.CYCLE_VAR),
@@ -99,14 +99,16 @@ def request_document(
         "threads": table_build_threads(kernel_threads),
         "seconds": limits(kernel=kernel_exec.build_tables_timeout(len(conform.spec_alphabet(spec)))),
         "record": None if record is None else dict(record),
-        "reuse": None if reuse is None else {"force": reuse.force, "lines": dict(reuse.lines)},
+        "reuse": (
+            None
+            if reuse is None
+            else {
+                "force": reuse.force,
+                "lines": dict(reuse.lines),
+                "binary": ams_program.binary_sha256(),
+            }
+        ),
     }
-
-
-def ensure_built() -> None:
-    """Build both binaries a table build runs, the kernel's before the one that starts it."""
-    kernel_exec.ensure_built()
-    build_exec.ensure_built()
 
 
 def one_line(
@@ -114,7 +116,7 @@ def one_line(
     form: str,
     keys: Sequence[str],
     what: str,
-    refuse: type[build_exec.RunError],
+    refuse: type[ams_program.RunError],
 ) -> dict[str, Any]:
     """The one line of JSON a run of `what` answered, in UTF-8 and with no field given twice, held to its format and its keys in order. Raises `refuse` for any other."""
     text = stdout.decode(errors="replace")
@@ -133,7 +135,7 @@ def one_line(
     return answer
 
 
-def ended_well(ran: build_exec.Followed, verb: str, refuse: type[build_exec.RunError]) -> bytes:
+def ended_well(ran: build_exec.Followed, verb: str, refuse: type[ams_program.RunError]) -> bytes:
     """The stdout of a run of `verb` that exited 0. Raises `refuse` for one that did not, with the message it ended with, and for one that ended with an error message all the same."""
     if ran.status == 0:
         if ran.message:
@@ -210,7 +212,7 @@ def write_tables(
     say: Callable[[str], None] = console.say,
 ) -> Answer:
     """Build the table from `spec` into `out_dir`, its head stamped `inputs`, for a caller other than a whole build. It neither reads nor writes a table-reuse record, and deletes the one under `out_dir`."""
-    ensure_built()
+    ams_program.ensure_built()
     request = request_document(
         spec,
         kernel_exec._spec_dump(spec),

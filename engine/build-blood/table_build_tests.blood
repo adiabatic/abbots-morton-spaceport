@@ -39,8 +39,7 @@ pub fn TableStand.serve(stand: TableStand, stamp: str, moved: str) needs { std.s
 
 pub fn TableStand.lines(stand: TableStand) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
     let spec = ams_kernel.sha256_hex(std.sys.Fs.read("${stand.root}/spec.json")?)
-    let binary = ams_kernel.sha256_hex(std.sys.Fs.read("${stand.root}/kernel.sh")?)
-    "{\"format\":\"ams-table-reuse/2\",\"spec\":\"$spec\",\"binary\":\"$binary\",\"structure\":\"${"5".repeat(64)}\",\"driver\":\"${"d".repeat(64)}\"}"
+    "{\"format\":\"ams-table-reuse/3\",\"spec\":\"$spec\",\"compiler\":\"${"c".repeat(64)}\",\"structure\":\"${"5".repeat(64)}\",\"driver\":\"${"d".repeat(64)}\"}"
 }
 
 /// The request of a build with a key.
@@ -49,7 +48,7 @@ pub fn TableStand.request(stand: TableStand, stamp: str, force: bool) -> TableRe
 pub fn TableStand.request_text(stand: TableStand, stamp: str, force: bool) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
     let root = stand.root
     let text = "{\"format\":\"ams-table-build-request/2\",\"kernel\":\"$root/kernel.sh\",\"relink_lock\":\"$root/relink.lock\",\"spec\":\"$root/spec.json\",\"directory\":\"$root/tables\",\"claims\":\"$root/claims\",\"inputs\":\"$stamp\",\"threads\":2,"
-    text.push("\"seconds\":{\"kernel\":20,\"relink\":10,\"grace\":10},\"record\":{\"structure\":\"${"5".repeat(64)}\",\"code\":\"c0de\",\"width\":2,\"runes\":7},\"reuse\":{\"force\":$force,\"lines\":${stand.lines()?}")
+    text.push("\"seconds\":{\"kernel\":20,\"relink\":10,\"grace\":10},\"record\":{\"structure\":\"${"5".repeat(64)}\",\"code\":\"c0de\",\"width\":2,\"runes\":7},\"reuse\":{\"force\":$force,\"lines\":${stand.lines()?},\"binary\":\"${ams_kernel.sha256_hex(std.sys.Fs.read("$root/kernel.sh")?)}\"")
     text.push("}")
     text.push("}")
     text
@@ -213,7 +212,7 @@ test "each way that the tables are not the key's is told as the reason to build 
         let torn = "\"${ams_kernel.sha256_hex(std.bytes.of_str("torn"))}\""
         // A member of the record and the value it gets, and a file and what it gets.
         for (member, value, name, text, why) in [
-            ("format", "\"ams-table-reuse/1\"", "", "", "table-reuse.json is not an ams-table-reuse/2 record"),
+            ("format", "\"ams-table-reuse/1\"", "", "", "table-reuse.json is not an ams-table-reuse/3 record"),
             ("lines", "[], \"rest\": {", "", "", "$shapeless"), ("files", "[], \"rest\": {", "", "", "$shapeless"), ("digest", "7", "", "", "$shapeless"), ("digest", "\"ab\"", "", "", "$shapeless"),
             ("lines", "{\"more\": 7,", "", "", "the key moved since the last green build: more"), ("driver", "null", "", "", "the key moved since the last green build: driver"),
             ("lines", "{\"more\": \"x\",", "", "", "the key moved since the last green build: more"),
@@ -240,9 +239,9 @@ test "each way that the tables are not the key's is told as the reason to build 
             assert stand.moved(lines)? == "table-reuse.json does not read"
         }
         put_text(path, "[]")?
-        assert stand.moved(lines)? == "table-reuse.json is not an ams-table-reuse/2 record"
+        assert stand.moved(lines)? == "table-reuse.json is not an ams-table-reuse/3 record"
         put_text(path, record)?
-        for (moved, too, told) in [("spec", "", "spec"), ("binary", "", "binary"), ("structure", "driver", "driver, structure")] {
+        for (moved, too, told) in [("spec", "", "spec"), ("compiler", "", "compiler"), ("structure", "driver", "driver, structure")] {
             let other: Vec<NamedText> = []
             for line in lines { other.push(NamedText { name: line.name.clone(), value: if line.name == moved || line.name == too { "other" } else { line.value.clone() } }) }
             assert stand.moved(other)? == "the key moved since the last green build: $told"
@@ -535,7 +534,7 @@ test "the kernel starts only as the binary that the key names" {
                 let arguments = std.sys.Fs.read_text("${stand.root}/arguments")?
                 assert ran.is_ok() && stand.has("pid") && arguments.contains("\n${stand.tables}\n--inputs=stamp-1\n--threads=1\n--windows=/dev/fd/") && arguments.ends_with("\n--timings\n")
             } else {
-                assert ran is .Err(.Failed { message }) && message == "$kernel hashes to $own, where the build's key names the binary $named: it was built again since the key was taken" && !stand.has("pid")
+                assert ran is .Err(.Failed { message }) && message == "$kernel hashes to $own, where the request names the binary $named: it was built again since the key was taken" && !stand.has("pid")
             }
         }
     }
@@ -555,7 +554,7 @@ test "the relink lock is held from the look at the binary until the kernel is st
         let lock = "${stand.root}/relink.lock"
         stand.write("relink.lock", "")?
         let seen = false
-        // A build of the kernel that asks for the lock over and over may miss a hold of it on a busy machine.
+        // A build of the program that asks for the lock over and over may miss a hold of it on a busy machine.
         for _ in 0..50 {
             if seen { break }
             let watch = RunWatch.new()
@@ -857,7 +856,7 @@ test "the commands hold a request to the files it names" {
         put_text(path, text)?
         assert (try run_table_build(path, false, watch)).is_ok() && stand.stamp()? == "stamp-1"
         // A settle answers over what stands among the tables, and fails over a request that is one of them.
-        let settle = "{\"format\":\"ams-table-settle-request/2\",\"directory\":\"${stand.tables}\",\"lines\":${stand.lines()?},\"pending\":{\"format\":\"ams-table-reuse/2\",\"lines\":${stand.lines()?},\"digest\":\"${"0".repeat(64)}\",\"files\":{}"
+        let settle = "{\"format\":\"ams-table-settle-request/2\",\"directory\":\"${stand.tables}\",\"lines\":${stand.lines()?},\"pending\":{\"format\":\"ams-table-reuse/3\",\"lines\":${stand.lines()?},\"digest\":\"${"0".repeat(64)}\",\"files\":{}"
         settle.push("}")
         settle.push("}")
         put_text(path, settle)?
@@ -1021,10 +1020,10 @@ test "a kernel starts once no build of it holds the lock, and not after a stop" 
         stand.write("kernel.sh", "#!/bin/sh\n: >\"$${0%/*}/ran\"\n")?
         let watch = RunWatch.new()
         defer watch.release()
-        // What a build of the kernel holds while it writes the binary.
+        // What a build of the program holds while it writes the binary.
         let held = create_new_file(lock) catch { std.os.Errno { .. } => assert false }
         ams_sweep.Posix.flock(held, 2)?
-        assert kernel_question(watch, "${stand.root}/kernel.sh", lock) == "a build of the kernel has held $lock for 0.05 seconds" && !stand.has("ran")
+        assert kernel_question(watch, "${stand.root}/kernel.sh", lock) == "a build of the program has held $lock for 0.05 seconds" && !stand.has("ran")
         close_file(held)
         assert kernel_question(watch, "${stand.root}/kernel.sh", lock) == "" && stand.has("ran")
         std.sys.Fs.remove("${stand.root}/ran")?
@@ -1053,7 +1052,7 @@ test "a kernel that leaves its pipes to another process is not waited for past t
         defer watch.release()
         let held = "the kernel exited and something still holds its pipes open after 0.3 seconds"
         for (script, finds, said) in [
-            ("sleep 4 &", false, "$held"), ("sleep 4 2>/dev/null &", false, "$held"), ("echo no >&2; sleep 4 >/dev/null & exit 3", true, "the kernel exited 3 on replay-strings:  (and $held)"), ("sleep 4 >/dev/null 2>&1 &", false, ""), ("exec >&- 2>&-; exec sleep 4", false, "the kernel closed its output and did not exit within 0.3 seconds on replay-strings (${stand.root}/kernel.sh replay-strings)"), ("exec >&- 2>&-; sleep 0.1", false, ""),
+            ("sleep 4 &", false, "$held"), ("sleep 4 2>/dev/null &", false, "$held"), ("echo no >&2; sleep 4 >/dev/null & exit 3", true, "the kernel exited 3 on replay-strings:  (and $held)"), ("sleep 4 >/dev/null 2>&1 &", false, ""), ("exec >&- 2>&-; exec sleep 4", false, "the kernel closed its output and did not exit within 0.3 seconds on replay-strings (${stand.root}/kernel.sh kernel replay-strings)"), ("exec >&- 2>&-; sleep 0.1", false, ""),
         ] {
             stand.write("kernel.sh", "#!/bin/sh\n$script\n")?
             // On a busy machine the exit after the pipes close may take longer than the short grace.
@@ -1078,7 +1077,7 @@ test "a kernel that is built again after the look for tables is not run" {
         let routes = plan_windows(run, watch)?
         stand.write("kernel.sh", "#!/bin/sh\n: >\"$${0%/*}/ran\"\n")?
         let said = failure_of(try run_miss(run, "stamp-1", mut routes, watch))
-        assert said.contains("where the build's key names the binary") && !stand.has("ran")
+        assert said.contains("where the request names the binary") && !stand.has("ran")
     }
 }
 
@@ -1101,7 +1100,7 @@ test "the answer holds what the kernel took, the record and the table" {
     let built = BuiltTables { reused: false, why: .Some("a reason"), table, lines: ["[t] a line"], kernel: .Some(some), pending: .Some(PendingRecord { lines: [], digest: "e", files: [] }) }
     let text = built.answer(none)
     let one = "{\"digest\":\"d\",\"route\":\"base\",\"reason\":\"first\",\"wrote\":\"base\",\"windows_bytes\":306}"
-    assert text == "{\"format\":\"ams-table-build/2\",\"reused\":false,\"why\":\"a reason\",\"table\":$one,\"lines\":[\"[t] a line\"],\"kernel\":{\"resident\":1234567890,\"footprint\":7},\"driver\":{\"resident\":null,\"footprint\":null},\"pending\":{\"format\":\"ams-table-reuse/2\",\"lines\":{},\"digest\":\"e\",\"files\":{}}}"
+    assert text == "{\"format\":\"ams-table-build/2\",\"reused\":false,\"why\":\"a reason\",\"table\":$one,\"lines\":[\"[t] a line\"],\"kernel\":{\"resident\":1234567890,\"footprint\":7},\"driver\":{\"resident\":null,\"footprint\":null},\"pending\":{\"format\":\"ams-table-reuse/3\",\"lines\":{},\"digest\":\"e\",\"files\":{}}}"
     let bare = BuiltTables { reused: true, why: .None, table: BuiltTable { digest: "e", route: .None, reason: .None, wrote: .None, windows_bytes: .None }, lines: [], kernel: .None, pending: .None }
     assert bare.answer(none).ends_with("\"table\":{\"digest\":\"e\",\"route\":null,\"reason\":null,\"wrote\":null,\"windows_bytes\":null},\"lines\":[],\"kernel\":null,\"driver\":{\"resident\":null,\"footprint\":null},\"pending\":null}")
 }
@@ -1135,7 +1134,7 @@ test "a kernel's answer is one that the question can have" {
         let limits = RunLimits { kernel: 20_000_000_000, relink: 20_000_000_000, grace: 20_000_000_000 }
         for (script, finds, said) in [
             ("echo a window >&2; exit 3", true, "a finding: a window"), ("echo a window >&2; exit 3", false, "the kernel exited 3 on replay-strings: a window"), ("exit 4", true, "the kernel exited 4 on replay-strings: "), ("kill -9 $$$$", true, "the kernel exited -9 on replay-strings: "),
-            ("echo no such verb >&2; exit 2", true, "kernel does not support replay-strings yet, or rejected the invocation as a usage error: no such verb (${stand.root}/kernel.sh replay-strings "), ("echo here >&2; exec sleep 30", true, "the kernel gave no answer within 1 seconds on replay-strings ("),
+            ("echo no such verb >&2; exit 2", true, "kernel does not support replay-strings yet, or rejected the invocation as a usage error: no such verb (${stand.root}/kernel.sh kernel replay-strings "), ("echo here >&2; exec sleep 30", true, "the kernel gave no answer within 1 seconds on replay-strings ("),
         ] {
             stand.write("kernel.sh", "#!/bin/sh\n$script\n")?
             let brief = RunLimits { kernel: if script.contains("sleep") { 1_000_000_000 } else { limits.kernel }, relink: limits.relink, grace: limits.grace }

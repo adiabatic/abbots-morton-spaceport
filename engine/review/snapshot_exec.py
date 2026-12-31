@@ -1,8 +1,8 @@
-"""Run the snapshot side's subcommands of the sweep binary for `engine/review/snapshot.py` and `engine/review/accept_sweep.py`: `ams-sweep snapshot-take`, `snapshot-load` and `snapshot-install` (`engine/sweep-blood/snapshot.blood`) for `snapshot.take`, `load` and `install`, and `ams-sweep accept-sweep` (`engine/sweep-blood/accept_sweep.blood`) for `accept_sweep.ensure`. Each of the two files holds the reader of its request and the writer of its answer; `run` runs one process of the binary over a request, `answer` reads its answer strictly, and the callers in those two modules write the request and turn the answer into what they return.
+"""Run the snapshot side's `ams sweep` commands for `engine/review/snapshot.py` and `engine/review/accept_sweep.py`: `ams sweep snapshot-take`, `snapshot-load` and `snapshot-install` (`engine/sweep-blood/snapshot.blood`) for `snapshot.take`, `load` and `install`, and `ams sweep accept-sweep` (`engine/sweep-blood/accept_sweep.blood`) for `accept_sweep.ensure`. Each of the two files holds the reader of its request and the writer of its answer; `run` runs one process of the binary over a request, `answer` reads its answer strictly, and the callers in those two modules write the request and turn the answer into what they return.
 
-A process that writes, a take, an install or a sweep, gets the read end of a pipe as its lifeline (`--lifeline`), whose write end this process holds until the binary is reaped and passes to no other child, so however this process ends, by any signal, SIGKILL among them, the kernel closes it and the binary stops: a take or an install leaves the home as it was or with the snapshot wholly installed, and a sweep writes no record. The binary takes SIGINT, SIGTERM and SIGHUP as its lifeline closing too, so a terminal's Ctrl-C, which reaches it beside this process, or a closed terminal window stops it the same way. An exception that ends this process's wait, a `KeyboardInterrupt` among them, closes the lifeline first and gives the binary `STOP_GRACE_SECONDS` to clean up and exit before it is killed, since SIGKILL is the one signal that leaves a take's staging directory behind (a later take removes it); a binary that says it was stopped after its commit and finishes what follows it (`FINISHING_PREFIX`, the accept's pointer and store after its take) is waited for up to `FINISH_WAIT_SECONDS` instead, and this process says so on the terminal. The binary's refusal, an exit of 1, raises `Refused` with its message, which the caller raises as its own error (`snapshot.SnapshotError`, `accept_sweep.SweepError`). An answer of another form, a usage error and any other failure of the binary raise `SnapshotAnswerError`, a `sweep_binary.SweepRunError`; a binary that does not build raises `sweep_binary.SweepBuildError`.
+A process that writes, a take, an install or a sweep, gets the read end of a pipe as its lifeline (`--lifeline`), whose write end this process holds until the binary is reaped and passes to no other child, so however this process ends, by any signal, SIGKILL among them, the kernel closes it and the binary stops: a take or an install leaves the home as it was or with the snapshot wholly installed, and a sweep writes no record. The binary takes SIGINT, SIGTERM and SIGHUP as its lifeline closing too, so a terminal's Ctrl-C, which reaches it beside this process, or a closed terminal window stops it the same way. An exception that ends this process's wait, a `KeyboardInterrupt` among them, closes the lifeline first and gives the binary `STOP_GRACE_SECONDS` to clean up and exit before it is killed, since SIGKILL is the one signal that leaves a take's staging directory behind (a later take removes it); a binary that says it was stopped after its commit and finishes what follows it (`FINISHING_PREFIX`, the accept's pointer and store after its take) is waited for up to `FINISH_WAIT_SECONDS` instead, and this process says so on the terminal. The binary's refusal, an exit of 1, raises `Refused` with its message, which the caller raises as its own error (`snapshot.SnapshotError`, `accept_sweep.SweepError`). An answer of another form, a usage error and any other failure of the binary raise `SnapshotAnswerError`, a `ams_program.RunError`; a binary that does not build raises `ams_program.BuildError`.
 
-A caller that must build nothing passes `build=False`: the binary must then be the one its sources build (`sweep_binary.require_current`, read holding the relink lock shared, so a build in another process is never caught between replacing the binary and stamping it), and a build that holds its relink lock is waited for only `sweep_binary.BUSY_WAIT_SECONDS`. `code_moved` says whether the Python this process loaded has changed on disk since, which a long-lived process that meets an answer it does not read names as the reason to restart.
+A caller that must build nothing passes `build=False`: the binary must then be the one its sources build (`ams_program.require_current`, read holding the relink lock shared, so a build in another process is never caught between replacing the binary and stamping it), and a build that holds that lock is waited for only `sweep_binary.BUSY_WAIT_SECONDS`. `code_moved` says whether the Python this process loaded has changed on disk since, which a long-lived process that meets an answer it does not read names as the reason to restart.
 
 `write_spec` writes the spec's dump a take and a sweep read: the caller's spec, or this checkout's store as the loader dumps it (`spec_load.default_dump`), or another checkout's, loaded with its warnings suppressed. A store that does not load raises `Refused` with the loader's message on one line.
 """
@@ -21,9 +21,9 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from engine.pipeline import kernel_io, spec_exec, spec_load
+from engine.pipeline import kernel_io, spec_load
 from engine.review.enrich import load_spec
-from engine.tools import sweep_binary
+from engine.tools import ams_program, sweep_binary
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 
@@ -34,7 +34,7 @@ LOAD_ANSWER_FORMAT = "ams-snapshot-load/2"
 INSTALL_ANSWER_FORMAT = "ams-snapshot-install/2"
 SWEEP_REQUEST_FORMAT = "ams-accept-sweep-request/1"
 SWEEP_ANSWER_FORMAT = "ams-accept-sweep/1"
-ERROR_PREFIX = "ams-sweep: "
+ERROR_PREFIX = "ams sweep: "
 # How long a binary whose lifeline this process closed is given to clean up and exit before it is killed.
 STOP_GRACE_SECONDS = 5.0
 # What a binary that was stopped after its commit and finishes the writes that follow it says first on stderr (`FINISHING` in `engine/sweep-blood/lifeline.blood`), and how long it is then waited for: an accept's pointer and store after its take's install, whose prune of old snapshot directories can outlast `STOP_GRACE_SECONDS`.
@@ -65,7 +65,7 @@ def code_moved() -> bool:
     return _protocol_digest() != _LOADED
 
 
-class SnapshotAnswerError(sweep_binary.SweepRunError):
+class SnapshotAnswerError(ams_program.RunError):
     """A subcommand answered something other than what its module doc specifies, or failed other than by exiting 1."""
 
 
@@ -91,10 +91,10 @@ def run(
 ) -> Ran:
     """Run one process of the binary over `arguments`, `stdin` on its standard input, with a lifeline when `lifeline` is set (the module docstring says what it does), and return its stdout and the lines it wrote to stderr. The binary is built first unless `build` is unset, when it must be current already and a build holding its lock is waited for only briefly (the module docstring). Each stderr line that is not the binary's error (`ERROR_PREFIX`) goes to `say` as it arrives when `say` is given. Raises `Refused` with the binary's message for an exit of 1, and `SnapshotAnswerError` for any other failure."""
     if build:
-        sweep_binary.ensure_built()
+        ams_program.ensure_built()
     else:
-        with sweep_binary.spawn_held(sweep_binary.BUSY_WAIT_SECONDS):
-            sweep_binary.require_current()
+        with ams_program.spawn_held(sweep_binary.BUSY_WAIT_SECONDS):
+            ams_program.require_current()
     read_end, held = os.pipe() if lifeline else (None, None)
     arguments = [*arguments, *([f"--lifeline=/dev/fd/{read_end}"] if lifeline else [])]
     try:
@@ -223,8 +223,8 @@ def write_spec(spec, repo_root: Path, path: Path) -> Path:
                 kernel_io.write_spec(load_spec(Path(repo_root)), path)
     except (
         spec_load.SpecError,
-        spec_exec.SpecBuildError,
-        spec_exec.SpecRunError,
+        ams_program.BuildError,
+        ams_program.RunError,
         OSError,
         ValueError,
     ) as error:

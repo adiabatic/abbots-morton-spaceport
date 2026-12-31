@@ -1,4 +1,4 @@
-"""The explain and probe command lines (`engine/pipeline/explain.py`, `engine/tools/probe.py`) over `ams-build` (`engine/build-blood`), through `build_exec.run_command_line`: what crosses the boundary between them. The arguments reach the binary as given, after the spec's dump; the binary's exit status, stdout and stderr come back unchanged, but for a usage mistake, which names the command line's own usage, and a binary killed by a signal; a help flag prints the command line's usage without loading or running anything; and the dump is gone once the run ends. The reports and messages are the binary's, which its own tests pin (`engine/build-blood/explain_tests.blood` and `engine/build-blood/probe_tests.blood`).
+"""The explain and probe command lines (`engine/pipeline/explain.py`, `engine/tools/probe.py`) over `ams` (`engine/build-blood`), through `build_exec.run_command_line`: what crosses the boundary between them. The arguments reach the binary as given, after the spec's dump; the binary's exit status, stdout and stderr come back unchanged, but for a usage mistake, which names the command line's own usage, and a binary killed by a signal; a help flag prints the command line's usage without loading or running anything; and the dump is gone once the run ends. The reports and messages are the binary's, which its own tests pin (`engine/build-blood/explain_tests.blood` and `engine/build-blood/probe_tests.blood`).
 
 `test_every_short_text_of_the_live_alphabet_explains_and_probes` runs the binary over the live rune files: every text of one and two symbols explains under every acceptance configuration and probes, one report or block a text. It checks no text's output, which every rune edit would move.
 """
@@ -14,14 +14,14 @@ import pytest
 
 from engine.pipeline import build_exec, conform, fixtures, kernel_io, labels, spec_load
 from engine.pipeline import explain as explain_module
-from engine.tools import probe
+from engine.tools import ams_program, probe
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
 @pytest.fixture(scope="module", autouse=True)
 def _built():
-    build_exec.ensure_built()
+    ams_program.ensure_built()
 
 
 @pytest.fixture
@@ -76,7 +76,7 @@ def test_a_command_line_passes_its_arguments_and_the_binarys_streams_through(min
     assert _ends(explain_module.main, ["E600"], capsys) == (
         1,
         "",
-        "ams-build: U+E600 is not in the registry\n",
+        "ams: U+E600 is not in the registry\n",
     )
 
 
@@ -85,13 +85,13 @@ def test_a_usage_mistake_names_the_command_lines_own_usage(mini_runs, capsys):
     assert _ends(explain_module.main, ["E650", "--bogus"], capsys) == (
         2,
         "",
-        f"ams-build: unknown flag --bogus\n{explain_module.USAGE}\n",
+        f"ams: unknown flag --bogus\n{explain_module.USAGE}\n",
     )
     assert _ends(explain_module.main, [], capsys) == (2, "", f"{explain_module.USAGE}\n")
     assert _ends(probe.main, ["qsMay"], capsys) == (
         2,
         "",
-        f"ams-build: not a codepoint window: QSMAY\n{probe.USAGE}\n",
+        f"ams: not a codepoint window: QSMAY\n{probe.USAGE}\n",
     )
 
 
@@ -105,7 +105,7 @@ def test_a_help_flag_prints_the_usage_without_loading_or_running_anything(monkey
     monkeypatch.setattr(explain_module, "_spec_dump", refuse)
     monkeypatch.setattr(probe, "_spec_dump", refuse)
     monkeypatch.setattr(build_exec, "invoke", refuse)
-    monkeypatch.setattr(build_exec, "ensure_built", refuse)
+    monkeypatch.setattr(ams_program, "ensure_built", refuse)
     assert _ends(explain_module.main, ["E650", help_flag, "--bogus"], capsys) == (
         0,
         f"{explain_module.USAGE}\n{explain_module.HELP}",
@@ -123,7 +123,7 @@ def test_a_binary_killed_by_a_signal_ends_the_command_line_with_the_shells_statu
         return subprocess.CompletedProcess(arguments, -9, b"sequence E6", b"")
 
     monkeypatch.setattr(build_exec, "invoke", killed)
-    assert _ends(explain_module.main, ["E650"], capsys) == (137, "", "ams-build: killed by signal 9\n")
+    assert _ends(explain_module.main, ["E650"], capsys) == (137, "", "ams: killed by signal 9\n")
 
 
 def _live_spec():

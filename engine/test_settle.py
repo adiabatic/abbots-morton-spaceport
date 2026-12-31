@@ -409,7 +409,7 @@ TEA_JAI_CONTEXT_NAMES = tuple(
 
 
 def _drawn(spec, *settled):
-    """The glyph records of the settled cells, as `ams-build` draws them (`minting.realized`), in the order given."""
+    """The glyph records of the settled cells, as `ams draw` draws them (`minting.realized`), in the order given."""
     drawn = minting.realized(spec, [item.cell for item in settled])
     return [drawn[item.cell] for item in settled]
 

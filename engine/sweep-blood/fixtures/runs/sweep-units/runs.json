@@ -892,7 +892,7 @@
   ],
   "expect": {
    "status": 1,
-   "refused": "ams-sweep: the facts give no cosmetic renames for the features ss03,ss07"
+   "refused": "ams sweep: the facts give no cosmetic renames for the features ss03,ss07"
   }
  },
  {
@@ -909,7 +909,7 @@
   "input": "0041\n",
   "expect": {
    "status": 1,
-   "refused": "ams-sweep: -: line 1: U+0041 is not a symbol of the facts' alphabet"
+   "refused": "ams sweep: -: line 1: U+0041 is not a symbol of the facts' alphabet"
   }
  },
  {
@@ -948,7 +948,7 @@
   ],
   "expect": {
    "status": 2,
-   "refused": "usage: ams-sweep shape <font> <texts>"
+   "refused": "usage: ams sweep shape <font> <texts>"
   }
  }
 ]

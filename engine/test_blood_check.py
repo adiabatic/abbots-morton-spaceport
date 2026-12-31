@@ -1,4 +1,4 @@
-"""Tests for the gate of the Blood packages (`engine/tools/blood_check.py`): what it makes of a lint's answer, that a failed step stops it, the order of its steps, the pytest step over the modules that run the programs, and that the workflow that runs it installs the compiler the lock pins. The commands are stand-ins, so none of it needs `blood`."""
+"""Tests for the gate of the Blood packages (`engine/tools/blood_check.py`): what it makes of a lint's answer, that a failed step stops it, the order of its steps, the pytest step over the modules that run the program, and that the workflow that runs it installs the compiler the lock pins. The commands are stand-ins, so none of it needs `blood`."""
 
 from __future__ import annotations
 
@@ -110,12 +110,7 @@ def _stand_in_steps(monkeypatch, steps: list[str]) -> None:
     )
     monkeypatch.setattr(blood_check, "_step", lambda command, *arguments: steps.append(" ".join(arguments)))
     monkeypatch.setattr(blood_check, "_lint", lambda command: steps.append("lint"))
-    for module, name in (
-        (blood_check.spec_exec, "ams-spec"),
-        (blood_check.table_build_exec, "ams-kernel and ams-build"),
-        (blood_check.sweep_binary, "ams-sweep"),
-    ):
-        monkeypatch.setattr(module, "ensure_built", lambda name=name: steps.append(f"build {name}"))
+    monkeypatch.setattr(blood_check.ams_program, "ensure_built", lambda: steps.append("build ams"))
     monkeypatch.setattr(blood_check, "_pytest", lambda: steps.append("pytest"))
 
     @contextlib.contextmanager
@@ -134,7 +129,7 @@ def _stand_in_steps(monkeypatch, steps: list[str]) -> None:
 
 
 def test_the_gate_builds_the_programs_in_place_and_then_runs_the_pytest_modules(monkeypatch, tmp_path):
-    """The clearing of what killed Blood runs left in `$TMPDIR` comes first, and then, inside the RAM disk's context, the steps run in this order, each after the one before it passes; the programs are built in `engine/blood-target` by the modules that start them, where the pytest step finds them."""
+    """The clearing of what killed Blood runs left in `$TMPDIR` comes first, and then, inside the RAM disk's context, the steps run in this order, each after the one before it passes; the program is built in `engine/blood-target` by `ams_program`, where the pytest step finds it."""
     steps: list[str] = []
     _stand_in_steps(monkeypatch, steps)
     monkeypatch.setattr(blood_check.tempfile, "gettempdir", lambda: str(tmp_path))
@@ -147,9 +142,7 @@ def test_the_gate_builds_the_programs_in_place_and_then_runs_the_pytest_modules(
         "check",
         "lint",
         "test --all-reaching",
-        "build ams-spec",
-        "build ams-kernel and ams-build",
-        "build ams-sweep",
+        "build ams",
         "pytest",
         "ejected",
     ]
@@ -179,7 +172,7 @@ def test_a_failed_pytest_step_keeps_its_folders_off_the_ram_disk(monkeypatch, ca
     )
     with pytest.raises(blood_check.CheckError, match="pytest ended with status 1"):
         blood_check.check()
-    assert steps[-1:] == (["keep /dev/disk20 in blood-check-pytest"] if on_a_disk else ["build ams-sweep"])
+    assert steps[-1:] == (["keep /dev/disk20 in blood-check-pytest"] if on_a_disk else ["build ams"])
     assert ("pytest's directories are kept in" in capsys.readouterr().out) == on_a_disk
 
 
@@ -237,16 +230,14 @@ def test_a_run_records_a_check_line_of_its_own(monkeypatch, failure):
 
 def test_a_program_that_does_not_build_stops_the_gate_before_pytest(monkeypatch):
     def fails():
-        raise blood_check.kernel_exec.KernelBuildError("the kernel binary did not build")
+        raise blood_check.ams_program.BuildError("the program did not build")
 
     steps: list[str] = []
     _stand_in_steps(monkeypatch, steps)
-    monkeypatch.setattr(blood_check.table_build_exec, "ensure_built", fails)
-    with pytest.raises(
-        blood_check.CheckError, match="a program did not build: the kernel binary did not build"
-    ):
+    monkeypatch.setattr(blood_check.ams_program, "ensure_built", fails)
+    with pytest.raises(blood_check.CheckError, match="^the program did not build"):
         blood_check.check()
-    assert steps[-2:] == ["build ams-spec", "ejected"]
+    assert steps[-1] == "ejected" and "pytest" not in steps
 
 
 def test_the_pytest_step_runs_the_modules_the_globs_match_in_the_compile_s_workers(monkeypatch, tmp_path):

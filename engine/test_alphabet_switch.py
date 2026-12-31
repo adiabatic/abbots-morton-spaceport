@@ -20,7 +20,7 @@ from engine.pipeline import (
     spec_load,
 )
 from engine.review import build, landing
-from engine.tools import artifact_cycle, blood_build, cycle_timings, fault_kit, skip_keys, sweep_binary
+from engine.tools import ams_program, artifact_cycle, blood_build, cycle_timings, fault_kit, skip_keys
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SMALL = "qsTea, qsUtter,qsDay_qsUtter,qsDay"
@@ -110,7 +110,7 @@ def _stamps(root: Path, record_dir: str) -> dict:
 
 
 def test_the_alphabet_token_joins_every_stamp_only_while_the_switch_is_set(monkeypatch, tmp_path):
-    """With the switch unset, the tables' stamp, the run_build skip key and the Stage A record are byte for byte what the code before the switch computed over the same inputs, the values pinned here, with the lines of the programs' sources left out. With it set, each carries the alphabet token and nothing else changes, and a Stage A record from either side never reads current to a process on the other."""
+    """With the switch unset, the tables' stamp, the run_build skip key and the Stage A record are byte for byte what the code before the switch computed over the same inputs, the values pinned here, with the lines of the program's sources left out. With it set, each carries the alphabet token and nothing else changes, and a Stage A record from either side never reads current to a process on the other."""
     monkeypatch.setattr(blood_build, "key_lines", lambda root, *names: [])
     monkeypatch.setattr(fingerprint, "tables_value", lambda root: "T")
     monkeypatch.setattr(fingerprint, "FORMAT", "stage-a-format")
@@ -165,8 +165,8 @@ def _refuse_to_run(*args, **kwargs):
 
 
 def _run_binary(argv: list[str], *, timeout: float = 60, **options) -> subprocess.CompletedProcess:
-    """Run the sweep binary to its end as `subprocess.run` does, spawned holding its relink lock shared, as every spawn of it is (`sweep_binary.spawn_held`), so a build in another process never replaces it under the exec."""
-    with sweep_binary.spawn_held():
+    """Run an `ams sweep` command to its end as `subprocess.run` does, spawned holding the relink lock shared, as every spawn of the program is (`ams_program.spawn_held`), so a build in another process never replaces it under the exec."""
+    with ams_program.spawn_held():
         process = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **options)
     try:
         out, err = process.communicate(timeout=timeout)
@@ -209,8 +209,8 @@ def test_each_entry_point_that_writes_the_live_tree_refuses_the_switch(monkeypat
 def test_the_land_refuses_the_switch_in_the_spec_loader_s_words_before_it_reads_its_arguments(
     monkeypatch, tmp_path
 ):
-    """The land, which runs in the sweep binary, refuses the switch under a cycle's run id as the Python entry points do: the spec loader's refusal (`spec_load.small_alphabet_refusal`), word for word, on stderr, exit 1 and nothing written, before it reads its arguments. Under the fault kit's run id it goes on to read them."""
-    sweep_binary.ensure_built()
+    """The land, `ams sweep land`, refuses the switch under a cycle's run id as the Python entry points do: the spec loader's refusal (`spec_load.small_alphabet_refusal`), word for word, on stderr, exit 1 and nothing written, before it reads its arguments. Under the fault kit's run id it goes on to read them."""
+    ams_program.ensure_built()
     monkeypatch.setenv(spec_load.RUNES_ENV, SMALL)
     monkeypatch.setenv(spec_load.CYCLE_RUN_ENV, CYCLE_RUN_ID)
     argv = landing.land_argv(tmp_path / "autosave.json", tmp_path / "run", tmp_path / "corpus")

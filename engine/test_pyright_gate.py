@@ -9,9 +9,8 @@ from types import ModuleType, SimpleNamespace
 
 import pytest
 
-from engine.tools import cycle_paths, green_record
+from engine.tools import ams_program, cycle_paths, green_record
 from engine.tools import pyright_gate as pg
-from engine.tools import sweep_binary
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -449,7 +448,7 @@ def _drive_sessionfinish(
 
 
 class TestWhenTheCheckIsJoined:
-    """Drive the root conftest's `pytest_configure`, `pytest_sessionfinish` and `pytest_unconfigure` on the plugin object pytest loaded (the `root_hook` fixture in engine/test_cores.py says why it is not imported). `pyright_gate.begin` is stubbed to return a fake check, the conftest's `subprocess` is stubbed to record the font publish instead of running it, and `sweep_binary.ensure_built` and `sweep_binary.adopt_parent_build` to record the sweep binary's build and a worker's taking of it. `_deferred_pyright` and `_font_cache` are replaced with fresh containers so the test cannot change the state of the session running it."""
+    """Drive the root conftest's `pytest_configure`, `pytest_sessionfinish` and `pytest_unconfigure` on the plugin object pytest loaded (the `root_hook` fixture in engine/test_cores.py says why it is not imported). `pyright_gate.begin` is stubbed to return a fake check, the conftest's `subprocess` is stubbed to record the font publish instead of running it, and `ams_program.ensure_built` and `ams_program.adopt_parent_build` to record the program's build and a worker's taking of it. `_deferred_pyright` and `_font_cache` are replaced with fresh containers so the test cannot change the state of the session running it."""
 
     @pytest.fixture
     def root(self, pytestconfig: pytest.Config, monkeypatch: pytest.MonkeyPatch) -> ModuleType:
@@ -468,8 +467,8 @@ class TestWhenTheCheckIsJoined:
             return SimpleNamespace(returncode=0, stdout="", stderr="")
 
         monkeypatch.setattr(root, "subprocess", SimpleNamespace(run=fake_run))
-        monkeypatch.setattr(sweep_binary, "ensure_built", lambda: spawned.append(["blood", "build"]))
-        monkeypatch.setattr(sweep_binary, "adopt_parent_build", lambda: spawned.append(["adopt"]))
+        monkeypatch.setattr(ams_program, "ensure_built", lambda: spawned.append(["blood", "build"]))
+        monkeypatch.setattr(ams_program, "adopt_parent_build", lambda: spawned.append(["adopt"]))
         return spawned
 
     def _begin(self, monkeypatch: pytest.MonkeyPatch, check: _FakeCheck | None) -> None:
@@ -520,7 +519,7 @@ class TestWhenTheCheckIsJoined:
     def test_a_run_that_publishes_the_fonts_still_fast_fails_before_the_workers_spawn(
         self, root: ModuleType, builds: list[list[str]], monkeypatch: pytest.MonkeyPatch
     ):
-        """When the run publishes the fonts (`make test FORCE=1`), the check runs alongside the publish and the sweep binary's build, and a red check raises before any worker starts. Nothing is deferred to session end. The publish and the build are the two children the run spawns, and the publish never asks for the Senior's build."""
+        """When the run publishes the fonts (`make test FORCE=1`), the check runs alongside the publish and the program's build, and a red check raises before any worker starts. Nothing is deferred to session end. The publish and the build are the two children the run spawns, and the publish never asks for the Senior's build."""
         check = _FakeCheck(1)
         self._begin(monkeypatch, check)
         with pytest.raises(pytest.UsageError):
@@ -538,7 +537,7 @@ class TestWhenTheCheckIsJoined:
     def test_a_run_that_reaches_no_pin_page_publishes_but_builds_no_binary(
         self, root: ModuleType, builds: list[list[str]], monkeypatch: pytest.MonkeyPatch
     ):
-        """A run whose targets hold no pin page (`pytest test/test_outlines.py`) publishes the fonts and never builds the sweep binary, so it starts no worker with the binary built; a run of `site/` or of one pin page builds it."""
+        """A run whose targets hold no pin page (`pytest test/test_outlines.py`) publishes the fonts and never builds the program for its workers, so it starts no worker with the program built; a run of `site/` or of one pin page builds it."""
         self._begin(monkeypatch, _FakeCheck(0))
         root.pytest_configure(_RootStubConfig("test/test_outlines.py"))
         assert len(builds) == 1 and "engine.tools.build_fonts" in builds[0]
@@ -574,7 +573,7 @@ class TestWhenTheCheckIsJoined:
 
         monkeypatch.setattr(root, "subprocess", SimpleNamespace(run=fake_run))
         monkeypatch.setattr(
-            sweep_binary, "ensure_built", lambda: pytest.fail("the binary built after a refused publish")
+            ams_program, "ensure_built", lambda: pytest.fail("the binary built after a refused publish")
         )
         with pytest.raises(pytest.UsageError, match="uv run python -m engine.pipeline.run_build"):
             root.pytest_configure(_RootStubConfig("test/", "site/"))
@@ -619,7 +618,7 @@ class TestWhenTheCheckIsJoined:
     def test_a_worker_begins_no_check_and_publishes_nothing(
         self, root: ModuleType, builds: list[list[str]], monkeypatch: pytest.MonkeyPatch
     ):
-        """A worker leaves the check and the fonts to its controller, and takes the sweep binary the controller built rather than building one."""
+        """A worker leaves the check and the fonts to its controller, and takes the program the controller built rather than building it."""
         self._begin(monkeypatch, _FakeCheck(1))
         config = _RootStubConfig("engine/", worker=True)
         root.pytest_configure(config)

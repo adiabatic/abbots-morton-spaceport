@@ -8,7 +8,7 @@ The fixtures (`FIXTURES`), each a spec dump, the request's fields the dump leave
 - `narrowed`: under `emit/narrowed/`, the rune files narrowed to `NARROWED_RUNES`' dump, extras with no kern record and no kern glyph, and its table, whose head leaves out the certificates, which the emission does not read, and keeps the rules `kept_rule` keeps, with the masks of the combinations each is reached under. The alphabet forms ·See+Utter under a guard whose blocking followers make a class, and its rules carry joint rows, lookahead slots past the first and marker tags.
 - `every-set`: under `emit/every-set/`, the rune files narrowed to `EVERY_SET_RUNES`' dump, extras as `narrowed`'s, and its table, its head without the certificates. The alphabet holds every letter a set changes, ·Tea, ·It and ·Owe, and ·Tea's ligature with ·Oy. `engine/test_every_set_emission.py` compiles it and shapes it under every combination.
 
-Run it from the repository root: `uv run python -m engine.fixtures.make_emit_fixtures` writes `letters`' extras again; `--tables` also builds every fixture's table again through the build binary (`table_build_exec.build_tables`) from its checked-in dump; `--narrowed-dump` first writes `narrowed`'s dump and extras again from the rune files as they stand; and `--every-set` first writes `every-set`'s dump and extras again from the rune files. A run that changes an input can change what the parts there name: run those tests next.
+Run it from the repository root: `uv run python -m engine.fixtures.make_emit_fixtures` writes `letters`' extras again; `--tables` also builds every fixture's table again with `ams build-tables` (`table_build_exec.build_tables`) from its checked-in dump; `--narrowed-dump` first writes `narrowed`'s dump and extras again from the rune files as they stand; and `--every-set` first writes `every-set`'s dump and extras again from the rune files. A run that changes an input can change what the parts there name: run those tests next.
 
 `engine/test_fixture_writers.py` holds `letters`' extras and every fixture's table to what this writes; it leaves out the dumps and extras of `narrowed` and `every-set`, which follow the rune files, so a glyph edit makes them differ from the files here.
 """
@@ -149,7 +149,7 @@ def kept_rule(index: int, rule: list[Any]) -> bool:
 
 
 def build_tables(fixture: Fixture, scratch: Path) -> None:
-    """Build the fixture's table again through the build binary and write its head and join table. `narrowed`'s head keeps the rules `kept_rule` keeps, and its and `every-set`'s leave out the certificates, which the emission does not read."""
+    """Build the fixture's table again with `ams build-tables` and write its head and join table. `narrowed`'s head keeps the rules `kept_rule` keeps, and its and `every-set`'s leave out the certificates, which the emission does not read."""
     spec = kernel_io.spec_of(fixture.dump.read_text())
     if fixture.tea_full_first:
         tea = spec.runes["qsTea"]

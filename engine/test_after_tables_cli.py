@@ -1,4 +1,4 @@
-"""Tests of `ams-build after-tables` through its command line: arguments, a request and the run's streams in; exit status, stdout, stderr and files out.
+"""Tests of `ams after-tables` through its command line: arguments, a request and the run's streams in; exit status, stdout, stderr and files out.
 
 The inputs are the small build of `engine/build-blood/fixtures/mini-build/`, laid out with its table by `engine/fixtures/mini_build.py`: a spec, its one table (`every-set`), a glyph file of two letters, the metadata, a glyph-name map and a Manual page. A whole run is held to what its parts write when each runs alone, to the files, phases and lines it is for, to counts that agree across its files, and to HarfBuzz, which sets the inventory's texts over the run's font where the inventory says.
 
@@ -18,12 +18,13 @@ import pytest
 
 from engine.fixtures import mini_build
 from engine.pipeline import build_exec
+from engine.tools import ams_program
 
 FIXTURE = mini_build.FOLDER
 STAMP = mini_build.STAMP
 COUNTS = "AMS_OUTPUT_COUNTS"
 TIMEOUT = 120
-USAGE_LINE = "usage: ams-build after-tables <spec> <request> [--timings]\n"
+USAGE_LINE = "usage: ams after-tables <spec> <request> [--timings]\n"
 
 LEFTOVER = "Senior-Regular.layout-base.json"
 INVENTORY = "kern-inventory.json"
@@ -36,7 +37,7 @@ WRITTEN = CHAIN | READ_BACK | {"kern.tsv", ORDER, INVENTORY, "pipeline_summary.j
 
 @pytest.fixture(scope="module", autouse=True)
 def _built() -> None:
-    build_exec.ensure_built()
+    ams_program.ensure_built()
 
 
 def _run(arguments: Sequence[object], **streams: Any) -> subprocess.CompletedProcess:
@@ -52,7 +53,7 @@ def _run(arguments: Sequence[object], **streams: Any) -> subprocess.CompletedPro
         **streams,
     }
     return subprocess.run(
-        [str(build_exec.BINARY), *map(str, arguments)],
+        [*build_exec.COMMAND, *map(str, arguments)],
         env=env,
         timeout=TIMEOUT,
         check=False,
@@ -90,7 +91,7 @@ class Build:
             "-c",
             f'{made} && exec "$@"',
             "sh",
-            str(build_exec.BINARY),
+            str(ams_program.BINARY),
             *self.arguments,
         ]
         return subprocess.run(words, cwd=self.out, env=env, capture_output=True, timeout=TIMEOUT, check=False)
@@ -724,7 +725,7 @@ def _broken_rule(build: Build, expected: str, **streams: Any) -> None:
     done = build.run(**streams)
     said = build.masked(done.stderr)
     assert (done.returncode, done.stdout or b"") == (1, b""), said
-    assert said == f"ams-build: {expected}\n"
+    assert said == f"ams: {expected}\n"
     assert (build.held(), build.files(), _inputs(build)) == before
 
 
@@ -875,7 +876,7 @@ def test_a_link_at_a_staging_name_of_the_compile_is_refused(build, place, link):
     assert (done.returncode, done.stdout) == (1, b"")
     (staged,) = build.files()
     assert build.masked(done.stderr) == (
-        f"ams-build: {field} is staged at <scratch>/out/{staged}, where a link or something other than a regular file stands, which the compile would write through\n"
+        f"ams: {field} is staged at <scratch>/out/{staged}, where a link or something other than a regular file stands, which the compile would write through\n"
     )
 
 
@@ -1039,7 +1040,7 @@ def test_a_staging_path_that_stderr_goes_to_is_refused(build, made, field):
     assert (done.returncode, done.stdout) == (1, b"")
     (staged,) = build.files()
     said = build.masked((build.out / staged).read_bytes())
-    assert said == f"ams-build: {field} is staged at the run's own stderr: <scratch>/out/{staged}\n"
+    assert said == f"ams: {field} is staged at the run's own stderr: <scratch>/out/{staged}\n"
 
 
 @pytest.fixture
@@ -1184,7 +1185,7 @@ def test_a_refused_request_exits_1_with_its_message(build, edit, expected):
     done = build.run()
     said = done.stderr.decode()
     assert (done.returncode, done.stdout) == (1, b""), said
-    assert said.startswith("ams-build: ") and expected in said and said.count("\n") == 1
+    assert said.startswith("ams: ") and expected in said and said.count("\n") == 1
     assert build.files() == set()
 
 
@@ -1204,9 +1205,9 @@ def test_a_request_with_a_key_twice_is_refused(build):
         (["a", "b", "c"], ""),
         (
             ["a", "b", "--settle-answers=x"],
-            "ams-build: unknown flag --settle-answers=x\n",
+            "ams: unknown flag --settle-answers=x\n",
         ),
-        (["a", "b", "--help"], "ams-build: unknown flag --help\n"),
+        (["a", "b", "--help"], "ams: unknown flag --help\n"),
     ],
 )
 def test_a_usage_mistake_exits_2(arguments, named):

@@ -6,7 +6,7 @@
 //
 // **What it does not check.** Senior Regular and Bold are read back, and Senior Mono and Junior are not: the tests in `test/` that shape the shipped fonts hold those. A glyph that is drawn wrongly where the intent is computed from reaches the intent and the font alike, and is for the kern stage, the defect gates and the sweep to catch. An outline may be cut into contours in any way that fills its pixels. The fields that only the compile states, `OS/2`'s Unicode ranges and the font's checksums are not held to anything.
 //
-// **The request** of `ams-build readback <request>` is one JSON object, no object in it holding a key twice, with exactly these fields. `readback_exec.request_document` writes it.
+// **The request** of `ams readback <request>` is one JSON object, no object in it holding a key twice, with exactly these fields. `readback_exec.request_document` writes it.
 // - `format`: `ams-readback/2`.
 // - `font`: the path of the compiled Regular, which the report names as it is given.
 // - `bold`: the path of the Bold beside it, or null.
@@ -355,7 +355,7 @@ priv fn answer_text(a: ReadAnswer) -> str {
     answer
 }
 
-/// `ams-build readback <request>`.
+/// `ams readback <request>`.
 pub fn readback_command(rest: [str]) -> u8 needs { std.sys.Host } fails { BuildError, BadUsage } {
     for argument in rest { if argument.starts_with("-") { fail unknown_flag(argument) } }
     if rest.len() != 1 { fail bad_usage() }

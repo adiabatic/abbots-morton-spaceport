@@ -159,7 +159,7 @@
   ],
   "expect": {
    "status": 1,
-   "refused": "ams-sweep: @AT@/old.json is not an ams-glyph-facts/1 document"
+   "refused": "ams sweep: @AT@/old.json is not an ams-glyph-facts/1 document"
   }
  },
  {
@@ -174,7 +174,7 @@
   ],
   "expect": {
    "status": 1,
-   "refused": "ams-sweep: @AT@/plain.otf: font has no GPOS 'curs' feature"
+   "refused": "ams sweep: @AT@/plain.otf: font has no GPOS 'curs' feature"
   }
  },
  {
@@ -211,7 +211,7 @@
   ],
   "expect": {
    "status": 1,
-   "refused": "ams-sweep: @AT@/absent.html: No such file or directory"
+   "refused": "ams sweep: @AT@/absent.html: No such file or directory"
   }
  },
  {
@@ -226,7 +226,7 @@
   ],
   "expect": {
    "status": 1,
-   "refused": "ams-sweep: @AT@/none.otf: No such file or directory"
+   "refused": "ams sweep: @AT@/none.otf: No such file or directory"
   }
  },
  {
@@ -240,7 +240,7 @@
   ],
   "expect": {
    "status": 1,
-   "refused": "ams-sweep: @AT@/none.yaml: No such file or directory"
+   "refused": "ams sweep: @AT@/none.yaml: No such file or directory"
   }
  },
  {
@@ -258,7 +258,7 @@
   "input": "{\"text\": \"\", \"features\": [], \"kern\": true, \"expects\": []}\n",
   "expect": {
    "status": 1,
-   "refused": "ams-sweep: @AT@/names.yaml line 1: \"a: 32\" is not a blank line, a comment, or a glyph name"
+   "refused": "ams sweep: @AT@/names.yaml line 1: \"a: 32\" is not a blank line, a comment, or a glyph name"
   }
  },
  {
@@ -272,7 +272,7 @@
   ],
   "expect": {
    "status": 1,
-   "refused": "ams-sweep: bogus.html:2: a character reference this scanner does not read: &bogus;"
+   "refused": "ams sweep: bogus.html:2: a character reference this scanner does not read: &bogus;"
   }
  },
  {
@@ -422,7 +422,7 @@
   "input": "{\"text\": \"\\ue650\"}\n",
   "expect": {
    "status": 1,
-   "refused": "ams-sweep: request 1 is not an object of exactly text, features, kern and expects, each once"
+   "refused": "ams sweep: request 1 is not an object of exactly text, features, kern and expects, each once"
   }
  },
  {
@@ -437,7 +437,7 @@
   "input": "{\"text\": \"\", \"features\": [], \"kern\": true, \"expects\": []}\n{\"text\": \"\", \"features\": [], \"kern\": true, \"expects\": []}\n",
   "expect": {
    "status": 1,
-   "refused": "ams-sweep: request 2 has an empty text"
+   "refused": "ams sweep: request 2 has an empty text"
   }
  },
  {
@@ -452,7 +452,7 @@
   "input": "{\"text\": \"\", \"features\": [], \"kern\": true, \"expects\": [\"·Pea·Tea\"]}\n",
   "expect": {
    "status": 1,
-   "refused": "ams-sweep: request 1, candidate '·Pea·Tea': Expected connection operator at pos 4: '·Tea'"
+   "refused": "ams sweep: request 1, candidate '·Pea·Tea': Expected connection operator at pos 4: '·Tea'"
   }
  },
  {
@@ -467,7 +467,7 @@
   "input": "{\"text\": \"\", \"features\": [], \"kern\": true, \"expects\": [\"·Pea.noentry\"]}\n",
   "expect": {
    "status": 1,
-   "refused": "ams-sweep: request 1, candidate '·Pea.noentry': unknown modifier .noentry: doc/data-expect.md lists the vocabulary (`CheckFont.modifier_holds`)"
+   "refused": "ams sweep: request 1, candidate '·Pea.noentry': unknown modifier .noentry: doc/data-expect.md lists the vocabulary (`CheckFont.modifier_holds`)"
   }
  },
  {
@@ -483,7 +483,7 @@
   ],
   "expect": {
    "status": 1,
-   "refused": "ams-sweep: @AT@/i.json: texts[0].glyphs[0] names none of the 1 it may"
+   "refused": "ams sweep: @AT@/i.json: texts[0].glyphs[0] names none of the 1 it may"
   }
  },
  {

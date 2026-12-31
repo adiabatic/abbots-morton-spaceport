@@ -1,7 +1,7 @@
-// The command line of the spec loader, `ams-spec`, which `engine/pipeline/spec_load.py` runs for every load. Four subcommands load a rune store, each input named on the command line, and write what the forms in `dump.blood` hold:
+// The command line of the spec loader, `ams spec`, which `engine/pipeline/spec_load.py` runs for every load. Four subcommands load a rune store, each input named on the command line, and write what the forms in `dump.blood` hold:
 //
 // ```text
-// ams-spec <subcommand> <runes-dir> <registry> <schema-dir> --glyphs=<path> (--omissions=<path> | --no-omissions) --root=<path> [--runes=a,b,…]
+// ams spec <subcommand> <runes-dir> <registry> <schema-dir> --glyphs=<path> (--omissions=<path> | --no-omissions) --root=<path> [--runes=a,b,…]
 // ```
 //
 // - `dump` writes the `ams-spec/1` dump (`spec_bytes`), newline included.
@@ -17,12 +17,12 @@
 namespace ams_spec
 
 priv const USAGE: str = """
-    usage: ams-spec dump|kern|extras|load <runes-dir> <registry> <schema-dir> --glyphs=<path> (--omissions=<path> | --no-omissions) --root=<path> [--runes=a,b]
-           ams-spec read-yaml|read-glyph-files < <JSON array of texts>
+    usage: ams spec dump|kern|extras|load <runes-dir> <registry> <schema-dir> --glyphs=<path> (--omissions=<path> | --no-omissions) --root=<path> [--runes=a,b]
+           ams spec read-yaml|read-glyph-files < <JSON array of texts>
     """
 
 pub fn usage(problem: str) -> u8 needs { std.sys.Stdio } {
-    std.sys.Stdio.eprintln("ams-spec: $problem\n${USAGE.trim_end()}")
+    std.sys.Stdio.eprintln("ams spec: $problem\n${USAGE.trim_end()}")
     2
 }
 

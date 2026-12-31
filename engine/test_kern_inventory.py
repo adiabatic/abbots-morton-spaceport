@@ -1,8 +1,8 @@
-"""The kern inventory's Python side: the digest of its pages and glyph-name map that the review server compares with the one the build binary stamps (`kern_inventory.sources_digest`), the build program's table of HTML 4.01's named references, held to Python's, and the gates' position check over what a build wrote (`run_build_gates.kern_inventory_check_failure`, `engine/tools/check_inventory_exec.py`). engine/test_after_tables_exec.py holds the run that writes it, and engine/test_run_build_green.py where the gates run the check and how a red one ends the run. When the inventory is kept and when it is written anew, the witness search, the document, its shape and the Manual's words are the build package's to test (`engine/build-blood/after_tables_tests.blood` and the `kern_inventory` tests beside it), and the position check's shaping is the sweep package's (`engine/sweep-blood/check_inventory_tests.blood` and the runs of the case folder `engine/sweep-blood/fixtures/runs/pins/`).
+"""The kern inventory's Python side: the digest of its pages and glyph-name map that the review server compares with the one the font builder stamps (`kern_inventory.sources_digest`), the builder's table of HTML 4.01's named references, held to Python's, and the gates' position check over what a build wrote (`run_build_gates.kern_inventory_check_failure`, `engine/tools/check_inventory_exec.py`). engine/test_after_tables_exec.py holds the run that writes it, and engine/test_run_build_green.py where the gates run the check and how a red one ends the run. When the inventory is kept and when it is written anew, the witness search, the document, its shape and the Manual's words are the build package's to test (`engine/build-blood/after_tables_tests.blood` and the `kern_inventory` tests beside it), and the position check's shaping is the sweep package's (`engine/sweep-blood/check_inventory_tests.blood` and the runs of the case folder `engine/sweep-blood/fixtures/runs/pins/`).
 
 `head_line`, `write_head` and `write_tables` write a build directory of tables from tables in memory, as a build leaves them for the kern stage to read; the sweeps' session build (`engine/fixtures/sweep_cases.py`) uses them too.
 
-The tests that run the binaries over a build's tables or the live spec take `one_inventory`, an exclusive lock under the run's shared temporary directory, which every xdist worker sees, so one of them runs at a time across the whole run.
+The tests that run the program over a build's tables or the live spec take `one_inventory`, an exclusive lock under the run's shared temporary directory, which every xdist worker sees, so one of them runs at a time across the whole run.
 """
 
 from __future__ import annotations
@@ -36,7 +36,7 @@ from engine.pipeline.table import DecisionTable, JoinTable
 from engine.review import store_lock
 from engine.test_glyph_chain_exec import kernable_spec
 from engine.test_sweep_boundary import mini  # noqa: F401 (`mini` is a fixture)
-from engine.tools import check_inventory_exec, sweep_binary
+from engine.tools import ams_program, check_inventory_exec, sweep_binary
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 STAMP = "kern-inventory-boundary"
@@ -96,13 +96,13 @@ def write_tables(out_dir: Path, tables: tuple[DecisionTable, JoinTable], stamp: 
 
 @pytest.fixture
 def one_inventory(tmp_path_factory, request) -> Iterator[None]:
-    """Hold the run-wide inventory lock for the length of a test, as the module docstring says, with the three binaries built first."""
+    """Hold the run-wide inventory lock for the length of a test, as the module docstring says, with the program built first."""
     basetemp = tmp_path_factory.getbasetemp()
     root = basetemp.parent if hasattr(request.config, "workerinput") else basetemp
     with store_lock.hold_flock(root / "kern-inventory-one.lock"):
-        kernel_exec.ensure_built()
-        build_exec.ensure_built()
-        sweep_binary.ensure_built()
+        ams_program.ensure_built()
+        ams_program.ensure_built()
+        ams_program.ensure_built()
         yield
 
 
@@ -199,7 +199,7 @@ def test_the_gates_position_check_passes_a_build_s_inventory_and_names_what_diff
 
 @pytest.mark.usefixtures("one_inventory")
 def test_a_check_that_cannot_be_made_fails_with_its_message(written, tmp_path, monkeypatch):
-    """An inventory whose stamp stands but whose texts the check binary refuses, a font it cannot read, a missing font, and a binary that does not build or answers nonsense each give the gate a failure to record, not an exception."""
+    """An inventory whose stamp stands but whose texts the check refuses, a font it cannot read, a missing font, and a binary that does not build or answers nonsense each give the gate a failure to record, not an exception."""
     from engine.pipeline import run_build_gates
 
     spec = kernable_spec()
@@ -225,10 +225,10 @@ def test_a_check_that_cannot_be_made_fails_with_its_message(written, tmp_path, m
     assert failure() == f"{failed}check-inventory answered b'no\\n', which is no position check"
 
     def unbuilt():
-        raise sweep_binary.SweepBuildError("the sweep binary did not build (blood exited 1)")
+        raise ams_program.BuildError("the program did not build (blood exited 1)")
 
-    monkeypatch.setattr(sweep_binary, "ensure_built", unbuilt)
-    assert failure() == f"{failed}the sweep binary did not build (blood exited 1)"
+    monkeypatch.setattr(ams_program, "ensure_built", unbuilt)
+    assert failure() == f"{failed}the program did not build (blood exited 1)"
 
 
 def test_the_check_s_copies_are_the_glyph_chain_s(mini):
@@ -239,7 +239,7 @@ def test_the_check_s_copies_are_the_glyph_chain_s(mini):
 
 def test_a_check_answer_outside_its_specification_is_refused(tmp_path, monkeypatch):
     """The position check's answer is one JSON object of its format, its text count and its problems, and it counts the texts the inventory holds; anything else raises `CheckRunError` naming what came back."""
-    monkeypatch.setattr(sweep_binary, "ensure_built", lambda: None)
+    monkeypatch.setattr(ams_program, "ensure_built", lambda: None)
     answers = iter(
         [
             b'{"format":"ams-inventory-check/1","texts":2,"problems":["texts[0] x"]}\n',
@@ -323,7 +323,7 @@ def test_the_live_pages_are_read_and_stamped_with_the_digest_the_review_server_c
     assert (marks["period"], marks["periodcentered.lowered"], marks["quotedblleft"]) == (0x2E, 0xB7, 0x201C)
 
 
-# The build program's table of named references, and how its source opens one of so many entries.
+# The font builder's table of named references, and how its source opens one of so many entries.
 NAMED_REFERENCES = (
     "engine/build-blood/html4_entities.blood",
     "priv const HTML4_REFERENCES: [(str, u32); {}] =",

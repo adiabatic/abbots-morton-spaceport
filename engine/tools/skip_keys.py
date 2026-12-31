@@ -33,31 +33,30 @@ COMPILE_CODE_FILES = (
     "engine/pipeline/glyph_chain_exec.py",
 )
 # The sweep's own Python, which `deep_sweep_skip_lines` hashes beside the font-compilation code and the Blood code that makes the font and sweeps it, so an edit to any of it reruns gate:conform and makes the deep sweep and its targeted mode due, as an edit to the code that compiles the font does: what decides what the sweeps sweep and what their answers make of the font: the rosters, the maximum lengths and the plan-time check (engine/pipeline/conform.py), the deep sweep's plan, widths, green records and targeted key (engine/tools/deep_sweep.py), and the modules that write the facts' request and the driver's and read their answers (engine/tools/sweep_facts_exec.py, engine/tools/sweep_run_exec.py). The Blood code holds the facts' writer, the unit and the driver.
-# What the sweeps also execute and the keys leave out: engine/pipeline/run_build_gates.py, whose sweep half hands the run to `sweep_run_exec.conform_sweep` and reads its summary's `pass` beside the defect gate, the pin gate and the command line, so keying on it would rerun gate:conform for every edit to those (engine/test_run_build_green.py holds the sweep half, and an edit to it reruns the run_build gates as a gate-side label); engine/tools/sweep_binary.py, the build-and-spawn leaf every caller of the sweep binary shares, and engine/tools/blood_build.py, which it builds through and whose `reach_lines` picks the Blood sources these lines hash, which build the binary and decide nothing a sweep finds; and the table build's modules the requests and the plan-time check are written with (`labels.features_for_config` and `labels.spec_alphabet`, `model.settlement_features`, `model.isolated_overlay_active` and `model.raw_rename_map`, `kernel_exec`'s spec dump), which the table build runs too, so an edit to one moves the tables' stamp and the table-reuse key and builds the tables and the font again, with the string replay over them; the sweep keys leave such an edit out as they leave out a rune edit, which also rebuilds both, and key on the rule shapes the build emits instead (`conform_skip_fingerprint` says why). engine/test_build_code_closure.py holds the roster to the closures it names.
+# What the sweeps also execute and the keys leave out: engine/pipeline/run_build_gates.py, whose sweep half hands the run to `sweep_run_exec.conform_sweep` and reads its summary's `pass` beside the defect gate, the pin gate and the command line, so keying on it would rerun gate:conform for every edit to those (engine/test_run_build_green.py holds the sweep half, and an edit to it reruns the run_build gates as a gate-side label); engine/tools/sweep_binary.py and engine/tools/ams_program.py, through which every caller starts and builds the program, and engine/tools/blood_build.py, whose `reach_lines` picks the Blood sources these lines hash, which decide nothing a sweep finds; and the table build's modules the requests and the plan-time check are written with (`labels.features_for_config` and `labels.spec_alphabet`, `model.settlement_features`, `model.isolated_overlay_active` and `model.raw_rename_map`, `kernel_exec`'s spec dump), which the table build runs too, so an edit to one moves the tables' stamp and the table-reuse key and builds the tables and the font again, with the string replay over them; the sweep keys leave such an edit out as they leave out a rune edit, which also rebuilds both, and key on the rule shapes the build emits instead (`conform_skip_fingerprint` says why). engine/test_build_code_closure.py holds the roster to the closures it names.
 SWEEP_CODE_FILES = (
     "engine/pipeline/conform.py",
     "engine/tools/deep_sweep.py",
     "engine/tools/sweep_facts_exec.py",
     "engine/tools/sweep_run_exec.py",
 )
-# The definitions whose reach `deep_sweep_skip_lines` hashes the Blood sources of (`blood_build.reach_lines`), beside every source of the packages `ams-kernel` is built from, which builds the tables the font is compiled from: `ams-build run`, which builds the tables, compiles Regular and Bold and reads them back (`run_command`); `ams-build after-tables`, which compiles and reads them back in a kern-only pass and in the accept's remake (`after_tables_command`); the facts the sweep reads beside the font (`sweep_facts_command`); the driver (`sweep_run`) and the unit it starts as a process of its own (`sweep_font`); and `ams-spec`, which loads the spec the build and the sweep read (`ams_spec_main.main`); and what the homes (`SWEEP_BLOOD_HOMES`) run before each command of `ams-build` and `ams-sweep`, which reads the command line (`ams_build.read_arguments`, `ams_sweep.unicode_arguments`) and opens the standard streams a parent left closed (`ams_sweep.open_missing_streams`). The review's code, `explain`, `probe`, `check-sets` and the kern recompile of the review's kerning view are outside what they reach, and engine/test_blood_code_closure.py holds that.
+# The definitions whose reach `deep_sweep_skip_lines` hashes the Blood sources of (`blood_build.reach_lines`), beside every source of the packages whose code `ams kernel` runs (`blood_build.GROUPS`), which builds the tables the font is compiled from: `ams run`, which builds the tables, compiles Regular and Bold and reads them back (`run_command`); `ams after-tables`, which compiles and reads them back in a kern-only pass and in the accept's remake (`after_tables_command`); the facts the sweep reads beside the font (`sweep_facts_command`); the driver (`sweep_run`) and the unit it starts as a process of its own (`sweep_font`); and `ams spec`, which loads the spec the build and the sweep read (`ams_spec.run`); and what the homes (`SWEEP_BLOOD_HOMES`) run before each command, which reads the command line (`ams_kernel.unicode_arguments`) and opens the standard streams a parent left closed (`ams_sweep.open_missing_streams`). The review's code, `explain`, `probe`, `check-sets` and the kern recompile of the review's kerning view are outside what they reach, and engine/test_blood_code_closure.py holds that.
 SWEEP_BLOOD_ENTRIES = (
     "ams_build.run_command",
     "ams_build.after_tables_command",
     "ams_build.sweep_facts_command",
-    "ams_build.read_arguments",
     "ams_sweep.sweep_run",
     "ams_sweep.sweep_font",
     "ams_sweep.open_missing_streams",
-    "ams_sweep.unicode_arguments",
-    "ams_spec_main.main",
+    "ams_kernel.unicode_arguments",
+    "ams_spec.run",
+    "ams_kernel.settle_streams",
 )
-# The definitions whose own file `deep_sweep_skip_lines` hashes without what they reach: the entries of `ams-build` and `ams-sweep`, and what hands each one's command line to a command (`run`, `dispatch`). Everything else they name is reached by `SWEEP_BLOOD_ENTRIES`, runs one of the programs' other commands or is one of their usage texts, and engine/test_blood_code_closure.py lists those.
+# The definitions whose own file `deep_sweep_skip_lines` hashes without what they reach: the program's entry, and what hands a command line to a command of the builder's or of the sweeps' (`run`, `dispatch`). Everything else they name is reached by `SWEEP_BLOOD_ENTRIES`, runs one of the program's other commands or is one of its usage texts, and engine/test_blood_code_closure.py lists those.
 SWEEP_BLOOD_HOMES = (
-    "ams_build.main",
+    "ams.main",
     "ams_build.run",
     "ams_build.dispatch",
-    "ams_sweep_main.main",
     "ams_sweep.run",
     "ams_sweep.dispatch",
 )
@@ -225,7 +224,7 @@ def conform_skip_fingerprint(root: Path = ROOT, max_length: int = CONFORM_MAX_LE
 
 
 def deep_sweep_skip_lines(root: Path = ROOT) -> list[str] | None:
-    """Return the deep sweep's record key lines: the behavior-class set the build enumerated (engine/out/build/behavior_classes.json, which the build's emission writes: `behavior_classes` in `engine/build-blood/emit_gsub.blood`), the font-compilation code that turns a plan into bytes (`COMPILE_CODE_FILES`), the glyph-name map (postscript_glyph_names.yaml), which the compile builds the font's `cmap` from and which names the glyphs of the code points the sweep looks for, such as `uni200C` for the splitter, the sweep's own Python (`SWEEP_CODE_FILES`, which plans the sweeps and reads their answers; the comment beside it names what the sweeps execute that it leaves out, and why), the shaper version, and the Blood code that makes the font and sweeps it (`blood_build.reach_lines` over `SWEEP_BLOOD_ENTRIES` and `SWEEP_BLOOD_HOMES`, with every source of the kernel's packages, the manifests, the workspace's files, the compiler version and the HarfBuzz line), since an edit to the emission, the compile, the sweep's facts or its unit can change what the sweeps find and must make this sweep and the per-edit sweep due together. The Blood lines hash whole files (`blood_build.reached_sources` says which), so a code edit anywhere in a file that defines something those definitions reach moves a line, and one to a source that defines nothing they reach, holds no trait impl of a type or trait they reach, is outside the kernel's packages and holds none of `SWEEP_BLOOD_HOMES`, such as the review snapshot's, moves none. Where the compiler cannot say what they reach, the lines cover every program's sources (`blood_build.key_lines`). The code is hashed through `fingerprint.path_lines` and the Blood lines, so rewording a docstring or a comment leaves both sweeps' greens valid. None when no build has left a sidecar, in which case the caller should run the cycle before asking whether the deep sweep is due.
+    """Return the deep sweep's record key lines: the behavior-class set the build enumerated (engine/out/build/behavior_classes.json, which the build's emission writes: `behavior_classes` in `engine/build-blood/emit_gsub.blood`), the font-compilation code that turns a plan into bytes (`COMPILE_CODE_FILES`), the glyph-name map (postscript_glyph_names.yaml), which the compile builds the font's `cmap` from and which names the glyphs of the code points the sweep looks for, such as `uni200C` for the splitter, the sweep's own Python (`SWEEP_CODE_FILES`, which plans the sweeps and reads their answers; the comment beside it names what the sweeps execute that it leaves out, and why), the shaper version, and the Blood code that makes the font and sweeps it (`blood_build.reach_lines` over `SWEEP_BLOOD_ENTRIES` and `SWEEP_BLOOD_HOMES`, with every source of the kernel's packages, the manifests, the workspace's files, the compiler version and the HarfBuzz line), since an edit to the emission, the compile, the sweep's facts or its unit can change what the sweeps find and must make this sweep and the per-edit sweep due together. The Blood lines hash whole files (`blood_build.reached_sources` says which), so a code edit anywhere in a file that defines something those definitions reach moves a line, and one to a source that defines nothing they reach, holds no trait impl of a type or trait they reach, is outside the kernel's packages and holds none of `SWEEP_BLOOD_HOMES`, such as the review snapshot's, moves none. Where the compiler cannot say what they reach, the lines cover every package's sources (`blood_build.key_lines`). The code is hashed through `fingerprint.path_lines` and the Blood lines, so rewording a docstring or a comment leaves both sweeps' greens valid. None when no build has left a sidecar, in which case the caller should run the cycle before asking whether the deep sweep is due.
 
     The key leaves out the rune digests and Senior-Regular.otf's bytes, because a rune edit changes both on every pass, and the deep sweep tests HarfBuzz behavior at a depth the per-edit sweep cannot reach. It tests how HarfBuzz applies the set of shapes the emitted lookup gives it, so an edit that creates no new shape leaves its green standing.
 
@@ -259,14 +258,7 @@ def deep_sweep_skip_lines(root: Path = ROOT) -> list[str] | None:
         [root / rel for rel in (*COMPILE_CODE_FILES, *SWEEP_CODE_FILES, "postscript_glyph_names.yaml")],
     )
     lines.append(f"uharfbuzz\t{importlib.metadata.version('uharfbuzz')}")
-    lines += blood_build.reach_lines(
-        root,
-        "ams-build",
-        SWEEP_BLOOD_ENTRIES,
-        SWEEP_BLOOD_HOMES,
-        whole=("ams-kernel",),
-        also=("ams-sweep", "ams-spec"),
-    )
+    lines += blood_build.reach_lines(root, SWEEP_BLOOD_ENTRIES, SWEEP_BLOOD_HOMES, whole=("kernel",))
     return lines
 
 
@@ -436,7 +428,7 @@ def deep_replay_structure_stamp(root: Path | None = None, spec: ResolvedSpec | N
     lines = [
         f"structure\t{spec_load.spec_structure_digest(spec)}",
         "capabilities\t" + ",".join(spec_load.capability_features(spec)),
-        *blood_build.key_lines(root, kernel_exec.PACKAGE),
+        *blood_build.key_lines(root, kernel_exec.GROUP),
     ]
     return _digest_lines(lines)
 

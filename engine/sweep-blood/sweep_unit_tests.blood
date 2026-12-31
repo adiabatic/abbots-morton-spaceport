@@ -1,4 +1,4 @@
-// Whole units of `sweep-font` over plain files: the segments a unit keeps, which no command shows, and the facts that `ams-build sweep-facts` writes. `engine/test_program_runs_units.py` runs whole units over the session build `sweep-mini` of `engine/fixtures/sweep_cases.py`.
+// Whole units of `sweep-font` over plain files: the segments a unit keeps, which no command shows, and the facts that `ams sweep-facts` writes. `engine/test_program_runs_units.py` runs whole units over the session build `sweep-mini` of `engine/fixtures/sweep_cases.py`.
 namespace ams_sweep
 
 /// How many slots a unit keeps of the segments it shaped for a list, which is clean.
@@ -23,7 +23,7 @@ test "a segment of up to three symbols is shaped once for all the texts that hol
     }
 }
 
-test "a unit reads the facts that `ams-build sweep-facts` writes" {
+test "a unit reads the facts that `ams sweep-facts` writes" {
     provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz, Posix } {
         // The build package's tests hold what it writes to these files.
         let facts = sweep_package_file("../build-blood/fixtures/sweep-facts/facts.json")

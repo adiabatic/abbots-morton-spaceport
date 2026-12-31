@@ -1,4 +1,4 @@
-// The land, `ams-sweep land`: it moves a pass's corpus into place and carries the verdict store onto it. The artifact cycle runs it as its land step (`engine/review/landing.py`).
+// The land, `ams sweep land`: it moves a pass's corpus into place and carries the verdict store onto it. The artifact cycle runs it as its land step (`engine/review/landing.py`).
 //
 // It holds the store's lock from its read of the store to its write, and holds the stop signals back as long, so no save of the review server and no Ctrl-C falls between the two. A store on another stamp than the new corpus is carried onto it by unit id, and what the corpus has no unit for goes to the orphan document of the old stamp. A unit that shows a few of many texts, and whose texts were all approved in the old corpus and look the same, is approved too. Everything that can refuse is read before anything moves. Then the trees are swapped, the orphan document is written, and last the store, so what the store loses is kept before it is gone. A land that is killed between the swap and the store's write leaves the store on its old stamp beside the new corpus, and the next save or land carries it.
 //
@@ -22,7 +22,7 @@ priv const FAULT_KIT_RUN: str = "fault-kit"
 /// How a land ends that could not say what it did.
 priv const UNSAID_STATUS: u8 = 101
 
-priv const LAND_USAGE: str = "ams-sweep land --autosave FILE --run-dir DIR --corpus DIR [--staged DIR --live DIR [--keep-discard]] [--now=STAMP]"
+priv const LAND_USAGE: str = "ams sweep land --autosave FILE --run-dir DIR --corpus DIR [--staged DIR --live DIR [--keep-discard]] [--now=STAMP]"
 
 /// Why a command refuses while the alphabet switch is set outside the fault kit.
 pub fn small_alphabet_refusal(what: str) -> Option<str> needs { std.sys.Env } {
@@ -266,14 +266,14 @@ priv fn land_section(plan: LandPlan, corpus: NewCorpus) -> LandResult needs { Po
                 }
                 if plan.swap is .Some(swap) {
                     let shown = try moved.say_what_they_showed(store, swap.live)
-                    if shown is .Err(error) { write_err("ams-sweep: land: ${error.message}; the verdicts this land sets aside name their units alone\n") }
+                    if shown is .Err(error) { write_err("ams sweep: land: ${error.message}; the verdicts this land sets aside name their units alone\n") }
                 }
             }
             if plan.swap is .Some(swap) {
                 let alike = try store.approve_alike(moved, swap.live, plan.corpus, corpus.human)
                 match alike {
                     .Ok(count) => { result.alike = count },
-                    .Err(error) => write_err("ams-sweep: land: ${error.message}; no approval passes to a unit that shows the same\n"),
+                    .Err(error) => write_err("ams sweep: land: ${error.message}; no approval passes to a unit that shows the same\n"),
                 }
             }
             result.carried = true
@@ -357,7 +357,7 @@ pub fn land_command(rest: [str]) -> Option<u8> needs { std.sys.Host, Posix } fai
     } catch { SweepError { message } => fail sweep_failure("land: $message") }
     write_answer(result.told(plan)) catch { SweepError { message } => {
         // The land is done and its report written, so this is no failure of the land: it ends with a status of its own.
-        std.sys.Stdio.eprintln("ams-sweep: land: $message")
+        std.sys.Stdio.eprintln("ams sweep: land: $message")
         return .Some(UNSAID_STATUS)
     } }
     .Some(if result.landed { 0 } else { 1 })

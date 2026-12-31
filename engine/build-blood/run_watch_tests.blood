@@ -233,7 +233,7 @@ test "an abandoned run kills every child, deletes the files of its parting and e
             let words = "$stop ${dir.path()} $how"
             let began = std.sys.Clock.now()
             let told = shell_says("exec env $ABANDONS_VARIABLE='$words' '${ams_sweep.own_program()?}' '${std.sys.Env.arg(0) ?? ""}'", -1, [], false)?
-            assert told.2 == status && told.1 == "ams-build: $message\n" && std.sys.Clock.now() - began < 20_000_000_000
+            assert told.2 == status && told.1 == "ams: $message\n" && std.sys.Clock.now() - began < 20_000_000_000
             assert names_held(dir.path()) == (if how == "held" { ["pids", "summary$ASIDE_SUFFIX"] } else { ["pids"] })
             let pids = std.sys.Fs.read_text("${dir.path()}/pids")?.split(" ")
             assert pids.len() == 3

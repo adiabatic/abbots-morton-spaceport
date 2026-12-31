@@ -43,7 +43,7 @@ def _lines(path):
 
 
 def _write_journal(path, entries):
-    """Write `entries` as a journal, each naming the tree's programs as `ct._append_entry` has it do."""
+    """Write `entries` as a journal, each naming the Blood program as `ct._append_entry` has it do."""
     lines = [json.dumps({ct.PROGRAMS_LABEL: ct.PROGRAMS, **entry}) for entry in entries]
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 

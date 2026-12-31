@@ -1,12 +1,12 @@
 """The fault kit: inject each fault of its manifest, each one that some gate catches, as a patch against the tree under test, into the kit's own tree, build on the row's small alphabet, and check that its catching gates still catch it. A change that touches a catching gate's files runs it for the rows those gates decide (`--rows auto`, below); nothing in the build imports the kit.
 
-The manifest, `engine/perf/faults.yaml` (format `ams-fault-kit/1`), is the authority on the rows. Its `gates` mapping is the closed vocabulary of catching gates: each names the modules whose code decides it (`modules`), the files that call it (`files`), whether the kernel's output feeds it (`kernel`), and which parts of the programs decide it or make what it checks (`blood`, none when left out). The manifest's `blood_parts` holds each part's entries and files. Each row names a `slug` saying what the fault does, its patch (`faults/<id>.patch`, relative to the manifest), its `alphabet`, the runes its builds run on through the alphabet switch (`spec_load.RUNES_ENV`), the smallest that keeps the row's rule shape and what an unfaulted build needs, or another row's that holds it, the files the fault changes (`effect`), none of which may carry a stamp of the programs' sources, since any patch would change it, the gates that catch the fault but that no step can reach (`unreached`), and its steps. A step is an argv run at the tree's root, the gate it reaches (none for a step that only builds what a later step reads, or writes the effect file of a fault no build output shows), the exit status a catch gives (`exit`), the substrings a catch must show (`require`), and the substrings it is expected to show (`detail`). Both take `output`, searched in the step's merged stdout and stderr, and `files`, a map from a root-relative path to the substrings searched in that file after the step. The required part is small on purpose, the gate's fixed message prefix and the faulted glyph where the message names one, because stance names, rule texts and positions move with ordinary rune edits; `detail` is reported as matched or missing and never decides a result. A row's gates are its steps' gates followed by its `unreached` ones.
+The manifest, `engine/perf/faults.yaml` (format `ams-fault-kit/1`), is the authority on the rows. Its `gates` mapping is the closed vocabulary of catching gates: each names the modules whose code decides it (`modules`), the files that call it (`files`), whether the kernel's output feeds it (`kernel`), and which parts of the program decide it or make what it checks (`blood`, none when left out). The manifest's `blood_parts` holds each part's entries and files. Each row names a `slug` saying what the fault does, its patch (`faults/<id>.patch`, relative to the manifest), its `alphabet`, the runes its builds run on through the alphabet switch (`spec_load.RUNES_ENV`), the smallest that keeps the row's rule shape and what an unfaulted build needs, or another row's that holds it, the files the fault changes (`effect`), none of which may carry a stamp of the program's sources, since any patch would change it, the gates that catch the fault but that no step can reach (`unreached`), and its steps. A step is an argv run at the tree's root, the gate it reaches (none for a step that only builds what a later step reads, or writes the effect file of a fault no build output shows), the exit status a catch gives (`exit`), the substrings a catch must show (`require`), and the substrings it is expected to show (`detail`). Both take `output`, searched in the step's merged stdout and stderr, and `files`, a map from a root-relative path to the substrings searched in that file after the step. The required part is small on purpose, the gate's fixed message prefix and the faulted glyph where the message names one, because stance names, rule texts and positions move with ordinary rune edits; `detail` is reported as matched or missing and never decides a result. A row's gates are its steps' gates followed by its `unreached` ones.
 
 Selection. `--rows all` selects every row, and a comma-separated id list selects those rows. `--rows auto` reads `--changed`, one repo-relative path per line (both sides of a rename), and selects a row when a changed path is a file its patch modifies, its own patch file, the manifest or this module (the last two select every row), or a path one of its gates covers, reached or not: the gate's `files`, the import closure of its `modules` (`contracts_closure.ImportGraph` walked on the root, kept to the `.py` files under `engine/` and `tools/`, so a candidate's new imports count), for a `kernel` gate, every source of the kernel package but its tests, and the files of the parts its `blood` names. The last two bring the manifests of the packages they stand in, the workspace's manifest and its lock. An empty `--changed` selects nothing. A gate the change touches that no selected step reaches is reported under `unreached` with the selected rows that carry it; under `all`, an id list, or a change to a row's own patch, its patched files, the manifest or this module, every gate of the rows so selected counts as touched.
 
-The tree. A run works in `TREE_PATH` and keeps its controls in `STORE_PATH`, both under this checkout's `var/perf/`. `prepare_tree` makes the tree from this checkout at the start of every run, before anything else reads it: every file git does not ignore, as the work tree holds it, cloned with `cp -c` on Darwin and copied elsewhere, when it or its clone moved since the last run (`SYNC_RECORD` holds what each clone came from) or the tree's index lacks it, since the run's `git clean` deletes such a path before the sync, and stamped with the time of the clone, so the bytecode caches rebuild whatever a clone changed; what the builds would otherwise make from nothing, this checkout's HarfBuzz source and the library compiled from it, and its programs, wherever the sources they were built from are the tree's (`warm_packages`), so neither a compile nor a download starts that need not; and a git repository that borrows this checkout's objects (`objects/info/alternates`), its HEAD detached at this checkout's HEAD when the work tree matches it and otherwise at a commit of the work tree on top of it, so the tree under test is the work tree, uncommitted changes included. It removes whatever else git would not ignore, and refuses a directory there that holds anything but no repository, since it would clean it. Before it starts, it deletes the lock files a git command killed partway leaves in the tree's `.git`, and `_leave_as_found` does too (`clear_git_locks`). The seed, `<store>/seed`, is an empty `engine/out`, and every control starts from it, so every control build is cold. A run holds `<tree>.lock` beside the tree (`var/perf/kit.lock`, `store_lock.hold_flock`) from before it refreshes the tree until it has left the tree as found, and refuses with exit 2 when another run holds it, since two runs would clone over, reset and replace each other's tree and snapshots.
+The tree. A run works in `TREE_PATH` and keeps its controls in `STORE_PATH`, both under this checkout's `var/perf/`. `prepare_tree` makes the tree from this checkout at the start of every run, before anything else reads it: every file git does not ignore, as the work tree holds it, cloned with `cp -c` on Darwin and copied elsewhere, when it or its clone moved since the last run (`SYNC_RECORD` holds what each clone came from) or the tree's index lacks it, since the run's `git clean` deletes such a path before the sync, and stamped with the time of the clone, so the bytecode caches rebuild whatever a clone changed; what the builds would otherwise make from nothing, this checkout's HarfBuzz source and the library compiled from it, and its program, where the sources it was built from are the tree's (`warm_packages`), so neither a compile nor a download starts that need not; and a git repository that borrows this checkout's objects (`objects/info/alternates`), its HEAD detached at this checkout's HEAD when the work tree matches it and otherwise at a commit of the work tree on top of it, so the tree under test is the work tree, uncommitted changes included. It removes whatever else git would not ignore, and refuses a directory there that holds anything but no repository, since it would clean it. Before it starts, it deletes the lock files a git command killed partway leaves in the tree's `.git`, and `_leave_as_found` does too (`clear_git_locks`). The seed, `<store>/seed`, is an empty `engine/out`, and every control starts from it, so every control build is cold. A run holds `<tree>.lock` beside the tree (`var/perf/kit.lock`, `store_lock.hold_flock`) from before it refreshes the tree until it has left the tree as found, and refuses with exit 2 when another run holds it, since two runs would clone over, reset and replace each other's tree and snapshots.
 
-Where a tree replaces another (the HarfBuzz home in `warm_packages`, a snapshot's `out` and programs in `restore_out`), `mirror_tree` puts it there: on Darwin a delete and an APFS clone, which writes no data; elsewhere, where a copy writes every byte, it copies only the files that differ from the source's and deletes the rest, so a row's restore writes what its build rewrote rather than the whole snapshot. Taking a snapshot makes a new slot, a whole copy off Darwin.
+Where a tree replaces another (the HarfBuzz home in `warm_packages`, a snapshot's `out` and program in `restore_out`), `mirror_tree` puts it there: on Darwin a delete and an APFS clone, which writes no data; elsewhere, where a copy writes every byte, it copies only the files that differ from the source's and deletes the rest, so a row's restore writes what its build rewrote rather than the whole snapshot. Taking a snapshot makes a new slot, a whole copy off Darwin.
 
 The store's slots (the seed and each snapshot) are whole or absent. A slot is built under its `PARTIAL_SUFFIX` name, its `out` filled first and its marker written last, then renamed into place; a slot is deleted by renaming it to its `RETIRED_SUFFIX` name first (`retire_slot`). So a run that a signal or the meter gate stops partway leaves no marker beside a partial `out`, only a name the next run's `prune_store` removes.
 
@@ -15,8 +15,8 @@ A run:
 1. It refuses with exit 2 when the write meter's first reading is not in the own basis (the meter gate, below); when the root is this module's own checkout, does not lie under that checkout's `var/perf/`, is not the top of a git work tree, or shows any `git status --porcelain` line; when the store, `--log-dir` or `--out` lies inside the root; when another run holds the tree's lock ("The tree"); when the store holds anything but the snapshots the kit made (each holds `SNAPSHOT_MARKER`) and the partial and retired slots a stopped run left, because the kit replaces them; and when `--base` names no commit of this checkout.
 2. The control runs on each alphabet the selected rows run on. Each distinct step argv of the manifest's rows on that alphabet runs once on the unfaulted tree, from the seed, ordered by the earliest step position each holds, so the bare `run_build` precedes the steps that read its tables. Controls run without a timeout. A control that exits nonzero refuses the run with exit 2, naming the command, since a catch has to be the fault's doing, and so does a control that leaves the tree unclean. It records each control's elapsed time and the raw SHA-256 of every effect file those rows name. An alphabet's control is kept, and a later run reuses it while its key holds (`control_key`: the tree's git tree, the alphabet, the argvs, the effect files, the seed's files and the site fonts), so a control is rebuilt only when the sources move.
 3. The snapshot copies `<root>/engine/out` to `<store>/tree-<alphabet digest>/out` (`landing.clone_tree`) beside the marker, which holds the control's key and records, and `<root>/engine/blood-target` to `programs` beside them, which every restore of the snapshot puts back too. Before the controls run, the kit deletes the snapshots of alphabets no row of the manifest names, and the partial and retired slots a stopped run left (`prune_store`).
-4. Each selected row runs, the rows whose patch touches only Python first and then the rows whose patch touches a program's sources, each group by id, so each such row builds the programs its patch changes once, and no other row rebuilds one, since the snapshot holds the control's programs: its alphabet's snapshot replaces `engine/out`, then `git apply --check` (a failure makes the row `stale-patch`), `git apply`, then every step in order, each in its own session with stdout and stderr merged into `<log-dir>/<id>-<k>.log`, `cwd` at the root, under the environment below. A step's timeout is `STEP_TIMEOUT_FACTOR` times its argv's control time or `MIN_STEP_TIMEOUT_S`, whichever is longer; on timeout its session is killed. Then, whatever happened, `git apply -R` reverts the patch, `git status --porcelain` must come back empty, and the snapshot's copy replaces `engine/out` again.
-5. The row's result comes from its steps (`classify`). `caught`: every step exits as expected with every required substring present, and a step expected to exit 0 changed an effect file. Otherwise the first step that misses decides, since a later step can run on outputs an earlier one never rewrote: `wrong-catch` when it timed out, exited nonzero, or exited 0 with an effect file changed but a required substring missing; `inert` when it exited 0 with every effect file equal to the control's, so the fault did nothing on this tree; `missed` when it should have failed and exited 0 with an effect file changed, so the fault took effect and its gate let it through. A row that is not caught and one of whose steps failed because a patched program did not compile (`NOT_BUILT`) is `stale-patch` instead: the patch applies, but to code it no longer fits.
+4. Each selected row runs, the rows whose patch touches only Python first and then the rows whose patch touches the program's sources, each group by id, so each such row builds the program once, and no other row rebuilds it, since the snapshot holds the control's: its alphabet's snapshot replaces `engine/out`, then `git apply --check` (a failure makes the row `stale-patch`), `git apply`, then every step in order, each in its own session with stdout and stderr merged into `<log-dir>/<id>-<k>.log`, `cwd` at the root, under the environment below. A step's timeout is `STEP_TIMEOUT_FACTOR` times its argv's control time or `MIN_STEP_TIMEOUT_S`, whichever is longer; on timeout its session is killed. Then, whatever happened, `git apply -R` reverts the patch, `git status --porcelain` must come back empty, and the snapshot's copy replaces `engine/out` again.
+5. The row's result comes from its steps (`classify`). `caught`: every step exits as expected with every required substring present, and a step expected to exit 0 changed an effect file. Otherwise the first step that misses decides, since a later step can run on outputs an earlier one never rewrote: `wrong-catch` when it timed out, exited nonzero, or exited 0 with an effect file changed but a required substring missing; `inert` when it exited 0 with every effect file equal to the control's, so the fault did nothing on this tree; `missed` when it should have failed and exited 0 with an effect file changed, so the fault took effect and its gate let it through. A row that is not caught and one of whose steps failed because the patched program did not compile (`NOT_BUILT`) is `stale-patch` instead: the patch applies, but to code it no longer fits.
 6. With `--base`, the rows not caught run again on the base, each on its own alphabet: the kit checks out that commit, runs the controls of those rows' alphabets into `<store>/base-<alphabet digest>`, kept and reused as the tree's are, runs the rows the same way with logs under `<log-dir>/base/`, then checks out the commit it found and restores the tree's snapshot. A base whose `engine/pipeline/spec_load.py` lacks the alphabet switch would build the whole alphabet for every row, so the kit does not run it, nor a base without the Blood packages, which the rows patch; then, and when the base's control fails, each row keeps its first result and `base_control` holds the reason. A row inert on both sides is `not-covered` (`NOT_COVERED_NOTE`): its alphabet shows the fault on neither tree, so the run says nothing about its gates. A row the base catches becomes `lost` when the tree under test gave `missed` or `wrong-catch`, since the change lost or altered the catch, and `re-author` when it gave `inert` or `stale-patch`, since the change moved the injection site and the patch is re-authored against it in the same change. Any other row the base does not catch is `drifted`: it no longer fits the head, which is not the change's doing.
 7. It writes `--out` and exits 0 when every selected row is caught (or none is selected), else 1, or `WRITE_CAP_STATUS` when the meter gate stopped it.
 
@@ -71,7 +71,7 @@ KIT_WIDE_PATHS = frozenset((MANIFEST_PATH, KIT_PATH))
 KERNEL_PACKAGE = "engine/kernel-blood/"
 # The workspace's manifest and lock, which every package is compiled under.
 BLOOD_WORKSPACE = frozenset(path.as_posix() for path in blood_build.WORKSPACE_FILES)
-# The directories that hold the programs' sources.
+# The directories that hold the program's sources.
 PROGRAM_HOMES = tuple(f"engine/{package}/" for package in blood_build.PACKAGES)
 CLOSURE_PREFIXES = ("engine/", "tools/")
 ENV_PASSED = ("HOME", "PATH", "USER", "LOGNAME", "LANG", "TMPDIR")
@@ -84,7 +84,7 @@ TREE_PATH = "var/perf/kit"
 STORE_PATH = "var/perf/kit-controls"
 SEED = "seed"
 SYNC_RECORD = "fault-kit-sync.json"
-# What a snapshot holds besides `out`, the programs its builds ran, and where they stand in the tree.
+# What a snapshot holds besides `out`: the program its builds ran, with its record, in this folder. `BLOOD_TARGET` is where they stand in the tree.
 KEPT_PROGRAMS = "programs"
 BLOOD_TARGET = blood_build.TARGET.as_posix()
 BLOOD_KEY = "blood"
@@ -106,7 +106,7 @@ TREE_IDENTITY = (
 MIN_STEP_TIMEOUT_S = 600.0
 STEP_TIMEOUT_FACTOR = 3.0
 KILL_GRACE_S = 10.0
-# What one run may write, which the meter gate holds it to (the module docstring), argued from what runs wrote on the M5 Pro MacBook Pro by the meter. Every compile rewrites the packed indexes of the compiler's store whole, whatever the edit, 0.07 to 0.1 GB for a program, and the binaries are a few megabytes. Run one at a time with every control stored, a kernel row, which compiles the spec, kernel and build programs, since the kernel package is among the sources of each, wrote 0.27 to 0.29 GB, or 0.42 GB when a step of it runs the sweep program, and a build-package row 0.08 GB. A run of every row wrote 3.00 to 3.08 GB with most of the faulted objects in the user's compiler cache from earlier runs, 3.10 GB with that cache empty, and 3.47 GB after edits to the kernel's and the build package's sources, whose clean programs its controls compile too. On Linux, measured on the HP OmniDesk desktop (Ryzen 7 8700G), every copy writes its bytes and the meter counts pages as they turn dirty: a refresh of a tree a run finished making wrote 0.001 GB, and a first run in a checkout also copies the work tree, the HarfBuzz source and the programs, and its compiles make the tree's own compiler store. The figures are of runs whose compiles started in a store that held the checkout's compiles; the writes of runs that compile in the tree's own store, which keeps what earlier runs' faulted compiles add, are not measured. A measured run of every row, the controls included, passes the cap on Linux, so such a run can take two runs: the gate stops the first at the watermark and prints the `--rows` list of the rows it did not finish, which the second runs (the Makefile's comment on `fault-kit`). The poll saw bursts of up to 7.3 GB/s, past `WRITE_RATE_MAX_BYTES_S`, where the ledger credits a process first seen with its writes, so on Linux the watermark's margin holds only while no burst between two polls passes it.
+# What one run may write, which the meter gate holds it to (the module docstring), argued from what runs wrote on the M5 Pro MacBook Pro by the meter. Every compile rewrites the packed indexes of the compiler's store whole, whatever the edit, 0.07 to 0.1 GB for a compile, and a binary is a few megabytes. The figures of rows are of runs at a commit where the packages made a program for each group of commands (`blood_build.GROUPS`): run one at a time with every control stored, a kernel row, which compiled the spec loader's, the kernel's and the builder's programs, wrote 0.27 to 0.29 GB, or 0.42 GB when a step of it ran the sweeps' program, and a build-package row, which compiled the builder's alone, 0.08 GB. A row that compiles the one program is not measured. A run of every row wrote 3.00 to 3.08 GB with most of the faulted objects in the user's compiler cache from earlier runs, 3.10 GB with that cache empty, and 3.47 GB after edits to the kernel's and the build package's sources, whose clean programs its controls compiled too. On Linux, measured on the HP OmniDesk desktop (Ryzen 7 8700G), every copy writes its bytes and the meter counts pages as they turn dirty: a refresh of a tree a run finished making wrote 0.001 GB, and a first run in a checkout also copies the work tree, the HarfBuzz source and the program, and its compiles make the tree's own compiler store. The figures are of runs whose compiles started in a store that held the checkout's compiles; the writes of runs that compile in the tree's own store, which keeps what earlier runs' faulted compiles add, are not measured. A measured run of every row, the controls included, passes the cap on Linux, so such a run can take two runs: the gate stops the first at the watermark and prints the `--rows` list of the rows it did not finish, which the second runs (the Makefile's comment on `fault-kit`). The poll saw bursts of up to 7.3 GB/s, past `WRITE_RATE_MAX_BYTES_S`, where the ledger credits a process first seen with its writes, so on Linux the watermark's margin holds only while no burst between two polls passes it.
 WRITE_CAP_BYTES = 4_000_000_000
 WRITE_POLL_S = 0.02
 WRITE_RATE_MAX_BYTES_S = 4_000_000_000
@@ -120,8 +120,8 @@ STALE_PATCH = "stale-patch"
 INERT = "inert"
 NOT_COVERED = "not-covered"
 NOT_COVERED_NOTE = "inert at its alphabet on both sides"
-# How each tool that builds a program says the compiler refused it, in the log of the step that asked for the build.
-NOT_BUILT = re.compile(r"\bthe (?:kernel|\w+ binary) did not build \(blood exited ")
+# How a tool that builds the program says the compiler refused it, in the log of the step that asked for the build.
+NOT_BUILT = re.compile(r"\bthe program did not build \(blood exited ")
 NOT_BUILT_NOTE = "the patch applies, but the patched program did not compile"
 
 
@@ -189,7 +189,7 @@ class Row:
 
     @property
     def compiles(self) -> bool:
-        """Whether the patch touches a program's sources, so that the row's first step compiles."""
+        """Whether the patch touches the program's sources, so that the row's first step compiles."""
         return any(path.startswith(PROGRAM_HOMES) for path in self.patched_files)
 
 
@@ -286,7 +286,7 @@ def patched_files(patch_text: str) -> frozenset[str]:
 
 
 def _blood_parts(value: object) -> dict[str, frozenset[str]]:
-    """Each part of the Blood programs a gate can name, with what it is compiled from: its files, the manifests of their packages, and the workspace's."""
+    """Each part of the program a gate can name, with what it is compiled from: its files, the manifests of their packages, and the workspace's."""
     parts: dict[str, frozenset[str]] = {}
     for name, raw in _mapping(value, PARTS_KEY).items():
         spec = _mapping(raw, f"{PARTS_KEY}: {name}")
@@ -423,7 +423,7 @@ def module_files(root: Path, module: str) -> list[str]:
 
 
 def gate_paths(gate: Gate, graph: ImportGraph) -> frozenset[str]:
-    """The files a gate covers apart from the kernel's: its `files`, the import closure of its modules under `engine/` and `tools/`, and the parts of the programs its `blood` names."""
+    """The files a gate covers apart from the kernel's: its `files`, the import closure of its modules under `engine/` and `tools/`, and the parts of the program its `blood` names."""
     closure: set[str] = set()
     for module in gate.modules:
         for rel in module_files(graph.root, module):
@@ -767,7 +767,7 @@ def _stamp(path: Path) -> bytes | None:
 
 
 def warm_packages(source: Path, root: Path) -> None:
-    """Give `root` from `source` what a build of the programs there would otherwise make or download: the HarfBuzz home, which holds the source tree and the library the package links, whenever `source` has a tree and `root`'s stamp of the tree, or of a library `source` has, is not `source`'s; and each program that `root`'s sources build and whose binary there is another, with its record. The downloaded packages are in the user's cache, which every checkout shares. It holds `source`'s store lock, so no compile through `blood_build` is writing what it copies."""
+    """Give `root` from `source` what a build of the program there would otherwise make or download: the HarfBuzz home, which holds the source tree and the library the program links, whenever `source` has a tree and `root`'s stamp of the tree, or of a library `source` has, is not `source`'s; and `source`'s binary with its record, when it is the one `root`'s sources build and the binary there is another. The downloaded packages are in the user's cache, which every checkout shares. It holds `source`'s store lock, so no compile through `blood_build` is writing what it copies."""
     if not (source / BLOOD_TARGET).is_dir():
         return
     with blood_build.store_lock(source):
@@ -783,19 +783,18 @@ def warm_packages(source: Path, root: Path) -> None:
         ):
             mirror_tree(source / home, root / home)
         (root / BLOOD_TARGET).mkdir(parents=True, exist_ok=True)
-        for name in blood_build.PROGRAMS:
-            wanted = blood_build.sources_digest(root, name)
-            held, target = (tree / BLOOD_TARGET / name for tree in (source, root))
-            if build_record.current(target, build_record.record_path(target), wanted):
-                continue
-            if build_record.current(held, build_record.record_path(held), wanted):
-                for path in (target, build_record.record_path(target)):
-                    path.unlink(missing_ok=True)
-                    _clone_file(held.with_name(path.name), path)
+        wanted = blood_build.sources_digest(root)
+        held, target = (tree / BLOOD_TARGET / blood_build.PROGRAM for tree in (source, root))
+        if build_record.current(target, build_record.record_path(target), wanted):
+            return
+        if build_record.current(held, build_record.record_path(held), wanted):
+            for path in (target, build_record.record_path(target)):
+                path.unlink(missing_ok=True)
+                _clone_file(held.with_name(path.name), path)
 
 
 def prepare_tree(source: Path, root: Path, store: Path) -> str:
-    """Make or refresh the kit's tree at `root` from the checkout at `source`, with its programs warm, and the seed in `store` (this module's docstring, "The tree"). Returns the commit the tree's HEAD is detached at."""
+    """Make or refresh the kit's tree at `root` from the checkout at `source`, with its program built where it can be copied, and the seed in `store` (this module's docstring, "The tree"). Returns the commit the tree's HEAD is detached at."""
     if not (root / ".git").is_dir():
         if root.exists() and (root.is_symlink() or not root.is_dir() or any(root.iterdir())):
             raise Refused(f"{root} holds something other than the kit's tree, which the kit would clean")
@@ -959,7 +958,7 @@ def prune_store(store: Path, manifest: Manifest) -> None:
 
 
 def take_snapshot(root: Path, slot: Path, marker: Mapping[str, object]) -> None:
-    """Keep the tree's `engine/out`, and the programs that made it."""
+    """Keep the tree's `engine/out`, and the program that made it."""
 
     def fill(out: Path) -> None:
         clone_tree(root / "engine" / "out", out)
@@ -970,7 +969,7 @@ def take_snapshot(root: Path, slot: Path, marker: Mapping[str, object]) -> None:
 
 
 def restore_out(root: Path, snapshot: Path) -> None:
-    """Put a snapshot's `engine/out` back, and its programs when it holds them, so no faulted binary is left and the next row compiles only what its own patch changes."""
+    """Put a snapshot's `engine/out` back, and its program when it holds one, so no faulted binary is left and the next row compiles only when its own patch changes the program."""
     for kept, place in (("out", root / "engine" / "out"), (KEPT_PROGRAMS, root / BLOOD_TARGET)):
         if (snapshot / kept).is_dir():
             mirror_tree(snapshot / kept, place)
@@ -991,7 +990,7 @@ def runs_no_packages(root: Path, commit: str) -> bool:
 
 
 def run_order(rows: Iterable[Row]) -> list[Row]:
-    """The Python-only rows by id, then the rows that patch a program by id."""
+    """The Python-only rows by id, then the rows that patch the program by id."""
     return sorted(rows, key=lambda row: (row.compiles, row.id))
 
 

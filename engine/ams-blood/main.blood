@@ -1,0 +1,56 @@
+// The program `ams`: every command of the packages it depends on, in one binary. It is a package of its own because Blood gives the machine (`std.sys.Host`) only to the `main` of a package that no other lists in its `deps`, and the packages depend on one another.
+//
+// - `ams kernel <command>` runs a command of the kernel (`engine/kernel-blood/main.blood`). A build starts its kernels this way, each a process of its own, so that one that hangs can be killed and its memory goes back to the system when it ends.
+// - `ams spec <command>` runs a command of the spec loader (`engine/spec-blood/main.blood`).
+// - `ams sweep <command>` runs a command of the sweeps and of the review (`engine/sweep-blood/main.blood`).
+// - Any other `ams <command>` is one of the font builder's (`engine/build-blood/main.blood`), whose usage an empty command line gets.
+//
+// Each package states its own usage and names its own mistakes. A command line with an argument that is not Unicode is a usage mistake of the package it names, whatever the other arguments are.
+namespace ams
+
+/// The setting of the C library's allocator that the kernel changes, under its own name.
+priv extern service Allocator {
+    @target(os = "linux")
+    fn mallopt(setting: i32, value: i32) -> i32 = "mallopt"
+}
+
+/// `M_ARENA_MAX` of glibc's `malloc.h`.
+priv const MALLOPT_ARENA_MAX: i32 = -8
+
+/// Has every thread take its memory from one pool. glibc gives threads pools of their own, and what one thread frees in its pool no other takes, which costs a build of the whole alphabet about a gigabyte at eight threads. The kernel's threads allocate seldom enough that sharing takes no time that shows.
+priv fn take_one_pool() needs { Allocator } {
+    if std.os.linux() { let _ = Allocator.mallopt(MALLOPT_ARENA_MAX, 1) }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Harfbuzz, ams_sweep.Posix, ams_build.KernelPosix, Allocator } {
+        let given = std.os.args_bytes()
+        let first = if given.is_empty() { "" } else { std.text.from_utf8_lossy(given[0]) }
+        match first {
+            "kernel" => {
+                take_one_pool()
+                ams_kernel.settle_streams()
+                ams_kernel.run(ams_kernel.unicode_arguments(given[1..]) ?? [])
+            },
+            "spec" => {
+                ams_kernel.settle_streams()
+                let .Some(arguments) = ams_kernel.unicode_arguments(given[1..]) else { return ams_spec.usage("an argument is not valid Unicode") }
+                ams_spec.run(arguments)
+            },
+            "sweep" => {
+                open_streams()
+                ams_sweep.run(ams_kernel.unicode_arguments(given[1..]) ?? [])
+            },
+            _ => {
+                open_streams()
+                ams_build.run(ams_kernel.unicode_arguments(given) ?? [])
+            },
+        }
+    }
+}
+
+/// Settles the streams of a command that starts processes of its own. A write to a pipe that nothing reads fails with a message of its own, in place of ending the process.
+priv fn open_streams() needs { std.sys.Host, ams_sweep.Posix } {
+    std.sys.Process.ignore_sigpipe()
+    ams_sweep.open_missing_streams()
+}

@@ -1,6 +1,6 @@
 """The gate of the Blood packages (`blood_build.PACKAGES`), `make blood-check`.
 
-It runs, and stops at the first that fails: `blood pkg fetch`, `blood check`, `blood lint`, every test of the packages once, a release build of each program, and the pytest modules that run those programs over readable cases and read what they write through fontTools and HarfBuzz (`PYTEST_MODULES`). The programs are built where `blood_build` keeps them, in `engine/blood-target`, by the modules that start them (`spec_exec`, `table_build_exec` and `sweep_binary`), so the pytest step runs the binaries the build step made and a local run relinks the binaries the cycle and the review server run; a program whose binary is the one its sources build is not built again. The pytest step runs from the repository root, without `goldens.VARIABLE`, in as many workers as a compile runs (`BLOOD_JOBS`, two unless the environment states a number); a glob of `PYTEST_MODULES` that matches no file is named in a line, and the step passes when none matches. The compiler is the one that `engine/package.lock` pins (`blood_build.find_compiler`), its workers are capped as a build's are unless the environment states a number (`blood_build.build_environment`), and the HarfBuzz source and the library that two of the programs link are put in place first (`blood_harfbuzz.ensure_package_source`).
+It runs, and stops at the first that fails: `blood pkg fetch`, `blood check`, `blood lint`, every test of the packages once, a release build of the program, and the pytest modules that run it over readable cases and read what it writes through fontTools and HarfBuzz (`PYTEST_MODULES`). The program is built where `blood_build` keeps it, in `engine/blood-target`, through `ams_program.ensure_built`, so the pytest step runs the binary the build step made and a local run relinks the binary the cycle and the review server run; a binary that is the one its sources build is not built again. The pytest step runs from the repository root, without `goldens.VARIABLE`, in as many workers as a compile runs (`BLOOD_JOBS`, two unless the environment states a number); a glob of `PYTEST_MODULES` that matches no file is named in a line, and the step passes when none matches. The compiler is the one that `engine/package.lock` pins (`blood_build.find_compiler`), its workers are capped as a build's are unless the environment states a number (`blood_build.build_environment`), and the HarfBuzz source and the library that the program links are put in place first (`blood_harfbuzz.ensure_package_source`).
 
 A lint warning does not fail the gate, since a new Blood release can bring new rules: the warnings are counted by rule, and only a finding of a higher severity fails it.
 
@@ -25,15 +25,14 @@ import time
 from collections import Counter
 from pathlib import Path
 
-from engine.pipeline import build_exec, kernel_exec, spec_exec, table_build_exec
 from engine.tools import (
+    ams_program,
     blood_build,
     blood_harfbuzz,
     blood_scratch,
     goldens,
     harfbuzz_source,
     peak_rss,
-    sweep_binary,
     write_meter,
 )
 from engine.tools.cycle_timings import CheckResult, record_check
@@ -47,15 +46,8 @@ NO_VERDICT_CACHE = "BLOOD_NO_VERDICT_CACHE"
 # The severities of a lint finding that do not fail the gate.
 WARNING = "warning"
 ADVICE = "advice"
-# The pytest modules of the last step, as globs under the repository root: the modules that run the release programs over the readable cases of the packages' `fixtures/`, and the readings of the compiled fonts.
+# The pytest modules of the last step, as globs under the repository root: the modules that run the release build of the program over the readable cases of the packages' `fixtures/`, and the readings of the compiled fonts.
 PYTEST_MODULES = ("engine/test_program_runs_*.py", "engine/test_compile_readings.py")
-# What building a program raises when it does not build.
-BUILD_ERRORS = (
-    build_exec.CompileError,
-    kernel_exec.KernelBuildError,
-    spec_exec.SpecBuildError,
-    sweep_binary.SweepBuildError,
-)
 
 
 class CheckError(RuntimeError):
@@ -110,15 +102,13 @@ def _lint(command: str) -> None:
         raise CheckError("blood lint found errors")
 
 
-def _build_programs() -> None:
-    """Build each program in `engine/blood-target` whose binary is not the one its sources build: the spec loader, the kernel before the build binary that starts it, and the sweep binary."""
-    print(f"building {', '.join(blood_build.PROGRAMS)} in {blood_build.TARGET}", flush=True)
+def _build_program() -> None:
+    """Build the program in `engine/blood-target` when its binary is not the one its sources build."""
+    print(f"building {blood_build.PROGRAM} in {blood_build.TARGET}", flush=True)
     try:
-        spec_exec.ensure_built()
-        table_build_exec.ensure_built()
-        sweep_binary.ensure_built()
-    except BUILD_ERRORS as error:
-        raise CheckError(f"a program did not build: {error}") from None
+        ams_program.ensure_built()
+    except ams_program.BuildError as error:
+        raise CheckError(str(error)) from None
 
 
 def pytest_files() -> tuple[list[str], list[str]]:
@@ -173,7 +163,7 @@ def check() -> None:
         _lint(command)
         # The flag lifts Blood's limit on how many tests one command may run.
         _step(command, "test", "--all-reaching")
-        _build_programs()
+        _build_program()
         try:
             _pytest()
         except CheckError:

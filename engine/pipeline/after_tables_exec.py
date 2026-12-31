@@ -1,4 +1,4 @@
-"""Run `ams-build after-tables` (`engine/build-blood/after_tables.blood`, whose opening comment specifies the run, the files, the lines and the answer, and `engine/build-blood/after_request.blood`, whose opening comment specifies the request), everything a build does once its tables are written, in one process of the build binary: the glyph chain with its emission and its compile of Senior Regular and Bold, read-back of the two fonts, and the kern inventory. A `--kern-only` pass and the accept's remake run it (`run_build._run_glyph_chain`), and so does `engine/tools/scratch_build.py`. A whole build makes the same run inside its own process (`run_build_exec`), whose request holds this one's.
+"""Run `ams after-tables` (`engine/build-blood/after_tables.blood`, whose opening comment specifies the run, the files, the lines and the answer, and `engine/build-blood/after_request.blood`, whose opening comment specifies the request), everything a build does once its tables are written, in one process: the glyph chain with its emission and its compile of Senior Regular and Bold, read-back of the two fonts, and the kern inventory. A `--kern-only` pass and the accept's remake run it (`run_build._run_glyph_chain`), and so does `engine/tools/scratch_build.py`. A whole build makes the same run inside its own process (`run_build_exec`), whose request holds this one's.
 
 `request_document` writes the request: the glyph chain's (`glyph_chain_exec.request_document`) with the build's emission and the compile of the whole Senior, the path of every file the run writes under the build directory, the layout-base leftover it removes, the commit its `[t] readback` line names, the checkout the glyph files lie under, and the kern inventory's section for a run that keeps or writes one. `run` writes it beside the spec's dump (`kernel_exec._spec_dump`) and runs the process to its end (`build_exec.follow`) with the kernel verbs' allocator environment (`kernel_exec._allocator_environment`, `MallocLargeCache=0` on macOS, without which the process keeps the pages its earlier phases freed, and more of them resident). Its `[phase]`, `[t]` and `[warn]` lines go to `say` as they come; any other line before a failure's message is a failure of its own. Its answer is decoded by `decode_answer`, which refuses anything that comment does not specify.
 
@@ -28,7 +28,7 @@ from engine.pipeline import (
     readback_exec,
 )
 from engine.pipeline.model import CellId, GlyphRecord, ResolvedSpec, feature_labels
-from engine.tools import console
+from engine.tools import ams_program, console
 from engine.tools.peak_rss import ReapedPeaks
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -107,7 +107,7 @@ TIMEOUT = 900
 STOP_SECONDS = 10.0
 
 
-class AfterTablesRunError(build_exec.RunError):
+class AfterTablesRunError(ams_program.RunError):
     """The process failed other than by refusing its input, or answered what its module docs do not specify."""
 
 
@@ -338,7 +338,7 @@ def run(
         say(line)
 
     try:
-        build_exec.ensure_built()
+        ams_program.ensure_built()
         dump = kernel_exec._spec_dump(spec)
         with tempfile.TemporaryDirectory() as scratch:
             request = request_document(

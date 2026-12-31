@@ -1,6 +1,6 @@
 """Build Mono and Junior, Regular and Bold, from the rune files and the non-Quikscript glyph files (`build_mono_and_junior`). The command that publishes the six shipped fonts into site/, engine/tools/build_fonts.py (`make all`), builds these two through it and takes Senior from run_build's build.
 
-Mono and Junior read the spec (`load_family_spec`), the font's non-Quikscript part (the glyph files `compile_exec.font_data` names) and, for Mono, Departure Mono's glyphs and layout tables, and nothing else: no settlement table, so they build while the tables are stale or absent. `ams-build` makes both fonts in one family request (`compile_exec.run`): it draws their Quikscript glyphs with the functions that draw Senior's, resolves Junior's kerning and compiles each font, Regular and Bold. The opening comment of `engine/build-blood/family.blood` says what each font holds and what the request refuses, and `engine/build-blood/junior.blood` gives Junior's Quikscript feature code.
+Mono and Junior read the spec (`load_family_spec`), the font's non-Quikscript part (the glyph files `compile_exec.font_data` names) and, for Mono, Departure Mono's glyphs and layout tables, and nothing else: no settlement table, so they build while the tables are stale or absent. The font builder makes both fonts in one family request (`compile_exec.run`): it draws their Quikscript glyphs with the functions that draw Senior's, resolves Junior's kerning and compiles each font, Regular and Bold. The opening comment of `engine/build-blood/family.blood` says what each font holds and what the request refuses, and `engine/build-blood/junior.blood` gives Junior's Quikscript feature code.
 """
 
 from __future__ import annotations
@@ -63,7 +63,7 @@ def family_request(spec: ResolvedSpec, dump: Path, outputs: dict, root: Path = R
 def build_mono_and_junior(
     out_dir: Path, fonts: Sequence[str] = ("mono", "junior"), root: Path = REPO_ROOT
 ) -> list[Path]:
-    """Build the fonts `fonts` names of Mono and Junior, Regular and Bold, from the runes and glyph files under `root` into `out_dir` under their shipped file names, in one family request, and return the font paths, Mono's first. A font whose bytes are already on disk is left alone, and the request replaces every font it writes or none (`write_files` in `engine/build-blood/compile.blood`). Raises `FamilyBuildError` while the alphabet switch is set, `compile_exec.FontCompileError` for what the binary refuses (`engine/build-blood/family.blood`), and `build_exec.RunError` for a binary that cannot answer."""
+    """Build the fonts `fonts` names of Mono and Junior, Regular and Bold, from the runes and glyph files under `root` into `out_dir` under their shipped file names, in one family request, and return the font paths, Mono's first. A font whose bytes are already on disk is left alone, and the request replaces every font it writes or none (`write_files` in `engine/build-blood/compile.blood`). Raises `FamilyBuildError` while the alphabet switch is set, `compile_exec.FontCompileError` for what the binary refuses (`engine/build-blood/family.blood`), and `ams_program.RunError` for a binary that cannot answer."""
     if not fonts:
         return []
     out_dir, root = Path(out_dir), Path(root)

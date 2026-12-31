@@ -1,4 +1,4 @@
-"""Runs of `ams-build compile` held to what they are for: every run of the case folders under `engine/build-blood/fixtures/compile-runs/` (read by `engine/fixtures/program_runs.py`) and the layouts past 64 KB that `engine/fixtures/large_layouts.py` generates, each run through the release binary and held to its hand-written `expect`.
+"""Runs of `ams compile` held to what they are for: every run of the case folders under `engine/build-blood/fixtures/compile-runs/` (read by `engine/fixtures/program_runs.py`) and the layouts past 64 KB that `engine/fixtures/large_layouts.py` generates, each run through the release binary and held to its hand-written `expect`.
 
 `expect` holds `status`; `refused`, a phrase of the one line a refusal says on stderr, for every refusal, which also writes no file; `wrote`, the names of the files a run writes; `printed`, phrases of its stdout, with `@AT@` for the run's folder; `same`, files of the run's folder, each with the bytes of a file that an earlier run of the case writes, named as `made` names one, which holds a kern recompile to the fonts a whole compile of the same code writes; `spliced`, by the name of a font the run writes, the `source` font of the run's folder that it recompiles and `kern`, the font of a whole compile, named as `made` names one, whose rune kern lookups it takes, or null for none, which holds a kern recompile of a source whose layout tables the project's code does not compile to what it keeps and what it replaces (`spliced`); `reading`, the case of `engine/fixtures/make_compile_readings.py` that compiles the same run, which `engine/test_compile_readings.py` holds to its fontTools reading; and `tables`, by the name of a font the run writes, facts that fontTools and HarfBuzz read in it, which share no code with the compile (`FACTS`). A success answers one line of JSON that names each font it wrote, at its path in the run's folder, with its size, its glyph count and its table directory, each of which fontTools reads in the font too.
 
@@ -28,6 +28,7 @@ from fontTools.ttLib import TTFont
 from engine.fixtures import compile_edits  # noqa: F401  (registers the edits the case folders name in `made`)
 from engine.fixtures import large_layouts, make_compile_readings, program_runs
 from engine.pipeline import build_exec
+from engine.tools import ams_program
 
 HOME = program_runs.ENGINE / "build-blood" / "fixtures" / "compile-runs"
 LAYOUT = ("GSUB", "GPOS")
@@ -48,13 +49,13 @@ RUNS = {run.name: run for run in _runs()}
 @pytest.fixture(scope="module", autouse=True)
 def _built() -> None:
     logging.getLogger("fontTools").setLevel(logging.ERROR)
-    build_exec.ensure_built()
+    ams_program.ensure_built()
 
 
 def _invoke(run: program_runs.ProgramRun, at: Path) -> Any:
     arguments = [argument.replace(program_runs.AT, str(at)) for argument in run.arguments]
     assert (
-        run.program == "ams-build" and arguments[:1] == ["compile"] and not run.input and not run.goes_on
+        run.program == "build" and arguments[:1] == ["compile"] and not run.input and not run.goes_on
     ), run.name
     return build_exec.invoke(arguments)
 
@@ -595,7 +596,7 @@ def check(run: program_runs.ProgramRun, at: Path, done: Any, laid: frozenset[str
     )
     if "refused" in expect:
         assert done.returncode == 1 and done.stdout == b""
-        assert said.startswith("ams-build: ") and said.count("\n") == 1, said
+        assert said.startswith("ams: ") and said.count("\n") == 1, said
         assert expect["refused"] in said, said
         assert written == []
         return

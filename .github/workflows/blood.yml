@@ -10,9 +10,7 @@ on:
       - 'engine/kernel-blood/**'
       - 'engine/sweep-blood/**'
       - 'engine/build-blood/**'
-      - 'engine/spec-main-blood/**'
-      - 'engine/kernel-main-blood/**'
-      - 'engine/sweep-main-blood/**'
+      - 'engine/ams-blood/**'
       - 'engine/workspace.blood'
       - 'engine/package.lock'
       - 'engine/schema/**'
@@ -23,6 +21,7 @@ on:
       - 'engine/review/fixtures/verdict-record-samples.json'
       - 'reference/DepartureMono-Regular.otf'
       - 'doc/glyph-names.md'
+      - 'engine/tools/ams_program.py'
       - 'engine/tools/blood_build.py'
       - 'engine/tools/blood_check.py'
       - 'engine/tools/blood_harfbuzz.py'
@@ -112,9 +111,7 @@ on:
       - 'engine/kernel-blood/**'
       - 'engine/sweep-blood/**'
       - 'engine/build-blood/**'
-      - 'engine/spec-main-blood/**'
-      - 'engine/kernel-main-blood/**'
-      - 'engine/sweep-main-blood/**'
+      - 'engine/ams-blood/**'
       - 'engine/workspace.blood'
       - 'engine/package.lock'
       - 'engine/schema/**'
@@ -125,6 +122,7 @@ on:
       - 'engine/review/fixtures/verdict-record-samples.json'
       - 'reference/DepartureMono-Regular.otf'
       - 'doc/glyph-names.md'
+      - 'engine/tools/ams_program.py'
       - 'engine/tools/blood_build.py'
       - 'engine/tools/blood_check.py'
       - 'engine/tools/blood_harfbuzz.py'
@@ -217,7 +215,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # The gate of the Blood packages (`make blood-check`), on each platform the fleet builds on. The tests read the schemas, the glyph-name map, the letter table of doc/glyph-names.md, Departure Mono and a few of the review app's fixtures beside the packages, and two of the programs link a library compiled from the HarfBuzz source that uv.lock pins, so a change to any of those runs it too. Its last step runs the pytest modules that start the release programs over readable cases (`PYTEST_MODULES` in engine/tools/blood_check.py), so a change to those modules, to the fixtures and writers under engine/fixtures/, to the two conftest files, or to any other module whose functions that step calls, which build and start the programs, make the session builds and the read-back cases' fonts and work out what the runs are held to, or guard every pytest session and start its pyright check from the root conftest.py, or to a module that one of those imports at module level, runs it as well; engine/tools/owed_gates.py says which those are and why they are named one by one.
+  # The gate of the Blood packages (`make blood-check`), on each platform the fleet builds on. The tests read the schemas, the glyph-name map, the letter table of doc/glyph-names.md, Departure Mono and a few of the review app's fixtures beside the packages, and the program links a library compiled from the HarfBuzz source that uv.lock pins, so a change to any of those runs it too. Its last step runs the pytest modules that run the release build of the program over readable cases (`PYTEST_MODULES` in engine/tools/blood_check.py), so a change to those modules, to the fixtures and writers under engine/fixtures/, to the two conftest files, or to any other module whose functions that step calls, which build and start the program, make the session builds and the read-back cases' fonts and work out what the runs are held to, or guard every pytest session and start its pyright check from the root conftest.py, or to a module that one of those imports at module level, runs it as well; engine/tools/owed_gates.py says which those are and why they are named one by one.
   gate:
     strategy:
       fail-fast: false

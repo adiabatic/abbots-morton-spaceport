@@ -1,4 +1,4 @@
-"""Tests, on synthetic runes, for how `spec_load` gives a ligature its trailing component's outgoing stroke (exit rows, exit policy, and exit unlocks) while the ligature keeps its own geometry. Every spec a test loads also goes through the build binary's ligature outgoing check (`_checked_by_the_binary`), which may find a mismatch or a refusal in it but must not fault on it."""
+"""Tests, on synthetic runes, for how `spec_load` gives a ligature its trailing component's outgoing stroke (exit rows, exit policy, and exit unlocks) while the ligature keeps its own geometry. Every spec a test loads also goes through `ams ligature-outgoing`, the build's ligature outgoing check (`_checked_by_the_binary`), which may find a mismatch or a refusal in it but must not fault on it."""
 
 import warnings
 from copy import deepcopy
@@ -39,7 +39,7 @@ def _registry(runes: dict) -> str:
 
 
 def _load(tmp_path: Path, runes: dict) -> model.ResolvedSpec:
-    """Load the runes, then run the build binary's ligature outgoing check over what loaded (`_checked_by_the_binary`)."""
+    """Load the runes, then run `ams ligature-outgoing` over what loaded (`_checked_by_the_binary`)."""
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", spec_load.SpecWarning)
         spec = load_tmp_spec(tmp_path, _texts(runes), _registry(runes))

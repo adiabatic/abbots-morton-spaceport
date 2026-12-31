@@ -1,4 +1,4 @@
-"""Build the review app's output directory, engine/out/review/: the table-diff corpus (`build_table_diff`), the accepted build as a snapshot holds it (`engine/review/snapshot.py`) against a build, which the sweep binary builds (`ams-sweep review-corpus`, through `engine/review/review_corpus.py`; the head of `engine/sweep-blood/review_corpus.blood` describes the build), written as one unit shard per class, copies of both fonts, the static app files and, last, manifest.json, once the corpus passes its contract check (`engine/sweep-blood/review_check.blood`). `refresh-assets` copies the static app files over an existing corpus and restamps only that fingerprint component, without rebuilding any unit. A build into engine/out/review/ refuses while a review server that may serve this checkout listens (`refuse_the_served_corpus`); the artifact cycle builds beside it, at engine/out/review.next. Every form of the command refuses while the alphabet switch (`spec_load.RUNES_ENV`) is set outside the fault kit (`spec_load.small_alphabet_refusal`).
+"""Build the review app's output directory, engine/out/review/: the table-diff corpus (`build_table_diff`), the accepted build as a snapshot holds it (`engine/review/snapshot.py`) against a build, which the program builds (`ams sweep review-corpus`, through `engine/review/review_corpus.py`; the head of `engine/sweep-blood/review_corpus.blood` describes the build), written as one unit shard per class, copies of both fonts, the static app files and, last, manifest.json, once the corpus passes its contract check (`engine/sweep-blood/review_check.blood`). `refresh-assets` copies the static app files over an existing corpus and restamps only that fingerprint component, without rebuilding any unit. A build into engine/out/review/ refuses while a review server that may serve this checkout listens (`refuse_the_served_corpus`); the artifact cycle builds beside it, at engine/out/review.next. Every form of the command refuses while the alphabet switch (`spec_load.RUNES_ENV`) is set outside the fault kit (`spec_load.small_alphabet_refusal`).
 
 Usage:
     uv run python -m engine.review.build [--snapshot <dir>] [--new engine/out/build] [--out <dir>] [--scan-threads N]
@@ -18,7 +18,7 @@ from pathlib import Path
 from engine.pipeline import fingerprint, output_sink, spec_load
 from engine.review import review_corpus, shards, snapshot, sweep_record
 from engine.review.audit import BATCH_SIZE
-from engine.tools import console, sweep_binary
+from engine.tools import ams_program, console
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 DEFAULT_OUT = REPO_ROOT / "engine" / "out" / "review"
@@ -52,7 +52,7 @@ def _sha256(path: Path) -> str:
 
 
 def copy_static(out_dir: Path, static_dir: Path = STATIC_DIR) -> list[str]:
-    """Copy the static app files (`fingerprint.static_files`) into `out_dir`, and a fallback `index.html` naming the build and serve commands when the listing holds no `index.html`, and return their paths relative to it. Each file is renamed into place (`output_sink.replace_output`), so a tab that fetches it mid-copy gets the old bytes or the new ones, and one that already holds the bytes it would get is left in place. The corpus build copies the same files the same way in the sweep binary."""
+    """Copy the static app files (`fingerprint.static_files`) into `out_dir`, and a fallback `index.html` naming the build and serve commands when the listing holds no `index.html`, and return their paths relative to it. Each file is renamed into place (`output_sink.replace_output`), so a tab that fetches it mid-copy gets the old bytes or the new ones, and one that already holds the bytes it would get is left in place. `ams sweep review-corpus` copies the same files the same way."""
     copied: list[str] = []
     if static_dir.is_dir():
         for source in fingerprint.static_files(static_dir):
@@ -135,7 +135,7 @@ def build_table_diff(
     accept_method: str = sweep_record.METHOD,
     scan_threads: int | None = None,
 ) -> dict:
-    """Build the table-diff corpus into `out_dir` in the sweep binary (`review_corpus.build_corpus`) and return its manifest: the accepted build in `snapshot_dir` (a snapshot, `engine/review/snapshot.py`) against the build in `new_dir`, its tables, windows heads, `Senior-Regular.otf` (or `after_font`), `kern.tsv` and kerning inventory, each unit one visible change, found with `context` letters of context around each changed letter by a candidate scan `scan_threads` threads wide (None derives the width, `review_corpus.scan_threads`), the spec `spec`, or the store under `repo_root`, spelling the changed letters. `sweep_path` is where the accept's sweep writes its record (`engine/review/sweep_record.py`; the command passes the checkout's, and None reads none): when the record there is the one for these inputs, swept by `accept_method` beside this `context`, each configuration's texts it found are candidates beside the certificates. An empty diff gives a corpus with no units, and so does a `snapshot_dir` of None, the build of a machine with no snapshot, whose manifest's `baseline` says no snapshot is present and whose before font is the after font. `out_dir` is made first, so a build refused before the binary runs leaves it as a refused build in the binary does. A snapshot or an input the build refuses, and a build the binary cannot finish, end it with `SystemExit` and the message that says why (`review_corpus.CorpusRefusal`). It prints the orphan shards the build deleted, if any, its summary line (`review_corpus.summary_line`) and what differs between the fonts that no unit shows (`review_corpus.unshown_lines`)."""
+    """Build the table-diff corpus into `out_dir` with `ams sweep review-corpus` (`review_corpus.build_corpus`) and return its manifest: the accepted build in `snapshot_dir` (a snapshot, `engine/review/snapshot.py`) against the build in `new_dir`, its tables, windows heads, `Senior-Regular.otf` (or `after_font`), `kern.tsv` and kerning inventory, each unit one visible change, found with `context` letters of context around each changed letter by a candidate scan `scan_threads` threads wide (None derives the width, `review_corpus.scan_threads`), the spec `spec`, or the store under `repo_root`, spelling the changed letters. `sweep_path` is where the accept's sweep writes its record (`engine/review/sweep_record.py`; the command passes the checkout's, and None reads none): when the record there is the one for these inputs, swept by `accept_method` beside this `context`, each configuration's texts it found are candidates beside the certificates. An empty diff gives a corpus with no units, and so does a `snapshot_dir` of None, the build of a machine with no snapshot, whose manifest's `baseline` says no snapshot is present and whose before font is the after font. `out_dir` is made first, so a build refused before the binary runs leaves it as a refused build in the binary does. A snapshot or an input the build refuses, and a build the binary cannot finish, end it with `SystemExit` and the message that says why (`review_corpus.CorpusRefusal`). It prints the orphan shards the build deleted, if any, its summary line (`review_corpus.summary_line`) and what differs between the fonts that no unit shows (`review_corpus.unshown_lines`)."""
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     try:
@@ -216,7 +216,7 @@ def review_server_root(port: int = REVIEW_SERVER_PORT) -> str | None:
 
 
 def refuse_the_served_corpus(out: Path) -> None:
-    """Refuse a build into the corpus the review server serves while the server listens. A build rewrites the files the open tabs load and restamps the manifest their saves are keyed on; the artifact cycle builds beside the served corpus and lands the result with the verdict store (`landing.land_argv`, the sweep binary's land), which keeps the tabs working. A build into any other directory, a build while the listening server names another checkout as its root (`review_server_root`), such as a worktree's first pass beside the main checkout's server, and `refresh-assets`, which renames each file into place, are allowed; a server that names no root may serve this checkout, so it blocks the build. So is a build into a served corpus with no manifest (a first run, after engine/out/review was deleted under a running server), which no tab can have loaded, and which the artifact cycle builds in place because it has nothing to land beside."""
+    """Refuse a build into the corpus the review server serves while the server listens. A build rewrites the files the open tabs load and restamps the manifest their saves are keyed on; the artifact cycle builds beside the served corpus and lands the result with the verdict store (`landing.land_argv`, `ams sweep land`), which keeps the tabs working. A build into any other directory, a build while the listening server names another checkout as its root (`review_server_root`), such as a worktree's first pass beside the main checkout's server, and `refresh-assets`, which renames each file into place, are allowed; a server that names no root may serve this checkout, so it blocks the build. So is a build into a served corpus with no manifest (a first run, after engine/out/review was deleted under a running server), which no tab can have loaded, and which the artifact cycle builds in place because it has nothing to land beside."""
     if Path(out).resolve() != DEFAULT_OUT.resolve() or not (DEFAULT_OUT / "manifest.json").exists():
         return
     if not review_server_listening():
@@ -293,7 +293,7 @@ def main(argv: list[str] | None = None) -> None:
             )
     except snapshot.SnapshotError as error:
         raise SystemExit(f"review.build: {error}") from None
-    except (sweep_binary.SweepBuildError, sweep_binary.SweepRunError) as error:
+    except (ams_program.BuildError, ams_program.RunError) as error:
         raise SystemExit(f"review.build: the sweep binary failed: {error}") from None
     totals = manifest["totals"]
     print(

@@ -1,4 +1,4 @@
-"""Tests for `make blood-compare` (`engine/tools/blood_compare.py`): what it reports of two builds, what each build is compiled from and where, what a run deletes, and what it says when there is nothing to compare; and, with `--runs`, what the two sides' programs leave over the same laid inputs, a font named by the tables that differ, and the commits whose runs cannot differ. The compiler is a stand-in, so none of it needs `blood`."""
+"""Tests for `make blood-compare` (`engine/tools/blood_compare.py`): what it reports of two builds, what each build is compiled from and where, what a run deletes, and what it says when there is nothing to compare; and, with `--runs`, what the two sides' runs leave over the same laid inputs, a font named by the tables that differ, and the commits whose runs cannot differ. The compiler is a stand-in, so none of it needs `blood`."""
 
 import json
 import os
@@ -12,10 +12,17 @@ from pathlib import Path
 
 import pytest
 
-from engine.test_blood_build import LOCK_TEXT, MODULES, PIN, REPO_ROOT
+from engine.test_blood_build import LOCK_TEXT, PIN, REPO_ROOT
 from engine.test_blood_build import checkout as checkout
 from engine.fixtures import program_runs
-from engine.tools import blood_build, blood_compare, blood_harfbuzz, build_record, harfbuzz_source
+from engine.tools import (
+    ams_program,
+    blood_build,
+    blood_compare,
+    blood_harfbuzz,
+    build_record,
+    harfbuzz_source,
+)
 
 # The Blood version that the tests compare `PIN` with.
 OLD = "0.0.6"
@@ -206,12 +213,13 @@ chmod +x "$4"
             inner.chdir(options["cwd"])
             inner.setattr(blood_compare, "ROOT", options["cwd"])
             inner.setattr(blood_build, "REPO_ROOT", options["cwd"])
-            for name, module in MODULES.items():
-                target = options["cwd"] / blood_build.TARGET
-                inner.setattr(module, "REPO_ROOT", options["cwd"])
-                inner.setattr(module, "BINARY", target / name)
-                inner.setattr(module, "LOCK_PATH", target / f".{name}-relink.lock")
-                inner.setattr(module, "_BUILT", False)
+            inner.setattr(ams_program, "REPO_ROOT", options["cwd"])
+            inner.setattr(
+                ams_program, "sources_digest", lambda: blood_build.sources_digest(blood_build.REPO_ROOT)
+            )
+            inner.setattr(ams_program, "BINARY", blood_build.binary())
+            inner.setattr(ams_program, "LOCK_PATH", blood_build.relink_lock())
+            inner.setattr(ams_program, "_BUILT", False)
             status = blood_compare.main(command[command.index(flag) :])
         return subprocess.CompletedProcess(command, status)
 
@@ -244,9 +252,8 @@ def commands(root: Path, verb: str) -> list[str]:
 
 
 def test_two_blood_versions_share_no_program_and_no_store(two_versions, capsys):
-    """The other version compiles the same sources in a checkout of its own, and leaves this one's programs, records, store and lock as an ordinary build left them."""
-    for module in MODULES.values():
-        module.build_binary()
+    """The other version compiles the same sources in a checkout of its own, and leaves this one's program, record, store and lock as an ordinary build left them."""
+    ams_program.build_binary()
     engine = two_versions / "engine"
     before = {path: path.read_bytes() for path in engine.rglob("*") if path.is_file()}
     assert blood_compare.main([OLD]) == 0
@@ -259,22 +266,19 @@ def test_two_blood_versions_share_no_program_and_no_store(two_versions, capsys):
     assert blood_build.pinned_version(other) == OLD
     for root, version in ((two_versions, PIN), (other, OLD)):
         assert set((root / "engine" / ".blood" / "store").read_text().split()) == {version}
-        for name in MODULES:
-            assert f"# {version}\n" in (root / blood_build.TARGET / name).read_text()
+        assert f"# {version}\n" in (root / blood_build.TARGET / blood_build.PROGRAM).read_text()
 
 
-@pytest.mark.parametrize("name", MODULES)
-def test_a_program_of_the_other_version_is_current_for_no_build_here(name, two_versions):
-    """Even in the place of this checkout's own program, record and all, the other version's is compiled again, since the digest of a program's sources covers the lock."""
+def test_a_program_of_the_other_version_is_current_for_no_build_here(two_versions):
+    """Even in the place of this checkout's own program, record and all, the other version's is compiled again, since the digest of the program's sources covers the lock."""
     assert blood_compare.main([OLD]) == 0
-    module = MODULES[name]
-    other = blood_compare.HOME / f"checkout-{OLD}-today" / blood_build.TARGET / name
+    other = blood_compare.HOME / f"checkout-{OLD}-today" / blood_build.TARGET / blood_build.PROGRAM
     for path in (other, build_record.record_path(other)):
-        path.copy(module.BINARY.with_name(path.name))
-    record = build_record.record_path(module.BINARY)
-    assert not build_record.current(module.BINARY, record, module.sources_digest())
-    module.build_binary()
-    assert f"# {PIN}\n" in module.BINARY.read_text()
+        path.copy(ams_program.BINARY.with_name(path.name))
+    record = build_record.record_path(ams_program.BINARY)
+    assert not build_record.current(ams_program.BINARY, record, ams_program.sources_digest())
+    ams_program.build_binary()
+    assert f"# {PIN}\n" in ams_program.BINARY.read_text()
 
 
 def test_a_run_deletes_what_the_run_before_made_and_nothing_else(two_versions):
@@ -385,7 +389,7 @@ def test_a_link_in_a_kept_checkout_takes_no_package_file_of_the_commit(link, tex
 
 
 def test_a_repeat_compiles_nothing_on_the_other_side_until_a_source_changes(two_versions):
-    """The kept checkout's programs are current for its sources, so a second run with no edit between starts no compile there and leaves each file whose source is unchanged unwritten, apart from the lock, which a version's checkout takes from this one and makes again for its version, and an edit of a package in the work tree reaches it on the next, even one that keeps the file's size and modification time, and so does a change of a file's permission bits alone."""
+    """The kept checkout's program is current for its sources, so a second run with no edit between starts no compile there and leaves each file whose source is unchanged unwritten, apart from the lock, which a version's checkout takes from this one and makes again for its version, and an edit of a package in the work tree reaches it on the next, even one that keeps the file's size and modification time, and so does a change of a file's permission bits alone."""
     checkout = blood_compare.HOME / f"checkout-{OLD}-today"
     store = checkout / "engine" / ".blood" / "store"
     copied = checkout / "engine" / "kernel-blood" / "main.blood"
@@ -534,7 +538,7 @@ def test_a_change_to_the_packages_alone_is_compared_as_one_compilers(change, two
 
 
 def test_a_build_by_another_compiler_than_the_one_meant_fails(two_versions, monkeypatch, capsys):
-    """Each child says which version compiled its programs."""
+    """Each child says which version compiled its program."""
     monkeypatch.setattr(blood_compare, "_compiler", lambda: PIN)
     assert blood_compare.main([OLD]) == 2
     said = capsys.readouterr().err
@@ -607,7 +611,7 @@ def test_what_the_other_version_lacks_is_one_line_and_downloads_nothing(against,
 
 
 def test_a_build_that_would_run_another_checkouts_code_stops(tmp_path):
-    """A `PYTHONPATH` that names this checkout, under a setting that keeps the current directory out of the search, would otherwise have both builds run one checkout's programs, and agree."""
+    """A `PYTHONPATH` that names this checkout, under a setting that keeps the current directory out of the search, would otherwise have both builds run one checkout's program, and agree."""
     ran = subprocess.run(
         [sys.executable, "-P", "-m", "engine.tools.blood_compare", "--build", "out", "answer.json"],
         cwd=tmp_path,
@@ -654,11 +658,11 @@ def test_a_font_that_differs_is_named_by_its_tables_that_differ():
 
 
 def stand_in_runs(scratch: Path) -> list[program_runs.ProgramRun]:
-    """Runs of the stand-in programs of `runs`: a case of two runs, the second going on in the first one's folder, and one whose second run reads an edit of what its first wrote, beside a file of a session build."""
+    """Runs of the stand-in program of `runs`: a case of two runs, the second going on in the first one's folder, and one whose second run reads an edit of what its first wrote, beside a file of a session build."""
     (scratch / "mini").mkdir()
     (scratch / "mini" / "built.otf").write_bytes(b"built")
 
-    def run(name, *, goes_on=False, files=None, made=None, program="ams-build"):
+    def run(name, *, goes_on=False, files=None, made=None, program="build"):
         return program_runs.ProgramRun(
             name=name,
             program=program,
@@ -672,7 +676,7 @@ def stand_in_runs(scratch: Path) -> list[program_runs.ProgramRun]:
 
     return [
         run("c/first", files={"in.txt": b"in @AT@\n"}),
-        run("c/second", goes_on=True, files={"in.txt": b"more\n"}, program="ams-sweep"),
+        run("c/second", goes_on=True, files={"in.txt": b"more\n"}, program="sweep"),
         run("d/gold", files={"in.txt": b""}),
         run(
             "d/edited",
@@ -684,7 +688,7 @@ def stand_in_runs(scratch: Path) -> list[program_runs.ProgramRun]:
 
 @pytest.fixture
 def runs(two_versions, monkeypatch) -> Path:
-    """`two_versions`, whose `--runs` lays `stand_in_runs`, and names a source that does not exist. Each program, once compiled, prints its checkout's kernel source, the file its first argument names, its folder, and a `base.txt` and an `f.otf` beside it, and writes the kernel source to `wrote.txt`."""
+    """`two_versions`, whose `--runs` lays `stand_in_runs`, and names a source that does not exist. Each side's program, once compiled, prints its checkout's kernel source, the file its last argument names, its folder, and a `base.txt` and an `f.otf` beside it, and writes the kernel source to `wrote.txt`."""
     source = types.ModuleType("stand_in_runs")
     setattr(source, "program_runs", stand_in_runs)
     monkeypatch.setitem(sys.modules, "stand_in_runs", source)
@@ -695,13 +699,12 @@ def runs(two_versions, monkeypatch) -> Path:
     def compile_programs():
         compiled()
         kernel = blood_compare.ROOT / "engine" / "kernel-blood" / "main.blood"
-        for name in MODULES:
-            program = blood_build.binary(name)
-            program.write_text(
-                f'#!/bin/sh\ncat "{kernel}"\ncat "$1"\necho "$PWD"\ncat base.txt f.otf 2>/dev/null\ncat "{kernel}" > wrote.txt\necho told >&2\n',
-                encoding="utf-8",
-            )
-            program.chmod(0o755)
+        program = blood_build.binary()
+        program.write_text(
+            f'#!/bin/sh\nfor last; do :; done\ncat "{kernel}"\ncat "$last"\necho "$PWD"\ncat base.txt f.otf 2>/dev/null\ncat "{kernel}" > wrote.txt\necho told >&2\n',
+            encoding="utf-8",
+        )
+        program.chmod(0o755)
 
     monkeypatch.setattr(blood_compare, "compile_programs", compile_programs)
     return two_versions
@@ -730,7 +733,7 @@ print(json.dumps([sorted(named), sorted(named - program_runs.EDITS.keys())]))
 
 
 def test_the_runs_of_a_change_that_changes_no_output_agree(runs, capsys):
-    """An edit of a source that the programs' output does not show is compared, and both sides record the same answers, with each run's folder as `@AT@`."""
+    """An edit of a source that the program's output does not show is compared, and both sides record the same answers, with each run's folder as `@AT@`."""
     commit_all(runs)
     (runs / "engine" / "spec-blood" / "main.blood").write_text("spec-blood, with a comment\n")
     assert blood_compare.main(["--runs"]) == 0
@@ -814,7 +817,7 @@ def test_a_recorded_answer_masks_the_values_its_run_names_and_drops_the_lines_th
 
 
 def test_a_side_records_its_runs_without_what_differs_from_run_to_run(runs, monkeypatch, capsys):
-    """Each program prints its process id as `seconds`, on a `[t] ` line and on its standard error, so that the two sides agree where a run masks it and differ where it does not; it tells the counts file it is given, and deletes `doomed.txt`."""
+    """Each side's program prints its process id as `seconds`, on a `[t] ` line and on its standard error, so that the two sides agree where a run masks it and differ where it does not; it tells the counts file it is given, and deletes `doomed.txt`."""
 
     def varying(scratch):
         def run(name, *, program, files, masks=(), told=True):
@@ -832,15 +835,15 @@ def test_a_side_records_its_runs_without_what_differs_from_run_to_run(runs, monk
             )
 
         return [
-            run("m/masked", program="ams-sweep", files={"in.txt": b"masked\n"}, masks=("seconds",)),
+            run("m/masked", program="sweep", files={"in.txt": b"masked\n"}, masks=("seconds",)),
             run(
                 "m/quiet",
-                program="ams-build",
+                program="build",
                 files={"in.txt": b"", "doomed.txt": b"x"},
                 masks=("seconds",),
                 told=False,
             ),
-            run("m/bare", program="ams-build", files={"in.txt": b""}),
+            run("m/bare", program="build", files={"in.txt": b""}),
         ]
 
     monkeypatch.setattr(sys.modules["stand_in_runs"], "program_runs", varying)
@@ -849,13 +852,12 @@ def test_a_side_records_its_runs_without_what_differs_from_run_to_run(runs, monk
 
     def compile_programs():
         compiled()
-        for name in MODULES:
-            program = blood_build.binary(name)
-            program.write_text(
-                '#!/bin/sh\ncat "$1"\necho "{\\"seconds\\": $$, \\"runes\\": 3}"\necho "[t] took $$ ms"\necho "counts ${AMS_OUTPUT_COUNTS:-none}"\necho "pid $$" >&2\nrm -f doomed.txt\n',
-                encoding="utf-8",
-            )
-            program.chmod(0o755)
+        program = blood_build.binary()
+        program.write_text(
+            '#!/bin/sh\nfor last; do :; done\ncat "$last"\necho "{\\"seconds\\": $$, \\"runes\\": 3}"\necho "[t] took $$ ms"\necho "counts ${AMS_OUTPUT_COUNTS:-none}"\necho "pid $$" >&2\nrm -f doomed.txt\n',
+            encoding="utf-8",
+        )
+        program.chmod(0o755)
 
     monkeypatch.setattr(blood_compare, "compile_programs", compile_programs)
     commit_all(runs)

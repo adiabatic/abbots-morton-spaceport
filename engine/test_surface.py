@@ -1,4 +1,4 @@
-"""Tests for engine/pipeline/surface.py's cell enumeration under feature configurations and its check of `cells:` rows, and for how `ams-build` draws a cell of the checked-in runes (`minting.realized`): its drawing bound in the order explicit `cells:` row, then side bindings, then the base drawing, its anchors and stubs, and the error for disagreeing side bindings. Most tests use the checked-in spec; the tests that load a rune text of their own use a synthetic rune."""
+"""Tests for engine/pipeline/surface.py's cell enumeration under feature configurations and its check of `cells:` rows, and for how `ams draw` draws a cell of the checked-in runes (`minting.realized`): its drawing bound in the order explicit `cells:` row, then side bindings, then the base drawing, its anchors and stubs, and the error for disagreeing side bindings. Most tests use the checked-in spec; the tests that load a rune text of their own use a synthetic rune."""
 
 import textwrap
 import warnings
@@ -100,7 +100,7 @@ def test_qspea_pairings_and_dip_cells(spec):
 
 
 def drawn(spec, cell: CellId):
-    """The cell's glyph record as `ams-build` draws it (`minting.realized`)."""
+    """The cell's glyph record as `ams draw` draws it (`minting.realized`)."""
     return minting.realized(spec, [cell])[cell]
 
 

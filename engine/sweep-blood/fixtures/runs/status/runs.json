@@ -882,7 +882,7 @@
   "input": "{\"format\": \"ams-review-status-request/1\", \"repo_root\": \"@AT@\", \"review_dir\": \"@AT@/engine/out/review\", \"build_out\": \"@AT@/engine/out/build\", \"autosave\": \"@AT@/verdicts-autosave.json\", \"cycle_summary\": \"@AT@/engine/out/cycle_summary.json\", \"pointer\": \"@AT@/engine/review-snapshot.json\", \"snapshot_home\": \"@AT@/home\", \"human_ids\": null, \"components\": {\"snapshot\": \"s\", \"tables\": \"t\", \"font_inputs\": \"f\", \"review_code\": \"r\", \"static\": \"x\", \"accept_sweep\": \"a\"}, \"git\": {\"commit\": null, \"digest\": null}, \"more\": 1}",
   "expect": {
    "status": 1,
-   "refused": "ams-sweep: -: the request's fields are [\"autosave\", \"build_out\", \"components\", \"cycle_summary\", \"format\", \"git\", \"human_ids\", \"more\","
+   "refused": "ams sweep: -: the request's fields are [\"autosave\", \"build_out\", \"components\", \"cycle_summary\", \"format\", \"git\", \"human_ids\", \"more\","
   }
  },
  {
@@ -893,7 +893,7 @@
   ],
   "expect": {
    "status": 2,
-   "refused": "usage: ams-sweep shape <font> <texts>"
+   "refused": "usage: ams sweep shape <font> <texts>"
   }
  },
  {
@@ -2087,7 +2087,7 @@
   "input": "{not json",
   "expect": {
    "status": 1,
-   "refused": "ams-sweep: -: the request is not JSON: key must be a string at line 1 column 2"
+   "refused": "ams sweep: -: the request is not JSON: key must be a string at line 1 column 2"
   }
  },
  {
@@ -2099,7 +2099,7 @@
   "input": "{\"format\": \"ams-review-status-request/0\", \"repo_root\": \"@AT@\", \"review_dir\": \"@AT@/engine/out/review\", \"build_out\": \"@AT@/engine/out/build\", \"autosave\": \"@AT@/verdicts-autosave.json\", \"cycle_summary\": \"@AT@/engine/out/cycle_summary.json\", \"pointer\": \"@AT@/engine/review-snapshot.json\", \"snapshot_home\": \"@AT@/home\", \"human_ids\": null, \"components\": {\"snapshot\": \"s\", \"tables\": \"t\", \"font_inputs\": \"f\", \"review_code\": \"r\", \"static\": \"x\", \"accept_sweep\": \"a\"}, \"git\": {\"commit\": null, \"digest\": null}}",
   "expect": {
    "status": 1,
-   "refused": "ams-sweep: -: the request is not an ams-review-status-request/1 request"
+   "refused": "ams sweep: -: the request is not an ams-review-status-request/1 request"
   }
  },
  {
@@ -2111,7 +2111,7 @@
   "input": "{\"format\": \"ams-review-status-request/1\", \"repo_root\": \"@AT@\", \"review_dir\": \"@AT@/engine/out/review\", \"build_out\": \"@AT@/engine/out/build\", \"autosave\": \"@AT@/verdicts-autosave.json\", \"cycle_summary\": \"@AT@/engine/out/cycle_summary.json\", \"pointer\": \"@AT@/engine/review-snapshot.json\", \"snapshot_home\": \"@AT@/home\", \"human_ids\": [1], \"components\": {\"snapshot\": \"s\", \"tables\": \"t\", \"font_inputs\": \"f\", \"review_code\": \"r\", \"static\": \"x\", \"accept_sweep\": \"a\"}, \"git\": {\"commit\": null, \"digest\": null}}",
   "expect": {
    "status": 1,
-   "refused": "ams-sweep: -: `human_ids` holds an id that is not a string"
+   "refused": "ams sweep: -: `human_ids` holds an id that is not a string"
   }
  },
  {

@@ -1,4 +1,4 @@
-// `ams-build kern-inventory`: the kern inventory, `kern-inventory.json`, which holds the witness texts that the review app's kerning view draws. A build makes its inventory over the glyph chain's minted cells, through the same functions as this command: [`read_inventory_sources`], the keep check and [`write_inventory`].
+// `ams kern-inventory`: the kern inventory, `kern-inventory.json`, which holds the witness texts that the review app's kerning view draws. A build makes its inventory over the glyph chain's minted cells, through the same functions as this command: [`read_inventory_sources`], the keep check and [`write_inventory`].
 //
 // **The request** is one JSON object, `ams-kern-inventory-request/2`, with the glyph chain's fields but `emit` and `compile`, with every `outputs` path null and `answered` empty, and an `inventory` section of exactly `pages`, the Manual's pages as `{"name", "path"}` in the order of `kern_inventory.MANUAL_PAGES`, `glyph_names`, the path of the glyph-name map, and `target`, the path of the inventory. A page or a map that does not exist is read as missing. The map is read on every run, for the stamp, and parsed only where the spec has kern glyphs, whose code points it gives.
 //
@@ -23,7 +23,7 @@ priv const INVENTORY_ANSWER_FORMAT: str = "ams-kern-inventory-answer/1"
 priv const GLYPH_NAMES_LABEL: str = "postscript_glyph_names.yaml"
 /// How many of a document's shape errors its refusal names.
 priv const SHAPE_ERRORS_NAMED: u64 = 5
-priv const INVENTORY_USAGE: str = "usage: ams-build kern-inventory <spec> <request> [--settle-answers=<path>] [--timings] [--kern-request]"
+priv const INVENTORY_USAGE: str = "usage: ams kern-inventory <spec> <request> [--settle-answers=<path>] [--timings] [--kern-request]"
 
 /// A request's `inventory` section.
 pub struct InventoryPaths {
@@ -549,7 +549,7 @@ pub fn table_cells(mut pool: ams_kernel.Interner, table: Table) -> Vec<ams_kerne
 pub fn kern_inventory_command(rest: [str]) -> u8 needs { std.sys.Host, ams_sweep.Posix } fails { BuildError } {
     let plan = plan_inventory(rest) catch {
         BadUsage { line } => {
-            if line is .Some(told) { ams_sweep.write_err("ams-build: $told\n") }
+            if line is .Some(told) { ams_sweep.write_err("ams: $told\n") }
             ams_sweep.write_err("$INVENTORY_USAGE\n")
             return 2
         },

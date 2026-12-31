@@ -1,7 +1,6 @@
 Package {
     name: "ams_build"
     version: "0.1.0"
-    entry: "ams_build.main"
     deps: [
         Dep { name: "ams_kernel", source: .Path { path: "../kernel-blood" } }
         Dep { name: "ams_spec", source: .Path { path: "../spec-blood" } }

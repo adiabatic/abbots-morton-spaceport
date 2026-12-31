@@ -283,7 +283,7 @@ test "a build that runs the kernel tells why, first and in its answer" {
             assert end.errors.starts_with("[t] check_sets ") && first.starts_with("kernel_build_tables: running the kernel: $why") && (why.starts_with("the head") || first.ends_with(why))
             assert end.said.contains("\"reused\":false,\"why\":\"${first["kernel_build_tables: running the kernel: ".len()..]}\"") && stand.has("pid")
             // The record that is handed over has the request's own key.
-            let lines = asked[(asked.find("\"lines\":") ?? 0)..asked.len() - 2].clone()
+            let lines = asked[(asked.find("\"lines\":") ?? 0)..asked.find(",\"binary\":")?].clone()
             assert end.pending().contains(lines)
             stand.write("spec.json", spec)?
         }
@@ -301,7 +301,7 @@ test "a settle's answer and its warning say why there is no record, and a record
         let record = "${stand.tables}/$REUSE_FILENAME"
         let hash = "0".repeat(64)
         let moved = "the table build's code moved while it ran — table-reuse record not written"
-        for (name, value) in [("driver", "$hash"), ("structure", "$hash"), ("binary", "$hash")] {
+        for (name, value) in [("driver", "$hash"), ("structure", "$hash"), ("compiler", "$hash")] {
             let mark = "\"$name\":\""
             let from = lines.find(mark)? + mark.len()
             let end = stand.settles(built, "${lines[..from]}$value${lines[lines.find_from("\"", from)?..]}", "")?
@@ -348,7 +348,7 @@ test "a derived spec that does not hold ends the build before it changes anythin
         // With tables to reuse, and with a kernel to run.
         for force in [false, true] {
             for (text, script, said) in [
-                (stand.text("spec.json"), "", "fault"), ("{}", "", "the spec derived for every combination of the sets"), (derived.clone(), "echo 'ams-kernel: no table can say it' >&2; exit 1\n", "no table can say it"),
+                (stand.text("spec.json"), "", "fault"), ("{}", "", "the spec derived for every combination of the sets"), (derived.clone(), "echo 'ams kernel: no table can say it' >&2; exit 1\n", "no table can say it"),
             ] {
                 stand.write("derived", text)?
                 stand.write("at.derive", script)?
@@ -388,12 +388,12 @@ test "a request that does not hold is refused before anything is written" {
             ("\"$root/relink.lock\"", "\"${stand.tables}/Table-Reuse.json\"", "$named"), ("$spec", "\"$root/link\"", "$named"), ("$spec", "\"$root/hard\"", "joins-every-set.tsv and spec ("),
         ] {
             let end = stand.runs(asked_with(text, from, to), "", "")?
-            assert end.status == 1 && end.said == "" && end.errors.starts_with("ams-build: ") && end.errors.contains(said) && stand.disk("", true)? == before
+            assert end.status == 1 && end.said == "" && end.errors.starts_with("ams: ") && end.errors.contains(said) && stand.disk("", true)? == before
         }
         assert stand.ends(stand.starts("$root/absent", "", -1, [])?).status == 1
         for arguments in ["", "--settle", "a\n--nope"] {
             let end = stand.ends(stand.starts(arguments, "", -1, [])?)
-            assert end.status == 2 && end.errors.contains("usage: ams-build ")
+            assert end.status == 2 && end.errors.contains("usage: ams ")
         }
     }
 }
@@ -465,7 +465,7 @@ test "a kernel that does not read the dump or cuts a payload short fails the com
             stand.serve("stamp-2", "$STAND_MOVED$STAND_MOVED")?
             stand.write("at.payloads", short)?
             let end = stand.runs(stand.request_text("stamp-2", true)?, "", "")?
-            assert end.status == 1 && end.said == "" && end.errors.contains("ams-build: the window payload's reader received ") && stand.disk("windows-", true)? == before
+            assert end.status == 1 && end.said == "" && end.errors.contains("ams: the window payload's reader received ") && stand.disk("windows-", true)? == before
             std.sys.Fs.remove("${stand.root}/at.payloads")?
             let _ = try std.sys.Fs.remove("${stand.root}/answer.new")
             stand.serve("stamp-1", "")?
@@ -534,7 +534,7 @@ test "a relink lock that is held is waited for as long as the request says, and 
         ams_sweep.Posix.flock(lock, 6)?
         let text = stand.request_text("stamp-1", false)?
         let brief = stand.runs(asked_with(text, "\"relink\":10", "\"relink\":0.3"), "", "")?
-        assert brief.status == 1 && brief.errors.contains("a build of the kernel has held ") && brief.errors.ends_with(" for 0.3 seconds\n") && !stand.has("tables") && !stand.has("pid")
+        assert brief.status == 1 && brief.errors.contains("a build of the program has held ") && brief.errors.ends_with(" for 0.3 seconds\n") && !stand.has("tables") && !stand.has("pid")
         // A pipe in the lock's place is not waited on.
         made_pipe("${stand.root}/lock-pipe")?
         let piped = stand.runs(asked_with(text, "/relink.lock\"", "/lock-pipe\""), "", "")?
@@ -553,7 +553,7 @@ test "a relink lock that is held is waited for as long as the request says, and 
             let _ = ams_sweep.Posix.kill(pid, std.os.SIGTERM)
             let stopped = stand.ends(pid)
             // Before the first change on disk both the run and the watch over the signals end it, so each may say its line.
-            assert stopped.status == 143 && stopped.errors.replace("ams-build: stopped by SIGTERM\n", "") == "" && stopped.errors != "" && !stand.has("tables") && !stand.has("pid")
+            assert stopped.status == 143 && stopped.errors.replace("ams: stopped by SIGTERM\n", "") == "" && stopped.errors != "" && !stand.has("tables") && !stand.has("pid")
         }
         // One that is let go in time is taken.
         let waits = stand.begins(text, "", "", -1, [])?
@@ -583,7 +583,7 @@ priv fn TableStand.stopped_at(stand: TableStand, signal: i32, name: str, point: 
     let _ = ams_sweep.Posix.kill(pid, signal)
     let began = std.sys.Clock.now()
     let end = stand.ends(pid)
-    assert end.status == 128 + signal && end.said == "" && end.errors.ends_with("ams-build: stopped by $name\n") && std.sys.Clock.now() - began < 10_000_000_000
+    assert end.status == 128 + signal && end.said == "" && end.errors.ends_with("ams: stopped by $name\n") && std.sys.Clock.now() - began < 10_000_000_000
     assert stand.disk("windows-", true)? == before && !stand.alive() && !stand.has("tables/$REUSE_FILENAME")
     std.sys.Fs.remove("${stand.root}/at.$point")?
     let _ = try std.sys.Fs.remove("${stand.root}/answer.new")
@@ -643,7 +643,7 @@ test "a stop that reaches the kernel too, comes twice or was ignored from the st
             let _ = ams_sweep.Posix.kill(pid, std.os.SIGTERM)
             let _ = ams_sweep.Posix.kill(pid, std.os.SIGINT)
             let end = stand.ends(pid)
-            assert end.errors.ends_with(if end.status == 143 { "ams-build: stopped by SIGTERM\n" } else { "ams-build: stopped by SIGINT\n" }) && end.status >= 130
+            assert end.errors.ends_with(if end.status == 143 { "ams: stopped by SIGTERM\n" } else { "ams: stopped by SIGINT\n" }) && end.status >= 130
             assert !stand.alive()
         }
     }
@@ -673,7 +673,7 @@ test "a stop while the request is read, or while a line waits for its reader, en
         let _ = ams_sweep.Posix.kill(reads, std.os.SIGTERM)
         let end = stand.ends(reads)
         close_file(input.1)
-        assert end.status == 143 && end.errors == "ams-build: stopped by SIGTERM\n" && end.said == ""
+        assert end.status == 143 && end.errors == "ams: stopped by SIGTERM\n" && end.said == ""
         // The first line is the spec check's, which comes once the kernel has derived the spec, and nothing takes it.
         let full = full_pipe()?
         let waits = stand.begins(asked_with(asked_keyless(text), "\"grace\":10", "\"grace\":1"), "--timings", "exec 2>&${full.1}", -1, [full.1])?

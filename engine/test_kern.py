@@ -1059,7 +1059,7 @@ class TestTheZwnjPairs:
 def kerning_of(
     resolution: kern.KernResolution, cells, directory: Path, between: str = ""
 ) -> dict[tuple[str, str], int]:
-    """What the kern lookup the build binary writes for `resolution` adds to the first of two glyphs, in font units, for each ordered pair it moves, over every glyph the resolution puts on a side and the settled cells `cells`, with the text `between` between the two. The font is one of those glyphs alone, with the features a kern request splices a lookup into, and each glyph is typed by a code point of its own."""
+    """What the kern lookup the font builder writes for `resolution` adds to the first of two glyphs, in font units, for each ordered pair it moves, over every glyph the resolution puts on a side and the settled cells `cells`, with the text `between` between the two. The font is one of those glyphs alone, with the features a kern request splices a lookup into, and each glyph is typed by a code point of its own."""
     from fontTools.ttLib import TTFont
 
     from engine.test_shaper import Shaper
@@ -1096,7 +1096,7 @@ def kerning_of(
 
 
 class TestTheKernLookup:
-    """The kern lookup the build binary plans and writes from this module's resolution (`kern.lookup_document`), and the check the review server makes of it in its own process (`KernResolution.check_joins`), whose words are the binary's."""
+    """The kern lookup the font builder plans and writes from this module's resolution (`kern.lookup_document`), and the check the review server makes of it in its own process (`KernResolution.check_joins`), whose words are the binary's."""
 
     def _resolution(self, tmp_path, kerns):
         spec = load(tmp_path, kerns)

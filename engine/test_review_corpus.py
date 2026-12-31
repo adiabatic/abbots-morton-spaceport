@@ -1,4 +1,4 @@
-"""Tests for the Python side of the review corpus build (`engine/review/review_corpus.py`) at its boundary with the sweep binary (`ams-sweep review-corpus`), whose own tests cover what the build writes. Here: the request the caller writes, held through the inputs `engine/fixtures/make_review_corpus.py` writes to the golden corpus checked in beside that module (`review-corpus/golden/`); the manifest's paths for a checkout named in another case than the disk's; when the spec goes on the request; what reaches the cycle's log and counts file; how each failure ends the build; the caller's strict reading of the answer; and the candidate scan's width, which the corpus build and the accept's sweep share (`review_corpus.scan_threads`). The units an edit makes, built through the binary, are `engine/test_review_diff_units.py`'s.
+"""Tests for the Python side of the review corpus build (`engine/review/review_corpus.py`) at its boundary with `ams sweep review-corpus`, whose own tests cover what the build writes. Here: the request the caller writes, held through the inputs `engine/fixtures/make_review_corpus.py` writes to the golden corpus checked in beside that module (`review-corpus/golden/`); the manifest's paths for a checkout named in another case than the disk's; when the spec goes on the request; what reaches the cycle's log and counts file; how each failure ends the build; the caller's strict reading of the answer; and the candidate scan's width, which the corpus build and the accept's sweep share (`review_corpus.scan_threads`). The units an edit makes, built through the binary, are `engine/test_review_diff_units.py`'s.
 
 The mini builds are made once a run (`build_once`): the accepted mini build, the edit that removes ·Tea's x-height entry extension, and a snapshot of the accepted build. Each case copies what it edits.
 """
@@ -22,7 +22,7 @@ from engine.pipeline import output_sink, spec_load
 from engine.review import build, review_corpus, snapshot
 from engine.test_glyph_chain_exec import kernable_spec
 from engine.test_review_diff_units import _mini_build, _without_tea_extension
-from engine.tools import sweep_binary
+from engine.tools import ams_program
 from engine.tools.peak_rss import ReapedPeaks
 
 GOLDEN = Path(__file__).resolve().parent / "fixtures" / "review-corpus"
@@ -279,7 +279,7 @@ class _ScriptedBinary:
 
     def __init__(self, monkeypatch, runs):
         self.runs = list(runs)
-        monkeypatch.setattr(review_corpus.sweep_binary, "ensure_built", lambda: None)
+        monkeypatch.setattr(ams_program, "ensure_built", lambda: None)
         monkeypatch.setattr(review_corpus.sweep_binary, "spawn", self.spawn)
 
     def spawn(self, arguments, *, stdin, pass_fds=()):
@@ -298,7 +298,7 @@ def test_each_way_the_binary_ends_is_read_as_its_failure(monkeypatch):
     _ScriptedBinary(
         monkeypatch,
         [
-            ("", "ams-sweep: contract check failed:\nunit u-1: a\nunit u-2: b\n", 1),
+            ("", "ams sweep: contract check failed:\nunit u-1: a\nunit u-2: b\n", 1),
             ("", "thread 'main' panicked\n", 101),
             ('{"format": "ams-review-corpus-answer/1", "state": "unspelled"}\n', "a warning\n", 0),
         ],
@@ -360,7 +360,7 @@ def test_a_caller_that_dies_stops_the_binary_before_the_manifest(tmp_path, stop)
             assert caller.poll() is None, "the caller ended before the binary held"
             assert time.monotonic() < deadline, "the binary never reached its shards"
             found = subprocess.run(
-                ["pgrep", "-P", str(caller.pid), "-f", "ams-sweep review-corpus"],
+                ["pgrep", "-P", str(caller.pid), "-f", "ams sweep review-corpus"],
                 capture_output=True,
                 text=True,
             ).stdout.split()
@@ -390,9 +390,9 @@ def test_a_binary_that_does_not_build_ends_the_command_line_with_its_failure(mon
     new = golden_inputs(tmp_path / "inputs") / "new"
 
     def failing():
-        raise sweep_binary.SweepBuildError("blood build failed")
+        raise ams_program.BuildError("blood build failed")
 
-    monkeypatch.setattr(review_corpus.sweep_binary, "ensure_built", failing)
+    monkeypatch.setattr(ams_program, "ensure_built", failing)
     monkeypatch.setattr(build.snapshot, "read_current", lambda: build.snapshot.Current(None, None))
     with pytest.raises(SystemExit, match="review.build: the sweep binary failed: blood build failed"):
         build.main(["--out", str(tmp_path / "out"), "--new", str(new)])

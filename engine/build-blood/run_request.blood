@@ -1,4 +1,4 @@
-// The request of `ams-build run` ([`parse_run_request`]), which `run_build.blood` describes: the requests of the four subcommands the run does the work of, each parsed and held to its form by that subcommand's own reader, and then held to one another, so that no two parts of a run work on different kernels, sources or files.
+// The request of `ams run` ([`parse_run_request`]), which `run_build.blood` describes: the requests of the four subcommands the run does the work of, each parsed and held to its form by that subcommand's own reader, and then held to one another, so that no two parts of a run work on different kernels, sources or files.
 namespace ams_build
 
 priv const RUN_REQUEST_FORMAT: str = "ams-run-build-request/2"

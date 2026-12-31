@@ -8,11 +8,11 @@ There are two sets of ligatures. qsTea_qsOy forms unconditionally, so it tests t
 
 `kern_resolution` decodes the kern stage's resolution in a glyph chain's answer into a `kern.KernResolution`, for the tests that hold the kernel's resolution to `kern.resolve` (engine/test_glyph_chain_exec.py).
 
-`midword_glyphs` gives the namer dot's mid-word glyphs the glyph files hold, as `ams-build` takes them for a build, for the tests that compile the whole font.
+`midword_glyphs` gives the namer dot's mid-word glyphs the glyph files hold, as the font builder takes them for a build, for the tests that compile the whole font.
 
-`emission` runs `ams-build`'s glyph chain and emission over tables on disk, and `built_emission` over tables it has the kernel build first, for the tests that compile a font of their own: the substitutions, the joins, the kerning and the glyphs they give (`Emission`) are the ones a build ships for those tables.
+`emission` runs the glyph chain and the emission over tables on disk, and `built_emission` over tables it has the kernel build first, for the tests that compile a font of their own: the substitutions, the joins, the kerning and the glyphs they give (`Emission`) are the ones a build ships for those tables.
 
-`build_binary_held` keeps the build binary built and in place for the length of a block, for the tests that ask it for the review app's kern preview.
+`build_binary_held` keeps the program built and in place for the length of a block, for the tests that ask it for the review app's kern preview.
 
 `put_head` puts a windows head in place, for the tests that write an output's parts themselves.
 
@@ -59,6 +59,7 @@ from engine.pipeline.model import (
     feature_labels,
 )
 from engine.pipeline.settle import cell_label
+from engine.tools import ams_program
 
 PIXEL = 50
 
@@ -1521,7 +1522,7 @@ def _code_point(name: str, glyph_names: dict[str, int]) -> int | None:
 
 
 def midword_glyphs(root: Path | None = None) -> tuple[str, ...]:
-    """The namer dot's mid-word glyphs the glyph files of the checkout `root`, or of this checkout where it is None, give (`compile_exec.font_data`), as `ams-build` takes them for a build (`midword_glyphs` in `engine/build-blood/junior.blood`), for the tests that compile the whole font: every glyph name the proportional fonts hold whose code point is an ASCII or Latin letter or digit, sorted. A key that ends in `.prop`, or holds `.prop.`, names its glyph less that `.prop`, and a plain key whose name such a key takes is left out. engine/test_build_family.py holds them to `ams-build`'s."""
+    """The namer dot's mid-word glyphs the glyph files of the checkout `root`, or of this checkout where it is None, give (`compile_exec.font_data`), as the font builder takes them for a build (`midword_glyphs` in `engine/build-blood/junior.blood`), for the tests that compile the whole font: every glyph name the proportional fonts hold whose code point is an ASCII or Latin letter or digit, sorted. A key that ends in `.prop`, or holds `.prop.`, names its glyph less that `.prop`, and a plain key whose name such a key takes is left out. engine/test_build_family.py holds them to the font builder's."""
     import yaml
 
     from engine.pipeline import compile_exec
@@ -1552,7 +1553,7 @@ class SettleRule:
 
 @dataclass(frozen=True)
 class Emission:
-    """What `ams-build` gives for one build's tables (`emission`): the glyph chain, the emission's texts by name (`after_tables_exec.EMITTED`), each table's label context for the shipped-order walk, and the row and rule counts it answers; or, for an emission it refuses, the refusal's class and message, with no text."""
+    """What the font builder gives for one build's tables (`emission`): the glyph chain, the emission's texts by name (`after_tables_exec.EMITTED`), each table's label context for the shipped-order walk, and the row and rule counts it answers; or, for an emission it refuses, the refusal's class and message, with no text."""
 
     chain: Any
     texts: Mapping[str, str]
@@ -1602,7 +1603,7 @@ def emission(
     extras: Mapping[str, Any] | None = None,
     answered: Sequence[str] = (),
 ) -> Emission:
-    """Run `ams-build`'s glyph chain and emission (`ams-build glyph-chain`, `engine/build-blood/glyph_chain.blood` and `engine/build-blood/emit.blood`) over the table under `directory`, which a table build left there with the stamp `inputs`, and return what it gives, for the tests that compile a font of their own and for the fixtures' writers. `midword` names the glyphs after which the namer dot keeps its height, and `extras` request fields in place of the ones `spec` gives. The chain refuses what a build's does, a letter whose isolated cell has a live side among it, which ·May's has in `mini_spec`. Raises as `glyph_chain_exec.decode_answer` does for a refusal of the chain."""
+    """Run the glyph chain and the emission (`ams glyph-chain`, `engine/build-blood/glyph_chain.blood` and `engine/build-blood/emit.blood`) over the table under `directory`, which a table build left there with the stamp `inputs`, and return what it gives, for the tests that compile a font of their own and for the fixtures' writers. `midword` names the glyphs after which the namer dot keeps its height, and `extras` request fields in place of the ones `spec` gives. The chain refuses what a build's does, a letter whose isolated cell has a live side among it, which ·May's has in `mini_spec`. Raises as `glyph_chain_exec.decode_answer` does for a refusal of the chain."""
     from engine.pipeline import after_tables_exec, build_exec, glyph_chain_exec, kernel_exec
 
     request = glyph_chain_exec.request_document(
@@ -1621,7 +1622,7 @@ def emission(
         },
     )
     request |= extras or {}
-    build_exec.ensure_built()
+    ams_program.ensure_built()
     with tempfile.TemporaryDirectory() as scratch:
         path = Path(scratch) / "request.json"
         path.write_text(json.dumps(request))
@@ -1646,14 +1647,13 @@ def built_emission(spec: ResolvedSpec, directory: Path, **options: Any) -> Emiss
 
 @contextlib.contextmanager
 def build_binary_held() -> Iterator[None]:
-    """Build the build binary when its sources have moved, wait out any build that holds its relink lock, and hold that lock shared for the length of the block. The preview's kern request (`compile_exec.with_kern`, and `kern_routes.with_live_kern` over it) does not wait for a relink, and another worker of the suite may start one at any moment, so a test that makes the request over the real binary makes it inside this block."""
-    from engine.pipeline import build_exec
+    """Build the program when its sources have moved, wait out any build that holds the relink lock, and hold that lock shared for the length of the block. The preview's kern request (`compile_exec.with_kern`, and `kern_routes.with_live_kern` over it) does not wait for a relink, and another worker of the suite may start one at any moment, so a test that makes the request over the real binary makes it inside this block."""
 
-    build_exec.ensure_built()
-    with build_exec._RelinkLock(fcntl.LOCK_SH):
+    ams_program.ensure_built()
+    with ams_program.RelinkLock(fcntl.LOCK_SH):
         yield
 
 
 def put_head(directory: Path, head: row_delta.Head) -> None:
-    """Write `head` where the readers of its output find it, in the text `ams-build` writes a head in (`engine/build-blood/windows_parts.blood`)."""
+    """Write `head` where the readers of its output find it, in the text `ams` writes a head in (`engine/build-blood/windows_parts.blood`)."""
     row_delta.head_path(directory, head.output).write_text(json.dumps(head.document(), indent=1) + "\n")

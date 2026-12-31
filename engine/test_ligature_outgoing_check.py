@@ -1,4 +1,4 @@
-"""Tests for the ligature outgoing check (`ams-build ligature-outgoing`, `engine/build-blood/outgoing.blood`), which fails the build when a ligature stance loses a join its trailing component's source stance makes, moves that join to another height, or joins where the source stance yields. The settling is the kernel's (`engine/kernel-blood/ligature_outgoing.blood`, whose tests cover the projections, the windows and the order of the verdict), and the build package's tests cover the mappings, the configurations, the messages and the run over a stand-in for the kernel. These tests run both binaries, on synthetic specs and on copies of the real alphabet edited in memory (`check`)."""
+"""Tests for the ligature outgoing check (`ams ligature-outgoing`, `engine/build-blood/outgoing.blood`), which fails the build when a ligature stance loses a join its trailing component's source stance makes, moves that join to another height, or joins where the source stance yields. The settling is the kernel's (`engine/kernel-blood/ligature_outgoing.blood`, whose tests cover the projections, the windows and the order of the verdict), and the build package's tests cover the mappings, the configurations, the messages and the run over a stand-in for the kernel. These tests run the real program and its kernel, on synthetic specs and on copies of the real alphabet edited in memory (`check`)."""
 
 import json
 import tempfile
@@ -8,15 +8,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from engine.pipeline import (
-    build_exec,
-    fixtures,
-    kernel_exec,
-    kernel_io,
-    run_build_exec,
-    spec_load,
-    table_build_exec,
-)
+from engine.pipeline import build_exec, fixtures, kernel_exec, kernel_io, run_build_exec, spec_load
 from engine.pipeline.model import (
     Condition,
     FamilyInfo,
@@ -32,6 +24,7 @@ from engine.pipeline.model import (
     When,
 )
 from engine.pipeline.settle import EDGE, RightToken
+from engine.tools import ams_program
 
 WIDTHS = (1, 4, 16)
 """The widths `_checked` runs a scenario at: one unit at a time, a few, and more than most scenarios have units."""
@@ -67,7 +60,7 @@ def check(
     answers: kernel_io.OutgoingAnswers | None = None,
 ) -> Checked:
     """Run the check over `spec` and the rune files `runes`, a directory of them or each one's document by its rune's name, at `threads` units at once, and return what it counted or raise what it found. With `answers` the kernel reads each window's result from those instead of settling it."""
-    table_build_exec.ensure_built()
+    ams_program.ensure_built()
     with tempfile.TemporaryDirectory() as scratch:
         directory = Path(scratch)
         if isinstance(runes, dict):

@@ -12,7 +12,7 @@ The kern request (`kern_request_json`, format `KERN_REQUEST_FORMAT`) is the seco
 
 The canned-answer document (`settle_answers_json`, format `SETTLE_ANSWERS_FORMAT`) is what `kern-inventory` settles texts from in place of the kernel when a test hands it a stand-in settler's answers.
 
-The canned answers of a ligature outgoing check (`outgoing_answers_json`, format `OUTGOING_ANSWERS_FORMAT`) stand in for a settler in the check's tests: `ams-build` hands them to the kernel's `ligature-outgoing`, whose request it writes itself (`engine/build-blood/outgoing.blood`).
+The canned answers of a ligature outgoing check (`outgoing_answers_json`, format `OUTGOING_ANSWERS_FORMAT`) stand in for a settler in the check's tests: The font builder hands them to the kernel's `ligature-outgoing`, whose request it writes itself (`engine/build-blood/outgoing.blood`).
 """
 
 from __future__ import annotations

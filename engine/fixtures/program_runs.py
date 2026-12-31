@@ -1,4 +1,4 @@
-"""The form of a run of a Blood program over readable inputs, a case folder's reader, and the runs of the case folders that need no build for `make blood-compare ARGS=--runs` (`engine/tools/blood_compare.py`), which runs them with the programs of two commits and compares what they leave.
+"""The form of a run of `ams` over readable inputs, a case folder's reader, and the runs of the case folders that need no build for `make blood-compare ARGS=--runs` (`engine/tools/blood_compare.py`), which runs them with the program of each of two commits and compares what they leave.
 
 A case is a folder: `base/` holds the files every run starts from, as real files, and `runs.json` holds the runs, as a list. One run:
 
@@ -16,7 +16,7 @@ A case is a folder: `base/` holds the files every run starts from, as real files
 - `files` holds text written as it is, over the base's.
 - `made` names a binary input that is made or kept elsewhere, not in the case: `compile:<run>/<file>` is a file that an earlier run of the same case wrote, `edit:<function>:<from>` is what the function `EDITS` registers under that name makes of the input `<from>`, `checkout:<path>` is a file of the checkout by its path from the repository's root (`checkout_file`), and `<fixture>:<path>` is a file of a session build. `lay` resolves each through its caller.
 - `@AT@` stands for the run's folder in arguments, input and files.
-- `program` names the program, by default the one of the package whose `fixtures/` holds the case (`ams-build` or `ams-sweep`); `masks` names the keys whose values a run measures or takes from the clock, and `told: false` marks a run whose standard error says what differs from run to run.
+- `program` names the group of commands (`blood_build.GROUPS`), by default the one of the package whose `fixtures/` holds the case (`build` or `sweep`), and `arguments` begins with the command; `masks` names the keys whose values a run measures or takes from the clock, and `told: false` marks a run whose standard error says what differs from run to run.
 - `expect` states what the run is for. This module does not read it.
 
 `program_runs` gives every case under the folders of `LAID_HERE` as runs of this form. The sweep cases under `engine/sweep-blood/fixtures/runs/` read files of session builds, so `engine/fixtures/sweep_commands.py`, which makes those builds, gives them. `engine/fixtures/large_layouts.py` gives the compiles of generated layout tables in this form too. The edits that the compile case folders name are those of `engine/fixtures/compile_edits.py`, which `program_runs` imports. `engine/fixtures/output_runs.py` makes runs of this form from the fixtures of other Blood tests.
@@ -36,12 +36,12 @@ ENGINE = Path(__file__).resolve().parents[1]
 ROOT = ENGINE.parent
 # What stands for the folder of a run.
 AT = "@AT@"
-# The time every laid file carries, which the programs' answers may tell.
+# The time every laid file carries, which the program's answers may tell.
 TIME = 1767225600
-# The folders that hold cases, each with the program its cases run by default.
+# The folders that hold cases, each with the group of commands its cases run by default.
 CASES = {
-    ENGINE / "build-blood" / "fixtures" / "compile-runs": "ams-build",
-    ENGINE / "sweep-blood" / "fixtures" / "runs": "ams-sweep",
+    ENGINE / "build-blood" / "fixtures" / "compile-runs": "build",
+    ENGINE / "sweep-blood" / "fixtures" / "runs": "sweep",
 }
 # The folders of `CASES` whose cases `program_runs` gives, which read no file of a session build.
 LAID_HERE = (ENGINE / "build-blood" / "fixtures" / "compile-runs",)
@@ -55,7 +55,7 @@ class CaseError(ValueError):
 
 @dataclass(frozen=True)
 class ProgramRun:
-    """One run of a program: its name, `<case>/<run>` with the case by its folder under engine/, the program, its arguments and standard input, whether it goes on in the folder of the run before it, the files it lays, as bytes by path, the files it has made (`made`), unresolved, and what it is expected to do, as written. `masks` and `told` say what of its answer differs from run to run of one program, and `executable` names the files it lays that can be run."""
+    """One run of `ams`: its name, `<case>/<run>` with the case by its folder under engine/, the group of commands it runs one of (`program`), its arguments and standard input, whether it goes on in the folder of the run before it, the files it lays, as bytes by path, the files it has made (`made`), unresolved, and what it is expected to do, as written. `masks` and `told` say what of its answer differs from run to run of one binary, and `executable` names the files it lays that can be run."""
 
     name: str
     program: str

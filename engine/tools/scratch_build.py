@@ -5,7 +5,7 @@ Usage:
 
 The out dir may be neither engine/out/build nor a directory under it (`scratch_out_dir`). A build into engine/out/build overwrites the live table, both Senior fonts and the summaries with the candidate's. The artifact cycle's next pass sees that, since the fonts no longer have the digests the run_build green record holds (`green_record.artifacts_replaced`) and the tables carry a stamp that is not the current inputs' (`run_build.serialized_tables`), and the stamp leaves it only a full build to repair them with. A pass already running when the scratch build writes is not protected: it can read the candidate's files once its run_build stage is past. A directory under engine/out/build overwrites none of those files; it is refused to keep candidate output out of the directory that holds the live build.
 
-The last line it prints is a JSON line with the defect gate's errors (`defect_errors`). The build is run_build's own two stages over other sources: the build binary's table build and its after-tables run (`build_font`), which leave the table, the emitted files, both fonts and the summaries in the out dir as a build leaves them. What run_build adds, it leaves out: the outgoing check, the gates over the table, the kern inventory, the Manual pins and every record of a green build.
+The last line it prints is a JSON line with the defect gate's errors (`defect_errors`). The build is run_build's own two stages over other sources: the font builder's table build and its after-tables run (`build_font`), which leave the table, the emitted files, both fonts and the summaries in the out dir as a build leaves them. What run_build adds, it leaves out: the outgoing check, the gates over the table, the kern inventory, the Manual pins and every record of a green build.
 """
 
 from __future__ import annotations
@@ -44,7 +44,7 @@ def scratch_out_dir(requested: str) -> Path:
 
 
 def build_font(spec: ResolvedSpec, out_dir: Path) -> dict:
-    """Build `spec`'s table into `out_dir` (`table_build_exec.write_tables`), stamped `table_build_exec.UNNAMED_INPUTS`, since no fingerprint names a scratch build's sources, then run the build binary's after-tables run over it (`after_tables_exec.run`) with the reviewed contact allow-list, as run_build does, less the kern inventory. It writes the emitted files, both fonts whole and the summaries there, and this returns the pipeline summary. Raises `table_build_exec.TableBuildError` for a table build that fails, the exception of each class the binary refuses with (`after_tables_exec.REFUSED`), and `after_tables_exec.AfterTablesRunError` for a run that gives no answer."""
+    """Build `spec`'s table into `out_dir` (`table_build_exec.write_tables`), stamped `table_build_exec.UNNAMED_INPUTS`, since no fingerprint names a scratch build's sources, then run `ams after-tables` over it (`after_tables_exec.run`) with the reviewed contact allow-list, as run_build does, less the kern inventory. It writes the emitted files, both fonts whole and the summaries there, and this returns the pipeline summary. Raises `table_build_exec.TableBuildError` for a table build that fails, the exception of each class the binary refuses with (`after_tables_exec.REFUSED`), and `after_tables_exec.AfterTablesRunError` for a run that gives no answer."""
     out_dir.mkdir(parents=True, exist_ok=True)
     inputs = table_build_exec.UNNAMED_INPUTS
     table_build_exec.write_tables(spec, out_dir, inputs)

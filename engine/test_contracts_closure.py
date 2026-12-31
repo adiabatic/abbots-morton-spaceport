@@ -13,7 +13,7 @@ import pytest
 
 from engine.pipeline import build_exec, kernel_exec, spec_exec, spec_load
 from engine.tools import artifact_cycle as ac
-from engine.tools import blood_build, closure_record, console, green_record
+from engine.tools import ams_program, blood_build, closure_record, console, green_record
 from engine.tools import contracts_closure as cc
 from engine.tools import cycle_paths
 from engine.tools import engine_gate as rg
@@ -102,46 +102,48 @@ class TestHermeticChildren:
         assert cc.program_child(argv) is None
 
     @pytest.mark.parametrize(
-        ("argv", "binary"),
+        ("argv", "group"),
         [
             (
-                [str(kernel_exec.BINARY), "settle-cases", "/scratch/spec.json", "/scratch/cases.tsv"],
-                "ams-kernel",
+                [*kernel_exec.COMMAND, "settle-cases", "/scratch/spec.json", "/scratch/cases.tsv"],
+                "kernel",
             ),
-            ([str(sweep_binary.BINARY), "snapshot-load", "/scratch/snapshot"], "ams-sweep"),
-            ([str(build_exec.BINARY), "explain", "/scratch/spec.json", "E650"], "ams-build"),
+            ([*sweep_binary.COMMAND, "snapshot-load", "/scratch/snapshot"], "sweep"),
+            ([*build_exec.COMMAND, "explain", "/scratch/spec.json", "E650"], "build"),
+            ([str(ams_program.BINARY)], "build"),
             (
                 [
-                    str(spec_exec.BINARY),
+                    *spec_exec.COMMAND,
                     "load",
                     *spec_load.load_arguments(
                         Path("/scratch/runes"), Path("/scratch/script.yaml"), Path("/scratch/schema")
                     ),
                 ],
-                "ams-spec",
+                "spec",
             ),
         ],
     )
-    def test_a_programs_binary_is_that_programs_child(self, argv, binary):
+    def test_a_command_is_a_child_of_its_group(self, argv, group):
         program = cc.program_child(argv)
-        assert program is not None and program.binary == binary
+        assert program is not None and program.group == group
         assert not cc.hermetic_child(argv)
 
     @pytest.mark.parametrize(
         "argv",
         [
-            ["blood", "build", "ams_kernel.main", "-o", "ams-kernel"],
-            ["/opt/bin/other-kernel", "settle-cases"],
+            ["blood", "build", "ams.main", "-o", "ams"],
+            ["/opt/bin/other", "kernel", "settle-cases"],
         ],
     )
     def test_the_compiler_and_other_binaries_are_not(self, argv):
         assert cc.program_child(argv) is None
 
-    def test_every_program_is_listed(self):
-        assert {program.binary for program in cc.PROGRAMS} == set(blood_build.PROGRAMS)
+    def test_every_group_is_listed(self):
+        assert {program.group for program in cc.PROGRAMS} == set(blood_build.GROUPS)
+        assert closure_record.PROGRAM_NAME == blood_build.PROGRAM
 
     def test_a_programs_inputs_are_its_own_packages_and_what_it_reads(self):
-        """Every program's inputs hold the compiler version, the workspace's own files and every file of the packages `blood_build.PROGRAMS` builds it from, a fixture among them, and no `*_tests.blood` file and no file of another package: the kernel's its own package, the sweep binary's and the spec loader's theirs and the kernel's, the build binary's all four. The sweep binary's hold `uv.lock` too, which pins the HarfBuzz source its library is compiled from, the glyph-name map its pin checks read, and the review app's files, which its corpus build copies from the directory its request names; the build binary's those two and the glyph files its font compile reads (glyph_data/latin_letters.yaml and glyph_data/punctuation.yaml among them, and no rune file or registry); the spec loader's the checkout's rune store, registry, kern glyph file, schemas and ledger, which `spec_load.load_arguments` names."""
+        """Every group's inputs hold the compiler version, the workspace's own files and every file of the packages `blood_build.GROUPS` gives it, a fixture among them, and no `*_tests.blood` file and no file of another package: beside `ams-blood`, which all of them hold, the kernel's hold its own package, the sweeps' and the spec loader's theirs and the kernel's, and the font builder's every package. The sweeps' hold `uv.lock` too, which pins the source of the HarfBuzz library they shape with, the glyph-name map its pin checks read, and the review app's files, which its corpus build copies from the directory its request names; the font builder's those two and the glyph files its font compile reads (glyph_data/latin_letters.yaml and glyph_data/punctuation.yaml among them, and no rune file or registry); the spec loader's the checkout's rune store, registry, kern glyph file, schemas and ledger, which `spec_load.load_arguments` names."""
         workspace = {blood_build.VERSION_LABEL, "engine/workspace.blood", "engine/package.lock"}
         kernel = {"engine/kernel-blood/engine.blood", "engine/kernel-blood/fixtures/walk.json"}
         sweep = {"engine/sweep-blood/review_scan.blood", "engine/sweep-blood/fixtures/current-cases.json"}
@@ -167,8 +169,8 @@ class TestHermeticChildren:
         }
         files = workspace | kernel | sweep | build | spec | read | tests
         assert cc.program_inputs(dict.fromkeys(files, "1")) == {
-            "ams-kernel": workspace | kernel,
-            "ams-sweep": {
+            "kernel": workspace | kernel,
+            "sweep": {
                 *workspace,
                 *kernel,
                 *sweep,
@@ -176,7 +178,7 @@ class TestHermeticChildren:
                 "postscript_glyph_names.yaml",
                 "engine/review/static/app.js",
             },
-            "ams-build": {
+            "build": {
                 *workspace,
                 *kernel,
                 *sweep,
@@ -187,7 +189,7 @@ class TestHermeticChildren:
                 "glyph_data/punctuation.yaml",
                 "glyph_data/latin_letters.yaml",
             },
-            "ams-spec": {
+            "spec": {
                 *workspace,
                 *kernel,
                 *spec,
@@ -289,7 +291,7 @@ def _closures(
 
 
 def _spawned(*names: str) -> dict[str, dict]:
-    """One test per program name that read `a.yaml` and spawned that program alone, its inputs otherwise traced."""
+    """One test for each group's name that read `a.yaml` and spawned a command of that group alone, its inputs otherwise traced."""
     return {
         f"engine/test_t.py::{name}": {
             "reads": ["a.yaml"],
@@ -345,22 +347,22 @@ class TestSelection:
 
     @pytest.mark.parametrize("moved", ["engine/kernel-blood/engine.blood", blood_build.VERSION_LABEL])
     def test_a_test_that_spawned_a_program_runs_on_a_change_to_the_kernel_or_the_compiler(self, moved):
-        """Whichever program it spawned, since every program is built from the kernel's package with the pinned compiler; an edit to nothing it read skips it; and an entry naming a program the tree does not list runs."""
-        spawned = _spawned("ams-kernel", "ams-spec", "ams-gone")
+        """Whichever group's command it spawned, since every group runs the kernel's package, compiled by the pinned compiler; an edit to nothing it read skips it; and an entry naming a group the tree does not list runs."""
+        spawned = _spawned("kernel", "spec", "gone")
         record = _record(BASE_FILES, {**TESTS, **spawned}, dict(STATIC))
         edit = cc.select(record, {**BASE_FILES, moved: "9"})
         assert not set(spawned) & edit.skip
         assert "engine/test_t.py::reads_b" in edit.skip
         other = cc.select(record, {**BASE_FILES, "b.yaml": "9"})
-        assert set(spawned) & other.skip == {"engine/test_t.py::ams-kernel", "engine/test_t.py::ams-spec"}
+        assert set(spawned) & other.skip == {"engine/test_t.py::kernel", "engine/test_t.py::spec"}
 
-    def test_an_edit_to_a_package_skips_a_test_whose_programs_are_not_built_from_it(self):
-        """An edit to the sweep package runs a test that spawned the sweep binary or the build binary, which are built from it, and skips one that spawned only the kernel or only the spec loader, which are not."""
+    def test_an_edit_to_a_package_skips_a_test_whose_commands_do_not_run_it(self):
+        """An edit to the sweep package runs a test that spawned a command of the sweeps or of the builder, whose groups hold it, and skips one that spawned only the kernel or only the spec loader, which are not."""
         files = {**BASE_FILES, "engine/sweep-blood/snapshot.blood": "s"}
-        spawned = _spawned("ams-kernel", "ams-spec", "ams-sweep", "ams-build")
+        spawned = _spawned("kernel", "spec", "sweep", "build")
         record = _record(files, {**TESTS, **spawned}, dict(STATIC))
         edit = cc.select(record, {**files, "engine/sweep-blood/snapshot.blood": "9"})
-        assert set(spawned) & edit.skip == {"engine/test_t.py::ams-kernel", "engine/test_t.py::ams-spec"}
+        assert set(spawned) & edit.skip == {"engine/test_t.py::kernel", "engine/test_t.py::spec"}
 
     def test_a_dynamically_imported_modules_closure_counts(self):
         record = _record(BASE_FILES, TESTS, dict(STATIC))
@@ -861,7 +863,7 @@ class TestMerge:
                 "engine/test_t.py::ran": {
                     "reads": ["fresh.yaml", "pkg/c.py"],
                     "modules": ["pkg/lazy.py"],
-                    "programs": ["ams-sweep", "ams-kernel", "ams-sweep"],
+                    "programs": ["sweep", "kernel", "sweep"],
                     "untraced_inputs": False,
                 },
                 "engine/test_t.py::new": {"reads": [], "modules": [], "untraced_inputs": True},
@@ -878,7 +880,7 @@ class TestMerge:
         assert cc.entries_by_test(merged)["engine/test_t.py::kept_off"]["reads"] == ["k.yaml"]
         assert cc.entries_by_test(merged)["engine/test_t.py::ran"]["reads"] == ["fresh.yaml", "pkg/c.py"]
         assert cc.entries_by_test(merged)["engine/test_t.py::new"]["untraced_inputs"] is True
-        assert cc.entries_by_test(merged)["engine/test_t.py::ran"]["programs"] == ["ams-kernel", "ams-sweep"]
+        assert cc.entries_by_test(merged)["engine/test_t.py::ran"]["programs"] == ["kernel", "sweep"]
         assert cc.entries_by_test(merged)["engine/test_t.py::kept_off"]["programs"] == []
         assert set(merged["static"]) == {"engine/test_t.py", "pkg/lazy.py", "pkg/c.py", *cc.CONFTEST_PATHS}
         assert cc.entries_by_test(merged)["engine/test_t.py::ran"]["modules"] == ["pkg/c.py", "pkg/lazy.py"]
@@ -1138,10 +1140,10 @@ def test_hermetic_git_child():
 
 
 def test_kernel_child():
-    kernel = Path(__file__).parent / "ams-kernel"
-    kernel.write_text("#!/bin/sh\\nexit 0\\n")
-    kernel.chmod(0o755)
-    subprocess.run([str(kernel)], check=True)
+    program = Path(__file__).parent / "ams"
+    program.write_text("#!/bin/sh\\nexit 0\\n")
+    program.chmod(0o755)
+    subprocess.run([str(program), "kernel"], check=True)
 
 
 def test_ordinary_child():
@@ -1169,7 +1171,7 @@ def test_reused_spec_reading():
 
 
 def _child(pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch, *args: str):
-    """The child's kernel is a script named like the kernel binary under the pytester root, because `program_child` decides by argv, so the child builds nothing."""
+    """The child's kernel is a script named as the program is under the pytester root, because `program_child` decides by argv, so the child builds nothing."""
     monkeypatch.setenv("PYTHONPATH", str(REPO_ROOT))
     pytester.makeconftest(CHILD_CONFTEST.format(root=str(REPO_ROOT)))
     pytester.makepyfile(test_child=CHILD_TESTS.format(root=str(REPO_ROOT)))
@@ -1200,12 +1202,12 @@ class TestTheRecorderEndToEnd:
             assert not tests[nodeid]["untraced_inputs"]
         assert not tests["test_child.py::test_hermetic_git_child"]["untraced_inputs"]
         assert tests["test_child.py::test_hermetic_git_child"]["programs"] == []
-        assert tests["test_child.py::test_kernel_child"]["programs"] == ["ams-kernel"]
+        assert tests["test_child.py::test_kernel_child"]["programs"] == ["kernel"]
         assert not tests["test_child.py::test_kernel_child"]["untraced_inputs"]
         assert tests["test_child.py::test_ordinary_child"]["untraced_inputs"]
         assert tests["test_child.py::test_multiprocessing_child"]["untraced_inputs"]
         assert "engine/tools/green_record.py" in tests["test_child.py::test_dynamic_import"]["reads"]
-        assert tests["test_child.py::test_reused_spec_reading"]["programs"] == ["ams-spec"]
+        assert tests["test_child.py::test_reused_spec_reading"]["programs"] == ["spec"]
         assert not tests["test_child.py::test_reused_spec_reading"]["untraced_inputs"]
 
     def test_the_spec_loader_and_the_recorder_name_one_event(self):
@@ -1272,20 +1274,20 @@ def test_the_real_suite_credits_a_session_fixtures_setup_to_every_requester(tmp_
     for name in ("test_first_requester", "test_second_requester"):
         closure = payload["tests"][f"{SESSION_FIXTURE_PROBE}::{name}"]
         assert MANIFEST in closure["reads"], name
-        assert closure["programs"] == ["ams-kernel"], name
+        assert closure["programs"] == ["kernel"], name
         assert closure["untraced_inputs"], name
 
 
 # Every repo file each conftest imports directly. Both conftests are in every test's closure, so a new conftest import adds an input to every test. The sets are literals so that adding one shows up as a diff to review.
 CONFTEST_EDGES = {
     "conftest.py": {
+        "engine/tools/ams_program.py",
         "engine/tools/blood_scratch.py",
         "engine/tools/cores.py",
         "engine/tools/pins_exec.py",
         "engine/tools/pyright_gate.py",
         "engine/tools/pytest_guards.py",
         "engine/tools/suite_fonts.py",
-        "engine/tools/sweep_binary.py",
     },
     "engine/conftest.py": {
         "engine/tools/closure_record.py",

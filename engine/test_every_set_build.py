@@ -1,4 +1,4 @@
-"""A whole build of the table `every-set` (`ams-build run`, `engine/build-blood/run_build.blood`), over six letters of the rune files with the real kernel: what it answers and writes, that it reuses the table, that a pass over the gates alone reads it, and that the deep tools hold it to every combination. The build package's own tests hold the refusals and what goes wrong, over a stand-in for the kernel, and engine/test_run_build_exec.py the request and the answers taken."""
+"""A whole build of the table `every-set` (`ams run`, `engine/build-blood/run_build.blood`), over six letters of the rune files with the real kernel: what it answers and writes, that it reuses the table, that a pass over the gates alone reads it, and that the deep tools hold it to every combination. The build package's own tests hold the refusals and what goes wrong, over a stand-in for the kernel, and engine/test_run_build_exec.py the request and the answers taken."""
 
 import gzip
 import hashlib
@@ -21,11 +21,10 @@ from engine.pipeline import (
     run_build_gates,
     spec_load,
     table,
-    table_build_exec,
 )
 from engine.test_combined_sweep import _short, with_it_and_tea
 from engine.test_emission import edit_head
-from engine.tools import deep_replay, deep_sweep, sweep_binary, sweep_run_exec
+from engine.tools import ams_program, deep_replay, deep_sweep, sweep_run_exec
 
 LETTERS = ("qsAh", "qsIt", "qsOwe", "qsOy", "qsTea", "qsTea_qsOy")
 # Letters whose table has rules that read a letter before and four after, the ones the targeted sweep takes, the three letters the sets change and a ligature of one among them.
@@ -48,7 +47,7 @@ COMBINATIONS = [
 
 @pytest.fixture(scope="module")
 def spec():
-    table_build_exec.ensure_built()
+    ams_program.ensure_built()
     return spec_load.narrowed(spec_load.load_default_spec(), LETTERS)
 
 
@@ -66,7 +65,7 @@ def _built(spec, directory: Path, stamp: str) -> tuple[run_build_exec.Answer, bo
     request = _request(spec, directory, stamp)
     answer = _answer(request)
     assert answer.red is None, answer.red
-    run_build._settle_table_reuse(directory, spec, request["tables"]["reuse"]["lines"], answer.pending)
+    run_build._settle_table_reuse(directory, spec, request["tables"]["reuse"], answer.pending)
     return answer, any("kernel_build_tables" in line and "reused=true" in line for line in answer.lines)
 
 
@@ -120,17 +119,17 @@ def test_a_build_that_goes_red_after_its_font_is_made_leaves_no_summary(spec, tm
     real = request["gates"]["kernel"]
     kernel = tmp_path / "kernel"
     kernel.write_text(f"""#!/bin/sh
-case "$1" in
-replay-emitted) echo "ams-kernel: a row" >&2; exit 3 ;;
+case "$2" in
+replay-emitted) echo "ams kernel: a row" >&2; exit 3 ;;
 esac
 exec "{real}" "$@"
 """)
     kernel.chmod(0o755)
     request = json.loads(json.dumps(request).replace(json.dumps(real), json.dumps(str(kernel))))
-    request["tables"]["reuse"]["lines"]["binary"] = hashlib.sha256(kernel.read_bytes()).hexdigest()
+    request["tables"]["reuse"]["binary"] = hashlib.sha256(kernel.read_bytes()).hexdigest()
     answer = _answer(request)
     assert answer.red is not None and answer.red.stage == "shipped_order", answer.red
-    assert answer.red.finding and answer.red.message.endswith("ams-kernel: a row")
+    assert answer.red.finding and answer.red.message.endswith("ams kernel: a row")
     assert answer.stages["glyph_chain"] == "passed"
     assert answer.summary is None and answer.pending is None
     assert (directory / "Senior-Regular.otf").exists()
@@ -239,7 +238,7 @@ def _targeted_texts(spec, directory: Path) -> tuple[dict[str, list[str]], int]:
 
 def test_the_targeted_sweep_shapes_the_table_s_own_rules_under_every_combination(tmp_path, monkeypatch):
     """Each combination shapes the texts of the rules its sets pick, and no text one of its sets changes nothing in, and the font the table ships in passes. A font of the same table without the rules only ss04 beside one of ·Tea's sets reaches (`_short`), held to the same plan, fails under exactly the combinations that hold ss04 and one of ·Tea's sets."""
-    table_build_exec.ensure_built()
+    ams_program.ensure_built()
     spec = spec_load.narrowed(spec_load.load_default_spec(), DEEP_LETTERS)
     directory = tmp_path / "build"
     _built(spec, directory, "run-1")
@@ -304,7 +303,7 @@ def test_the_targeted_sweep_refuses_a_request_that_leaves_a_combination_out(spec
     ) as facts:
         inputs = deep_sweep.SweepInputs(spec, facts, directory / sweep_run_exec.FONT_NAME)
         with pytest.raises(
-            sweep_binary.SweepRunError,
+            ams_program.RunError,
             match=r"planned other than it was asked to: it planned the configurations",
         ):
             deep_sweep.plan_targeted(inputs, 1_000_000, 1)
@@ -354,7 +353,7 @@ def test_the_targeted_sweep_refuses_a_rule_no_text_holds(
             plan = deep_sweep.plan_targeted(inputs, 1_000_000, 2)
             assert dict(plan.texts)["ss05"] > 0
             return
-        with pytest.raises(sweep_binary.SweepRunError) as refused:
+        with pytest.raises(ams_program.RunError) as refused:
             deep_sweep.plan_targeted(inputs, 1_000_000, 2)
         assert message in str(refused.value)
 

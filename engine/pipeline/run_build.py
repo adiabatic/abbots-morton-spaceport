@@ -1,6 +1,6 @@
 """The integration driver: runs the full pipeline over the real rune files and writes its artifacts under engine/out/build/.
 
-A bare run is a shell around one process of the build binary, `ams-build run` (engine/build-blood/run_build.blood, which specifies it; engine/pipeline/run_build_exec.py, which writes its request and reads its answer). `full_run` takes the stamps and the keys of the sources, takes back what vouches for the build on disk (`_take_back`), runs the process, and then runs the gates that stay its own over what the process made: the defect gate over the findings its summary lists, the Manual-pin gate and the kern inventory's position check (engine/pipeline/run_build_gates.py). Once those pass it records the Stage A record, the table-reuse record and the green.
+A bare run is a shell around one process, `ams run` (engine/build-blood/run_build.blood, which specifies it; engine/pipeline/run_build_exec.py, which writes its request and reads its answer). `full_run` takes the stamps and the keys of the sources, takes back what vouches for the build on disk (`_take_back`), runs the process, and then runs the gates that stay its own over what the process made: the defect gate over the findings its summary lists, the Manual-pin gate and the kern inventory's position check (engine/pipeline/run_build_gates.py). Once those pass it records the Stage A record, the table-reuse record and the green.
 
 The process checks that each ligature stance keeps its outgoing joins, then builds the one decision and join table, `every-set` (`table.TABLE`), which covers every combination of the settlement sets, in one kernel process. That one enumerates and folds it, re-settles every row it reaches over the spec as a check, checks first-match-wins against the rows, writes the TSVs, writes one certificate per rule built from the table's row chains, and writes the window enumeration stamped with the fingerprint of its sources, as the rows that differ from the previous build's where there is one. `--conform-only` takes its glyph inventory from that enumeration's head file and stops with an error when it is stale or missing. The kernel runs only when its input has moved since the last green run: when the table-reuse record under engine/out/build (`_settle_table_reuse`) holds the same key (`table_reuse_lines`) and every table file still has the raw digest it records, the build re-stamps the head file with this run's sources instead, and its tables are byte for byte what the kernel would write. Every later stage runs over them as over a build's, the string replay and the shipped-order walk included.
 
@@ -28,12 +28,11 @@ import time
 from contextlib import suppress
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Mapping, NoReturn
+from typing import Any, Mapping, NoReturn
 
 
 from engine.pipeline import (
     after_tables_exec,
-    build_exec,
     build_lock,
     compile_exec,
     conform,
@@ -57,7 +56,7 @@ from engine.pipeline.model import (
 )
 from engine.pipeline.spec_load import load_default_spec
 from engine.pipeline.table import DecisionTable
-from engine.tools import blood_build, console, skip_keys
+from engine.tools import ams_program, blood_build, console, skip_keys
 from engine.tools.peak_rss import process_peak_rss_bytes, rss_token
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -74,7 +73,7 @@ def memo_structure_stamp(spec: ResolvedSpec, root: Path = REPO_ROOT) -> str:
         "rune_order\t" + ",".join(spec.runes),
         f"structure\t{_classless_structure_digest(spec)}",
         "capabilities\t" + ",".join(spec_load.capability_features(spec)),
-        *blood_build.key_lines(root, kernel_exec.PACKAGE),
+        *blood_build.key_lines(root, kernel_exec.GROUP),
     ]
     return hashlib.sha256("\n".join(lines).encode()).hexdigest()
 
@@ -99,15 +98,15 @@ def _classless_structure_digest(spec: ResolvedSpec) -> str:
     return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
 
 
-# The definitions of `ams-build` whose reach decides what a table build leaves in its directory (`table_build_code_digest`): `build_telling`, which builds the table or re-stamps the one on disk (the `table-build` part in engine/perf/faults.yaml); `build_tables_command`, which reads a table build's request and the spec dump, runs one, and writes the table-reuse record (`--settle`); and `parse_run_request`, which reads `ams-build run`'s request, its `tables` section among it.
+# The definitions whose reach decides what a table build leaves in its directory (`table_build_code_digest`): `build_telling`, which builds the table or re-stamps the one on disk (the `table-build` part in engine/perf/faults.yaml); `build_tables_command`, which reads a table build's request and the spec dump, runs one, and writes the table-reuse record (`--settle`); and `parse_run_request`, which reads `ams run`'s request, its `tables` section among it.
 TABLE_DRIVER_ENTRIES = (
     "ams_build.build_telling",
     "ams_build.build_tables_command",
     "ams_build.parse_run_request",
 )
-# The definitions of `ams-build` whose own file the digest covers without what they reach, which is the whole build: the program's entry, which provides the services the table build runs under, `run`, which hands the command line on and reports a failure, and `dispatch`, which picks the command, and the path of `ams-build run` from its request to `build_telling`, which reads the spec dump, makes the `TableRun` and runs it.
+# The definitions whose own file the digest covers without what they reach, which is the whole build: the program's entry, which provides the services the table build runs under, `run`, which hands the command line on and reports a failure, and `dispatch`, which picks the command, and the path of `ams run` from its request to `build_telling`, which reads the spec dump, makes the `TableRun` and runs it.
 TABLE_DRIVER_HOMES = (
-    "ams_build.main",
+    "ams.main",
     "ams_build.run",
     "ams_build.dispatch",
     "ams_build.run_command",
@@ -118,9 +117,9 @@ TABLE_DRIVER_HOMES = (
 
 
 def table_build_code_digest(root: Path = REPO_ROOT) -> str:
-    """Return the digest of the code that makes the tables (`blood_build.reach_lines`): the sources of `ams-build` that `TABLE_DRIVER_ENTRIES` reach and that define `TABLE_DRIVER_HOMES`, every source of the packages `ams-kernel` is built from, the manifests of the packages `ams-build` and `ams-kernel` are built from, the workspace's files, the compiler version and the HarfBuzz line, the pin and the library's command lines. Where the compiler cannot say what the entries reach, it covers every program's sources, as `blood_build.key_lines` gives them. Code the entries do not reach is left out, and none of it writes a table's files. Senior's compile (`engine/build-blood/compile.blood`), its naming tables (`font_names.blood`), read-back and the review code run once the tables are made, over them or the font made from them. `explain`, `probe`, `check-sets` and the builds of Mono and Junior run with no table or only read one. The spec loader, which `ams-spec` alone runs, decides what goes into a table only through the spec dump, which the `spec` line of `table_reuse_lines` hashes. The table-reuse record also holds each table file's SHA-256, which `ams-build build-tables` checks before it reuses them. A home's own file counts and not what it reaches, so an edit to a file the entries do not reach moves no line even where a home's code leads to it. engine/test_blood_code_closure.py holds what the homes name directly outside the files the line hashes to a list of code that writes no table file; what that code reaches in turn is not held. No Python is in it. What Python decides of a table build is in its request, and `table_reuse_lines` says how each part of that is keyed."""
+    """Return the digest of the code that makes the tables (`blood_build.reach_lines`): the sources that `TABLE_DRIVER_ENTRIES` reach and that define `TABLE_DRIVER_HOMES`, every source of the packages whose code `ams kernel` runs (`blood_build.GROUPS`), every package's manifest, the workspace's files, the compiler version and the HarfBuzz line, the pin and the library's command lines. Where the compiler cannot say what the entries reach, it covers every package's sources, as `blood_build.key_lines` gives them. Code the entries do not reach is left out, and none of it writes a table's files. Senior's compile (`engine/build-blood/compile.blood`), its naming tables (`font_names.blood`), read-back and the review code run once the tables are made, over them or the font made from them. `explain`, `probe`, `check-sets` and the builds of Mono and Junior run with no table or only read one. The spec loader, which `ams spec` alone runs, decides what goes into a table only through the spec dump, which the `spec` line of `table_reuse_lines` hashes. The table-reuse record also holds each table file's SHA-256, which `ams build-tables` checks before it reuses them. A home's own file counts and not what it reaches, so an edit to a file the entries do not reach moves no line even where a home's code leads to it. engine/test_blood_code_closure.py holds what the homes name directly outside the files the line hashes to a list of code that writes no table file; what that code reaches in turn is not held. No Python is in it. What Python decides of a table build is in its request, and `table_reuse_lines` says how each part of that is keyed."""
     lines = blood_build.reach_lines(
-        root, build_exec.PACKAGE, TABLE_DRIVER_ENTRIES, TABLE_DRIVER_HOMES, whole=(kernel_exec.PACKAGE,)
+        root, TABLE_DRIVER_ENTRIES, TABLE_DRIVER_HOMES, whole=(kernel_exec.GROUP,)
     )
     return fingerprint.digest_lines(lines)
 
@@ -171,7 +170,7 @@ def head_commit(root: Path = REPO_ROOT) -> str | None:
 
 
 TABLE_REUSE_FILENAME = "table-reuse.json"
-TABLE_REUSE_FORMAT = "ams-table-reuse/2"
+TABLE_REUSE_FORMAT = "ams-table-reuse/3"
 
 
 def table_reuse_lines(
@@ -181,20 +180,20 @@ def table_reuse_lines(
     *,
     driver: str | None = None,
 ) -> dict[str, str]:
-    """The table-reuse record's key, one line a component. The rule, stated here alone: the key hashes everything that decides what a table build leaves in its directory, and nothing that does not, so a build whose key is the record's may re-stamp the tables on disk, and an edit elsewhere costs no table build. What decides it is the kernel, `ams-build`'s driver of it, and what the request tells them:
+    """The table-reuse record's key, one line a component. The rule, stated here alone: the key hashes everything that decides what a table build leaves in its directory, and nothing that does not, so a build whose key is the record's may re-stamp the tables on disk, and an edit elsewhere costs no table build. What decides it is the kernel, the driver of it, and what the request tells them:
 
     - `format`, the record's form.
     - `spec`, the SHA-256 of the spec dump (`kernel_io.spec_bytes`), which is all the kernel reads beside its command line. An edit to the dump's writer or the spec loader counts by what it changes there.
-    - `binary`, the kernel's built binary (`kernel_exec.binary_sha256`), since the C compiler that Blood links with is not pinned.
+    - `compiler`, the C compiler that Blood linked the program with (`ams_program.compiler_sha256`), since no lock pins it. The binary itself is not hashed: one program holds the builder, the kernel, the loader and the review, so an edit to any of them makes another binary.
     - `structure`, the structure stamp (`memo_structure_stamp`), which hashes the kernel package's sources and manifest and the workspace's lock.
-    - `driver`, the code of `ams-build`'s table driver and of the kernel, by the sources the compiler says the driver reaches (`table_build_code_digest`), so an edit to code the driver does not reach, such as the font's compile or read-back, moves no line. `driver` gives the line as a build took it before it compiled that binary (`BuildSources`); without it the line is taken here.
+    - `driver`, the code of the font builder's table driver and of the kernel, by the sources the compiler says the driver reaches (`table_build_code_digest`), so an edit to code the driver does not reach, such as the font's compile or read-back, moves no line. `driver` gives the line as a build took it before it compiled the program (`BuildSources`); without it the line is taken here.
 
-    It leaves out the widths, the schedule and the stamp, which change no table (`memo_structure_stamp` names the tests that show it), and the prior parts the kernel merges against, which change only how the rows that differ are written, never the materialized table. `ams-build build-tables` compares the lines with the record's, and `--settle` takes them again when the record is written (engine/build-blood/table_build.blood).
+    It leaves out the widths, the schedule and the stamp, which change no table (`memo_structure_stamp` names the tests that show it), and the prior parts the kernel merges against, which change only how the rows that differ are written, never the materialized table. `ams build-tables` compares the lines with the record's, and `--settle` takes them again when the record is written (engine/build-blood/table_build.blood).
     """
     return {
         "format": TABLE_REUSE_FORMAT,
         "spec": spec_digest,
-        "binary": kernel_exec.binary_sha256(),
+        "compiler": ams_program.compiler_sha256(),
         "structure": structure,
         "driver": table_build_code_digest(root) if driver is None else driver,
     }
@@ -202,7 +201,7 @@ def table_reuse_lines(
 
 @dataclass(frozen=True)
 class BuildSources:
-    """What a build records of sources it reads through something else, taken before that reads them: the table driver's digest, before the build binary is compiled, and each rune's, before the spec is loaded. An edit saved in between is then in what the build makes and not in what it records, so the next build takes the source for moved and makes its part again. Taken after, the edit would be recorded as what made tables and texts it never reached, and the next build would reuse them."""
+    """What a build records of sources it reads through something else, taken before that reads them: the table driver's digest, before the program is compiled, and each rune's, before the spec is loaded. An edit saved in between is then in what the build makes and not in what it records, so the next build takes the source for moved and makes its part again. Taken after, the edit would be recorded as what made tables and texts it never reached, and the next build would reuse them."""
 
     driver: str
     runes: Mapping[str, str]
@@ -221,7 +220,7 @@ def _run_glyph_chain(
     tables_dir: Path | None = None,
     inventory: bool = False,
 ) -> after_tables_exec.Answer:
-    """Run everything a build does once its table is written, over the one under `tables_dir` (`out_dir` when None), whose windows head carries the stamp `inputs`, writing what it makes under `out_dir`: one process of the build binary (`ams-build after-tables`, through `after_tables_exec.run`; engine/build-blood/after_tables.blood specifies each phase, the order of the writes and which of them each refusal comes before). It is handed the namer dot's drawings (`glyph_chain_exec.namer_dot_glyphs`) and the reviewed contact allow-list (`CONTACT_ALLOW_YAML`, read here, so an allow-list that does not read fails before the binary runs). Its phases are the glyph chain with its emission and its compile of Regular and Bold; read-back of the two fonts against the emission's plan and the build's intent, which gives `readback_summary.json`, `kern-classes.json` and the glyph-facts sidecar; and, with `inventory`, the kern inventory, kept or built (engine/pipeline/kern_inventory.py). A whole build makes the same run in its own process (`run_build_exec`), with the shipped-order walks beside it; `kern_only_run` makes it over the tables on disk into a directory of its own, and the accept's remake over the tables it has just written.
+    """Run everything a build does once its table is written, over the one under `tables_dir` (`out_dir` when None), whose windows head carries the stamp `inputs`, writing what it makes under `out_dir`: one process (`ams after-tables`, through `after_tables_exec.run`; engine/build-blood/after_tables.blood specifies each phase, the order of the writes and which of them each refusal comes before). It is handed the namer dot's drawings (`glyph_chain_exec.namer_dot_glyphs`) and the reviewed contact allow-list (`CONTACT_ALLOW_YAML`, read here, so an allow-list that does not read fails before the binary runs). Its phases are the glyph chain with its emission and its compile of Regular and Bold; read-back of the two fonts against the emission's plan and the build's intent, which gives `readback_summary.json`, `kern-classes.json` and the glyph-facts sidecar; and, with `inventory`, the kern inventory, kept or built (engine/pipeline/kern_inventory.py). A whole build makes the same run in its own process (`run_build_exec`), with the shipped-order walks beside it; `kern_only_run` makes it over the tables on disk into a directory of its own, and the accept's remake over the tables it has just written.
 
     The process's `[phase]`, `[t]` and `[warn]` lines are printed as it writes them, and its `[t] readback` line is kept for run_build's check line (`_build_phase_lines`): it carries `commit` and the settlement lookup's figures, and comes before a failed read-back raises, so a pass that falls through the headroom floor still records its figures. Raises the exception of each class the binary refuses with (`after_tables_exec.REFUSED`), and `after_tables_exec.AfterTablesRunError` for a run that gives no answer.
     """
@@ -330,14 +329,19 @@ def _put_back(out_dir: Path, taken: _TakenBack) -> None:
     run_build_gates._writing_under = None
 
 
-def _settle_table_reuse(out_dir: Path, spec: ResolvedSpec, lines: Mapping[str, str], pending: object) -> None:
-    """Have the build binary write the table-reuse record of the run that answered `pending` (`table_build_exec.settle`), once every gate has passed, or one has gone red over the last green's own build-side inputs (`full_run`), under the key as it is now but for the dump's line, which is the run's own `lines`. A run with nothing to settle, and one whose code moved while it ran, leaves no record. A settle that fails leaves none either, with a warning, and changes no outcome: a missing record costs one run of the kernel."""
+def _settle_table_reuse(out_dir: Path, spec: ResolvedSpec, reuse: Mapping[str, Any], pending: object) -> None:
+    """Have `ams build-tables --settle` write the table-reuse record of the run that answered `pending` (`table_build_exec.settle`), once every gate has passed, or one has gone red over the last green's own build-side inputs (`full_run`), under the key as it is now but for the dump's line, which is the run's own in `reuse`, its request's reuse key. A run with nothing to settle, and one whose code moved while it ran, leaves no record. Nor does one whose program is not the one on disk, or not the sources' (`ams_program.runs_other_code`): the key names the sources, so an edit that was compiled and then undone would leave the tables of one program under the key of another. A settle that fails leaves none either, with a warning, and changes no outcome: a missing record costs one run of the kernel."""
     if pending is None:
         return
-    current = table_reuse_lines(lines["spec"], memo_structure_stamp(spec))
     try:
+        if ams_program.binary_sha256() != reuse["binary"] or ams_program.runs_other_code():
+            console.warn(
+                "run_build: the program was built again while the build ran, or from other sources than the ones on disk — table-reuse record not written"
+            )
+            return
+        current = table_reuse_lines(reuse["lines"]["spec"], memo_structure_stamp(spec))
         table_build_exec.settle(out_dir, current, pending)
-    except build_exec.RunError as error:
+    except ams_program.RunError as error:
         console.warn(f"run_build: the table-reuse record was not written: {error}")
 
 
@@ -349,10 +353,10 @@ def full_run(
     replay_threads: int | None = None,
     fresh_tables: bool = False,
 ) -> None:
-    """Run a bare `python -m engine.pipeline.run_build` once `run_build_gates.main` has parsed its command line. The build itself is one process of the build binary (`ams-build run`, through `run_build_exec.run`); what surrounds it is here, in this order, all of it while `main` holds the lock on `OUT_DIR` (`lock`; engine/pipeline/build_lock.py), so no other run writes there between the first look at the sources and the last record:
+    """Run a bare `python -m engine.pipeline.run_build` once `run_build_gates.main` has parsed its command line. The build itself is one process (`ams run`, through `run_build_exec.run`); what surrounds it is here, in this order, all of it while `main` holds the lock on `OUT_DIR` (`lock`; engine/pipeline/build_lock.py), so no other run writes there between the first look at the sources and the last record:
 
     1. The run_build key, the Stage A values and the digests the tables and the replay are recorded under (`BuildSources`), all taken before the run reads any of what they cover, so an edit saved while it reads or compiles moves the key by the time the green is settled and is never recorded as built.
-    2. The spec, both binaries (`table_build_exec.ensure_built`, so a compile after an edit to a program runs beside no process of the build and fails before anything is touched), and the request, whose table-reuse key and record are written here. `fresh_tables` (`--fresh-tables`) asks for the kernel whatever the table-reuse record says.
+    2. The spec, the program (`ams_program.ensure_current`, before the spec: a compile after an edit to its sources runs beside no process of the build and fails before anything is touched, and an edit saved before the key was taken is in the program), and the request, whose table-reuse key and record are written here. `fresh_tables` (`--fresh-tables`) asks for the kernel whatever the table-reuse record says.
     3. The mark on the green record and the deletion of the Stage A record (`_take_back`), before the binary starts, in a cycle's child too. A run may be killed outright once it has begun to replace files, and then nothing else says so.
     4. The run, which is handed the lock's descriptor, so that a run this process did not live to stop keeps every other away until it ends. One that answers that it changed nothing, a red of the outgoing check, has both put back (`_put_back`). One that gives no answer, an exit other than 0, leaves both as they are, and its `RunBuildError` propagates with its traceback for `run_build_gates.main` to record, as does a stage that failed without finding anything. Any other red is recorded with its message and exits with it.
     5. Over a run that passed, the gates that stay here: the defect gate over its summary, the Manual-pin gate and the kern inventory's position check (`run_build_gates.kern_inventory_check_failure`), then the build gate (`run_build_gates.evaluate_run_build_gate`).
@@ -381,18 +385,18 @@ def full_run(
     def stop_gate_red(failure: str, see: str = "") -> NoReturn:
         if rebuilds_green and run_build_key() == before:
             restore_artifacts(BUILD_GREEN)
-            _settle_table_reuse(OUT_DIR, spec, request["tables"]["reuse"]["lines"], answer.pending)
+            _settle_table_reuse(OUT_DIR, spec, request["tables"]["reuse"], answer.pending)
         stop_red(failure, see)
 
     stage = fingerprint.stage_a(REPO_ROOT)
     inputs = tables_inputs()
     sources = BuildSources.on_disk()
+    ams_program.ensure_current()
     commit = head_commit()
     console.phase("spec_load")
     start = time.perf_counter()
     spec = load_default_spec()
     console.timing("spec_load", time.perf_counter() - start)
-    table_build_exec.ensure_built()
     request = run_request(
         spec,
         OUT_DIR,
@@ -446,7 +450,7 @@ def full_run(
         stop_gate_red("; ".join(gate.failures), "; see pipeline_summary.json and manual_pins_summary.json")
     run_build_gates._settle_stage_a(OUT_DIR, stage)
     if run_build_key() == before:
-        _settle_table_reuse(OUT_DIR, spec, request["tables"]["reuse"]["lines"], answer.pending)
+        _settle_table_reuse(OUT_DIR, spec, request["tables"]["reuse"], answer.pending)
     run_build_gates._settle_green(
         BUILD_GREEN,
         before,
@@ -469,7 +473,7 @@ def run_request(
     replay_threads: int | None = None,
     fresh_tables: bool = False,
 ) -> dict:
-    """The request of a full build of `spec` into `out_dir`, stamped `inputs` (`run_build_exec.request_document`), with the stamps, the digests and the reviewed allow-list (`CONTACT_ALLOW_YAML`) of the sources on disk. The table-reuse key and the build's record are computed here, before the run starts, so an edit made while the kernel runs cannot give either a tree the build did not run. `sources` is what the caller took before it loaded `spec` and compiled the build binary, without which it is taken here."""
+    """The request of a full build of `spec` into `out_dir`, stamped `inputs` (`run_build_exec.request_document`), with the stamps, the digests and the reviewed allow-list (`CONTACT_ALLOW_YAML`) of the sources on disk. The table-reuse key and the build's record are computed here, before the run starts, so an edit made while the kernel runs cannot give either a tree the build did not run. `sources` is what the caller took before it loaded `spec` and compiled the program, without which it is taken here."""
     if sources is None:
         sources = BuildSources.on_disk()
     dump = kernel_exec._spec_dump(spec)
@@ -497,7 +501,7 @@ def run_request(
 
 
 def failure_text(error: BaseException) -> str:
-    """The text a run records on its check line and exits with for `error`: for the build binary's refusal of its input or of a stage (`glyph_chain_exec.GlyphChainError`, the binary's exit 1 with its message), of the compile (`compile_exec.FontCompileError`), of the compiled font read-back reads (`readback_exec.ReadbackRunError`) or of the kern inventory's input or witnesses (`kern_inventory.KernInventoryRefusal`, `kern_inventory.KernInventoryError`), the class's name and the message, in the form `run_build_gates._recording_failure` gives an exception no handler catches; for any other failure, its own message."""
+    """The text a run records on its check line and exits with for `error`: for the program's refusal of its input or of a stage (`glyph_chain_exec.GlyphChainError`, the binary's exit 1 with its message), of the compile (`compile_exec.FontCompileError`), of the compiled font read-back reads (`readback_exec.ReadbackRunError`) or of the kern inventory's input or witnesses (`kern_inventory.KernInventoryRefusal`, `kern_inventory.KernInventoryError`), the class's name and the message, in the form `run_build_gates._recording_failure` gives an exception no handler catches; for any other failure, its own message."""
     if isinstance(
         error,
         (
@@ -530,7 +534,7 @@ def _empty_kern_only_staging() -> Path:
 
 
 def _readback_report_at_home(staging: Path) -> None:
-    """Rewrite the staged read-back report to name the font at its place under `OUT_DIR`, as a full build's report does, in the form the build binary writes it. A report that is missing or does not read as one naming the staged font is left as it is."""
+    """Rewrite the staged read-back report to name the font at its place under `OUT_DIR`, as a full build's report does, in the form the after-tables run writes it. A report that is missing or does not read as one naming the staged font is left as it is."""
     path = staging / after_tables_exec.READBACK_SUMMARY
     try:
         report = json.loads(path.read_text())
@@ -578,11 +582,11 @@ def _publish_kern_only(staging: Path, summary: dict) -> dict:
 
 
 def kern_only_run(*, started: float) -> None:
-    """Run `python -m engine.pipeline.run_build --kern-only`: recompile the font over the tables on disk after an edit that moved only runes' `kern` blocks or the font's non-Quikscript data (`skip_keys.kern_only_rebuild`, `fingerprint.font_data_lines`). A kern block reaches no table (the spec dump leaves it out), no settlement and no review unit, and the font data reaches only the glyphs and features no Quikscript text reaches, so this runs the glyph chain alone (`_run_glyph_chain`): the kern stage, the defect gates at the kerned offsets, the emission, the compile and read-back, which give `kern.tsv`, `kern-classes.json`, the glyph-facts sidecar (`glyph_facts.FILE_NAME`), `behavior_classes.json`, Senior-Regular.otf, Senior-Bold.otf and `pipeline_summary.json`, and the kern inventory after them. The inventory depends on no `kern` block, so the run keeps the build's, which is copied beside the staged files first, unless the glyph-name map or a Manual page has moved since it was written or it does not hold what the run resolved (`kern_inventory`), and then writes it anew. The inventory's position check then runs over the staged font and inventory (`run_build_gates.kern_inventory_check_failure`). The string replay, the witness stage, the shipped-order walk and the Manual-pin gate do not run: their summaries stand beside the new font. Once the refusals below have passed, the build binary is built (`build_exec.ensure_built`) before the chain starts.
+    """Run `python -m engine.pipeline.run_build --kern-only`: recompile the font over the tables on disk after an edit that moved only runes' `kern` blocks or the font's non-Quikscript data (`skip_keys.kern_only_rebuild`, `fingerprint.font_data_lines`). A kern block reaches no table (the spec dump leaves it out), no settlement and no review unit, and the font data reaches only the glyphs and features no Quikscript text reaches, so this runs the glyph chain alone (`_run_glyph_chain`): the kern stage, the defect gates at the kerned offsets, the emission, the compile and read-back, which give `kern.tsv`, `kern-classes.json`, the glyph-facts sidecar (`glyph_facts.FILE_NAME`), `behavior_classes.json`, Senior-Regular.otf, Senior-Bold.otf and `pipeline_summary.json`, and the kern inventory after them. The inventory depends on no `kern` block, so the run keeps the build's, which is copied beside the staged files first, unless the glyph-name map or a Manual page has moved since it was written or it does not hold what the run resolved (`kern_inventory`), and then writes it anew. The inventory's position check then runs over the staged font and inventory (`run_build_gates.kern_inventory_check_failure`). The string replay, the witness stage, the shipped-order walk and the Manual-pin gate do not run: their summaries stand beside the new font. Once the refusals below have passed, the program is built (`ams_program.ensure_current`) before the chain starts.
 
     It stands on the Stage A record, which it carries forward: it deletes it while it replaces files and then puts it back as it was. It refuses unless the record under `OUT_DIR` matches the sources on disk before it reads anything else (`skip_keys.stage_a_current`): a run writes that record only once its gates pass, and every full build deletes it before it rewrites the gate summaries, so a matching record shows that the Manual-pin summary beside it is a passing run's over these Stage A inputs. Without it that summary may be a red build's, and only a full build can say. It also refuses a build on disk it cannot stand on (`run_build_gates.kern_only_base_refusal`), and refuses when the Manual-pin summary does not read. The chain compiles the font whole, its layout among it, as a build's does.
 
-    The glyph chain runs into `kern_only_staging()`, a directory of this pass's own, and its files replace the build's only once read-back and the kern inventory's position check have passed (`_publish_kern_only`). So a kern error, an emission or compile error, a read-back divergence, a sidecar that does not cover the font, or any other refusal of the build binary's (`after_tables_exec.REFUSED`), or an inventory the position check refuses, is recorded red, with a message and no traceback, and leaves `OUT_DIR` as it was: the prior font beside the summaries that describe it, and the Stage A record still matching, so the next cycle plans a kern-only rebuild again once the edit is fixed. Nothing the record vouches for changes: the font's `kern` lookup is outside Stage A, and the rest of the font comes from the same tables, runes and code. The run_build key is taken before the pass reads anything it covers and again under the lock the pass publishes under (`build_lock.writing`, which it holds until its green is settled), and when it has moved, the staged font may be of neither state of the sources, so the pass publishes nothing and stops red, naming what moved; it does the same when the Stage A record no longer stands, as when a full build has begun meanwhile. Neither stop says anything against a green, so its red is recorded as `OVERTAKEN_STATUS` and leaves the record, the marked one the pass was restoring included: after a moved kern line the next pass is a kern-only rebuild again. An input edited and put back between the two looks is not seen.
+    The glyph chain runs into `kern_only_staging()`, a directory of this pass's own, and its files replace the build's only once read-back and the kern inventory's position check have passed (`_publish_kern_only`). So a kern error, an emission or compile error, a read-back divergence, a sidecar that does not cover the font, or any other refusal of the after-tables run's (`after_tables_exec.REFUSED`), or an inventory the position check refuses, is recorded red, with a message and no traceback, and leaves `OUT_DIR` as it was: the prior font beside the summaries that describe it, and the Stage A record still matching, so the next cycle plans a kern-only rebuild again once the edit is fixed. Nothing the record vouches for changes: the font's `kern` lookup is outside Stage A, and the rest of the font comes from the same tables, runes and code. The run_build key is taken before the pass reads anything it covers and again under the lock the pass publishes under (`build_lock.writing`, which it holds until its green is settled), and when it has moved, the staged font may be of neither state of the sources, so the pass publishes nothing and stops red, naming what moved; it does the same when the Stage A record no longer stands, as when a full build has begun meanwhile. Neither stop says anything against a green, so its red is recorded as `OVERTAKEN_STATUS` and leaves the record, the marked one the pass was restoring included: after a moved kern line the next pass is a kern-only rebuild again. An input edited and put back between the two looks is not seen.
 
     The defect gates' findings do not hold the publish back: a kern edit that makes two letters overlap or touch, or carries one's stroke past the other's, is published with its red, as a full build leaves the font its gates reject, so whoever is kerning can look at it. The publish marks the green record first, so no later pass takes the rejected font for the last green build's: with the edit reverted the next cycle plans a kern-only rebuild, which puts that build's font back. Once published, the gate is evaluated over the new summary and the standing Manual-pin summary; run_build's green is recorded only when no input but kern lines and font-data lines moved since the last green, or none did and the pass replaced files (`skip_keys.kern_only_rebuild`), and otherwise the pass says which input kept it from recording one. It lives here, inside the tables' stamp like `full_run`, because it writes build artifacts.
     """
@@ -623,7 +627,7 @@ def kern_only_run(*, started: float) -> None:
             key=before,
         )
     spec = load_default_spec()
-    build_exec.ensure_built()
+    ams_program.ensure_current()
     staging = _empty_kern_only_staging()
     # The build's inventory, which the staged run keeps when it still holds for these tables, pages and glyph-name map, so the publish leaves the build's in place.
     with suppress(FileNotFoundError):

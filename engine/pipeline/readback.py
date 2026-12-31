@@ -1,4 +1,4 @@
-"""Read-back's failures. Read-back itself, the check that a compiled font holds exactly what its emission planned, runs in the build binary (`ams-build readback`, `engine/build-blood/readback.blood`, and the `readback_*.blood` files beside it, whose opening comments say what each checks), through `readback_exec`.
+"""Read-back's failures. Read-back itself, the check that a compiled font holds exactly what its emission planned, runs in the font builder (`ams readback`, `engine/build-blood/readback.blood`, and the `readback_*.blood` files beside it, whose opening comments say what each checks), through `readback_exec`.
 
 `ReadbackError` is what a build raises for a report that does not pass, once `readback_summary.json` holds it, and `glyph_facts.GlyphFactsError`, a sidecar that does not cover the font, is one. Its message is the after-tables run's (`divergence_message` in `engine/build-blood/after_read_back.blood`). `FontSourceError` is what a build raises for glyph files or a glyph-name map the build's intent cannot be computed from.
 """

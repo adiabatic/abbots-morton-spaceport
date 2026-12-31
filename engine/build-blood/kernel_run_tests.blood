@@ -13,7 +13,7 @@ priv fn ends_with(returncode: i32, errors: str) -> Gathered {
 /// What is told of a run of `build-tables` that ended so, where the status [`KERNEL_FOUND`] is a finding.
 priv fn told_of(move gathered: Gathered, watch: RunWatch) -> str needs { std.sys.Clock } {
     let child = KernelChild {
-        verb: "build-tables", kernel: "ams-kernel", relink_lock: "", binary: .None, arguments: ["build-tables"], allocator: false, stdin: -1, theirs: [], feeds: [], limits: RunLimits { kernel: A_MINUTE, relink: A_MINUTE, grace: A_MINUTE }, finds: true, withdrawn: [],
+        verb: "build-tables", kernel: "ams", relink_lock: "", binary: .None, arguments: ["build-tables"], allocator: false, stdin: -1, theirs: [], feeds: [], limits: RunLimits { kernel: A_MINUTE, relink: A_MINUTE, grace: A_MINUTE }, finds: true, withdrawn: [],
     }
     let came = try kernel_came_to(move gathered, child, watch)
     match came {
@@ -129,7 +129,7 @@ test "what a killed kernel wrote on standard error is told" {
         for late in [false, true] {
             let gathered = ends_with(-9, "[t] parse 0.1s\n")
             gathered.killed = .Some(if late { .Late { waited: "it is late" } } else { .Lost { message: "no space" } })
-            assert told_of(move gathered, watch) == "${if late { "it is late on build-tables (ams-kernel build-tables)" } else { "no space" }} (the kernel wrote: [t] parse 0.1s)"
+            assert told_of(move gathered, watch) == "${if late { "it is late on build-tables (ams kernel build-tables)" } else { "no space" }} (the kernel wrote: [t] parse 0.1s)"
         }
     }
 }

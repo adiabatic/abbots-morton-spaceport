@@ -1,4 +1,4 @@
-"""How the pipeline runs the two subcommands of `ams-build` that start kernels and replace a build's files: `build_exec.follow`, which runs either to its end, `table_build_exec` over `build-tables` and `run_build_exec` over `run`. In most of these tests a shell script stands in for the binary, so what they hold is this side of the boundary: the lines handed on as they come, the message of a run that fails, a run that is stopped and one that has to be killed, the answers taken and the ones refused, and the widths the requests ask for. `TestTheRealBinaries` runs whole builds of the mini fixture. The rest of the binary's side is its own tests' (`engine/build-blood/run_build_tests.blood`, `run_trial_tests.blood` and `run_whole_tests.blood`, and `engine/build-blood/table_build_tests.blood` and `table_command_tests.blood`); `engine/test_run_build_green.py` holds what `run_build.full_run` does with an answer."""
+"""How the pipeline runs the two subcommands of `ams` that start kernels and replace a build's files: `build_exec.follow`, which runs either to its end, `table_build_exec` over `build-tables` and `run_build_exec` over `run`. In most of these tests a shell script stands in for the binary, so what they hold is this side of the boundary: the lines handed on as they come, the message of a run that fails, a run that is stopped and one that has to be killed, the answers taken and the ones refused, and the widths the requests ask for. `TestTheRealBinaries` runs whole builds of the mini fixture. The rest of the binary's side is its own tests' (`engine/build-blood/run_build_tests.blood`, `run_trial_tests.blood` and `run_whole_tests.blood`, and `engine/build-blood/table_build_tests.blood` and `table_command_tests.blood`); `engine/test_run_build_green.py` holds what `run_build.full_run` does with an answer."""
 
 from __future__ import annotations
 
@@ -26,6 +26,7 @@ from engine.pipeline import (
     table_build_exec,
 )
 from engine.test_glyph_chain_exec import kernable_spec
+from engine.tools import ams_program
 
 DIGEST = "a" * 64
 
@@ -33,10 +34,10 @@ DIGEST = "a" * 64
 @pytest.fixture
 def stand_in(monkeypatch, tmp_path):
     """Puts a shell script in the binary's place, whose text each call replaces."""
-    path = tmp_path / "ams-build"
-    monkeypatch.setattr(build_exec, "BINARY", path)
+    path = tmp_path / "ams"
+    monkeypatch.setattr(build_exec, "COMMAND", (str(path),))
     # Another worker's build of the binary itself holds the real one, for as long as the compiler takes.
-    monkeypatch.setattr(build_exec, "LOCK_PATH", tmp_path / "relink.lock")
+    monkeypatch.setattr(ams_program, "LOCK_PATH", tmp_path / "relink.lock")
 
     def put(script: str) -> None:
         path.write_text(f"#!/bin/sh\n{script}\n")
@@ -75,7 +76,7 @@ def test_follow_hands_each_line_on_as_it_comes_and_keeps_the_error_message(stand
     seen = tmp_path / "seen"
     stand_in(
         f"echo '[phase] one' >&2\nwhile [ ! -e {seen} ]; do sleep 0.02; done\n"
-        "echo '[t] two 1.0s' >&2\necho \"$@\"\necho 'ams-build: it broke' >&2\necho '[t] of the message' >&2\nexit 101"
+        "echo '[t] two 1.0s' >&2\necho \"$@\"\necho 'ams: it broke' >&2\necho '[t] of the message' >&2\nexit 101"
     )
     lines: list[str] = []
 
@@ -111,13 +112,13 @@ def test_follow_stops_a_run_past_its_limit_and_kills_one_that_does_not_stop(stan
     pid, stopped = tmp_path / "pid", tmp_path / "stopped"
     stand_in(f"trap 'touch {stopped}; exit 143' TERM\necho $$ >{pid}\nwhile :; do sleep 0.05; done")
     starts_first(monkeypatch, pid)
-    with pytest.raises(build_exec.RunError, match="gave no answer within 1 seconds on run"):
+    with pytest.raises(ams_program.RunError, match="gave no answer within 1 seconds on run"):
         follow(timeout=1.0, grace=60.0)
     assert stopped.exists() and not alive(int(pid.read_text()))
     pid.unlink()
     stand_in(f"trap '' TERM\necho $$ >{pid}\nwhile :; do sleep 0.05; done")
     began = time.monotonic()
-    with pytest.raises(build_exec.RunError):
+    with pytest.raises(ams_program.RunError):
         follow(timeout=1.0, grace=0.5)
     assert time.monotonic() - began < 60 and not alive(int(pid.read_text()))
 
@@ -239,7 +240,7 @@ def test_a_table_build_decodes_its_answer_and_refuses_any_other(stand_in):
         stand_in(answering(other))
         with pytest.raises(table_build_exec.TableBuildError):
             table_build_exec.build(request, say=lambda _line: None)
-    stand_in("echo 'ams-build: the kernel exited 1 on build-tables: it broke' >&2; exit 1")
+    stand_in("echo 'ams: the kernel exited 1 on build-tables: it broke' >&2; exit 1")
     with pytest.raises(
         table_build_exec.TableBuildError, match="exited 1 on build-tables: the kernel exited 1"
     ):
@@ -430,12 +431,12 @@ def test_a_run_with_no_answer_raises_and_says_how_it_ended(stand_in, request_ove
     fonts = {key: str(tmp_path / "build" / Path(SUMMARY[key]).name) for key in ("font", "bold_font")}
     passed = run_answer(summary={**SUMMARY, **fonts})
     for script, said in (
-        ("echo 'ams-build: no room' >&2; exit 1", "exited 1 on run: no room"),
+        ("echo 'ams: no room' >&2; exit 1", "exited 1 on run: no room"),
         ("exit 101", "exited 101 on run"),
-        ("echo 'ams-build: stopped by SIGTERM' >&2; exit 143", "exited 143 on run: stopped by SIGTERM"),
+        ("echo 'ams: stopped by SIGTERM' >&2; exit 143", "exited 143 on run: stopped by SIGTERM"),
         ("kill -KILL $$", "was killed by signal 9 on run"),
         ("exit 0", "docs do not specify"),
-        (f"{answering(passed)}\necho 'ams-build: it broke' >&2", "an error on a clean run exit: it broke"),
+        (f"{answering(passed)}\necho 'ams: it broke' >&2", "an error on a clean run exit: it broke"),
     ):
         stand_in(script)
         with pytest.raises(run_build_exec.RunBuildError, match=said):
@@ -555,12 +556,12 @@ def _files(directory: Path) -> dict[str, bytes]:
 
 
 class TestTheRealBinaries:
-    """Builds of the mini fixture by the real binaries, from the request a bare run writes (`run_build.run_request`), which the build package's own tests run over a stand-in for the kernel."""
+    """Builds of the mini fixture by the real program, from the request a bare run writes (`run_build.run_request`), which the build package's own tests run over a stand-in for the kernel."""
 
     @pytest.fixture(scope="class")
     def builds(self, tmp_path_factory):
         """A build into an empty directory and its answer, that directory's files, and a second build over them under another stamp, once the first has its table-reuse record as a green run leaves it."""
-        table_build_exec.ensure_built()
+        ams_program.ensure_built()
         spec = kernable_spec()
         directory = tmp_path_factory.mktemp("run") / "build"
         directory.mkdir()

@@ -1,6 +1,6 @@
-// `ams-build sweep-facts`: writes the facts file that every unit of `ams-sweep sweep-font` reads for a font: the font's glyph order, advances and outline classes (`sweep_facts_font.blood`), the anchors and the names of the settled cells, minted from a build's table as the glyph chain mints them, the kern assignment the font was compiled from, and what the sweep reads of the spec's registry. It is code of the gates: nothing the build runs calls it.
+// `ams sweep-facts`: writes the facts file that every unit of `ams sweep sweep-font` reads for a font: the font's glyph order, advances and outline classes (`sweep_facts_font.blood`), the anchors and the names of the settled cells, minted from a build's table as the glyph chain mints them, the kern assignment the font was compiled from, and what the sweep reads of the spec's registry. It is code of the gates: nothing the build runs calls it.
 //
-// **The request** of `ams-build sweep-facts <spec> <request> [--timings]` is one JSON object, `ams-sweep-facts-request/2`, no object in it holding a key twice, with exactly these fields beside `format`. `sweep_facts_exec.request_document` writes it.
+// **The request** of `ams sweep-facts <spec> <request> [--timings]` is one JSON object, `ams-sweep-facts-request/2`, no object in it holding a key twice, with exactly these fields beside `format`. `sweep_facts_exec.request_document` writes it.
 // - `inputs` and `cosmetic`: the glyph chain's fields of those names.
 // - `table`: the glyph chain's field of that name, or null, and then no cell is minted.
 // - `font`: the compiled font's path.
@@ -23,7 +23,7 @@ namespace ams_build
 
 pub const SWEEP_FACTS_REQUEST_FORMAT: str = "ams-sweep-facts-request/2"
 priv const SWEEP_FACTS_ANSWER_FORMAT: str = "ams-sweep-facts-answer/1"
-/// The format of the facts, which `ams-sweep` reads.
+/// The format of the facts, which `ams sweep` reads.
 pub const SWEEP_FACTS_FORMAT: str = "ams-sweep-facts/2"
 /// The format of a kern assignment's file.
 priv const FACTS_KERN_FORMAT: str = "ams-kern-classes/2"
@@ -39,7 +39,7 @@ priv const FACTS_PIXEL: i64 = 50
 priv const FACTS_REQUEST_FIELDS: [str; 7] = ["format", "inputs", "table", "cosmetic", "font", "kern_classes", "output"]
 priv const FACTS_KERN_FIELDS: [str; 4] = ["format", "leading", "following", "values"]
 
-priv const SWEEP_FACTS_USAGE: str = "usage: ams-build sweep-facts <spec> <request> [--timings]"
+priv const SWEEP_FACTS_USAGE: str = "usage: ams sweep-facts <spec> <request> [--timings]"
 
 pub struct SweepFactsRequest {
     /// The stamp the windows head carries.
@@ -494,7 +494,7 @@ priv fn run_sweep_facts(plan: FactsPlan, mut clock: ams_kernel.Timings) -> str n
 pub fn sweep_facts_command(rest: [str]) -> u8 needs { std.sys.Host, ams_sweep.Posix } fails { BuildError } {
     let plan = plan_facts(rest) catch {
         BadUsage { line } => {
-            if line is .Some(told) { ams_sweep.write_err("ams-build: $told\n") }
+            if line is .Some(told) { ams_sweep.write_err("ams: $told\n") }
             ams_sweep.write_err("$SWEEP_FACTS_USAGE\n")
             return 2
         },

@@ -1,4 +1,4 @@
-"""The record a build of a program leaves beside its binary, which says whether a binary on disk is the one its sources build. `blood_build.build` writes it for every program; `kernel_exec`, `spec_exec`, `build_exec` and `sweep_binary` read it.
+"""The record a build of the program leaves beside its binary, which says whether a binary on disk is the one its sources build. `blood_build.build` writes it, and `ams_program` reads it for every caller that starts the program.
 
 A modification time does not say that: `mv`, `cp -p`, `rsync -t`, `tar -x` or a restored backup can leave a source with other content and an old time. So the record (`record_path`, `record_text`) holds the digest of the sources the binary was built from and of the binary itself. `current` compares both with the files on disk, and `same_code` compares the sources without their whole-line comments. A build removes the record before it compiles and writes it only for a compile that the sources held still through (`signature`), so neither a build that failed nor one that was killed leaves a binary that passes for current.
 
@@ -16,7 +16,7 @@ ATTEMPTS = 3
 
 
 class SourcesMovedError(RuntimeError):
-    """A program's sources changed during every compile a build made."""
+    """The program's sources changed during every compile a build made."""
 
 
 class NoBinaryError(RuntimeError):
@@ -56,12 +56,26 @@ def record_path(binary: Path) -> Path:
     return binary.with_name(f".{binary.name}.sources")
 
 
-def record_text(binary: Path, sources: str, code: str | None = None) -> str:
-    """The record of `binary` as built from the sources whose digest is `sources` and, when it is given, whose digest without comments is `code`."""
+def record_text(binary: Path, sources: str, code: str | None = None, compiler: str | None = None) -> str:
+    """The record of `binary` as built from the sources whose digest is `sources` and, when they are given, whose digest without comments is `code`, by the C compiler whose digest is `compiler`."""
     lines = [f"sources {sources}", f"binary {file_digest(binary)}"]
     if code is not None:
         lines.append(f"code {code}")
+    if compiler is not None:
+        lines.append(f"compiler {compiler}")
     return "".join(f"{line}\n" for line in lines)
+
+
+def compiler(binary: Path, record: Path) -> str | None:
+    """The digest of the C compiler that built the binary, as `record` says, or None where it is not this binary's record or names no compiler."""
+    try:
+        lines = record.read_text(encoding="utf-8").splitlines()
+    except OSError, UnicodeDecodeError:
+        return None
+    if f"binary {file_digest(binary)}" not in lines:
+        return None
+    named = [line.removeprefix("compiler ") for line in lines if line.startswith("compiler ")]
+    return named[0] if len(named) == 1 else None
 
 
 def _recorded(binary: Path, record: Path, name: str, value: str) -> bool:

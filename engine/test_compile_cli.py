@@ -1,4 +1,4 @@
-"""Tests of `ams-build compile` through its command line: a request in; exit status, stdout, stderr and files out.
+"""Tests of `ams compile` through its command line: a request in; exit status, stdout, stderr and files out.
 
 The inputs are runs of the case folders of `engine/build-blood/fixtures/compile-runs/`, which `engine/test_program_runs_compile.py` holds to what they are for. What those runs leave out is here: what a run says on stderr and in its timings, what it leaves at an output it cannot write, and the kern request over fonts that a compile has just written. `engine/test_compile_exec.py` tests the caller's side.
 """
@@ -16,6 +16,7 @@ from fontTools.ttLib import TTFont
 
 from engine.fixtures import make_compile_readings
 from engine.pipeline import build_exec, spec_load
+from engine.tools import ams_program
 
 ROOT = Path(__file__).resolve().parent.parent
 DEPARTURE = ROOT / "reference" / "DepartureMono-Regular.otf"
@@ -24,11 +25,11 @@ TIMEOUT = 120
 
 @pytest.fixture(scope="module", autouse=True)
 def _built() -> None:
-    build_exec.ensure_built()
+    ams_program.ensure_built()
 
 
 def _run(*arguments: object) -> subprocess.CompletedProcess:
-    words = [str(build_exec.BINARY), "compile", *map(str, arguments)]
+    words = [*build_exec.COMMAND, "compile", *map(str, arguments)]
     return subprocess.run(words, stdin=subprocess.DEVNULL, capture_output=True, timeout=TIMEOUT, check=False)
 
 
@@ -70,8 +71,8 @@ class Inputs:
         before[self.path] = self.path.read_bytes()
         assert after == before
         said = done.stderr.decode()
-        assert said.startswith("ams-build: ") and said.endswith("\n") and said.count("\n") == 1, said
-        return said.removeprefix("ams-build: ").removesuffix("\n")
+        assert said.startswith("ams: ") and said.endswith("\n") and said.count("\n") == 1, said
+        return said.removeprefix("ams: ").removesuffix("\n")
 
 
 @pytest.fixture
@@ -335,8 +336,8 @@ def test_a_malformed_command_line_is_a_usage_mistake(arguments):
     done = _run(*arguments)
     said = done.stderr.decode()
     assert (done.returncode, done.stdout) == (2, b"")
-    assert "ams-build compile <request> [--timings]" in said
-    assert said.startswith("ams-build: unknown flag --bogus\n") == ("--bogus" in arguments)
+    assert "ams compile <request> [--timings]" in said
+    assert said.startswith("ams: unknown flag --bogus\n") == ("--bogus" in arguments)
 
 
 # Outputs that cannot be written.
@@ -409,8 +410,8 @@ class Recompile:
         done = self.run(regular, bold, kern)
         assert (done.returncode, done.stdout) == (1, b""), done.stderr
         said = done.stderr.decode()
-        assert said.startswith("ams-build: ") and said.count("\n") == 1
-        return said.removeprefix("ams-build: ").removesuffix("\n")
+        assert said.startswith("ams: ") and said.count("\n") == 1
+        return said.removeprefix("ams: ").removesuffix("\n")
 
 
 @pytest.fixture

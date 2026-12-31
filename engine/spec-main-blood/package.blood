@@ -1,9 +1,0 @@
-Package {
-    name: "ams_spec_main"
-    version: "0.1.0"
-    entry: "ams_spec_main.main"
-    deps: [
-        Dep { name: "ams_kernel", source: .Path { path: "../kernel-blood" } }
-        Dep { name: "ams_spec", source: .Path { path: "../spec-blood" } }
-    ]
-}

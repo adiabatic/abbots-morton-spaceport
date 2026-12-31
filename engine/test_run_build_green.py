@@ -31,6 +31,7 @@ from engine.pipeline import (
     table_build_exec,
 )
 from engine.tools import artifact_cycle as ac
+from engine.tools import ams_program
 from engine.tools import build_fonts, skip_keys
 from engine.tools import console
 from engine.tools import cycle_paths, green_record, sweep_binary, sweep_facts_exec, sweep_run_exec
@@ -39,7 +40,7 @@ from engine.tools import cycle_timings as ct
 LONG_AGO_NS = 1_000_000_000
 
 STAGE_A = {"data": "d", "pipeline_code": "p"}
-# The defect fields of a chain that found nothing, as the build binary's glyph chain answers them in its summary.
+# The defect fields of a chain that found nothing, as the glyph chain answers them in its summary.
 CLEAN_DEFECTS = {key: [] for key in glyph_chain_exec.DEFECT_SUMMARY_KEYS}
 CONTACT_ERROR = {**CLEAN_DEFECTS, "defect_errors": ["E-CONTACT qsAh~qsBay: ink collision"]}
 
@@ -172,7 +173,7 @@ def test_a_cycle_child_leaves_green_finalization_to_its_parent(monkeypatch, gree
 
 
 def _answered(red=None, **fields):
-    """The answer of a build binary's run that passed every stage, or went red at `red`'s, with the given fields in place of its own."""
+    """The answer of an `ams run` that passed every stage, or went red at `red`'s, with the given fields in place of its own."""
     stages: dict[str, str] = dict.fromkeys(run_build_exec.STAGES, "passed")
     if red is not None:
         stages[red.stage] = "refused" if red.finding else "failed"
@@ -192,16 +193,18 @@ def _red(stage, message="why", name: str | None = "SystemExit", issues=None):
     return run_build_exec.Red(stage, name, None, message, issues)
 
 
-REQUEST = {"tables": {"reuse": {"lines": {"spec": "dump"}}}}
+REQUEST = {"tables": {"reuse": {"lines": {"spec": "dump"}, "binary": "the program"}}}
 
 
 def _stub_full_run(monkeypatch, out_dir, *, defect_errors=(), pins=True, pins_in_scope=143, answer=None):
-    """Stubs everything `run_build.full_run` calls, the Stage A capture included, and points `run_build.OUT_DIR`, where the Stage A record is deleted and written, at `out_dir`. The build binary's run gives `answer`, or one that passed with `defect_errors` in its summary."""
+    """Stubs everything `run_build.full_run` calls, the Stage A capture included, and points `run_build.OUT_DIR`, where the Stage A record is deleted and written, at `out_dir`. `ams run` gives `answer`, or one that passed with `defect_errors` in its summary."""
     monkeypatch.setattr(run_build, "OUT_DIR", out_dir)
     monkeypatch.setattr(run_build.fingerprint, "stage_a", lambda root: dict(STAGE_A))
     monkeypatch.setattr(run_build, "load_default_spec", lambda: object())
     monkeypatch.setattr(run_build, "run_request", lambda *_args, **_rest: REQUEST)
-    monkeypatch.setattr(table_build_exec, "ensure_built", lambda: None)
+    monkeypatch.setattr(ams_program, "ensure_current", lambda: None)
+    monkeypatch.setattr(ams_program, "binary_sha256", lambda: "the program")
+    monkeypatch.setattr(ams_program, "runs_other_code", lambda: False)
     monkeypatch.setattr(skip_keys, "run_build_skip_files", lambda root=None: {})
     if answer is None:
         answer = _answered(summary={"defect_errors": list(defect_errors), "notes": []})
@@ -220,13 +223,13 @@ def _stub_full_run(monkeypatch, out_dir, *, defect_errors=(), pins=True, pins_in
 
 
 def test_main_runs_the_build_then_the_gates_that_stay_its_own(monkeypatch, tmp_path, capsys):
-    """A bare run builds both binaries before the run starts, and over a run that passed replays the Manual pins and then checks the inventory. Each phase it opens on the console closes with a timing line. The fingerprint is taken before the build, so the green records the key the run started under."""
+    """A bare run builds the program before the run starts, and over a run that passed replays the Manual pins and then checks the inventory. Each phase it opens on the console closes with a timing line. The fingerprint is taken before the build, so the green records the key the run started under."""
     store = tmp_path / "build-green.json"
     monkeypatch.setattr(cycle_paths, "BUILD_GREEN", store)
     monkeypatch.setattr(skip_keys, "run_build_skip_fingerprint", lambda root=None: "fp-live")
     _stub_full_run(monkeypatch, tmp_path)
     events = []
-    monkeypatch.setattr(table_build_exec, "ensure_built", lambda: events.append("built"))
+    monkeypatch.setattr(ams_program, "ensure_current", lambda: events.append("built"))
     monkeypatch.setattr(run_build_exec, "run", lambda request, *, lock: events.append("run") or _answered())
     monkeypatch.setattr(
         run_build_gates,
@@ -399,7 +402,7 @@ class _Sources:
 
 
 def _settles(monkeypatch):
-    """The table-reuse records a stubbed full run settles from here on, each as the directory, the key and the pending record handed to the build binary."""
+    """The table-reuse records a stubbed full run settles from here on, each as the directory, the key and the pending record handed to `ams build-tables --settle`."""
     settled = []
     monkeypatch.setattr(run_build, "table_reuse_lines", lambda *_args, **_named: {"spec": "dump"})
     monkeypatch.setattr(run_build, "memo_structure_stamp", lambda spec: "s")
@@ -498,7 +501,7 @@ def test_a_build_that_outlives_the_green_of_another_leaves_nothing_that_skips_on
 
 
 class _Runs:
-    """Runs of `run_build` that overlap, each on a thread of its own, over the stubs of `_full_run_over`: the build binary's run writes the run's name into a table and then into the font, and does between the two what `between` holds for it. `log` is what each did, in order. The lock is held through an open file of each run's own, so threads exclude each other as processes do."""
+    """Runs of `run_build` that overlap, each on a thread of its own, over the stubs of `_full_run_over`: `ams run` writes the run's name into a table and then into the font, and does between the two what `between` holds for it. `log` is what each did, in order. The lock is held through an open file of each run's own, so threads exclude each other as processes do."""
 
     FILES = ("settlement-default.tsv", "Senior-Regular.otf")
 
@@ -970,6 +973,33 @@ def test_a_green_run_has_its_table_reuse_record_settled_under_the_key_as_it_is_n
     assert record is not None and record["fingerprint"] == "fp-live"
 
 
+@pytest.mark.parametrize("why", ["built again", "other sources", "being built"])
+def test_a_run_whose_program_is_not_the_sources_settles_no_tables_and_stays_green(
+    monkeypatch, tmp_path, capsys, why
+):
+    """An edit that was compiled and then undone leaves the tables of one program and the sources of another, with no key moved."""
+    store = tmp_path / "build-green.json"
+    monkeypatch.setattr(cycle_paths, "BUILD_GREEN", store)
+    monkeypatch.setattr(skip_keys, "run_build_skip_fingerprint", lambda root=None: "fp-live")
+    _stub_full_run(monkeypatch, tmp_path, answer=_answered(pending={"files": {}}))
+    if why == "built again":
+        monkeypatch.setattr(ams_program, "binary_sha256", lambda: "another")
+    elif why == "other sources":
+        monkeypatch.setattr(ams_program, "runs_other_code", lambda: True)
+    else:
+
+        def busy(*_args, **_named):
+            raise ams_program.StaleError("no build recorded the C compiler")
+
+        monkeypatch.setattr(run_build, "table_reuse_lines", busy)
+        monkeypatch.setattr(run_build, "memo_structure_stamp", lambda spec: "now")
+    monkeypatch.setattr(table_build_exec, "settle", lambda *_args: pytest.fail("a record was settled"))
+    run_build_gates.main([])
+    assert "table-reuse record" in capsys.readouterr().out
+    record = green_record.read_green_record(store)
+    assert record is not None and record["fingerprint"] == "fp-live"
+
+
 def test_a_manual_pin_summary_that_comes_out_the_same_is_left_in_place(monkeypatch, tmp_path):
     """A second run of the Manual-pin gate whose summary comes out the same leaves `manual_pins_summary.json` in place, keeping its inode and its modification time, here set long ago so that any write would move it."""
     monkeypatch.setattr(run_build_gates, "load_default_spec", lambda: None)
@@ -1025,7 +1055,7 @@ def test_a_bare_run_that_raises_before_its_handlers_files_the_exception_and_clea
 def test_a_bare_run_over_an_allow_list_that_does_not_read_files_the_exception_and_clears_a_matching_green(
     monkeypatch, tmp_path
 ):
-    """A contact allow-list entry with no signature raises KeyError as the build's request is written (`run_build.run_request`), before the build binary runs, and `run_build.full_run` handles no such error. `main` records it as a FAILED red naming it on the `build` check line and clears the green over the same content before it propagates with its traceback."""
+    """A contact allow-list entry with no signature raises KeyError as the build's request is written (`run_build.run_request`), before `ams run` starts, and `run_build.full_run` handles no such error. `main` records it as a FAILED red naming it on the `build` check line and clears the green over the same content before it propagates with its traceback."""
     store = tmp_path / "build-green.json"
     monkeypatch.setattr(cycle_paths, "BUILD_GREEN", store)
     monkeypatch.setattr(skip_keys, "run_build_skip_fingerprint", lambda root=None: "fp-live")
@@ -1093,7 +1123,7 @@ def test_an_edit_saved_while_the_runes_load_or_the_binary_compiles_is_not_record
     monkeypatch.setattr(
         run_build, "load_default_spec", lambda: on_disk.update(rune="r2") or fixtures.mini_spec()
     )
-    monkeypatch.setattr(table_build_exec, "ensure_built", lambda: on_disk.update(driver="d2"))
+    monkeypatch.setattr(ams_program, "ensure_current", lambda: on_disk.update(driver="d2"))
     asked, settled = [], []
 
     def run(request, *, lock):
@@ -1384,7 +1414,7 @@ def test_a_hand_conform_only_run_defaults_to_the_conform_sweeps_budget(monkeypat
 
 
 class TestTheConformanceSweep:
-    """The per-edit conformance sweep runs in the binaries (`sweep_run_exec.conform_sweep`: the facts in `ams-build sweep-facts`, the units, the merges and the summary in `ams-sweep sweep-run`), which the packages' tests and engine/test_program_runs_units.py hold to what they find (engine/sweep-blood/sweep_run_tests.blood). Here the driver is stubbed, so what is held is what crosses the boundary: what the gate hands the driver, the summary it returns, its refusals before the driver runs, and how `main` records each way the run can end as a check line."""
+    """The per-edit conformance sweep runs in the program (`sweep_run_exec.conform_sweep`: the facts in `ams sweep-facts`, the units, the merges and the summary in `ams sweep sweep-run`), which the packages' tests and engine/test_program_runs_units.py hold to what they find (engine/sweep-blood/sweep_run_tests.blood). Here the driver is stubbed, so what is held is what crosses the boundary: what the gate hands the driver, the summary it returns, its refusals before the driver runs, and how `main` records each way the run can end as a check line."""
 
     def _answer(self, summary: dict, width: int = 3) -> sweep_run_exec.Answer:
         return sweep_run_exec.Answer(
@@ -1457,7 +1487,7 @@ class TestTheConformanceSweep:
                 "the sweep's facts were refused: ",
             ),
             (
-                sweep_binary.SweepRunError("unit 3 of 75 (ss06+ss07, swept whole): boom"),
+                ams_program.RunError("unit 3 of 75 (ss06+ss07, swept whole): boom"),
                 "FAILED",
                 "the conformance sweep failed: ",
             ),
@@ -1495,14 +1525,14 @@ class TestTheConformanceSweep:
             (
                 "build-compile",
                 ct.REFUSED_STATUS,
-                "the sweep's facts were refused: the build binary did not build",
+                "the sweep's facts were refused: the program did not build",
             ),
             ("build-start", ct.REFUSED_STATUS, "the sweep's facts were refused: no build binary"),
             ("facts-dump", ct.REFUSED_STATUS, "the sweep's facts were refused: disk full"),
             ("facts-scratch", ct.REFUSED_STATUS, "the sweep's facts were refused: disk full"),
             ("facts-request", ct.REFUSED_STATUS, "the sweep's facts were refused: disk full"),
             ("run-scratch", ct.REFUSED_STATUS, "the sweep's facts were refused: disk full"),
-            ("sweep-compile", "FAILED", "the conformance sweep failed: the sweep binary did not build"),
+            ("sweep-compile", "FAILED", "the conformance sweep failed: the program did not build"),
             ("sweep-start", "FAILED", "the conformance sweep failed: the sweep binary did not start: denied"),
         ],
     )
@@ -1532,15 +1562,14 @@ class TestTheConformanceSweep:
         monkeypatch.setattr(
             run_build_gates.run_font_conformance, "__defaults__", (tmp_path, 4, 1, "conform_summary.json")
         )
-        monkeypatch.setattr(build_exec, "ensure_built", lambda: None)
-        monkeypatch.setattr(sweep_binary, "ensure_built", lambda: None)
+        monkeypatch.setattr(ams_program, "ensure_built", lambda: None)
         monkeypatch.setattr(sweep_facts_exec, "request_document", lambda *args: {})
         monkeypatch.setattr(sweep_run_exec, "request_document", lambda *args, **fields: {})
         if fails == "build-compile":
-            error = build_exec.CompileError("the build binary did not build")
-            monkeypatch.setattr(build_exec, "ensure_built", raising(error))
+            error = ams_program.BuildError("the program did not build")
+            monkeypatch.setattr(ams_program, "ensure_built", raising(error))
         elif fails == "build-start":
-            monkeypatch.setattr(build_exec, "spawn", raising(build_exec.RunError("no build binary")))
+            monkeypatch.setattr(build_exec, "spawn", raising(ams_program.RunError("no build binary")))
         elif fails == "facts-dump":
             monkeypatch.setattr(kernel_exec, "_spec_dump", raising(OSError("disk full")))
         elif fails in ("facts-scratch", "run-scratch"):
@@ -1564,8 +1593,8 @@ class TestTheConformanceSweep:
         else:
             monkeypatch.setattr(sweep_facts_exec, "sweep_facts", lambda path, *rest: path)
             if fails == "sweep-compile":
-                error = sweep_binary.SweepBuildError("the sweep binary did not build")
-                monkeypatch.setattr(sweep_binary, "ensure_built", raising(error))
+                error = ams_program.BuildError("the program did not build")
+                monkeypatch.setattr(ams_program, "ensure_built", raising(error))
             else:
                 monkeypatch.setattr(sweep_binary, "spawn", raising(PermissionError("denied")))
         with pytest.raises(SystemExit) as stopped:
@@ -1716,7 +1745,7 @@ class TestKernOnly:
         monkeypatch.setattr(
             run_build_gates, "kern_inventory_check_failure", lambda out_dir, inputs, spec: None
         )
-        monkeypatch.setattr(run_build.build_exec, "ensure_built", lambda: None)
+        monkeypatch.setattr(ams_program, "ensure_current", lambda: None)
         store = tmp_path / "build-green.json"
         monkeypatch.setattr(cycle_paths, "BUILD_GREEN", store)
         monkeypatch.setattr(skip_keys, "run_build_skip_fingerprint", lambda root=None: "fp-now")
@@ -1727,7 +1756,7 @@ class TestKernOnly:
         return out, files, store
 
     def _chain(self, monkeypatch, ran, *, error=None):
-        """Stubs the glyph chain: it writes a new font, kern assignment and summary into the directory it is handed, then raises `error` when one is given, as a kern error or a read-back divergence would after the compile. The pass hands it the tables' stamp and the build's directory as the one the build binary reads the tables from, and asks for the kern inventory and no shipped order."""
+        """Stubs the glyph chain: it writes a new font, kern assignment and summary into the directory it is handed, then raises `error` when one is given, as a kern error or a read-back divergence would after the compile. The pass hands it the tables' stamp and the build's directory as the one `ams after-tables` reads the tables from, and asks for the kern inventory and no shipped order."""
 
         def chain(spec, out_dir, commit, inputs, *, tables_dir=None, inventory=False, ship=None):
             ran.append(out_dir)
@@ -1752,7 +1781,7 @@ class TestKernOnly:
         monkeypatch.setattr(run_build, "_run_glyph_chain", chain)
 
     def _report(self, font):
-        """The read-back report the build binary writes for a passing read-back of `font`."""
+        """The read-back report the after-tables run writes for a passing read-back of `font`."""
         report = {"pass": True, "font": str(font), "checked": 3, "divergences": [], "divergence_count": 0}
         return json.dumps(report, indent=2) + "\n"
 
@@ -1851,7 +1880,7 @@ class TestKernOnly:
         record_bytes = (out / fingerprint.STAGE_A_FILENAME).read_bytes()
         ran: list = []
         self._chain(monkeypatch, ran)
-        monkeypatch.setattr(run_build.build_exec, "ensure_built", lambda: ran.append("built"))
+        monkeypatch.setattr(ams_program, "ensure_current", lambda: ran.append("built"))
         run_build.kern_only_run(started=time.perf_counter())
         assert ran == ["built", run_build.kern_only_staging()]
         assert (out / "Senior-Regular.otf").read_bytes() == b"new font"

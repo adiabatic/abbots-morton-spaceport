@@ -1,4 +1,4 @@
-// The accept's writes and what it says of them: `ams-sweep accept-apply <request> [--lifeline=<path>] [--now=STAMP]`. `engine/review/accept.py` checks everything that can refuse the accept beforehand, writes the request and reads the answer.
+// The accept's writes and what it says of them: `ams sweep accept-apply <request> [--lifeline=<path>] [--now=STAMP]`. `engine/review/accept.py` checks everything that can refuse the accept beforehand, writes the request and reads the answer.
 //
 // `plan` reads the corpus and the store without the store's lock and answers what an apply would write, and why it would refuse. `apply` holds the lock for all of this, in order: it reads the corpus and the store; refuses while a human unit has no verdict or one that stands open, unless it is a retake; takes the snapshot of the build, which it refuses before it is installed when it is not of the build that the corpus shows, or for a retake of the build that the caller checked; writes the tracked pointer; keeps the store's bytes as they were found; and writes an empty store. What it does it says line by line on standard error.
 //

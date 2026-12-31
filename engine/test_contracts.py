@@ -207,6 +207,6 @@ class TestCollectionModes:
 
 
 def test_the_collection_walk_leaves_the_built_programs_and_the_build_output_alone():
-    """Collection under engine/ skips the built programs (`blood_build.TARGET`), the HarfBuzz source (`harfbuzz_source.STORE`) and the build output. Every other subtree is still walked, so a test file in a new subtree is found."""
+    """Collection under engine/ skips the built program (`blood_build.TARGET`), the HarfBuzz source (`harfbuzz_source.STORE`) and the build output. Every other subtree is still walked, so a test file in a new subtree is found."""
     assert set(collect_ignore) == {blood_build.TARGET.name, harfbuzz_source.STORE.name, "out"}
     assert all("/" not in name for name in collect_ignore)

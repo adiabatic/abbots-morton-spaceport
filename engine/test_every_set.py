@@ -8,6 +8,7 @@ import pytest
 
 from engine.pipeline import kernel_exec, labels, spec_load, table
 from engine.test_emission import combination_context_of
+from engine.tools import ams_program
 
 RUNES = (
     "qsTea",
@@ -45,10 +46,10 @@ def spec():
 
 def build_tables(spec, out_dir, *more) -> list[dict]:
     """The answer lines of one `build-tables` run into `out_dir`."""
-    kernel_exec.ensure_built()
+    ams_program.ensure_built()
     finished = subprocess.run(
         [
-            str(kernel_exec.BINARY),
+            *kernel_exec.COMMAND,
             "build-tables",
             str(kernel_exec._spec_dump(spec)),
             str(out_dir),
@@ -146,7 +147,7 @@ def walk(out_dir, config, tmp_path, rows, context) -> subprocess.CompletedProces
     renames.write_text(context)
     return subprocess.run(
         [
-            str(kernel_exec.BINARY),
+            *kernel_exec.COMMAND,
             "replay-emitted",
             str(out_dir / f"windows-{config}.tsv"),
             f"--table={out_dir / f'settlement-{config}.tsv'}",
@@ -264,7 +265,7 @@ UNNAMED = [config for config in COMBINATIONS if config not in NAMED]
 def replay(spec, tables, configs, *more) -> subprocess.CompletedProcess:
     return subprocess.run(
         [
-            str(kernel_exec.BINARY),
+            *kernel_exec.COMMAND,
             "replay-strings",
             str(kernel_exec._spec_dump(spec)),
             str(tables),
@@ -344,7 +345,7 @@ def test_every_rule_of_the_one_table_fires_on_its_certificate(spec, built, tmp_p
     listed.write_text("".join("\t".join(tokens) + "\n" for tokens in certificates))
     checked = subprocess.run(
         [
-            str(kernel_exec.BINARY),
+            *kernel_exec.COMMAND,
             "witness-rules",
             str(kernel_exec._spec_dump(spec)),
             str(built),

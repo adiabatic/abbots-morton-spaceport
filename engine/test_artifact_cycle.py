@@ -26,6 +26,7 @@ from engine.test_blood_scratch import _Mac
 from engine.test_run_build_green import _pass_summaries
 from engine.test_skip_keys import _fake_run_build_root
 from engine.tools import artifact_cycle as ac
+from engine.tools import ams_program
 from engine.tools import blood_build, blood_scratch, console
 from engine.tools import build_fonts, build_record, contracts_closure, cycle_paths, cycle_stop, green_record
 from engine.tools import make_test_key, skip_keys
@@ -50,13 +51,13 @@ REAL_DO_LAND = ac._do_land
 
 @pytest.fixture(scope="module")
 def _sweep_binary():
-    """Build the sweep binary, for a test that runs the real land."""
-    sweep_binary.ensure_built()
+    """Build the program, for a test that runs the real land."""
+    ams_program.ensure_built()
 
 
 def _run_binary(argv: list[str], *, timeout: float = 60, **options) -> subprocess.CompletedProcess:
-    """Run the sweep binary to its end as `subprocess.run` does, spawned holding its relink lock shared, as every spawn of it is (`sweep_binary.spawn_held`), so a build in another process never replaces it under the exec."""
-    with sweep_binary.spawn_held():
+    """Run an `ams sweep` command to its end as `subprocess.run` does, spawned holding the relink lock shared, as every spawn of the program is (`ams_program.spawn_held`), so a build in another process never replaces it under the exec."""
+    with ams_program.spawn_held():
         process = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **options)
     try:
         out, err = process.communicate(timeout=timeout)
@@ -337,7 +338,7 @@ def test_the_plan_lands_the_table_diff_corpus_right_after_its_build():
     assert names.index("land") == names.index("corpus-build") + 1
     assert plan.scratch_dir is not None and plan.land
     argv = _argv({step.name: step for step in plan.steps}["land"])
-    assert argv[:2] == [str(sweep_binary.BINARY), "land"]
+    assert argv[:3] == [*sweep_binary.COMMAND, "land"]
     for gone in ("--prepared", "--journal", "--scan-state", "--allow-orphans"):
         assert gone not in argv
     assert argv[argv.index("--run-dir") + 1] == str(plan.scratch_dir)
@@ -1957,15 +1958,15 @@ def test_cycle_summary_payload_marks_auto_skips_proved():
 
 
 def test_a_summary_the_cycle_writes_over_a_corpus_the_build_writes_reads_ready(tmp_path, monkeypatch):
-    """The readiness check's strict readers in the sweep binary (the corpus row's manifest shape, the gates row's `summary_shape` and the freshness row's components) take what the writers write: a corpus `build.build_table_diff` builds from the review corpus's golden inputs, whose fingerprint names `fingerprint.TABLE_DIFF_COMPONENTS` in order (its `tables` given the stamp a build with windows heads records), and the summary `cycle_summary_payload` writes of a green pass over it, read ready through `status.compute_status` with its snapshot current and named by the pointer. A writer that drifts from the binary's reader fails here rather than failing every pass's readiness closed."""
+    """The strict readers of `ams sweep review-status` (the corpus row's manifest shape, the gates row's `summary_shape` and the freshness row's components) take what the writers write: a corpus `build.build_table_diff` builds from the review corpus's golden inputs, whose fingerprint names `fingerprint.TABLE_DIFF_COMPONENTS` in order (its `tables` given the stamp a build with windows heads records), and the summary `cycle_summary_payload` writes of a green pass over it, read ready through `status.compute_status` with its snapshot current and named by the pointer. A writer that drifts from the binary's reader fails here rather than failing every pass's readiness closed."""
     import dataclasses
 
     from engine.pipeline import fingerprint
     from engine.review import build, snapshot, status, verdict_store
     from engine.test_review_corpus import golden_inputs
 
-    sweep_binary.ensure_built()
-    # The suite's other workers may hold the binary's relink lock for longer than the two seconds readiness waits for it.
+    ams_program.ensure_built()
+    # The suite's other workers may hold the relink lock for longer than the two seconds readiness waits for it.
     monkeypatch.setattr(sweep_binary, "BUSY_WAIT_SECONDS", sweep_binary.TIMEOUT)
     root = golden_inputs(tmp_path.resolve())
     corpus = root / "engine" / "out" / "review"
@@ -4871,7 +4872,7 @@ def test_only_a_pass_that_moves_the_corpus_lands():
 
 
 def test_the_planned_land_carries_the_store_by_unit_id_and_keeps_a_tombstone_of_any_age(_sweep_binary):
-    """The land the cycle plans, run with its own arguments in the sweep binary, carries the live store onto the new corpus by unit id: a verdict on a unit the new corpus still has stays, one the new corpus lacks goes to the orphan document of the old stamp, and a clear has no age limit, so a tombstone decades older than the pass on one of the landed corpus's human units stays, and an older verdicts file cannot bring the cleared verdict back."""
+    """The land the cycle plans, run with its own arguments, carries the live store onto the new corpus by unit id: a verdict on a unit the new corpus still has stays, one the new corpus lacks goes to the orphan document of the old stamp, and a clear has no age limit, so a tombstone decades older than the pass on one of the landed corpus's human units stays, and an older verdicts file cannot bring the cleared verdict back."""
     plan = _plan()
     argv = plan.argv("land")
     for corpus_dir, corpus_stamp in ((ac.REVIEW_OUT, "A"), (ac.next_corpus_dir(), "B")):
@@ -6192,10 +6193,10 @@ def test_cycle_without_timings_writes_no_journal(monkeypatch, tmp_path):
 
 
 def _require_current_recording(monkeypatch, held: list[bool]) -> None:
-    """Make `require_current` record whether this process holds the sweep binary's relink lock shared while it reads the stamp, then answer as it does. The lock's own enters and exits are counted, so no probe of the lock file disturbs a test running beside this one."""
+    """Make `require_current` record whether this process holds the relink lock shared while it reads the stamp, then answer as it does. The lock's own enters and exits are counted, so no probe of the lock file disturbs a test running beside this one."""
     holding: list[int] = []
 
-    class Counted(sweep_binary._RelinkLock):
+    class Counted(ams_program.RelinkLock):
         def __enter__(self):
             entered = super().__enter__()
             holding.append(self._mode)
@@ -6205,21 +6206,21 @@ def _require_current_recording(monkeypatch, held: list[bool]) -> None:
             holding.remove(self._mode)
             super().__exit__(*exc)
 
-    real = sweep_binary.require_current
+    real = ams_program.require_current
 
     def recording() -> None:
         held.append(fcntl.LOCK_SH in holding)
         real()
 
-    monkeypatch.setattr(sweep_binary, "_RelinkLock", Counted)
-    monkeypatch.setattr(sweep_binary, "require_current", recording)
+    monkeypatch.setattr(ams_program, "RelinkLock", Counted)
+    monkeypatch.setattr(ams_program, "require_current", recording)
 
 
 def _stale_stamp(monkeypatch, tmp_path) -> Path:
-    """Point the sweep binary's stamp at a scratch file that names other sources, so the binary on disk reads as stale without touching the checkout's own stamp, and return the file."""
-    stamp = tmp_path / "ams-sweep.sources"
+    """Point the program's stamp at a scratch file that names other sources, so the binary on disk reads as stale without touching the checkout's own stamp, and return the file."""
+    stamp = tmp_path / "ams sweep.sources"
     stamp.write_text("sources as they stood before an edit\n", encoding="utf-8")
-    monkeypatch.setattr(sweep_binary, "stamp_path", lambda: stamp)
+    monkeypatch.setattr(ams_program, "record_path", lambda: stamp)
     return stamp
 
 
@@ -6240,23 +6241,23 @@ def test_a_stale_sweep_binary_is_rebuilt_once_at_the_land_and_the_land_then_runs
     monkeypatch, tmp_path, capsys, _sweep_binary
 ):
     """In a driver that has already built the binary once, as a live pass's has by the land, `ensure_built` does nothing more, so a binary that has gone stale since, what it is built from having moved while the pass ran, is rebuilt at the land by `build_binary` itself, here a stand-in that records the binary as built from the sources on disk, saying so; the land then runs. Both reads of the stamp, before the build and after it, hold the relink lock shared, so a build in another process is never caught between replacing the binary and stamping it."""
-    assert sweep_binary._BUILT
+    assert ams_program._BUILT
     stamp = _stale_stamp(monkeypatch, tmp_path)
     builds: list[str] = []
 
     def build(**_options):
         builds.append("build_binary")
         stamp.write_text(
-            build_record.record_text(sweep_binary.BINARY, sweep_binary.sources_digest()), encoding="utf-8"
+            build_record.record_text(ams_program.BINARY, ams_program.sources_digest()), encoding="utf-8"
         )
 
-    monkeypatch.setattr(sweep_binary, "build_binary", build)
+    monkeypatch.setattr(ams_program, "build_binary", build)
     held: list[bool] = []
     _require_current_recording(monkeypatch, held)
     spawned: list[str] = []
     report, _landed, out = _land_with(spawned, capsys)
     assert builds == ["build_binary"] and spawned == ["land"] and held == [True, True]
-    assert build_record.current(sweep_binary.BINARY, stamp, sweep_binary.sources_digest())
+    assert build_record.current(ams_program.BINARY, stamp, ams_program.sources_digest())
     assert "the sweep binary is not the one its sources build; rebuilding it before the land" in out
     assert not report.land_status.startswith("FAILED (the sweep binary")
 
@@ -6265,42 +6266,36 @@ def test_a_stale_sweep_binary_that_does_not_build_or_stays_stale_fails_the_land_
     monkeypatch, tmp_path, capsys, _sweep_binary
 ):
     """A rebuild at the land that fails, or that leaves the binary stale, fails the land step with the reason and starts no land, so nothing moves; the build is tried once, by `build_binary`, although the driver has built the binary once already."""
-    assert sweep_binary._BUILT
+    assert ams_program._BUILT
     _stale_stamp(monkeypatch, tmp_path)
     builds: list[str] = []
 
     def unbuilt(**_options):
         builds.append("build_binary")
-        raise sweep_binary.SweepBuildError(
-            "the sweep binary did not build (blood exited 1):\nerror[E0308]: mismatched types"
+        raise ams_program.BuildError(
+            "the program did not build (blood exited 1):\nerror[E0308]: mismatched types"
         )
 
-    monkeypatch.setattr(sweep_binary, "build_binary", unbuilt)
+    monkeypatch.setattr(ams_program, "build_binary", unbuilt)
     spawned: list[str] = []
     report, landed, out = _land_with(spawned, capsys)
     assert landed is None and spawned == [] and builds == ["build_binary"] and report.land_started is None
-    assert (
-        report.land_status == "FAILED (the sweep binary did not build)"
-        and report.step_returncodes["land"] == 1
-    )
-    assert "ERROR: the land did not complete: the sweep binary did not build (blood exited 1):" in out
+    assert report.land_status == "FAILED (the program did not build)" and report.step_returncodes["land"] == 1
+    assert "ERROR: the land did not complete: the program did not build (blood exited 1):" in out
     assert "error[E0308]: mismatched types" in out and "nothing moved" in out
 
     builds.clear()
-    monkeypatch.setattr(sweep_binary, "build_binary", lambda **_options: builds.append("build_binary"))
+    monkeypatch.setattr(ams_program, "build_binary", lambda **_options: builds.append("build_binary"))
     report, landed, out = _land_with(spawned, capsys)
     assert landed is None and spawned == [] and builds == ["build_binary"]
     assert report.land_status == "FAILED (the sweep binary is not the one its sources build)"
-    assert (
-        f"the sweep binary at {sweep_binary.BINARY} is not the one its sources build; run `make sweep-build`"
-        in out
-    )
+    assert f"the program at {ams_program.BINARY} is not the one its sources build; run `make ams`" in out
 
 
 def test_the_land_is_spawned_holding_the_sweep_binary_s_relink_lock_and_a_spawn_that_fails_fails_its_step(
     monkeypatch, tmp_path, capsys
 ):
-    """The land is spawned holding the sweep binary's relink lock shared (`sweep_binary.spawn_held`), as every spawn of the binary is, so a build, which holds it exclusively while it replaces the binary, never runs under the exec: while a build holds it the spawn waits, and once the land has started the lock is free again while it runs. A spawn that fails, the binary gone, fails the land step with the error (`StepNotStarted`, which `_run_step` raises for its spawn alone), and no exception leaves the step; an `OSError` raised once the land has started, as a step log's write on a full disk would raise, is not taken for a land that did not start."""
+    """The land is spawned holding the relink lock shared (`ams_program.spawn_held`), as every spawn of the program is, so a build, which holds it exclusively while it replaces the binary, never runs under the exec: while a build holds it the spawn waits, and once the land has started the lock is free again while it runs. A spawn that fails, the binary gone, fails the land step with the error (`StepNotStarted`, which `_run_step` raises for its spawn alone), and no exception leaves the step; an `OSError` raised once the land has started, as a step log's write on a full disk would raise, is not taken for a land that did not start."""
     kwargs_seen: list[dict] = []
 
     def spawn(name, argv, **kwargs):
@@ -6311,7 +6306,7 @@ def test_the_land_is_spawned_holding_the_sweep_binary_s_relink_lock_and_a_spawn_
     REAL_DO_LAND(
         ac.CycleReport(), spawn=spawn, emit=console.CycleConsole(), registry=ac._ChildRegistry(), plan=_plan()
     )
-    assert kwargs_seen[0]["spawn_lock"] is sweep_binary.spawn_held and kwargs_seen[0]["uninterruptible"]
+    assert kwargs_seen[0]["spawn_lock"] is ams_program.spawn_held and kwargs_seen[0]["uninterruptible"]
 
     marker = tmp_path / "started"
     release = tmp_path / "release"
@@ -6330,11 +6325,11 @@ def test_the_land_is_spawned_holding_the_sweep_binary_s_relink_lock_and_a_spawn_
                 registry=ac._ChildRegistry(),
                 stream=False,
                 uninterruptible=True,
-                spawn_lock=sweep_binary.spawn_held,
+                spawn_lock=ams_program.spawn_held,
             )
         )
 
-    building = sweep_binary._RelinkLock(fcntl.LOCK_EX)
+    building = ams_program.RelinkLock(fcntl.LOCK_EX)
     building.__enter__()
     try:
         runner = threading.Thread(target=land)
@@ -6347,7 +6342,7 @@ def test_the_land_is_spawned_holding_the_sweep_binary_s_relink_lock_and_a_spawn_
     while not marker.exists():
         assert time.monotonic() < deadline
         time.sleep(0.01)
-    with sweep_binary._RelinkLock(fcntl.LOCK_EX, 30.0):
+    with ams_program.RelinkLock(fcntl.LOCK_EX, 30.0):
         assert runner.is_alive() and not results
     release.touch()
     runner.join(30)

@@ -1,4 +1,4 @@
-"""Whole units of `sweep-font`, texts of three symbols and more included, run with the release sweep binary over the session build `sweep-mini` (`engine/fixtures/sweep_cases.py`): the font as built, and each of its faults (the facts edited by `sweep_cases.PERTURBED`, and the fonts `doubled` and `swapped`), which must be found in every kind of configuration that can show it.
+"""Whole units of `sweep-font`, texts of three symbols and more included, run with the release build of the program over the session build `sweep-mini` (`engine/fixtures/sweep_cases.py`): the font as built, and each of its faults (the facts edited by `sweep_cases.PERTURBED`, and the fonts `doubled` and `swapped`), which must be found in every kind of configuration that can show it.
 
 The case folder `engine/sweep-blood/fixtures/runs/sweep-units/` holds a run of each fault under each kind of configuration over texts of up to two symbols (`engine/test_program_runs_commands.py`). These tests hold what those runs do not state: the counts over every text of up to three symbols, by its last symbol, under any window ceiling, what a unit tells of its progress, where each kind of divergence is first seen and which exemplars a unit gives, a list's first divergences whatever the order of the list, a font whose tables are patched, a pair the kern assignment leaves out, the facts of another font, and the flags a unit refuses.
 
@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 
 from engine.fixtures import program_runs, sweep_cases, sweep_commands
+from engine.tools import ams_program
 
 # The flags of each kind of configuration: the default one, a cosmetic one and a cosmetic one beside a settled set.
 SS06 = ["--features=ss06"]
@@ -56,11 +57,10 @@ def builds(build_once) -> Path:
 
 @pytest.fixture(scope="session")
 def binary() -> Path:
-    """The release sweep binary, built from this checkout's sources."""
-    from engine.tools import sweep_binary
+    """The release build of the program, built from this checkout's sources."""
 
-    sweep_binary.ensure_built()
-    return sweep_binary.BINARY
+    ams_program.ensure_built()
+    return ams_program.BINARY
 
 
 @pytest.fixture
@@ -84,6 +84,7 @@ class Unit:
     def __init__(self, binary: Path, at: Path, facts: str, font: str, flags: list[str], texts: str = ""):
         arguments = [
             str(binary),
+            "sweep",
             "sweep-font",
             f"{at}/spec.json",
             f"{at}/{facts}.json",

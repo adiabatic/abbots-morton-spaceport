@@ -1,4 +1,4 @@
-"""The corpus build's batch size, and the rules the hand-written contract fixture is stamped by (`engine/review/fixtures/restamp.py`): the machine checks (`machine_approved`), which units take no verdict (`needs_no_verdict`), and the order a corpus pages its human units in (`triage_key`). The sweep binary states the same rules over every corpus it writes (`engine/sweep-blood/review_check.blood`), and its tests hold the fixture to them."""
+"""The corpus build's batch size, and the rules the hand-written contract fixture is stamped by (`engine/review/fixtures/restamp.py`): the machine checks (`machine_approved`), which units take no verdict (`needs_no_verdict`), and the order a corpus pages its human units in (`triage_key`). `ams sweep review-corpus` states the same rules over every corpus it writes (`engine/sweep-blood/review_check.blood`), and its tests hold the fixture to them."""
 
 from __future__ import annotations
 

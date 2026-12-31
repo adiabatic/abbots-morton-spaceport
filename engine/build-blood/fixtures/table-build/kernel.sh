@@ -1,6 +1,8 @@
 #!/bin/sh
-# A stand-in for `ams-kernel build-tables`, which the tests copy beside the files it serves: it reads every input it is given, puts the table's settlement and join tables in place and writes its window payload from those files, and answers as the kernel does. Asked for the derived spec instead, it answers with the file `derived`. A file `at.<point>` beside it is run at that point, in this shell, for a kernel that goes wrong there.
+# A stand-in for `ams kernel build-tables`, which the tests copy beside the files it serves: it reads every input it is given, puts the table's settlement and join tables in place and writes its window payload from those files, and answers as the kernel does. Asked for the derived spec instead, it answers with the file `derived`. A file `at.<point>` beside it is run at that point, in this shell, for a kernel that goes wrong there.
 here=${0%/*}
+# The first word is the program's name for the kernel's commands.
+shift
 at() { if [ -f "$here/at.$1" ]; then . "$here/at.$1"; fi; }
 if [ "$1" = derive-spec ]; then
     at derive

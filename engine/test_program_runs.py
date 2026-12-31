@@ -1,4 +1,4 @@
-"""Tests for the reader of the programs' runs, `engine/fixtures/program_runs.py`: a case folder's named edits of its base, the files a run lays and where, what it makes through its caller, the case folders read as runs, and the refusals of a case that cannot be read."""
+"""Tests for the reader of the program's runs, `engine/fixtures/program_runs.py`: a case folder's named edits of its base, the files a run lays and where, what it makes through its caller, the case folders read as runs, and the refusals of a case that cannot be read."""
 
 import json
 import os
@@ -29,7 +29,7 @@ def test_a_case_lays_its_base_with_each_runs_named_edits(tmp_path):
         [
             {
                 "name": "a format of 3 is refused",
-                "program": "ams-build",
+                "program": "build",
                 "set": [
                     {"file": "request.json", "path": ["format"], "value": 3},
                     {"file": "request.json", "path": ["keep", 0]},
@@ -42,7 +42,7 @@ def test_a_case_lays_its_base_with_each_runs_named_edits(tmp_path):
             },
             {
                 "name": "and again",
-                "program": "ams-build",
+                "program": "build",
                 "goes_on": True,
                 "replace": [{"file": "letters.yaml", "old": "height: 7", "new": "height: 8"}],
             },
@@ -51,7 +51,7 @@ def test_a_case_lays_its_base_with_each_runs_named_edits(tmp_path):
     )
     first, second = program_runs.read_case(case)
     assert first.name == "rules/a format of 3 is refused" and first.case == "rules"
-    assert first.program == "ams-build"
+    assert first.program == "build"
     assert first.arguments == ("compile", "@AT@/request.json")
     assert (first.input, first.goes_on) == ("", False)
     assert json.loads(first.files["request.json"]) == {"format": 3, "out": "@AT@/out.otf", "keep": [2]}
@@ -80,13 +80,13 @@ def test_a_case_lays_its_base_with_each_runs_named_edits(tmp_path):
 def test_a_case_folder_under_a_package_runs_its_program(tmp_path, monkeypatch):
     home = tmp_path / "sweep-blood" / "fixtures" / "runs"
     monkeypatch.setattr(program_runs, "ENGINE", tmp_path)
-    monkeypatch.setattr(program_runs, "CASES", {home: "ams-sweep"})
+    monkeypatch.setattr(program_runs, "CASES", {home: "sweep"})
     monkeypatch.setattr(program_runs, "LAID_HERE", (home,))
     write_case(home / "land", [{"name": "carry", "arguments": ["land"]}], {"a.txt": "a"})
     (run,) = program_runs.program_runs(tmp_path / "scratch")
     assert (run.name, run.program, run.files) == (
         "sweep-blood/fixtures/runs/land/carry",
-        "ams-sweep",
+        "sweep",
         {"a.txt": b"a"},
     )
 

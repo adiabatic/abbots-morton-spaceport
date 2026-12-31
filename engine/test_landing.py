@@ -1,4 +1,4 @@
-"""Tests for the land at its boundary with the Python, and for what the review server and the artifact cycle read of the land protocol (`engine/review/landing.py`). The land runs in the sweep binary (`ams-sweep land`, `engine/sweep-blood/land.blood`), whose own tests hold its steps, its goldens and what a kill or a stop signal leaves; these run it with the arguments `landing.land_argv` writes.
+"""Tests for the land at its boundary with the Python, and for what the review server and the artifact cycle read of the land protocol (`engine/review/landing.py`). The land is `ams sweep land` (`engine/sweep-blood/land.blood`), whose own tests hold its steps, its goldens and what a kill or a stop signal leaves; these run it with the arguments `landing.land_argv` writes.
 
 The review server keeps the store in memory and writes the same file under the same lock (`engine/review/verdict_store.py`, `serve.receive_autosave_locked`), so the server and the land exclude each other and read each other's writes: a save the server makes while a land holds the lock gets a retryable 503, a land that starts while a save holds the lock waits for it and carries what it saved, the land carries a store the server wrote, with every kind of verdict the app saves, the clears and the orphan document of its conflicts, to the bytes the server's own carry (`verdict_store.carry`) and writer give, and the server reads the store the land wrote as the land wrote it. A land that fails between its swap and its store write leaves the store on the old stamp, which the server's next save carries onto the served corpus. A store the land does not read stops it with nothing moved, where the server reads the same file as no store, or as a store out of the writers' shape it serves verdicts from. A swapped-out tree waits under a name `landing.discard_paths` finds. The code digest the server advertises covers the protocol's modules on both sides, the modules its other routes run and the modules its /status runs; `clone_tree` copies a tree without touching its source.
 """
@@ -23,7 +23,7 @@ from engine.review.verdict_store import (
     orphan_path,
     orphans_dir_for,
 )
-from engine.tools import peak_rss, sweep_binary
+from engine.tools import ams_program, peak_rss, sweep_binary
 
 NOW = "2026-12-17T12:00:00Z"
 WAIT_SECONDS = 20.0
@@ -34,7 +34,7 @@ WATCH_SECONDS = 60.0
 
 @pytest.fixture(scope="module")
 def binary():
-    sweep_binary.ensure_built()
+    ams_program.ensure_built()
 
 
 def record(unit, verdict="approve", note="", at="2026-09-01T00:00:00Z"):
@@ -116,8 +116,8 @@ def watched(process: subprocess.Popen, stop: threading.Event, killed: list[str])
 
 
 def spawn(argv: list[str]):
-    """Start a land, holding the sweep binary's relink lock for the spawn as every spawn of it does (`sweep_binary.spawn_held`), under a watchdog; returns the process, the event that stops the watch, and the kills it made."""
-    with sweep_binary.spawn_held():
+    """Start a land, holding the relink lock for the spawn as every spawn of the program does (`ams_program.spawn_held`), under a watchdog; returns the process, the event that stops the watch, and the kills it made."""
+    with ams_program.spawn_held():
         process = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     stop, killed = threading.Event(), []
     watched(process, stop, killed)
@@ -146,7 +146,7 @@ def report(repo) -> dict:
 
 
 def test_the_land_runs_the_binary_with_the_cycle_s_arguments():
-    """The command line names the sweep binary's `land` and the store, the run directory and the corpus, the two trees to swap and the discard left to the caller when given, and the fixed time only when asked; half of the swap's pair, or a discard kept with no swap, is refused, as the binary refuses it."""
+    """The command line names `ams sweep land` and the store, the run directory and the corpus, the two trees to swap and the discard left to the caller when given, and the fixed time only when asked; half of the swap's pair, or a discard kept with no swap, is refused, as the binary refuses it."""
     argv = landing.land_argv(
         Path("/r/a.json"),
         Path("/r/run"),
@@ -156,7 +156,7 @@ def test_the_land_runs_the_binary_with_the_cycle_s_arguments():
         keep_discard=True,
     )
     assert argv == [
-        str(sweep_binary.BINARY),
+        *sweep_binary.COMMAND,
         "land",
         "--autosave",
         "/r/a.json",
@@ -178,7 +178,7 @@ def test_the_land_runs_the_binary_with_the_cycle_s_arguments():
     for half in halves:
         with pytest.raises(ValueError, match="give both, or neither"):
             half()
-    assert landing.land_argv(Path("a"), Path("r"), Path("c"), now=NOW)[3:] == [
+    assert landing.land_argv(Path("a"), Path("r"), Path("c"), now=NOW)[4:] == [
         "a",
         "--run-dir",
         "r",
@@ -503,7 +503,7 @@ def test_a_land_that_fails_after_its_swap_leaves_the_store_for_the_next_save_to_
     blocker = repo["autosave"].with_name(repo["autosave"].name + ".tmp")
     (blocker / "held").mkdir(parents=True)
     code, out, err = run_land(land_argv(repo))
-    assert code == 1 and out == "" and "ams-sweep: land:" in err
+    assert code == 1 and out == "" and "ams sweep: land:" in err
     assert not (repo["run"] / landing.REPORT_NAME).exists()
     assert (repo["live"] / "units-000.json").read_text() == "new"
     assert json.loads(repo["autosave"].read_text())["manifest_generated_at"] == "A"
@@ -573,7 +573,7 @@ def test_clone_tree_writes_never_touch_the_source(tmp_path):
 
 
 def test_the_code_digest_moves_with_a_protocol_served_or_status_module_only(tmp_path):
-    """The digest the server advertises and the cycle compares covers exactly the land protocol's modules, on the server's side and in the programs' sources, among which the sweep binary's write the store the server reads and take the lock its saves take, the modules the server answers its other routes from with the pipeline and validation trees those run, and the modules its /status runs beside `status.py`, so an edit to one of them, the store's writer in the binary and the kern stage the kerning routes run among them, makes the cycle restart a server started before it, and an edit to another review module, a test of the binary's or a tool does not. A missing file hashes as empty, so every named one is checked to exist in the tree."""
+    """The digest the server advertises and the cycle compares covers exactly the land protocol's modules, on the server's side and in the program's sources, among which the sweep package's write the store the server reads and take the lock its saves take, the modules the server answers its other routes from with the pipeline and validation trees those run, and the modules its /status runs beside `status.py`, so an edit to one of them, the store's writer in the binary and the kern stage the kerning routes run among them, makes the cycle restart a server started before it, and an edit to another review module, a test of the binary's or a tool does not. A missing file hashes as empty, so every named one is checked to exist in the tree."""
     engine_dir = Path(landing.__file__).resolve().parent.parent
     assert all((engine_dir / name).is_file() for name in landing.STATUS_MODULES)
     assert all((engine_dir / "tools" / name).is_file() for name in landing.STATUS_TOOL_MODULES)
@@ -617,7 +617,7 @@ ROUTE_IMPORTS_OUTSIDE_THE_DIGEST = {
     "engine/review/snapshot.py": "the snapshot's reader, which the digest covers by `STATUS_MODULES`",
     "engine/review/store_lock.py": "a land-protocol module, which the digest covers by `PROTOCOL_MODULES`",
     "engine/tools/blood_build.py": "the build of the Blood programs, which the digest covers by `STATUS_TOOL_MODULES`",
-    "engine/tools/build_record.py": "the check that a binary is the one its sources build, which the digest covers by `STATUS_TOOL_MODULES`",
+    "engine/tools/ams_program.py": "the program's build and start, which the digest covers by `STATUS_TOOL_MODULES`",
     "engine/tools/check_inventory_exec.py": "the kern inventory's position check, which run_build_gates' gates run and the routes never call",
     "engine/tools/console.py": "the build's terminal lines",
     "engine/tools/cycle_paths.py": "the cycle's own paths, read by build and gate functions the routes never call",
@@ -629,7 +629,6 @@ ROUTE_IMPORTS_OUTSIDE_THE_DIGEST = {
     "engine/tools/peak_rss.py": "memory telemetry",
     "engine/tools/pins_exec.py": "the pin checker's runner, which run_build_gates' Manual-pin gate runs and the routes never call",
     "engine/tools/skip_keys.py": "the build's skip keys, read by build and gate functions the routes never call",
-    "engine/tools/sweep_binary.py": "the sweep binary's build and spawn, which the conformance sweep and the corpus build's scan run and the routes never call",
     "engine/tools/sweep_facts_exec.py": "the sweep facts' runner, which run_build_gates' conformance sweep runs and the routes never call",
     "engine/tools/sweep_run_exec.py": "the sweep driver's runner, which run_build_gates' conformance sweep runs and the routes never call",
 }
@@ -708,7 +707,7 @@ STATUS_IMPORTS_OUTSIDE_THE_DIGEST = {
 
 
 def test_the_code_digest_covers_every_module_the_status_route_runs():
-    """Walk `status.py`'s imports, inside functions too, through every module the digest covers, and check that what lies outside it is exactly `STATUS_IMPORTS_OUTSIDE_THE_DIGEST`: so a server started before an edit to a module its /status runs (the components' computation, the snapshot's and the accept sweep's records, what git says of the pointer, the sweep binary's staleness check and spawn and the reading of its answer) is restarted by the next pass that writes under it, and a new import of a module whose edit could change an answer has to join the digest or this list, with a reason."""
+    """Walk `status.py`'s imports, inside functions too, through every module the digest covers, and check that what lies outside it is exactly `STATUS_IMPORTS_OUTSIDE_THE_DIGEST`: so a server started before an edit to a module its /status runs (the components' computation, the snapshot's and the accept sweep's records, what git says of the pointer, the program's staleness check and spawn and the reading of its answer) is restarted by the next pass that writes under it, and a new import of a module whose edit could change an answer has to join the digest or this list, with a reason."""
     review = Path(landing.__file__).resolve().parent
     root = review.parent.parent
     covered = {path.resolve() for path in landing.served_paths(review)}
