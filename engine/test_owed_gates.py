@@ -5,28 +5,29 @@ from pathlib import Path
 import pytest
 import yaml
 
-from engine.tools import owed_gates
+from engine.tools import blood_check, owed_gates
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-WORKFLOWS = {"make blood-check": ".github/workflows/blood.yml"}
 
 
-@pytest.mark.parametrize(("gate", "workflow"), WORKFLOWS.items())
-def test_ci_runs_each_owed_gate_on_the_paths_the_cycle_names_it_for(gate, workflow):
-    """Each workflow's push and pull-request filters list the map's globs and the workflow's own file, so the cycle names a gate for exactly the changes CI would run it on. Change both together."""
-    globs = dict(owed_gates.OWED_GATES)[gate]
-    document = yaml.safe_load((REPO_ROOT / workflow).read_text())
+def test_ci_runs_the_blood_gate_on_the_paths_the_cycle_names_it_for():
+    """The workflow's pull-request filter is its push filter, which `owed_gates.gates` reads, so the cycle names the gate for exactly the changes CI runs it on."""
+    document = yaml.safe_load(owed_gates.BLOOD_WORKFLOW.read_text())
     triggers = document.get("on", document.get(True))
-    for event in ("push", "pull_request"):
-        paths = set(triggers[event]["paths"]) - {workflow}
-        assert paths == set(
-            globs
-        ), f"{workflow} `on.{event}.paths` and `owed_gates.OWED_GATES[{gate!r}]` differ"
+    assert triggers["pull_request"]["paths"] == triggers["push"]["paths"]
 
 
-@pytest.mark.parametrize(
-    ("gate", "globs"), [(gate, globs) for gate, globs in owed_gates.OWED_GATES if gate not in WORKFLOWS]
-)
+def test_each_path_ci_runs_the_blood_gate_on_names_a_file_the_tree_holds():
+    """A module renamed or deleted fails here instead of leaving the filter on a path nothing changes."""
+    tracked = subprocess.run(
+        ["git", "ls-files"], cwd=REPO_ROOT, check=True, capture_output=True, text=True
+    ).stdout.split()
+    for glob in dict(owed_gates.gates())[owed_gates.BLOOD_GATE]:
+        pattern = owed_gates.glob_pattern(glob)
+        assert any(pattern.match(path) for path in tracked), f"{glob} matches no tracked file"
+
+
+@pytest.mark.parametrize(("gate", "globs"), owed_gates.OTHER_GATES)
 def test_a_gate_ci_never_runs_is_owed_for_files_the_tree_holds(gate, globs):
     """No workflow's filter holds these paths to anything. Each names one file of the tree whole, so a rename or a deletion fails here instead of leaving the gate owed for a path nothing changes."""
     for glob in globs:
@@ -51,9 +52,20 @@ def test_the_owed_gates_follow_the_changed_paths():
         ("make blood-check", ["engine/package.lock"]),
         ("make blood-compare, against the version the lock moved from", ["engine/package.lock"]),
     ]
+    # What the gate reads beside the packages and the Python of its pytest step, and the test modules and helpers that step imports inside a function, which the import closure below does not follow.
     for path in (
+        "engine/workspace.blood",
+        "engine/bootstrap.sh",
         "engine/schema/rune.schema.json",
+        "postscript_glyph_names.yaml",
+        "doc/glyph-names.md",
         "reference/DepartureMono-Regular.otf",
+        "engine/review/fixtures/kern-inventory.json",
+        ".github/workflows/blood.yml",
+        "engine/test_cosmetic.py",
+        "engine/test_kern_inventory.py",
+        "engine/test_mini_fonts.py",
+        "engine/tools/command_line.py",
     ):
         assert owed_gates.owed([path]) == [("make blood-check", [path])]
     # The gate's pytest step: its modules, the fixtures they read, the conftest files and the guards and the pyright starter the root one runs, the modules that build and start the program, the four that the sweep runs take expectations from and write their session builds through, and the modules that owed modules import at module level, but not the rest of engine/pipeline/ or another test module.
@@ -135,11 +147,19 @@ def _imported_at_module_level(path: Path) -> set[Path]:
 
 
 def test_the_gate_of_the_pytest_step_is_owed_for_what_its_modules_import_when_imported():
-    """`make blood-check` is owed for every module of the tree that a Python file it is owed for imports at module level, and for what that one imports so in turn, since an edit that breaks one breaks the import of a pytest module of the gate's step."""
+    """`make blood-check` is owed for the module that runs it, both conftest files and the pytest modules of its last step, for every module of the tree that a Python file it is owed for imports at module level, and for what that one imports so in turn, since an edit that breaks one breaks the import of a pytest module of the gate's step."""
     tracked = subprocess.run(
         ["git", "ls-files", "*.py"], cwd=REPO_ROOT, check=True, capture_output=True, text=True
     ).stdout.split()
-    owed = {path for path in tracked if ("make blood-check", [path]) in owed_gates.owed([path])}
+    patterns = [owed_gates.glob_pattern(glob) for glob in dict(owed_gates.gates())[owed_gates.BLOOD_GATE]]
+    owed = {path for path in tracked if any(pattern.match(path) for pattern in patterns)}
+    started = [
+        "engine/tools/blood_check.py",
+        "conftest.py",
+        "engine/conftest.py",
+        *blood_check.pytest_files()[0],
+    ]
+    assert [path for path in started if path not in owed] == []
     waiting = [REPO_ROOT / path for path in owed]
     seen = {path.resolve() for path in waiting}
     outside: set[str] = set()

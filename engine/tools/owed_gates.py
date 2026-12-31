@@ -1,6 +1,6 @@
 """The gates the artifact cycle never runs, and the changed paths that call for each.
 
-The cycle builds, lands and runs its four gates. The Blood packages' own suites run only by hand (`make blood-check`) and in CI, on the paths `.github/workflows/blood.yml` filters on, which `engine/test_owed_gates.py` holds equal to the gate's `OWED_GATES` entry, the workflow's own file aside. The other gates there run only by hand: the table-diff accept's dry run, the six-font publish, the release upload's dry runs and the nested-lookup kit. A green pass that is not a staging one ends by naming each such gate whose paths the working tree changes (`summary_lines`), so a change is not committed with a gate nobody ran. A pass cannot tell whether the gate already ran over these changes, so it names it every time until they are committed.
+The cycle builds, lands and runs its four gates. The Blood packages' own suites run only by hand (`make blood-check`) and in CI, on the paths `.github/workflows/blood.yml` filters on, which `gates` reads. The other gates there run only by hand: the table-diff accept's dry run, the six-font publish, the release upload's dry runs and the nested-lookup kit. A green pass that is not a staging one ends by naming each such gate whose paths the working tree changes (`summary_lines`), so a change is not committed with a gate nobody ran. A pass cannot tell whether the gate already ran over these changes, so it names it every time until they are committed.
 
 The changed paths are the working tree's changes against `HEAD`, staged or not, and the untracked files `.gitignore` leaves (`changed_paths`): what a commit made now would add. A glob's `**` matches across directories and `*` within one, as a workflow's `paths` filter does.
 """
@@ -12,87 +12,14 @@ import subprocess
 from collections.abc import Iterable, Sequence
 from pathlib import Path
 
-# Each gate the cycle does not run, and the paths that call for it. The Blood packages have one gate for all of them, whose tests read, beside the packages, the schemas under engine/schema/, the glyph-name map, which the pin grammar's tests and the sweep package's pin cases read, the letter table of doc/glyph-names.md, which the corpus build's notation is held to, Departure Mono, which the compile bundles into Mono, and the review app's fixtures: the mini bundle's Senior, the ink comparison's other font, the kern inventory, which a test holds to the inventory's shape, and the verdict record samples the verdict store's reader is held to. The program links a library compiled from the HarfBuzz source that uv.lock's uharfbuzz pins (engine/bootstrap.sh fetches and compiles it), so a change to either runs the gate too, and so does one to the script that compiles the program and to the module that runs the packages' tests. The gate ends with the pytest modules that run the release build of the program over readable cases (`blood_check.PYTEST_MODULES`), so it is owed for those modules, the fixtures and writers under engine/fixtures/ that they read, both conftest files, and every other module whose functions the step calls: the ones the gate builds the program through and the tests start it through, those the sweep's units take their expectations from (labels.py, whose configurations and alphabet they sweep, kernel_io.py, which writes the spec a sweep build holds, and table.py, whose windows head they read back), the test modules and pipeline modules whose builders make the sweeps' session builds and the read-back cases' fonts (`engine/test_sweep_boundary.py`, `engine/test_kern_inventory.py`, `engine/test_mini_fonts.py` and the specs, kern records and tables they build on), the variable of `engine/tools/cycle_timings.py` that names where the corpus runs count their writes, the paths of `engine/tools/cycle_paths.py`, which engine/conftest.py reads when it is imported, every module of the tree that a Python file the gate is owed for imports at module level, and so on in turn, since an edit to one can break the import of a pytest module of the step (`engine/test_owed_gates.py` works that closure out and holds the list to it), the shaper and the snapshot digests that check them (`engine/test_shaper.py`, `engine/test_review_snapshot.py`), and the helpers that the starters and the conftest's session builds call (the build lock, the closure recorder, the console, the core count and the peak memory reader), and the guards and the pyright starter the root conftest.py runs in every pytest session (`engine/tools/pytest_guards.py`, and `engine/tools/pyright_gate.py`, whose `begin` every session over xdist calls, the gate's included). They are named one by one rather than as all of engine/pipeline/ and engine/tools/, so that an edit those tests do not reach does not call for it. No glyph file is among them: the one the tests' closures record, glyph_data/punctuation.yaml, is read when engine/test_glyph_chain_exec.py is imported, for namer dots that only that module's own tests use. The lock alone calls for `make blood-compare`: a move to another Blood version is meant to change no byte of a build, and the comparison is what shows it. Bare `make review-accept` and `make draft-release` are dry runs: the accept writes only its sweep's record and builds nothing, and the release check writes nothing. The accept's dry run is owed for the Python that runs it, and for the modules of the sweep package that only the accept runs and no cycle pass runs over the live checkout, whose own gate holds them to small fixtures: its sweep's (accept_sweep.blood, window_diff.blood and changed_windows.blood) and its plan's (accept_apply.blood). The plan reads the store through verdict_store.blood and pyform.blood, which every land runs too, and writes the baseline line of review_status.blood, the readiness check every green pass and the review server's /status run; the section's writes, its lock and its lifeline run in no dry run. No gate runs the nested-lookup kit's script, which needs PowerShell on a Windows machine.
-OWED_GATES: tuple[tuple[str, tuple[str, ...]], ...] = (
-    (
-        "make blood-check",
-        (
-            "engine/spec-blood/**",
-            "engine/kernel-blood/**",
-            "engine/sweep-blood/**",
-            "engine/build-blood/**",
-            "engine/ams-blood/**",
-            "engine/workspace.blood",
-            "engine/package.lock",
-            "engine/bootstrap.sh",
-            "engine/schema/**",
-            "postscript_glyph_names.yaml",
-            "engine/review/fixtures/mini/Senior-Regular.otf",
-            "engine/review/fixtures/ink/before.otf",
-            "engine/review/fixtures/kern-inventory.json",
-            "engine/review/fixtures/verdict-record-samples.json",
-            "reference/DepartureMono-Regular.otf",
-            "doc/glyph-names.md",
-            "engine/tools/ams_program.py",
-            "engine/tools/blood_check.py",
-            "engine/tools/blood_scratch.py",
-            "engine/fixtures/**",
-            "engine/test_program_runs_*.py",
-            "engine/test_compile_readings.py",
-            "engine/conftest.py",
-            "conftest.py",
-            "engine/pipeline/compile_exec.py",
-            "engine/pipeline/kernel_exec.py",
-            "engine/pipeline/kernel_io.py",
-            "engine/pipeline/labels.py",
-            "engine/pipeline/table.py",
-            "engine/pipeline/fixtures.py",
-            "engine/pipeline/font_sources.py",
-            "engine/pipeline/kern.py",
-            "engine/pipeline/minting.py",
-            "engine/pipeline/model.py",
-            "engine/pipeline/row_delta.py",
-            "engine/pipeline/spec_load.py",
-            "engine/pipeline/defects.py",
-            "engine/tools/cycle_timings.py",
-            "engine/tools/write_meter.py",
-            "engine/tools/command_line.py",
-            "engine/tools/cycle_paths.py",
-            "engine/review/snapshot.py",
-            "engine/review/snapshot_exec.py",
-            "engine/review/kern_changes.py",
-            "engine/review/kern_routes.py",
-            "engine/review/kern_writer.py",
-            "engine/review/store_lock.py",
-            "engine/test_sweep_boundary.py",
-            "engine/test_kern_inventory.py",
-            "engine/test_shaper.py",
-            "engine/test_review_snapshot.py",
-            "engine/test_mini_fonts.py",
-            "engine/test_cosmetic.py",
-            "engine/test_glyph_chain_exec.py",
-            "engine/test_kern.py",
-            "engine/test_kern_glyphs.py",
-            "engine/tools/closure_record.py",
-            "engine/tools/console.py",
-            "engine/tools/cores.py",
-            "engine/tools/peak_rss.py",
-            "engine/tools/pytest_guards.py",
-            "engine/tools/pyright_gate.py",
-            "engine/pipeline/__init__.py",
-            "engine/pipeline/build_lock.py",
-            "engine/pipeline/fingerprint.py",
-            "engine/pipeline/kern_inventory.py",
-            "engine/pipeline/output_sink.py",
-            "engine/review/__init__.py",
-            "engine/tools/cycle_stop.py",
-            "engine/tools/goldens.py",
-            "engine/tools/green_record.py",
-            "engine/tools/lock_digest.py",
-            "engine/tools/pins_exec.py",
-            "uv.lock",
-        ),
-    ),
+import yaml
+
+# The workflow that runs `make blood-check` in CI, whose push filter is the list of paths that call for that gate (`gates`); its comment says why each is there.
+BLOOD_WORKFLOW = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "blood.yml"
+BLOOD_GATE = "make blood-check"
+
+# Each other gate the cycle does not run, and the paths that call for it. The lock alone calls for `make blood-compare`: a move to another Blood version is meant to change no byte of a build, and the comparison is what shows it. Bare `make review-accept` and `make draft-release` are dry runs: the accept writes only its sweep's record and builds nothing, and the release check writes nothing. The accept's dry run is owed for the Python that runs it, and for the modules of the sweep package that only the accept runs and no cycle pass runs over the live checkout, whose own gate holds them to small fixtures: its sweep's (accept_sweep.blood, window_diff.blood and changed_windows.blood) and its plan's (accept_apply.blood). The plan reads the store through verdict_store.blood and pyform.blood, which every land runs too, and writes the baseline line of review_status.blood, the readiness check every green pass and the review server's /status run; the section's writes, its lock and its lifeline run in no dry run. No gate runs the nested-lookup kit's script, which needs PowerShell on a Windows machine.
+OTHER_GATES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("make blood-compare, against the version the lock moved from", ("engine/package.lock",)),
     (
         "make review-accept",
@@ -161,16 +88,22 @@ def changed_paths(root: Path) -> list[str] | None:
     return sorted(found)
 
 
+def gates() -> tuple[tuple[str, tuple[str, ...]], ...]:
+    """Each gate the cycle does not run and the paths that call for it: `BLOOD_GATE` for the push filter of `BLOOD_WORKFLOW`, read on each call, then `OTHER_GATES`."""
+    document = yaml.safe_load(BLOOD_WORKFLOW.read_text(encoding="utf-8"))
+    return ((BLOOD_GATE, tuple(document.get("on", document.get(True))["push"]["paths"])), *OTHER_GATES)
+
+
 def owed(paths: Iterable[str]) -> list[tuple[str, list[str]]]:
-    """Return each gate of `OWED_GATES` that `paths` call for, with the paths that do."""
+    """Return each gate of `gates` that `paths` call for, with the paths that do."""
     paths = list(paths)
-    gates: list[tuple[str, list[str]]] = []
-    for gate, globs in OWED_GATES:
+    owing: list[tuple[str, list[str]]] = []
+    for gate, globs in gates():
         patterns = [glob_pattern(glob) for glob in globs]
         hits = [path for path in paths if any(pattern.match(path) for pattern in patterns)]
         if hits:
-            gates.append((gate, hits))
-    return gates
+            owing.append((gate, hits))
+    return owing
 
 
 def _shown(paths: Sequence[str]) -> str:
@@ -181,12 +114,12 @@ def _shown(paths: Sequence[str]) -> str:
 def summary_lines(root: Path) -> list[str]:
     """Return the cycle summary's lines naming each gate the cycle did not run that the working tree's changes call for, none when there is none or `root` is no git checkout."""
     paths = changed_paths(root)
-    gates = owed(paths or [])
-    if not gates:
+    owing = owed(paths or [])
+    if not owing:
         return []
-    width = max(len(gate) for gate, _ in gates)
+    width = max(len(gate) for gate, _ in owing)
     return [
         "",
         "Owed outside the cycle, which runs none of these, for what changed since HEAD:",
-        *(f"  {gate:<{width}}  ({_shown(hits)})" for gate, hits in gates),
+        *(f"  {gate:<{width}}  ({_shown(hits)})" for gate, hits in owing),
     ]
