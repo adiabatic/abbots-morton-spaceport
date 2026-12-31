@@ -9,6 +9,7 @@
       :root {
         --font-stack: "Abbots Morton Spaceport Sans Senior", "Departure Mono", monospace;
         --font-size: 22px;
+        --controls-width: max(4.5rem, 10 * 7 / 11 * var(--font-size));
       }
 
       body {
@@ -208,6 +209,16 @@
     </style>
   </head>
   <body>
+    <nav>
+      <a href="index.html">Overview</a> |
+      <a href="the-manual.html">The Manual</a> |
+      Tables |
+      <a href="specimen.html">Specimen</a> |
+      <a href="symbols.html">Symbols</a> |
+      <a href="shavian.html">Shavian</a> |
+      <a href="https://github.com/adiabatic/abbots-morton-spaceport">GitHub</a>
+    </nav>
+
     <h1>Tables</h1>
 
     <div class="toggle-buttons">
@@ -231,16 +242,6 @@
     </div>
 
     <div id="copied-toast" popover="manual"></div>
-
-    <footer>
-      <a href="index.html">Overview</a> |
-      <a href="the-manual.html">The Manual</a> |
-      Tables |
-      <a href="specimen.html">Specimen</a> |
-      <a href="exotics.html">Exotics</a> |
-      <a href="shavian.html">Shavian</a> |
-      <a href="https://github.com/adiabatic/abbots-morton-spaceport">GitHub</a>
-    </footer>
 
     <script type="module">
       import { LETTERS, STORAGE_KEYS, hashParams, initToggles, initEscapeToClear, openHighlights, readFontParams, replaceHash, writeFontParams } from './shared.js';

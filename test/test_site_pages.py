@@ -109,7 +109,7 @@ def test_the_manuals_weight_button_covers_all_its_quikscript_and_none_of_its_pro
 def test_marking_quikscript_keeps_the_text_and_the_marks_that_touch_it():
     run_in_node("""
         const { markQuikscript } = await import('./site/shared.js');
-        const { document } = openTab('exotics.html');
+        const { document } = openTab('symbols.html');
         globalThis.document = document;
         const p = document.createElement('p');
         const text = 'We write \u2018\ue650\ufe00 \u00b7\ue651\u2019, or 3 \ue652.';
@@ -448,12 +448,12 @@ def test_a_link_to_mono_bold_opens_in_mono_bold():
     """)
 
 
-def test_the_exotics_page_gives_each_character_its_unicode_name():
+def test_the_symbols_page_gives_each_character_its_unicode_name():
     rows = re.findall(
         r"<td>&#x(\w+);(?:&#xFE0E;)?</td>\s*<td>U\+(\w+)</td>\s*<td>([^<]*)</td>",
-        (SITE / "exotics.html").read_text(),
+        (SITE / "symbols.html").read_text(),
     )
-    assert len(rows) == (SITE / "exotics.html").read_text().count("<td>U+")
+    assert len(rows) == (SITE / "symbols.html").read_text().count("<td>U+")
     for shown, code, name in rows:
         assert shown == code
         assert name.upper() == unicodedata.name(chr(int(code, 16)))

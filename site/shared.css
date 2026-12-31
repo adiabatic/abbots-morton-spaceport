@@ -92,13 +92,15 @@ h2 {
   font-size: 44px;
 }
 
-/* The base size, so every page's footer is the same size whatever the page's own text size or its size control says. */
-footer {
+/* The base size, so every page's navigation is the same size whatever the page's own text size or its size control says. */
+nav {
   font-size: 1rem;
   text-align: center;
-  margin-top: 1.5rem;
-  padding-top: 0.75rem;
-  border-top: 1px solid light-dark(#ccc, #444);
+  margin-bottom: 1.5rem;
+  padding-bottom: 0.75rem;
+  /* The controls are fixed in the window's top right corner, so where the page reaches under them the links end before they start. A page with controls gives their width in `--controls-width`. */
+  padding-inline-end: clamp(0px, var(--controls-width, 0px) + 1rem - (100vw - 100%) / 2, 65%);
+  border-bottom: 1px solid light-dark(#ccc, #444);
 
   a {
     color: light-dark(#0066cc, #4a9eff);

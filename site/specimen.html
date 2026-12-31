@@ -10,6 +10,7 @@
         --font-stack: "Abbots Morton Spaceport Sans Senior", "Abbots Morton Spaceport Sans Junior", "Departure Mono", monospace;
         --card-bg: light-dark(#fff, #2a2a2a);
         --card-border: 1px solid light-dark(#ccc, #444);
+        --controls-width: 9rem;
       }
 
       body {
@@ -97,6 +98,16 @@
     </style>
   </head>
   <body>
+    <nav>
+      <a href="index.html">Overview</a> |
+      <a href="the-manual.html">The Manual</a> |
+      <a href="tables.html">Tables</a> |
+      Specimen |
+      <a href="symbols.html">Symbols</a> |
+      <a href="shavian.html">Shavian</a> |
+      <a href="https://github.com/adiabatic/abbots-morton-spaceport">GitHub</a>
+    </nav>
+
     <div class="toggle-buttons">
       <button id="kern-toggle">Yes kerning</button>
       <button id="fallback-toggle" title="Highlight characters rendered by a fallback font">No fallback HL</button>
@@ -980,16 +991,6 @@
           <span>Zloty zloty zodiac for the gizmo ozone of the franz laissez and buzzing.</span>
       </p>
     </div>
-
-    <footer>
-      <a href="index.html">Overview</a> |
-      <a href="the-manual.html">The Manual</a> |
-      <a href="tables.html">Tables</a> |
-      Specimen |
-      <a href="exotics.html">Exotics</a> |
-      <a href="shavian.html">Shavian</a> |
-      <a href="https://github.com/adiabatic/abbots-morton-spaceport">GitHub</a>
-    </footer>
 
     <script type="module">
       const specimenSections = document.querySelectorAll(".specimen-section");
