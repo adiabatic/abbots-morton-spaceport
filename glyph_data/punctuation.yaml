@@ -906,6 +906,7 @@ glyphs:
       uni0307: -1
       germandbls: -1
       mu: -1
+      Lslash: -1
     base_y_adjust:
       U: -1
     mark_base_x_adjust:  # overrides for combining mark only
@@ -923,7 +924,7 @@ glyphs:
       uni0308: 1
       uni030A: 1
       uni030B: 1
-      A: 1
+      A.wide: 1
       E: 1
       I: 1
       O: 1
@@ -955,7 +956,7 @@ glyphs:
       f: 1
       Germandbls: 1
       h: 1
-      Lslash: 1
+      L: 1
       lslash: 1
       M: 1
       m: 1
@@ -1008,6 +1009,7 @@ glyphs:
       mu: -1
       pi: -1
       Thorn: -1
+      Lslash: -1
     mark_base_x_adjust:  # overrides for combining mark only
       uni0157: 1
       dotlessi: 0
@@ -1020,7 +1022,7 @@ glyphs:
     top_mark_y: 10
     bitmap: *TILDE
     base_x_adjust:
-      A: 1
+      A.wide: 1
       C: 1
       E: 1
       I: 1
@@ -1054,7 +1056,7 @@ glyphs:
       f: 1
       h: 1
       l: 1
-      Lslash: 1
+      L: 1
       lslash: 1
       M: 1
       m: 1
@@ -1244,8 +1246,8 @@ glyphs:
       mu: 2
       t: 1
       z: 2
-      L: 2
-      Lslash: 3
+      L: 3
+      Lslash: 2
       Germandbls: 1
       lacute: -1
       K: 3

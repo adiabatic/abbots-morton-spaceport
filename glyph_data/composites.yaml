@@ -9,13 +9,14 @@ letters_with_marks:
       dotlessi, dotlessj, mu, Ohm, pi,
     ]
   marks: [uni0300, uni0301, uni0302, uni0303, uni0304, uni0306, uni0307, uni0308, uni030A, uni030B, uni0327, uni0328]
-  # Each of these has a character of its own, which a composite below draws with another accent or from another U.
+  # Each of these has a character of its own, which a composite below draws with another accent or from another A or U.
   except:
     [
       D_uni0327, G_uni0327, K_uni0327, L_uni0327, N_uni0327, R_uni0327,
       d_uni0327, g_uni0327, k_uni0327, l_uni0327, n_uni0327, r_uni0327,
       i_uni0328,
       G_uni0306,
+      A_uni0302, A_uni0304, A_uni0306, A_uni0307, A_uni0308, A_uni030A,
       U_uni0302, U_uni0304, U_uni0306, U_uni0308, U_uni030A,
     ]
 glyphs:
@@ -564,11 +565,11 @@ glyphs:
     top: acute
 
   Acircumflex.prop:  # Â U+00C2
-    base: A
+    base: A.prop.wide
     top: asciicircum
 
   Adieresis.prop:  # Ä U+00C4
-    base: A
+    base: A.prop.wide
     top: dieresis
 
   Agrave.prop:  # À U+00C0
@@ -576,7 +577,7 @@ glyphs:
     top: grave
 
   Aring.prop:  # Å U+00C5
-    base: A
+    base: A.prop.wide
     top: ring
 
   Atilde.prop:  # Ã U+00C3
@@ -676,11 +677,11 @@ glyphs:
     top: dieresis
 
   Amacron.prop:  # Ā U+0100
-    base: A
+    base: A.prop.wide
     top: macron
 
   Abreve.prop:  # Ă U+0102
-    base: A
+    base: A.prop.wide
     top: breve
 
   Aogonek.prop:  # Ą U+0104
@@ -888,7 +889,7 @@ glyphs:
     top: acute
 
   uni0226.prop:  # Ȧ U+0226
-    base: A
+    base: A.prop.wide
     top: dotaccent
 
   uni0228.prop:  # Ȩ U+0228

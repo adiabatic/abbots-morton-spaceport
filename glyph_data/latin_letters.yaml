@@ -5,14 +5,28 @@ glyphs:
     top_mark_y: 9
     bottom_mark_y: 0
     bitmap:
-      - "  #  "
-      - " # # "
-      - "#   #" #
-      - "#   #"
-      - "#####"
-      - "#   #"
-      - "#   #"
-      - "#   #" #
+      - "  ##  "
+      - " #  # "
+      - "#    #" #
+      - "#    #"
+      - "######"
+      - "#    #"
+      - "#    #"
+      - "#    #" #
+
+  A.prop.wide:  # Wide A for accents above that are an odd number of pixels wide
+    kerns_as: A
+    top_mark_y: 9
+    bottom_mark_y: 0
+    bitmap:
+      - "  ###  "
+      - " #   # "
+      - "#     #" #
+      - "#     #"
+      - "#######"
+      - "#     #"
+      - "#     #"
+      - "#     #" #
 
   B.prop:  # B U+0042
     top_mark_y: 9
@@ -150,15 +164,16 @@ glyphs:
     top_mark_y: 9
     top_mark_x: -2
     bottom_mark_y: -1
+    bottom_mark_x: -1
     bitmap:
-      - "#     "
-      - "#     "
-      - "#     " #
-      - "#     "
-      - "#     "
-      - "#     "
-      - "#     "
-      - "######" #
+      - "#    "
+      - "#    "
+      - "#    " #
+      - "#    "
+      - "#    "
+      - "#    "
+      - "#    "
+      - "#####" #
 
   M.prop:  # M U+004D
     top_mark_y: 9
@@ -843,17 +858,17 @@ glyphs:
 
   Lslash.prop:  # Ł U+0141
     top_mark_y: 9
-    top_mark_x: -2
+    top_mark_x: -1
     bottom_mark_y: 0
     bitmap:
-      - " #     "
-      - " #     "
-      - " # #   " #
-      - " ##    "
-      - " #     "
-      - "##     "
-      - " #     "
-      - " ######" #
+      - " #    "
+      - " #    "
+      - " # #  " #
+      - " ##   "
+      - " #    "
+      - "##    "
+      - " #    "
+      - " #####" #
 
   lslash.prop:  # ł U+0142
     top_mark_y: 9
