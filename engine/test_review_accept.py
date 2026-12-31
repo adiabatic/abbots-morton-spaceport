@@ -1475,6 +1475,46 @@ def test_a_remake_over_the_live_windows_parts_that_misses_the_pointer_s_digest_b
     assert current is not None and snapshot.load(current).digest == taken.digest
 
 
+def test_a_remake_whose_build_over_the_links_fails_builds_again_into_an_empty_directory(
+    pointed, built, tmp_path, capsys
+):
+    """A build over the links to the live build that fails, as one does whose programs do not read a part this checkout's programs wrote, is made once more into an empty directory, and that build's snapshot is installed."""
+    root, taken = pointed
+    tree_copy.copytree(built, root / "engine" / "out" / "build")
+    starts: list[bool] = []
+
+    def build(_tree: Path, out: Path, scratch_home: Path) -> None:
+        starts.append(out.exists())
+        if out.exists():
+            raise accept.Refused("the tree's build exited 1")
+        snapshot.take(built, scratch_home, spec=SPEC)
+
+    home = tmp_path / "home"
+    assert _remake(root, home, built, build=build) == 0
+    assert starts == [True, False]
+    assert (
+        "failed: the tree's build exited 1, so it builds once more into an empty directory"
+        in capsys.readouterr().out
+    )
+    current = snapshot.current(home)
+    assert current is not None and snapshot.load(current).digest == taken.digest
+
+
+def test_a_remake_whose_two_builds_both_fail_says_so_and_installs_nothing(pointed, built, tmp_path, capsys):
+    root, _taken = pointed
+    tree_copy.copytree(built, root / "engine" / "out" / "build")
+
+    def build(_tree: Path, _out: Path, _scratch_home: Path) -> None:
+        raise accept.Refused("the tree's build exited 1")
+
+    home = tmp_path / "home"
+    assert _remake(root, home, built, build=build) == 1
+    out = capsys.readouterr().out
+    assert "into an empty directory, after the build over the windows parts of" in out
+    assert "failed, failed: the tree's build exited 1" in out
+    assert snapshot.current(home) is None
+
+
 def test_a_remake_whose_build_into_an_empty_directory_misses_the_pointer_s_digest_too_installs_nothing(
     pointed, built, tmp_path, capsys
 ):

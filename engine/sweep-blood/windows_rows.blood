@@ -30,10 +30,7 @@ pub struct BasePieces {
 
 /// Unpacks the next piece of a file, and answers whether there was one, or fails with the text of what is wrong.
 priv fn next_piece(mut reader: GzipReader, file: std.os.Fd) -> bool needs { std.sys.Fs } fails { SweepError } {
-    reader.next(file) catch {
-        std.sys.IoError { kind, .. } => fail sweep_failure(ams_kernel.io_text(kind)),
-        SweepError { message } => fail sweep_failure(message),
-    }
+    reader.next { packed => try { std.sys.Fs.read_some_max(file, mut packed, PIECE_BYTES) catch { std.sys.IoError { kind, .. } => fail sweep_failure(ams_kernel.io_text(kind)) } } }?
 }
 
 /// A buffer that was handed back, emptied, or a new one with room for `room` bytes where none was.
@@ -50,7 +47,7 @@ priv fn spare_buffer(spare: std.sync.Channel<Vec<u8>>, room: u64) -> Vec<u8> {
 
 /// Unpacks a file into `pieces` until it ends, fails, or the channel is closed.
 priv fn unpack_ahead(file: std.os.Fd, pieces: BasePieces) needs { std.sys.Fs } {
-    let reader = GzipReader.new()
+    let reader = GzipReader.new(PIECE_BYTES)
     let fault = ""
     loop {
         let bytes = spare_buffer(pieces.spare, LEAST_PIECE + PIECE_BYTES)
@@ -85,7 +82,7 @@ priv struct PartLines {
 }
 
 priv fn PartLines.new(number: u64) -> PartLines {
-    PartLines { number, held: std.bytes.Bytes.with_capacity(LINE_ROOM), previous: 0, start: 0, end: 0, ended: false, own: if number > 0 { [GzipReader.new()] } else { [] } }
+    PartLines { number, held: std.bytes.Bytes.with_capacity(LINE_ROOM), previous: 0, start: 0, end: 0, ended: false, own: if number > 0 { [GzipReader.new(PIECE_BYTES)] } else { [] } }
 }
 
 /// Drops what lies before the previous line and takes the next piece in.

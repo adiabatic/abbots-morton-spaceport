@@ -411,7 +411,7 @@ pub fn stage_head_file(directory: str, config: str, line: [u8]) -> StagedHeadFil
     let path = head_file_staging(directory, config)
     let fd = create_staging(path)?
     let packed = try {
-        let writer = GzipWriter.start(fd, "")?
+        let writer = GzipWriter.start(fd)
         writer.write(line)?
         let sha256 = writer.finish()?
         (sha256, writer.size)
@@ -505,8 +505,7 @@ pub fn take_windows(mut payload: PipeSource, mut route: WindowRoute, counts: Out
     route.staged = .Some(stage_head_file(route.directory, route.config, head)?)
     let received = head.len()
     if writes_part {
-        let is_segment = route.kind == .Segment && route.prior.is_some()
-        let part = start_part(route.directory, name, if is_segment { name } else { "" })?
+        let part = start_part(route.directory, name)?
         let filled = try route.fill_part(mut payload, head, mut part)
         match filled {
             .Err(error) => {

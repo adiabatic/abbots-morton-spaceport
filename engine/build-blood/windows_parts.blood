@@ -630,21 +630,13 @@ pub struct StagedPart {
     writer: GzipWriter,
 }
 
-/// Starts one part, `name` under `directory`. The gzip header names `gzip_name`, or nothing where that is empty.
-priv fn start_part(directory: str, name: str, gzip_name: str) -> StagedPart needs { ams_sweep.Posix, std.sys.Fs } fails { PartsError } {
+/// Starts one part, `name` under `directory`.
+priv fn start_part(directory: str, name: str) -> StagedPart needs { ams_sweep.Posix, std.sys.Fs } fails { PartsError } {
     let target = ams_sweep.path_in(directory, name)
     create_parent(target)?
     let staging = staging_path(target)
     let fd = create_staging(staging)?
-    let started = try GzipWriter.start(fd, gzip_name)
-    match move started {
-        .Ok(writer) => StagedPart { name: name.clone(), target, staging, fd, writer: move writer },
-        .Err(error) => {
-            close_file(fd)
-            ams_sweep.remove_file_quietly(staging)
-            fail parts_errno(staging, error)
-        },
-    }
+    StagedPart { name: name.clone(), target, staging, fd, writer: GzipWriter.start(fd) }
 }
 
 /// Packs lines into a part.
@@ -845,7 +837,7 @@ pub fn read_head_line(directory: str, config: str) -> (Head, Vec<u8>) needs { am
     if json_count_at(doc, recorded, "size") != .Some(raw.len()) || !holds_text(doc, recorded, "sha256", ams_kernel.sha256_hex(raw)) {
         fail value_fault("$name is not the head file its head records: the build that wrote it never committed")
     }
-    let line = unpack_member(raw) catch { BuildError { message } => fail value_fault("$name: $message") }
+    let line = ams_sweep.gunzip(raw) catch { ams_sweep.SweepError { message } => fail value_fault("$name: $message") }
     let end = std.bytes.find_byte(line, 0, line.len(), '\n')
     if end < line.len() { line.truncate(end + 1) }
     (head, line)

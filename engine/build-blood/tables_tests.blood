@@ -7,7 +7,7 @@ priv const TABLE_RULE: str = "[\"qsIt\",null,[\"a\",\"b\"],null,null,null,\"out\
 
 /// Writes a head file that holds `line`, its windows head stamped `stamp`, and the join table `joins`, and answers their paths.
 priv fn tables_written_with(directory: str, line: str, stamp: str, joins: str) -> TablePaths needs { std.sys.Host, ams_sweep.Posix } fails { std.sys.IoError } {
-    let packed = packed_text(directory, "$WINDOWS_LINE_MARKER$line\n", "")
+    let packed = packed_text(directory, "$WINDOWS_LINE_MARKER$line\n")
     let paths = gate_table_paths(directory)
     let digest = ams_kernel.sha256_hex(packed)
     let size = packed.len()
@@ -95,7 +95,7 @@ test "a table that no build left is refused by name" {
             assert table_refusal(root, TABLE_LINE.replace(from, to), "stamp", .Chain)?.contains(said)
         }
         let paths = tables_written(root, TABLE_LINE, "stamp")?
-        std.sys.Fs.write_atomic(paths.head_file, packed_text(root, "other\n", ""))?
+        std.sys.Fs.write_atomic(paths.head_file, packed_text(root, "other\n"))?
         let told = ""
         let read = try read_table(paths, "stamp")
         if read is .Err(error) { told = error.message.clone() }

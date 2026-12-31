@@ -38,7 +38,7 @@ pub fn ChainFixture.head_line(fixture: ChainFixture) -> str needs { std.sys.Fs }
 
 /// Writes the table's head file, which holds `line`, the windows head that names it, and its join table.
 priv fn write_chain_table(directory: str, line: str, joins: str, stamp: str) needs { std.sys.Host, ams_sweep.Posix } fails { std.sys.IoError } {
-    let packed = packed_text(directory, line, "")
+    let packed = packed_text(directory, line)
     std.sys.Fs.write_atomic("$directory/windows-every-set.head.json.gz", packed)?
     let held = "\"name\":\"windows-every-set.head.json.gz\",\"size\":${packed.len()},\"sha256\":\"${ams_kernel.sha256_hex(packed)}\""
     let output = "windows-every-set.tsv.gz"
@@ -390,7 +390,7 @@ test "an input a run cannot use is refused with a message of one line and no ans
             let told = letters.run(directory, edited_once(whole, case.0, case.1))?
             assert told.refused.contains(case.2) && !told.refused.contains("\n") && told.answer.is_empty()
         }
-        std.sys.Fs.write_atomic("$directory/windows-every-set.head.json.gz", packed_text(directory, "other\n", ""))?
+        std.sys.Fs.write_atomic("$directory/windows-every-set.head.json.gz", packed_text(directory, "other\n"))?
         assert letters.run(directory, whole)?.refused.contains("is not the head file its head records: the build that wrote it never committed")
         letters.write_tables(directory, [])?
         put_text("$directory/joins-every-set.tsv", "# join table, config ss03, sets \nleft\tright\tjunction\textension\tunder\n")?

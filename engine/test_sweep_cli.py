@@ -650,8 +650,8 @@ def test_a_store_that_cannot_be_kept_is_not_emptied(built, tmp_path, blocked):
     again = _run("accept-apply", request, f"--now={NOW}")
     assert json.loads(again.stdout)["state"] == "accepted", again.stderr
     assert _wrote_all(places, None)
-    # Neither a time nor the platform's own number goes into the kept copy.
-    assert _keep(places).read_bytes()[:10] == bytes([0x1F, 0x8B, 8, 0, 0, 0, 0, 0, 0, 0xFF])
+    # No time goes into the kept copy, and its system byte is the same on every platform.
+    assert _keep(places).read_bytes()[:10] == bytes([0x1F, 0x8B, 8, 0, 0, 0, 0, 0, 0, 3])
 
 
 @pytest.mark.parametrize("wrong", ["corpus", "checked"])

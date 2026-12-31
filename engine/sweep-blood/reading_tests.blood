@@ -37,7 +37,7 @@ test "a file is unpacked by its name, and its text must be UTF-8" {
         std.sys.Fs.write(packed, pack(b"text"))?
         assert unpacked(plain)? == pack(b"text") && utf8_text(packed, unpacked(packed)?)? == "text"
         std.sys.Fs.write(packed, b"text".to_vec())?
-        for (path, words) in [(packed, "$packed: a gzip member ends inside its header"), ("$plain.none", "$plain.none: No such file or directory (os error 2)")] {
+        for (path, words) in [(packed, "$packed: not gzip: a member does not start with the magic bytes 1f 8b"), ("$plain.none", "$plain.none: No such file or directory (os error 2)")] {
             let tried = try unpacked(path)
             match tried {
                 .Ok(bytes) => { assert false },

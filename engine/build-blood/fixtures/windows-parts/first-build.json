@@ -66,13 +66,11 @@
     "files": {
      "windows-default.head.json.gz": {
       "kind": "gzip",
-      "header": "1f8b08000000000004ff",
       "size": 120,
       "sha256": "aec5c26a77905dfa5345cfb0d65cc3808a9fc99622b4cf269e48da9d411e36f8"
      },
      "windows-default.tsv.gz.0.base": {
       "kind": "gzip",
-      "header": "1f8b08000000000004ff",
       "size": 357,
       "sha256": "1df90f248eccf78725c8741cdb114a3b212fef23957a167b062a199f1f207b20"
      },
@@ -82,13 +80,11 @@
      },
      "windows-ss03.head.json.gz": {
       "kind": "gzip",
-      "header": "1f8b08000000000004ff",
       "size": 117,
       "sha256": "4fad58169fa22652f388fa1224058f3c5bf9681f9a6af12675e7c40dafed203d"
      },
      "windows-ss03.tsv.gz.0.base": {
       "kind": "gzip",
-      "header": "1f8b08000000000004ff",
       "size": 296,
       "sha256": "668eba0bb8c9bb644ff38bfe487606b5e85e391b59faf6fca527bcc0f9acb303"
      },
@@ -184,13 +180,11 @@
     "files": {
      "windows-default.head.json.gz": {
       "kind": "gzip",
-      "header": "1f8b08000000000004ff",
       "size": 120,
       "sha256": "aec5c26a77905dfa5345cfb0d65cc3808a9fc99622b4cf269e48da9d411e36f8"
      },
      "windows-default.tsv.gz.0.base": {
       "kind": "gzip",
-      "header": "1f8b08000000000004ff",
       "size": 357,
       "sha256": "1df90f248eccf78725c8741cdb114a3b212fef23957a167b062a199f1f207b20"
      },
@@ -200,13 +194,11 @@
      },
      "windows-ss03.head.json.gz": {
       "kind": "gzip",
-      "header": "1f8b08000000000004ff",
       "size": 117,
       "sha256": "4fad58169fa22652f388fa1224058f3c5bf9681f9a6af12675e7c40dafed203d"
      },
      "windows-ss03.tsv.gz.0.base": {
       "kind": "gzip",
-      "header": "1f8b08000000000004ff",
       "size": 296,
       "sha256": "668eba0bb8c9bb644ff38bfe487606b5e85e391b59faf6fca527bcc0f9acb303"
      },
@@ -290,13 +282,11 @@
     "files": {
      "windows-default.head.json.gz": {
       "kind": "gzip",
-      "header": "1f8b08000000000004ff",
       "size": 120,
       "sha256": "dd69a4308075eab2295e9ef3e06f3c93798bcdd4ad72f9a6856adb2c201b9255"
      },
      "windows-default.tsv.gz.0.base": {
       "kind": "gzip",
-      "header": "1f8b08000000000004ff",
       "size": 357,
       "sha256": "1df90f248eccf78725c8741cdb114a3b212fef23957a167b062a199f1f207b20"
      },
@@ -306,13 +296,11 @@
      },
      "windows-ss03.head.json.gz": {
       "kind": "gzip",
-      "header": "1f8b08000000000004ff",
       "size": 117,
       "sha256": "8520a95069863cb365d508b9356c1dd0a37f930dc86522fc4e3b36029d0e78cc"
      },
      "windows-ss03.tsv.gz.0.base": {
       "kind": "gzip",
-      "header": "1f8b08000000000004ff",
       "size": 296,
       "sha256": "668eba0bb8c9bb644ff38bfe487606b5e85e391b59faf6fca527bcc0f9acb303"
      },

@@ -374,7 +374,7 @@ def test_load_refuses_another_format_a_changed_file_and_a_digest_that_is_not_its
 
 
 def test_a_snapshot_another_zlib_packed_reads_and_has_the_same_digest(taken, tmp_path):
-    """The record and the digest rest on each file's unpacked bytes, so a snapshot whose gzipped files another zlib packed, here the system's zlib, where the binary packs with `miniz_oxide`, is the same snapshot. A gzipped file that unpacks to other bytes is not the file the record names."""
+    """The record and the digest rest on each file's unpacked bytes, so a snapshot whose gzipped files another zlib packed, here the system's zlib, where the binary packs with Blood's standard library, is the same snapshot. A gzipped file that unpacks to other bytes is not the file the record names."""
     copy = tmp_path / "repacked"
     tree_copy.copytree(taken.directory, copy)
     repacked = 0

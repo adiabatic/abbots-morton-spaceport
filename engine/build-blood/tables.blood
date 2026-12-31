@@ -310,7 +310,8 @@ priv fn read_head_file_line(paths: TablePaths, inputs: str) -> str needs { std.s
     if recorded.size != .Some(packed.len()) || ams_kernel.sha256_hex(packed) != recorded.sha256 {
         fail build_failure("${paths.head_file} is not the head file its head records: the build that wrote it never committed")
     }
-    head_line_text(at_path(paths.head_file, try unpack_member(packed))?, paths.head_file)?
+    let line = ams_sweep.gunzip(packed) catch { ams_sweep.SweepError { message } => fail build_failure("${paths.head_file}: $message") }
+    head_line_text(line, paths.head_file)?
 }
 
 /// Reads the table as the glyph chain keeps it. `inputs` is the stamp the build's heads must carry.
